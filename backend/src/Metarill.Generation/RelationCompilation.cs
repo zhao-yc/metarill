@@ -53,6 +53,14 @@ internal sealed record RelationModel(ColumnModel SourceColumn, TableModel Target
 /// <summary>关系选项只能编译已声明表、名称列和目标页面，禁止直接解释外部 SQL。</summary>
 internal static class RelationCompilation
 {
+    /// <summary>独立筛选下拉可读取候选；记录可读、可写及筛选字段依然分别由原页面声明。</summary>
+    internal static IEnumerable<ColumnModel> CandidateColumns(GenerationModel model, PageModel page) =>
+        page.Readable.Concat(page.Writable)
+            .Concat(page.Searchable.Where(column=>column.Source.ControlKind=="List" &&
+                (!ControlRenderer.HasCheckboxArrayFilter(column)||ControlRenderer.UsesScalarCheckboxFilter(column)) &&
+                SelectionNameFilterCompilation.EffectiveFilterKind(model,page,column)=="List"))
+            .DistinctBy(column=>column.Source.Id);
+
     /// <summary>把字段与页面覆盖合并后编译一次，三种候选入口共用同一范围。</summary>
     public static IReadOnlyList<RelationModel> ForPage(GenerationModel model, PageModel page, bool forService = false,
         string? scopeSourceId = null, bool forExcel = false)
@@ -67,10 +75,7 @@ internal static class RelationCompilation
         bool ExcelSelection(ColumnModel column) => forExcel && owner.Source.IsRongyu == 1 && !column.IsSystem &&
             column.Source.ControlKind == "SelectPage" && (imported.Contains(column) || ExportRenderer.IncludesColumn(page, column));
         // 系统项目上下文保留既有List等接线，新缓存能力不额外追加隐藏候选或授权依赖。
-        var candidates = forService && !functionForm ? owner.Columns.Where(column=>FixedParentRelationCompilation.HasDeclaration(column)||owner.Source.IsRongyu==0&&column.Source.ControlKind=="SelectPage"||!column.IsSystem&&(DerivedRelationNamesCompilation.DeclaredSource(model,column)||FixedListTarget(model,page,column)||FixedSelectionTarget(model,page,column,includeExact:true)||(column.Source.ControlKind is "List" or "SelectPage")&&ForeignValidationRenderer.Target(model,column)?.IsGlobal==true)||ExcelSelection(column)) : page.Readable.Concat(page.Writable)
-            .Concat(page.Searchable.Where(column => column.Source.ControlKind == "List" && ControlRenderer.UsesScalarCheckboxFilter(column) &&
-                SelectionNameFilterCompilation.EffectiveFilterKind(model, page, column) == "List"))
-            .DistinctBy(x => x.Source.Id);
+        var candidates = forService && !functionForm ? owner.Columns.Where(column=>FixedParentRelationCompilation.HasDeclaration(column)||owner.Source.IsRongyu==0&&column.Source.ControlKind=="SelectPage"||!column.IsSystem&&(DerivedRelationNamesCompilation.DeclaredSource(model,column)||FixedListTarget(model,page,column)||FixedSelectionTarget(model,page,column,includeExact:true)||(column.Source.ControlKind is "List" or "SelectPage")&&ForeignValidationRenderer.Target(model,column)?.IsGlobal==true)||ExcelSelection(column)) : CandidateColumns(model,page);
         if (scopeSourceId is not null) candidates = owner.Columns.Where(column => column.Source.Id == scopeSourceId);
         foreach (var source in candidates)
         {

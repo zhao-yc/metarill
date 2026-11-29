@@ -58,10 +58,8 @@ internal static class FixedOptionCatalogCompilation
         catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException) { return Gap("目录声明格式无效。"); }
     }
 
-    /// <summary>候选采用本页可读、可写或显式复选筛选字段。</summary>
-    internal static IReadOnlyList<FixedOptionCatalogModel> ForPage(GenerationModel model, PageModel page) => page.Readable.Concat(page.Writable)
-        .Concat(page.Searchable.Where(column => column.Source.ControlKind == "List" && ControlRenderer.UsesScalarCheckboxFilter(column) &&
-            SelectionNameFilterCompilation.EffectiveFilterKind(model, page, column) == "List"))
-        .DistinctBy(column => column.Source.Id)
-        .Select(column => Resolve(model, page, column).Definition).OfType<FixedOptionCatalogModel>().ToArray();
+    /// <summary>固定目录与普通关联共用本页候选字段范围，记录名称投影由读取用途另行决定。</summary>
+    internal static IReadOnlyList<FixedOptionCatalogModel> ForPage(GenerationModel model, PageModel page) =>
+        RelationCompilation.CandidateColumns(model,page)
+            .Select(column=>Resolve(model,page,column).Definition).OfType<FixedOptionCatalogModel>().ToArray();
 }

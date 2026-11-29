@@ -1718,6 +1718,17 @@ internal sealed class SharedExcelReadTransport:IDisposable
             return true;
         });
 
+    /// <summary>通过实际生成的单值已选入口读取候选，测试不重写候选查询。</summary>
+    internal async Task<IReadOnlyList<(long Id,string? Name)>> SelectedOptions(string fieldId,RelationOptionsSelectedRequest request)
+    {
+        var method=serviceType.GetMethod("OptionsSelected"+pageId+"_"+fieldId+"Async")!;
+        var result=(Task)method.Invoke(service,[request,actor,CancellationToken.None])!;
+        await result;
+        var rows=(IEnumerable)result.GetType().GetProperty("Result")!.GetValue(result)!;
+        return rows.Cast<object>().Select(row=>((long)row.GetType().GetProperty("Id")!.GetValue(row)!,
+            (string?)row.GetType().GetProperty("Name")!.GetValue(row))).ToArray();
+    }
+
     /// <summary>通过生成的公开入口读取跨表候选。</summary>
     internal Task<IReadOnlyList<Metarill.Core.Cascades.CrossTableOption>> CrossOptions(string fieldId,CascadeTreeOptionsRequest request)=>
         (Task<IReadOnlyList<Metarill.Core.Cascades.CrossTableOption>>)serviceType.GetMethod("CrossOptions"+pageId+"_"+fieldId+"Async")!
