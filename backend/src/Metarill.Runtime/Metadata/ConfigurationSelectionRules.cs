@@ -54,6 +54,7 @@ internal static class ConfigurationSelectionRules
             await RequireUnreferencedPagesAsync(store, project, [pageId], [mode == 1 ? "SelectPage" : "MultiSelectPage"],
                 deleting: false, deletedTable: null, displayName: name, token);
         await ConfigurationListRules.RequireUnusedPageDisplayAsync(store, project, pageId, tableId, name, token);
+        await ConfigurationRelationFormReferences.RequireUnusedAsync(store, project, tableId, name, token, pageId: pageId);
     }
 
     /// <summary>检查实际选择页的显示及查询字段，条件和排序可以引用未显示的目标字段。</summary>

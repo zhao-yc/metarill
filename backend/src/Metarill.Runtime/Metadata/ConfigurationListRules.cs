@@ -83,6 +83,16 @@ internal static class ConfigurationListRules
         }, token, deletedColumn: deletedColumn);
     }
 
+    /// <summary>表单引用沿原下拉覆盖与普通／固定候选的清空语义识别。</summary>
+    internal static async Task<string> ReadFormConditionAsync(SqlRowStore store, long project, ColumnMetadata source,
+        string? overlay, CancellationToken token)
+    {
+        if (ReadDefinition(source, overlay) is not { } definition) return "";
+        if (definition.Where == definition.FixedWhere) return definition.Where;
+        var target = await ResolveTargetAsync(store, project, source, definition, token);
+        return await EffectiveWhereAsync(store, project, target, definition, token);
+    }
+
     /// <summary>按普通或固定候选的目标和覆写规则复核条件两端的改型字段。</summary>
     internal static Task RequireCompatibleColumnAsync(SqlRowStore store, long project,
         ConfigurationRelationConditionChange change, CancellationToken token) =>

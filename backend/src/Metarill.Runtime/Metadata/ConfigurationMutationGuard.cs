@@ -153,5 +153,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await ConfigurationListRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
         await ConfigurationCheckboxRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
         await ConfigurationPageQueryRules.RequireUnusedColumnAsync(store, project, tableId, name, token);
+        await ConfigurationRelationFormReferences.RequireUnusedAsync(store, project, tableId, name, token,
+            deletedControl: deleting ? validation.RecordId : null);
     }
 }

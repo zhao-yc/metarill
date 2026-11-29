@@ -49,7 +49,7 @@ public sealed class FixedConditionPlan
     private FixedConditionPlan(IEnumerable<FixedConditionTerm> terms)
     {
         Terms=Array.AsReadOnly(terms.ToArray());
-        Variables=Array.AsReadOnly(Terms.SelectMany(term=>term.Values).Where(value=>value.Kind==FixedConditionValueKind.Variable).Select(value=>value.Text).Distinct(StringComparer.Ordinal).ToArray());
+        Variables=VariableNames(Terms);
         Fields=Array.AsReadOnly(Terms.Select(term=>term.Field).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
     }
     public IReadOnlyList<FixedConditionTerm> Terms {get;}
@@ -62,12 +62,26 @@ public sealed class FixedConditionPlan
         ArgumentNullException.ThrowIfNull(allowedFields);
         var fields=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach(var field in allowedFields){MetadataValidation.RequireIdentifier(field);if(!fields.TryAdd(field,field))throw new ArgumentException("固定条件字段白名单重复。");}
-        var text=definition??"";if(text.Length>32768)throw new ArgumentException("固定条件定义过长。");
-        return new(new Parser(text,fields).Parse());
+        return new(ParseTerms(definition, fields));
     }
 
+    /// <summary>仅为配置引用检查提取语法变量。结果没有字段绑定，不能用于执行查询。</summary>
+    public static IReadOnlyList<string> ReadVariableReferences(string definition) => VariableNames(ParseTerms(definition, null));
+
+    /// <summary>引用扫描和发布编译共享同一语法及长度限制。</summary>
+    private static IReadOnlyList<FixedConditionTerm> ParseTerms(string? definition, IReadOnlyDictionary<string,string>? fields)
+    {
+        var text=definition??"";if(text.Length>32768)throw new ArgumentException("固定条件定义过长。");
+        return new Parser(text,fields).Parse();
+    }
+
+    /// <summary>仅收集实际变量节点，字符串中同名文字不形成引用。</summary>
+    private static IReadOnlyList<string> VariableNames(IEnumerable<FixedConditionTerm> terms) =>
+        Array.AsReadOnly(terms.SelectMany(term=>term.Values).Where(value=>value.Kind==FixedConditionValueKind.Variable)
+            .Select(value=>value.Text).Distinct(StringComparer.Ordinal).ToArray());
+
     /// <summary>按词法边界读取，字符串中的AND和逗号不参与拆分；括号只分组AND，不执行其它语法。</summary>
-    private sealed class Parser(string text,IReadOnlyDictionary<string,string> fields)
+    private sealed class Parser(string text,IReadOnlyDictionary<string,string>? fields)
     {
         private int position;
         private readonly List<FixedConditionTerm> terms=[];
@@ -88,7 +102,8 @@ public sealed class FixedConditionPlan
         {
             Space();if(Take('(')){Group(depth+1);Require(')');return;}
             if(terms.Count>=128)throw Invalid();var name=Identifier();
-            if(!fields.TryGetValue(name,out var field))throw new ArgumentException("固定条件引用了未发布字段。");
+            var field=name;
+            if(fields is not null&&!fields.TryGetValue(name,out field))throw new ArgumentException("固定条件引用了未发布字段。");
             FixedConditionComparison comparison;
             if(Word("IS")){var not=Word("NOT");if(!Word("NULL"))throw Invalid();comparison=not?FixedConditionComparison.IsNotNull:FixedConditionComparison.IsNull;terms.Add(new(field,comparison,[]));return;}
             var negated=Word("NOT");

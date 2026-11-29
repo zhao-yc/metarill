@@ -1895,6 +1895,89 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(Detail(good), f.Get(table, id)["control_detail"]);
     }
 
+    /// <summary>已有表单引用会保护原字段和当前候选页的有效映射。</summary>
+    [Theory]
+    [InlineData("List", 0, false, false)]
+    [InlineData("List", 0, true, true)]
+    [InlineData("SelectPage", 1, true, false)]
+    [InlineData("SelectPage", 1, false, true)]
+    [InlineData("MultiSelectPage", 2, false, false)]
+    [InlineData("MultiSelectPage", 2, true, true)]
+    [InlineData("MultiCheckBoxDatabase", 0, true, false)]
+    [InlineData("MultiCheckBoxDatabase", 0, false, true)]
+    public async Task Relation_form_reference_protects_source_field_and_mapping(string kind, int pageType, bool overlay, bool mapping)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Get("config_page", 32)["type"] = pageType;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "score"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 10L), ("is_join_column", 0),
+            ("is_virtual_column", 0), ("column_name", "store_rank"), ("logical_type", "int32"), ("control_kind", "Text")));
+        f.Add("config_page_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("config_column_id", 64L), ("is_in_grid", 0), ("is_in_edit", 1)));
+        var source = f.Get("config_column", 20);
+        var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        source["column_name"] = multiple ? "department_ids" : "department_id";
+        source["control_kind"] = kind;
+        source["logical_type"] = multiple ? "string" : "int64";
+        var control = f.Get("config_page_column", 40);
+        control["is_in_edit"] = 1;
+        var variable = overlay ? "@formParameters.actualTable.storeRank" : "@formParameters.storeRank";
+        string Detail(string whereSql) => JsonSerializer.Serialize(new { tableId = "11", pageId = "32", whereSql });
+        source["control_detail"] = Detail(overlay ? "score>=1" : "score=" + variable);
+        if (overlay) control["control_detail"] = Detail("score=" + variable);
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var actor = f.Authorization.RequireAdministrator();
+        var table = mapping ? "config_page_column" : "config_column";
+        var id = mapping ? 65L : 64L;
+        var platformId = mapping ? "6218035521716224" : "6217714881724416";
+        var page = f.Registry.Platform.ConfigPages.First(candidate => candidate.ConfigTableId == platformId).Id;
+        Task<bool> Save(RecordMutationOperation operation, Dictionary<string, object?> patch, long? entryId = null) => f.Session.InTransactionAsync(async () =>
+        {
+            var recordId = entryId ?? id;
+            var previous = f.Get(table, recordId);
+            var current = new Dictionary<string, object?>(previous);
+            foreach (var field in patch) current[field.Key] = field.Value;
+            await guard.BeforeWriteAsync(new(page, table, operation, recordId, actor, previous, current,
+                patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            return await f.Store.UpdateAsync(table, recordId, patch) == 1;
+        });
+        var before = f.Snapshot();
+        var change = mapping ? new Dictionary<string, object?> { ["is_in_edit"] = 0 } : new() { ["column_name"] = "renamed_rank" };
+        foreach (var (operation, values) in new[] {
+            (RecordMutationOperation.Update, change),
+            (RecordMutationOperation.Delete, new Dictionary<string, object?> { ["delete_no"] = DateTime.UtcNow })
+        })
+        {
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(operation, values));
+            Assert.Contains("表单字段 store_rank", failure.Message);
+            Assert.Contains(mapping || overlay ? "页面 30" : "字段 department", failure.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+        if (mapping)
+        {
+            var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+            var fields = await workbench.PageFieldsAsync("30");
+            var patch = JsonSerializer.SerializeToElement(new[] { new { id = "65", isInEdit = 0 } });
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(patch, fields.Revision));
+            Assert.Contains("表单字段 store_rank", failure.Message);
+            Assert.Equal(before, f.Snapshot());
+            f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 10L)));
+            f.Add("config_page_column", Row(("id", 68L), ("yz_project_id", 1L), ("config_page_id", 36L),
+                ("config_column_id", 64L), ("is_in_grid", 0), ("is_in_edit", 1)));
+            Assert.True(await Save(RecordMutationOperation.Update, change, 68L));
+        }
+        // 同名文字仍留在原条件中，只有实际变量需要先解除绑定。
+        f.Get(overlay ? "config_page_column" : "config_column", overlay ? 40L : 20L)["control_detail"] = Detail($"name='{variable}'");
+        Assert.True(await Save(RecordMutationOperation.Update, change));
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]
