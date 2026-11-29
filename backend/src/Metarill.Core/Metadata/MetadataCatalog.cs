@@ -86,6 +86,15 @@ public sealed class PageColumnMetadata : MetadataRecord
     public int IsEdit { get; set; } = 1;
     public int IsShow { get; set; } = 1;
     public int IsRequired { get; set; }
+
+    /// <summary>实际发布的列表开关优先，旧配置沿用 IsShow。</summary>
+    public bool IsVisibleInGrid() => IsVisible("isInGrid", IsShow);
+
+    /// <summary>实际发布的详情开关优先，旧配置沿用 IsEdit。</summary>
+    public bool IsVisibleInEdit() => IsVisible("isInEdit", IsEdit);
+
+    private bool IsVisible(string key, int fallback) =>
+        Extra.TryGetValue(key, out var value) ? value.ValueKind == JsonValueKind.True || value.ToString() == "1" : fallback == 1;
 }
 public sealed class CustomPageMetadata : MetadataRecord { public string PagePath { get; set; } = ""; public string YzAdminTypeId { get; set; } = ""; }
 public sealed class AdminTypeMetadata : MetadataRecord { }

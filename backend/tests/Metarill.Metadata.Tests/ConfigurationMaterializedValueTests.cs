@@ -534,10 +534,13 @@ public sealed partial class ConfigurationMaterializedValueTests
         source["control_kind"]="SelectPage";
         source["link_config_page_id"]=32L;
         source["control_detail"]="""{"nameField":"name"}""";
-        // 目标页也可显示由原级联叶子生成的名称列。
+        // 级联派生名称显式加入目标页投影，主键则由生成页隐式返回。
         f.Add("config_column",Row(("id",63L),("yz_project_id",1L),("config_table_id",11L),("column_name","unit_id"),
             ("logical_type","int64"),("control_kind","CascadeTree"),
             ("control_detail","""{"sourceMode":"selfTree","selfTree":{"table":"department","parentField":"parent_id"}}""")));
+        f.Add("config_column",Row(("id",64L),("yz_project_id",1L),("config_table_id",11L),("column_name","unit_name"),
+            ("logical_type","string")));
+        AddSelectionProjection(f, 74, 32, 64);
         var detail=JsonSerializer.Serialize(new { pageId=(string?)null,nameField,buttonText="选部门",orderBy="id DESC" });
         var patch=new Dictionary<string,object?>{{"control_detail",detail}};
         await f.Session.InTransactionAsync(async()=>
@@ -658,6 +661,8 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 12L), ("type", pageType)));
         f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 12L),
             ("column_name", "name"), ("logical_type", "string")));
+        AddSelectionProjection(f, 74, 36, 62);
+        AddSelectionProjection(f, 75, 37, 65);
         var source = f.Get("config_column", 20);
         var multi = pageType == 2;
         source["control_kind"] = kind;
@@ -745,6 +750,8 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 12L), ("type", pageType)));
         f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 12L),
             ("column_name", "name"), ("logical_type", "string")));
+        AddSelectionProjection(f, 74, 36, 62);
+        AddSelectionProjection(f, 75, 37, 65);
         f.Add("config_page", Row(("id", 38L), ("yz_project_id", 1L), ("config_table_id", 10L), ("yz_admin_type_id", 90L)));
         f.Add("config_page", Row(("id", 39L), ("yz_project_id", 1L), ("config_table_id", 10L), ("yz_admin_type_id", 90L)));
         const string pinned = """{"pageId":"36","buttonText":"选部门"}""";
@@ -789,6 +796,80 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("""{"pageId":"999"}""", f.Get("config_page_column", 42)["control_detail"]);
     }
 
+    /// <summary>字段存在还须在实际目标页可读，否则保存与批量预检一起拒绝。</summary>
+    [Theory]
+    [InlineData("SelectPage", 1, "absent")]
+    [InlineData("SelectPage", 1, "hidden")]
+    [InlineData("MultiSelectPage", 2, "deleted")]
+    [InlineData("MultiSelectPage", 2, "virtual")]
+    public async Task Selection_configuration_requires_readable_target_labels(string kind, int pageType, string shape)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = pageType;
+        var column = f.Get("config_column", 20);
+        var multi = pageType == 2;
+        column["control_kind"] = kind;
+        column["column_name"] = multi ? "department_ids" : "department_id";
+        column["column_type"] = multi ? "nvarchar" : "bigint";
+        column["logical_type"] = multi ? "string" : "int64";
+        column["control_detail"] = """{"pageId":"32","nameField":"name"}""";
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "short_name"), ("logical_type", "string"), ("is_virtual_column", shape == "virtual" ? 1 : 0)));
+        if (shape != "absent")
+        {
+            AddSelectionProjection(f, 74, 32, 63);
+            var projection = f.Get("config_page_column", 74);
+            projection["is_in_grid"] = shape == "hidden" ? 0 : 1;
+            // 物理页面开关应覆盖同时存在的旧显示标志。
+            projection["is_show"] = 1;
+            if (shape == "deleted") projection["delete_no"] = DateTime.UtcNow;
+        }
+        const string detail = """{"pageId":"32","nameField":"short_name"}""";
+        var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
+        Task<bool> Save(string table, long id) => f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+            return true;
+        });
+        var before = f.Snapshot();
+        const string reason = "目标页面未开放读取显示字段：short_name";
+        foreach (var (table, id) in new[] { ("config_column", 20L), ("config_page_column", 40L) })
+        {
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(table, id));
+            Assert.Contains(reason, failure.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var request = JsonSerializer.SerializeToElement(new
+        {
+            config_table_id = "10",
+            content = JsonSerializer.Serialize(new[] { new
+            {
+                name = "部门", columnName = multi ? "selected_ids" : "selected_id", columnType = multi ? "nvarchar" : "bigint",
+                columnLength = multi ? "500" : "", controlKind = kind, controlDetail = new { pageId = "32", nameField = "short_name" }
+            } })
+        });
+        var invalid = await workbench.PreviewBatchColumnsAsync(request);
+        Assert.False(invalid.Valid);
+        Assert.Contains(reason, Assert.Single(invalid.Rows[0].Errors).Message);
+        await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(request));
+        Assert.Equal(before, f.Snapshot());
+
+        if (shape == "absent") AddSelectionProjection(f, 74, 32, 63);
+        var current = f.Get("config_page_column", 74);
+        current["delete_no"] = null;
+        current["is_in_grid"] = 0;
+        current["is_in_edit"] = 1;
+        f.Get("config_column", 63)["is_virtual_column"] = 0;
+        await Save("config_column", 20);
+        await Save("config_page_column", 40);
+        Assert.True((await workbench.PreviewBatchColumnsAsync(request)).Valid);
+        await workbench.SaveBatchColumnsAsync(request);
+        Assert.Equal(detail, f.Get("config_page_column", 40)["control_detail"]);
+    }
+
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>
     private static void AddSelectionTargets(Fixture fixture)
     {
@@ -798,7 +879,13 @@ public sealed partial class ConfigurationMaterializedValueTests
         fixture.Add("config_page",Row(("id",34L),("yz_project_id",1L),("config_table_id",11L),("delete_no",DateTime.UtcNow)));
         fixture.Add("config_column",Row(("id",61L),("yz_project_id",1L),("config_table_id",11L),("column_name","id"),("logical_type","int64")));
         fixture.Add("config_column",Row(("id",62L),("yz_project_id",1L),("config_table_id",11L),("column_name","name"),("logical_type","string")));
+        AddSelectionProjection(fixture, 70, 32, 62);
     }
+
+    /// <summary>按原物理可见标志为合成字典登记实际页面回执字段。</summary>
+    private static void AddSelectionProjection(Fixture fixture, long id, long pageId, long columnId) =>
+        fixture.Add("config_page_column", Row(("id", id), ("yz_project_id", 1L), ("config_page_id", pageId),
+            ("config_column_id", columnId), ("is_in_grid", 1), ("is_in_edit", 0)));
 
 
     [Theory]

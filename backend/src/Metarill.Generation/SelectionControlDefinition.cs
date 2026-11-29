@@ -16,7 +16,7 @@ internal sealed record SelectionControlDefinition(string PageId,string NameField
     }
 
     /// <summary>原弹窗及打包预检共用目标。普通列表不能回传单选结果，多选回执也不能写入单值字段。</summary>
-    internal static (SelectionControlDefinition Definition, TableModel Table, PageModel Page) ResolveTarget(
+    internal static (SelectionControlDefinition Definition, TableModel Table, PageModel Page, ColumnModel Name) ResolveTarget(
         GenerationModel model, ColumnModel column, PageColumnMetadata? settings)
     {
         var source = column.Source;
@@ -38,7 +38,10 @@ internal sealed record SelectionControlDefinition(string PageId,string NameField
         var targetPage = target.Pages.Single(page => page.Source.Id == effective.PageId);
         if (targetPage.Source.Extra.GetValueOrDefault("type").ToString() != mode.ToString(CultureInfo.InvariantCulture))
             throw new InvalidOperationException(mode == 1 ? "单选控件的目标页面必须是单选页。" : "多选控件的目标页面必须是多选页。");
-        return (FromDetail(effective), target, targetPage);
+        var name = targetPage.Readable.SingleOrDefault(column =>
+            column.Source.ColumnName == effective.NameField || column.JsonName == effective.NameField)
+            ?? throw new InvalidOperationException("选择页目标页面未开放读取显示字段：" + effective.NameField);
+        return (FromDetail(effective), target, targetPage, name);
     }
 
     private static SelectionControlDefinition FromDetail(SelectionControlDetail detail) =>

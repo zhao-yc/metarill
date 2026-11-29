@@ -198,6 +198,37 @@ public sealed class SelectionNameFilterCompilationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>完整包预检与原弹窗都绑定实际目标页的返回列，隐藏名称不能发布。</summary>
+    [Fact]
+    public async Task Ordinary_single_publish_requires_the_name_in_the_actual_target_projection()
+    {
+        var catalog = PublishedScalarCatalog();
+        var source = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == "21");
+        source.Extra.Remove("isSearch");
+        var target = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "202");
+        target.Extra["isInGrid"] = JsonSerializer.SerializeToElement(0);
+        target.Extra["isInEdit"] = JsonSerializer.SerializeToElement(false);
+        const string expected = "目标页面未开放读取显示字段：name";
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-single-name-projection");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var model = GenerationModel.Create(catalog, "Example.SingleNameProjection");
+            Assert.Contains(GenerationCapabilityAudit.Collect(model), gap => gap.PageId == "101" &&
+                gap.Column == "group_id" && gap.Reason.Contains(expected, StringComparison.Ordinal));
+            Assert.Contains(expected, Assert.Throws<InvalidOperationException>(() =>
+                new CSharpGenerator().Generate(catalog, directory, model.Namespace)).Message);
+            Assert.Contains(expected, Assert.Throws<InvalidOperationException>(() =>
+                new ApplicationPackager().Create(catalog, directory, model.Namespace, NonRedundantApplicationFixture.Root())).Message);
+            Assert.False(Directory.Exists(directory));
+            target.Extra["isInEdit"] = JsonSerializer.SerializeToElement(true);
+            new CSharpGenerator().Generate(catalog, directory, model.Namespace);
+            var vue = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-101.vue"));
+            Assert.Contains("selected-name-field=\"name\"", vue);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>原单选按实际物理父字典筛选已维护的名称副本，弹窗和 Excel 保留同一发布范围。</summary>
     [Theory]
     [InlineData(false)]

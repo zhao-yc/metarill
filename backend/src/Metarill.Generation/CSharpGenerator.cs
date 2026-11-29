@@ -237,8 +237,8 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
                     if (!catalog.ConfigColumns.Any(x => x.Id == field.ConfigColumnId && x.ConfigTableId == table.Id)) throw new InvalidOperationException("页面字段跨表引用无效。");
                 bool Has(ColumnModel c, Func<PageColumnMetadata, bool> predicate) => fields.Any(f => f.ConfigColumnId == c.Source.Id && predicate(f));
                 var pageColumns = columns.OrderBy(c => fields.FirstOrDefault(f => f.ConfigColumnId == c.Source.Id)?.SortNo ?? int.MaxValue).ThenBy(c => c.Source.ColumnName, StringComparer.Ordinal).ToArray();
-                var readable = pageColumns.Where(c => !c.IsLayoutOnly && (c.IsId || Has(c, f => InGrid(f) || InEdit(f)))).ToArray();
-                var writable = pageColumns.Where(c => table.IsView == 0 && !c.IsLayoutOnly && !c.IsSystem && !Enabled(c.Source.Extra, "isJoinColumn") && Has(c, f => InEdit(f) && !Enabled(f.Extra, "isReadOnly"))).ToArray();
+                var readable = pageColumns.Where(c => !c.IsLayoutOnly && (c.IsId || Has(c, f => f.IsVisibleInGrid() || f.IsVisibleInEdit()))).ToArray();
+                var writable = pageColumns.Where(c => table.IsView == 0 && !c.IsLayoutOnly && !c.IsSystem && !Enabled(c.Source.Extra, "isJoinColumn") && Has(c, f => f.IsVisibleInEdit() && !Enabled(f.Extra, "isReadOnly"))).ToArray();
                 var search = columns.Where(c => Has(c, f => Enabled(f.Extra, "isSearch") || Enabled(f.Extra, "isInFilter"))).ToArray();
                 var sortable = columns.Where(c => Has(c, f => Enabled(f.Extra, "isSort") || Enabled(c.Source.Extra, "isSort"))).ToArray();
                 // 功能表的原入口是无实体详情。条件和排序由下拉的真实目标页承担。
@@ -258,7 +258,9 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
                     scopes = [..scopes, (viewProject, "project")];
                 }
                 ValidateOrderBy(page.OrderBy, columns);
-                var compiledPage = new PageModel(page, Pascal(table.TableName) + "Page" + page.Id, readable, writable, search, sortable, scopes, pageColumns.Where(c => Has(c, InGrid)).ToArray(), pageColumns.Where(c => Has(c, InEdit)).ToArray()){Condition=condition};
+                var compiledPage = new PageModel(page, Pascal(table.TableName) + "Page" + page.Id, readable, writable, search, sortable, scopes,
+                    pageColumns.Where(c => Has(c, f => f.IsVisibleInGrid())).ToArray(),
+                    pageColumns.Where(c => Has(c, f => f.IsVisibleInEdit())).ToArray()){Condition=condition};
                 if(table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table)&&scopes.Any(scope=>scope.Source=="parent")&&
                     GlobalSingleRelationTarget.HasExplicitListReference(catalog,table,page)&&
                     GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,page) is not null)
@@ -304,10 +306,7 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
             result.Add((column, match.Groups[2].Value.Equals("desc", StringComparison.OrdinalIgnoreCase)));
         }
         return result;
-    }    private static bool InGrid(PageColumnMetadata field) => field.Extra.ContainsKey("isInGrid") ? Enabled(field.Extra, "isInGrid") : field.IsShow == 1;
-    /// <summary>兼容原平台编辑可见标志。</summary>
-    /// <summary>兼容元数据数字或布尔开关。</summary>
-    private static bool InEdit(PageColumnMetadata field) => field.Extra.ContainsKey("isInEdit") ? Enabled(field.Extra, "isInEdit") : field.IsEdit == 1;
+    }
     /// <summary>兼容元数据数字或布尔开关。</summary>
     internal static bool Enabled(Dictionary<string, JsonElement> extra, string key) => extra.TryGetValue(key, out var value) && (value.ValueKind == JsonValueKind.True || value.ToString() == "1");
     /// <summary>把数据库名称转换为稳定的类型成员名称。</summary>

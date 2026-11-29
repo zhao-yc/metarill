@@ -52,7 +52,10 @@ internal static class ConfigurationSelectionRules
             SqlRowStore.Id(await ReadPageAsync(PageId(original.PageId)), "config_table_id") != tableId)
             throw new BusinessRuleException("选择页的页面覆盖必须沿用原目标表。");
 
-        await RequireDisplayFieldAsync(store, project, target, tableId, detail.NameField, "选择页", token);
+        if (target.IsFunctionTable == 1)
+            throw new BusinessRuleException("功能表没有可选择的记录。");
+        var (display, columns) = await ReadDisplayFieldAsync(store, project, target, tableId, detail.NameField, "选择页", token);
+        await RequireProjectedDisplayFieldAsync(store, project, target, pageId, display, columns, token);
         return target;
 
         async Task<Dictionary<string, object?>> ReadPageAsync(long id) =>
@@ -67,15 +70,37 @@ internal static class ConfigurationSelectionRules
         value == id.ToString(CultureInfo.InvariantCulture)
             ? id : throw new BusinessRuleException("选择页配置缺少有效目标页面。");
 
-    /// <summary>下拉和选择页都可显示既有级联或多值派生列，使用相同扩展规则。</summary>
-    internal static async Task RequireDisplayFieldAsync(SqlRowStore store, long project, TableMetadata target,
-        long tableId, string nameField, string label, CancellationToken token)
+    /// <summary>下拉和选择页都可引用既有物理或派生列，选择弹窗另需有效页的可读投影。</summary>
+    internal static Task RequireDisplayFieldAsync(SqlRowStore store, long project, TableMetadata target,
+        long tableId, string nameField, string label, CancellationToken token) =>
+        ReadDisplayFieldAsync(store, project, target, tableId, nameField, label, token);
+
+    private static async Task<(ColumnMetadata Display, ColumnMetadata[] Columns)> ReadDisplayFieldAsync(
+        SqlRowStore store, long project, TableMetadata target, long tableId, string nameField, string label, CancellationToken token)
     {
         var columns = await store.ReadForUpdateAsync("config_column",
             new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
-        if (!columns.Any(column => SqlRowStore.Text(column, "column_name") == nameField) &&
-            !RelationStorageColumns.Expand(target, columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>))
-                .Any(column => column.ColumnName == nameField))
+        var declared = columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+        var display = declared.FirstOrDefault(column => column.ColumnName == nameField) ??
+            RelationStorageColumns.Expand(target, declared).FirstOrDefault(column => column.ColumnName == nameField) ??
             throw new BusinessRuleException(label + "显示字段在目标表中不存在：" + nameField);
+        return (display, declared);
+    }
+
+    /// <summary>主键由目标页隐式返回。其它字段须有同项目活动映射并参与列表或详情投影。</summary>
+    private static async Task RequireProjectedDisplayFieldAsync(SqlRowStore store, long project, TableMetadata table,
+        long pageId, ColumnMetadata display, ColumnMetadata[] columns, CancellationToken token)
+    {
+        var error = "选择页目标页面未开放读取显示字段：" + display.ColumnName;
+        if (display.IsVirtualColumn != 0 || table.IsRongyu == 0 && display.ControlKind is ("Title" or "Tab") &&
+            MetadataStoragePolicy.Compile(table, columns).Kind(display) == MetadataFieldStorage.Layout)
+            throw new BusinessRuleException(error);
+        if (display.ColumnName == "id") return;
+        if (!long.TryParse(display.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var fieldId))
+            throw new BusinessRuleException(error);
+        var projections = await store.ReadForUpdateAsync("config_page_column",
+            new Dictionary<string, object?> { ["config_page_id"] = pageId, ["config_column_id"] = fieldId, ["yz_project_id"] = project }, token);
+        if (!projections.Select(MetadataRepository.DecodeRow<PageColumnMetadata>).Any(field => field.IsVisibleInGrid() || field.IsVisibleInEdit()))
+            throw new BusinessRuleException(error);
     }
 }

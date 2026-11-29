@@ -13,11 +13,9 @@ internal static class OriginalUniappDetailSelection
     {
         var functionSelection=c.Table.Source.IsFunctionTable==1&&f.Column.Source.ControlKind=="SelectPage"
             ?FunctionTableSelectionCompilation.Resolve(c.Model,c.Table,c.Page,f.Column):null;
-        var (definition,targetTable,targetPage)=functionSelection is {} knownTarget
-            ? (knownTarget.Definition,knownTarget.Target,knownTarget.Page)
+        var (definition,targetTable,targetPage,targetName)=functionSelection is {} knownTarget
+            ? (knownTarget.Definition,knownTarget.Target,knownTarget.Page,knownTarget.Name)
             : SelectionControlDefinition.ResolveTarget(c.Model,f.Column,f.Settings);
-        var nameField=definition.NameField; var targetName=functionSelection?.Name??targetTable.Columns.SingleOrDefault(column=>column.Source.ColumnName==nameField||column.JsonName==nameField);
-        if(targetName is null||!targetPage.Readable.Any(column=>column.Source.Id==targetName.Source.Id))throw new InvalidOperationException("原选择页名称列未开放读取。");
         var button=definition.ButtonText; var id=f.Column.Source.Id; var field=f.Column.JsonName; var display=c.DisplayField(f.Column,targetName.Source.ColumnName); var component="OriginalSelection"+id;
         c.Import(component,$"@/pages/yzp/{targetTable.Source.TableName}-list-{targetPage.Source.Id}.vue");
         var multi=SelectionPageRenderer.Enabled(targetPage);
