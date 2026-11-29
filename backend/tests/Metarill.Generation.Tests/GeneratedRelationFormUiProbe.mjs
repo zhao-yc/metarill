@@ -7,6 +7,9 @@ const row=(value,name)=>({id:value,value,name,text:name})
 for(const kind of ['detail','list']){
  const source=await readFile(join(root,'frontend/pages/yzp/relation_source-'+kind+'-201.vue'),'utf8')
  const f=mountGenerated(source,kind==='list'?{parent_id:parent,is_son_page:true}:{},kind==='detail'?{id,parent_id:parent}:undefined)
+ const selected=()=>f.requests.filter(entry=>entry.options.url.endsWith(endpoint+'/selected'))
+ const pages=()=>f.requests.filter(entry=>entry.options.url.endsWith(endpoint+'/page'))
+ const form={allowed:"甲%_'",minimum:'9007199254743000'}
  try{
   if(kind==='detail'){
    f.respond(f.requests.find(entry=>entry.options.url.includes('/detail/')),{id,name:'来源',targetId:id,allowed:"甲%_'",minimum:'9007199254743000'})
@@ -16,12 +19,14 @@ for(const kind of ['detail','list']){
    assert.equal(f.state.formParametersName,undefined)
    assert.match(source,/v-model='filters\.allowed'/)
    assert.match(source,/v-model='filters\.minimum'/)
-   Object.assign(f.state.filters,{targetId:id,allowed:"甲%_'",minimum:'9007199254743000',password:'不发送'})
    await f.flush()
+   assert.deepEqual(plain(f.state.filters),{targetId:id,...form})
+   assert.deepEqual(plain(f.pages()[0].options.data.filters),{targetId:id,...form})
+   assert.equal(selected().length,1,'初始化只在完整默认条件可用后回读一次')
+   assert.equal(pages().length,0,'页初始化由已选回读提供标签')
+   f.state.filters.password='不发送'
   }
-  const selected=()=>f.requests.filter(entry=>entry.options.url.endsWith(endpoint+'/selected')),pages=()=>f.requests.filter(entry=>entry.options.url.endsWith(endpoint+'/page'))
   const initial=selected().at(-1);assert(initial,kind+'应在真实父范围中独立读回已选')
-  const form={allowed:"甲%_'",minimum:'9007199254743000'}
   const values=request=>kind==='detail'?request.options.data.formParameters.relationSource:request.options.data.formParameters
   assert.deepEqual(plain(initial.options.data.formParameters),kind==='detail'?{relationSource:form}:form)
   assert.equal(initial.options.data.parentId,parent);assert.deepEqual(plain(initial.options.data.selectedIds),[id])

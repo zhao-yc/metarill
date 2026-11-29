@@ -34,6 +34,8 @@ export function createOriginalRemoteOptionsMixin(definitions = [], owner = 'enti
   data() { return { originalRemoteOptions: Object.fromEntries(definitions.map(definition => [definition.id, initial()])) } },
   created() {
    this._originalRemoteAlive = true; this._originalRemoteControllers = new Map(); this._originalRemoteOpened = new Set(); this._originalRemoteMessages = new Map()
+   // 列表的首次 initLists 负责用整组默认筛选读回，详情仍按实体变化实时读取。
+   const canWatch = () => this._originalRemoteAlive && (owner !== 'filters' || !this._originalListApplyingDefaults)
    for (const definition of definitions) {
     const controller = createRemoteRelationOptions({ request: options => yzp.request(options), getContext: () => this.originalRemoteContext(definition), onChange: state => {
      if (!this._originalRemoteAlive) return
@@ -46,9 +48,9 @@ export function createOriginalRemoteOptionsMixin(definitions = [], owner = 'enti
      }
     } })
     this._originalRemoteControllers.set(definition.id, controller)
-    this.$watch(() => this[owner]?.[definition.field], value => { if (this._originalRemoteAlive) controller.setValue(value) }, { deep: true, flush: 'sync' })
+    this.$watch(() => this[owner]?.[definition.field], value => { if (canWatch()) controller.setValue(value) }, { deep: true, flush: 'sync' })
     this.$watch(() => JSON.stringify(this.originalRemoteContext(definition)), () => {
-     if (!this._originalRemoteAlive) return
+     if (!canWatch()) return
      this.originalRemoteOptions[definition.id].revision++; this._originalRemoteOpened.delete(definition.id); this._originalRemoteMessages.delete(definition.id)
      controller.setValue(this[owner]?.[definition.field])
     }, { flush: 'sync' })

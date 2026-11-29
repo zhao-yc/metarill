@@ -147,7 +147,16 @@ public sealed class FormConditionGenerationTests
         foreach(var column in catalog.ConfigColumns.Where(column=>column.Id is "27" or "28"))column.Extra["isAutoPostBack"]=JsonSerializer.SerializeToElement(1);
         catalog.ConfigColumns.Single(column=>column.Id=="25").Extra["isAutoPostBackQuery"]=JsonSerializer.SerializeToElement(1);
         foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigColumnId is "25" or "27" or "28"))
+        {
             field.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+            // 关系列排在依赖字段之前，首次已选回读必须等整组默认条件应用完毕。
+            field.Extra["queryDefaultValue"] = JsonSerializer.SerializeToElement(field.ConfigColumnId switch
+            {
+                "25" => "9007199254740993",
+                "27" => "甲%_'",
+                _ => "9007199254743000"
+            });
+        }
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-form-list-ui");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
