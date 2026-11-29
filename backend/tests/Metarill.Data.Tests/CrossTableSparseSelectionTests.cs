@@ -68,6 +68,29 @@ public sealed class CrossTableSparseSelectionTests
         Assert.Throws<ArgumentException>(()=>numeric.PackValidatedKeys(["001"]));
     }
 
+    /// <summary>只有类型正确的实际替换才跳过原字典路径，坏存储仍由原计划拒绝。</summary>
+    [Fact]
+    public void Single_new_node_replaces_only_the_stored_terminal_or_a_shallower_node()
+    {
+        var catalog=Catalog("string",true);
+        catalog.ConfigColumns.Single(column=>column.ColumnName=="area_id").LogicalType="int64";
+        var plan=CrossTableSparseSelection.Compile(catalog.ConfigTables[0],"3",catalog.ConfigColumns)
+            .WithTextKeys([true,false,true]);
+        var leaf=plan.PackValidatedKeys(["001","21","城-A "]);
+        Assert.True(plan.ReplacesStoredSelection(leaf,2,"城-A"));
+        Assert.False(plan.ReplacesStoredSelection(leaf,2,"城-A "));
+        Assert.False(plan.ReplacesStoredSelection(leaf,2,null));
+        Assert.False(plan.ReplacesStoredSelection(leaf,2,"  "));
+        Assert.False(plan.ReplacesStoredSelection(leaf,1,22L));
+        var area=plan.PackValidatedKeys(["001","21"]);
+        Assert.True(plan.ReplacesStoredSelection(area,2,"城-B"));
+        Assert.True(plan.ReplacesStoredSelection(area,1,22L));
+        Assert.False(plan.ReplacesStoredSelection(area,1,"22"));
+        var corrupt=leaf.ToDictionary();
+        corrupt["area_id"]=21L;
+        Assert.Throws<InvalidOperationException>(()=>plan.ReplacesStoredSelection(corrupt,2,"城-B"));
+    }
+
     /// <summary>已有来源只有末级列时，只预览增加两个可空ID位；不写数据库、不删除历史显示列。</summary>
     [Theory][InlineData("string")][InlineData("int64")]
     public void Schema_preview_adds_only_nullable_id_slots_and_keeps_original_catalog(string type)

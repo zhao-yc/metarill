@@ -805,6 +805,7 @@ public sealed class CrossTableExcelPublicationTests
     [InlineData(1)]
     [InlineData(0)]
     [InlineData(0,"Text")]
+    [InlineData(0,"TextArea",true)]
     [InlineData(1,"TextArea")]
     [InlineData(1,"")]
     [InlineData(1,"TextArea",true)]
@@ -848,8 +849,12 @@ public sealed class CrossTableExcelPublicationTests
                 public sealed partial class AuxEditSourceService
                 {
                     public static object? Observed { get; private set; }
+                    public static bool CancelReplacement { get; set; }
                     partial void BeforeSave(Entities.AuxEditSource entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
-                        => Observed=entity;
+                    {
+                        Observed=entity;
+                        if(CancelReplacement)entity.PlaceId=default;
+                    }
                 }
                 """);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
@@ -862,7 +867,19 @@ public sealed class CrossTableExcelPublicationTests
             await Check("""{"id":"51","countryId":null,"areaId":null,"placeId":null}""",null,null,null);
             await Check("""{"id":"51","name":"只改标题"}""",11,21,31,touchesCascade:false);
             if(redundant==0)
+            {
                 await Check("""{"id":"51","countryId":"12","areaId":"21","placeId":"32"}""",12,22,32,storedAreaOnly:true);
+                await Check("""{"id":"51","placeId":"32"}""",12,22,32,omitStoredLeaf:true);
+                await Check("""{"id":"51","placeId":"32"}""",12,22,32,storedAreaOnly:true);
+                if(middleKind is not null)
+                    await Check("""{"id":"51","areaId":"22"}""",12,22,null,storedAreaOnly:true);
+                await Check("""{"id":"51","placeId":"31"}""",null,null,null,omitStoredLeaf:true,expectMissing:true);
+                await Check("""{"id":"51","placeId":null}""",null,null,null,omitStoredLeaf:true,expectMissing:true);
+                await Check("""{"id":"51","countryId":"12"}""",null,null,null,omitStoredLeaf:true,expectMissing:true);
+                await Check("""{"id":"51","placeId":"999"}""",null,null,null,expectMissing:true);
+                await Check("""{"id":"51","placeId":"32"}""",11,21,null,cancelReplacement:true);
+                await Check("""{"id":"51","placeId":"32"}""",null,null,null,omitStoredLeaf:true,expectMissing:true,cancelReplacement:true);
+            }
             if(middleKind is not null)
             {
                 await Check("""{"id":"51","areaId":"23"}""",11,23,null);
@@ -874,7 +891,8 @@ public sealed class CrossTableExcelPublicationTests
             else
                 await Check("""{"id":"51","areaId":"23","placeId":"31"}""",11,21,31);
 
-            async Task Check(string request,long? country,long? area,long? place,bool touchesCascade=true,bool storedAreaOnly=false)
+            async Task Check(string request,long? country,long? area,long? place,bool touchesCascade=true,bool storedAreaOnly=false,
+                bool omitStoredLeaf=false,bool expectMissing=false,bool cancelReplacement=false)
             {
                 var actor=new RuntimeActor(901,"根下拉保存",false,catalog.YzProjectId,"5");
                 var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
@@ -884,14 +902,23 @@ public sealed class CrossTableExcelPublicationTests
                 if(!storedAreaOnly)Seed("Area",21,"区甲","AuxEditCountryId",11);
                 Seed("Area",22,"区乙","AuxEditCountryId",12);
                 Seed("Area",23,"区丙","AuxEditCountryId",11);
-                Seed("Place",31,"城甲","AuxEditAreaId",21);Seed("Place",32,"城乙","AuxEditAreaId",22);
+                if(!omitStoredLeaf)Seed("Place",31,"城甲","AuxEditAreaId",21);
+                Seed("Place",32,"城乙","AuxEditAreaId",22);
                 runtime.Add("AuxEditSource",new Dictionary<string,object?>{["Id"]=51L,["Name"]="旧行",
                     ["YzProjectId"]=catalog.YzProjectId,["CountryId"]=redundant==0?null:11L,
                     ["AreaId"]=storedAreaOnly||redundant==1?21L:null,["PlaceId"]=storedAreaOnly?null:31L});
+                var service=assembly.GetType(ns+".Generated.Services.AuxEditSourceService",true)!;
+                service.GetProperty("CancelReplacement")!.SetValue(null,cancelReplacement);
+                if(expectMissing)
+                {
+                    var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>runtime.Update(request));
+                    Assert.Contains(cancelReplacement?"原级联路径已失效":"节点不存在",error.Message);
+                    Assert.Null(guard.Validation);
+                    return;
+                }
                 Assert.Same(guard.Stop,await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update(request)));
                 Assert.Equal(RecordMutationOperation.Update,guard.Validation!.Operation);
                 Assert.Equal(touchesCascade,guard.Validation.SubmittedFields.Contains("place_id"));
-                var service=assembly.GetType(ns+".Generated.Services.AuxEditSourceService",true)!;
                 var entity=service.GetProperty("Observed")!.GetValue(null)!;
                 Assert.Equal(redundant==0&&(area is not null||place is not null)?null:country,Id("CountryId"));
                 Assert.Equal(redundant==0&&place is not null?null:area,Id("AreaId"));

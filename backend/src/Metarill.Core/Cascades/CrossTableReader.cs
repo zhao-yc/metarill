@@ -79,7 +79,16 @@ public sealed partial class CrossTableReader
         PathByKeyAsync(deepest,id?.ToString(CultureInfo.InvariantCulture),cancellationToken);
 
     /// <summary>按层验证业务键，不将文本键转为数字或修剪。</summary>
-    public async Task<CrossTablePath> PathByKeyAsync(int deepest,string? id,CancellationToken cancellationToken=default)
+    public async Task<CrossTablePath> PathByKeyAsync(int deepest,string? id,CancellationToken cancellationToken=default)=>
+        await ReadPathAsync(deepest,id,cancellationToken)??
+            throw new InvalidOperationException("跨表级联节点不存在、已删除或不在当前可读范围。");
+
+    /// <summary>替换已存选择时允许旧节点缺失；查询错误、键值冲突和权限错误仍中止写入。</summary>
+    public Task<CrossTablePath?> TryExistingPathByKeyAsync(int deepest,string id,CancellationToken cancellationToken=default)=>
+        ReadPathAsync(deepest,id,cancellationToken);
+
+    /// <summary>空结果只表示真实路径上有节点缺失，不能以半条路径继续。</summary>
+    private async Task<CrossTablePath?> ReadPathAsync(int deepest,string? id,CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();if(deepest<0||deepest>=levels.Length)throw new ArgumentException("跨表级联层号越界。");
         for(var index=0;index<=deepest;index++)authorize(index);
@@ -87,7 +96,9 @@ public sealed partial class CrossTableReader
         for(var index=deepest;index>=0;index--)
         {
             cancellationToken.ThrowIfCancellationRequested();if(!ValidKey(current,levels[index].TextKey))throw new InvalidOperationException("跨表路径主键无效。");
-            var row=await find(index,current,cancellationToken);if(row is null||row.Key!=current)throw new InvalidOperationException("跨表级联节点不存在、已删除或不在当前可读范围。");
+            var row=await find(index,current,cancellationToken);
+            if(row is null)return null;
+            if(row.Key!=current)throw new InvalidOperationException("跨表级联节点不存在、已删除或不在当前可读范围。");
             path[index]=new(row.Key,row.Name??"",levels[index].Key);
             if(index>0)current=Parent(index-1,row.ParentKey)??throw new InvalidOperationException("跨表级联父链缺失。");
         }

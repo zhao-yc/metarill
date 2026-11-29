@@ -97,14 +97,28 @@ public sealed class CrossTableSparseSelection
         for(var index=0;index<Slots.Count;index++)
         {
             var slot=Slots[index];var value=values[slot.ColumnName];if(value is null||slot.LogicalType=="string"&&value is "")continue;
-            string id;
-            if(slot.LogicalType=="int64"&&value is long number&&number>0)id=number.ToString(CultureInfo.InvariantCulture);
-            else if(slot.LogicalType=="string"&&value is string text&&CrossTableReader.ValidKey(text,TextKeys[index]))id=text;
-            else throw new InvalidOperationException("稀疏级联已存主键类型或规范格式无效。");
+            var id=ValidSlotKey(index,value)??throw new InvalidOperationException("稀疏级联已存主键类型或规范格式无效。");
             if(result is not null)throw new InvalidOperationException("稀疏级联多层同时有值，无法无歧义恢复所选节点。");result=new(index,id);
         }
         return result;
     }
+
+    /// <summary>一个明确的新节点只有替换已存末端或选到更深层时，才可省略原字典路径。</summary>
+    public bool ReplacesStoredSelection(IReadOnlyDictionary<string,object?> original,int level,object? value)
+    {
+        if(level<0||level>=Slots.Count||ValidSlotKey(level,value) is not{} key)return false;
+        return ReadStoredKey(original) is{} selected&&(level>selected.Level||
+            level==selected.Level&&!string.Equals(key,selected.Id,StringComparison.Ordinal));
+    }
+
+    /// <summary>目标键与实际槽位类型一致，文本键保留精确值，普通主键仍采用规范整数。</summary>
+    private string? ValidSlotKey(int level,object? value)=>Slots[level].LogicalType switch
+    {
+        "int64" when value is long number&&number>0=>number.ToString(CultureInfo.InvariantCulture),
+        "string" when value is string text&&CrossTableReader.ValidKey(text,TextKeys[level])=>text,
+        _=>null
+    };
+
     private void RequireNumericPlan()
     {
         if(TextKeys.Contains(true))throw new InvalidOperationException("混合级联路径须使用逐层键接口。");

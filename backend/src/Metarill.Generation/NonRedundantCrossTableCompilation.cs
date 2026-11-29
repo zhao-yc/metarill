@@ -67,7 +67,7 @@ internal static class NonRedundantCrossTableCompilation
     internal static string PackCall(GenerationModel model,TableModel table,PageModel page)=>table.Source.IsRongyu!=0?"":string.Concat(CrossTableWriteCompilation.ForService(model,table,page).Where(plan=>SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null).Select(plan=>$"        PackCross{page.Source.Id}_{plan.Read.Source.Source.Id}(entity,submitted);\n"))+SharedCrossTableSparseRenderer.PackCall(model,table,page);
     /// <summary>复制只接受可唯一恢复的旧存储，不能把多位非空历史数据静默选成最深位。</summary>
     internal static string ValidateCopy(GenerationModel model,TableModel table,PageModel page)=>table.Source.IsRongyu!=0?"":string.Concat(CrossTableWriteCompilation.ForService(model,table,page).Where(plan=>SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null).Select(plan=>$"        _=CrossStorage{page.Source.Id}_{plan.Read.Source.Source.Id}.ReadStored{(plan.Read.HasTextKeys?"Key":"")}(new Dictionary<string,object?>{{{string.Join(",",plan.Levels.Select(level=>"["+Literal(level.Id.Source.ColumnName)+"]=source."+level.Id.Property))}}});\n"))+SharedCrossTableSparseRenderer.CopyValidation(model,table,page);
-    /// <summary>局部更新先恢复原逻辑值。整页提交仍携带原下级时，用旧路径比较其独立上级输入。</summary>
+    /// <summary>局部更新先尝试恢复原逻辑值；已证明的新选择独立于缺失的旧路径。</summary>
     internal static string HydrateCall(GenerationModel model,TableModel table,PageModel page,bool operationAware)
     {
         if(table.Source.IsRongyu!=0)return "";var result=new StringBuilder();
@@ -78,6 +78,7 @@ internal static class NonRedundantCrossTableCompilation
             // 整页保存若重发实际存储的下级，先还原其上级。更深的新选择直接校验新路径。
             var context="";
             var ancestors=CrossTableWriteRenderer.EditableAncestorIndices(page,plan);
+            var ordinaryUpdate=operationAware?"authorizationOperation != RecordMutationOperation.Import && ":"";
             if(ancestors.Length>0)
             {
                 var retained=Enumerable.Range(ancestors[0]+1,plan.Levels.Count-ancestors[0]-1)
@@ -90,13 +91,48 @@ internal static class NonRedundantCrossTableCompilation
                     var noReplacement=replacement.Length==0?"":$" && !({string.Join(" || ",replacement)})";
                     return $"(({string.Join(" || ",edits)}) && {CrossTableWriteRenderer.HasNode(level.Id,"entity."+level.Id.Property)} && request.{level.Id.Property}.IsSpecified && entity.{level.Id.Property} == request.{level.Id.Property}.Value{noReplacement})";
                 }).ToArray();
-                var imports=operationAware?"authorizationOperation != RecordMutationOperation.Import && ":"";
                 if(retained.Length>0)
-                    context=$" || ({imports}({string.Join(" || ",retained)}))";
+                    context=$" || ({ordinaryUpdate}({string.Join(" || ",retained)}))";
             }
-            result.AppendLine($"        if(({any})&&!({all}){context})await HydrateStoredCross{page.Source.Id}_{plan.Read.Source.Source.Id}Async(entity,actor,cancellationToken);");
+            var suffix=page.Source.Id+"_"+plan.Read.Source.Source.Id;
+            result.AppendLine($"        IReadOnlyDictionary<string,object?>? missingCrossOriginal{suffix}=null;")
+                .AppendLine($"        if(({any})&&!({all}){context})")
+                .AppendLine("        {")
+                .AppendLine("            var requestedCrossNodes = new List<(int Level,object? Key)>();");
+            for(var index=0;index<plan.Levels.Count;index++)
+            {
+                var level=plan.Levels[index];
+                if(available.Contains(level))
+                    result.AppendLine($"            if({ordinaryUpdate}request.{level.Id.Property}.IsSpecified)requestedCrossNodes.Add(({index},request.{level.Id.Property}.Value));");
+            }
+            // 旧路径有效时仍给钩子提供旧逻辑值。导入和不能确定为完整替换的更新都严格读取旧路径。
+            result.AppendLine($"            var originalCrossIds = {StoredIds(plan,"entity")};")
+                .AppendLine($"            if(requestedCrossNodes.Count==1&&CrossStorage{suffix}.ReplacesStoredSelection(originalCrossIds,requestedCrossNodes[0].Level,requestedCrossNodes[0].Key))")
+                .AppendLine("            {")
+                .AppendLine($"                if(!await RestoreStoredCross{suffix}Async(entity,actor,cancellationToken,true))missingCrossOriginal{suffix}=originalCrossIds;")
+                .AppendLine("            }")
+                .AppendLine($"            else await HydrateStoredCross{suffix}Async(entity,actor,cancellationToken);")
+                .AppendLine("        }");
         }
         return result.Append(SharedCrossTableSparseRenderer.HydrateCall(model,table,page)).ToString();
+    }
+
+    /// <summary>钩子或上级规则撤销新值后，已失效的旧路径不能降级成清空或保留。</summary>
+    internal static string RequireReplacementAfterHook(GenerationModel model,TableModel table,PageModel page)
+    {
+        if(table.Source.IsRongyu!=0)return "";
+        var result=new StringBuilder();
+        foreach(var plan in CrossTableWriteCompilation.ForService(model,table,page)
+            .Where(plan=>SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null))
+        {
+            if(!plan.Levels.Any(level=>page.Writable.Any(column=>column.Source.Id==level.Id.Source.Id)))continue;
+            var suffix=page.Source.Id+"_"+plan.Read.Source.Source.Id;
+            var conditions=plan.Levels.Select((level,index)=>
+                $"(submitted.Contains({Literal(level.Id.Source.ColumnName)})&&CrossStorage{suffix}.ReplacesStoredSelection(missingCrossOriginal{suffix},{index},entity.{level.Id.Property}))");
+            result.AppendLine($"        if(missingCrossOriginal{suffix} is not null&&!({string.Join("||",conditions)}))")
+                .AppendLine("            throw new InvalidOperationException(\"原级联路径已失效，最终保存须包含替换节点。\");");
+        }
+        return result.ToString();
     }
     /// <summary>编码只接受归一化后的完整路径，实体与观察器的字段都反映真实落库值，名称不持久化。</summary>
     internal static string PackService(GenerationModel model,TableModel table,PageModel page,CrossTableWriteModel plan)
@@ -119,14 +155,24 @@ internal static class NonRedundantCrossTableCompilation
         result.AppendLine($"        var packed=CrossStorage{suffix}.PackValidated{(text?"Keys":"Path")}(path);");
         foreach(var level in plan.Levels)result.AppendLine($"        entity.{level.Id.Property}=({level.Id.Type})packed[{Literal(level.Id.Source.ColumnName)}];submitted.Add({Literal(level.Id.Source.ColumnName)});entity.{level.Name.Property}=null;submitted.Remove({Literal(level.Name.Source.ColumnName)});");
         result.AppendLine("    }")
-            .AppendLine("    /// <summary>先锁原节点路径再合并局部请求，不用共享锁升级；省略整项时完全跳过。</summary>")
+            .AppendLine("    /// <summary>严格读取旧路径供局部合并；省略整项时不读取。</summary>")
             .AppendLine($"    private async Task HydrateStoredCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,CancellationToken cancellationToken)")
+            .AppendLine($"        => _=await RestoreStoredCross{suffix}Async(entity,actor,cancellationToken,false);")
+            .AppendLine("    /// <summary>同一锁定读恢复旧路径；允许缺失时保留原始物理快照。</summary>")
+            .AppendLine($"    private async Task<bool> RestoreStoredCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,CancellationToken cancellationToken,bool allowMissing)")
             .AppendLine("    {")
-            .AppendLine($"        var selected=CrossStorage{suffix}.ReadStored{(text?"Key":"")}(new Dictionary<string,object?>{{{string.Join(",",plan.Levels.Select(level=>"["+Literal(level.Id.Source.ColumnName)+"]=entity."+level.Id.Property))}}});if(selected is null)return;")
-            .AppendLine($"        var path=await CrossReader{suffix}(actor,true,false).Path{(text?"ByKey":"")}Async(selected.Level,selected.Id,cancellationToken);");
+            .AppendLine($"        var selected=CrossStorage{suffix}.ReadStoredKey({StoredIds(plan,"entity")});if(selected is null)return true;")
+            .AppendLine($"        var reader=CrossReader{suffix}(actor,true,false);")
+            .AppendLine("        var path=allowMissing?await reader.TryExistingPathByKeyAsync(selected.Level,selected.Id,cancellationToken):await reader.PathByKeyAsync(selected.Level,selected.Id,cancellationToken);")
+            .AppendLine("        if(path is null)return false;");
         for(var index=0;index<plan.Levels.Count;index++){var level=plan.Levels[index];var value=level.Id.Type=="string?"?$"path.Path[{index}].Id":$"long.Parse(path.Path[{index}].Id,CultureInfo.InvariantCulture)";result.AppendLine($"        entity.{level.Id.Property}=path.Path.Count>{index}?{value}:null;entity.{level.Name.Property}=path.Path.Count>{index}?path.Path[{index}].Name:null;");}
-        return result.AppendLine("    }").ToString();
+        return result.AppendLine("        return true;").AppendLine("    }").ToString();
     }
+
+    /// <summary>锁定行的原始快照仅包含本条级联的物理ID位。</summary>
+    private static string StoredIds(CrossTableWriteModel plan,string entity)=>
+        "new Dictionary<string,object?>{"+string.Join(",",plan.Levels.Select(level=>"["+Literal(level.Id.Source.ColumnName)+"]="+entity+"."+level.Id.Property))+"}";
+
     /// <summary>禁止把配置字符串解释为C#代码。</summary>
     private static string Literal(string value)=>JsonSerializer.Serialize(value);
 }
