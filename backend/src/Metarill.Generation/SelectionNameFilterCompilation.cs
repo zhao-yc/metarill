@@ -123,7 +123,11 @@ internal static class SelectionNameFilterCompilation
                     if(scopedCache)
                         _=NonRedundantSelectionCompilation.Resolve(model,table,page,source);
                     else if(!FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(target,targetPage),definition,out var reason))
-                    { Gap(reason!);continue; }
+                    {
+                        if (string.IsNullOrWhiteSpace(definition.WhereSql)) { Gap(reason!); continue; }
+                        // 原列表按物理名称筛选。合法的独立条件只收紧 Excel 反查，仍须由同一单选编译器证明。
+                        _=NonRedundantSelectionCompilation.Resolve(model,table,page,source);
+                    }
                     kind=SelectionNameFilterKind.ScalarLike;
                 }
                 var binding=new SelectionNameFilterBinding(source,storage,key,kind);

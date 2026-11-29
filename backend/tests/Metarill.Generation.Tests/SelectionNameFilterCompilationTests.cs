@@ -31,6 +31,70 @@ public sealed class SelectionNameFilterCompilationTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+
+    /// <summary>冗余名称键继续筛选本页记录，表级和页级 Excel 条件仅进入导入查询。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Physical_single_name_filter_accepts_excel_only_control_conditions(bool overlay)
+    {
+        var catalog = ScalarCatalog();
+        foreach (var table in catalog.ConfigTables) table.YzProjectId = catalog.YzProjectId;
+        foreach (var column in catalog.ConfigColumns)
+        {
+            column.YzProjectId = catalog.YzProjectId;
+            if (column.LogicalType == "id") column.LogicalType = "int64";
+        }
+        foreach (var page in catalog.ConfigPages) { page.YzProjectId = catalog.YzProjectId; page.YzAdminTypeId = "5"; }
+        foreach (var field in catalog.ConfigPageColumns) field.YzProjectId = catalog.YzProjectId;
+        catalog.YzAdminTypes.Add(new() { Id = "5", YzProjectId = catalog.YzProjectId });
+        var sourcePage = catalog.ConfigPages.Single(page => page.Id == "101");
+        sourcePage.IsImport = 1;
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.Name = "分组";
+        source.ControlDetail = JsonSerializer.Serialize(new { pageId = "201", nameField = "name", whereSql = "name LIKE '表定义%'" });
+        if (overlay)
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == source.Id).Extra["controlDetail"] =
+                JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new { whereSql = "name LIKE '页覆盖%'" }));
+
+        const string ns = "Example.PhysicalSingleExcelScope";
+        var model = GenerationModel.Create(catalog, ns);
+        var tableModel = model.Tables.Single(table => table.Source.Id == "1");
+        var pageModel = tableModel.Pages.Single();
+        var nameFilter = SelectionNameFilterCompilation.ForPage(model, tableModel, pageModel);
+        Assert.Empty(nameFilter.Gaps);
+        Assert.Equal("groupName", Assert.Single(nameFilter.Bindings).FilterKey);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-single-excel-filter");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var output = Path.Combine(directory, "generated");
+        try
+        {
+            new CSharpGenerator().Generate(catalog, output, ns);
+            var list = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/customer-list-101.vue"));
+            Assert.Contains("v-model='filters.groupName'", list);
+            var service = await File.ReadAllTextAsync(Path.Combine(output, "Services/CustomerService.g.cs"));
+            Assert.Contains("StringNameQuery.ApplyLike(session, query, entity => entity.GroupName, value)", service);
+            var importMethod = service.IndexOf("private async Task<JsonElement> ImportRelation101_21Async", StringComparison.Ordinal);
+            Assert.True(importMethod >= 0);
+            Assert.DoesNotContain("SingleImportCondition101_21.BindVariables", service[..importMethod]);
+            Assert.Contains("SingleImportCondition101_21.BindVariables", service[importMethod..]);
+            Assert.Contains("query=importCondition.ApplyConstants(query,session,\"single_control_import_101_21\")", service[importMethod..]);
+
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var serviceType = assembly.GetType(ns + ".Generated.Services.CustomerService", throwOnError: true)!;
+            var field = serviceType.GetField("SingleImportCondition101_21", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var plan = Assert.IsType<FixedConditionSqlPlan>(field.GetValue(null));
+            var bound = plan.BindVariables(new Dictionary<string, object?>());
+            var clause = bound.GetType().GetMethod("RenderConstants", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(bound, [new MySqlDatabaseProvider(), "excel", new Func<string, string>(name => name)])!;
+            var parameters = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(clause.GetType().GetProperty("Parameters")!.GetValue(clause));
+            Assert.Equal(overlay ? "页覆盖%" : "表定义%", Assert.Single(parameters).Value);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>原单选按实际物理父字典筛选已维护的名称副本，弹窗和 Excel 保留同一发布范围。</summary>
     [Theory]
     [InlineData(false)]

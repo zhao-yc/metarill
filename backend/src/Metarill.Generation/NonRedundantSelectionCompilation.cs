@@ -57,10 +57,24 @@ internal static class NonRedundantSelectionCompilation
         }
         var selection=new NonRedundantSelectionModel(target,targetPage,name,definition,importCondition,displayOverride);
         var display=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,name)??SelectionDisplayFieldCompilation.Resolve(table,source);
-        if (!idLabel && displayOverride is null && (typedName || display.Source.Id != source.Source.Id) && !IsDisplay(source,display,name))
+        if (!idLabel && displayOverride is null && (typedName || display.Source.Id != source.Source.Id) &&
+            !IsDisplay(source,display,name) && !UsesOrdinaryStoredName(model,table,source,display,target,name))
             throw new InvalidOperationException("非冗余单选辅助名称与真实外键、名称路径或类型不一致。");
         return selection;
     }
+
+    /// <summary>普通同项目冗余字段的既有文本名称可供展示和筛选，无需登记为自动联接或维护副本。</summary>
+    private static bool UsesOrdinaryStoredName(GenerationModel model,TableModel table,ColumnModel source,
+        ColumnModel display,TableModel target,ColumnModel name) =>
+        table.Source.IsRongyu==1 && !table.IsGlobal && target.Source.IsRongyu==1 && !target.IsGlobal &&
+        table.Source.YzProjectId==target.Source.YzProjectId && display.Type=="string?" && name.Type=="string?" &&
+        display.Source.ColumnName==source.Source.ColumnName[..^3]+"_"+name.Source.ColumnName &&
+        display.Source.IsVirtualColumn==0 && !display.IsJsonArray &&
+        !GenerationModel.Enabled(display.Source.Extra,"isJoinColumn") && !GenerationModel.Enabled(name.Source.Extra,"isJoinColumn") &&
+        !ManagerCredentialCompilation.IsCredential(table,display) &&
+        !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(display.Source.ColumnName) &&
+        NonRedundantReadCompilation.Physical(model,table,display) && NonRedundantReadCompilation.Physical(model,target,name);
+
     /// <summary>列表和筛选仅采用已证明的单选主键显示。功能表和固定全局目录沿既有入口。</summary>
     internal static bool DisplaysId(GenerationModel model,PageModel page,ColumnModel source)
     {
