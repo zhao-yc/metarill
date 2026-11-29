@@ -12,7 +12,10 @@ public sealed class DatabaseCheckboxListOptionsGenerationTests
     [InlineData("parent")]
     [InlineData("root")]
     [InlineData("form")]
+    [InlineData("form_dropdown")]
+    [InlineData("form_root_dropdown")]
     [InlineData("unbound")]
+    [InlineData("unbound_dropdown")]
     [InlineData("redundant")]
     [InlineData("stored")]
     [InlineData("stored_global")]
@@ -37,16 +40,26 @@ public sealed class DatabaseCheckboxListOptionsGenerationTests
             catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "25").Extra["queryDefaultValue"] =
                 JsonSerializer.SerializeToElement(dropdown ? "9007199254740993" : """["9007199254740993"]""");
         }
-        if (scenario == "root")
+        var root = scenario is "root" or "form_root_dropdown";
+        var form = scenario.StartsWith("form", StringComparison.Ordinal);
+        var unbound = scenario.StartsWith("unbound", StringComparison.Ordinal);
+        if (root)
         {
             foreach (var page in catalog.ConfigPages)
                 page.WhereSql = "yz_project_id=@current_yz_project_id";
             checkbox.ControlDetail = "原参数一;原参数二;;name desc";
         }
 
-        if (scenario is "form" or "unbound")
+        if (form || unbound)
         {
-            checkbox.ControlDetail = "原参数一;原参数二;parent_id=@parentId AND category_id=@formParameters.relationSource.categoryId;name desc";
+            checkbox.ControlDetail = "原参数一;原参数二;" + (root ? "" : "parent_id=@parentId AND ") +
+                "category_id=@formParameters.relationSource.categoryId;name desc";
+            if (scenario == "form_root_dropdown")
+            {
+                // 无父级的筛选专用字段也必须能从另一项标量筛选取值。
+                var settings = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "25");
+                settings.IsShow = settings.IsEdit = 0;
+            }
             catalog.ConfigColumns.AddRange([
                 new() { Id = "61", ConfigTableId = "2", YzProjectId = catalog.YzProjectId, ColumnName = "category_id", LogicalType = "int64" },
                 new() { Id = "62", ConfigTableId = "3", YzProjectId = catalog.YzProjectId, ColumnName = "category_id", LogicalType = "int64" }
@@ -56,7 +69,7 @@ public sealed class DatabaseCheckboxListOptionsGenerationTests
                 Id = "20161", ConfigPageId = "201", ConfigColumnId = "61", YzProjectId = catalog.YzProjectId, IsShow = 1,
                 Extra = new()
                 {
-                    ["isSearch"] = JsonSerializer.SerializeToElement(scenario == "form" ? 1 : 0),
+                    ["isSearch"] = JsonSerializer.SerializeToElement(form ? 1 : 0),
                     ["queryDefaultValue"] = JsonSerializer.SerializeToElement("9007199254740993")
                 }
             });
@@ -72,6 +85,12 @@ public sealed class DatabaseCheckboxListOptionsGenerationTests
             Assert.Contains("[HttpPost(\"findNameIdTarget25\")]", controller);
             Assert.Contains("RelationOptionAuthorization.Require(authorization,\"201\"", controller);
             await RunVue(output, scenario);
+            if (form && dropdown)
+            {
+                var service = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/RelationSourceService.g.cs"));
+                Assert.Contains("formParameters.relationSource.categoryId", service);
+                Assert.Contains("FixedReadComparison.JsonArrayHasId", service);
+            }
             if (stored)
             {
                 var service = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/RelationSourceService.g.cs"));

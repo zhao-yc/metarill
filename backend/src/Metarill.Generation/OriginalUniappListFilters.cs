@@ -86,9 +86,10 @@ internal static partial class OriginalUniappListRenderer
                     var remote=kind=="List"?OriginalRemoteOptionsCompilation.Definition(model,page,column,name+"_list",true):null;
                     markup.Append($"<zxz-uni-data-select v-model='filters.{key}' :localdata='{name}_list' filterable dataKey='name' dataValue='id'{(remote is null?"":OriginalRemoteOptionsCompilation.Attributes(column))} />");
                     data.Append(name).Append("_list:[],");
-                    // 原下拉仍提交单个 ID，候选和已选值随实际门店或父范围失效。
+                    // 原下拉仍提交单个 ID。表单、门店或父范围变化后，旧候选与已选值同时失效。
                     if(kind=="MultiCheckBoxDatabase"&&DatabaseCheckboxCompilation.Resolve(model,table,page,column).Definition is {} checkbox&&
-                        (checkbox.FormParentField is not null||checkbox.HasStoredIdentityScope||checkbox.HasStoredStaticScope||
+                        (checkbox.Conditions is { Forms.Count: > 0 }||checkbox.FormParentField is not null||
+                            checkbox.HasStoredIdentityScope||checkbox.HasStoredStaticScope||
                             checkbox.HasProjectStoredAccountScope||checkbox.HasStoredGlobalParentScope||checkbox.HasExactPhysicalParentScope||
                             checkbox.ProjectFormScope||checkbox.SharedTextParent is not null))
                     {

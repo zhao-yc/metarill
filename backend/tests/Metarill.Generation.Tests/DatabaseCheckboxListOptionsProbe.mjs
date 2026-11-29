@@ -12,7 +12,9 @@ assert(source.includes(dropdown
   : "multiple v-model='filters.targetIds' :localdata='targetIdsRange'"))
 const stored = scenario.startsWith('stored')
 const parentScoped = scenario === 'parent' || scenario.startsWith('stored_project_parent')
-const root = scenario === 'root' || (stored && !parentScoped)
+const root = scenario === 'root' || scenario === 'form_root_dropdown' || (stored && !parentScoped)
+const form = scenario.startsWith('form')
+const unbound = scenario.startsWith('unbound')
 const page = mountGenerated(source, root ? {} : { parent_id: '71', is_son_page: true }, {}, {
   runtimeDirectory: join(frontend, 'common/yzp_runtime')
 })
@@ -31,7 +33,7 @@ const broadcast = name => {
 
 try {
   await page.flush()
-  if (scenario === 'unbound' || scenario === 'redundant') {
+  if (unbound || scenario === 'redundant') {
     assert.equal(optionRequests().length, 0)
     empty()
   } else {
@@ -40,7 +42,7 @@ try {
     assert.equal(first.options.method, 'POST')
     assert.equal(first.options.sendSessionId, true)
     const expected = root ? {} : { parentId: '71' }
-    if (scenario === 'form') expected.formParameters = { relationSource: { categoryId: key } }
+    if (form) expected.formParameters = { relationSource: { categoryId: key } }
     assert.deepEqual(plain(first.options.data ?? {}), expected)
     page.respond(first, [option(key, '甲'), option(nextKey, '乙')])
     assert.deepEqual(range(), displayed(option(key, '甲'), option(nextKey, '乙')))
@@ -51,7 +53,7 @@ try {
     page.state.filterList()
     assert.deepEqual(plain(page.pages().at(-1).options.data.filters.targetIds), chosen)
 
-    if (scenario === 'form') {
+    if (form) {
       const count = optionRequests().length
       page.state.filters.categoryId = Number(key)
       await page.flush()
@@ -64,7 +66,7 @@ try {
       await page.flush()
       const second = optionRequests().at(-1)
       assert.notEqual(first, second)
-      assert.deepEqual(plain(second.options.data), { parentId: '71', formParameters: { relationSource: { categoryId: nextKey } } })
+      assert.deepEqual(plain(second.options.data), { ...(root ? {} : { parentId: '71' }), formParameters: { relationSource: { categoryId: nextKey } } })
     }
 
     if (parentScoped) {
