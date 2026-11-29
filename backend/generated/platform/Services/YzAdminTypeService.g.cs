@@ -170,7 +170,7 @@ public partial class YzAdminTypeService
         if (entity.UserName is { Length: > 50 }) throw new ArgumentException("\u7528\u6237\u540D\u957F\u5EA6\u4E0D\u80FD\u8D85\u8FC750\u4E2A\u5B57\u7B26\u3002");
         if (entity.Password is { Length: > 50 }) throw new ArgumentException("\u5BC6\u7801\u957F\u5EA6\u4E0D\u80FD\u8D85\u8FC750\u4E2A\u5B57\u7B26\u3002");
         await ValidateMutationAsync("1696799309006348290", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyYzAdminTypeAsync("1696799309006348290", entity, actor, submitted, false, true, cancellationToken);
         return YzAdminTypePage1696799309006348290Vo.FromEntity(entity);
     }, cancellationToken);
@@ -215,7 +215,7 @@ public partial class YzAdminTypeService
         if(businessButtonId is not null)RequireButtonRecordAccess1696799309006348290(request.Id,businessButtonId,actor);
         await ValidateMutationAsync("1696799309006348290", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent1696799309006348290Async(request.Id,businessButtonId,actor,cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyYzAdminTypeAsync("1696799309006348290", entity, actor, submitted, false, false, cancellationToken, businessButtonId);
         return YzAdminTypePage1696799309006348290Vo.FromEntity(entity);
     }, cancellationToken);

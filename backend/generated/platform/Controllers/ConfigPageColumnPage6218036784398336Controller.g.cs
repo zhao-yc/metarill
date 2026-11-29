@@ -45,7 +45,14 @@ public sealed partial class ConfigPageColumnPage6218036784398336Controller(Confi
     {
         var actor = Actor("update");
         var request = LegacyRequest<ConfigPageColumnPage6218036784398336UpdateRequest>(entity, LegacyPageWriteOperation.Update, actor, parentId);
-        return R<ConfigPageColumnPage6218036784398336Vo>.Success(await service.Update6218036784398336Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<ConfigPageColumnPage6218036784398336Vo>.Success(await service.Update6218036784398336Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<ConfigPageColumnPage6218036784398336Vo>.Error(error.Message);
+        }
     }
     /// <summary>兼容原 DELETE 请求体及逻辑删除流程。</summary>
     [HttpDelete]

@@ -6,7 +6,7 @@
   "files": [
     {
       "path": "Controllers/DemoCustomerPage2200000000000100020Controller.g.cs",
-      "sha256": "72429425096a0ed1b064ffcb48fb6bb466fb3999d97598f03d2ea2688486d2ff"
+      "sha256": "de22e094d0f2c3d8298464bd0315a5d9c3a3b37f9c33ace657cc13b7d79b619e"
     },
     {
       "path": "DTOs/DemoCustomerPage2200000000000100020Requests.g.cs",
@@ -30,7 +30,7 @@
     },
     {
       "path": "Services/DemoCustomerService.g.cs",
-      "sha256": "01dc87e77ba007a2e07ba3e583bdd334cfc0ac81f104ff54c4156beccf8f425b"
+      "sha256": "2bdaf205344d95f57b4352b26679e7c0ea1a1bfef49cd5245a40da108e11963d"
     },
     {
       "path": "VOs/DemoCustomerPage2200000000000100020Vo.g.cs",

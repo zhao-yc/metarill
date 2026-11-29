@@ -234,7 +234,7 @@ public partial class YzRoleService
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (entity.YzAdminTypeId is null) throw BusinessRuleException.RequiredField("\u540E\u53F0\u7C7B\u578B");
         await ValidateMutationAsync("1692532858529329154", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyYzRoleAsync("1692532858529329154", entity, actor, submitted, false, true, cancellationToken);
         return (await ProjectRoleAdminNames1692532858529329154Async([entity], actor, "create", cancellationToken))[0];
     }, cancellationToken);
@@ -266,7 +266,7 @@ public partial class YzRoleService
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (entity.YzAdminTypeId is null) throw BusinessRuleException.RequiredField("\u540E\u53F0\u7C7B\u578B");
         await ValidateMutationAsync("1692532858529329154", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyYzRoleAsync("1692532858529329154", entity, actor, submitted, false, false, cancellationToken);
         return (await ProjectRoleAdminNames1692532858529329154Async([entity], actor, "update", cancellationToken))[0];
     }, cancellationToken);

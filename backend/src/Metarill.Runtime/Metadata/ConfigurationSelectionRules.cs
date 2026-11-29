@@ -11,6 +11,47 @@ internal static class ConfigurationSelectionRules
 {
     internal static bool Applies(string kind) => SelectionControlDetail.TargetPageType(kind) is not null;
 
+    /// <summary>类型真正变化时，在项目锁内按旧回执查找活动字段和页面覆盖。</summary>
+    internal static async Task RequireUnusedPageTypeAsync(SqlRowStore store, long project, long pageId, int previousType,
+        CancellationToken token)
+    {
+        if (previousType is not (1 or 2)) return;
+        var kind = previousType == 1 ? "SelectPage" : "MultiSelectPage";
+        var target = pageId.ToString(CultureInfo.InvariantCulture);
+        var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var controls = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(projectFilter)
+            { ["control_kind"] = kind }, token)).ToDictionary(column => SqlRowStore.Id(column));
+        foreach (var column in controls.Values)
+            if (SelectionPageId(column, null) == target)
+                throw new BusinessRuleException($"字段 {SqlRowStore.Text(column, "column_name")} 正在使用该选择页，请先调整引用。");
+
+        foreach (var batch in controls.Keys.Order().Chunk(1000))
+        {
+            var fields = await store.ReadForUpdateByIdsAsync("config_page_column", "config_column_id", batch, projectFilter, token);
+            foreach (var field in fields)
+            {
+                var overlay = SqlRowStore.Text(field, "control_detail");
+                if (!string.IsNullOrWhiteSpace(overlay) &&
+                    SelectionPageId(controls[SqlRowStore.Id(field, "config_column_id")], overlay) == target)
+                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(field, "config_page_id")} 的字段覆盖正在使用该选择页，请先调整引用。");
+            }
+        }
+    }
+
+    /// <summary>沿有效控件解析规则识别引用；无法解析的旧明细单独由配置保存与生成报告。</summary>
+    private static string SelectionPageId(IReadOnlyDictionary<string, object?> column, string? overlay)
+    {
+        try
+        {
+            return SelectionControlDetail.Resolve(SqlRowStore.Text(column, "control_detail"), overlay,
+                SqlRowStore.Text(column, "link_config_page_id")).PageId;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            return "";
+        }
+    }
+
     /// <summary>在调用方的项目事务中检查活动目标页、目标表及显示字段，返回已核实的表归属。</summary>
     internal static async Task<TableMetadata> ValidateAsync(SqlRowStore store, long project,
         ColumnMetadata source, string? overlay, CancellationToken token)

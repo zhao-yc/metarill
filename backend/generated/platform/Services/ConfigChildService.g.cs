@@ -198,7 +198,7 @@ break; }
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (entity.ChildPageOpenType is null) throw BusinessRuleException.RequiredField("PC\u7AEF\u5B50\u9875\u9762\u6253\u5F00\u65B9\u5F0F");
         await ValidateMutationAsync("1679390851298631682", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyConfigChildAsync("1679390851298631682", entity, actor, submitted, false, true, cancellationToken);
         return ConfigChildPage1679390851298631682Vo.FromEntity(entity);
     }, cancellationToken);
@@ -232,7 +232,7 @@ break; }
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (entity.ChildPageOpenType is null) throw BusinessRuleException.RequiredField("PC\u7AEF\u5B50\u9875\u9762\u6253\u5F00\u65B9\u5F0F");
         await ValidateMutationAsync("1679390851298631682", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigChildAsync("1679390851298631682", entity, actor, submitted, false, false, cancellationToken);
         return ConfigChildPage1679390851298631682Vo.FromEntity(entity);
     }, cancellationToken);

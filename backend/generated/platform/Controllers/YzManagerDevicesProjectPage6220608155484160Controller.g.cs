@@ -45,7 +45,14 @@ public sealed partial class YzManagerDevicesProjectPage6220608155484160Controlle
     {
         var actor = Actor("create");
         var request = LegacyRequest<YzManagerDevicesProjectPage6220608155484160CreateRequest>(entity, LegacyPageWriteOperation.Create, actor, parentId);
-        return R<YzManagerDevicesProjectPage6220608155484160Vo>.Success(await service.Create6220608155484160Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<YzManagerDevicesProjectPage6220608155484160Vo>.Success(await service.Create6220608155484160Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<YzManagerDevicesProjectPage6220608155484160Vo>.Error(error.Message);
+        }
     }
     /// <summary>更新保留省略字段与显式 null 的区别。</summary>
     [HttpPost("update")]
@@ -54,7 +61,14 @@ public sealed partial class YzManagerDevicesProjectPage6220608155484160Controlle
     {
         var actor = Actor("update");
         var request = LegacyRequest<YzManagerDevicesProjectPage6220608155484160UpdateRequest>(entity, LegacyPageWriteOperation.Update, actor, parentId);
-        return R<YzManagerDevicesProjectPage6220608155484160Vo>.Success(await service.Update6220608155484160Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<YzManagerDevicesProjectPage6220608155484160Vo>.Success(await service.Update6220608155484160Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<YzManagerDevicesProjectPage6220608155484160Vo>.Error(error.Message);
+        }
     }
     /// <summary>兼容原 DELETE 请求体及逻辑删除流程。</summary>
     [HttpDelete]

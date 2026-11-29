@@ -46,7 +46,14 @@ public sealed partial class ConfigTablePage6191083005411328Controller(ConfigTabl
     {
         var actor = Actor("create");
         var request = LegacyRequest<ConfigTablePage6191083005411328CreateRequest>(entity, LegacyPageWriteOperation.Create, actor, parentId);
-        return R<ConfigTablePage6191083005411328Vo>.Success(await service.Create6191083005411328Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<ConfigTablePage6191083005411328Vo>.Success(await service.Create6191083005411328Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<ConfigTablePage6191083005411328Vo>.Error(error.Message);
+        }
     }
     /// <summary>更新保留省略字段与显式 null 的区别。</summary>
     [HttpPost("update")]
@@ -55,7 +62,14 @@ public sealed partial class ConfigTablePage6191083005411328Controller(ConfigTabl
     {
         var actor = Actor("update");
         var request = LegacyRequest<ConfigTablePage6191083005411328UpdateRequest>(entity, LegacyPageWriteOperation.Update, actor, parentId);
-        return R<ConfigTablePage6191083005411328Vo>.Success(await service.Update6191083005411328Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<ConfigTablePage6191083005411328Vo>.Success(await service.Update6191083005411328Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<ConfigTablePage6191083005411328Vo>.Error(error.Message);
+        }
     }
     /// <summary>兼容原 DELETE 请求体及逻辑删除流程。</summary>
     [HttpDelete]

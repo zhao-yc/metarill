@@ -369,7 +369,7 @@ public partial class ConfigPageService
         if(businessButtonId is not null)RequireButtonRecordAccess1868973685063311361(request.Id,businessButtonId,actor);
         await ValidateMutationAsync("1868973685063311361", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent1868973685063311361Async(request.Id,businessButtonId,actor,cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigPageAsync("1868973685063311361", entity, actor, submitted, false, false, cancellationToken, businessButtonId);
         return (businessButtonId is null ? (await ProjectRoleAdminNames1868973685063311361Async([entity], actor, "update", cancellationToken))[0] : await ProjectButtonRoleAdminName1868973685063311361Async(entity,businessButtonId,actor,cancellationToken));
     }, cancellationToken);
@@ -641,7 +641,7 @@ public partial class ConfigPageService
         if (entity.IsDelete is null) throw BusinessRuleException.RequiredField("is_delete");
         if (entity.IsCopy is null) throw BusinessRuleException.RequiredField("\u590D\u5236\u65B9\u6CD5");
         await ValidateMutationAsync("1869016706289577986", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigPageAsync("1869016706289577986", entity, actor, submitted, false, false, cancellationToken);
         return (await ProjectRoleAdminNames1869016706289577986Async([entity], actor, "update", cancellationToken))[0];
     }, cancellationToken);
@@ -1040,7 +1040,7 @@ public partial class ConfigPageService
         if (entity.IsUpdateEditColumnsOnly is null) throw BusinessRuleException.RequiredField("\u4EC5\u66F4\u65B0\u7F16\u8F91\u9875\u5B57\u6BB5");
         if (entity.DetailPageButtonsPosition is null) throw BusinessRuleException.RequiredField("\u8BE6\u60C5\u9875\u6309\u94AE\u4F4D\u7F6E");
         await ValidateMutationAsync("6191175925956608", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyConfigPageAsync("6191175925956608", entity, actor, submitted, false, true, cancellationToken);
         return (await ProjectRoleAdminNames6191175925956608Async([entity], actor, "create", cancellationToken))[0];
     }, cancellationToken);
@@ -1137,7 +1137,7 @@ public partial class ConfigPageService
         if(businessButtonId is not null)RequireButtonRecordAccess6191175925956608(request.Id,businessButtonId,actor);
         await ValidateMutationAsync("6191175925956608", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent6191175925956608Async(request.Id,businessButtonId,actor,cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigPageAsync("6191175925956608", entity, actor, submitted, false, false, cancellationToken, businessButtonId);
         return (businessButtonId is null ? (await ProjectRoleAdminNames6191175925956608Async([entity], actor, "update", cancellationToken))[0] : await ProjectButtonRoleAdminName6191175925956608Async(entity,businessButtonId,actor,cancellationToken));
     }, cancellationToken);
@@ -1161,6 +1161,7 @@ public partial class ConfigPageService
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["yz_project_id"] = entity.YzProjectId,
+            ["type"] = entity.Type,
             ["yz_admin_type_id"] = entity.YzAdminTypeId,
             ["config_table_id"] = entity.ConfigTableId,
         }) : EmptyMutationScope;

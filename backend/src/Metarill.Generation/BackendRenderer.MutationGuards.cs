@@ -52,11 +52,14 @@ internal static partial class BackendRenderer
     private static string Preparation(GenerationModel model, TableModel table)
     {
         var business=table.Pages.Any(page=>BusinessRecordButtons(model,page).Count>0);
-        // 只给固定平台表配置传递存储模式，最终写入守卫比较锁内原值和合并值。
+        // 仅固定平台配置携带额外快照，守卫比较锁内原值和合并值。
         var platformTableConfig = model.Catalog.YzProjectId == "1608097412978577409"
             && table.Source.Id == "6191080026669056" && table.Source.TableName == "config_table";
+        var platformPageConfig = model.Catalog.YzProjectId == "1608097412978577409"
+            && table.Source.Id == "6191173858623488" && table.Source.TableName == "config_page";
         var columns = table.Columns.Where(column => SecurityValueNames.Contains(column.Source.ColumnName)
-            || platformTableConfig && column.Source.ColumnName == "is_rongyu")
+            || platformTableConfig && column.Source.ColumnName == "is_rongyu"
+            || platformPageConfig && column.Source.ColumnName == "type")
             .Concat(table.Pages.SelectMany(page => SafeGuardScopes(model, page).Select(scope => scope.Column)))
             .Where(column => !NonRedundantCrossParentCompilation.IsSlot(model, table, column)).Distinct().ToArray();
         var values = string.Join("\n", columns.Select(column => $"            [{Literal(column.Source.ColumnName)}] = entity.{column.Property},"));

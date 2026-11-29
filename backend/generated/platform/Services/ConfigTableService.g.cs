@@ -383,7 +383,7 @@ public partial class ConfigTableService
         if (entity.IsFunctionTable is null) throw BusinessRuleException.RequiredField("\u529F\u80FD\u8868");
         if (entity.IsView is null) throw BusinessRuleException.RequiredField("\u6570\u636E\u5E93\u89C6\u56FE");
         await ValidateMutationAsync("6191083005411328", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyConfigTableAsync("6191083005411328", entity, actor, submitted, false, true, cancellationToken);
         return (await ProjectRoleAdminNames6191083005411328Async([entity], actor, "create", cancellationToken))[0];
     }, cancellationToken);
@@ -500,7 +500,7 @@ public partial class ConfigTableService
         if(businessButtonId is not null)RequireButtonRecordAccess6191083005411328(request.Id,businessButtonId,actor);
         await ValidateMutationAsync("6191083005411328", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent6191083005411328Async(request.Id,businessButtonId,actor,cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigTableAsync("6191083005411328", entity, actor, submitted, false, false, cancellationToken, businessButtonId);
         return (businessButtonId is null ? (await ProjectRoleAdminNames6191083005411328Async([entity], actor, "update", cancellationToken))[0] : await ProjectButtonRoleAdminName6191083005411328Async(entity,businessButtonId,actor,cancellationToken));
     }, cancellationToken);

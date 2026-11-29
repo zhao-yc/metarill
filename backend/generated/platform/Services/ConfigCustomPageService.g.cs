@@ -203,7 +203,7 @@ public partial class ConfigCustomPageService
         if (string.IsNullOrWhiteSpace(entity.PagePath)) throw BusinessRuleException.RequiredField("\u9875\u9762\u8DEF\u5F84");
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         await ValidateMutationAsync("2062361618137833473", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyConfigCustomPageAsync("2062361618137833473", entity, actor, submitted, false, true, cancellationToken);
         return ConfigCustomPagePage2062361618137833473Vo.FromEntity(entity);
     }, cancellationToken);
@@ -238,7 +238,7 @@ public partial class ConfigCustomPageService
         if (string.IsNullOrWhiteSpace(entity.PagePath)) throw BusinessRuleException.RequiredField("\u9875\u9762\u8DEF\u5F84");
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         await ValidateMutationAsync("2062361618137833473", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigCustomPageAsync("2062361618137833473", entity, actor, submitted, false, false, cancellationToken);
         return ConfigCustomPagePage2062361618137833473Vo.FromEntity(entity);
     }, cancellationToken);

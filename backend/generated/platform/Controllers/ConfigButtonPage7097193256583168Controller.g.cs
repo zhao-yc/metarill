@@ -45,7 +45,14 @@ public sealed partial class ConfigButtonPage7097193256583168Controller(ConfigBut
     {
         var actor = Actor("create");
         var request = LegacyRequest<ConfigButtonPage7097193256583168CreateRequest>(entity, LegacyPageWriteOperation.Create, actor, parentId);
-        return R<ConfigButtonPage7097193256583168Vo>.Success(await service.Create7097193256583168Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<ConfigButtonPage7097193256583168Vo>.Success(await service.Create7097193256583168Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<ConfigButtonPage7097193256583168Vo>.Error(error.Message);
+        }
     }
     /// <summary>更新保留省略字段与显式 null 的区别。</summary>
     [HttpPost("update")]
@@ -54,7 +61,14 @@ public sealed partial class ConfigButtonPage7097193256583168Controller(ConfigBut
     {
         var actor = Actor("update");
         var request = LegacyRequest<ConfigButtonPage7097193256583168UpdateRequest>(entity, LegacyPageWriteOperation.Update, actor, parentId);
-        return R<ConfigButtonPage7097193256583168Vo>.Success(await service.Update7097193256583168Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<ConfigButtonPage7097193256583168Vo>.Success(await service.Update7097193256583168Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<ConfigButtonPage7097193256583168Vo>.Error(error.Message);
+        }
     }
     /// <summary>兼容原 DELETE 请求体及逻辑删除流程。</summary>
     [HttpDelete]
@@ -67,5 +81,16 @@ public sealed partial class ConfigButtonPage7097193256583168Controller(ConfigBut
     }
     /// <summary>兼容 V8 POST 复制路由，并单独检查复制权限。</summary>
     [HttpPost("copy/{id}")]
-    public async Task<R<ConfigButtonPage7097193256583168Vo>> Copy(long id, [FromQuery] string? parentId, CancellationToken cancellationToken) => R<ConfigButtonPage7097193256583168Vo>.Success(await service.Copy7097193256583168Async(id, parentId, Actor("copy"), cancellationToken));
+    public async Task<R<ConfigButtonPage7097193256583168Vo>> Copy(long id, [FromQuery] string? parentId, CancellationToken cancellationToken)
+    {
+        var actor = Actor("copy");
+        try
+        {
+            return R<ConfigButtonPage7097193256583168Vo>.Success(await service.Copy7097193256583168Async(id, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<ConfigButtonPage7097193256583168Vo>.Error(error.Message);
+        }
+    }
 }

@@ -223,7 +223,7 @@ public partial class YzManagerDevicesService
         await ValidateRelations6220589291798528Async(entity, actor, true, submitted, cancellationToken);
         if (entity.YzManagerId is null) throw BusinessRuleException.RequiredField("\u7BA1\u7406\u5458");
         await ValidateMutationAsync("6220589291798528", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyYzManagerDevicesAsync("6220589291798528", entity, actor, submitted, false, true, cancellationToken);
         return YzManagerDevicesPage6220589291798528Vo.FromEntity(entity);
     }, cancellationToken);
@@ -263,7 +263,7 @@ public partial class YzManagerDevicesService
         if(businessButtonId is not null)RequireButtonRecordAccess6220589291798528(request.Id,businessButtonId,actor);
         await ValidateMutationAsync("6220589291798528", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent6220589291798528Async(request.Id,businessButtonId,actor,cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyYzManagerDevicesAsync("6220589291798528", entity, actor, submitted, false, false, cancellationToken, businessButtonId);
         return YzManagerDevicesPage6220589291798528Vo.FromEntity(entity);
     }, cancellationToken);

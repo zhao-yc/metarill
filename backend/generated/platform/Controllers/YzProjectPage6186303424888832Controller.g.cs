@@ -46,7 +46,14 @@ public sealed partial class YzProjectPage6186303424888832Controller(YzProjectSer
     {
         var actor = Actor("create");
         var request = LegacyRequest<YzProjectPage6186303424888832CreateRequest>(entity, LegacyPageWriteOperation.Create, actor, parentId);
-        return R<YzProjectPage6186303424888832Vo>.Success(await service.Create6186303424888832Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<YzProjectPage6186303424888832Vo>.Success(await service.Create6186303424888832Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<YzProjectPage6186303424888832Vo>.Error(error.Message);
+        }
     }
     /// <summary>更新保留省略字段与显式 null 的区别。</summary>
     [HttpPost("update")]
@@ -55,7 +62,14 @@ public sealed partial class YzProjectPage6186303424888832Controller(YzProjectSer
     {
         var actor = Actor("update");
         var request = LegacyRequest<YzProjectPage6186303424888832UpdateRequest>(entity, LegacyPageWriteOperation.Update, actor, parentId);
-        return R<YzProjectPage6186303424888832Vo>.Success(await service.Update6186303424888832Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<YzProjectPage6186303424888832Vo>.Success(await service.Update6186303424888832Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<YzProjectPage6186303424888832Vo>.Error(error.Message);
+        }
     }
     /// <summary>兼容原 DELETE 请求体及逻辑删除流程。</summary>
     [HttpDelete]
@@ -68,7 +82,18 @@ public sealed partial class YzProjectPage6186303424888832Controller(YzProjectSer
     }
     /// <summary>兼容 V8 POST 复制路由，并单独检查复制权限。</summary>
     [HttpPost("copy/{id}")]
-    public async Task<R<YzProjectPage6186303424888832Vo>> Copy(long id, [FromQuery] string? parentId, CancellationToken cancellationToken) => R<YzProjectPage6186303424888832Vo>.Success(await service.Copy6186303424888832Async(id, parentId, Actor("copy"), cancellationToken));
+    public async Task<R<YzProjectPage6186303424888832Vo>> Copy(long id, [FromQuery] string? parentId, CancellationToken cancellationToken)
+    {
+        var actor = Actor("copy");
+        try
+        {
+            return R<YzProjectPage6186303424888832Vo>.Success(await service.Copy6186303424888832Async(id, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<YzProjectPage6186303424888832Vo>.Error(error.Message);
+        }
+    }
     /// <summary>原下拉只读取固定C#模板目录，表单上下文不参与授权或查询。</summary>
     [HttpPost("findNameIdYzYzpVersion1669606903854936065")] [RequestSizeLimit(16384)]
     public R<IReadOnlyList<Metarill.Core.Metadata.TemplateVersionOption>> findNameIdYzYzpVersion1669606903854936065([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] System.Text.Json.JsonElement? request) { Actor("list"); if (Request.Query.Count != 0) throw new ArgumentException("版本候选不接受query参数。"); return R<IReadOnlyList<Metarill.Core.Metadata.TemplateVersionOption>>.Success(Metarill.Core.Metadata.TemplateVersionCatalog.ReadOptions(request)); }

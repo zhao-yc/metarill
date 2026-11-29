@@ -209,7 +209,7 @@ break; }
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
         await ValidateMutationAsync("1870796062470516738", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyConfigButtonAsync("1870796062470516738", entity, actor, submitted, false, true, cancellationToken);
         return ConfigButtonPage1870796062470516738Vo.FromEntity(entity);
     }, cancellationToken);
@@ -258,7 +258,7 @@ break; }
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
         await ValidateMutationAsync("1870796062470516738", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigButtonAsync("1870796062470516738", entity, actor, submitted, false, false, cancellationToken);
         return ConfigButtonPage1870796062470516738Vo.FromEntity(entity);
     }, cancellationToken);
@@ -326,7 +326,7 @@ break; }
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
         await ValidateMutationAsync("1870796062470516738", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("复制失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);
         await NotifyConfigButtonAsync("1870796062470516738", entity, actor, submitted, false, true, cancellationToken);
         return ConfigButtonPage1870796062470516738Vo.FromEntity(entity);
     }, cancellationToken);
@@ -495,7 +495,7 @@ break; }
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
         await ValidateMutationAsync("7097193256583168", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyConfigButtonAsync("7097193256583168", entity, actor, submitted, false, true, cancellationToken);
         return ConfigButtonPage7097193256583168Vo.FromEntity(entity);
     }, cancellationToken);
@@ -543,7 +543,7 @@ break; }
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
         if (entity.ConfigPageId != long.Parse(parentId!, CultureInfo.InvariantCulture)) throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("7097193256583168", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigButtonAsync("7097193256583168", entity, actor, submitted, false, false, cancellationToken);
         return ConfigButtonPage7097193256583168Vo.FromEntity(entity);
     }, cancellationToken);
@@ -610,7 +610,7 @@ break; }
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
         await ValidateMutationAsync("7097193256583168", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("复制失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);
         await NotifyConfigButtonAsync("7097193256583168", entity, actor, submitted, false, true, cancellationToken);
         return ConfigButtonPage7097193256583168Vo.FromEntity(entity);
     }, cancellationToken);

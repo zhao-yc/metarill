@@ -45,7 +45,20 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
     /// <summary>更新时使用原事务内锁定的记录比较存储模式，避免旧整实体或直接调用绕过首次保存规则。</summary>
     public Task BeforeWriteAsync(RecordMutationValidation validation, CancellationToken cancellationToken = default)
     {
-        if (validation.Operation != RecordMutationOperation.Update || validation.TableName != "config_table"
+        if (validation.Operation != RecordMutationOperation.Update) return Task.CompletedTask;
+        if (validation.TableName == "config_page" && validation.SubmittedFields.Contains("type") &&
+            registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6191173858623488"))
+        {
+            if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction) ||
+                !validation.OriginalScopeValues.TryGetValue("type", out var oldType) ||
+                !validation.ScopeValues.TryGetValue("type", out var newType))
+                throw new InvalidOperationException("缺少同事务的页面类型快照，请重新生成平台服务。");
+            var previousMode = MetadataWorkbenchRules.StoredFlag(oldType);
+            var currentMode = MetadataWorkbenchRules.StoredFlag(newType);
+            return previousMode == currentMode ? Task.CompletedTask : ConfigurationSelectionRules.RequireUnusedPageTypeAsync(
+                store, long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, previousMode, cancellationToken);
+        }
+        if (validation.TableName != "config_table"
             || !registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6191080026669056"))
             return Task.CompletedTask;
 

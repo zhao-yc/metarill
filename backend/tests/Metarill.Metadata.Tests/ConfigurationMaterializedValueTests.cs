@@ -870,6 +870,68 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(detail, f.Get("config_page_column", 40)["control_detail"]);
     }
 
+    /// <summary>活动默认目标和页级覆盖都阻止破坏回执的类型变化，已软删记录及同值保存不受影响。</summary>
+    [Theory]
+    [InlineData("root", 1)]
+    [InlineData("legacy", 2)]
+    [InlineData("overlay", 1)]
+    [InlineData("overlay", 2)]
+    public async Task Selection_target_page_type_change_checks_active_references(string shape, int mode)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = mode;
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 11L), ("type", mode)));
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = mode == 1 ? "SelectPage" : "MultiSelectPage";
+        source["control_detail"] = shape switch
+        {
+            "root" => """{"pageId":"32"}""",
+            "legacy" => """{"nameField":"name"}""",
+            _ => """{"pageId":"36"}"""
+        };
+        if (shape == "legacy") source["link_config_page_id"] = 32L;
+        var overlay = f.Get("config_page_column", 40);
+        if (shape == "overlay") overlay["control_detail"] = """{"pageId":"32"}""";
+        var badSource = Row(("id", 21L), ("yz_project_id", 1L), ("config_table_id", 10L), ("column_name", "invalid"),
+            ("control_kind", source["control_kind"]), ("control_detail", "旧非JSON明细"));
+        f.Add("config_column", badSource);
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var publishedPage = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6191173858623488").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        Task<bool> Save(int targetMode, bool submitted = true) => f.Session.InTransactionAsync(async () =>
+        {
+            var current = f.Get("config_page", 32)["type"];
+            await guard.BeforeWriteAsync(new(publishedPage, "config_page", RecordMutationOperation.Update, 32, actor,
+                new Dictionary<string, object?> { ["type"] = current }, new Dictionary<string, object?> { ["type"] = targetMode },
+                submitted ? new HashSet<string> { "type" } : new HashSet<string> { "name" }, f.Session.CurrentTransaction!));
+            var patch = submitted ? new Dictionary<string, object?> { ["type"] = targetMode } : new() { ["name"] = "仍可编辑" };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", 32, patch));
+            return true;
+        });
+
+        await Save(mode);
+        await Save(mode, submitted: false);
+        Assert.DoesNotContain(f.Provider.Reads, item => item.Sql.Contains("config_column", StringComparison.Ordinal));
+        var before = f.Snapshot();
+        var rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(0));
+        Assert.Contains(shape == "overlay" ? "页面 30 的字段覆盖" : "字段 source_column", rejected.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.All(f.Provider.Reads, read =>
+        {
+            Assert.NotNull(read.Transaction);
+            Assert.EndsWith(" FOR UPDATE", read.Sql);
+        });
+
+        (shape == "overlay" ? f.Get("config_page_column", 40) : f.Get("config_column", 20))["delete_no"] = DateTime.UtcNow;
+        await Save(0);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page", 32), "type"));
+    }
+
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>
     private static void AddSelectionTargets(Fixture fixture)
     {
@@ -1849,8 +1911,8 @@ public sealed partial class ConfigurationMaterializedValueTests
                 var conditions=match.Groups[3].Value;var accepted=true;
                 foreach(Match item in Regex.Matches(conditions,@"`([^`]+)`( IS NULL|=@([a-zA-Z0-9_]+))"))
                 {var actual=row.GetValueOrDefault(item.Groups[1].Value);var expected=item.Groups[2].Value==" IS NULL"?null:parameters[item.Groups[3].Value].Value;accepted&=Equal(actual,expected);}
-                var selected=Regex.Match(conditions,@"`id` IN \((@[a-zA-Z0-9_]+(?:,@[a-zA-Z0-9_]+)*)\)");
-                if(selected.Success)accepted&=selected.Groups[1].Value.Split(',').Any(name=>Equal(row.GetValueOrDefault("id"),parameters[name.TrimStart('@')].Value));
+                var selected=Regex.Match(conditions,@"`(id|config_column_id)` IN \((@[a-zA-Z0-9_]+(?:,@[a-zA-Z0-9_]+)*)\)");
+                if(selected.Success)accepted&=selected.Groups[2].Value.Split(',').Any(name=>Equal(row.GetValueOrDefault(selected.Groups[1].Value),parameters[name.TrimStart('@')].Value));
                 if(accepted)data.Rows.Add(names.Select(name=>row.GetValueOrDefault(name)??DBNull.Value).ToArray());
             }
             return data.CreateDataReader();

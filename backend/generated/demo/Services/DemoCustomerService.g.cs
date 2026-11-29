@@ -313,7 +313,7 @@ public partial class DemoCustomerService
         await ValidateRelations2200000000000100020Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("新增失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, true, cancellationToken);
         return DemoCustomerPage2200000000000100020Vo.FromEntity(entity);
     }, cancellationToken);
@@ -341,7 +341,7 @@ public partial class DemoCustomerService
         await ValidateRelations2200000000000100020Async(entity, actor, false, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, false, cancellationToken);
         return DemoCustomerPage2200000000000100020Vo.FromEntity(entity);
     }, cancellationToken);
@@ -386,7 +386,7 @@ public partial class DemoCustomerService
         await ValidateRelations2200000000000100020Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (await mapper.InsertAsync(entity, cancellationToken) != 1) throw new InvalidOperationException("复制失败。");
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);
         await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, true, cancellationToken);
         return DemoCustomerPage2200000000000100020Vo.FromEntity(entity);
     }, cancellationToken);

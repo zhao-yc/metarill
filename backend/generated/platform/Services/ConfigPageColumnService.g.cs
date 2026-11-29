@@ -354,7 +354,7 @@ public partial class ConfigPageColumnService
             await ValidateBound6218036784398336_1676901024774926338Async(entity, actor, cancellationToken);
         if (entity.ConfigPageId != long.Parse(parentId!, CultureInfo.InvariantCulture)) throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("6218036784398336", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigPageColumnAsync("6218036784398336", entity, actor, submitted, false, false, cancellationToken);
         return ConfigPageColumnPage6218036784398336Vo.FromEntity(entity);
     }, cancellationToken);

@@ -366,7 +366,7 @@ public partial class ConfigColumnService
         if(businessButtonId is not null)RequireButtonRecordAccess6217715532627968(request.Id,businessButtonId,actor);
         await ValidateMutationAsync("6217715532627968", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent6217715532627968Async(request.Id,businessButtonId,actor,cancellationToken);
-        if (submitted.Count > 0 && await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken) != 1) throw new InvalidOperationException("修改失败。");
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigColumnAsync("6217715532627968", entity, actor, submitted, false, false, cancellationToken, businessButtonId);
         return ConfigColumnPage6217715532627968Vo.FromEntity(entity);
     }, cancellationToken);

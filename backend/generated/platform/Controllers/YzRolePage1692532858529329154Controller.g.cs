@@ -45,7 +45,14 @@ public sealed partial class YzRolePage1692532858529329154Controller(YzRoleServic
     {
         var actor = Actor("create");
         var request = LegacyRequest<YzRolePage1692532858529329154CreateRequest>(entity, LegacyPageWriteOperation.Create, actor, parentId);
-        return R<YzRolePage1692532858529329154Vo>.Success(await service.Create1692532858529329154Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<YzRolePage1692532858529329154Vo>.Success(await service.Create1692532858529329154Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<YzRolePage1692532858529329154Vo>.Error(error.Message);
+        }
     }
     /// <summary>更新保留省略字段与显式 null 的区别。</summary>
     [HttpPost("update")]
@@ -54,7 +61,14 @@ public sealed partial class YzRolePage1692532858529329154Controller(YzRoleServic
     {
         var actor = Actor("update");
         var request = LegacyRequest<YzRolePage1692532858529329154UpdateRequest>(entity, LegacyPageWriteOperation.Update, actor, parentId);
-        return R<YzRolePage1692532858529329154Vo>.Success(await service.Update1692532858529329154Async(request, parentId, actor, cancellationToken));
+        try
+        {
+            return R<YzRolePage1692532858529329154Vo>.Success(await service.Update1692532858529329154Async(request, parentId, actor, cancellationToken));
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<YzRolePage1692532858529329154Vo>.Error(error.Message);
+        }
     }
     /// <summary>兼容原 DELETE 请求体及逻辑删除流程。</summary>
     [HttpDelete]
