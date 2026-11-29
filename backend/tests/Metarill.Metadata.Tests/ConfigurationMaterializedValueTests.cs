@@ -1294,6 +1294,76 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("",detail.RootElement.GetProperty("orderBy").GetString());
     }
 
+    /// <summary>目标字段失效前保护活动下拉排序，取消引用后可继续编辑。</summary>
+    [Theory]
+    [InlineData("table")]
+    [InlineData("page")]
+    [InlineData("legacy")]
+    [InlineData("override")]
+    public async Task List_sort_reference_guards_target_column_changes(string shape)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        const long targetColumn = 63L;
+        f.Add("config_column", Row(("id", targetColumn), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "sort_no"), ("logical_type", "int32"), ("control_kind", "Text"),
+            ("is_virtual_column", 0), ("is_join_column", 0)));
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = shape switch
+        {
+            "page" => """{"pageId":"32","orderBy":"id, sort_no DESC"}""",
+            "legacy" => """{"orderBy":"sort_no DESC"}""",
+            "override" => """{"table":"department","orderBy":"id"}""",
+            _ => """{"tableId":"11","orderBy":"`sortNo` DESC"}"""
+        };
+        if (shape == "legacy") source["column_name"] = "department_id";
+        if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":"`sortNo` DESC"}""";
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var configPage = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6217714881724416").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        Task<bool> Write(RecordMutationOperation operation, Dictionary<string, object?> patch) => f.Session.InTransactionAsync(async () =>
+        {
+            var oldValues = f.Get("config_column", targetColumn);
+            var newValues = new Dictionary<string, object?>(oldValues);
+            foreach (var field in patch) newValues[field.Key] = field.Value;
+            await guard.BeforeWriteAsync(new(configPage, "config_column", operation, targetColumn, actor,
+                oldValues, newValues, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            return await f.Store.UpdateAsync("config_column", targetColumn, patch) == 1;
+        });
+
+        Assert.True(await Write(RecordMutationOperation.Update, new() { ["name"] = "排序值" }));
+        var before = f.Snapshot();
+        foreach (var (operation, patch) in new (RecordMutationOperation, Dictionary<string, object?>)[]
+        {
+            (RecordMutationOperation.Update, new() { ["column_name"] = "sort_value" }),
+            (RecordMutationOperation.Update, new() { ["is_virtual_column"] = 1 }),
+            (RecordMutationOperation.Update, new() { ["config_table_id"] = 10L }),
+            (RecordMutationOperation.Delete, new() { ["delete_no"] = DateTime.UtcNow })
+        })
+        {
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Write(operation, patch));
+            Assert.Contains("下拉排序字段 sort_no", failure.Message);
+            Assert.Contains(shape == "override" ? "页面 30 的字段覆盖" : "字段", failure.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":""}""";
+        else f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","orderBy":"id"}""";
+        f.Add("config_table", Row(("id", 91L), ("yz_project_id", 1L), ("table_name", "other_dictionary")));
+        f.Add("config_column", Row(("id", 92L), ("yz_project_id", 1L), ("config_table_id", 91L),
+            ("column_name", "sort_no"), ("logical_type", "int32")));
+        f.Add("config_column", Row(("id", 93L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "other_id"), ("control_kind", "List"),
+            ("control_detail", """{"tableId":"91","orderBy":"sort_no DESC"}""")));
+        Assert.True(await Write(RecordMutationOperation.Update, new() { ["column_name"] = "sort_value" }));
+        Assert.Equal("sort_value", SqlRowStore.Text(f.Get("config_column", targetColumn), "column_name"));
+    }
+
     /// <summary>原表字段保存和批量预检均绑定目标排序列，合法驼峰别名及复合顺序继续可用。</summary>
     [Theory]
     [InlineData(false)]

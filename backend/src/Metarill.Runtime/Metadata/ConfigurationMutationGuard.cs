@@ -55,7 +55,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
                 validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "control_kind" or "is_join_column")) &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
-            return ValidateSelectionDisplayColumnAsync(validation, cancellationToken);
+            return ValidateReferencedColumnAsync(validation, cancellationToken);
         if (validation.Operation != RecordMutationOperation.Update) return Task.CompletedTask;
         if (validation.TableName == "config_page" && validation.SubmittedFields.Contains("type") &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6191173858623488"))
@@ -101,8 +101,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), pageId, columnId, token);
     }
 
-    /// <summary>表字段实体变更也可能使已有选择页名称或主键失效，不能绕过页面映射检查。</summary>
-    private async Task ValidateSelectionDisplayColumnAsync(RecordMutationValidation validation, CancellationToken token)
+    /// <summary>表字段失效前检查已有选择页回执和下拉排序，复用同一锁定的原值。</summary>
+    private async Task ValidateReferencedColumnAsync(RecordMutationValidation validation, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
@@ -133,5 +133,6 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 return;
         }
         await ConfigurationSelectionRules.RequireUnusedDisplayColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
+        await ConfigurationListRules.RequireUnusedOrderColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
     }
 }

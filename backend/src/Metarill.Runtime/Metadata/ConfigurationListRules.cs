@@ -11,9 +11,60 @@ internal sealed record ListConfigurationTarget(TableMetadata Table, string NameF
 /// <summary>原下拉配置在保存时核对目标绑定，附加条件仍由生成器按发布范围编译。</summary>
 internal static class ConfigurationListRules
 {
+    private sealed record Definition(string TableId, string TableName, string PageId, string NameField, string Order);
+
     /// <summary>解析表级及页面覆盖。仅受信任的模板版本目录无需业务目标表。</summary>
     internal static async Task<ListConfigurationTarget?> ValidateAsync(SqlRowStore store, long project,
         ColumnMetadata source, string? pageDetail, CancellationToken token)
+    {
+        if (ReadDefinition(source, pageDetail) is not { } definition) return null;
+        var target = await ResolveTargetAsync(store, project, source, definition, token);
+        var (_, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
+            Id(target.Id, "目标数据表"), definition.NameField, "下拉列表", token);
+        RequireOrderFields(target, columns, definition.Order);
+        return new(target, definition.NameField);
+    }
+
+    /// <summary>在当前项目事务中保护仍会存在的表级排序及页面覆盖。</summary>
+    internal static async Task RequireUnusedOrderColumnAsync(SqlRowStore store, long project, long tableId,
+        string columnName, long? deletedColumn, CancellationToken token)
+    {
+        var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var controls = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(projectFilter)
+            { ["control_kind"] = "List" }, token))
+            .Where(row => SqlRowStore.Id(row) != deletedColumn)
+            .ToDictionary(row => SqlRowStore.Id(row), MetadataRepository.DecodeRow<ColumnMetadata>);
+        foreach (var control in controls.Values)
+            if (await UsesOrderColumnAsync(control, null))
+                throw new BusinessRuleException($"字段 {control.ColumnName} 正在使用下拉排序字段 {columnName}，请先调整引用。");
+
+        foreach (var ids in controls.Keys.Order().Chunk(1000))
+        {
+            var fields = await store.ReadForUpdateByIdsAsync("config_page_column", "config_column_id", ids, projectFilter, token);
+            foreach (var field in fields)
+            {
+                var detail = SqlRowStore.Text(field, "control_detail");
+                if (!string.IsNullOrWhiteSpace(detail) && await UsesOrderColumnAsync(controls[SqlRowStore.Id(field, "config_column_id")], detail))
+                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(field, "config_page_id")} 的字段覆盖正在使用下拉排序字段 {columnName}，请先调整引用。");
+            }
+        }
+
+        // 旧的无效配置由配置保存和生成报告，不能以坏声明阻止无关目标字段的修改。
+        async Task<bool> UsesOrderColumnAsync(ColumnMetadata source, string? overlay)
+        {
+            try
+            {
+                var definition = ReadDefinition(source, overlay);
+                if (definition is null || !OrderFields(definition.Order).Any(field => MatchesColumnName(columnName, field)))
+                    return false;
+                return (await ResolveTargetAsync(store, project, source, definition, token)).Id == tableId.ToString(CultureInfo.InvariantCulture);
+            }
+            catch (BusinessRuleException) { return false; }
+        }
+    }
+
+    /// <summary>保存和引用保护共用控件及覆盖的实际合并规则。</summary>
+    private static Definition? ReadDefinition(ColumnMetadata source, string? pageDetail)
     {
         JsonElement original;
         JsonElement overlay;
@@ -47,7 +98,14 @@ internal static class ConfigurationListRules
             throw new BusinessRuleException("下拉列表显示字段必须为有效的数据库字段名。");
         if (!MetadataValidation.IsSortExpression(order))
             throw new BusinessRuleException("下拉列表排序只能填写字段名及可选的 ASC 或 DESC。");
+        return new(tableId, tableName, pageId, nameField, order);
+    }
 
+    /// <summary>依据原表、页面或旧外键前缀确定实际目标，不能借用同名字段的其它表。</summary>
+    private static async Task<TableMetadata> ResolveTargetAsync(SqlRowStore store, long project,
+        ColumnMetadata source, Definition definition, CancellationToken token)
+    {
+        var (tableId, tableName, pageId, _, _) = definition;
         long? pageTable = null;
         if (pageId.Length > 0)
         {
@@ -82,9 +140,7 @@ internal static class ConfigurationListRules
         if (pageTable is not null && pageTable != targetId)
             throw new BusinessRuleException("下拉列表目标页面不属于已声明的目标数据表。");
 
-        var (_, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target, targetId, nameField, "下拉列表", token);
-        RequireOrderFields(target, columns, order);
-        return new(target, nameField);
+        return target;
     }
 
     /// <summary>排序格式已经校验。每段排序须在同一目标表解析为唯一的生成字段。</summary>
@@ -92,13 +148,16 @@ internal static class ConfigurationListRules
     {
         if (string.IsNullOrWhiteSpace(order)) return;
         var declared = RelationStorageColumns.Expand(target, columns).Where(column => column.IsVirtualColumn == 0).ToArray();
-        foreach (var term in order.Split(','))
-        {
-            var field = term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0].Trim('`');
-            if (declared.Count(column => column.ColumnName == field || MetadataNames.Camel(column.ColumnName) == field) != 1)
+        foreach (var field in OrderFields(order))
+            if (declared.Count(column => MatchesColumnName(column.ColumnName, field)) != 1)
                 throw new BusinessRuleException("下拉列表排序字段在目标表中不存在或无法唯一确定：" + field);
-        }
     }
+
+    /// <summary>只拆分已通过格式检查的排序表达式，保留原数据库名或 JSON 名。</summary>
+    private static IEnumerable<string> OrderFields(string order) => string.IsNullOrWhiteSpace(order) ? [] :
+        order.Split(',').Select(term => term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0].Trim('`'));
+
+    private static bool MatchesColumnName(string column, string field) => column == field || MetadataNames.Camel(column) == field;
 
     /// <summary>版本目录须使用平台版本字段的固定声明，不按普通关系查库。</summary>
     private static void RequireTemplateCatalog(ColumnMetadata source, JsonElement original, JsonElement overlay, string? pageDetail)
