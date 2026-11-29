@@ -373,6 +373,11 @@ internal static class DerivedRelationNamesCompilation
         PageModel page,ColumnModel name)=>NonRedundantReadCompilation.ProjectPathTargets(model,target,page,
             [name.Source.ColumnName],includeStoredNameScope:true);
 
+    /// <summary>只为实际采用联接名称的弹窗单选保留字典下游范围。</summary>
+    internal static IReadOnlyList<NonRedundantSingleTargetScope> SelectionNameTargets(GenerationModel model,RelationModel relation)=>
+        relation.SourceColumn.Source.ControlKind=="SelectPage"&&Declared(model,relation)
+            ?SelectionNameTargets(model,relation.Target,relation.TargetPage,relation.NameColumn):[];
+
     /// <summary>普通R0保持原合同；R1只为明确发布、有真实主键／项目的物理消费者开放同一固定候选。</summary>
     private static bool SupportedOwner(GenerationModel model,TableModel owner)
     {

@@ -1211,8 +1211,8 @@ public static partial class MySqlNonRedundantReadCompiler
             if(binding.NestedTargets.Count>0)
             {
                 projectAliasTargets.Add(alias,binding.NestedTargets.ToDictionary(item=>item.ColumnId,StringComparer.Ordinal));
-                // 页级名称沿当前字典页向下取值，内层绑定不能自行切换来源页。
-                if(binding.DisplayNameColumnId is not null||singleDisplayNamePages.ContainsKey(ownerAlias))
+                // 默认名称和页级简称都沿当前单选页向下取值，内层不能自行切换来源页。
+                if(relation.ControlKind=="SelectPage"||binding.DisplayNameColumnId is not null||singleDisplayNamePages.ContainsKey(ownerAlias))
                     singleDisplayNamePages.Add(alias,page);
             }
             if(!binding.ApplyPageCondition)return "";

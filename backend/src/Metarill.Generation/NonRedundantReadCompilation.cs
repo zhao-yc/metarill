@@ -327,15 +327,13 @@ internal static partial class NonRedundantReadCompilation
     {
         var display=PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn);
         var scoped=UsesProjectSingleRead(relation);
-        var derived=display is not null&&!Physical(model,relation.Target,relation.NameColumn);
-        if(scoped||UsesPageBoundGlobalSingle(relation)||derived)
+        var nested=DerivedRelationNamesCompilation.SelectionNameTargets(model,relation);
+        if(scoped||UsesPageBoundGlobalSingle(relation)||nested.Count>0||
+            display is not null&&!Physical(model,relation.Target,relation.NameColumn))
         {
-            // 页级简称可能经过另一条联接。沿实际字典页保留它自己的下游范围。
-            var name=relation.NameColumn;
-            var nested=derived
-                ?DerivedRelationNamesCompilation.SelectionNameTargets(model,relation.Target,relation.TargetPage,name):[];
+            // 表级名称和页级简称都沿实际字典页保留自己的下游范围。
             return ProjectTarget(model,table,page,relation) with
-                {ApplyPageCondition=scoped,DisplayNameColumnId=display is null?null:name.Source.Id,NestedTargets=nested};
+                {ApplyPageCondition=scoped,DisplayNameColumnId=display is null?null:relation.NameColumn.Source.Id,NestedTargets=nested};
         }
         return display is null?null:new(relation.SourceColumn.Source.Id,relation.TargetPage.Source.Id)
             {ApplyPageCondition=false,DisplayNameColumnId=relation.NameColumn.Source.Id};

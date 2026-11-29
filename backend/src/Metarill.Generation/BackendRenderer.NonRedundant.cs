@@ -135,6 +135,11 @@ internal static partial class BackendRenderer
         var joinedConditionPages=model.Tables.SelectMany(table=>table.Pages.Where(FixedPageConditionCompilation.HasJoinedFields)
             .Select(page=>(Table:table,Page:page))).ToArray();
         scopedPages=scopedPages.Concat(joinedConditionPages);
+        // 同一组字典路径决定运行目录和查询编译入口，独立单选页也可能用到该入口。
+        var selectionNamePages=model.Tables.SelectMany(table=>table.Pages.Where(page=>page.Source.Extra.GetValueOrDefault("type").ToString()=="1")
+            .SelectMany(page=>NamePages(NonRedundantReadCompilation.ProjectPathTargets(model,table,page,
+                page.Readable.Concat(page.Searchable).Select(column=>column.Source.ColumnName),includeStoredNameScope:true))))
+            .ToHashSet(StringComparer.Ordinal);
         var candidateRelationPages=joinedConditionPages.SelectMany(root=>NamePages(
                 NonRedundantReadCompilation.ProjectPathTargets(model,root.Table,root.Page,root.Page.Condition!.JoinedFields)))
             .Concat(selfTrees.Where(tree=>tree.DerivedOrder)
@@ -145,9 +150,7 @@ internal static partial class BackendRenderer
                 .SelectMany(plan=>plan.Levels).Where(level=>level.DerivedOrder).SelectMany(level=>NamePages(
                     CascadeTargetOrderCompilation.OrderTargets(model,level.Target,level.Page,level.Name,level.Order,level.DerivedOrder))))
             .Concat(checkboxOrders.SelectMany(NamePages))
-            .Concat(model.Tables.SelectMany(table=>table.Pages.Where(page=>page.Source.Extra.GetValueOrDefault("type").ToString()=="1")
-                .SelectMany(page=>NamePages(NonRedundantReadCompilation.ProjectPathTargets(model,table,page,
-                    page.Readable.Concat(page.Searchable).Select(column=>column.Source.ColumnName),includeStoredNameScope:true)))))
+            .Concat(selectionNamePages)
             .Concat(fixedSingleImports.Where(DerivedRelationNamesCompilation.UsesSeparateExactImportPlan)
                 .SelectMany(relation=>NamePages(DerivedRelationNamesCompilation.ProjectCandidateTargets(model,relation,forImport:true))))
             .Concat(relations.Where(relation => relation.IndependentOrder.Count > 0)
@@ -226,6 +229,7 @@ internal static partial class BackendRenderer
         if(model.Tables.Any(table=>table.Source.IsRongyu==0&&table.Pages.Any(page=>SharedCrossTableCompilation.ForPage(model,table,page).Groups.Count>0)))helpers+="    /// <summary>共享R0由整组编译，成员不能分别打包覆盖。</summary>\n    internal static Metarill.Core.Metadata.SharedCrossTableSparseSelection CompileSharedSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.SharedCrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n";
         if(scopedRelations.Any(relation=>NonRedundantReadCompilation.UsesProjectSingleRead(relation)||
             NonRedundantReadCompilation.UsesPageBoundGlobalSingle(relation))||multiPageIds.Count>0||
+            selectionNamePages.Count>0||
             model.Tables.Any(table=>table.Pages.Any(FixedPageConditionCompilation.HasJoinedFields))||
             relations.Any(relation=>NonRedundantReadCompilation.PageSingleDisplayOverride(model,
                 model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId),
