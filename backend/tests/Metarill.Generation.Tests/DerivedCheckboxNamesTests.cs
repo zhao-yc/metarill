@@ -35,6 +35,12 @@ public sealed class DerivedCheckboxNamesTests
         var catalog = storage == 1 ? RedundantDerivedCheckboxTests.Catalog("relation", false, "int64") : Catalog("relation", false);
         var source = catalog.ConfigColumns.Single(column => column.Id == "25");
         var name = catalog.ConfigColumns.Single(column => column.Id == "32");
+        if (storage == 1)
+        {
+            // 列表已开放复选筛选，原候选请求需要同页的分组值来绑定表单条件。
+            var segment = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "28");
+            segment.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        }
         if (!derived)
         {
             name.Extra.Remove("isJoinColumn");
@@ -77,6 +83,10 @@ public sealed class DerivedCheckboxNamesTests
         {
             var cache = Assert.Single(DatabaseCheckboxCompilation.Caches(model, owner));
             Assert.Equal("name", cache.Value.Source.ColumnName);
+            Assert.Equal("301", cache.CheckboxTargetPageId);
+            Assert.Equal(definition.Definition.SourceParent!.Source.Id, cache.CheckboxSourceParentId);
+            Assert.Contains(cache.Cache.Source.ColumnName,
+                MixedRelationPropagationCompilation.ForModel(model).MixedSourceColumns[owner.Source.TableName]);
         }
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-join-order");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -84,6 +94,12 @@ public sealed class DerivedCheckboxNamesTests
         {
             var output = Path.Combine(directory, "generated");
             new CSharpGenerator().Generate(catalog, output, ns);
+            if (storage == 1)
+            {
+                var list = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/relation_source-list-201.vue"));
+                Assert.Contains("loadOriginalArrayCheckboxOptions(", list);
+                Assert.Contains("\"name\":\"segment\",\"fromParent\":false", list);
+            }
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var service = assembly.GetType(ns + ".Generated.Services.RelationSourceService", true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);

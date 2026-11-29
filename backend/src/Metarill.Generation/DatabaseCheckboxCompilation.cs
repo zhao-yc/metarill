@@ -652,7 +652,9 @@ internal static class DatabaseCheckboxCompilation
         if(definition.SharedLogicalParentScope)
             return !definition.LogicalSourceParent&&definition.SourceParent is not null&&
                 (definition.SourceScopeColumns.Count==1||definition.FormParentField is not null);
-        if(definition.DerivedName&&!definition.SharedDerivedPageScope&&!definition.HasStoredExactScope)return false;
+        // 普通表单范围已有派生名称读写证明。只在实际物理字典页及原父键一致时共享副本。
+        if (definition.DerivedName && !definition.SharedDerivedPageScope && !definition.HasStoredExactScope &&
+            definition is not { ProjectFormScope: true, PhysicalTargetPage: not null }) return false;
         // 账号字典的全称和简称可共享控件显式声明的项目等值；各页的完整条件已与表级核对。
         return definition.Target.IsGlobal
             ? definition.NameTargetPage is {} globalPage&&
