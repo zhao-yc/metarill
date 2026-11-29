@@ -12,7 +12,7 @@ assert(source.includes(dropdown
   : "multiple v-model='filters.targetIds' :localdata='targetIdsRange'"))
 const stored = scenario.startsWith('stored')
 const parentScoped = scenario === 'parent' || scenario.startsWith('stored_project_parent')
-const root = scenario === 'root' || scenario === 'form_root_dropdown' || (stored && !parentScoped)
+const root = ['root', 'form_root_dropdown', 'form_selection_dropdown'].includes(scenario) || (stored && !parentScoped)
 const form = scenario.startsWith('form')
 const unbound = scenario.startsWith('unbound')
 const page = mountGenerated(source, root ? {} : { parent_id: '71', is_son_page: true }, {}, {
@@ -44,6 +44,12 @@ try {
     const expected = root ? {} : { parentId: '71' }
     if (form) expected.formParameters = { relationSource: { categoryId: key } }
     assert.deepEqual(plain(first.options.data ?? {}), expected)
+    if (form) {
+      const selected = dropdown ? key : [key]
+      assert.deepEqual(page.state.filters.targetIds, selected, '初始化应保留配置的默认选项')
+      assert.deepEqual(plain(page.pages()[0].options.data.filters), { targetIds: selected, categoryId: key })
+      assert.equal(optionRequests().length, 1, '首次加载使用整组默认筛选发出一个候选请求')
+    }
     page.respond(first, [option(key, '甲'), option(nextKey, '乙')])
     assert.deepEqual(range(), displayed(option(key, '甲'), option(nextKey, '乙')))
 

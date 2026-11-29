@@ -21,7 +21,7 @@ export function createOriginalListOptionsMixin({ targetParentFields = [], option
    // 只清生成器声明的候选数组，不能遍历实体或根据字段后缀猜测业务数据。
    const dependencies = new Set([...targetParentFields, ...checkboxOptionScopes.flatMap(scope => scope.formFields)])
    for (const field of dependencies) this.$watch(() => this.filters?.[field], () => {
-    if (!this._originalListAlive) return
+    if (!this._originalListAlive || this._originalListApplyingDefaults) return
     this.clearScopedCheckboxFilters(scope => scope.formFields.includes(field))
     this.reloadOriginalListOptions()
    }, { flush: 'sync' })
@@ -48,6 +48,12 @@ export function createOriginalListOptionsMixin({ targetParentFields = [], option
    }
   },
   methods: {
+   /** 默认筛选整组写入，页面随后用完整条件发起首次列表与候选请求。 */
+   applyOriginalListFilterDefaults(apply) {
+    this._originalListApplyingDefaults = true
+    try { apply() }
+    finally { this._originalListApplyingDefaults = false }
+   },
    /** 自动加载必须有当前会话；缺少会话只清空，不绕过公共请求的认证提示。 */
    hasOriginalListSession() { return !!uni.getStorageSync('loginStateId') },
    /** 捕获实际已存上下文，不从候选数据或URL建立权限。 */

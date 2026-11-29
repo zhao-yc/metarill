@@ -14,6 +14,7 @@ public sealed class DatabaseCheckboxListOptionsGenerationTests
     [InlineData("form")]
     [InlineData("form_dropdown")]
     [InlineData("form_root_dropdown")]
+    [InlineData("form_selection_dropdown")]
     [InlineData("unbound")]
     [InlineData("unbound_dropdown")]
     [InlineData("redundant")]
@@ -40,9 +41,11 @@ public sealed class DatabaseCheckboxListOptionsGenerationTests
             catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "25").Extra["queryDefaultValue"] =
                 JsonSerializer.SerializeToElement(dropdown ? "9007199254740993" : """["9007199254740993"]""");
         }
-        var root = scenario is "root" or "form_root_dropdown";
+        var root = scenario is "root" or "form_root_dropdown" or "form_selection_dropdown";
         var form = scenario.StartsWith("form", StringComparison.Ordinal);
         var unbound = scenario.StartsWith("unbound", StringComparison.Ordinal);
+        if (scenario == "form_selection_dropdown")
+            catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(2);
         if (root)
         {
             foreach (var page in catalog.ConfigPages)
@@ -54,14 +57,18 @@ public sealed class DatabaseCheckboxListOptionsGenerationTests
         {
             checkbox.ControlDetail = "原参数一;原参数二;" + (root ? "" : "parent_id=@parentId AND ") +
                 "category_id=@formParameters.relationSource.categoryId;name desc";
+            var settings = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "25");
+            // 选项先于其依赖字段应用，验证初始化不受原列表排布顺序影响。
+            if (form) settings.Extra["queryDefaultValue"] =
+                JsonSerializer.SerializeToElement(dropdown ? "9007199254740993" : """["9007199254740993"]""");
             if (scenario == "form_root_dropdown")
             {
                 // 无父级的筛选专用字段也必须能从另一项标量筛选取值。
-                var settings = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "25");
                 settings.IsShow = settings.IsEdit = 0;
             }
             catalog.ConfigColumns.AddRange([
-                new() { Id = "61", ConfigTableId = "2", YzProjectId = catalog.YzProjectId, ColumnName = "category_id", LogicalType = "int64" },
+                new() { Id = "61", ConfigTableId = "2", YzProjectId = catalog.YzProjectId, ColumnName = "category_id",
+                    LogicalType = "int64", SortNo = checkbox.SortNo + 1 },
                 new() { Id = "62", ConfigTableId = "3", YzProjectId = catalog.YzProjectId, ColumnName = "category_id", LogicalType = "int64" }
             ]);
             catalog.ConfigPageColumns.Add(new()

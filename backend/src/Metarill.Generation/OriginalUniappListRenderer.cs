@@ -24,6 +24,10 @@ internal static partial class OriginalUniappListRenderer
         if (layout is < 1 or > 3) throw new InvalidOperationException("原移动列表布局只支持1、2、3，不得静默换成新布局。");
         var fields = page.ListColumns;
         var filter = Filters(model, table, page);
+        // 依赖字段的默认值与已选项一起初始化，字段顺序不应触发交互时的级联清理。
+        var filterDefaults = filter.Defaults;
+        if (filterDefaults.Length > 0 && filter.CheckboxOptions.Any(scope => scope.FormFields.Count > 0))
+            filterDefaults = $"this.applyOriginalListFilterDefaults(() => {{\n        {filterDefaults}\n    }});";
         var buttons = Buttons(model, table, page, kind);
         var action = buttons.HasGrid || buttons.Batch || kind == 1 ? "true" : emitsDetail ? "page_is_edit" : "false";
         var queryVisible = child ? "page_is_edit" : "permissionVersion >= 0 && page_is_edit && $yzp.hasPagePermission(page_sn, 'is_query')";
@@ -65,7 +69,7 @@ internal static partial class OriginalUniappListRenderer
             ["//##other_return_data##"] = data.ToString(),
             ["//##lists_list_and_index##"] = "",
             ["//##const_list_column_ranges##"] = "",
-            ["//##mounted_scripts##"] = filter.Defaults,
+            ["//##mounted_scripts##"] = filterDefaults,
             ["//##popup_detail_methods##"] = canPopup ? PopupMethods : "",
             ["detail_navigation"] = emitsDetail ? Template("original-list-detail-navigation.js.tpl").TrimEnd('\r', '\n') : "",
             ["//##customer_button_handlers##"] = buttons.Methods + SortMethods(page),
