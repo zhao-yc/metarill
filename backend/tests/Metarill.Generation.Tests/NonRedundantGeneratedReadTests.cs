@@ -1321,6 +1321,16 @@ public sealed class NonRedundantGeneratedReadTests
         CheckGlobalSingleWithPhysicalParent(1,globalParent:true,globalSource,idLabel:false,excelOverride:false,storedTarget,
             textParent:false,managedTarget:false,textProject:false,alternateLabel:true);
 
+    /// <summary>非冗余来源的列表、详情与筛选实时读取同一字典页的简称，保留原名称键及物理父范围。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public Task Global_realtime_single_can_use_published_text_label(bool globalSource,bool storedTarget)=>
+        CheckGlobalSingleWithPhysicalParent(0,globalParent:true,globalSource,idLabel:false,excelOverride:false,storedTarget,
+            textParent:false,managedTarget:false,textProject:false,alternateLabel:true);
+
     private static async Task CheckGlobalSingleWithPhysicalParent(
         int storage,bool globalParent,bool globalSource,bool idLabel,bool excelOverride,bool storedTarget,bool textParent,
         bool managedTarget,bool textProject,bool projectScope=false,bool alternateLabel=false)
@@ -1377,13 +1387,18 @@ public sealed class NonRedundantGeneratedReadTests
                 ColumnName="short_name",LogicalType="string"});
             catalog.ConfigPageColumns.Add(new(){Id="20122080",ConfigPageId="201",ConfigColumnId="22080",
                 YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
-            foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId=="15"))
+            // 非冗余对照页保留默认名称，用于验证两个页面各自生成固定的读取计划。
+            foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId=="15"&&
+                (storage==1||field.ConfigPageId is "104" or "105")))
                 field.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""");
             var mapping=catalog.ConfigPageColumns.Single(field=>field.Id=="20122080");
             mapping.IsShow=0;
             var sourceColumn=catalog.ConfigColumns.Single(column=>column.Id=="15");
             var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="104");
-            Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireCachedForPage(catalog,owner,sourceColumn,target,sourcePage));
+            if(storage==1)
+                Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireCachedForPage(catalog,owner,sourceColumn,target,sourcePage));
+            else
+                Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,owner,sourceColumn,target,sourcePage));
             mapping.IsShow=1;
         }
         if(managedTarget)AddManagedPartyDictionary(catalog,"mt_parent_only",textProject);
@@ -1490,6 +1505,33 @@ public sealed class NonRedundantGeneratedReadTests
             var serviceType=assembly.GetType(ns+".Generated.Services.MtParentOnlyOrderService",true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(serviceType.TypeHandle);
             const System.Reflection.BindingFlags hidden=System.Reflection.BindingFlags.NonPublic;
+            if(alternateLabel&&storage==0)
+            {
+                const System.Reflection.BindingFlags instance=hidden|System.Reflection.BindingFlags.Instance;
+                const System.Reflection.BindingFlags members=hidden|System.Reflection.BindingFlags.Static;
+                var read=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(serviceType.GetField("ReadPlan104",members)!.GetValue(null));
+                var sql=read.GetType().GetProperty("MySql",instance)!.GetValue(read)!;
+                var names=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                    sql.GetType().GetProperty("Expressions",instance)!.GetValue(sql));
+                Assert.Contains("`short_name`",names["customer_name"]);
+                var joins=Assert.IsType<string>(sql.GetType().GetProperty("From",instance)!.GetValue(sql));
+                Assert.Contains("`group_id`",joins);
+                Assert.Contains("`delete_no`",joins);
+                if(storedTarget)Assert.Contains("`amount`",joins);
+                var baseline=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                    serviceType.GetField("ReadPlan101",members)!.GetValue(null));
+                var baselineSql=baseline.GetType().GetProperty("MySql",instance)!.GetValue(baseline)!;
+                var baselineNames=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                    baselineSql.GetType().GetProperty("Expressions",instance)!.GetValue(baselineSql));
+                Assert.Contains("`name`",baselineNames["customer_name"]);
+                Assert.DoesNotContain("`short_name`",baselineNames["customer_name"]);
+                var alternatePage=table.Pages.Single(page=>page.Source.Id=="104");
+                var bound=Assert.Single(NonRedundantReadCompilation.ProjectSingleTargets(model,table,alternatePage,["customer_name"]),
+                    item=>item.ColumnId=="15");
+                var invalid=bound with{DisplayNameColumnId="24"};
+                Assert.Throws<InvalidOperationException>(()=>NonRedundantReadCompilation.CompilePage(model,table,
+                    ["id","customer_name"],[],[],[invalid],[]));
+            }
             var candidate=storedTarget
                 ?Metarill.Data.Queries.NonRedundantReads.CompileGlobalCandidate(catalog,"2","201",idLabel?["id"]:["id","name"])
                 :Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(

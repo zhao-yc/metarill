@@ -115,6 +115,23 @@ public static class GlobalSingleRelationTarget
         return RequireSource(catalog,owner,foreign,target,false,sourcePage:sourcePage);
     }
 
+    /// <summary>原候选与实时投影按实际来源页取得简称，表级联接名仍由基础发布证明确定。</summary>
+    public static GlobalSingleRelationPlan RequireRealtimeForPage(MetadataCatalog catalog,TableMetadata owner,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage)
+    {
+        var plan=Require(catalog,owner,foreign,target,sourcePage);
+        if(foreign.ControlKind!="SelectPage")return plan;
+        var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==sourcePage.Id&&field.ConfigColumnId==foreign.Id)
+            ?.Extra.GetValueOrDefault("controlDetail").ToString();
+        if(string.IsNullOrWhiteSpace(overlay))return plan;
+        var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay,
+            foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString());
+        if(effective.NameField==plan.Name.ColumnName||effective.NameField=="id")return plan;
+        var alternate=RealtimeSelectionText(catalog,owner,foreign,target,plan.Page,plan.Name,effective.NameField)
+            ??throw new InvalidOperationException("全局实时单选简称须是实际字典页已开放的物理文本。");
+        return plan with{Name=alternate};
+    }
+
     /// <summary>多值名称路径沿实际中间页使用全局冗余字典的固定页条件及 List 覆盖。</summary>
     public static (PageMetadata Page,FixedConditionPlan Control)? StoredMultiName(MetadataCatalog catalog,
         TableMetadata owner,PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target)
@@ -177,6 +194,21 @@ public static class GlobalSingleRelationTarget
             return null;
         return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,MetadataStoragePolicy.ForTable(catalog,target),target,display,
             resolving??new HashSet<string>(StringComparer.Ordinal),page,out _)?display:null;
+    }
+
+    /// <summary>实时简称沿同一已发布字典页验证，不向任意物理列开放读取。</summary>
+    private static ColumnMetadata? RealtimeSelectionText(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
+        TableMetadata target,PageMetadata page,ColumnMetadata original,string field)
+    {
+        if(owner.IsRongyu!=0||foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"||
+            page.Extra.GetValueOrDefault("type").ToString()!="1"||original.LogicalType!="string")
+            return null;
+        var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
+        var storage=MetadataStoragePolicy.ForTable(catalog,target);
+        return display is {LogicalType:"string"}&&GlobalPhysicalRelationValue.IsScalar(storage,target,display)&&
+            GlobalPhysicalRelationValue.IsScalar(storage,target,original)&&catalog.ConfigPageColumns.Any(item=>
+                item.ConfigPageId==page.Id&&item.ConfigColumnId==display.Id&&(item.IsVisibleInGrid()||item.IsVisibleInEdit()))
+                ?display:null;
     }
 
     /// <summary>带行项目列的自树可以绑定独立项目内父页，关联名称只读取真实父记录。</summary>
@@ -469,6 +501,7 @@ public static class GlobalSingleRelationTarget
         // 实时按实际页证明表和名称。冻结的物理副本仍需跨所有入口使用同一范围。
         var allSourcePages=!independentPages&&(usesListPageScope||fixedParent is not null||!globalOwner&&fixedSelectionPage||
             sourcePage is null&&(nestedScope||control is {Terms.Count:>0}));
+        var realtimeNameOverride=false;
         if(allSourcePages||sourcePage is not null)
         {
             foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==foreign.Id&&
@@ -481,13 +514,21 @@ public static class GlobalSingleRelationTarget
                 if(scope.ValueKind!=JsonValueKind.Object||scope.EnumerateObject().GroupBy(item=>item.Name,StringComparer.Ordinal).Any(group=>group.Count()>1)||
                     ReadValue(scope,"pageId") is {Length:>0} selectedPage&&selectedPage!=page.Id||
                     ReadValue(scope,"tableId") is {Length:>0} selectedTable&&selectedTable!=target.Id||
-                    ReadValue(scope,"table") is {Length:>0} selectedName&&selectedName!=target.TableName||
-                    ReadValue(scope,"nameField") is {Length:>0} selectedField&&selectedField!=name.ColumnName&&!(allowsIdDisplay&&selectedField=="id")&&
-                        !(cacheControl&&CachedSelectionText(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null))
+                    ReadValue(scope,"table") is {Length:>0} selectedName&&selectedName!=target.TableName)
                     throw new InvalidOperationException("全局单值关系范围要求来源页使用已发布的目标和名称。");
+                var selectedField=ReadValue(scope,"nameField");
+                if(selectedField.Length==0||selectedField==name.ColumnName||allowsIdDisplay&&selectedField=="id")continue;
+                if(cacheControl&&CachedSelectionText(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
+                    continue;
+                if(!cacheControl&&RealtimeSelectionText(catalog,owner,foreign,target,page,name,selectedField) is not null)
+                {
+                    realtimeNameOverride|=field.ConfigPageId==sourcePage?.Id;
+                    continue;
+                }
+                throw new InvalidOperationException("全局单值关系范围要求来源页使用已发布的目标和名称。");
             }
         }
-        var usesSelectionPageScope=foreign.ControlKind=="SelectPage"&&(independentPages||pageId!=baseline);
+        var usesSelectionPageScope=foreign.ControlKind=="SelectPage"&&(independentPages||pageId!=baseline||realtimeNameOverride);
         var plan=new GlobalSingleRelationPlan(page,name){ScopedSelfTree=scopedSelfTree,ScopedCrossTable=scopedCrossTable,
             ScopedAccount=scopedAccount,ScopedJoinedPage=joinedFields.Count>0,FixedSelectionPage=fixedSelectionPage,
             ProjectSelectionPage=projectSelectionPage||usesSelectionPageScope&&exactSingle&&

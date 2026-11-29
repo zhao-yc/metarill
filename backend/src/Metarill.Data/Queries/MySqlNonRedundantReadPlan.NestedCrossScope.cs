@@ -1404,11 +1404,21 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     var target=Target(foreign);
                     var column=columns[target.Id].Values.SingleOrDefault(item=>item.Id==id);
-                    if(foreign.ControlKind is not ("List" or "SelectPage")||GlobalCrossTableTarget.Declared(table)||GlobalCrossTableTarget.Declared(target)||
+                    if(foreign.ControlKind is not ("List" or "SelectPage")||
                         column is null||column.LogicalType!="string"||!storage[target.Id].IsPhysical(column)||
                         Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.ColumnName)||
                         !catalog.ConfigPages.Any(page=>page.Id==binding.PageId&&page.ConfigTableId==target.Id))
-                        throw new InvalidOperationException("页级关系名称必须属于同一项目内目标的物理文本列。");
+                        throw new InvalidOperationException("页级关系名称必须是同一目标的物理文本列。");
+                    if(GlobalCrossTableTarget.Declared(table)||GlobalCrossTableTarget.Declared(target))
+                    {
+                        // 全局简称只能从冻结的实际来源页恢复，绑定标识本身不授予列可见性。
+                        if(!GlobalCrossTableTarget.Declared(target)||foreign.ControlKind!="SelectPage"||
+                            GlobalSingleSourcePage(owner!,table,foreign) is not {} sourcePage)
+                            throw new InvalidOperationException("全局单选简称缺少实际发布的来源页。");
+                        var proof=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,table,foreign,target,sourcePage);
+                        if(proof.Page.Id!=binding.PageId||proof.Name.Id!=column.Id)
+                            throw new InvalidOperationException("全局单选简称与同一发布页的可读列不一致。");
+                    }
                     display=column.ColumnName;
                 }
                 return(foreign,display);

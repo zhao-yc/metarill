@@ -453,7 +453,7 @@ internal static class RelationCompilation
     {
         if(owner.Source.IsRongyu==1)
             return GlobalSingleRelationTarget.RequireCachedForPage(model.Catalog,owner.Source,source.Source,target.Source,page.Source);
-        return GlobalSingleRelationTarget.Require(model.Catalog,owner.Source,source.Source,target.Source,page.Source);
+        return GlobalSingleRelationTarget.RequireRealtimeForPage(model.Catalog,owner.Source,source.Source,target.Source,page.Source);
     }
 
     /// <summary>有账号或逻辑范围的下拉即使隐藏，也须复核默认值和最终持久化值。</summary>

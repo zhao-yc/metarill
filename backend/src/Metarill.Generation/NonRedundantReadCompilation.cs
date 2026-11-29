@@ -335,7 +335,8 @@ internal static partial class NonRedundantReadCompilation
     /// <summary>按原稳定辅助属性覆盖同一目标的文本值，显式联接必须指向同一外键和表级名称。</summary>
     internal static ColumnModel? PageSingleDisplayOverride(GenerationModel model,TableModel table,ColumnModel source,TableModel target,ColumnModel name)
     {
-        if(source.Source.ControlKind is not ("List" or "SelectPage")||table.Source.IsRongyu!=0||table.IsGlobal||target.IsGlobal||
+        if(source.Source.ControlKind is not ("List" or "SelectPage")||table.Source.IsRongyu!=0||
+            (table.IsGlobal||target.IsGlobal)&&(source.Source.ControlKind!="SelectPage"||!target.IsGlobal)||
             source.IsSystem||!Physical(model,table,source)||ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id||
             name.Type!="string?"||name.IsJsonArray||name.Source.ControlKind=="FileLibrary"||!Physical(model,target,name)||
             Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(name.Source.ColumnName))
