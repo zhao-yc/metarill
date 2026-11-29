@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Metarill.Core.Metadata;
 namespace Metarill.Generation;
 
 /// <summary>跨表默认值/钩子后按最深ID归一化，各级当前读锁保持到原事务结束。</summary>
@@ -18,45 +19,54 @@ internal static class CrossTableWriteRenderer
     internal static string Trigger(TableModel table,CrossTableWriteModel plan)=>Trigger(plan)+(Merged(table,plan.Read)?string.Concat(Dependencies(table,plan).Select(field=>"||submitted.Contains("+Literal(field)+")")):"");
     /// <summary>每个计划共享读取工厂，私有导入动作决定目标list动作，不由请求选择。</summary>
     internal static string Validation(GenerationModel model,TableModel table,PageModel page,CrossTableWriteModel plan)=>$"        if({Trigger(table,plan)})await NormalizeCross{page.Source.Id}_{plan.Read.Source.Source.Id}Async(entity,actor,submitted,cancellationToken{(CascadeTreeExcelRenderer.OperationAware(model,table,page)?",cascadeOperation != RecordMutationOperation.Import":"")}{(Merged(table,plan.Read)?",creating:creating":"")});\n";
-    /// <summary>仅已发布的独立根下拉可从详情直接编辑；共享组仍由原协调器处理。</summary>
-    internal static bool HasEditableRootList(PageModel page, CrossTableWriteModel plan) =>
-        plan.Levels[0].Id.Source.ControlKind == "List" &&
-        page.DeclaredWritable.Any(column => column.Source.Id == plan.Levels[0].Id.Source.Id);
+    /// <summary>只识别在原页面独立开放的上级输入。级联隐式传入的上级仍按完整路径处理。</summary>
+    internal static int[] EditableAncestorIndices(PageModel page, CrossTableWriteModel plan) =>
+        Enumerable.Range(0, plan.Levels.Count-1).Where(index =>
+        {
+            var column=plan.Levels[index].Id;
+            return (CrossTableStorageColumns.IsPlainAuxiliary(column.Source)||index==0&&column.Source.ControlKind=="List") &&
+                page.DeclaredWritable.Any(field=>field.Source.Id==column.Source.Id);
+        }).ToArray();
 
     /// <summary>使用已经锁定且完成稀疏还原的行值判断用户是否真正修改了下级。</summary>
-    internal static string CaptureRootLists(GenerationModel model, TableModel table, PageModel page) =>
-        string.Concat(EditableRootLists(model,table,page).SelectMany(plan => plan.Levels.Select(level =>
-            $"        var {OriginalRootSlot(plan,level)} = entity.{level.Id.Property};\n")));
+    internal static string CaptureAncestors(GenerationModel model, TableModel table, PageModel page) =>
+        string.Concat(EditablePaths(model,table,page).SelectMany(edit => edit.Plan.Levels.Select(level =>
+            $"        var {OriginalSlot(edit.Plan,level)} = entity.{level.Id.Property};\n")));
 
-    /// <summary>独立下拉显式切换根节点时移除旧下级；本次真正选了新下级时继续按实际路径归一化。</summary>
-    internal static string ApplyRootListChanges(GenerationModel model, TableModel table, PageModel page,
-        bool operationAware)
+    /// <summary>从本次确实修改的上级开始保留新选择，移除会覆盖它的旧路径后缀。</summary>
+    internal static string ApplyAncestorChanges(GenerationModel model, TableModel table, PageModel page, bool operationAware)
     {
         var output=new StringBuilder();
-        foreach(var plan in EditableRootLists(model,table,page))
+        foreach(var (plan,ancestors) in EditablePaths(model,table,page))
         {
-            var root=plan.Levels[0];
-            var children=plan.Levels.Skip(1).ToArray();
+            var candidates=ancestors.Select(index=>$"request.{plan.Levels[index].Id.Property}.IsSpecified");
             var imports=operationAware?"authorizationOperation != RecordMutationOperation.Import && ":"";
-            output.AppendLine("        // 根下拉独立于级联控件。仍是已存节点的下级不能覆盖本次选择。")
-                .AppendLine($"        if ({imports}request.{root.Id.Property}.IsSpecified && {Changed(root)})")
+            output.AppendLine("        // 独立上级输入可能和整页提交的旧路径同时存在，只有实际新选择决定保留深度。")
+                .AppendLine($"        if ({imports}({string.Join(" || ",candidates)}))")
                 .AppendLine("        {")
-                .AppendLine("            var changedDepth = 0;");
-            foreach(var (child,index) in children.Select((level,index)=>(level,index+1)))
+                .AppendLine("            var changedDepth = -1;");
+            foreach(var index in ancestors)
             {
-                var id="entity."+child.Id.Property;
-                output.AppendLine($"            if ({HasNode(child.Id,id)} && {Changed(child)}) changedDepth = {index};");
+                var level=plan.Levels[index];
+                output.AppendLine($"            if (changedDepth < 0 && request.{level.Id.Property}.IsSpecified && {Changed(level)}) changedDepth = {index};");
             }
-            foreach(var (child,index) in children.Select((level,index)=>(level,index+1)))
+            foreach(var index in Enumerable.Range(ancestors[0]+1,plan.Levels.Count-ancestors[0]-1))
             {
+                var child=plan.Levels[index];
                 var id="entity."+child.Id.Property;
-                output.AppendLine($"            if (changedDepth < {index}) {id} = {(child.Id.Type=="string?"?$"{id} is null ? null : string.Empty":"null")};");
+                output.AppendLine($"            if (changedDepth >= 0 && changedDepth < {index} && {HasNode(child.Id,id)} && {Changed(child)}) changedDepth = {index};");
+            }
+            foreach(var index in Enumerable.Range(ancestors[0]+1,plan.Levels.Count-ancestors[0]-1))
+            {
+                var child=plan.Levels[index];
+                var id="entity."+child.Id.Property;
+                output.AppendLine($"            if (changedDepth >= 0 && changedDepth < {index}) {id} = {(child.Id.Type=="string?"?$"{id} is null ? null : string.Empty":"null")};");
             }
             output.AppendLine("        }");
 
             string Changed(CrossTableWriteLevel level) => level.Id.Type=="string?"
-                ?$"!string.Equals(entity.{level.Id.Property} ?? string.Empty, {OriginalRootSlot(plan,level)} ?? string.Empty, StringComparison.Ordinal)"
-                :$"entity.{level.Id.Property} != {OriginalRootSlot(plan,level)}";
+                ?$"!string.Equals(entity.{level.Id.Property} ?? string.Empty, {OriginalSlot(plan,level)} ?? string.Empty, StringComparison.Ordinal)"
+                :$"entity.{level.Id.Property} != {OriginalSlot(plan,level)}";
         }
         return output.ToString();
     }
@@ -65,12 +75,15 @@ internal static class CrossTableWriteRenderer
     internal static string HasNode(ColumnModel column,string expression) =>
         column.Type=="string?"?$"!string.IsNullOrWhiteSpace({expression})":$"{expression} is not null";
 
-    private static IEnumerable<CrossTableWriteModel> EditableRootLists(GenerationModel model, TableModel table, PageModel page) =>
-        CrossTableWriteCompilation.ForService(model,table,page).Where(plan => HasEditableRootList(page,plan) &&
-            SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null);
+    /// <summary>共享组由既有协调器处理，独立链只考虑原页面声明的输入。</summary>
+    private static IEnumerable<(CrossTableWriteModel Plan,int[] Ancestors)> EditablePaths(GenerationModel model,TableModel table,PageModel page) =>
+        CrossTableWriteCompilation.ForService(model,table,page)
+            .Where(plan=>SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null)
+            .Select(plan=>(Plan:plan,Ancestors:EditableAncestorIndices(page,plan)))
+            .Where(edit=>edit.Ancestors.Length>0);
 
-    private static string OriginalRootSlot(CrossTableWriteModel plan,CrossTableWriteLevel level) =>
-        $"originalRootList{plan.Read.Source.Source.Id}_{level.Id.Property}";
+    private static string OriginalSlot(CrossTableWriteModel plan,CrossTableWriteLevel level) =>
+        $"originalCrossAncestor{plan.Read.Source.Source.Id}_{level.Id.Property}";
 
     /// <summary>先反查完整当前路径，再统一重写ID及名称，拒绝链后段错误而不产生半成品。</summary>
     internal static string Service(GenerationModel model,TableModel table,PageModel page)

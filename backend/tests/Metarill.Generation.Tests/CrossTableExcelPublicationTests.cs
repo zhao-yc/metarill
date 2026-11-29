@@ -800,14 +800,19 @@ public sealed class CrossTableExcelPublicationTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
-    /// <summary>原 DTO 整页或局部保存时，根下拉的变更不能被未改动的旧下级覆盖。</summary>
+    /// <summary>原 DTO 整页或局部保存时，显式上级输入不能被未改动的旧下级覆盖。</summary>
     [Theory]
     [InlineData(1)]
     [InlineData(0)]
-    public async Task Cross_independent_root_list_updates_keep_only_current_selections(int redundant)
+    [InlineData(0,"Text")]
+    [InlineData(1,"TextArea")]
+    [InlineData(1,"")]
+    [InlineData(1,"TextArea",true)]
+    public async Task Cross_independent_ancestor_edits_keep_only_current_selections(int redundant,string? middleKind=null,bool textSlots=false)
     {
         const string prefix="aux_edit",ns="Example.CrossRootListEdit";
-        var catalog=RedundantMultiNameCacheTests.Published(CrossTableExcelImportColumnsTests.Catalog(prefix,"int64"));
+        var idType=textSlots?"string":"int64";
+        var catalog=RedundantMultiNameCacheTests.Published(CrossTableExcelImportColumnsTests.Catalog(prefix,idType));
         catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=redundant;
         var page=catalog.ConfigPages.Single(candidate=>candidate.Id=="201");
         page.IsImport=page.IsExport=0;
@@ -817,11 +822,17 @@ public sealed class CrossTableExcelPublicationTests
         page.Extra.Remove("importMethod");
         page.Extra.Remove("isSum");
         var root=new ColumnMetadata{Id="281",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="country_id",
-            LogicalType="int64",Name="国家",ControlKind="List",LinkConfigTableId="3",
-            ControlDetail=JsonSerializer.Serialize(new { tableId="3",table=prefix+"_country",nameField="name" })};
+            LogicalType=idType,Name="国家",ControlKind=textSlots?"Text":"List",LinkConfigTableId="3",
+            ControlDetail=textSlots?"":JsonSerializer.Serialize(new { tableId="3",table=prefix+"_country",nameField="name" })};
         root.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("301");
         catalog.ConfigColumns.Add(root);
         catalog.ConfigPageColumns.Add(new(){Id="201281",ConfigPageId="201",ConfigColumnId="281",IsEdit=1});
+        if(middleKind is not null)
+        {
+            catalog.ConfigColumns.Add(new(){Id="282",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+                ColumnName="area_id",LogicalType=idType,Name="地区",ControlKind=middleKind,LinkConfigTableId="4"});
+            catalog.ConfigPageColumns.Add(new(){Id="201282",ConfigPageId="201",ConfigColumnId="282",IsEdit=1});
+        }
         var model=GenerationModel.Create(catalog,ns);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
 
@@ -852,6 +863,16 @@ public sealed class CrossTableExcelPublicationTests
             await Check("""{"id":"51","name":"只改标题"}""",11,21,31,touchesCascade:false);
             if(redundant==0)
                 await Check("""{"id":"51","countryId":"12","areaId":"21","placeId":"32"}""",12,22,32,storedAreaOnly:true);
+            if(middleKind is not null)
+            {
+                await Check("""{"id":"51","areaId":"23"}""",11,23,null);
+                await Check("""{"id":"51","countryId":"11","areaId":"23","placeId":"31"}""",11,23,null);
+                await Check("""{"id":"51","countryId":"11","areaId":null,"placeId":"31"}""",11,null,null);
+                await Check("""{"id":"51","areaId":"21","placeId":"31"}""",11,21,31);
+                await Check("""{"id":"51","areaId":"22","placeId":"32"}""",12,22,32);
+            }
+            else
+                await Check("""{"id":"51","areaId":"23","placeId":"31"}""",11,21,31);
 
             async Task Check(string request,long? country,long? area,long? place,bool touchesCascade=true,bool storedAreaOnly=false)
             {
@@ -862,6 +883,7 @@ public sealed class CrossTableExcelPublicationTests
                 Seed("Country",11,"国甲");Seed("Country",12,"国乙");
                 if(!storedAreaOnly)Seed("Area",21,"区甲","AuxEditCountryId",11);
                 Seed("Area",22,"区乙","AuxEditCountryId",12);
+                Seed("Area",23,"区丙","AuxEditCountryId",11);
                 Seed("Place",31,"城甲","AuxEditAreaId",21);Seed("Place",32,"城乙","AuxEditAreaId",22);
                 runtime.Add("AuxEditSource",new Dictionary<string,object?>{["Id"]=51L,["Name"]="旧行",
                     ["YzProjectId"]=catalog.YzProjectId,["CountryId"]=redundant==0?null:11L,
@@ -877,7 +899,11 @@ public sealed class CrossTableExcelPublicationTests
                 if(redundant==1&&touchesCascade)
                     Assert.Equal(country==11?"国甲":country==12?"国乙":null,entity.GetType().GetProperty("CountryName")!.GetValue(entity));
 
-                long? Id(string property)=>(long?)entity.GetType().GetProperty(property)!.GetValue(entity);
+                long? Id(string property)
+                {
+                    var value=entity.GetType().GetProperty(property)!.GetValue(entity);
+                    return value is null or ""?null:Convert.ToInt64(value,System.Globalization.CultureInfo.InvariantCulture);
+                }
                 void Seed(string target,long id,string name,string? parent=null,long parentId=0)
                 {
                     var row=new Dictionary<string,object?>{["Id"]=id,["Name"]=name,["YzProjectId"]=catalog.YzProjectId,["Status"]=1};

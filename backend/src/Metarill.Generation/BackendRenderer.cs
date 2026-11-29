@@ -654,7 +654,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .Append(CapturePreviousRelationKeys(model,table))
                 .Append(SharedCrossTableRenderer.Capture(model,table,page))
                 .Append(NonRedundantCrossTableCompilation.HydrateCall(model,table,page,operationAwareImport||buttonUpdate))
-                .Append(CrossTableWriteRenderer.CaptureRootLists(model,table,page))
+                .Append(CrossTableWriteRenderer.CaptureAncestors(model,table,page))
                 .Append(RelationConditionsCompilation.CaptureMutation(model,table,page))
                 .Append(PlatformColumnTypeCompatibilityCompilation.Capture(model, table, page))
                 .AppendLine("        var submitted = new HashSet<string>(StringComparer.Ordinal);");
@@ -668,7 +668,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             }
             result.Append(CrossTableExcelRenderer.AssignHiddenImportSlots(page,hiddenImportSlots))
                 .Append(Audit(table, false)).Append(TrustedSecurityServiceCompilation.RequirePrepared(model,table,"false","false")).AppendLine("        BeforeSave(entity, actor, false, submitted);")
-                .Append(CrossTableWriteRenderer.ApplyRootListChanges(model,table,page,operationAwareImport||buttonUpdate))
+                .Append(CrossTableWriteRenderer.ApplyAncestorChanges(model,table,page,operationAwareImport||buttonUpdate))
                 .Append(RelationConditionsCompilation.ValidateMutation(model,table,page)).Append(ManagerCredentialCompilation.DigestCall(table,false)).Append(BoundRelationValidationRenderer.Call(model, table, page, false, true)).AppendLine($"        await ValidateRelations{page.Source.Id}Async(entity, actor, false, submitted, cancellationToken{(ImportRenderer.RelationOperationAware(model,table,page)?", authorizationOperation":"")}{SharedCrossTableRenderer.Argument(model,table,page)}{NonRedundantCrossParentCompilation.RelationParentArgument(model,table,page)});").Append(BoundRelationValidationRenderer.Call(model, table, page, false, false)).Append(RequiredValidation(model, table, page, true));
             foreach (var (column, source) in page.Scopes.Where(x => x.Source == "parent"))
                 result.AppendLine($"        if ({NonRedundantCrossParentCompilation.SubmittedCondition(model,table,page,column)}entity.{column.Property} != {(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||SharedRedundantParentCompilation.IsText(model,table,page,column)?"parentId!":ScopeValue(column, "parentId!"))}) throw new InvalidOperationException(\"不能修改页面归属字段。\");");
