@@ -566,7 +566,10 @@ internal static class DatabaseCheckboxCompilation
             var names=idLabel?null:functionForm?SelectionDisplayFieldCompilation.FunctionFormNames(table,source,name):
                 independentCache?MultiNameStorageCompilation.FindPhysicalName(table,source,name):SelectionDisplayFieldCompilation.Resolve(table,source);
             if(!idLabel&&(names is null||!functionForm&&(names.Source.Id==source.Source.Id||names.Type!="string?"||table.Source.IsRongyu==1&&!MultiNameStorageCompilation.Supports(model,table,source,name,names))))return Gap("冗余模式需要已证明的同一关系名称数组缓存，非冗余使用只读联接或自动名称。");
-            if(independentCache&&names is not null&&!forService&&!page.Readable.Any(column=>column.Source.Id==names.Source.Id))
+            // 简称列只在来源记录字段对本页开放时需要可读；筛选候选直接读取已证明的字典名称。
+            if(independentCache&&names is not null&&!forService&&
+                page.Readable.Concat(page.Writable).Any(column=>column.Source.Id==source.Source.Id)&&
+                !page.Readable.Any(column=>column.Source.Id==names.Source.Id))
                 return Gap("本页必须开放简称对应的物理名称数组。");
             if(!idLabel&&!functionForm&&table.Source.IsRongyu==0&&(!GenerationModel.Enabled(names!.Source.Extra,"isJoinColumn")||names.Source.IsVirtualColumn!=0))return Gap("非冗余名称必须是明确只读联接或自动投影。");
             var result=new DatabaseCheckboxModel(source,target,name,names,scopes,conditions,order,parents,sourceParent,derived,globalPage)

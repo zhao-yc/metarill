@@ -705,6 +705,106 @@ public sealed class DatabaseCheckboxGenerationTests
         finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
     }
 
+    /// <summary>只用于筛选的原复选仍按实际候选页的简称取选项，记录投影保持隐藏。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(0,true)]
+    [InlineData(1,false)]
+    [InlineData(1,true)]
+    public async Task Filter_only_checkbox_uses_published_alias_and_preserves_candidate_scope(int targetStorage,bool multiple)
+    {
+        const string ns="Example.CheckboxAliasOnlyFilter";
+        const string scope="yz_project_id=@current_yz_project_id";
+        var catalog=Published(Catalog(false));
+        catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=targetStorage;
+        foreach(var candidate in catalog.ConfigPages)candidate.WhereSql=scope;
+        catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql+=" AND active_flag=1";
+        catalog.ConfigColumns.Add(new(){Id="39",ConfigTableId="3",YzProjectId=catalog.YzProjectId,
+            ColumnName="active_flag",LogicalType="int32"});
+        foreach(var tableId in new[]{"2","3"})
+            catalog.ConfigColumns.Add(new(){Id=tableId+"996",ConfigTableId=tableId,YzProjectId=catalog.YzProjectId,
+                ColumnName="segment",LogicalType="int32"});
+        catalog.ConfigPageColumns.Add(new(){Id="2012996",ConfigPageId="201",ConfigColumnId="2996",
+            YzProjectId=catalog.YzProjectId,Extra=new(){["isSearch"]=JsonSerializer.SerializeToElement(1)}});
+        var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        source.ControlDetail="""{"tableId":"3","pageId":"301","nameField":"name","whereSql":"yz_project_id=@current_yz_project_id AND segment=@formParameters.relationSource.segment AND active_flag=1 AND segment>0"}""";
+        if(multiple)source.Extra["filterControlKind"]=JsonSerializer.SerializeToElement("CheckBox");
+        catalog.ConfigColumns.Add(new(){Id="29",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+            ColumnName="target_alias",LogicalType="string",ColumnLength="max",Extra=new()
+            {
+                ["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
+                ["columnFullName"]=JsonSerializer.SerializeToElement("target.alias")
+            }});
+        var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="25");
+        settings.IsShow=settings.IsEdit=0;
+        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement(
+            """{"nameField":"alias","whereSql":"segment>0 AND segment=@formParameters.relationSource.segment"}""");
+        catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="27");
+        var model=GenerationModel.Create(catalog,ns);
+        var table=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        var resolved=DatabaseCheckboxCompilation.Resolve(model,table,page,Assert.Single(page.Searchable,field=>field.Source.Id==source.Id));
+        Assert.True(resolved.Definition is not null,resolved.Reason);
+        var checkbox=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,page));
+        Assert.Equal("alias",checkbox.Name.Source.ColumnName);
+        Assert.Equal("target_alias",checkbox.Names!.Source.ColumnName);
+        Assert.Equal("segment",Assert.Single(checkbox.Conditions!.Forms).Column.JsonName);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-filter-only-checkbox");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(root,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var list=await File.ReadAllTextAsync(Path.Combine(generated,"frontend/pages/yzp/relation_source-list-201.vue"));
+            Assert.Contains(multiple?"<uni-data-checkbox multiple v-model='filters.targetIds'":
+                "<zxz-uni-data-select v-model='filters.targetIds'",list);
+            Assert.Contains("that.loadOriginalArrayCheckboxOptions",list);
+            Assert.Contains($"/admin/auto/relation_source/201/{checkbox.Endpoint}",list);
+            Assert.Contains("\"name\":\"segment\"",list);
+            var files=BackendRenderer.Render(model).ToDictionary(file=>file.Path,file=>file.Content);
+            var controller=Assert.Single(files,file=>file.Key.StartsWith("Controllers/",StringComparison.Ordinal)&&
+                file.Value.Contains($"\"{checkbox.Endpoint}\"",StringComparison.Ordinal)).Value;
+            Assert.Contains("RelationOptionAuthorization.Require(authorization,\"201\",",controller);
+            var service=files["Services/RelationSourceService.g.cs"];
+            Assert.Contains("CheckboxTargetCondition201_25.ApplyConstants",service);
+            Assert.Contains("CheckboxCondition201_25.Apply",service);
+            Assert.Contains("active_flag",service);
+            Assert.Contains("Name=row.Alias",service);
+            Assert.Contains("formParameters.relationSource.segment",service);
+            Assert.Contains(multiple?"ApplyJsonArrayHasAnyId(session,query,entity=>entity.TargetIds":
+                "ApplyJsonArrayHasId(session,query,entity=>entity.TargetIds",service);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var vo=assembly.GetType(ns+".Generated.VOs.RelationSourcePage201Vo",true)!;
+            var request=assembly.GetType(ns+".Generated.DTOs.RelationSourcePage201CreateRequest",true)!;
+            foreach(var field in new[]{"TargetIds","TargetNames","TargetAlias"})
+            {
+                Assert.Null(vo.GetProperty(field));
+                Assert.Null(request.GetProperty(field));
+            }
+            Assert.Equal(ApplicationPackageMode.FullApplication,
+                new ApplicationPackager().Create(catalog,Path.Combine(root,"application"),ns,NonRedundantApplicationFixture.Root()).Mode);
+        }
+        finally
+        {
+            if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);
+        }
+
+        // 取消筛选后不生成公开候选，但仍保留已有内部关系和缓存检查。
+        settings.Extra.Remove("isSearch");
+        model=GenerationModel.Create(catalog,ns);
+        table=model.Tables.Single(table=>table.Source.Id=="2");
+        Assert.Empty(DatabaseCheckboxCompilation.ForPage(model,table,Assert.Single(table.Pages)));
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        // 可见详情仍要求显式开放携带简称的物理列。
+        settings.IsShow=1;
+        model=GenerationModel.Create(catalog,ns);
+        table=model.Tables.Single(table=>table.Source.Id=="2");
+        Assert.Empty(DatabaseCheckboxCompilation.ForPage(model,table,Assert.Single(table.Pages)));
+    }
+
     /// <summary>普通字典从实际来源表单取附加条件，名称和简称使用同一维护计划。</summary>
     [Theory]
     [InlineData(0,false,false)]
