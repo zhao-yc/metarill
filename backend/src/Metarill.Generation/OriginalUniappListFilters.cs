@@ -19,6 +19,8 @@ internal static partial class OriginalUniappListRenderer
         // 只下发本页实际生成的远程候选数组，退出清理不猜测实体属性。
         var optionFields = new List<string>();var remoteOptions = new List<string>();
         var checkboxOptions = new List<CheckboxOptionScope>();
+        // 独立字典也要以来源发布的文本键校验父路由，不要求目标字典共用该父级。
+        var textPageParent = CrossTableReadCompilation.TextSourceParent(model, table, page) is not null;
         // 原名称输入框与查询使用同一个已编译的键，包括未进入列表投影的自动名称。
         var nameFilters = SelectionNameFilterCompilation.ForPage(model, table, page).Bindings
             .ToDictionary(binding => binding.Source.Source.Id, binding => binding.FilterKey, StringComparer.Ordinal);
@@ -44,12 +46,12 @@ internal static partial class OriginalUniappListRenderer
                 var scope = kind switch
                 {
                     "List" when ControlRenderer.UsesScalarCheckboxFilter(column) =>
-                        AppendListCheckboxFilterOptions(model, table, page, column, requests),
+                        AppendListCheckboxFilterOptions(model, table, page, column, requests, textPageParent),
                     "MultiCheckBoxDatabase" when DatabaseCheckboxCompilation.Resolve(model, table, page, column).Definition is { } checkbox &&
                         (table.Source.IsRongyu==0||checkbox.SupportsRedundantArrayFilter) =>
                         AppendArrayCheckboxFilterOptions(model, table, page, column, checkbox.Endpoint,
                             checkbox.SourceParent is not null && checkbox.FormParentField is null, checkbox.Conditions, requests,
-                            formParentField:checkbox.FormParentField,textParent:checkbox.SharedTextParent is not null),
+                            formParentField:checkbox.FormParentField,textParent:textPageParent || checkbox.SharedTextParent is not null),
                     "MultiSelectPage" when MultiSelectCompilation.CheckboxFilterOptions(model, table, page, column) is { } selection =>
                         AppendSelectionCheckboxFilterOptions(selection, requests),
                     _ => null
@@ -91,12 +93,14 @@ internal static partial class OriginalUniappListRenderer
                         (checkbox.Conditions is { Forms.Count: > 0 }||checkbox.FormParentField is not null||
                             checkbox.HasStoredIdentityScope||checkbox.HasStoredStaticScope||
                             checkbox.HasProjectStoredAccountScope||checkbox.HasStoredGlobalParentScope||checkbox.HasExactPhysicalParentScope||
-                            checkbox.ProjectFormScope||checkbox.SharedTextParent is not null))
+                            checkbox.ProjectFormScope||checkbox.SharedTextParent is not null||
+                            checkbox.IndependentSourceParent&&textPageParent))
                     {
                         optionFields.Add(name+"_list");
                         var scope=AppendArrayCheckboxFilterOptions(model,table,page,column,checkbox.Endpoint,
                             checkbox.SourceParent is not null&&checkbox.FormParentField is null,checkbox.Conditions,requests,
-                            formParentField:checkbox.FormParentField,optionField:name+"_list",textParent:checkbox.SharedTextParent is not null);
+                            formParentField:checkbox.FormParentField,optionField:name+"_list",
+                            textParent:textPageParent || checkbox.SharedTextParent is not null);
                         if(scope is not null)checkboxOptions.Add(scope);
                     }
                     else if(remote is null){optionFields.Add(name+"_list");requests.Append(OriginalOptionsRequest(model,table,page,column,name));}
@@ -157,7 +161,7 @@ internal static partial class OriginalUniappListRenderer
 
     /// <summary>普通关联复用原数组端点。固定目录仍使用自己的已发布端点。</summary>
     private static CheckboxOptionScope? AppendListCheckboxFilterOptions(GenerationModel model, TableModel table, PageModel page,
-        ColumnModel column, StringBuilder requests)
+        ColumnModel column, StringBuilder requests, bool textPageParent)
     {
         var catalog = FixedOptionCatalogCompilation.ForPage(model, page).SingleOrDefault(item => item.Source.Source.Id == column.Source.Id);
         if (catalog is not null)
@@ -167,7 +171,8 @@ internal static partial class OriginalUniappListRenderer
         var context = ControlRenderer.RelationContext(page, relation, true);
         if (context.UnresolvedTarget) return null;
         return AppendArrayCheckboxFilterOptions(model, table, page, column, relation.LegacyEndpoint,
-            relation.SourceParents.Count > 0, relation.Conditions, requests, context,textParent:relation.SharedTextParent is not null);
+            relation.SourceParents.Count > 0, relation.Conditions, requests, context,
+            textParent:textPageParent || relation.SharedTextParent is not null);
     }
 
     /// <summary>数组候选只接收固定来源父级、目标父级和当前页已开放的表单标量。</summary>

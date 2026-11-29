@@ -8,6 +8,50 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class TextCascadeParentRelationTests
 {
+    /// <summary>独立字典的原筛选按来源发布的文本父键加载，不把它当作目标字典的父参数。</summary>
+    [Theory]
+    [InlineData(0,true,false)]
+    [InlineData(0,false,false)]
+    [InlineData(1,false,false)]
+    [InlineData(0,true,true)]
+    [InlineData(1,true,true)]
+    public async Task Independent_dictionary_filter_keeps_source_business_parent(int storage,bool multiple,bool ordinaryList)
+    {
+        var catalog=Catalog(storage,"OnlyNew","list");
+        var id=ordinaryList?"700":"706";
+        var control=catalog.ConfigColumns.Single(column=>column.Id==id);
+        if(multiple)control.Extra["filterControlKind"]=JsonSerializer.SerializeToElement("CheckBox");
+        var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==id);
+        settings.IsShow=settings.IsEdit=0;
+        settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        const string ns="Example.TextSourceFilter";
+        var model=GenerationModel.Create(catalog,ns);
+        var table=model.Tables.Single(item=>item.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        Assert.Equal("countryId",CrossTableReadCompilation.TextSourceParent(model,table,page)?.JsonName);
+        var endpoint=ordinaryList
+            ?Assert.Single(RelationCompilation.ForPage(model,page),relation=>relation.SourceColumn.Source.Id==id).LegacyEndpoint
+            :Assert.Single(DatabaseCheckboxCompilation.ForPage(model,table,page),checkbox=>checkbox.IndependentSourceParent).Endpoint;
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-text-source-filter");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var package=new ApplicationPackager().Create(catalog,directory,ns,NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            var controller=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Controllers/TextrelSourcePage201Controller.g.cs"));
+            Assert.Contains($"[HttpPost(\"{endpoint}\")]",controller);
+            var probe=NonRedundantApplicationFixture.Start("node",directory);
+            probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"TextParentListOptionsProbe.mjs"));
+            probe.ArgumentList.Add(Path.Combine(directory,"frontend"));
+            probe.ArgumentList.Add(endpoint);
+            probe.ArgumentList.Add(GenerationModel.Camel(control.ColumnName));
+            probe.ArgumentList.Add(multiple?"array":"single");
+            await NonRedundantApplicationFixture.RunAsync(probe);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+    }
+
     [Theory]
     [InlineData(0, "OnlyNew", "list")]
     [InlineData(1, "OverWriteByFirstColumn", "edit")]
