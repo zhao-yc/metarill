@@ -2110,6 +2110,55 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(11L,SqlRowStore.Id(field,"link_config_table_id"));
     }
 
+    /// <summary>表级换字典必须同时保住各现有页面的查询覆盖，可补齐新字典后原样重试。</summary>
+    [Theory]
+    [InlineData("List", "whereSql", "rank_no>=1", "附加条件")]
+    [InlineData("List", "orderBy", "rankNo DESC", "排序字段")]
+    [InlineData("MultiCheckBoxDatabase", "whereSql", "rank_no>=1", "附加条件")]
+    [InlineData("MultiCheckBoxDatabase", "orderBy", "rankNo DESC", "排序字段")]
+    public async Task Table_relation_revalidates_active_page_overrides_when_target_changes(string kind, string key, string value, string reason)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "replacement_dictionary")));
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "rank_no"), ("logical_type", "int32")));
+        f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "name"), ("logical_type", "string")));
+        var multiple = kind == "MultiCheckBoxDatabase";
+        var source = f.Get("config_column", 20);
+        source["column_name"] = multiple ? "department_ids" : "department_id";
+        source["logical_type"] = multiple ? "string" : "int64";
+        source["column_type"] = multiple ? "nvarchar" : "bigint";
+        source["control_kind"] = kind;
+        source["control_detail"] = """{"tableId":"11"}""";
+        var overlay = JsonSerializer.Serialize(new Dictionary<string, string> { [key] = value });
+        f.Get("config_page_column", 40)["control_detail"] = overlay;
+        f.Add("config_page_column", Row(("id", 45L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("config_column_id", 20L), ("control_detail", """{"whereSql":"unknown=1"}"""), ("delete_no", DateTime.UtcNow)));
+        const string moved = """{"tableId":"12"}""";
+        Task<bool> Save(string detail) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+            return true;
+        });
+
+        await Save("""{"tableId":"11"}""");
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(moved));
+        Assert.Contains("页面 30", error.Message);
+        Assert.Contains(reason, error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "rank_no"), ("logical_type", "int32")));
+        await Save(moved);
+        Assert.Equal(moved, f.Get("config_column", 20)["control_detail"]);
+        Assert.Equal(overlay, f.Get("config_page_column", 40)["control_detail"]);
+    }
+
     /// <summary>原四段条件、JSON 及页面清空均使用同一目标字段和类型校验。</summary>
     [Fact]
     public async Task Database_checkbox_query_validates_conditions_and_sort_in_all_configuration_entries()

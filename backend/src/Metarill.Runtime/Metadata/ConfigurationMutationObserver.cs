@@ -157,50 +157,52 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         }
         await ValidateCascadeColumnAsync(context, project, tables[0], row, type, cascade, token);
         var controlKind = SqlRowStore.Text(row, "control_kind");
-        if (ConfigurationSelectionRules.Applies(controlKind) &&
-            (context.IsCreate || context.SubmittedFields.Keys.Any(key =>
-                key is "control_kind" or "control_detail" or "link_config_page_id" or "link_config_table_id" or "join_table")))
+        var bindingChanged = context.IsCreate || context.SubmittedFields.Keys.Any(key =>
+            key is "control_kind" or "control_detail" or "link_config_page_id" or "link_config_table_id" or "join_table");
+        if (ConfigurationSelectionRules.Applies(controlKind) && bindingChanged)
         {
             var selection = MetadataRepository.DecodeRow<ColumnMetadata>(row);
-            await ConfigurationSelectionRules.ValidateAsync(store, project, selection, null, token);
-            // 表级配置会改变各页的有效目标及继承项。复核已锁定的活动覆盖，保留原始明细。
-            foreach (var reference in references)
-            {
-                var detail = SqlRowStore.Text(reference, "control_detail");
-                if (string.IsNullOrWhiteSpace(detail)) continue;
-                try
-                {
-                    await ConfigurationSelectionRules.ValidateAsync(store, project, selection, detail, token);
-                }
-                catch (BusinessRuleException error)
-                {
-                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(reference, "config_page_id")} 的选择控件配置冲突。{error.Message}");
-                }
-            }
+            await ValidateRelationOptionsAsync(references, "选择控件",
+                detail => ConfigurationSelectionRules.ValidateAsync(store, project, selection, detail, token));
         }
-        if (SqlRowStore.Text(row, "control_kind") == "List" &&
-            (context.IsCreate || context.SubmittedFields.Keys.Any(key =>
-                key is "control_kind" or "control_detail" or "link_config_page_id" or "link_config_table_id" or "join_table")))
+        if (controlKind == "List" && (bindingChanged || context.SubmittedFields.ContainsKey("column_name")))
         {
             var configuration = MetadataRepository.DecodeRow<ColumnMetadata>(row);
             configuration.LogicalType = type;
-            await ConfigurationListRules.ValidateAsync(store, project, configuration, null, token);
+            await ValidateRelationOptionsAsync(references, "下拉列表",
+                detail => ConfigurationListRules.ValidateAsync(store, project, configuration, detail, token));
         }
-        if (SqlRowStore.Text(row, "control_kind") == "MultiCheckBoxDatabase" &&
-            (context.IsCreate || context.SubmittedFields.Keys.Any(key =>
-                key is "control_kind" or "control_detail" or "link_config_page_id" or "link_config_table_id" or "join_table"
-                    or "column_name" or "logical_type" or "column_type" or "column_length" or "is_join_column" or "is_virtual_column")))
+        if (controlKind == "MultiCheckBoxDatabase" && (bindingChanged || context.SubmittedFields.Keys.Any(key =>
+            key is "column_name" or "logical_type" or "column_type" or "column_length" or "is_join_column" or "is_virtual_column")))
         {
             var configuration = MetadataRepository.DecodeRow<ColumnMetadata>(row);
             configuration.LogicalType = type;
-            await ConfigurationCheckboxRules.ValidateAsync(store, project, MetadataRepository.DecodeRow<TableMetadata>(tables[0]),
-                configuration, null, token);
+            var owner = MetadataRepository.DecodeRow<TableMetadata>(tables[0]);
+            await ValidateRelationOptionsAsync(references, "数据库复选",
+                detail => ConfigurationCheckboxRules.ValidateAsync(store, project, owner, configuration, detail, token));
         }
         // 无关配置编辑不能从空物理类型重推逻辑类型，也不追加无效果的类型写入。
         if (!string.Equals(type, originalType, StringComparison.Ordinal)) normalization["logical_type"] = type;
         if (normalization.Count > 0 && await store.UpdateAsync("config_column", context.RecordId, normalization, token) != 1)
             throw new InvalidOperationException("同步字段类型与精度失败。");
         await SynchronizeColumnValuesAsync(row,references,context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal),token);
+    }
+
+    /// <summary>验证变更后的表级配置和同事务锁定的活动覆盖，保留每页原始明细。</summary>
+    private static async Task ValidateRelationOptionsAsync(IReadOnlyList<Dictionary<string, object?>> references,
+        string label, Func<string?, Task> validate)
+    {
+        await validate(null);
+        foreach (var reference in references)
+        {
+            var detail = SqlRowStore.Text(reference, "control_detail");
+            if (string.IsNullOrWhiteSpace(detail)) continue;
+            try { await validate(detail); }
+            catch (BusinessRuleException error)
+            {
+                throw new BusinessRuleException($"页面 {SqlRowStore.Text(reference, "config_page_id")} 的{label}配置冲突。{error.Message}");
+            }
+        }
     }
 
     /// <summary>统一锁定项目，和菜单及索引工作台的聚合写入串行校验。</summary>
