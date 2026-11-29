@@ -77,7 +77,7 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
         var kind = request.TryGetProperty("controlKind", out var value)
             ? value.ValueKind == JsonValueKind.String ? value.GetString() : throw new InvalidOperationException("选择页控件类型必须是明确字符串。")
             : "SelectPage";
-        var pageType = kind switch { "SelectPage" => 1, "MultiSelectPage" => 2, _ => throw new InvalidOperationException("仅支持单选或多选择页候选。") };
+        var pageType = ConfigurationSelectionRules.TargetPageType(kind) ?? throw new InvalidOperationException("仅支持单选或多选择页候选。");
         var tables = (await store.ReadProjectedAsync("config_table", ["id"], Project(actor), token)).Select(row => SqlRowStore.Id(row)).ToHashSet();
         return (await store.ReadProjectedAsync("config_page", ["id","name","type","config_table_id"], Project(actor), token)).Where(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("type")) == pageType && tables.Contains(SqlRowStore.Id(row, "config_table_id")))
             .OrderBy(row => SqlRowStore.Text(row, "name"), StringComparer.Ordinal).ThenByDescending(row => SqlRowStore.Id(row)).Select(Option).ToArray();

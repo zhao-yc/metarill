@@ -85,7 +85,7 @@ public sealed partial class MetadataWorkbenchBusiness
                     try
                     {
                         var selectionTarget = await ConfigurationSelectionRules.ValidateAsync(store, long.Parse(actor.ProjectId, CultureInfo.InvariantCulture),
-                            row.ControlDetail, null, "", cancellationToken);
+                            row.ControlKind, row.ControlDetail, null, "", cancellationToken);
                         if (row.JoinTable.Length > 0)
                         {
                             if (row.JoinTable != selectionTarget.TableName)

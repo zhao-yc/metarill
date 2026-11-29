@@ -9,12 +9,21 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>保存原单选及多选配置时核对目标元数据，固定查询的条件和权限仍在生成阶段证明。</summary>
 internal static class ConfigurationSelectionRules
 {
-    internal static bool Applies(string kind) => kind is "SelectPage" or "MultiSelectPage";
+    /// <summary>原候选列表和保存使用相同的页面类型。</summary>
+    internal static int? TargetPageType(string? kind) => kind switch
+    {
+        "SelectPage" => 1,
+        "MultiSelectPage" => 2,
+        _ => null
+    };
+
+    internal static bool Applies(string kind) => TargetPageType(kind) is not null;
 
     /// <summary>在调用方的项目事务中检查活动目标页、目标表及显示字段，返回已核实的表归属。</summary>
     internal static async Task<TableMetadata> ValidateAsync(SqlRowStore store, long project,
-        string definition, string? overlay, string linkedPageId, CancellationToken token)
+        string kind, string definition, string? overlay, string linkedPageId, CancellationToken token)
     {
+        var pageType = TargetPageType(kind) ?? throw new InvalidOperationException("选择控件类型未知。");
         SelectionControlDetail detail;
         try
         {
@@ -37,6 +46,8 @@ internal static class ConfigurationSelectionRules
             new Dictionary<string, object?> { ["id"] = pageId, ["yz_project_id"] = project }, token)).SingleOrDefault();
         if (page is null)
             throw new BusinessRuleException("选择页目标页面不存在或不属于当前项目。");
+        if (MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")) != pageType)
+            throw new BusinessRuleException(pageType == 1 ? "单选控件的目标页面必须是单选页。" : "多选控件的目标页面必须是多选页。");
 
         var tableId = SqlRowStore.Id(page, "config_table_id");
         var table = (await store.ReadForUpdateAsync("config_table",

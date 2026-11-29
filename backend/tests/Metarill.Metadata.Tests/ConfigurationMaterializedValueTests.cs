@@ -507,6 +507,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     {
         using var f=new Fixture();
         AddSelectionTargets(f);
+        f.Get("config_page",32)["type"] = kind == "SelectPage" ? 1 : 2;
         var source=f.Get("config_column",20);
         source["control_kind"]=kind;
         source["control_detail"]="""{"pageId":"32","nameField":"name"}""";
@@ -583,11 +584,71 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Single(f.Provider.Rows["config_column"],row=>SqlRowStore.Text(row,"column_name")=="department_id");
     }
 
+    /// <summary>目标页的类型须与原候选一致，表字段、页面覆盖及批量工作台均保留原值。</summary>
+    [Theory]
+    [InlineData("SelectPage", 1, 0)]
+    [InlineData("SelectPage", 1, 2)]
+    [InlineData("MultiSelectPage", 2, 1)]
+    public async Task Selection_configuration_requires_the_candidate_page_type(string kind, int requiredType, int wrongType)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = requiredType;
+        f.Add("config_page", Row(("id", 35L), ("yz_project_id", 1L), ("config_table_id", 11L), ("type", wrongType)));
+        var source = f.Get("config_column", 20);
+        var multi = kind == "MultiSelectPage";
+        source["control_kind"] = kind;
+        source["control_detail"] = """{"pageId":"32"}""";
+        source["column_name"] = multi ? "department_ids" : "department_id";
+        source["column_type"] = multi ? "nvarchar" : "bigint";
+        source["logical_type"] = multi ? "string" : "int64";
+        var before = f.Snapshot();
+        var message = multi ? "目标页面必须是多选页" : "目标页面必须是单选页";
+
+        foreach (var (table, id) in new (string, long)[] { ("config_column", 20), ("config_page_column", 40) })
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = """{"pageId":"35"}""" };
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => f.Session.InTransactionAsync(async () =>
+            {
+                Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+                await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+                return true;
+            }));
+            Assert.Contains(message, error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var columnName = multi ? "selected_department_ids" : "selected_department_id";
+        JsonElement Request(int pageId) => JsonSerializer.SerializeToElement(new
+        {
+            config_table_id = "10",
+            content = JsonSerializer.Serialize(new[] { new
+            {
+                name = "部门", columnName, columnType = multi ? "nvarchar" : "bigint", columnLength = multi ? "500" : "",
+                controlKind = kind, controlDetail = new { pageId, nameField = "name" }
+            } })
+        });
+        var invalid = Request(35);
+        var preview = await workbench.PreviewBatchColumnsAsync(invalid);
+        Assert.False(preview.Valid);
+        var issue = Assert.Single(preview.Rows[0].Errors);
+        Assert.Equal("controlDetail", issue.Field);
+        Assert.Contains(message, issue.Message);
+        await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(invalid));
+        Assert.Equal(before, f.Snapshot());
+
+        var valid = Request(32);
+        Assert.True((await workbench.PreviewBatchColumnsAsync(valid)).Valid);
+        await workbench.SaveBatchColumnsAsync(valid);
+        Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == columnName);
+    }
+
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>
     private static void AddSelectionTargets(Fixture fixture)
     {
         fixture.Add("config_table",Row(("id",11L),("yz_project_id",1L),("table_name","department")));
-        fixture.Add("config_page",Row(("id",32L),("yz_project_id",1L),("config_table_id",11L)));
+        fixture.Add("config_page",Row(("id",32L),("yz_project_id",1L),("config_table_id",11L),("type",1)));
         fixture.Add("config_page",Row(("id",33L),("yz_project_id",2L),("config_table_id",11L)));
         fixture.Add("config_page",Row(("id",34L),("yz_project_id",1L),("config_table_id",11L),("delete_no",DateTime.UtcNow)));
         fixture.Add("config_column",Row(("id",61L),("yz_project_id",1L),("config_table_id",11L),("column_name","id"),("logical_type","int64")));
