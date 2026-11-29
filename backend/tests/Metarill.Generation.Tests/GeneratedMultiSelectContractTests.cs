@@ -23,7 +23,9 @@ public sealed class GeneratedMultiSelectContractTests
             var detail = File.ReadAllText(Path.Combine(output, "frontend/pages/yzp/relation_source-detail-201.vue"));
             Assert.Contains("string? TargetIds", entity); Assert.Contains("string? TargetNames", entity); Assert.Contains("Optional<JsonElement?> TargetIds", dto); Assert.DoesNotContain("TargetNames {", dto);
             Assert.Contains("JsonElement? TargetNames", vo); Assert.Contains("ReadMultiValue201_25", service); Assert.Contains("relationAuthorization.RequirePagePermission(\"301\", \"list\")", service);
-            Assert.Contains("row => new { row.Id, Name = row.Name }", service); Assert.Contains("selected.Distinct().Count() != selected.Length", service); Assert.Contains("if (refreshNames)", service);
+            Assert.Contains("CurrentRowsAsync(MultiCachePlan201_25_0.BindAccount(actor)", service);
+            Assert.Contains("entity.TargetNames = JsonSerializer.Serialize(selected.Select(id => names[id]).ToArray())", service);
+            Assert.Contains("selected.Distinct().Count() != selected.Length", service); Assert.Contains("if (refreshNames)", service);
             Assert.Contains("selected-name-field=\"name\"", detail); Assert.Contains(":selectedIds=\"entity.targetIds\"", detail); Assert.Contains("@onPopSelect=\"onPopSelect25\"", detail); Assert.Contains("createMultiSelectFieldMixin", detail);
             using var capabilities = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "generation-capabilities.json")));
             var subset = Assert.Single(capabilities.RootElement.GetProperty("supportedControlSubsets").EnumerateArray()); Assert.Equal("redundant", subset.GetProperty("storageMode").GetString()); Assert.False(subset.GetProperty("nonRedundantSupported").GetBoolean()); Assert.True(subset.GetProperty("renamePropagationSupported").GetBoolean());

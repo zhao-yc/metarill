@@ -115,6 +115,12 @@ internal static class FixedPageQueryCompilation
         return result;
     }
 
+    /// <summary>控件排序必须与实际发布页一致，主键倒序可以由任一方显式声明。</summary>
+    internal static bool MatchesDefaultOrder(FixedPageQueryPlan target, string order) =>
+        string.IsNullOrWhiteSpace(order) || EffectiveOrder(target.Table, order)
+            .Select(item => (item.Column.Source.Id, item.Descending))
+            .SequenceEqual(target.DefaultOrder.Select(item => (item.Column.Source.Id, item.Descending)));
+
     /// <summary>只证明附加条件已被目标固定查询覆盖、排序与有效默认序列相同；保留原配置，不执行或透传SQL。</summary>
     internal static bool TryProveSelection(MetadataCatalog catalog, FixedPageQueryPlan target, SelectionControlDefinition definition, out string? reason)
     {
@@ -144,9 +150,7 @@ internal static class FixedPageQueryCompilation
                 else if(!constants.Contains(FixedPageConditionCompilation.Term(term)))
                 {reason="选择控件附加范围未被目标固定查询约束。";return false;}
             }
-            if (!string.IsNullOrWhiteSpace(definition.OrderBy) &&
-                !EffectiveOrder(target.Table, definition.OrderBy).Select(item => (item.Column.Source.Id, item.Descending))
-                    .SequenceEqual(target.DefaultOrder.Select(item => (item.Column.Source.Id, item.Descending))))
+            if (!MatchesDefaultOrder(target, definition.OrderBy))
             {
                 reason = "选择控件排序与目标页有效默认排序不一致。"; return false;
             }

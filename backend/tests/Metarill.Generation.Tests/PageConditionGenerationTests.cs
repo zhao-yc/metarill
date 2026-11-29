@@ -95,19 +95,23 @@ public sealed class PageConditionGenerationTests
     [Fact]
     public void Identity_only_page_keeps_the_existing_scope_contract()
     {var model=GenerationModel.Create(Catalog(),"Example.NoConstants");var page=Assert.Single(Assert.Single(model.Tables).Pages);Assert.Null(page.Condition);Assert.Single(page.Scopes);}
-    /// <summary>多选只能重复目标已执行的常量；合法分支实际编译带固定条件的当前读验证。</summary>
+    /// <summary>保存按实际目标页锁读，只有原 Excel 名称反查叠加来源控件的独立条件。</summary>
     [Theory]
-    [InlineData("",true)][InlineData("name LIKE '可用%'",true)][InlineData("name LIKE '其它%'",false)]
-    public async Task Multi_selection_requires_the_actual_target_condition(string extra,bool expected)
+    [InlineData("", false)]
+    [InlineData("name LIKE '可用%'", false)]
+    [InlineData("name LIKE '其它%'", true)]
+    public async Task Multi_selection_keeps_extra_conditions_in_excel_only(string extra, bool hasImportCondition)
     {
         var catalog=GeneratedMultiSelectContractTests.Catalog();catalog.ConfigPages.Single(p=>p.Id=="301").WhereSql+=" AND name LIKE '可用%'";
+        catalog.ConfigPages.Single(p=>p.Id=="201").IsImport=1;
         var source=catalog.ConfigColumns.Single(c=>c.Id=="25");var definition=System.Text.Json.Nodes.JsonNode.Parse(source.ControlDetail)!;definition["whereSql"]=extra;source.ControlDetail=definition.ToJsonString();
         var model=GenerationModel.Create(catalog,"Example.MultiPageCondition");var table=model.Tables.Single(t=>t.Source.Id=="2");var page=table.Pages.Single(p=>p.Source.Id=="201");
-        var compiled=MultiSelectCompilation.Resolve(model,table,page,table.Columns.Single(c=>c.Source.Id=="25"));Assert.Equal(expected,compiled.Definition is not null);
+        var compiled=MultiSelectCompilation.Resolve(model,table,page,table.Columns.Single(c=>c.Source.Id=="25"));
+        Assert.NotNull(compiled.Definition);
+        Assert.Equal(hasImportCondition, compiled.Definition.ImportCondition is not null);
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-multi-page-condition");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
-            if(!expected){Assert.Throws<InvalidOperationException>(()=>new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace));Assert.False(Directory.Exists(directory));return;}
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);
             var service=await File.ReadAllTextAsync(Path.Combine(directory,"generated/Services/RelationSourceService.g.cs"));
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
@@ -117,17 +121,91 @@ public sealed class PageConditionGenerationTests
             var currentRead=System.Text.RegularExpressions.Regex.Match(service,
                 @"CurrentRowsAsync\((\w+)\.BindAccount\(actor\)");
             Assert.True(currentRead.Success, "多选保存缺少固定目标页的当前读。");
-            var plan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
-                type.GetField(currentRead.Groups[1].Value,BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null));
             const BindingFlags hidden=BindingFlags.NonPublic|BindingFlags.Instance;
-            var mysql=plan.GetType().GetProperty("MySql",hidden)!.GetValue(plan)!;
-            var scope=Assert.IsType<string>(mysql.GetType().GetProperty("Scope",hidden)!.GetValue(mysql));
-            var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(mysql.GetType().GetProperty("Constants",hidden)!.GetValue(mysql));
-            var pattern=Assert.Single(constants,entry=>Equals(entry.Value,"可用%"));
-            Assert.Contains("LIKE @"+pattern.Key.TrimStart('@'),scope,StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("可用%",scope);
+            void CheckTargetScope(string field)
+            {
+                var plan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                    type.GetField(field,BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null));
+                var mysql=plan.GetType().GetProperty("MySql",hidden)!.GetValue(plan)!;
+                var scope=Assert.IsType<string>(mysql.GetType().GetProperty("Scope",hidden)!.GetValue(mysql));
+                var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(mysql.GetType().GetProperty("Constants",hidden)!.GetValue(mysql));
+                var pattern=Assert.Single(constants,entry=>Equals(entry.Value,"可用%"));
+                Assert.Contains("LIKE @"+pattern.Key.TrimStart('@'),scope,StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("可用%",scope);
+                Assert.DoesNotContain("其它%", constants.Values);
+            }
+            CheckTargetScope(currentRead.Groups[1].Value);
+
+            var importAt=service.IndexOf("private async Task<JsonElement> ImportMulti201_25Async",StringComparison.Ordinal);
+            Assert.True(importAt>=0);
+            var import=service[importAt..];
+            var importRead=System.Text.RegularExpressions.Regex.Match(import,@"PageAsync\((\w+)\.BindAccount\(actor\)");
+            Assert.True(importRead.Success, "多选导入缺少固定目标页的当前读。");
+            CheckTargetScope(importRead.Groups[1].Value);
+            Assert.DoesNotContain("MultiImportCondition201_25.BindVariables",service[..importAt]);
+            var planField=type.GetField("MultiImportCondition201_25",BindingFlags.NonPublic|BindingFlags.Static);
+            if (!hasImportCondition)
+            {
+                Assert.Null(planField);
+                return;
+            }
+            Assert.Contains("condition:importCondition,currentRead:true",import);
+            var importPlan=Assert.IsType<Metarill.Data.Queries.FixedConditionSqlPlan>(planField!.GetValue(null));
+            var bound=importPlan.BindVariables(new Dictionary<string,object?>());
+            var clause=bound.GetType().GetMethod("RenderConstants",hidden)!
+                .Invoke(bound,[new Metarill.Data.MySqlDatabaseProvider(),"excel",new Func<string,string>(name=>name)])!;
+            var arguments=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(clause.GetType().GetProperty("Parameters")!.GetValue(clause));
+            Assert.Equal("其它%",Assert.Single(arguments).Value);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>原弹窗复用目标列表，配置只写或省略相同的主键顺序时都应正常生成。</summary>
+    [Theory]
+    [InlineData("", "id desc", false, true)]
+    [InlineData("name asc", "name asc, id desc", true, true)]
+    [InlineData("name asc, id desc", "name asc", false, true)]
+    [InlineData("name asc", "name asc, id asc", true, false)]
+    [InlineData("name asc", "name desc", false, false)]
+    public async Task Multi_selection_compares_the_published_effective_order(string pageOrder, string controlOrder, bool overlay, bool expected)
+    {
+        var catalog = GeneratedMultiSelectContractTests.Catalog();
+        catalog.ConfigPages.Single(page => page.Id == "301").OrderBy = pageOrder;
+        var source = catalog.ConfigColumns.Single(column => column.Id == "25");
+        if (overlay)
+        {
+            var field = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == source.Id);
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new { orderBy = controlOrder }));
+        }
+        else
+        {
+            var detail = System.Text.Json.Nodes.JsonNode.Parse(source.ControlDetail)!;
+            detail["orderBy"] = controlOrder;
+            source.ControlDetail = detail.ToJsonString();
+        }
+
+        const string ns = "Example.MultiEffectiveOrder";
+        var model = GenerationModel.Create(catalog, ns);
+        var sourceTable = model.Tables.Single(table => table.Source.Id == "2");
+        var sourcePage = sourceTable.Pages.Single(page => page.Source.Id == "201");
+        var selection = MultiSelectCompilation.Resolve(model, sourceTable, sourcePage, sourceTable.Columns.Single(column => column.Source.Id == source.Id));
+        Assert.True(expected == (selection.Definition is not null), selection.Reason);
+        if (!expected)
+        {
+            Assert.Contains("控件排序与目标页有效默认排序不一致", selection.Reason);
+            return;
+        }
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-multi-page-order");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, directory, ns);
+            var service = await File.ReadAllTextAsync(Path.Combine(directory,"Services/RelationTargetService.g.cs"));
+            var order = pageOrder.Length == 0 ? ".OrderByDescending(entity => entity.Id)" : ".OrderBy(entity => entity.Name).OrderByDescending(entity => entity.Id)";
+            Assert.Contains("return query" + order, service);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
     private static string Sql<T>(object query)where T:class=>((ISelect<T>)query).ToSql();
     private static MetadataCatalog Catalog()

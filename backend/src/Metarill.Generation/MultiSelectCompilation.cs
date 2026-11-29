@@ -164,8 +164,8 @@ internal static class MultiSelectCompilation
                 if(condition.HasLogicalFields)DerivedMultiNamesCompilation.ValidateLogicalImport(model,target,targetPage,name,condition,exactTarget);
                 importCondition=condition;
             }
-            var ordering = Value("orderBy");
-            if (!string.IsNullOrWhiteSpace(ordering) && !GenerationModel.ValidateOrderBy(ordering, target.Columns).Select(item => (item.Column.Source.Id, item.Descending)).SequenceEqual(GenerationModel.ValidateOrderBy(targetPage.Source.OrderBy, target.Columns).Select(item => (item.Column.Source.Id, item.Descending)))) return Gap("控件排序与目标页不一致。");
+            if (!FixedPageQueryCompilation.MatchesDefaultOrder(query, Value("orderBy")))
+                return Gap("控件排序与目标页有效默认排序不一致。");
             TableModel Parent(ColumnModel column) => model.Tables.Single(candidate => !string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId) ? candidate.Source.Id == column.Source.LinkConfigTableId : candidate.Source.TableName + "_id" == column.Source.ColumnName);
             // 非冗余跨表祖先列按固定层位归属实际父表，列前缀与真实表名可以不同。
             TableModel SourceParent(ColumnModel column) =>
