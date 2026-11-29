@@ -1128,15 +1128,15 @@ public static partial class MySqlNonRedundantReadCompiler
             };
         }
 
-        /// <summary>全局单值名称使用生成计划中的实际来源页；同时存在的页级证明必须一致。</summary>
-        private PageMetadata? GlobalSingleSourcePage(string alias,TableMetadata source,ColumnMetadata relation)
+        /// <summary>单值名称使用生成计划中的实际来源页；同时存在的页级证明必须一致。</summary>
+        private PageMetadata? SingleSourcePage(string alias,TableMetadata source,ColumnMetadata relation)
         {
             var actual=MultiNameSourcePage(alias)??(alias==rootAlias?candidatePage??SelectedMultiPage:null)??
                 CrossNamePage(alias)??singleDisplayNamePages.GetValueOrDefault(alias);
             if(relation.ControlKind is not("List" or "SelectPage")||ExplicitSingleBinding(alias,relation) is not {} binding||
                 (binding.SourcePageId??binding.ControlSourcePageId) is not {} pageId)return actual;
             if(actual is not null&&actual.Id!=pageId||binding.ControlSourcePageId is {} controlPage&&controlPage!=pageId)
-                throw new InvalidOperationException("全局单值名称的读取范围必须来自同一实际来源页。");
+                throw new InvalidOperationException("单值名称的读取范围必须来自同一实际来源页。");
             return catalog.ConfigPages.Single(page=>page.Id==pageId&&page.ConfigTableId==source.Id);
         }
 
@@ -1149,6 +1149,10 @@ public static partial class MySqlNonRedundantReadCompiler
             TableMetadata target,string alias,NonRedundantSingleTargetScope binding)
         {
             var global=GlobalCrossTableTarget.Declared(target);
+            if(!global&&singleDisplayNamePages.ContainsKey(ownerAlias)&&
+                (SingleSourcePage(ownerAlias,owner,relation) is not {} actual||
+                    ProjectScopedSingleRelationTarget.NestedPage(catalog,owner,actual,relation,target,allowStoredTarget:true)?.Page.Id!=binding.PageId))
+                throw new InvalidOperationException("简称联接必须使用内层关系的实际发布页。");
             if(target.IsRongyu==1&&binding.SourcePageId is {} storedSourceId&&
                 (!global||binding.ControlSourcePageId==storedSourceId||!binding.ApplyPageCondition))
             {
@@ -1191,7 +1195,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(multiPage.Id!=nameSourceId)
                     throw new InvalidOperationException("多值名称的全局目标范围与实际来源页不一致。");
             }
-            var sourcePage=global?GlobalSingleSourcePage(ownerAlias,owner,relation)??multiPage:null;
+            var sourcePage=global?SingleSourcePage(ownerAlias,owner,relation)??multiPage:null;
             var proof=global?(sourcePage is null?GlobalSingleRelationTarget.Require(catalog,owner,relation,target):
                 GlobalSingleRelationTarget.Require(catalog,owner,relation,target,sourcePage)):null;
             if(multiPage is not null)
@@ -1208,7 +1212,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 projectAliasTargets.Add(alias,binding.NestedTargets.ToDictionary(item=>item.ColumnId,StringComparer.Ordinal));
                 // 页级名称沿当前字典页向下取值，内层绑定不能自行切换来源页。
-                if(global&&(binding.DisplayNameColumnId is not null||singleDisplayNamePages.ContainsKey(ownerAlias)))
+                if(binding.DisplayNameColumnId is not null||singleDisplayNamePages.ContainsKey(ownerAlias))
                     singleDisplayNamePages.Add(alias,page);
             }
             if(!binding.ApplyPageCondition)return "";
@@ -1412,20 +1416,29 @@ public static partial class MySqlNonRedundantReadCompiler
                     var target=Target(foreign);
                     var column=columns[target.Id].Values.SingleOrDefault(item=>item.Id==id);
                     var global=GlobalCrossTableTarget.Declared(table)||GlobalCrossTableTarget.Declared(target);
+                    var page=catalog.ConfigPages.SingleOrDefault(page=>page.Id==binding.PageId&&page.ConfigTableId==target.Id);
                     if(foreign.ControlKind is not ("List" or "SelectPage")||
-                        column is null||column.LogicalType!="string"||!global&&!storage[target.Id].IsPhysical(column)||
+                        column is null||column.LogicalType!="string"||
                         Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.ColumnName)||
-                        !catalog.ConfigPages.Any(page=>page.Id==binding.PageId&&page.ConfigTableId==target.Id))
+                        page is null)
                         throw new InvalidOperationException("页级关系名称必须是同一目标已证明的文本列。");
                     if(global)
                     {
                         // 全局简称只能从冻结的实际来源页恢复，绑定标识本身不授予列可见性。
                         if(!GlobalCrossTableTarget.Declared(target)||foreign.ControlKind!="SelectPage"||
-                            GlobalSingleSourcePage(owner!,table,foreign) is not {} sourcePage)
+                            SingleSourcePage(owner!,table,foreign) is not {} sourcePage)
                             throw new InvalidOperationException("全局单选简称缺少实际发布的来源页。");
                         var proof=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,table,foreign,target,sourcePage);
                         if(proof.Page.Id!=binding.PageId||proof.Name.Id!=column.Id)
                             throw new InvalidOperationException("全局单选简称与同一发布页的可读列不一致。");
+                    }
+                    else if(!storage[target.Id].IsPhysical(column)||target.IsRongyu==0&&
+                        binding.SourcePageId is not null&&foreign.ControlKind=="SelectPage")
+                    {
+                        // 派生简称必须从实际单选控件重建；物理列 ID 不能替换已登记简称。
+                        if(SingleSourcePage(owner!,table,foreign) is not {} sourcePage||
+                            !ProjectScopedSingleRelationTarget.HasRealtimeSelectionText(catalog,table,sourcePage,foreign,target,page,column))
+                            throw new InvalidOperationException("项目内单选简称与实际发布页的可读列不一致。");
                     }
                     display=column.ColumnName;
                 }
@@ -1450,7 +1463,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,rootStorage,root,column);
             var segment=Text(column,"columnFullName").Split('.',2)[0];
             var relation=columns[root.Id].GetValueOrDefault(segment+"_id")??columns[root.Id].GetValueOrDefault(segment);
-            var sourcePage=relation is null?null:GlobalSingleSourcePage(rootAlias,root,relation);
+            var sourcePage=relation is null?null:SingleSourcePage(rootAlias,root,relation);
             return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,rootStorage,root,column,sourcePage);
         }
 
@@ -1460,7 +1473,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(InferredSingleDisplay(table,field) is not {} inferred)
                 throw new InvalidOperationException("缺少字段："+field);
             var target=Target(inferred.Foreign);
-            var sourcePage=GlobalSingleSourcePage(rootAlias,table,inferred.Foreign);
+            var sourcePage=SingleSourcePage(rootAlias,table,inferred.Foreign);
             var proof=sourcePage is null?GlobalSingleRelationTarget.Require(catalog,table,inferred.Foreign,target):
                 GlobalSingleRelationTarget.Require(catalog,table,inferred.Foreign,target,sourcePage);
             if(proof.Name.ColumnName!=inferred.Display)

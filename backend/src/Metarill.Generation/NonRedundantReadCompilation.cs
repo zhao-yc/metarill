@@ -325,11 +325,12 @@ internal static partial class NonRedundantReadCompilation
     {
         var display=PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn);
         var scoped=UsesProjectSingleRead(relation);
-        if(scoped||UsesPageBoundGlobalSingle(relation))
+        var derived=display is not null&&!Physical(model,relation.Target,relation.NameColumn);
+        if(scoped||UsesPageBoundGlobalSingle(relation)||derived)
         {
             // 页级简称可能经过另一条联接。沿实际字典页保留它自己的下游范围。
             var name=relation.NameColumn;
-            var nested=display is not null&&relation.Target.IsGlobal&&!Physical(model,relation.Target,name)
+            var nested=derived
                 ?ProjectPathTargets(model,relation.Target,relation.TargetPage,[name.Source.ColumnName]):[];
             return ProjectTarget(model,table,page,relation) with
                 {ApplyPageCondition=scoped,DisplayNameColumnId=display is null?null:name.Source.Id,NestedTargets=nested};
@@ -337,6 +338,11 @@ internal static partial class NonRedundantReadCompilation
         return display is null?null:new(relation.SourceColumn.Source.Id,relation.TargetPage.Source.Id)
             {ApplyPageCondition=false,DisplayNameColumnId=relation.NameColumn.Source.Id};
     }
+
+    /// <summary>项目内派生简称与全局简称一样，须随固定计划下发实际来源页。</summary>
+    internal static bool UsesProjectSelectionDisplay(GenerationModel model,TableModel table,RelationModel relation)=>
+        !relation.Target.IsGlobal&&!Physical(model,relation.Target,relation.NameColumn)&&
+        PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn) is not null;
 
     /// <summary>按原稳定辅助属性覆盖同一目标的文本值，显式联接必须指向同一外键和表级名称。</summary>
     internal static ColumnModel? PageSingleDisplayOverride(GenerationModel model,TableModel table,ColumnModel source,TableModel target,ColumnModel name)
@@ -355,11 +361,11 @@ internal static partial class NonRedundantReadCompilation
         return !declared.IsJsonArray&&MetadataStoragePolicy.IsTextSingleDisplayJoin(source.Source,declared.Source,baseline.Source.ColumnName)
             ?declared:null;
 
-        // 全局单选的逻辑文本由实际发布页的证明收口；同项目普通下拉仍使用物理名称。
+        // 原单选的逻辑文本由实际发布页的证明收口；普通下拉的页级覆盖沿用物理名称。
         bool NameShape(ColumnModel column)=>column.Type=="string?"&&!column.IsJsonArray&&
             column.Source.ControlKind!="FileLibrary"&&
             !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.Source.ColumnName)&&
-            (Physical(model,target,column)||target.IsGlobal&&target.Source.IsRongyu==0&&
+            (Physical(model,target,column)||source.Source.ControlKind=="SelectPage"&&target.Source.IsRongyu==0&&
                 MetadataStoragePolicy.ForTable(model.Catalog,target.Source).Kind(column.Source)==MetadataFieldStorage.Join);
     }
 
@@ -388,7 +394,8 @@ internal static partial class NonRedundantReadCompilation
         return new(relation.SourceColumn.Source.Id,relation.TargetPage.Source.Id,parent?.Source.Id)
         {
             SourcePageId=relation.ScopedStoredSingle||relation.MixedStoredTextParent||relation.CompoundProjectSource||UsesPageBoundGlobalSingle(relation)||
-                relation.FixedParent is not null||relation.Target.IsGlobal&&parent is not null?page.Source.Id:null,
+                relation.FixedParent is not null||relation.Target.IsGlobal&&parent is not null||
+                UsesProjectSelectionDisplay(model,table,relation)?page.Source.Id:null,
             ControlSourcePageId=relation.ScopedStoredSingle||UsesProjectControlRead(relation)?page.Source.Id:null
         };
     }

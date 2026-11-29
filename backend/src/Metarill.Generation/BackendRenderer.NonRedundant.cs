@@ -51,17 +51,21 @@ internal static partial class BackendRenderer
                 FixedPageConditionCompilation.HasGlobalProjectSingleScope(relation.Target,relation.TargetPage)||
                 NonRedundantReadCompilation.UsesPageBoundGlobalSingle(relation)||
                 DerivedRelationNamesCompilation.UsesGlobalPrimaryKeyDisplay(relation)||
-                NonRedundantReadCompilation.UsesProjectSingleRead(relation)).ToArray();
+                NonRedundantReadCompilation.UsesProjectSingleRead(relation)||
+                UsesProjectSelectionDisplay(relation)).ToArray();
         scopedPages=scopedPages.Concat(scopedRelations.Select(relation=>(relation.Target,relation.TargetPage)));
         // 固定单值读取在宿主重新装载时，从实际来源页重新验证物理或逻辑父键。
         var scopedOwners=scopedRelations.Where(relation=>relation.ScopedStoredSingle||relation.CompoundProjectSource||
             relation.ListPageOverride||relation.SelectionPageOverride||relation.LogicalSourceParent||relation.CompoundGlobalSource||
             DerivedRelationNamesCompilation.UsesStoredGlobalParentPlan(relation)||
-            NonRedundantReadCompilation.UsesProjectControlRead(relation)||
+            NonRedundantReadCompilation.UsesProjectControlRead(relation)||UsesProjectSelectionDisplay(relation)||
             !relation.Target.IsGlobal&&relation.FixedParent is not null)
             .Select(relation=>relation.SourceColumn.Source.ConfigTableId).ToHashSet(StringComparer.Ordinal);
         scopedPages=scopedPages.Concat(model.Tables.Where(table=>scopedOwners.Contains(table.Source.Id))
             .SelectMany(table=>table.Pages.Select(page=>(table,page))));
+        // 派生简称的原页面覆盖也在后端宿主重新编译固定计划时参与证明。
+        bool UsesProjectSelectionDisplay(RelationModel relation)=>NonRedundantReadCompilation.UsesProjectSelectionDisplay(model,
+            model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId),relation);
         // 目标页自身没有叶名条件时，仍保留由下拉附加条件实际引用的树页。
         scopedPages=scopedPages.Concat(scopedRelations.Where(relation=>relation.Conditions?.SelfTreeFields.Count>0)
             .SelectMany(relation=>CascadeTreeReadCompilation.ForService(model,relation.Target,relation.TargetPage)

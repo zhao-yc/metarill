@@ -112,7 +112,9 @@ public sealed class NonRedundantGeneratedReadTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Select_page_label_override_keeps_the_filter_and_selection_receipt(bool declaredDisplay)
+    [InlineData(true,true)]
+    [InlineData(false,true)]
+    public async Task Select_page_label_override_keeps_the_filter_and_selection_receipt(bool declaredDisplay,bool linkedLabel=false)
     {
         var catalog = NonRedundantApplicationFixture.Catalog("mt_single_page_label");
         if (!declaredDisplay)
@@ -129,8 +131,28 @@ public sealed class NonRedundantGeneratedReadTests
         {
             Id = "20128", ConfigPageId = "201", ConfigColumnId = "28", YzProjectId = catalog.YzProjectId, IsShow = 1
         });
+        var alternatePage=linkedLabel&&!declaredDisplay;
+        if(linkedLabel) AddProjectShortNameLink(catalog);
+        if(alternatePage)
+        {
+            // 另一张发布页仍属于同一实体，但绑定自己的固定筛选。
+            var published=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(
+                catalog.ConfigPages.Single(item=>item.Id=="201")))!;
+            published.Id="202";
+            published.WhereSql+=" AND amount >= 7";
+            catalog.ConfigPages.Add(published);
+            foreach(var field in catalog.ConfigPageColumns.Where(item=>item.ConfigPageId=="201").ToArray())
+            {
+                var mapping=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+                mapping.Id="202"+mapping.ConfigColumnId;
+                mapping.ConfigPageId=published.Id;
+                catalog.ConfigPageColumns.Add(mapping);
+            }
+        }
         foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId is "104" or "105" && field.ConfigColumnId == "15"))
-            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""");
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(alternatePage
+                ?"""{"pageId":"202","nameField":"short_name"}"""
+                :"""{"nameField":"short_name"}""");
         catalog.ConfigPages.Single(page => page.Id == "104").Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
         var model = GenerationModel.Create(catalog, "Example.SinglePageLabel");
         var table = model.Tables.Single(item => item.Source.Id == "1");
@@ -163,12 +185,76 @@ public sealed class NonRedundantGeneratedReadTests
             Assert.Contains("customerName", list);
             var service = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtSinglePageLabelOrderService.g.cs"));
             Assert.Contains("DisplayNameColumnId=\"28\"", service);
-            Assert.Contains("entity.ShortName", service);
+            Assert.Contains(linkedLabel?"DerivedOptionsPlan104_15":"entity.ShortName", service);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(probe);
-            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(
-                assembly.GetType("Example.SinglePageLabel.Generated.Services.MtSinglePageLabelOrderService", true)!.TypeHandle);
+            var serviceType=assembly.GetType("Example.SinglePageLabel.Generated.Services.MtSinglePageLabelOrderService", true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(serviceType.TypeHandle);
+            if(linkedLabel)AssertProjectShortNamePlan(model,table,page,serviceType,service,alternatePage);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    /// <summary>同项目派生简称联到真实字典，来源业务页、字典和末端均有独立项目及发布范围。</summary>
+    private static void AddProjectShortNameLink(MetadataCatalog catalog)
+    {
+        var project=catalog.YzProjectId;
+        catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=0;
+        catalog.ConfigTables.Add(new(){Id="4",TableName="mt_single_page_label_brand",YzProjectId=project,IsRongyu=0});
+        catalog.ConfigPages.Add(new(){Id="401",ConfigTableId="4",YzProjectId=project,YzAdminTypeId="5",WhereSql="name <> '停用品牌'"});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="41",ConfigTableId="4",YzProjectId=project,ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="42",ConfigTableId="4",YzProjectId=project,ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="43",ConfigTableId="4",YzProjectId=project,ColumnName="name",LogicalType="string"},
+            new(){Id="44",ConfigTableId="4",YzProjectId=project,ColumnName="yz_project_id",LogicalType="int64"},
+            new(){Id="29",ConfigTableId="2",YzProjectId=project,ColumnName="brand_id",LogicalType="int64",LinkConfigTableId="4",
+                ControlKind="List",ControlDetail="""{"pageId":"401","tableId":"4","nameField":"name"}"""}
+        ]);
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="40141",ConfigPageId="401",ConfigColumnId="41",YzProjectId=project,IsShow=1},
+            new(){Id="40143",ConfigPageId="401",ConfigColumnId="43",YzProjectId=project,IsShow=1},
+            new(){Id="20129",ConfigPageId="201",ConfigColumnId="29",YzProjectId=project,IsShow=1}
+        ]);
+        var label=catalog.ConfigColumns.Single(column=>column.Id=="28");
+        label.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+        label.Extra["columnFullName"]=JsonSerializer.SerializeToElement("brand.name");
+    }
+
+    /// <summary>从生成程序集检查真正用于业务读取及导入的固定计划。</summary>
+    private static void AssertProjectShortNamePlan(GenerationModel model,TableModel table,PageModel page,Type serviceType,
+        string service,bool alternatePage)
+    {
+        const System.Reflection.BindingFlags statics=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
+        const System.Reflection.BindingFlags instance=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+        var read=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(serviceType.GetField("ReadPlan104",statics)!.GetValue(null));
+        var sql=read.GetType().GetProperty("MySql",instance)!.GetValue(read)!;
+        var from=Assert.IsType<string>(sql.GetType().GetProperty("From",instance)!.GetValue(sql));
+        Assert.Contains("`mt_single_page_label_brand`",from);
+        Assert.Contains("`group_id`",from);
+        Assert.Contains("`yz_project_id`",from);
+        Assert.Contains("`delete_no`",from);
+        var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(sql.GetType().GetField("constants",instance)!.GetValue(sql));
+        Assert.Contains("停用品牌",constants.Values);
+        if(alternatePage)Assert.Contains(7m,constants.Values);
+        var baseline=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(serviceType.GetField("ReadPlan101",statics)!.GetValue(null));
+        var baselineSql=baseline.GetType().GetProperty("MySql",instance)!.GetValue(baseline)!;
+        Assert.DoesNotContain("`mt_single_page_label_brand`",Assert.IsType<string>(
+            baselineSql.GetType().GetProperty("From",instance)!.GetValue(baselineSql)));
+        foreach(var pageId in new[]{"104","105"})
+        {
+            var excel=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                serviceType.GetField("DerivedOptionsPlan"+pageId+"_15",statics)!.GetValue(null));
+            Assert.Equal("string",excel.OutputTypes["short_name"]);
+        }
+        Assert.Contains("""scope.Filters.Add(new("short_name",FixedReadComparison.Equal,cell.ToString().Trim()))""",service);
+        var scope=Assert.Single(NonRedundantReadCompilation.ProjectSingleTargets(model,table,page,["customer_name"]),item=>item.ColumnId=="15");
+        Assert.Equal(alternatePage?"202":"201",scope.PageId);
+        var forged=scope with{DisplayNameColumnId="25"};
+        Assert.Throws<InvalidOperationException>(()=>NonRedundantReadCompilation.CompilePage(model,table,
+            ["id","customer_name"],[],[],[forged],[]));
+        var nested=Assert.Single(scope.NestedTargets);
+        var wrongSource=scope with{NestedTargets=[nested with{SourcePageId="301"}]};
+        Assert.Throws<InvalidOperationException>(()=>NonRedundantReadCompilation.CompilePage(model,table,
+            ["id","customer_name"],[],[],[wrongSource],[]));
     }
 
     /// <summary>原单选用 ID 显示时，原筛选和 Excel 使用物理外键并保留独立目标父范围。</summary>

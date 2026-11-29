@@ -1011,7 +1011,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(global&&!validatedCrossGlobal)
             {
                 var owner=tables[relation.ConfigTableId];
-                var actualPage=GlobalSingleSourcePage(ownerAlias,owner,relation);
+                var actualPage=SingleSourcePage(ownerAlias,owner,relation);
                 var proof=owner.IsRongyu==1?GlobalSingleRelationTarget.RequireCached(catalog,owner,relation,target):
                     actualPage is not null?GlobalSingleRelationTarget.Require(catalog,owner,relation,target,actualPage):
                     GlobalSingleRelationTarget.Require(catalog,owner,relation,target);

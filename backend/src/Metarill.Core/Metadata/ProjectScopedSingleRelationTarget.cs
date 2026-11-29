@@ -293,7 +293,8 @@ public static class ProjectScopedSingleRelationTarget
 
     /// <summary>同页简称只影响选择回执。副本继续用原目标页、原名称及行归属重算。</summary>
     private static bool PublishedSelectionTextOverride(MetadataCatalog catalog,PageMetadata sourcePage,ColumnMetadata foreign,
-        TableMetadata target,PageMetadata targetPage,IReadOnlyList<ColumnMetadata> columns,string originalName,string alternateName)
+        TableMetadata target,PageMetadata targetPage,IReadOnlyList<ColumnMetadata> columns,string originalName,string alternateName,
+        bool samePage=true)
     {
         if(targetPage.Extra.GetValueOrDefault("type").ToString()!="1"||foreign.LogicalType!="int64")
             return false;
@@ -306,12 +307,28 @@ public static class ProjectScopedSingleRelationTarget
         using var overlay=PageDetail(catalog,sourcePage,foreign);
         var baseline=SelectionControlDetail.Resolve(foreign.ControlDetail,null,Text(foreign,"linkConfigPageId"));
         var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay?.RootElement.GetRawText(),Text(foreign,"linkConfigPageId"));
-        return baseline.PageId==effective.PageId&&effective.NameField==alternateName&&baseline.MatchesTarget(foreign,effective,target);
+        return effective.PageId==targetPage.Id&&(!samePage||baseline.PageId==effective.PageId)&&
+            effective.NameField==alternateName&&baseline.MatchesTarget(foreign,effective,target);
 
         // 非冗余字典的联接文本由实际页和回填编译器分别验证路径。这里只保留原列和简称的用途边界。
         bool PublishedText(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
             target.IsRongyu==0&&storage.Kind(column)==MetadataFieldStorage.Join&&
             column.ControlKind is ("" or "TextArea")&&!ExactDataManageValues.IsSensitiveField(column.ColumnName);
+    }
+
+    /// <summary>实时联接简称必须是实际单选页公开的文本，并沿已登记物理外键绑定同一项目。</summary>
+    public static bool HasRealtimeSelectionText(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)
+    {
+        if(foreign.ControlKind!="SelectPage"||target.IsRongyu!=0||
+            !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(item=>item.Id==sourcePage.Id),sourcePage)||
+            NestedPage(catalog,owner,sourcePage,foreign,target)?.Page.Id!=page.Id)
+            return false;
+        using var definition=Definition(foreign);
+        var original=NameField(definition.RootElement);
+        var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
+        return original!=display.ColumnName&&PublishedSelectionTextOverride(catalog,sourcePage,foreign,target,page,
+            columns,original,display.ColumnName,samePage:false);
     }
 
     /// <summary>沿中间记录的实际页面解析下一个目标，即使当前段没有额外范围也继续保留页归属。</summary>
