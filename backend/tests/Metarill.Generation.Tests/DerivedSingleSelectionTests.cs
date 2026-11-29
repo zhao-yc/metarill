@@ -27,6 +27,81 @@ public sealed class DerivedSingleSelectionTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+    /// <summary>冗余来源打开非冗余字典时，物理和联接文本都可按同页配置交换显示用途。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public async Task Stored_source_page_label_can_switch_between_physical_and_joined_dictionary_text(bool parent,bool canonicalDerived)
+    {
+        const string ns="Example.StoredMixedPageLabel";
+        const string prefix="mixed_page_label";
+        var c=Catalog(prefix,parent);
+        var source=c.ConfigTables.Single(table=>table.Id=="1");
+        source.IsRongyu=1;
+        var target=c.ConfigTables.Single(table=>table.Id=="2");
+        var foreign=c.ConfigColumns.Single(column=>column.Id=="15");
+        var cache=c.ConfigColumns.Single(column=>column.Id=="113");
+        var canonical=canonicalDerived?"company_name":"name";
+        var alternate=canonicalDerived?"name":"company_name";
+        cache.ColumnName="customer_"+canonical;
+        cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement("customer."+canonical);
+        if(!canonicalDerived)
+            foreign.ControlDetail=foreign.ControlDetail.Replace("\"company_name\"","\"name\"",StringComparison.Ordinal);
+        var overlay=JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new {nameField=alternate}));
+        foreach(var field in c.ConfigPageColumns.Where(field=>field.ConfigColumnId==foreign.Id&&field.ConfigPageId is "101" or "106"))
+            field.Extra["controlDetail"]=overlay;
+
+        var managed=ProjectScopedSingleRelationTarget.Resolve(c,source,foreign,target);
+        Assert.NotNull(managed);
+        Assert.Equal("201",managed.Value.Page.Id);
+        Assert.Equal(canonical,managed.Value.Name.ColumnName);
+        var model=GenerationModel.Create(c,ns);
+        var owner=model.Tables.Single(table=>table.Source.Id==source.Id);
+        var relationColumn=owner.Columns.Single(column=>column.Source.Id==foreign.Id);
+        var stableKey=GenerationModel.Camel(cache.ColumnName);
+        foreach(var page in owner.Pages.Where(page=>page.Source.Id is "101" or "106"))
+        {
+            var selection=NonRedundantSelectionCompilation.Resolve(model,owner,page,relationColumn);
+            Assert.Equal(alternate,selection.Name.Source.ColumnName);
+            Assert.Equal(stableKey,selection.DisplayOverride!.JsonName);
+            var filter=SelectionNameFilterCompilation.ForPage(model,owner,page);
+            Assert.Empty(filter.Gaps);
+            Assert.Equal(stableKey,Assert.Single(filter.Bindings).FilterKey);
+            var workbook=Assert.Single(RelationCompilation.ForPage(model,page,forExcel:true),
+                relation=>relation.SourceColumn.Source.Id==foreign.Id);
+            Assert.Equal(alternate,workbook.NameColumn.Source.ColumnName);
+        }
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-mixed-page-label");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(c,output,ns);
+            var detail=await File.ReadAllTextAsync(Path.Combine(output,$"frontend/pages/yzp/{prefix}_order-detail-101.vue"));
+            Assert.Contains($"this.entity.{stableKey}=row.{GenerationModel.Camel(alternate)};",detail);
+            var service=await File.ReadAllTextAsync(Path.Combine(output,"Services/MixedPageLabelOrderService.g.cs"));
+            Assert.Contains("ImportRelation101_15Async",service);
+            Assert.Contains("Export101Async",service);
+            Assert.Contains("AfterMutationAsync",service);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var maintenance=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
+                assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!.GetProperty("Catalog")!.GetValue(null));
+            Assert.Contains(prefix+"_party",maintenance.MixedTargets);
+            Assert.Equal(canonicalDerived,maintenance.MixedTargets.Contains(prefix+"_company"));
+            Assert.Contains(cache.ColumnName,maintenance.MixedSourceColumns[prefix+"_order"]);
+            if(parent&&canonicalDerived)
+            {
+                var full=Path.Combine(directory,"app");
+                Assert.True(new ApplicationPackager().Create(c,full,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);
+                foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(full,operation);
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
     /// <summary>项目内单选页使用实际备用全局字典，原查询和 Excel 继续绑定门店及表单值。</summary>
     [Theory]
     [InlineData(false)]

@@ -263,7 +263,7 @@ public static class ProjectScopedSingleRelationTarget
         var matches=sourcePages.Select(sourcePage=>
         {
             var match=TargetFor(catalog,sourcePage,foreign,definition,selected,nameField,pages,names,integerId,fixedList);
-            if(storedSelection&&managedCache&&match.Name!=nameField&&match.Page is {} page&&page.Id==selected&&
+            if(foreign.ControlKind=="SelectPage"&&managedCache&&match.Name!=nameField&&match.Page is {} page&&page.Id==selected&&
                 PublishedSelectionTextOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name))
                 return (match.Page,Name:nameField);
             return match;
@@ -300,14 +300,18 @@ public static class ProjectScopedSingleRelationTarget
         var original=columns.SingleOrDefault(column=>column.ColumnName==originalName&&column.LogicalType=="string");
         var alternate=columns.SingleOrDefault(column=>column.ColumnName==alternateName&&column.LogicalType=="string");
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        if(original is null||alternate is null||!GlobalPhysicalRelationValue.IsScalar(storage,target,original)||
-            !GlobalPhysicalRelationValue.IsScalar(storage,target,alternate)||!catalog.ConfigPageColumns.Any(field=>
+        if(original is null||alternate is null||!PublishedText(original)||!PublishedText(alternate)||!catalog.ConfigPageColumns.Any(field=>
                 field.ConfigPageId==targetPage.Id&&field.ConfigColumnId==alternate.Id&&(field.IsVisibleInGrid()||field.IsVisibleInEdit())))
             return false;
         using var overlay=PageDetail(catalog,sourcePage,foreign);
         var baseline=SelectionControlDetail.Resolve(foreign.ControlDetail,null,Text(foreign,"linkConfigPageId"));
         var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay?.RootElement.GetRawText(),Text(foreign,"linkConfigPageId"));
         return baseline.PageId==effective.PageId&&effective.NameField==alternateName&&baseline.MatchesTarget(foreign,effective,target);
+
+        // 非冗余字典的联接文本由实际页和回填编译器分别验证路径。这里只保留原列和简称的用途边界。
+        bool PublishedText(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
+            target.IsRongyu==0&&storage.Kind(column)==MetadataFieldStorage.Join&&
+            column.ControlKind is ("" or "TextArea")&&!ExactDataManageValues.IsSensitiveField(column.ColumnName);
     }
 
     /// <summary>沿中间记录的实际页面解析下一个目标，即使当前段没有额外范围也继续保留页归属。</summary>

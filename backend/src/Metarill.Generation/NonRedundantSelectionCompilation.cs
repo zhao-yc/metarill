@@ -8,7 +8,7 @@ internal sealed record NonRedundantSelectionModel(TableModel Target,PageModel Ta
 /// <summary>单值选择页的固定目标、名称和候选范围证明；不解释客户端SQL或改变原弹层。</summary>
 internal static class NonRedundantSelectionCompilation
 {
-    /// <summary>页面覆盖沿原标量合并，物理文本允许同目标表、同响应属性的页级显示值。</summary>
+    /// <summary>页面覆盖沿原标量合并，已证明的文本仍使用同一目标和响应属性。</summary>
     internal static NonRedundantSelectionModel Resolve(GenerationModel model,TableModel table,PageModel page,ColumnModel source)
     {
         var globalCached=table.IsGlobal&&table.Source.IsRongyu==1&&GlobalCachedSourceCompilation.ForModel(model)
@@ -32,7 +32,7 @@ internal static class NonRedundantSelectionCompilation
         var displayOverride=idLabel||definition.NameField==baseline.NameField?null:
             (table.Source.IsRongyu==1?StoredPageNameOverride(model,table,page,source,field,target,name,baseline)?.Storage:
                 NonRedundantReadCompilation.PageSingleDisplayOverride(model,table,source,target,name))??
-            throw new InvalidOperationException("单选页级名称必须是同一目标的物理文本，且沿用原辅助属性。");
+            throw new InvalidOperationException("单选页级名称须是同一目标已开放且可证明的文本，沿用原辅助属性。");
         var typedName = DerivedRelationNamesCompilation.IsTypedName(model, table, target, name);
         if (name.Type != "string?" && !typedName && !idLabel)
             throw new InvalidOperationException("非冗余单选目标名称必须是已证明的单值标量。");
@@ -69,10 +69,9 @@ internal static class NonRedundantSelectionCompilation
         ColumnModel source,PageColumnMetadata? settings,TableModel target,ColumnModel name,SelectionControlDefinition baseline)
     {
         if (source.IsSystem || source.Type != "long?" || !NonRedundantReadCompilation.Physical(model, table, source) ||
-            name.Source.ControlKind == "FileLibrary" ||
+            name.IsJsonArray || name.Source.ControlKind == "FileLibrary" ||
             Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(name.Source.ColumnName) ||
-            GenerationModel.Enabled(name.Source.Extra,"isJoinColumn") ||
-            !NonRedundantReadCompilation.Physical(model, target, name) || name.Type != "string?" ||
+            ManagerCredentialCompilation.IsCredential(target, name) || name.Type != "string?" ||
             target.Source.YzProjectId != model.Catalog.YzProjectId ||
             target.Source.IsView != 0 || target.Source.IsFunctionTable != 0)
             return null;
@@ -84,7 +83,9 @@ internal static class NonRedundantSelectionCompilation
             page.Readable.Contains(source) && !page.Readable.Contains(storage))
             return null;
         var selected = SelectionControlDefinition.ResolveTarget(model, source, settings);
-        if (!UsesOrdinaryStoredName(model, table, source, storage, target, original) &&
+        var ordinary=UsesOrdinaryStoredName(model, table, source, storage, target, original) &&
+            NonRedundantReadCompilation.Physical(model,target,name) && !GenerationModel.Enabled(name.Source.Extra,"isJoinColumn");
+        if (!ordinary &&
             !UsesManagedStoredName(model, table, source, storage, target, original, selected.Page))
             return null;
         return new(storage, source, target, original);
