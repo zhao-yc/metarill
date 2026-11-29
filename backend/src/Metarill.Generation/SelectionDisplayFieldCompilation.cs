@@ -33,6 +33,7 @@ internal static class SelectionDisplayFieldCompilation
         var expected=column.EndsWith("_ids",StringComparison.Ordinal)?column[..^4]+"_"+(display.EndsWith('s')?display:display+"s"):column.EndsWith("_id",StringComparison.Ordinal)?column[..^3]+"_"+display:column;
         var declared=table.Columns.SingleOrDefault(candidate=>candidate.Source.ColumnName==expected);
         if(declared is not null)return declared;
+        if(CascadeListName(table,source) is {} shared)return shared;
         if(table.Source.IsRongyu!=0||source.Source.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase"))return source;
         // 非冗余自动名称只属于生成投影，不能为了显示创建数据库列或写回配置元数据。
         var metadata=new Metarill.Core.Metadata.ColumnMetadata{Id=source.Source.Id+"_display",ConfigTableId=table.Source.Id,ColumnName=expected,LogicalType="string",ColumnLength="max",Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement(column[..^4]+"."+display)}};
@@ -66,7 +67,8 @@ internal static class SelectionDisplayFieldCompilation
             ExactDataManageValues.IsSensitiveField(name.Source.ColumnName))return null;
         var stem=source.Source.ColumnName[..^3];
         var alias=stem+"_"+name.Source.ColumnName;
-        if(table.Columns.Any(column=>column.Source.ColumnName.Equals(alias,StringComparison.OrdinalIgnoreCase)))return null;
+        if(CascadeListName(table,source) is not null||
+            table.Columns.Any(column=>column.Source.ColumnName.Equals(alias,StringComparison.OrdinalIgnoreCase)))return null;
         MetadataValidation.RequireIdentifier(alias);
         var metadata=new ColumnMetadata{Id=source.Source.Id+"_display",ConfigTableId=table.Source.Id,ColumnName=alias,
             LogicalType=name.Source.LogicalType,Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
@@ -84,6 +86,13 @@ internal static class SelectionDisplayFieldCompilation
         var name=target?.Columns.SingleOrDefault(column=>column.Source.ColumnName==nameField);
         return name is null?null:AutomaticSingle(table,source,name);
     }
+
+    /// <summary>已证明共用级联时，列表读取现有 _name 属性，即使字典的名称字段另有列名。</summary>
+    private static ColumnModel? CascadeListName(TableModel table,ColumnModel source) =>
+        source.Source.ControlKind=="List"&&source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)
+            ? table.Columns.SingleOrDefault(column=>column.IsManagedCascadeName&&
+                column.Source.ColumnName==source.Source.ColumnName[..^3]+"_name")
+            : null;
 
     /// <summary>只有非冗余的普通单值外键使用自动名称。</summary>
     private static bool SupportsAutomaticSingle(TableModel table,ColumnModel source)=>

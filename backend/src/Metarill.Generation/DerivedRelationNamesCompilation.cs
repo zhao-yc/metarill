@@ -258,14 +258,24 @@ internal static class DerivedRelationNamesCompilation
         if (typedName && owner.Source.IsRongyu == 1 && !relation.FunctionForm)
         {
             var cache = SelectionDisplayFieldCompilation.Resolve(owner, relation.SourceColumn);
+            // 共用下拉由完整级联写入和传播计划维护。级联 _name 缓存保存规范显示文本，字典仍按实际标量类型查询。
+            var cascadeCache = cache.IsManagedCascadeName && relation.SourceColumn.Source.ControlKind == "List" &&
+                CrossTableWriteCompilation.ForService(model,owner,page).SelectMany(plan=>plan.Levels).Any(level=>
+                    level.Id.Source.Id==relation.SourceColumn.Source.Id&&level.Name.Source.Id==cache.Source.Id&&
+                    level.Read.Target.Source.Id==target.Source.Id&&level.Read.Page.Source.Id==relation.TargetPage.Source.Id&&
+                    level.Read.Name.Source.Id==name.Source.Id);
             // 全局来源沿用发布证明中的两种原外键路径写法。
-            var sameDisplay = owner.IsGlobal
+            var sameDisplay = cascadeCache || (owner.IsGlobal
                 ? GlobalCachedSourceCompilation.ForModel(model).Any(binding =>
                     binding.Foreign.Source.Id == relation.SourceColumn.Source.Id && binding.Cache?.Source.Id == cache.Source.Id)
-                : NonRedundantSelectionCompilation.IsDisplay(relation.SourceColumn, cache, name);
+                : NonRedundantSelectionCompilation.IsDisplay(relation.SourceColumn, cache, name));
+            var physicalCascade = cascadeCache && RelationPropagationCompilation.Bindings(model).Any(binding =>
+                binding.Source.Source.Id==owner.Source.Id&&binding.Foreign.Source.Id==relation.SourceColumn.Source.Id&&
+                binding.Target.Source.Id==target.Source.Id&&binding.Value.Source.Id==name.Source.Id&&
+                binding.Cache.Source.Id==cache.Source.Id&&binding.CrossTableColumnId is not null);
             if (!sameDisplay || !NonRedundantReadCompilation.Physical(model, owner, cache) ||
                 page.Readable.Contains(relation.SourceColumn) && !page.Readable.Contains(cache) ||
-                !MixedRelationPropagationCompilation.ForModel(model).MixedSourceColumns.GetValueOrDefault(owner.Source.TableName, [])
+                !physicalCascade && !MixedRelationPropagationCompilation.ForModel(model).MixedSourceColumns.GetValueOrDefault(owner.Source.TableName, [])
                     .Contains(cache.Source.ColumnName, StringComparer.Ordinal))
                 throw new InvalidOperationException("R1 标量名称要求同类型的只读物理缓存及完整写入、传播和维护计划。");
         }

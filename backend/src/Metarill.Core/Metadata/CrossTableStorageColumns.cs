@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Metarill.Core.Contracts;
 using Metarill.Core.Security;
 namespace Metarill.Core.Metadata;
 
@@ -47,8 +48,10 @@ public static class CrossTableStorageColumns
             source.YzProjectId!=catalog.YzProjectId||target.YzProjectId!=catalog.YzProjectId||
             targetPage.YzProjectId!=catalog.YzProjectId||targetPage.ConfigTableId!=target.Id||
             GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)||
-            target.IsFunctionTable!=0||target.IsView!=0||name.LogicalType!="string"||
-            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn"))return false;
+            target.IsFunctionTable!=0||target.IsView!=0||name.ColumnName=="id"||
+            (name.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.LogicalType))||
+            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn")||
+            ArrayFieldControl.UsesJsonArray(name.LogicalType,name.ControlKind)||ExactDataManageValues.IsSensitiveField(name.ColumnName))return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         if(!storage.IsPhysical(name))return false;
         // 原工作台将已验证的关联表名一并保存。相同表名是映射，不能指向另一张表。

@@ -395,6 +395,99 @@ public sealed class CrossTableExcelSharedGenerationTests
         Assert.Throws<NotSupportedException>(()=>RedundantSharedParents.Compile(catalog,"2","201"));
     }
 
+    /// <summary>原下拉与级联共用带类型的字典，Excel 名称仍按层解析并保留高位整数或微秒。</summary>
+    [Theory]
+    [InlineData("shared-r1","int64",true)]
+    [InlineData("shared-r1","decimal",false)]
+    [InlineData("shared-r0","datetime",false)]
+    [InlineData("shared-r0","bool",true)]
+    [InlineData("shared-r1","int32",false,true)]
+    [InlineData("shared-r0","time",false,true)]
+    public async Task Typed_dictionary_list_shares_the_original_cascade_level(string profile,string kind,bool root,bool explicitName=false)
+    {
+        var catalog=Catalog(profile);
+        var target=root?"country":"area";
+        var targetTable=root?"3":"4";
+        var fieldName=target+"_id";
+        var targetName=catalog.ConfigColumns.Single(column=>column.Id==(root?"32":"42"));
+        targetName.LogicalType=kind;
+        if(explicitName)
+        {
+            targetName.ColumnName="caption";
+            foreach(var cascade in catalog.ConfigColumns.Where(column=>column.ConfigTableId=="2"&&column.ControlKind=="CascadeTree"))
+            {
+                var detail=JsonNode.Parse(cascade.ControlDetail)!;
+                var entry=detail["levels"]!.AsArray().Single(item=>item!["table"]!.GetValue<string>()==Prefix+"_"+target)!;
+                entry["nameField"]="caption";
+                cascade.ControlDetail=detail.ToJsonString();
+            }
+        }
+        var source=new ColumnMetadata {Id="282",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName=fieldName,
+            LogicalType="string",Name="上级下拉",ControlKind="List",LinkConfigTableId=targetTable,
+            ControlDetail=JsonSerializer.Serialize(new {tableId=targetTable,table=Prefix+"_"+target,nameField=targetName.ColumnName})};
+        source.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement(root?"301":"401");
+        catalog.ConfigColumns.Add(source);
+        catalog.ConfigPageColumns.Add(new() {Id="201282",ConfigPageId="201",ConfigColumnId="282",IsShow=1,IsEdit=1});
+        object raw=kind switch
+        {
+            "int64"=>9_007_199_254_740_995L,
+            "int32"=>123_456_789,
+            "decimal"=>1234567890.123456m,
+            "datetime"=>new DateTime(2026,11,29,13,14,15).AddTicks(1234560),
+            "bool"=>true,
+            "time"=>new TimeSpan(1,3,12,0).Add(TimeSpan.FromTicks(1234560)),
+            _=>throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        var label=MultiValueLabel.Text(kind,raw);
+        var model=GenerationModel.Create(catalog,Namespace);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var table=model.Tables.Single(item=>item.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        var plans=CrossTableWriteCompilation.ForService(model,table,page);
+        var level=plans.Single(item=>item.Read.Source.Source.Id=="25").Levels.Single(item=>item.Id.Source.Id=="282");
+        var list=OriginalUniappListRenderer.Render(model,table,page);
+        Assert.Contains($"relationDisplayText(item.{target}Name)",list);
+        new FrontendPackager().Validate(catalog);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-typed-cascade-list");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),Namespace);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service=assembly.GetType(Namespace+".Generated.Services.SharedExcelSourceService",true)!;
+            Assert.NotNull(service.GetMethod("Options201_282Async"));
+            Assert.NotNull(service.GetMethod("OptionsSelected201_282Async"));
+            var actor=new RuntimeActor(901,"标量级联下拉",false,catalog.YzProjectId,"5");
+            using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource",actor:actor,
+                authorization:new CrossListOnly(actor),mysqlDialect:true);
+            runtime.Add("SharedExcelCountry",new Dictionary<string,object?> {["Id"]=11L,["Name"]=root?raw:"国甲",
+                ["YzProjectId"]=catalog.YzProjectId,["Status"]=1});
+            runtime.Add("SharedExcelArea",new Dictionary<string,object?> {["Id"]=21L,[explicitName?"Caption":"Name"]=root?"区甲":raw,
+                ["YzProjectId"]=catalog.YzProjectId,["Status"]=1,["SharedExcelCountryId"]=11L});
+            var options=await runtime.CrossOptions("25",new CascadeTreeOptionsRequest {LevelKey=level.Read.Key,
+                SelectedPath=JsonSerializer.SerializeToElement(root?new Dictionary<string,string>():new() {["countryId"]="11"})});
+            Assert.Equal(label,Assert.Single(options).Text);
+            var imported=await runtime.Parse(new() {["上级下拉"]=label});
+            Assert.Equal(root?"11":"21",imported[root?"countryId":"areaId"].GetString());
+            Assert.Equal("11",imported["countryId"].GetString());
+            Assert.Null(imported["placeId"].GetString());
+            await Assert.ThrowsAsync<PageImportException>(()=>runtime.Parse(new() {["上级下拉"]="无效名称"}));
+            if(profile=="shared-r1")
+            {
+                var cache=Assert.Single(RelationPropagationCompilation.Bindings(model),binding=>binding.Foreign.Source.Id=="282");
+                Assert.Equal(target+"_name",cache.Cache.Source.ColumnName);
+                Assert.Equal("string?",cache.Cache.Type);
+                Assert.Equal(kind,cache.Value.Source.LogicalType);
+                var mutation=assembly.GetType(Namespace+".Generated.GeneratedRelationMutation",true)!;
+                Assert.NotNull(mutation.GetField("Plan",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+                var generated=assembly.GetType(Namespace+".Generated.GeneratedRelationMaintenance",true)!;
+                Assert.NotNull(generated.GetProperty("Catalog")!.GetValue(null));
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
     /// <summary>候选只允许实际来源页和主路径的三个目标页。</summary>
     private sealed class CrossListOnly(RuntimeActor actor):IRuntimeAuthorization
     {
