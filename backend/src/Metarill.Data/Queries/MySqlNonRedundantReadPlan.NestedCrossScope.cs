@@ -259,7 +259,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var key=parent.LogicalAlternateKey(catalog,target)?.ColumnName;
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
         key??=PublishedStoredTextParent(catalog,target,page,parent)?.KeyColumn;
-        if(key is null&&IsIndependentGlobalListParent(catalog,target,parent,requiredListColumnId))
+        if(key is null&&IsIndependentGlobalSingleParent(catalog,target,parent,requiredListColumnId))
         {
             var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,target,parent.Target,parent.Parent,page);
             var pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,parent.Parent,published);
@@ -281,15 +281,15 @@ public static partial class MySqlNonRedundantReadCompiler
         return CompileMultiParentPage(catalog,parent.Parent,published,"b","r",null,false,key);
     }
 
-    /// <summary>只接受普通项目页对无项目列全局父记录的一个真实物理下拉外键。</summary>
-    private static bool IsIndependentGlobalListParent(MetadataCatalog catalog,TableMetadata source,MultiTargetParentScope parent,
+    /// <summary>只接受普通项目页对无项目列全局父记录的一个真实单值外键。</summary>
+    private static bool IsIndependentGlobalSingleParent(MetadataCatalog catalog,TableMetadata source,MultiTargetParentScope parent,
         string? requiredColumnId)=>
-        parent is {Logical:false,AdditionalTargets.Count:0,Target.ControlKind:"List"}&&
+        parent is {Logical:false,AdditionalTargets.Count:0}&&parent.Target is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
         (requiredColumnId is null||parent.Target.Id==requiredColumnId)&&
         source is {IsRongyu:0,IsView:0,IsFunctionTable:0}&&!GlobalCrossTableTarget.Declared(source)&&
         !MetadataStoragePolicy.ForTable(catalog,parent.Parent).PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id");
 
-    /// <summary>仅按独立的物理 List 父键找到实际目标页，通用父查询仍不能使用精确页。</summary>
+    /// <summary>仅按独立的物理单值父键找到实际目标页，通用父查询仍不能使用精确页。</summary>
     internal static GlobalExactListParentPlan? CompileExactGlobalListParent(MetadataCatalog catalog,string tableId,string pageId,
         string? requiredListColumnId=null)
     {
@@ -297,20 +297,23 @@ public static partial class MySqlNonRedundantReadCompiler
         if(source is not {IsRongyu:0,IsView:0,IsFunctionTable:0}||GlobalCrossTableTarget.Declared(source))return null;
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
         var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==tableId));
-        if(!columns.Any(column=>column.ControlKind=="List"&&column.LinkConfigTableId.Length>0))return null;
+        if(!columns.Any(column=>column.ControlKind is "List" or "SelectPage"&&column.LinkConfigTableId.Length>0))return null;
         var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         var terms=syntax.Terms.Where(UsesListParentParameter).ToArray();
-        if(terms.Length!=1||columns.Single(column=>column.ColumnName==terms[0].Field) is not {ControlKind:"List"} listColumn||
-            requiredListColumnId is not null&&listColumn.Id!=requiredListColumnId||
-            catalog.ConfigTables.SingleOrDefault(table=>table.Id==listColumn.LinkConfigTableId) is not {} target||
+        if(terms.Length!=1)return null;
+        var singleColumn=columns.Single(column=>column.ColumnName==terms[0].Field);
+        if(singleColumn is not {ControlKind:"List"} and not {ControlKind:"SelectPage",LogicalType:"int64"}||
+            requiredListColumnId is not null&&singleColumn.Id!=requiredListColumnId||
+            catalog.ConfigTables.SingleOrDefault(table=>table.Id==singleColumn.LinkConfigTableId) is not {} target||
             !catalog.ConfigPages.Any(candidate=>candidate.ConfigTableId==target.Id&&GlobalCrossTableTarget.DeclaresExactSingle(target,candidate)))return null;
         var parent=MultiTargetParentScope.Compile(catalog,source,syntax);
-        if(parent is not {Global:true}||!IsIndependentGlobalListParent(catalog,source,parent,listColumn.Id))return null;
-        var proof=GlobalSingleRelationTarget.Require(catalog,source,listColumn,target,page);
+        if(parent is not {Global:true}||!IsIndependentGlobalSingleParent(catalog,source,parent,singleColumn.Id))return null;
+        var proof=GlobalSingleRelationTarget.Require(catalog,source,singleColumn,target,page);
         if(!GlobalCrossTableTarget.DeclaresExactSingle(target,proof.Page))return null;
+        RequireMatchingSelectPage(catalog,page,singleColumn,proof.Page);
         if(proof.Parent is not null and not {Global:true,Logical:false})return null;
         if(catalog.DatabaseProvider!="mysql"||parent.LogicalAlternateKey(catalog,source) is not null)
-            throw new NotSupportedException("精确父字典必须使用已发布的独立物理 List 父键。");
+            throw new NotSupportedException("精确父字典必须使用已发布的独立物理单值父键。");
         var field=ExactDataManageValues.Field(proof.Page.Extra["exactDataManageMatchField"].GetString());
         var targetColumns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var match=targetColumns.Single(column=>column.ColumnName==field);
@@ -321,7 +324,7 @@ public static partial class MySqlNonRedundantReadCompiler
             ?"":ExactDataManageValues.Field(manager.GetString());
         if(ExactDataManageValues.IsSensitiveField(managerField))
             throw new NotSupportedException("精确父字典不能按账号凭据匹配。");
-        var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,source,listColumn,target,page);
+        var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,source,singleColumn,target,page);
         var upper=RecordGlobalListUpper(catalog,source,page,parent,proof.Page,list,proof.Parent);
         var local=WithoutListParentParameter(list,upper);
         var forms=RecordGlobalListForms(catalog,source,page,local,requireForm:false);
@@ -339,6 +342,17 @@ public static partial class MySqlNonRedundantReadCompiler
                 recordUpper?.Targets.Select(item=>item.Name),pageUpper:proof.Parent,exactField:field);
             return new(new NonRedundantReadPlan(read),filter,bindings,recordUpper);
         }
+    }
+
+    /// <summary>单选弹窗以实际发布页为范围，控件的 Excel 专用条件不参与附件校验。</summary>
+    private static void RequireMatchingSelectPage(MetadataCatalog catalog,PageMetadata source,ColumnMetadata column,PageMetadata target)
+    {
+        if(column.ControlKind!="SelectPage")return;
+        var field=catalog.ConfigPageColumns.SingleOrDefault(link=>link.ConfigPageId==source.Id&&link.ConfigColumnId==column.Id);
+        var detail=SelectionControlDetail.Resolve(column.ControlDetail,field?.Extra.GetValueOrDefault("controlDetail").ToString(),
+            column.Extra.GetValueOrDefault("linkConfigPageId").ToString());
+        if(detail.PageId!=target.Id||target.Extra.GetValueOrDefault("type").ToString()!="1")
+            throw new NotSupportedException("单选父范围必须使用同一实际发布的单选页。");
     }
 
     /// <summary>来源 List 的实际发布页必须与业务父页一致，不能借另一个页面的范围。</summary>
@@ -361,7 +375,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var (parent,published)=ResolveMultiGlobalParent(catalog,tableId,pageId);
         var source=catalog.ConfigTables.Single(table=>table.Id==tableId);
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
-        if(!IsIndependentGlobalListParent(catalog,source,parent,columnId)||
+        if(!IsIndependentGlobalSingleParent(catalog,source,parent,columnId)||
             parent.LogicalAlternateKey(catalog,source) is not null||PublishedStoredTextParent(catalog,source,page,parent) is not null)
             throw new NotSupportedException("文件父范围必须应用实际下拉字段的附加条件。");
         RequireGlobalListParentPage(catalog,source,page,parent,published);
@@ -586,10 +600,12 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new InvalidOperationException("全局物理父范围必须使用同一个已发布文本业务键。");
         var pages=scopes.Select((scope,index)=>scope.Logical?PublishedLogicalMultiParent(catalog,table,page,scope):
             PublishedPhysicalMultiParent(catalog,scope,storedLevels[index]?.PageId,
-                allowStoredUpper:scopes.Length==1&&storedLevels[index] is null&&IsIndependentGlobalListParent(catalog,table,scope,null)))
+                allowStoredUpper:scopes.Length==1&&storedLevels[index] is null&&IsIndependentGlobalSingleParent(catalog,table,scope,null)))
             .DistinctBy(item=>item.Id).ToArray();
         if(pages.Length!=1)
             throw new InvalidOperationException("同一全局父记录的各物理外键和级联层位必须绑定同一个实际发布父页。");
+        if(IsIndependentGlobalSingleParent(catalog,table,parent,null)&&parent.Target.ControlKind=="SelectPage")
+            RequireMatchingSelectPage(catalog,page,parent.Target,pages[0]);
         return(parent,pages[0]);
     }
 

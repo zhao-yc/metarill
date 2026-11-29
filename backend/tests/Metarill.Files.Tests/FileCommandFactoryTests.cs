@@ -1488,6 +1488,95 @@ public sealed class FileCommandFactoryTests
         return catalog;
     }
 
+    /// <summary>独立单选父预检使用目标页范围，附件再比较来源行真实上级并绑定实际角色值。</summary>
+    [Theory]
+    [InlineData("cross","int64",false)]
+    [InlineData("stored","string",false)]
+    [InlineData("cross","int64",true)]
+    [InlineData("stored","string",true)]
+    public async Task Published_global_physical_file_parent_uses_select_page(string mode,string upperType,bool exact)
+    {
+        const long id=9007199254740993,upper=9007199254740995;
+        var catalog=SelectFileParentCatalog(mode,upperType,exact);
+        var registry=new FileMetadataContext([catalog]);
+        var frozen=Assert.Single(registry.Catalogs);
+        var filePage=frozen.ConfigPages.Single(page=>page.Id=="501");
+        var parent=Assert.Single(registry.PageScope(frozen,filePage).Parents);
+        Assert.Equal("101",parent.PublishedPageId);
+        Assert.Equal(new[]{"division_id"},parent.PublishedExact?.SourceFields??parent.PublishedRecord!.SourceFields);
+        var actor=new RuntimeActor(12,"测试",false,"1","900"){StoreId=29};
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var allowed=new JoinedFileAuthorization(actor,false,"单选允许",pageId:"101");
+        var record=new Dictionary<string,object?>{{"owner_id",id},{"division_id",upper.ToString()}};
+        var point=false;
+        var reachable=true;
+        var dictionaryReads=0;
+        provider.Read=command=>
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.EndsWith(" FOR SHARE",command.CommandText,StringComparison.Ordinal);
+            var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
+            Assert.Contains(29L,values);
+            if(command.CommandText.Split(" FROM ",2)[1].StartsWith("`file_derived_parent_division`",StringComparison.Ordinal))
+            {
+                Assert.Contains(upper,values);
+                return Row(("id",upper));
+            }
+            dictionaryReads++;
+            Assert.Contains(id,values);
+            Assert.Equal(exact,values.Contains("单选允许"));
+            Assert.Contains("EXISTS (SELECT 1 FROM `file_derived_parent_division`",command.CommandText);
+            Assert.Contains(" FOR SHARE)",command.CommandText);
+            var boundUpper=upperType=="string"?(object)upper.ToString():upper;
+            Assert.Equal(!point,values.Contains(boundUpper));
+            return reachable?PublishedParentRow(command.CommandText,id):new DataTable().CreateDataReader();
+        };
+        await session.InTransactionAsync(async()=>
+        {
+            if(exact)
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>parent.ExistsAsync(session,id,actor,true,default,record));
+            Assert.True(await parent.ExistsAsync(session,id,actor,true,default,record,allowed));
+            reachable=false;
+            Assert.False(await parent.ExistsAsync(session,id,actor,true,default,record,allowed));
+            point=reachable=true;
+            if(exact)Assert.True(await parent.PublishedExact!.ExistsAsync(session,id,actor,allowed,true,default));
+            else Assert.Single(await new NonRedundantReader(session).KeyRowsAsync(
+                NonRedundantReads.CompileMultiGlobalParent(frozen,"5","501").BindAccount(actor),[],[id],default,actor.ProjectId,currentRead:true));
+            return true;
+        });
+        Assert.Equal(3,dictionaryReads);
+    }
+
+    /// <summary>附件和预检都拒绝与实际固定页冲突的单选覆盖。</summary>
+    [Fact]
+    public void Published_global_physical_file_parent_rejects_different_select_page()
+    {
+        var catalog=SelectFileParentCatalog("cross","int64",false);
+        catalog.ConfigPages.Add(new(){Id="102",ConfigTableId="1",YzProjectId="1",YzAdminTypeId="900",
+            Extra=new(){["type"]=System.Text.Json.JsonSerializer.SerializeToElement(1)}});
+        catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra["controlDetail"]=
+            System.Text.Json.JsonSerializer.SerializeToElement(new{pageId="102"});
+        var source=catalog.ConfigTables.Single(table=>table.Id=="5");
+        var page=catalog.ConfigPages.Single(page=>page.Id=="501");
+        Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,source,page));
+        Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMultiGlobalParent(catalog,"5","501"));
+    }
+
+    /// <summary>单选沿用固定页发布，页面覆盖不允许附件借另一个字典页。</summary>
+    private static MetadataCatalog SelectFileParentCatalog(string mode,string upperType,bool exact)
+    {
+        var catalog=ExactFileParentCatalog(mode,upperType);
+        var target=catalog.ConfigPages.Single(page=>page.Id=="101");
+        target.Extra["type"]=System.Text.Json.JsonSerializer.SerializeToElement(1);
+        if(!exact)target.Extra.Remove("exactDataManageMatchField");
+        var column=catalog.ConfigColumns.Single(field=>field.Id=="53");
+        column.ControlKind="SelectPage";
+        column.LogicalType="int64";
+        catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra.Remove("controlDetail");
+        return catalog;
+    }
+
     /// <summary>受保护下载和引用写入只绑定已存业务值，拒绝不匹配的实际值和伪造的提交值。</summary>
     [Theory]
     [InlineData("stored",false)]

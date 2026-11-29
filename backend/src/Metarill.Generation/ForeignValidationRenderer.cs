@@ -92,7 +92,7 @@ internal static class ForeignValidationRenderer
             if(page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==column.Source.Id)&&
                 (ShortCheckboxParent(column)||MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null))
             {
-                var rowCondition=column.Source.ControlKind=="List"&&table.Source.IsRongyu==0&&!table.IsGlobal&&
+                var rowCondition=column.Source.ControlKind is ("List" or "SelectPage")&&table.Source.IsRongyu==0&&!table.IsGlobal&&
                     constantRelation is {Target.IsGlobal:true}&&
                     (constantRelation.Conditions?.Forms.Count>0||constantRelation.ControlParentPageId is not null||
                         constantRelation.FixedParent is {Global:true,Logical:false}&&
@@ -106,7 +106,7 @@ internal static class ForeignValidationRenderer
                     result.AppendLine($"        if(creating||submitted.Contains({Literal(column.Source.ColumnName)})) await ValidateParents{page.Source.Id}Async({key},actor,cancellationToken);");
                     continue;
                 }
-                // 有来源依赖的父下拉继续使用原关联写前校验，依赖字段改动也会触发。
+                // 有来源依赖的单值父关系继续使用原关联写前校验，依赖字段改动也会触发。
                 if(Metarill.Data.Queries.NonRedundantReads.CompileExactGlobalListParent(model.Catalog,table.Source.Id,page.Source.Id,column.Source.Id) is null)
                     _=Metarill.Data.Queries.NonRedundantReads.CompileRecordGlobalListParent(model.Catalog,table.Source.Id,page.Source.Id,column.Source.Id);
             }

@@ -17,11 +17,11 @@ internal static class NonRedundantSelectionRenderer
         var trigger="creating || submitted.Contains("+JsonSerializer.Serialize(source.Source.ColumnName)+")"+(target is null?"":" || submitted.Contains("+JsonSerializer.Serialize(target.Source.ColumnName)+")");
         var suffix=page.Source.Id+"_"+source.Source.Id;
         return $$"""
-        if (({{trigger}}) && entity.{{source.Property}} is not null)
+        if (({{trigger}}) && entity.{{source.Property}} is long selectedKey{{source.Source.Id}})
         {
             // 当前对象操作已经授权；普通单选仍按原import/create/update动作，不额外加目标列表权限。
 {{check}}            var selected{{source.Source.Id}} = await OptionsScope{{suffix}}Async({{sourceParent}}, {{Value(target)}}, actor, cancellationToken, true, false);
-            var valid{{source.Source.Id}} = await selected{{source.Source.Id}}.Where(row => row.Id == entity.{{source.Property}}.Value).Limit(1).ForUpdate().ToListAsync(row => new { row.Id }, cancellationToken);
+            var valid{{source.Source.Id}} = await selected{{source.Source.Id}}.Where(row => row.Id == selectedKey{{source.Source.Id}}).Limit(1).ForUpdate().ToListAsync(row => new { row.Id }, cancellationToken);
             if (valid{{source.Source.Id}}.Count != 1) throw new InvalidOperationException("单选记录不在当前真实候选范围。");
         }
 

@@ -159,8 +159,10 @@ internal static class FileReferenceScope
             // SQL条件次序不影响证明：收齐所有共享逻辑父后再验证全局物理父的独立声明及同页等值。
             foreach(var candidate in pending)
             {
-                // 独立物理父键按实际发布 List 页验证，逻辑父级已有的范围仍按原路径复核。
-                if(crosses.Count==0&&candidate.Project is null&&candidate.Source.ControlKind=="List"&&!GlobalCrossTableTarget.Declared(table))
+                // 独立物理父键按实际发布的单值页验证，逻辑父级已有的范围仍按原路径复核。
+                if(crosses.Count==0&&candidate.Project is null&&
+                    candidate.Source is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
+                    !GlobalCrossTableTarget.Declared(table))
                 {
                     result.Add(CompilePublishedPhysicalParent(catalog,table,page,candidate.Source,candidate.Parent,candidate.Deleted));
                     continue;
@@ -185,7 +187,7 @@ internal static class FileReferenceScope
         catch(Exception invalid)when(invalid is ArgumentException or InvalidOperationException or JsonException){throw Unsupported();}
     }
 
-    /// <summary>独立物理父键只校验 List 实际发布的父页，派生条件复用业务父级计划。</summary>
+    /// <summary>独立物理父键只校验原控件实际发布的父页，派生条件复用业务父级计划。</summary>
     private static FileParentScope CompilePublishedPhysicalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata sourcePage,
         ColumnMetadata source,TableMetadata parent,bool deleted)
     {
@@ -197,11 +199,12 @@ internal static class FileReferenceScope
             if(exact?.PageId!=proof.Page.Id)throw Unsupported();
             return new(source,parent,null,deleted,proof.Page.Id,PublishedExact:exact);
         }
-        if(proof.Parent is not null||proof.ScopedLogicalPage||control.Terms.Count>0)
+        var scopedRead=proof.Parent is not null||proof.ScopedLogicalPage||control.Terms.Count>0;
+        // 使用同一发布页，防止附件借同表另一页的较宽范围。
+        if((scopedRead||source.ControlKind=="SelectPage")&&NonRedundantReads.MultiGlobalParentPageId(catalog,table.Id,sourcePage.Id)!=proof.Page.Id)
+            throw Unsupported();
+        if(scopedRead)
         {
-            // 业务入口必须证明同一发布页，防止借用同表另一页的较宽范围。
-            if(NonRedundantReads.MultiGlobalParentPageId(catalog,table.Id,sourcePage.Id)!=proof.Page.Id)
-                throw Unsupported();
             if(proof.Parent is not null||control.Variables.Any(variable=>!AccountConditionVariables.IsSupported(variable)))
                 return new(source,parent,null,deleted,proof.Page.Id,PublishedRecord:
                     NonRedundantReads.CompileRecordGlobalListParent(catalog,table.Id,sourcePage.Id,source.Id));
