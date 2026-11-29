@@ -8,6 +8,9 @@ namespace Metarill.Core.Metadata;
 public static class CrossTableStorageColumns
 {
     public const string ReservedIdPrefix="__mt_auto_cross_";
+    /// <summary>默认输入、文本框和多行输入均只编辑标量ID，不引入独立候选或写入规则。</summary>
+    public static bool IsPlainAuxiliary(ColumnMetadata column)=>string.IsNullOrWhiteSpace(column.ControlKind)||
+        column.ControlKind is "Text" or "TextArea";
     /// <summary>页面可配置显示和候选顺序，实际节点与父字段仍使用表级固定定义。</summary>
     public static bool KeepsDefinition(string tableDetail, string? pageDetail)
     {

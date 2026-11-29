@@ -509,7 +509,8 @@ public sealed class CrossTableExcelPublicationTests
     [InlineData(0, "OnlyNew", true, false)]
     [InlineData(0, "OverWriteByFirstColumn", false, true)]
     [InlineData(1, "OverWriteByFirstColumn", false, true, true)]
-    public async Task Explicit_cross_ancestors_import_with_original_headers(int redundant,string mode,bool shared,bool rootLinked,bool textRoot=false)
+    [InlineData(1, "OverWriteByFirstColumn", false, true, true, "TextArea")]
+    public async Task Explicit_cross_ancestors_import_with_original_headers(int redundant,string mode,bool shared,bool rootLinked,bool textRoot=false,string auxiliaryKind="")
     {
         const string ns = "Example.CrossAuxiliaryImport", prefix = "aux_import";
         const long root = 9007199254740995L;
@@ -528,7 +529,7 @@ public sealed class CrossTableExcelPublicationTests
         main.Name="城市路径";main.SortNo=3;
         catalog.ConfigColumns.AddRange([
             new(){Id="281",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="country_id",LogicalType=textRoot?"string":"int64",
-                Name="国家",LinkConfigTableId=rootLinked?"3":"",SortNo=1},
+                Name="国家",LinkConfigTableId=rootLinked?"3":"",SortNo=1,ControlKind=auxiliaryKind},
             new(){Id="282",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="area_id",LogicalType="int64",
                 Name="地区",LinkConfigTableId="4",SortNo=2}
         ]);
@@ -633,7 +634,11 @@ public sealed class CrossTableExcelPublicationTests
     [InlineData(0,true)]
     [InlineData(1,false)]
     [InlineData(1,true)]
-    public async Task Cross_ancestor_overwrite_preserves_only_unchanged_descendants(int redundant,bool shared)
+    [InlineData(0,false,"TextArea")]
+    [InlineData(0,true,"Text")]
+    [InlineData(1,false,"Text")]
+    [InlineData(1,true,"TextArea")]
+    public async Task Cross_ancestor_overwrite_preserves_only_unchanged_descendants(int redundant,bool shared,string auxiliaryKind="")
     {
         const string prefix="aux_keep",ns="Example.CrossAuxiliaryOverwrite";
         var catalog=shared?SharedCrossTableGenerationTests.Catalog(prefix,"int64","int64"):
@@ -651,13 +656,31 @@ public sealed class CrossTableExcelPublicationTests
         }
         var nameColumn=catalog.ConfigColumns.Single(column=>column.Id=="22");
         nameColumn.Name="记录";nameColumn.SortNo=-10;
-        catalog.ConfigColumns.Add(new(){Id="281",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
-            ColumnName="country_id",LogicalType="int64",Name="国家",LinkConfigTableId="3",SortNo=1});
+        var upper=new ColumnMetadata{Id="281",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+            ColumnName="country_id",LogicalType="int64",Name="国家",LinkConfigTableId="3",SortNo=1,ControlKind=auxiliaryKind};
+        catalog.ConfigColumns.Add(upper);
         catalog.ConfigPageColumns.Add(new(){Id="201281",ConfigPageId="201",ConfigColumnId="281",IsEdit=1,SortNo=1});
         var model=GenerationModel.Create(catalog,ns);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         var table=model.Tables.Single(table=>table.Source.Id=="2");
         var page=Assert.Single(table.Pages);
+        if(auxiliaryKind.Length>0)
+        {
+            new FrontendPackager().Validate(catalog);
+            var detail=OriginalUniappDetailRenderer.Render(model,table,page,[]);
+            var field=Regex.Match(detail,@"<uni-easyinput[^>]*v-model='entity\.countryId'[^>]*>");
+            if(redundant==0)
+            {
+                // 原非冗余详情把级联祖先当作派生展示，保留只读文字而非新增输入。
+                Assert.False(field.Success);
+                Assert.Contains("<text>{{readonlyDisplayText(entity.countryId)}}</text>",detail);
+            }
+            else
+            {
+                Assert.True(field.Success);
+                Assert.Equal(auxiliaryKind=="TextArea",field.Value.Contains("type='textarea'",StringComparison.Ordinal));
+            }
+        }
         if(redundant==0)
         {
             var match=NonRedundantImportMatchRenderer.Resolve(model,table,page,ImportDependencyCompilation.ForPage(model,table,page));
@@ -757,8 +780,11 @@ public sealed class CrossTableExcelPublicationTests
     [InlineData("edit",0,true,true,false,true)]
     [InlineData("list",0,false,false,false,false)]
     [InlineData("list",1,true,false,false,true,true)]
+    [InlineData("edit",1,false,true,false,true,false,"Text")]
+    [InlineData("list",0,true,false,false,false,false,"TextArea")]
+    [InlineData("edit",0,true,true,false,true,false,"TextArea")]
     public async Task Cross_ancestor_export_validates_the_same_workbook_context(
-        string mode,int redundant,bool shared,bool includeRoot,bool includePath,bool linked,bool fixedRoot=false)
+        string mode,int redundant,bool shared,bool includeRoot,bool includePath,bool linked,bool fixedRoot=false,string auxiliaryKind="")
     {
         const string prefix="aux_round",ns="Example.CrossAuxiliaryRoundTrip";
         var catalog=shared?SharedCrossTableGenerationTests.Catalog(prefix,"int64","int64"):
@@ -866,7 +892,7 @@ public sealed class CrossTableExcelPublicationTests
         void AddColumn(string id,string field,string name,string link,int sort)
         {
             catalog.ConfigColumns.Add(new(){Id=id,ConfigTableId="2",YzProjectId=catalog.YzProjectId,
-                ColumnName=field,Name=name,LinkConfigTableId=link,LogicalType="int64",SortNo=sort});
+                ColumnName=field,Name=name,LinkConfigTableId=link,LogicalType="int64",SortNo=sort,ControlKind=auxiliaryKind});
             catalog.ConfigPageColumns.Add(new(){Id="201"+id,ConfigPageId="201",ConfigColumnId=id,
                 IsShow=mode=="list"?1:0,IsEdit=1,SortNo=sort});
         }
@@ -876,6 +902,26 @@ public sealed class CrossTableExcelPublicationTests
             if(parentField is not null)row[parentField]=parentId;
             runtime.Add("AuxRound"+target,row);
         }
+    }
+
+    /// <summary>带独立选项约束的辅助列不能当作没有额外规则的文本输入。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Cross_ancestor_keeps_incompatible_auxiliary_controls_blocked(bool shared)
+    {
+        const string prefix="aux_conflict";
+        var catalog=shared?SharedCrossTableGenerationTests.Catalog(prefix,"int64","int64"):
+            RedundantMultiNameCacheTests.Published(CrossTableExcelImportColumnsTests.Catalog(prefix,"int64"));
+        catalog.ConfigColumns.Add(new(){Id="281",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+            ColumnName="country_id",LogicalType="int64",Name="国家",LinkConfigTableId="3",ControlKind="ConstDownList",ControlDetail="国甲|11"});
+        catalog.ConfigPageColumns.Add(new(){Id="201281",ConfigPageId="201",ConfigColumnId="281",IsEdit=1});
+        var model=GenerationModel.Create(catalog,"Example.IncompatibleCrossAuxiliary");
+        var table=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        var resolved=CrossTableWriteCompilation.Resolve(model,table,page,table.Columns.Single(column=>column.Source.Id=="25"));
+        Assert.Null(resolved.Definition);
+        Assert.Contains("辅助ID",resolved.Reason);
     }
 
     /// <summary>原追加、覆盖、列表和详情仍拒绝未声明的导入或导出模式。</summary>

@@ -39,7 +39,7 @@ internal static class CrossTableExcelRenderer
         foreach(var level in CrossTableWriteCompilation.ForService(model,table,page).SelectMany(plan=>plan.Levels))
         {
             // 无明确关联声明的非冗余辅助 ID 沿原规则保留逻辑节点键。
-            if(string.IsNullOrWhiteSpace(level.Id.Source.ControlKind)&&exported.Contains(level.Id.Source.Id)&&
+            if(CrossTableStorageColumns.IsPlainAuxiliary(level.Id.Source)&&exported.Contains(level.Id.Source.Id)&&
                 (table.Source.IsRongyu==1||MetadataStoragePolicy.IsRelationColumn(level.Id.Source)))
                 labels.TryAdd(level.Id.Source.Id,level.Name);
             if(exported.Contains(level.Name.Source.Id))labels.TryAdd(level.Name.Source.Id,level.Name);
@@ -51,7 +51,7 @@ internal static class CrossTableExcelRenderer
     internal static IReadOnlyList<CrossTableExcelAuxiliary> Auxiliaries(TableModel table,IReadOnlyList<CrossTableWriteModel> plans,
         IReadOnlyList<ColumnModel> columns)
     {
-        var imported=columns.Where(column=>string.IsNullOrWhiteSpace(column.Source.ControlKind))
+        var imported=columns.Where(column=>CrossTableStorageColumns.IsPlainAuxiliary(column.Source))
             .Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
         return plans.SelectMany(plan=>plan.Levels.Take(plan.Levels.Count-1).Select((level,index)=>
                 new CrossTableExcelAuxiliary(plan,index,table.Source.IsRongyu==1||MetadataStoragePolicy.IsRelationColumn(level.Id.Source))))
