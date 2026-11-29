@@ -26,38 +26,64 @@ internal static class ConfigurationListRules
     }
 
     /// <summary>在当前项目事务中保护仍会存在的表级排序及页面覆盖。</summary>
-    internal static async Task RequireUnusedOrderColumnAsync(SqlRowStore store, long project, long tableId,
-        string columnName, long? deletedColumn, CancellationToken token)
+    internal static Task RequireUnusedOrderColumnAsync(SqlRowStore store, long project, long tableId,
+        string columnName, long? deletedColumn, CancellationToken token) =>
+        RequireUnreferencedAsync(store, project, $"下拉排序字段 {columnName}", async (source, definition) =>
+            OrderFields(definition.Order).Any(field => MatchesColumnName(columnName, field)) &&
+            (await ResolveTargetAsync(store, project, source, definition, token)).Id == tableId.ToString(CultureInfo.InvariantCulture),
+            token, deletedColumn: deletedColumn);
+
+    /// <summary>在软删前解析实际绑定，仅保护删除后仍存在的配置。</summary>
+    internal static async Task RequireDeletableTargetAsync(SqlRowStore store, long project, long recordId, bool deletingTable,
+        CancellationToken token)
+    {
+        var key = recordId.ToString(CultureInfo.InvariantCulture);
+        var deletedPages = deletingTable
+            ? (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
+                { ["config_table_id"] = recordId, ["yz_project_id"] = project }, token)).Select(row => SqlRowStore.Id(row)).ToHashSet()
+            : new HashSet<long> { recordId };
+        var subject = deletingTable ? "该下拉目标数据表" : "该下拉目标页面";
+        await RequireUnreferencedAsync(store, project, subject, async (source, definition) =>
+        {
+            if (!deletingTable && definition.PageId != key) return false;
+            if (deletingTable && definition.TableId.Length > 0 && definition.TableId != key) return false;
+            var target = await ResolveTargetAsync(store, project, source, definition, token);
+            return !deletingTable || target.Id == key;
+        }, token, deletedTable: deletingTable ? recordId : null, deletedPages: deletedPages);
+    }
+
+    /// <summary>活动表级控件及其覆盖共用项目锁和匹配规则，跳过随操作一起移除的引用。</summary>
+    private static async Task RequireUnreferencedAsync(SqlRowStore store, long project, string subject,
+        Func<ColumnMetadata, Definition, Task<bool>> matches, CancellationToken token, long? deletedColumn = null,
+        long? deletedTable = null, IReadOnlySet<long>? deletedPages = null)
     {
         var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var controls = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(projectFilter)
             { ["control_kind"] = "List" }, token))
-            .Where(row => SqlRowStore.Id(row) != deletedColumn)
+            .Where(row => SqlRowStore.Id(row) != deletedColumn && SqlRowStore.Id(row, "config_table_id") != deletedTable)
             .ToDictionary(row => SqlRowStore.Id(row), MetadataRepository.DecodeRow<ColumnMetadata>);
         foreach (var control in controls.Values)
-            if (await UsesOrderColumnAsync(control, null))
-                throw new BusinessRuleException($"字段 {control.ColumnName} 正在使用下拉排序字段 {columnName}，请先调整引用。");
+            if (await HasReferenceAsync(control, null))
+                throw new BusinessRuleException($"字段 {control.ColumnName} 正在使用{subject}，请先调整引用。");
 
         foreach (var ids in controls.Keys.Order().Chunk(1000))
         {
             var fields = await store.ReadForUpdateByIdsAsync("config_page_column", "config_column_id", ids, projectFilter, token);
             foreach (var field in fields)
             {
+                if (deletedPages?.Contains(SqlRowStore.Id(field, "config_page_id")) == true) continue;
                 var detail = SqlRowStore.Text(field, "control_detail");
-                if (!string.IsNullOrWhiteSpace(detail) && await UsesOrderColumnAsync(controls[SqlRowStore.Id(field, "config_column_id")], detail))
-                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(field, "config_page_id")} 的字段覆盖正在使用下拉排序字段 {columnName}，请先调整引用。");
+                if (!string.IsNullOrWhiteSpace(detail) && await HasReferenceAsync(controls[SqlRowStore.Id(field, "config_column_id")], detail))
+                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(field, "config_page_id")} 的字段覆盖正在使用{subject}，请先调整引用。");
             }
         }
 
         // 旧的无效配置由配置保存和生成报告，不能以坏声明阻止无关目标字段的修改。
-        async Task<bool> UsesOrderColumnAsync(ColumnMetadata source, string? overlay)
+        async Task<bool> HasReferenceAsync(ColumnMetadata source, string? overlay)
         {
             try
             {
-                var definition = ReadDefinition(source, overlay);
-                if (definition is null || !OrderFields(definition.Order).Any(field => MatchesColumnName(columnName, field)))
-                    return false;
-                return (await ResolveTargetAsync(store, project, source, definition, token)).Id == tableId.ToString(CultureInfo.InvariantCulture);
+                return ReadDefinition(source, overlay) is { } definition && await matches(source, definition);
             }
             catch (BusinessRuleException) { return false; }
         }

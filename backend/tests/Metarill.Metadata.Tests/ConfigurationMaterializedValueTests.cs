@@ -990,6 +990,96 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.NotNull(f.Get("config_button", 76)["delete_no"]);
     }
 
+    /// <summary>下拉引用在正常软删前拦截，清理后原删除流程仍可提交。</summary>
+    [Theory]
+    [InlineData(false, "page")]
+    [InlineData(false, "linked")]
+    [InlineData(false, "overlay")]
+    [InlineData(true, "page")]
+    [InlineData(true, "table")]
+    [InlineData(true, "legacy")]
+    [InlineData(true, "overlay")]
+    public async Task List_target_deletion_protects_remaining_references(bool entireTable, string binding)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        // 业务字典页也是有效下拉目标，不依赖单选页类型。
+        f.Get("config_page", 32)["type"] = 0;
+        f.Add("config_button", Row(("id", 76L), ("yz_project_id", 1L), ("config_page_id", 32L)));
+        var column = f.Get("config_column", 20);
+        column["control_kind"] = "List";
+        column["control_detail"] = binding switch
+        {
+            "page" => """{"pageId":"32"}""",
+            "table" => """{"tableId":"11"}""",
+            "linked" => """{"table":"department"}""",
+            "overlay" when !entireTable => """{"tableId":"11"}""",
+            "legacy" => "{}",
+            _ => """{"tableId":"10"}"""
+        };
+        if (binding == "linked") column["link_config_page_id"] = 32L;
+        if (binding == "legacy") column["column_name"] = "department_id";
+        if (binding == "overlay") f.Get("config_page_column", 40)["control_detail"] = """{"pageId":"32","tableId":"11"}""";
+        var before = f.Snapshot();
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => DeleteListTargetAsync(f, entireTable));
+        Assert.Contains(entireTable ? "下拉目标数据表" : "下拉目标页面", failure.Message);
+        Assert.Contains(binding == "overlay" ? "页面 30 的字段覆盖" : "字段", failure.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("UPDATE", StringComparison.Ordinal));
+
+        if (binding == "overlay")
+            f.Get("config_page_column", 40)["control_detail"] = "";
+        else
+            f.Get("config_column", 20)["delete_no"] = DateTime.UtcNow;
+        await DeleteListTargetAsync(f, entireTable);
+        Assert.NotNull(f.Get("config_page", 32)["delete_no"]);
+        Assert.NotNull(f.Get("config_page_column", 70)["delete_no"]);
+        Assert.NotNull(f.Get("config_button", 76)["delete_no"]);
+        Assert.Equal(entireTable, f.Get("config_table", 11).GetValueOrDefault("delete_no") is not null);
+    }
+
+    /// <summary>与目标一起删除的本表字段或本页覆盖不会拦阻原清理。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task List_target_deletion_ignores_references_removed_in_same_operation(bool entireTable)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var column = f.Get("config_column", 20);
+        column["control_kind"] = "List";
+        column["config_table_id"] = 11L;
+        column["control_detail"] = entireTable ? """{"tableId":"11","pageId":"32"}""" : """{"tableId":"11"}""";
+        var field = f.Get("config_page_column", 40);
+        field["config_page_id"] = 32L;
+        field["control_detail"] = """{"pageId":"32"}""";
+        await DeleteListTargetAsync(f, entireTable);
+        Assert.NotNull(f.Get("config_page_column", 40)["delete_no"]);
+        Assert.Equal(entireTable, f.Get("config_column", 20).GetValueOrDefault("delete_no") is not null);
+    }
+
+    /// <summary>执行生成删除使用的写前守卫及写后清理，并复用同一事务。</summary>
+    private static Task<bool> DeleteListTargetAsync(Fixture f, bool entireTable)
+    {
+        var (table, tableId, id) = entireTable ? ("config_table", "6191080026669056", 11L) : ("config_page", "6191173858623488", 32L);
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var page = f.Registry.Platform.ConfigPages.First(candidate => candidate.ConfigTableId == tableId).Id;
+        var actor = f.Authorization.RequireAdministrator();
+        return f.Session.InTransactionAsync(async () =>
+        {
+            var values = f.Get(table, id);
+            await guard.BeforeWriteAsync(new(page, table, RecordMutationOperation.Delete, id, actor, values, values,
+                new HashSet<string>(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            var patch = new Dictionary<string, object?> { ["delete_no"] = DateTime.UtcNow };
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch) with { IsDelete = true });
+            return true;
+        });
+    }
+
     /// <summary>删除所属页面或表时，随本次删除消失的本地引用不会拦阻清理。</summary>
     [Theory]
     [InlineData(false)]

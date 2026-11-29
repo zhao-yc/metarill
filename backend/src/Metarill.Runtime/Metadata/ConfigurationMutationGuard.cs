@@ -56,6 +56,17 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "control_kind" or "is_join_column")) &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
             return ValidateReferencedColumnAsync(validation, cancellationToken);
+        if (validation.Operation == RecordMutationOperation.Delete && (validation.TableName is "config_page" or "config_table") &&
+            registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId &&
+                page.ConfigTableId == (validation.TableName == "config_table" ? "6191080026669056" : "6191173858623488")))
+        {
+            // 目标还未软删，按保存时的当前读解析引用，无需恢复墓碑。
+            if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction))
+                throw new InvalidOperationException("下拉目标删除检查必须加入当前事务。");
+            return ConfigurationListRules.RequireDeletableTargetAsync(store,
+                long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId,
+                validation.TableName == "config_table", cancellationToken);
+        }
         if (validation.Operation != RecordMutationOperation.Update) return Task.CompletedTask;
         if (validation.TableName == "config_page" && validation.SubmittedFields.Contains("type") &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6191173858623488"))
