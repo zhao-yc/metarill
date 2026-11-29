@@ -42,7 +42,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             throw new UnauthorizedAccessException("当前项目不存在。");
     }
 
-    /// <summary>更新时使用原事务内锁定的记录比较存储模式，避免旧整实体或直接调用绕过首次保存规则。</summary>
+    /// <summary>平台配置写入前比较原事务锁定的值和合并值，保护已发布的存储及页面引用。</summary>
     public Task BeforeWriteAsync(RecordMutationValidation validation, CancellationToken cancellationToken = default)
     {
         if (validation.TableName == "config_page_column" &&
@@ -50,6 +50,11 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
                 validation.SubmittedFields.Any(key => key is "is_in_grid" or "is_in_edit" or "config_page_id" or "config_column_id")))
             return ValidateSelectionProjectionAsync(validation, cancellationToken);
+        if (validation.TableName == "config_column" &&
+            (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
+                validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column")) &&
+            registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
+            return ValidateSelectionDisplayColumnAsync(validation, cancellationToken);
         if (validation.Operation != RecordMutationOperation.Update) return Task.CompletedTask;
         if (validation.TableName == "config_page" && validation.SubmittedFields.Contains("type") &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6191173858623488"))
@@ -93,5 +98,26 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return Task.CompletedTask;
         return ConfigurationSelectionRules.RequireUnusedDisplayAsync(store,
             long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), pageId, columnId, token);
+    }
+
+    /// <summary>表字段实体变更也可能使已有选择页名称或主键失效，不能绕过页面映射检查。</summary>
+    private Task ValidateSelectionDisplayColumnAsync(RecordMutationValidation validation, CancellationToken token)
+    {
+        var original = validation.OriginalScopeValues;
+        var current = validation.ScopeValues;
+        if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction) ||
+            new[] { "config_table_id", "column_name", "is_virtual_column" }.Any(key =>
+                !original.ContainsKey(key) || !current.ContainsKey(key)))
+            throw new InvalidOperationException("缺少同事务的表字段快照，请重新生成平台服务。");
+        if (MetadataWorkbenchRules.StoredFlag(original["is_virtual_column"]) != 0) return Task.CompletedTask;
+        var tableId = SqlRowStore.Id(original, "config_table_id");
+        var name = SqlRowStore.Text(original, "column_name");
+        var deleting = validation.Operation == RecordMutationOperation.Delete;
+        if (!deleting && SqlRowStore.Id(current, "config_table_id") == tableId &&
+            SqlRowStore.Text(current, "column_name") == name &&
+            MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
+            return Task.CompletedTask;
+        return ConfigurationSelectionRules.RequireUnusedDisplayColumnAsync(store,
+            long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), tableId, validation.RecordId, name, deleting, token);
     }
 }

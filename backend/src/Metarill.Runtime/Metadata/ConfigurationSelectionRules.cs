@@ -53,9 +53,35 @@ internal static class ConfigurationSelectionRules
             deleting: false, deletedTable: null, displayName: name, token);
     }
 
+    /// <summary>按修改前的所属表核对发布页。删除字段时，仅忽略会随字段移除的来源控件。</summary>
+    internal static async Task RequireUnusedDisplayColumnAsync(SqlRowStore store, long project, long tableId,
+        long columnId, string name, bool deletingColumn, CancellationToken token)
+    {
+        var primary = name == "id";
+        var pageIds = new HashSet<long>();
+        if (!primary)
+        {
+            var mappings = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>
+                { ["config_column_id"] = columnId, ["yz_project_id"] = project }, token);
+            pageIds.UnionWith(mappings.Where(mapping => PublishesDisplay(mapping)).Select(mapping => SqlRowStore.Id(mapping, "config_page_id")));
+            if (pageIds.Count == 0) return;
+        }
+
+        var pages = await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
+            { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
+        foreach (var group in pages.Where(page => primary || pageIds.Contains(SqlRowStore.Id(page)))
+                     .GroupBy(page => MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type"))))
+        {
+            if (group.Key is not (1 or 2)) continue;
+            await RequireUnreferencedPagesAsync(store, project, group.Select(page => SqlRowStore.Id(page)).ToArray(),
+                [group.Key == 1 ? "SelectPage" : "MultiSelectPage"], deleting: false, deletedTable: null,
+                displayName: primary ? null : name, token, deletedColumn: deletingColumn ? columnId : null);
+        }
+    }
+
     /// <summary>使用项目事务锁下的活动引用。按控件类型及字段 ID 查询，避免加载无关页面明细。</summary>
     private static async Task RequireUnreferencedPagesAsync(SqlRowStore store, long project, long[] pageIds,
-        string[] kinds, bool deleting, long? deletedTable, string? displayName, CancellationToken token)
+        string[] kinds, bool deleting, long? deletedTable, string? displayName, CancellationToken token, long? deletedColumn = null)
     {
         if (pageIds.Length == 0) return;
         var targets = pageIds.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
@@ -68,7 +94,8 @@ internal static class ConfigurationSelectionRules
         {
             var controls = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(projectFilter)
                 { ["control_kind"] = kind }, token))
-                .Where(column => deletedTable is null || SqlRowStore.Id(column, "config_table_id") != deletedTable)
+                .Where(column => (deletedTable is null || SqlRowStore.Id(column, "config_table_id") != deletedTable) &&
+                    (deletedColumn is null || SqlRowStore.Id(column) != deletedColumn))
                 .ToDictionary(column => SqlRowStore.Id(column));
             foreach (var column in controls.Values)
                 if (Matches(column, null))

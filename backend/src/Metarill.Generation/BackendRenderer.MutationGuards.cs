@@ -59,10 +59,13 @@ internal static partial class BackendRenderer
             && table.Source.Id == "6191173858623488" && table.Source.TableName == "config_page";
         var platformPageColumn = model.Catalog.YzProjectId == "1608097412978577409"
             && table.Source.Id == "6218035521716224" && table.Source.TableName == "config_page_column";
+        var platformColumn = model.Catalog.YzProjectId == "1608097412978577409"
+            && table.Source.Id == "6217714881724416" && table.Source.TableName == "config_column";
         var columns = table.Columns.Where(column => SecurityValueNames.Contains(column.Source.ColumnName)
             || platformTableConfig && column.Source.ColumnName == "is_rongyu"
             || platformPageConfig && column.Source.ColumnName == "type"
-            || platformPageColumn && column.Source.ColumnName is ("config_page_id" or "config_column_id" or "is_in_grid" or "is_in_edit"))
+            || platformPageColumn && column.Source.ColumnName is ("config_page_id" or "config_column_id" or "is_in_grid" or "is_in_edit")
+            || platformColumn && column.Source.ColumnName is ("config_table_id" or "column_name" or "is_virtual_column"))
             .Concat(table.Pages.SelectMany(page => SafeGuardScopes(model, page).Select(scope => scope.Column)))
             .Where(column => !NonRedundantCrossParentCompilation.IsSlot(model, table, column)).Distinct().ToArray();
         var values = string.Join("\n", columns.Select(column => $"            [{Literal(column.Source.ColumnName)}] = entity.{column.Property},"));

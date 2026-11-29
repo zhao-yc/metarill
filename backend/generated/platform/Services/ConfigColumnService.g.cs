@@ -389,8 +389,10 @@ public partial class ConfigColumnService
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.ConfigColumn entity) => guards.Any()
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["yz_project_id"] = entity.YzProjectId,
+            ["column_name"] = entity.ColumnName,
             ["config_table_id"] = entity.ConfigTableId,
+            ["yz_project_id"] = entity.YzProjectId,
+            ["is_virtual_column"] = entity.IsVirtualColumn,
         }) : EmptyMutationScope;
     private static readonly IReadOnlyDictionary<string, object?> EmptyMutationScope = new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>());
     /// <summary>身份先验证，归属值仅为提示，宿主必须在当前读中验证实际项目和后台。</summary>

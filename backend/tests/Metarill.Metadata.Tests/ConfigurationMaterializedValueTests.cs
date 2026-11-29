@@ -1081,6 +1081,68 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.NotNull(f.Get("config_page_column", 70)["delete_no"]);
     }
 
+    /// <summary>表字段改名、改归属、虚拟化和删除都要保护已发布的选择页回执。</summary>
+    [Theory]
+    [InlineData("default", 1)]
+    [InlineData("override", 2)]
+    [InlineData("primary", 1)]
+    public async Task Selection_display_column_changes_guard_active_receipt_fields(string shape, int mode)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = mode;
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = mode == 1 ? "SelectPage" : "MultiSelectPage";
+        source["control_detail"] = shape == "override" ? """{"pageId":"32","nameField":"id"}""" : """{"pageId":"32"}""";
+        if (shape == "override")
+            f.Get("config_page_column", 40)["control_detail"] = """{"nameField":"name"}""";
+        var columnId = shape == "primary" ? 61L : 62L;
+        f.Get("config_column", columnId)["is_virtual_column"] = 0;
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var configPage = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6217714881724416").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        Task<bool> Write(RecordMutationOperation operation, Dictionary<string, object?> patch) => f.Session.InTransactionAsync(async () =>
+        {
+            var oldValues = f.Get("config_column", columnId);
+            var newValues = new Dictionary<string, object?>(oldValues);
+            foreach (var field in patch) newValues[field.Key] = field.Value;
+            await guard.BeforeWriteAsync(new(configPage, "config_column", operation, columnId, actor,
+                oldValues, newValues, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", columnId, patch));
+            if (operation == RecordMutationOperation.Delete)
+                await f.Observer.BeforeCommitAsync(f.Context("config_column", columnId, patch) with { IsDelete = true });
+            return true;
+        });
+        await Write(RecordMutationOperation.Update, new() { ["name"] = "新的字段标题" });
+        await Write(RecordMutationOperation.Update, new() { ["column_name"] = shape == "primary" ? "id" : "name" });
+        var before = f.Snapshot();
+        foreach (var patch in new Dictionary<string, object?>[]
+        {
+            new() { ["column_name"] = "display_alias" },
+            new() { ["is_virtual_column"] = 1 },
+            new() { ["config_table_id"] = 10L }
+        })
+        {
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Write(RecordMutationOperation.Update, patch));
+            Assert.Contains(shape == "override" ? "页面 30 的字段覆盖" : "字段 source_column", failure.Message);
+            Assert.Contains(shape == "primary" ? "使用该选择页" : "显示字段 name", failure.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+        var deletion = new Dictionary<string, object?> { ["delete_no"] = DateTime.UtcNow };
+        await Assert.ThrowsAsync<BusinessRuleException>(() => Write(RecordMutationOperation.Delete, deletion));
+        Assert.Equal(before, f.Snapshot());
+
+        // 解除引用后走同一删除入口。主键场景不需要显式页面字段映射。
+        if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = "";
+        else f.Get("config_column", 20)["control_kind"] = "Text";
+        await Write(RecordMutationOperation.Delete, deletion);
+        Assert.NotNull(f.Get("config_column", columnId)["delete_no"]);
+        if (shape != "primary") Assert.NotNull(f.Get("config_page_column", 70)["delete_no"]);
+    }
+
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>
     private static void AddSelectionTargets(Fixture fixture)
     {
