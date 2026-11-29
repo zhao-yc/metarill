@@ -179,7 +179,9 @@ internal static class SelectionNameFilterCompilation
             EffectiveFilterKind(model,page,column)!="MultiSelectPage")
             return false;
         var owner=model.Tables.Single(table=>table.Source.Id==page.Source.ConfigTableId);
-        return MultiSelectCompilation.Resolve(model,owner,page,column).Definition?.Name.IsId==true;
+        // 仅筛选的 ID 关系采用同一目标证明，无需把来源 ID 加入记录投影。
+        var filterOnly=!page.Readable.Any(field=>field.Source.Id==column.Source.Id);
+        return MultiSelectCompilation.Resolve(model,owner,page,column,forService:filterOnly).Definition?.Name.IsId==true;
     }
     /// <summary>选择页覆盖为原文本筛选时沿用已存在的源ID合同，不开放新的名称入口。</summary>
     internal static bool UsesSourceTextOverride(GenerationModel model,PageModel page,ColumnModel column)

@@ -68,9 +68,11 @@ public sealed class MultiPageNameCacheTests
 
     /// <summary>原 ID 展示页的输入使用来源 ID 键，两个存储模式复用实际生成查询。</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task Id_display_page_filters_and_exports_using_the_original_ids(int storageMode)
+    [InlineData(0,false)]
+    [InlineData(1,false)]
+    [InlineData(0,true)]
+    [InlineData(1,true)]
+    public async Task Id_display_page_filters_and_exports_using_the_original_ids(int storageMode,bool filterOnly)
     {
         var catalog=RedundantMultiNameCacheTests.Published(Catalog(false,false));
         catalog.ConfigPages.RemoveAll(page=>page.Id=="204");
@@ -85,13 +87,16 @@ public sealed class MultiPageNameCacheTests
         }
         var page=catalog.ConfigPages.Single(page=>page.Id=="203");
         page.IsImport=1;page.IsExport=1;
-        catalog.ConfigPageColumns.Single(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId=="25")
-            .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        var sourceField=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId=="25");
+        sourceField.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        if(filterOnly)sourceField.IsEdit=sourceField.IsShow=0;
         const string ns="Example.MultiIdFilter";
         var model=GenerationModel.Create(catalog,ns);
         var table=model.Tables.Single(table=>table.Source.Id=="2");
         var idPage=table.Pages.Single(page=>page.Source.Id=="203");
-        var relation=Assert.Single(MultiSelectCompilation.ForPage(model,table,idPage));
+        var source=Assert.Single(idPage.Searchable,column=>column.Source.Id=="25");
+        if(filterOnly)Assert.Empty(MultiSelectCompilation.ForPage(model,table,idPage));
+        var relation=Assert.IsType<MultiSelectModel>(MultiSelectCompilation.Resolve(model,table,idPage,source,forService:filterOnly).Definition);
         Assert.True(relation.Name.IsId);
         Assert.Null(relation.Names);
         Assert.Empty(SelectionNameFilterCompilation.ForPage(model,table,idPage).Gaps);
@@ -117,6 +122,7 @@ public sealed class MultiPageNameCacheTests
             Assert.NotNull(serviceType.GetMethod("Import203Async"));
             var vo=assembly.GetTypes().Single(type=>type.Name=="RelationSourcePage203Vo");
             Assert.Null(vo.GetProperty("TargetNames"));
+            if(filterOnly)Assert.Null(vo.GetProperty("TargetIds"));
             var package=new ApplicationPackager().Create(catalog,Path.Combine(root,"application"),ns,NonRedundantApplicationFixture.Root());
             Assert.Equal(ApplicationPackageMode.FullApplication,package.Mode);
         }

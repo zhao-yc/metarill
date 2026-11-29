@@ -62,9 +62,10 @@ internal static partial class OriginalUniappListRenderer
                 defaults.Append(CheckboxDefault(table,column,kind,value,standardBoolean,kind=="MultiCheckBoxDatabase"&&scope is not null));
                 continue;
             }
-            var inputKey = kind is "SelectPage" or "MultiSelectPage"
-                ? nameFilters.TryGetValue(column.Source.Id, out var nameKey) ? nameKey : RelationName(model, page, table, column)
-                : key;
+            var inputKey = key;
+            if (kind is "SelectPage" or "MultiSelectPage" &&
+                !SelectionNameFilterCompilation.UsesMultiIdTextInput(model, page, column))
+                inputKey = nameFilters.GetValueOrDefault(column.Source.Id) ?? RelationName(model, page, table, column);
             var color = Html(model.Catalog.PrimaryColor);
             switch (kind)
             {
