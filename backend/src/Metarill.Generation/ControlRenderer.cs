@@ -53,7 +53,8 @@ internal static class ControlRenderer
             }
         }
         // 只读展示也不能把未编译关系伪装成已完成的选择控件。
-        if (column.Source.ControlKind == "List" && !RelationCompilation.ForPage(model, page).Any(relation => relation.SourceColumn == column) || column.Source.ControlKind == "SelectPage" && SelectionTarget(model, column) is null)
+        var selectionTarget = column.Source.ControlKind == "SelectPage" ? SelectionTarget(model, page, column) : null;
+        if (column.Source.ControlKind == "List" && !RelationCompilation.ForPage(model, page).Any(relation => relation.SourceColumn == column) || column.Source.ControlKind == "SelectPage" && selectionTarget is null)
             return Wrap($"<text>{{{{ entity.{column.JsonName} }}}}</text><text>此关系控件待移植，当前只读</text>", "目标关系尚未完成移植：" + column.Source.ControlKind);
         if (column.Source.ControlKind == "List")
         {
@@ -92,8 +93,7 @@ internal static class ControlRenderer
             case "date": case "date_time":
                 return Wrap($"<uni-datetime-picker type=\"{(column.Source.ControlKind == "date" ? "date" : "datetime")}\" {binding} @change=\"change('{column.JsonName}', $event)\" />");
             case "SelectPage":
-                var target = SelectionTarget(model, column);
-                if (target is not null) return Wrap($"<button size=\"mini\" :disabled=\"readOnlyCondition\" @click=\"selectPage('{column.JsonName}', '{target}')\">选择</button><text>{{{{ displayValue(entity, '{column.JsonName}') }}}}</text>");
+                if (selectionTarget is not null) return Wrap($"<button size=\"mini\" :disabled=\"readOnlyCondition\" @click=\"selectPage('{column.JsonName}', '{selectionTarget}')\">选择</button><text>{{{{ displayValue(entity, '{column.JsonName}') }}}}</text>");
                 break;
             case "CustomControl":
                 if (Regex.IsMatch(column.Source.ControlDetail, "^yzp-[a-z0-9]+(?:-[a-z0-9]+)*$"))
@@ -263,15 +263,14 @@ internal static class ControlRenderer
         return $"<yzp-file-library :modelValue=\"{row}.{column.JsonName}\"{events} config-column-id=\"{column.Source.Id}\" page-id=\"{page.Source.Id}\" table-id=\"{table.Source.Id}\" :record-id=\"{record}\" :parent-id=\"parentId\" access-mode=\"{access}\" accept=\"{accept}\" :max-count=\"{maximum}\" :max-size-mb=\"{Math.Min(size, 100)}\" :extensions=\"{Escape(JsonSerializer.Serialize(extensions))}\" :allow-library=\"{allow.ToString().ToLowerInvariant()}\" :crop-images=\"{crop.ToString().ToLowerInvariant()}\" :readonly=\"{(writable ? "readOnlyCondition" : "true")}\" />";
     }
 
-    /// <summary>选择页必须存在于当前元数据生成目标，不拼接任意外部路由。</summary>
-    private static string? SelectionTarget(GenerationModel model, ColumnModel column)
+    /// <summary>完整包检查与原详情使用相同的页级覆盖及旧关联页，只接受本批实际生成的目标页。</summary>
+    private static string? SelectionTarget(GenerationModel model, PageModel page, ColumnModel column)
     {
-        if (string.IsNullOrWhiteSpace(column.Source.ControlDetail)) return null;
-        using var detail = JsonDocument.Parse(column.Source.ControlDetail);
-        if (!detail.RootElement.TryGetProperty("pageId", out var id)) return null;
-        var selected = model.Catalog.ConfigPages.SingleOrDefault(page => page.Id == id.ToString());
-        var target = model.Tables.SingleOrDefault(table => table.Source.Id == selected?.ConfigTableId);
-        return selected is not null && target is not null ? $"/pages/yzp/{target.Source.TableName}-list-{selected.Id}" : null;
+        var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field =>
+            field.ConfigPageId == page.Source.Id && field.ConfigColumnId == column.Source.Id);
+        var definition = SelectionControlDefinition.Resolve(column, settings);
+        var target = model.Tables.SingleOrDefault(table => table.Pages.Any(candidate => candidate.Source.Id == definition.PageId));
+        return target is null ? null : $"/pages/yzp/{target.Source.TableName}-list-{definition.PageId}";
     }
 
     /// <summary>转义标签和属性中的元数据文本。</summary>

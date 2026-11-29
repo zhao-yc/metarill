@@ -38,16 +38,7 @@ public sealed class SelectionNameFilterCompilationTests
     [InlineData(true)]
     public async Task Physical_single_name_filter_accepts_excel_only_control_conditions(bool overlay)
     {
-        var catalog = ScalarCatalog();
-        foreach (var table in catalog.ConfigTables) table.YzProjectId = catalog.YzProjectId;
-        foreach (var column in catalog.ConfigColumns)
-        {
-            column.YzProjectId = catalog.YzProjectId;
-            if (column.LogicalType == "id") column.LogicalType = "int64";
-        }
-        foreach (var page in catalog.ConfigPages) { page.YzProjectId = catalog.YzProjectId; page.YzAdminTypeId = "5"; }
-        foreach (var field in catalog.ConfigPageColumns) field.YzProjectId = catalog.YzProjectId;
-        catalog.YzAdminTypes.Add(new() { Id = "5", YzProjectId = catalog.YzProjectId });
+        var catalog = PublishedScalarCatalog();
         var sourcePage = catalog.ConfigPages.Single(page => page.Id == "101");
         sourcePage.IsImport = 1;
         var source = catalog.ConfigColumns.Single(column => column.Id == "21");
@@ -91,6 +82,56 @@ public sealed class SelectionNameFilterCompilationTests
                 .Invoke(bound, [new MySqlDatabaseProvider(), "excel", new Func<string, string>(name => name)])!;
             var parameters = Assert.IsAssignableFrom<IReadOnlyDictionary<string, object?>>(clause.GetType().GetProperty("Parameters")!.GetValue(clause));
             Assert.Equal(overlay ? "页覆盖%" : "表定义%", Assert.Single(parameters).Value);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>用真实完整包核对单选门禁和原弹窗采用同一个有效目标页。</summary>
+    [Theory]
+    [InlineData("legacy")]
+    [InlineData("overlay")]
+    [InlineData("missing")]
+    public async Task Full_single_selection_resolves_the_same_published_page_as_original_popup(string scenario)
+    {
+        var catalog = PublishedScalarCatalog();
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        var settings = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == source.Id);
+        if (scenario == "legacy")
+        {
+            source.ControlDetail = "";
+            source.LinkConfigTableId = "";
+            source.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("201");
+        }
+        else
+        {
+            if (scenario == "overlay") source.ControlDetail = "";
+            settings.Extra["controlDetail"] = JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new { pageId = scenario == "missing" ? "999" : "201" }));
+        }
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-popup-source");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var packager = new ApplicationPackager();
+            var sourceRoot = NonRedundantApplicationFixture.Root();
+            if (scenario == "missing")
+            {
+                var error = Assert.Throws<InvalidOperationException>(() => packager.Create(catalog, directory, "Example.PublishedSingle", sourceRoot));
+                Assert.Contains("目标关系尚未完成移植", error.Message);
+                Assert.False(Directory.Exists(directory));
+                return;
+            }
+
+            var package = packager.Create(catalog, directory, "Example.PublishedSingle", sourceRoot);
+            Assert.True(package.FrontendIncluded);
+            var detail = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-101.vue"));
+            Assert.Contains("@/pages/yzp/group_item-list-201.vue", detail);
+            Assert.Contains("@onPopSelect=\"onPopSelect21\"", detail);
+            Assert.Contains("selected-name-field=\"name\"", detail);
+            Assert.Contains(":selectedIds=\"entity.groupId\"", detail);
+            Assert.Contains("this.entity.groupId=row.id", detail);
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(directory, operation);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
@@ -826,6 +867,15 @@ public sealed class SelectionNameFilterCompilationTests
     private static MetadataCatalog ScalarCatalog()
     {
         var catalog=GeneratorTests.Catalog();catalog.ConfigColumns.AddRange([new(){Id="21",ConfigTableId="1",ColumnName="group_id",LogicalType="int64",ControlKind="SelectPage",ControlDetail="{\"pageId\":\"201\",\"nameField\":\"name\"}",LinkConfigTableId="2"},new(){Id="22",ConfigTableId="1",ColumnName="group_name",LogicalType="string"}]);catalog.ConfigPageColumns.AddRange([new(){Id="121",ConfigPageId="101",ConfigColumnId="21",IsShow=1,IsEdit=1,Extra=new(){["isSearch"]=JsonSerializer.SerializeToElement(1)}},new(){Id="122",ConfigPageId="101",ConfigColumnId="22",IsShow=1,IsEdit=0}]);catalog.ConfigTables.Add(new(){Id="2",TableName="group_item"});catalog.ConfigColumns.AddRange([new(){Id="201",ConfigTableId="2",ColumnName="id",LogicalType="int64"},new(){Id="202",ConfigTableId="2",ColumnName="name",LogicalType="string"},new(){Id="203",ConfigTableId="2",ColumnName="yz_project_id",LogicalType="int64"}]);catalog.ConfigPages.Add(new(){Id="201",ConfigTableId="2",WhereSql="yz_project_id=@current_yz_project_id",Extra=new(){["type"]=JsonSerializer.SerializeToElement(1)}});catalog.ConfigPageColumns.Add(new(){Id="1202",ConfigPageId="201",ConfigColumnId="202",IsShow=1});return catalog;
+    }
+
+    /// <summary>按公开包的原始项目及后台归属构造普通物理单选记录。</summary>
+    private static MetadataCatalog PublishedScalarCatalog()
+    {
+        var catalog = RedundantMultiNameCacheTests.Published(ScalarCatalog());
+        foreach (var column in catalog.ConfigColumns.Where(column => column.LogicalType == "id"))
+            column.LogicalType = "int64";
+        return catalog;
     }
     /// <summary>运行实际生成原列表，HTTP只记录公开请求合同，不冒称后端过滤已经接线。</summary>
     private static async Task RunProbe(string output,string scenario,[CallerFilePath]string file="")
