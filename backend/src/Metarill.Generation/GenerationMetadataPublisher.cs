@@ -35,7 +35,7 @@ public static class GenerationMetadataPublisher
     internal static MetadataCatalog ForRelations(MetadataCatalog catalog,IReadOnlySet<string>? cascadePages=null,
         IEnumerable<string>? selfTreeNamePages=null,IReadOnlySet<string>? nestedTables=null,
         IReadOnlySet<(string Page,string Column)>? cacheProofFields=null,IReadOnlySet<string>? staticMultiPages=null,
-        IReadOnlySet<string>? rootListPages=null)
+        IReadOnlySet<string>? rootListPages=null,IReadOnlyDictionary<string,string>? exactListParents=null)
     {
         // 关系编译维持生成器的定义错误合同；直接发布保留原ArgumentException及原门禁边界。
         MetadataCatalog published;
@@ -69,10 +69,14 @@ public static class GenerationMetadataPublisher
         var businessKeys=CrossTableStorageColumns.RequiredNodeIndexes(published);
         var businessTables=businessKeys.Select(entry=>entry.TableId).ToHashSet(StringComparer.Ordinal);
         var businessPages=published.ConfigPages.Where(page=>businessTables.Contains(page.ConfigTableId)).Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        var exactListPages=exactListParents is null?new HashSet<string>(StringComparer.Ordinal):
+            exactListParents.Keys.Concat(exactListParents.Values).ToHashSet(StringComparer.Ordinal);
+        var exactListAdmins=published.ConfigPages.Where(page=>exactListParents?.Values.Contains(page.Id)==true)
+            .Select(page=>page.YzAdminTypeId).ToHashSet(StringComparer.Ordinal);
         // 业务键传播需要在宿主重启后重新证明实际名称页与固定范围。
         // 名称缓存保留证明所需的来源覆盖及目标字段。
         bool KeepsCacheProof(PageColumnMetadata field)=>cacheProofFields?.Contains((field.ConfigPageId,field.ConfigColumnId))==true;
-        bool KeepsVisibility(PageColumnMetadata field)=>labelPages.Contains(field.ConfigPageId)||nestedPages.Contains(field.ConfigPageId)||businessPages.Contains(field.ConfigPageId)||KeepsCacheProof(field);
+        bool KeepsVisibility(PageColumnMetadata field)=>labelPages.Contains(field.ConfigPageId)||nestedPages.Contains(field.ConfigPageId)||businessPages.Contains(field.ConfigPageId)||exactListPages.Contains(field.ConfigPageId)||KeepsCacheProof(field);
         published.ConfigMenus=[];published.ConfigCustomPages=[];
         published.ConfigPageColumns=published.ConfigPageColumns.Where(f=>KeepsVisibility(f)||
             multiProof.TryGetValue(f.ConfigPageId,out var names)&&names.Contains(f.ConfigColumnId)).Select(f=>new PageColumnMetadata
@@ -81,7 +85,7 @@ public static class GenerationMetadataPublisher
                 IsShow=KeepsVisibility(f)?f.IsShow:1,
                 IsEdit=KeepsVisibility(f)?f.IsEdit:1,
                 Extra=KeepsVisibility(f)?f.Extra.Where(pair=>pair.Key is "isInGrid" or "isInEdit"||
-                    (pair.Key is "controlDetail" or "controlKind")&&(nestedPages.Contains(f.ConfigPageId)||labelPages.Contains(f.ConfigPageId)||KeepsCacheProof(f))).ToDictionary():new()
+                    (pair.Key is "controlDetail" or "controlKind")&&(nestedPages.Contains(f.ConfigPageId)||labelPages.Contains(f.ConfigPageId)||exactListPages.Contains(f.ConfigPageId)||KeepsCacheProof(f))).ToDictionary():new()
             }).OrderBy(f=>f.Id,StringComparer.Ordinal).ToList();
         var treeIndexes=CascadeTreeStorageColumns.RequiredNodeIndexes(published).Union(businessKeys.Select(entry=>entry.IndexId)).ToHashSet(StringComparer.Ordinal);
         published.ConfigChildren=[];
@@ -93,21 +97,23 @@ public static class GenerationMetadataPublisher
         var globalR0Pages=published.ConfigPages.Where(page=>published.ConfigTables.Any(table=>table.Id==page.ConfigTableId&&table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table))).Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         // 只有实际参与传播或维护的级联目标页才下发其常量条件。
         var globalRowProjects=published.ConfigColumns.Where(column=>column.ColumnName=="yz_project_id").Select(column=>column.ConfigTableId).ToHashSet(StringComparer.Ordinal);
-        published.ConfigPages=published.ConfigPages.Select(page=>new PageMetadata{WhereSql=(globalR0Pages.Contains(page.Id)&&globalRowProjects.Contains(page.ConfigTableId)||cascadePages?.Contains(page.Id)==true||labelPages.Contains(page.Id)||labelOwnershipPages.Contains(page.Id)||nestedPages.Contains(page.Id)||businessPages.Contains(page.Id)||rootListPages?.Contains(page.Id)==true)?page.WhereSql:"",Id=page.Id,ConfigTableId=page.ConfigTableId,YzProjectId=page.YzProjectId,YzAdminTypeId=page.YzAdminTypeId,Extra=ExecutionPageFlags(page)}).ToList();
+        published.ConfigPages=published.ConfigPages.Select(page=>new PageMetadata{WhereSql=(globalR0Pages.Contains(page.Id)&&globalRowProjects.Contains(page.ConfigTableId)||cascadePages?.Contains(page.Id)==true||labelPages.Contains(page.Id)||labelOwnershipPages.Contains(page.Id)||nestedPages.Contains(page.Id)||businessPages.Contains(page.Id)||exactListPages.Contains(page.Id)||rootListPages?.Contains(page.Id)==true)?page.WhereSql:"",Id=page.Id,ConfigTableId=page.ConfigTableId,YzProjectId=page.YzProjectId,YzAdminTypeId=page.YzAdminTypeId,Extra=ExecutionPageFlags(page)}).ToList();
         // 精简目录保留会影响候选资格的原页面属性，避免多个页面在发布后意外变成同一候选。
         Dictionary<string,JsonElement> ExecutionPageFlags(PageMetadata page)
         {
             var flags=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
             // 固定全局多选发布后仍按真实 type=2 重新验证字典资格。
             if((multiProof.ContainsKey(page.Id)||staticMultiPages?.Contains(page.Id)==true||globalR0Pages.Contains(page.Id)||labelPages.Contains(page.Id)||
-                nestedPages.Contains(page.Id))&&page.Extra.TryGetValue("type",out var kind))
+                nestedPages.Contains(page.Id)||exactListPages.Contains(page.Id))&&page.Extra.TryGetValue("type",out var kind))
                 flags["type"]=kind.Clone();
-            if((nestedPages.Contains(page.Id)||labelPages.Contains(page.Id)||rootListPages?.Contains(page.Id)==true)&&
+            if((nestedPages.Contains(page.Id)||labelPages.Contains(page.Id)||exactListPages.Contains(page.Id)||rootListPages?.Contains(page.Id)==true)&&
                 page.Extra.TryGetValue("exactDataManageMatchField",out var exact))
                 flags["exactDataManageMatchField"]=exact.Clone();
             return flags;
         }
-        published.YzAdminTypes=published.YzAdminTypes.Select(admin=>new AdminTypeMetadata{Id=admin.Id,YzProjectId=admin.YzProjectId}).ToList();
+        // 精确父计划只需要后台的匹配字段名；账号值由宿主授权按请求读取。
+        published.YzAdminTypes=published.YzAdminTypes.Select(admin=>new AdminTypeMetadata{Id=admin.Id,YzProjectId=admin.YzProjectId,
+            Extra=exactListAdmins.Contains(admin.Id)?admin.Extra.Where(pair=>pair.Key=="exactDataManageMatchField").ToDictionary():new()}).ToList();
         published.ConfigButtons=published.ConfigButtons.Where(button=>button.TryGetProperty("sql",out var path)&&path.ValueKind==JsonValueKind.String&&path.GetString() is "/admin/sys/system_maintenance/tables" or "/admin/sys/system_maintenance/backfill_join_columns").Select(button=>JsonSerializer.SerializeToElement(new{id=button.GetProperty("id").ToString(),sql=button.GetProperty("sql").GetString()})).ToList();
         // 固定记录集合的发布次序；不重排业务扩展数组，也不改变SortNo和原始输入。
         published.ConfigTables=published.ConfigTables.OrderBy(item=>item.Id,StringComparer.Ordinal).ToList();

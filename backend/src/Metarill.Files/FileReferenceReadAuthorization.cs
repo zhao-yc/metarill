@@ -69,11 +69,11 @@ internal static class FileReferenceReadAuthorization
                     var valid=true;
                     foreach(var parent in parents)
                     {
-                        if(!await parent.Scope.ExistsAsync(store.Session, parent.Id, actor, currentRead, token,record)){valid=false;break;}
+                        if(!await parent.Scope.ExistsAsync(store.Session,parent.Id,actor,currentRead,token,record,authorization)){valid=false;break;}
                     }
                     if(valid)return true;
                 }
-                catch(Exception malformed)when(malformed is UnauthorizedAccessException or ArgumentException or JsonException or FormatException or OverflowException){/* 损坏引用或存储值不提供权限，继续核对其它真实引用。 */}
+                catch(Exception malformed)when(malformed is UnauthorizedAccessException or SecurityException or ArgumentException or JsonException or FormatException or OverflowException){/* 损坏引用、存储值或被拒的父页不提供权限，继续核对其它真实引用。 */}
             }
         }
         return false;

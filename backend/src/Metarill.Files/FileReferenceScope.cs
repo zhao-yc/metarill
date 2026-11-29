@@ -9,7 +9,7 @@ namespace Metarill.Runtime.Files;
 
 internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Parent, ColumnMetadata? Project, bool HasSoftDelete,
     string? PublishedPageId = null, FixedConditionSqlPlan? PublishedCondition = null, NonRedundantReadPlan? PublishedRead = null,
-    GlobalListParentRecordPlan? PublishedRecord = null)
+    GlobalListParentRecordPlan? PublishedRecord = null, GlobalExactListParentPlan? PublishedExact = null)
 {
     /// <summary>文本外键必须保留父主键的唯一拼写，下载和写事务都核对实际存储值。</summary>
     internal long ReadStoredId(IReadOnlyDictionary<string, object?> record)
@@ -22,8 +22,11 @@ internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Pare
 
     /// <summary>附件读取和写入共用已发布父范围。当前读沿原事务持锁，普通读取复用来源快照。</summary>
     internal async Task<bool> ExistsAsync(DatabaseSession session, long id, RuntimeActor actor, bool locking, CancellationToken token,
-        IReadOnlyDictionary<string,object?>? record=null)
+        IReadOnlyDictionary<string,object?>? record=null,IRuntimeAuthorization? authorization=null)
     {
+        if(PublishedExact is { } exact)
+            return await exact.ExistsAsync(session,id,actor,authorization,locking,token,
+                record??throw new UnauthorizedAccessException("父范围缺少实际来源记录。"));
         if(PublishedRecord is { } source)
             return await source.ExistsAsync(session,id,actor,
                 record??throw new UnauthorizedAccessException("父范围缺少实际来源记录。"),locking,token);
@@ -75,7 +78,7 @@ internal sealed record FilePageScope(IReadOnlyList<FileParentScope> Parents,Fixe
 
     /// <summary>附件来源只投影实际父外键及本页已发布的表单依赖。</summary>
     internal IEnumerable<string> StoredParentFields=>Parents.SelectMany(parent=>
-        (parent.PublishedRecord?.SourceFields??[]).Prepend(parent.Source.ColumnName));
+        (parent.PublishedExact?.SourceFields??parent.PublishedRecord?.SourceFields??[]).Prepend(parent.Source.ColumnName));
 
     /// <summary>同一固定条件只验证真实来源主键；调用方沿文件读取快照或业务写事务执行。</summary>
     internal static async Task<bool> MatchesAsync(Metarill.Data.DatabaseSession session,NonRedundantReadPlan plan,
@@ -189,7 +192,11 @@ internal static class FileReferenceScope
         var proof=GlobalSingleRelationTarget.Require(catalog,table,source,parent,sourcePage);
         var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,source,parent,sourcePage);
         if(GlobalCrossTableTarget.DeclaresExactPage(parent,proof.Page))
-            throw Unsupported();
+        {
+            var exact=NonRedundantReads.CompileExactGlobalListParent(catalog,table.Id,sourcePage.Id,source.Id);
+            if(exact?.PageId!=proof.Page.Id)throw Unsupported();
+            return new(source,parent,null,deleted,proof.Page.Id,PublishedExact:exact);
+        }
         if(proof.Parent is not null||proof.ScopedLogicalPage||control.Terms.Count>0)
         {
             // 业务入口必须证明同一发布页，防止借用同表另一页的较宽范围。

@@ -107,7 +107,8 @@ internal static class ForeignValidationRenderer
                     continue;
                 }
                 // 有来源依赖的父下拉继续使用原关联写前校验，依赖字段改动也会触发。
-                _=Metarill.Data.Queries.NonRedundantReads.CompileRecordGlobalListParent(model.Catalog,table.Source.Id,page.Source.Id,column.Source.Id);
+                if(Metarill.Data.Queries.NonRedundantReads.CompileExactGlobalListParent(model.Catalog,table.Source.Id,page.Source.Id,column.Source.Id) is null)
+                    _=Metarill.Data.Queries.NonRedundantReads.CompileRecordGlobalListParent(model.Catalog,table.Source.Id,page.Source.Id,column.Source.Id);
             }
             if(column.Source.ControlKind is not("List" or "SelectPage")&&
                 MultiGlobalParentCompilation.FunctionListParentBinding(model,table,page,column) is {} functionList)

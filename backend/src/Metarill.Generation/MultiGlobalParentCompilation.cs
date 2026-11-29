@@ -14,6 +14,11 @@ internal static class MultiGlobalParentCompilation
         return $"    private static readonly Metarill.Data.Queries.NonRedundantReadPlan {name}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileMultiGlobalParent({Literal(target.Source.ConfigTableId)},{Literal(target.Source.Id)});\n";
     }
 
+    /// <summary>独立 List 页的物理父预检必须通过目标字典的运行时授权入口。</summary>
+    internal static string PageDeclaration(GenerationModel model,PageModel target,string name,bool exact)=>exact
+        ?$"    private static readonly Metarill.Data.Queries.GlobalExactListParentPlan {name}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileExactGlobalListParent({Literal(target.Source.ConfigTableId)},{Literal(target.Source.Id)});\n"
+        :Declaration(model,target,name);
+
     /// <summary>控件独立范围仅下发已验证的字典和物理字段标识，宿主可重新核对父页。</summary>
     internal static string Declaration(GenerationModel model,RelationModel relation,string name)
     {
@@ -23,8 +28,13 @@ internal static class MultiGlobalParentCompilation
         return $"    private static readonly Metarill.Data.Queries.NonRedundantReadPlan {name}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileControlGlobalParent({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)},[{fields}]);\n";
     }
 
-    internal static string Check(string plan,string key,string currentRead)=>
-        $"        if((await new Metarill.Data.Queries.NonRedundantReader(session).KeyRowsAsync({plan}.BindAccount(actor),[],[{key}],cancellationToken,actor.ProjectId,currentRead:{currentRead})).Count!=1)throw new InvalidOperationException(\"全局父记录不存在、已删除或不在固定父范围。\");";
+    internal static string Check(string plan,string key,string currentRead,bool exact=false)=>
+        exact?$"        if(!await {plan}.ExistsAsync(session,{key},actor,relationAuthorization,{currentRead},cancellationToken))throw new InvalidOperationException(\"全局父记录不存在、已删除或不在固定父范围。\");":
+            $"        if((await new Metarill.Data.Queries.NonRedundantReader(session).KeyRowsAsync({plan}.BindAccount(actor),[],[{key}],cancellationToken,actor.ProjectId,currentRead:{currentRead})).Count!=1)throw new InvalidOperationException(\"全局父记录不存在、已删除或不在固定父范围。\");";
+
+    /// <summary>只有专用授权入口识别精确 List 父级，其他关系继续使用原范围。</summary>
+    internal static bool HasExactListParent(GenerationModel model,PageModel page)=>
+        NonRedundantReads.CompileExactGlobalListParent(model.Catalog,page.Source.ConfigTableId,page.Source.Id) is not null;
 
     /// <summary>发布层位已证明唯一业务列时，按同一父页和实际业务键读取。</summary>
     internal static string CheckBusinessKey(string plan,ColumnModel key,string value,string currentRead)

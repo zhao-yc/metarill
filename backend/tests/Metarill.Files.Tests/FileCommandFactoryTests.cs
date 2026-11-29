@@ -1401,6 +1401,63 @@ public sealed class FileCommandFactoryTests
         Assert.Equal("string",plan.OutputTypes["owner_name"]);
     }
 
+    /// <summary>来源权限不能代替目标字典精确范围，只有实际允许值与已存表单条件同时成立才匹配。</summary>
+    [Theory]
+    [InlineData("cross",false)]
+    [InlineData("stored",true)]
+    public async Task Published_global_physical_file_parent_requires_target_exact_values(string mode,bool locking)
+    {
+        const long id=9007199254740993;
+        var catalog=ExactFileParentCatalog(mode);
+        var registry=new FileMetadataContext([catalog]);
+        var frozen=Assert.Single(registry.Catalogs);
+        var parent=Assert.Single(registry.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="501")).Parents);
+        Assert.Equal("101",parent.PublishedExact!.PageId);
+        Assert.Equal(new[]{"scope_label"},parent.PublishedExact.SourceFields);
+        Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMultiGlobalParent(frozen,"5","501"));
+        var actor=new RuntimeActor(12,"测试",false,"1","900"){StoreId=29};
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var record=new Dictionary<string,object?>{{"scope_label","表单限定"}};
+        var reads=0;
+        provider.Read=command=>
+        {
+            reads++;
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.Contains("`delete_no` IS NULL",command.CommandText);
+            Assert.Equal(locking,command.CommandText.EndsWith(" FOR SHARE",StringComparison.Ordinal));
+            var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
+            Assert.Contains(id,values);
+            Assert.Contains(29L,values);
+            Assert.Contains("表单限定",values);
+            return values.Contains("字典允许")?PublishedParentRow(command.CommandText,id):new DataTable().CreateDataReader();
+        };
+        async Task<bool> Run()
+        {
+            Task<bool> Check(IRuntimeAuthorization? auth)=>parent.ExistsAsync(session,id,actor,locking,default,record,auth);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Check(null));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Check(new JoinedFileAuthorization(actor,true,pageId:"501")));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Check(new JoinedFileAuthorization(actor with{AccountId=13},true,pageId:"101")));
+            Assert.Equal(0,reads);
+            Assert.True(await Check(new JoinedFileAuthorization(actor,false,"字典允许",pageId:"101")));
+            Assert.False(await Check(new JoinedFileAuthorization(actor,false,"其他",pageId:"101")));
+            return true;
+        }
+        if(locking)await session.InTransactionAsync(Run);
+        else await session.InReadSnapshotAsync(Run);
+        Assert.Equal(2,reads);
+    }
+
+    /// <summary>匹配字段来自目标字典配置，仍保留来源表单范围。</summary>
+    private static MetadataCatalog ExactFileParentCatalog(string mode)
+    {
+        var catalog=RecordBoundFileParentCatalog(mode,false);
+        var page=catalog.ConfigPages.Single(item=>item.Id=="101");
+        page.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("name");
+        catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("real_name");
+        return catalog;
+    }
+
     /// <summary>受保护下载和引用写入只绑定已存业务值，拒绝不匹配的实际值和伪造的提交值。</summary>
     [Theory]
     [InlineData("stored",false)]
@@ -1511,7 +1568,7 @@ public sealed class FileCommandFactoryTests
             if(prechecking)
             {
                 Assert.DoesNotContain(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,upperId));
-                return ParentRow(sql);
+                return PublishedParentRow(sql,id);
             }
             if(mode=="joined")Assert.Contains(".`enabled`",sql);
             var parameters=command.Parameters.Cast<DbParameter>().ToArray();
@@ -1530,26 +1587,8 @@ public sealed class FileCommandFactoryTests
             else
                 Assert.Contains(parameters,parameter=>parameter.ParameterName.Contains("page_condition",StringComparison.Ordinal)&&
                     Equals(parameter.Value,stored));
-            return stored=="可绑定"&&parentUpperMatches?ParentRow(sql):new DataTable().CreateDataReader();
+            return stored=="可绑定"&&parentUpperMatches?PublishedParentRow(sql,id):new DataTable().CreateDataReader();
         };
-        DbDataReader ParentRow(string sql)
-        {
-            var fields=new List<(string Name,object? Value)>{("id",id)};
-            var hasInput=false;
-            foreach(System.Text.RegularExpressions.Match alias in System.Text.RegularExpressions.Regex.Matches(sql,
-                " AS `(metarill_cross_(?:input|valid)_[0-9]+)`"))
-            {
-                var name=alias.Groups[1].Value;
-                if(name.StartsWith("metarill_cross_valid_",StringComparison.Ordinal))
-                    fields.Add((name,1L));
-                else
-                {
-                    fields.Add((name,hasInput?null:10L));
-                    hasInput=true;
-                }
-            }
-            return Row(fields.ToArray());
-        }
         provider.Write=command=>
         {
             Assert.True(syncing);
@@ -1609,13 +1648,35 @@ public sealed class FileCommandFactoryTests
             Assert.Single(found);
         }
 
-        static DbDataReader Row(params (string Name,object? Value)[] fields)
+    }
+
+    /// <summary>替身按实际 SQL 投影返回父 ID 和通过校验的级联输入。</summary>
+    private static DbDataReader PublishedParentRow(string sql,long id)
+    {
+        var fields=new List<(string Name,object? Value)>{("id",id)};
+        var hasInput=false;
+        foreach(System.Text.RegularExpressions.Match alias in System.Text.RegularExpressions.Regex.Matches(sql,
+            " AS `(metarill_cross_(?:input|valid)_[0-9]+)`"))
         {
-            var data=new DataTable();
-            foreach(var field in fields)data.Columns.Add(field.Name,field.Value?.GetType()??typeof(string));
-            data.Rows.Add(fields.Select(field=>field.Value??DBNull.Value).ToArray());
-            return data.CreateDataReader();
+            var name=alias.Groups[1].Value;
+            if(name.StartsWith("metarill_cross_valid_",StringComparison.Ordinal))
+                fields.Add((name,1L));
+            else
+            {
+                fields.Add((name,hasInput?null:10L));
+                hasInput=true;
+            }
         }
+        return Row(fields.ToArray());
+    }
+
+    /// <summary>保留替身返回的实际列名、类型与空值。</summary>
+    private static DbDataReader Row(params (string Name,object? Value)[] fields)
+    {
+        var data=new DataTable();
+        foreach(var field in fields)data.Columns.Add(field.Name,field.Value?.GetType()??typeof(string));
+        data.Rows.Add(fields.Select(field=>field.Value??DBNull.Value).ToArray());
+        return data.CreateDataReader();
     }
 
     /// <summary>用实际页配置覆盖字段条件，保持来源物理字段与目标已发布路径的类型一致。</summary>

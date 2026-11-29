@@ -209,8 +209,11 @@ internal static partial class BackendRenderer
             Metarill.Data.Queries.NonRedundantReads.IsProjectExactCheckboxGlobalParent(
                 model.Catalog,binding.Checkbox.Target.Source,targetPage.Source))
             .Select(binding=>(binding.Page.Source.Id,binding.Checkbox.Source.Source.Id)).ToHashSet();
+        var exactListParents=model.Tables.SelectMany(table=>table.Pages.Select(page=>(Source:page.Source.Id,
+            Plan:Metarill.Data.Queries.NonRedundantReads.CompileExactGlobalListParent(model.Catalog,table.Source.Id,page.Source.Id))))
+            .Where(entry=>entry.Plan is not null).ToDictionary(entry=>entry.Source,entry=>entry.Plan!.PageId,StringComparer.Ordinal);
         var metadata=JsonSerializer.Serialize(GenerationMetadataPublisher.ForRelations(model.Catalog,accountPages,selfTreeNamePages,nestedTables,
-            cacheProofFields:functionCheckboxProofFields,staticMultiPages:staticMultiPages),new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            cacheProofFields:functionCheckboxProofFields,staticMultiPages:staticMultiPages,exactListParents:exactListParents),new JsonSerializerOptions(JsonSerializerDefaults.Web));
         var cross=model.Tables.Any(table=>table.Source.IsRongyu==0&&table.Pages.Any(page=>CrossTableWriteCompilation.ForService(model,table,page).Count>0));
         var helpers=cross?"    /// <summary>目标条件与页面一起冻结，静态初始化不读取后声明字段。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileCross(string tableId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[] bindings)=>Metarill.Data.Queries.NonRedundantReads.CompileWithCrossTables(Snapshot,tableId,outputs,bindings,dependencies,deferCascadeNames:true);\n    /// <summary>与统一物理结构共用稀疏选择编码器。</summary>\n    internal static Metarill.Core.Metadata.CrossTableSparseSelection CompileSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.CrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n":"";
         if(model.Tables.Any(table=>table.Source.IsRongyu==0&&table.Pages.Any(page=>SharedCrossTableCompilation.ForPage(model,table,page).Groups.Count>0)))helpers+="    /// <summary>共享R0由整组编译，成员不能分别打包覆盖。</summary>\n    internal static Metarill.Core.Metadata.SharedCrossTableSparseSelection CompileSharedSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.SharedCrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n";
@@ -281,6 +284,8 @@ internal static partial class BackendRenderer
             MultiSelectCompilation.ForService(model,table,page).Any(multi=>multi.GlobalParent)||
             DatabaseCheckboxCompilation.ForService(model,table,page).Any(checkbox=>checkbox.RequiresGlobalParentLookup))))
             helpers+="    /// <summary>校验实际多值目标页绑定的全局父。源码冻结后只接受规范ID。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileMultiGlobalParent(string tableId,string pageId)=>Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(Snapshot,tableId,pageId);\n";
+        if(exactListParents.Count>0)
+            helpers+="    /// <summary>按冻结发布目录恢复必须接收实际目标精确授权的父字典。</summary>\n    internal static Metarill.Data.Queries.GlobalExactListParentPlan CompileExactGlobalListParent(string tableId,string pageId)=>Metarill.Data.Queries.NonRedundantReads.CompileExactGlobalListParent(Snapshot,tableId,pageId)??throw new InvalidOperationException(\"缺少实际发布的精确父字典。\");\n";
         if(model.Tables.Any(table=>table.Pages.Any(page=>
             DatabaseCheckboxCompilation.ForService(model,table,page).Any(def=>DerivedCheckboxNamesCompilation.UsesScopedCheckboxLabel(model,def)))))
             helpers+="    /// <summary>原复选目标页的各父级与精确范围按实际发布页编译。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileScopedCheckboxLabel(string tableId,string pageId,string field,string[] outputs,string[] dependencies,bool exact,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileScopedCheckboxLabel(Snapshot,tableId,pageId,field,outputs,dependencies,exact,singleTargets);\n";

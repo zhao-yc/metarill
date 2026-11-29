@@ -157,7 +157,9 @@ public static partial class MySqlNonRedundantReadCompiler
                         allowGlobalParent:target.IsRongyu==0||storedGlobalParent is not null);
             }
             // 已保存的名称按来源行授权，候选和写入的精确匹配仍通过实际目标页处理。
-            var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,relation.ControlKind);
+            var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,relation.ControlKind)||
+                global&&relation.ControlKind=="List"&&GlobalCrossTableTarget.DeclaresExactSingle(target,page)&&
+                GlobalSingleRelationTarget.Require(catalog,source,relation,target,sourcePage).Page.Id==page.Id;
             if (parent is {Logical:true} || (parent is null)!=(sourceParentId is null) ||
                 !physicalExact&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0)
                 throw new InvalidOperationException("原下拉的冗余字典需要已证明的物理范围和同一实际父键。");

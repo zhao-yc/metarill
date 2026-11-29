@@ -49,8 +49,13 @@ public sealed class GlobalListParentRecordPlan
     public IReadOnlyList<string> SourceFields { get; }
 
     /// <summary>先按来源列类型绑定，再执行同一发布父页；缺列与真实空值保持不同。</summary>
-    public async Task<bool> ExistsAsync(DatabaseSession session,long id,RuntimeActor actor,
+    public Task<bool> ExistsAsync(DatabaseSession session,long id,RuntimeActor actor,
         IReadOnlyDictionary<string,object?> record,bool currentRead,CancellationToken token)
+        =>ExistsAsync(session,id,actor,record,currentRead,token,[]);
+
+    /// <summary>范围过滤由已授权的发布入口提供，仍与实际来源行条件在同一次父记录查询中相交。</summary>
+    internal async Task<bool> ExistsAsync(DatabaseSession session,long id,RuntimeActor actor,
+        IReadOnlyDictionary<string,object?> record,bool currentRead,CancellationToken token,IReadOnlyList<FixedReadFilter> filters)
     {
         var variables=new Dictionary<string,object?>(StringComparer.Ordinal);
         foreach(var variable in condition.Variables)
@@ -66,7 +71,6 @@ public sealed class GlobalListParentRecordPlan
             variables.Add(variable,FixedConditionSqlPlan.BindScalar(value,field.LogicalType));
         }
         var reader=new NonRedundantReader(session);
-        IReadOnlyList<FixedReadFilter> filters=[];
         if(upper is not null)
         {
             // 上级只取实际来源列。规范文本逐字节比较，拒绝空值和数字的非规范别名。
@@ -77,12 +81,56 @@ public sealed class GlobalListParentRecordPlan
             if((await reader.KeyRowsAsync(upper.Read.BindAccount(actor),[],[key],
                 token,actor.ProjectId,currentRead:currentRead)).Count!=1)
                 return false;
-            filters=upper.Targets.Select(field=>field.Text?FixedReadFilter.ForTextParent(field.Name,text):
-                new FixedReadFilter(field.Name,FixedReadComparison.Equal,key)).ToArray();
+            filters=[..filters,..upper.Targets.Select(field=>field.Text?FixedReadFilter.ForTextParent(field.Name,text):
+                new FixedReadFilter(field.Name,FixedReadComparison.Equal,key))];
         }
         var rows=await reader.KeyRowsAsync(read.BindAccount(actor),filters,[id],
             token,actor.ProjectId,condition.BindVariables(variables),currentRead);
         return rows.Count==1;
+    }
+}
+
+/// <summary>父字典的精确范围必须由实际目标页授权计算，来源页权和请求参数都不能替代。</summary>
+public sealed class GlobalExactListParentPlan
+{
+    private readonly string managerField;
+    private readonly ColumnMetadata match;
+    private readonly bool cross;
+    private readonly GlobalListParentRecordPlan point;
+    private readonly GlobalListParentRecordPlan stored;
+
+    internal GlobalExactListParentPlan(string pageId,string managerField,ColumnMetadata match,bool cross,
+        GlobalListParentRecordPlan point,GlobalListParentRecordPlan stored)
+    {
+        PageId=pageId;
+        this.managerField=managerField;
+        this.match=match;
+        this.cross=cross;
+        this.point=point;
+        this.stored=stored;
+    }
+
+    public string PageId { get; }
+    public IReadOnlyList<string> SourceFields=>stored.SourceFields;
+
+    /// <summary>预检只有父 ID，附件另取实际来源行，两者均先按原候选的目标页查询权计算范围。</summary>
+    public Task<bool> ExistsAsync(DatabaseSession session,long id,RuntimeActor actor,IRuntimeAuthorization? authorization,
+        bool currentRead,CancellationToken token,IReadOnlyDictionary<string,object?>? record=null)
+    {
+        if(authorization is null||authorization.RequireActor()!=actor)
+            throw new UnauthorizedAccessException("精确管理需要当前真实授权身份。");
+        ExactDataManageValues scope;
+        try{scope=authorization.ResolveExactDataManage(PageId,"list",managerField);}
+        catch(NotSupportedException invalid){throw new UnauthorizedAccessException("宿主没有接入目标页精确数据管理。",invalid);}
+        IReadOnlyList<FixedReadFilter> filters=[];
+        if(scope.IsRequired)
+        {
+            var values=scope.ReadLogical(match.LogicalType);
+            if(values.Count==0)return Task.FromResult(false);
+            filters=[cross?FixedReadFilter.ForCrossExact(match.ColumnName,values):new(match.ColumnName,FixedReadComparison.In,values)];
+        }
+        return record is null?point.ExistsAsync(session,id,actor,new Dictionary<string,object?>(),currentRead,token,filters):
+            stored.ExistsAsync(session,id,actor,record,currentRead,token,filters);
     }
 }
 
@@ -472,6 +520,10 @@ public static class NonRedundantReads
     public static GlobalListParentRecordPlan CompileRecordGlobalListParent(MetadataCatalog metadata,string tableId,string pageId,string columnId)=>
         MySqlNonRedundantReadCompiler.CompileRecordGlobalListParent(metadata,tableId,pageId,columnId);
 
+    /// <summary>生成预检和附件仅使用能够接收真实目标页授权的独立 List 父计划。</summary>
+    public static GlobalExactListParentPlan? CompileExactGlobalListParent(MetadataCatalog metadata,string tableId,string pageId,string? columnId=null)=>
+        MySqlNonRedundantReadCompiler.CompileExactGlobalListParent(metadata,tableId,pageId,columnId);
+
     /// <summary>控件独有的全局父字段不改变实际字典页的查询条件。</summary>
     public static NonRedundantReadPlan CompileControlGlobalParent(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> fieldIds)=>new(MySqlNonRedundantReadCompiler.CompileControlGlobalParent(metadata,tableId,pageId,fieldIds));
@@ -483,6 +535,7 @@ public static class NonRedundantReads
 
     /// <summary>比较实际全局父的页面身份，目标页不同时仍可复用已证明的同一父范围。</summary>
     public static string MultiGlobalParentPageId(MetadataCatalog metadata,string tableId,string pageId)=>
+        CompileExactGlobalListParent(metadata,tableId,pageId)?.PageId??
         MySqlNonRedundantReadCompiler.PublishedMultiGlobalParent(metadata,tableId,pageId).Page.Id;
 
     /// <summary>原 List 附加父字段沿目标页真实全局父范围验证发布身份。</summary>

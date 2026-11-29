@@ -302,6 +302,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var allParentsUseTextCascades=sharedRedundant&&page.Scopes.Where(scope=>scope.Source=="parent")
             .All(scope=>SharedRedundantParentCompilation.IsText(model,table,page,scope.Column));
         var multiGlobal=allParentsUseTextCascades?null:MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page);
+        var exactListParent=multiGlobal is not null&&MultiGlobalParentCompilation.HasExactListParent(model,multiGlobal);
         var buttonParent=page.Scopes.Any(scope=>scope.Source=="parent")&&BusinessRecordButtons(model,page).Count>0;
         var projectSelectionParent=ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source);
         var supportsReadOnlyParent=multiGlobal is not null||projectSelectionParent is not null||FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
@@ -309,7 +310,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             NonRedundantCrossParentCompilation.ChecksPhysicalParentOnExport(model,table,page)||buttonParent;
         var locking=supportsReadOnlyParent?"locking":"true";
         var multiPlan="PageMultiGlobalParent"+page.Source.Id;
-        var result = new StringBuilder().Append(multiGlobal is null?SharedGlobalParentCompilation.KeyService(model,table,page):MultiGlobalParentCompilation.Declaration(model,multiGlobal,multiPlan)).AppendLine("    /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>")
+        var result = new StringBuilder().Append(multiGlobal is null?SharedGlobalParentCompilation.KeyService(model,table,page):MultiGlobalParentCompilation.PageDeclaration(model,multiGlobal,multiPlan,exactListParent)).AppendLine("    /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>")
             .AppendLine($"    private async Task ValidateParents{page.Source.Id}Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken{(NonRedundantCrossParentCompilation.Enabled(model,table,page)?",bool includeManaged=true":"")}{(supportsReadOnlyParent?", bool locking=true":"")})")
             .AppendLine("    {");
         // 文本级联父由下方固定路径验证，普通物理父保留原整数协议。
@@ -343,7 +344,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 if(checkedGlobalParent)continue;
                 checkedGlobalParent=true;
                 result.AppendLine("        if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var multiParentKey)||multiParentKey<=0||parentId!=multiParentKey.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");")
-                    .AppendLine(MultiGlobalParentCompilation.Check(multiPlan,"multiParentKey",locking));
+                    .AppendLine(MultiGlobalParentCompilation.Check(multiPlan,"multiParentKey",locking,exactListParent));
                 continue;
             }
             if(GlobalCachedParentCompilation.ForColumn(model,table,page,column) is{} directGlobalParent){result.Append(GlobalCachedParentCompilation.Call(directGlobalParent,page,"parentId",locking));continue;}
@@ -1060,9 +1061,10 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 if(paths.Length>0)return;
             }
             // 文本级联使用实际发布的业务列，通用全局物理父检查只接受整数主键。
-            if(sourceContext&&!textSourceParent&&parent.IsGlobal&&MultiGlobalParentCompilation.PhysicalScopeTarget(model,owner,page) is not null)
+            if(sourceContext&&!textSourceParent&&parent.IsGlobal&&MultiGlobalParentCompilation.PhysicalScopeTarget(model,owner,page) is {} physicalSource)
             {
-                result.AppendLine(MultiGlobalParentCompilation.Check("PageMultiGlobalParent"+page.Source.Id,key,current?"locking":"false"));
+                result.AppendLine(MultiGlobalParentCompilation.Check("PageMultiGlobalParent"+page.Source.Id,key,current?"locking":"false",
+                    MultiGlobalParentCompilation.HasExactListParent(model,physicalSource)));
                 return;
             }
             var globalParents=sourceContext?SharedGlobalParentCompilation.ForTable(model,owner,page,parent):[];if(globalParents.Count>0){foreach(var globalParent in globalParents)result.Append(SharedGlobalParentCompilation.Call(globalParent,page,"parentId",current?"locking":"false"));return;}
@@ -1307,7 +1309,7 @@ public partial class {{table.Name}}Service
             relation.ImportCondition is not null || relation.IndependentOrder.Count > 0 ||
             ImportRenderer.Enabled(page) && SingleSelectionExcelRenderer.RequiresStoredCurrentRead(table, relation) &&
                 ImportRenderer.Columns(page).Contains(relation.SourceColumn))) ||
-        table.Pages.Any(ExactDataManageCompilation.Declared) ||
+        table.Pages.Any(page=>ExactDataManageCompilation.Declared(page)||MultiGlobalParentCompilation.HasExactListParent(model,page)) ||
         table.Pages.Any(page => CascadeTreeReadCompilation.ForService(model, table, page).Count > 0 || CrossTableReadCompilation.ForService(model, table, page).Count > 0) ||
         table.Pages.Any(page => DatabaseCheckboxCompilation.ForService(model, table, page).Count > 0 || MultiSelectCompilation.ForService(model, table, page).Count > 0 ||
             FixedRoleCheckboxCompilation.ForService(model, table, page) is not null || FixedRoleAdminNameCompilation.ForPage(model, table, page) is not null) ||
