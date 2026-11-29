@@ -52,7 +52,10 @@ internal static class ForeignValidationRenderer
             .AppendLine($"    private async Task ValidateRelations{page.Source.Id}Async({table.EntityType} entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken{(ImportRenderer.RelationOperationAware(model,table,page)?", RecordMutationOperation? cascadeOperation = null":"")}{SharedCrossTableRenderer.Signature(model,table,page)}{(GlobalCachedParentCompilation.HasCombinedCandidate(model,table,page)?", string? lockedParentId = null":"")}{(mergeParent is not null?", Metarill.Data.Queries.MySqlExactParentCandidate.ImportRecheck? parentRecheck = null, int? mergedCandidate = null":"")}{(GlobalCachedParentCompilation.CanDeferAppendCandidate(model,table,page)?", bool deferParentCandidate = false":"")}{(NonRedundantCrossParentCompilation.UsesRelationParent(model,table,page)?", string? logicalRelationParentId = null":"")})")
             .AppendLine("    {").AppendLine("        await Task.CompletedTask;").Append(SharedCrossTableRenderer.ValidateAll(model,table,page));
         var crossFields=CrossTableWriteCompilation.ForService(model,table,page).SelectMany(plan=>plan.Levels).SelectMany(level=>new[]{level.Id.Source.Id,level.Name.Source.Id}).ToHashSet(StringComparer.Ordinal);
-        var derived = MaterializedDerivedWriteCompilation.ForTable(model, table).Where(binding=>!crossFields.Contains(binding.Storage.Source.Id)).ToArray();
+        var derived = MaterializedDerivedWriteCompilation.ForTable(model, table)
+            .Concat(table.Columns.Select(column => NonRedundantSelectionCompilation.StoredOverrideBinding(model, table, page, column))
+                .OfType<MaterializedDerivedWriteBinding>())
+            .Where(binding=>!crossFields.Contains(binding.Storage.Source.Id)).ToArray();
         var cascadeNames=CascadeTreeWriteCompilation.ForService(model,table,page).Select(plan=>plan.Name.Source.Id).Concat(crossFields).ToHashSet(StringComparer.Ordinal);
         var checkboxCaches=DatabaseCheckboxCompilation.Caches(model,table).ToLookup(binding=>binding.Source.Source.Id);
         var multiReadNames=MultiNameWriteCompilation.ForTable(model,table).Select(binding=>binding.Cache.Source.Id).Concat(MultiSelectCompilation.ForService(model,table,page).Where(multi=>multi.Names is not null).Select(multi=>multi.Names!.Source.Id)).Concat(DatabaseCheckboxCompilation.ForService(model,table,page).Where(def=>def.Names is not null).Select(def=>def.Names!.Source.Id)).Concat(checkboxCaches.SelectMany(group=>group).Select(binding=>binding.Cache.Source.Id)).ToHashSet(StringComparer.Ordinal);
@@ -64,9 +67,10 @@ internal static class ForeignValidationRenderer
                 .AppendLine($"        if ((creating || submitted.Contains({Literal(binding.ForeignKey.Source.ColumnName)})) && entity.{binding.ForeignKey.Property} is null) {{ entity.{binding.Storage.Property} = null; submitted.Add({Literal(binding.Storage.Source.ColumnName)}); }}");
         var constantRelations = RelationCompilation.ForPage(model,page).Concat(RelationCompilation.ForPage(model,page,true)
             .Where(relation=>DerivedRelationNamesCompilation.UsesFixedRead(model,relation)||DerivedRelationNamesCompilation.UsesLogicalPage(relation)||
-                RelationCompilation.HasFixedTargetScope(relation.Target,relation.TargetPage)||relation.ScopedStoredSingle||relation.SharedTextParent is not null||relation.Target.IsGlobal))
-            .DistinctBy(relation=>relation.SourceColumn.Source.Id)
-            .Where(relation=>relation.Conditions is not null||relation.TargetPage.Condition is not null||relation.Target.IsGlobal||
+                RelationCompilation.HasFixedTargetScope(relation.Target,relation.TargetPage)||relation.ScopedStoredSingle||relation.SharedTextParent is not null||relation.Target.IsGlobal||relation.StoredNameWrite))
+            .GroupBy(relation=>relation.SourceColumn.Source.Id)
+            .Select(group=>group.FirstOrDefault(relation=>relation.StoredNameWrite)??group.First())
+            .Where(relation=>relation.Conditions is not null||relation.TargetPage.Condition is not null||relation.Target.IsGlobal||relation.StoredNameWrite||
                 RelationCompilation.HasFixedTargetScope(relation.Target,relation.TargetPage)||relation.ScopedStoredSingle||relation.SharedTextParent is not null||
                 RelationCompilation.HasFixedListIdParent(relation)||
                 DerivedRelationNamesCompilation.UsesSelfTreeExact(relation)||DerivedRelationNamesCompilation.UsesExactSingle(relation))

@@ -35,8 +35,6 @@ internal static class SelectionNameFilterCompilation
                 var changedName=definition.NameField!=baseline.NameField;
                 var multiple=source.Source.ControlKind=="MultiSelectPage";
                 var filterOnly=!page.Readable.Any(column=>column.Source.Id==source.Source.Id);
-                if(changedName&&table.Source.IsRongyu!=0&&!multiple)
-                {Gap("页级nameField改变了稳定辅助列取值，尚未建立同页读取计划。");continue;}
                 if(multiple)
                 {
                     var resolved=MultiSelectCompilation.Resolve(model,table,page,source,forService:filterOnly);
@@ -83,7 +81,8 @@ internal static class SelectionNameFilterCompilation
                 if (ordinaryStoredFilter)
                     _ = SelectionControlDefinition.ResolveTarget(model, source, settings);
                 // 名称须由固定联接、已证明的副本或原普通物理名称列提供。
-                var provenFilterOnly=filterOnly&&(table.Source.IsRongyu==0||multiple||scopedCache||typedStorage||ordinaryStoredFilter);
+                var provenFilterOnly=filterOnly&&(table.Source.IsRongyu==0||multiple||scopedCache||typedStorage||ordinaryStoredFilter||
+                    overrideSelection?.DisplayOverride?.Source.Id==storage.Source.Id);
                 if(filterOnly&&(ExactDataManageValues.IsSensitiveField(name.Source.ColumnName)||
                     ExactDataManageValues.IsSensitiveField(storage.Source.ColumnName)||
                     ManagerCredentialCompilation.IsCredential(target,name)||ManagerCredentialCompilation.IsCredential(table,storage)))
@@ -127,9 +126,9 @@ internal static class SelectionNameFilterCompilation
                 else
                 {
                     if(storage.IsJsonArray||SelectionPageRenderer.Enabled(targetPage)){Gap("单选名称不是标量，或目标页面实际为多选。");continue;}
-                    if(scopedCache)
+                    if(overrideSelection is null&&scopedCache)
                         _=NonRedundantSelectionCompilation.Resolve(model,table,page,source);
-                    else if(!FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(target,targetPage),definition,out var reason))
+                    else if(overrideSelection is null&&!FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(target,targetPage),definition,out var reason))
                     {
                         if (string.IsNullOrWhiteSpace(definition.WhereSql)) { Gap(reason!); continue; }
                         // 原列表按物理名称筛选。合法的独立条件只收紧 Excel 反查，仍须由同一单选编译器证明。

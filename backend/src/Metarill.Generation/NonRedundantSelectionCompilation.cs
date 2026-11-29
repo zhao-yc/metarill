@@ -30,8 +30,9 @@ internal static class NonRedundantSelectionCompilation
             (!table.IsGlobal||target.IsGlobal&&(table.Source.IsRongyu==0||globalCached));
         // 主键展示沿来源外键协议；即使覆盖表级名称也无需新的辅助名称列。
         var displayOverride=idLabel||definition.NameField==baseline.NameField?null:
-            NonRedundantReadCompilation.PageSingleDisplayOverride(model,table,source,target,name)??
-            throw new InvalidOperationException("非冗余单选页级名称必须是同一目标的物理文本，且沿用原辅助属性。");
+            (table.Source.IsRongyu==1?StoredPageNameOverride(model,table,page,source,field,target,name,baseline)?.Storage:
+                NonRedundantReadCompilation.PageSingleDisplayOverride(model,table,source,target,name))??
+            throw new InvalidOperationException("单选页级名称必须是同一目标的物理文本，且沿用原辅助属性。");
         var typedName = DerivedRelationNamesCompilation.IsTypedName(model, table, target, name);
         if (name.Type != "string?" && !typedName && !idLabel)
             throw new InvalidOperationException("非冗余单选目标名称必须是已证明的单值标量。");
@@ -61,6 +62,50 @@ internal static class NonRedundantSelectionCompilation
             !IsDisplay(source,display,name) && !UsesOrdinaryStoredName(model,table,source,display,target,name))
             throw new InvalidOperationException("非冗余单选辅助名称与真实外键、名称路径或类型不一致。");
         return selection;
+    }
+
+    /// <summary>冗余模式保留原表级副本；页级名称只用于选择回执及基于实际目标页的 Excel。</summary>
+    internal static MaterializedDerivedWriteBinding? StoredPageNameOverride(GenerationModel model,TableModel table,PageModel page,
+        ColumnModel source,PageColumnMetadata? settings,TableModel target,ColumnModel name,SelectionControlDefinition baseline)
+    {
+        if (source.IsSystem || source.Type != "long?" || !NonRedundantReadCompilation.Physical(model, table, source) ||
+            name.Source.ControlKind == "FileLibrary" ||
+            Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(name.Source.ColumnName) ||
+            GenerationModel.Enabled(name.Source.Extra,"isJoinColumn") ||
+            !NonRedundantReadCompilation.Physical(model, target, name) || name.Type != "string?" ||
+            target.Source.YzProjectId != model.Catalog.YzProjectId ||
+            target.Source.IsView != 0 || target.Source.IsFunctionTable != 0)
+            return null;
+        var original = target.Columns.SingleOrDefault(column => column.Source.ColumnName == baseline.NameField);
+        var storage = SelectionDisplayFieldCompilation.Resolve(table, source);
+        if (original is null || original == name || original.IsJsonArray || original.Source.ControlKind == "FileLibrary" ||
+            ManagerCredentialCompilation.IsCredential(target, original) ||
+            Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(original.Source.ColumnName) ||
+            !UsesOrdinaryStoredName(model, table, source, storage, target, original) ||
+            page.Readable.Contains(source) && !page.Readable.Contains(storage))
+            return null;
+        _ = SelectionControlDefinition.ResolveTarget(model, source, settings);
+        return new(storage, source, target, original);
+    }
+
+    /// <summary>按实际来源页证明保存需要的表级名称，只按原单选范围重算已提交关联。</summary>
+    internal static MaterializedDerivedWriteBinding? StoredOverrideBinding(GenerationModel model, TableModel table, PageModel page, ColumnModel source)
+    {
+        if (table.Source.IsRongyu != 1 || table.Source.IsFunctionTable != 0 || table.Source.IsView != 0 ||
+            table.IsGlobal || source.Source.ControlKind != "SelectPage" ||
+            !page.Readable.Contains(source) && !page.Searchable.Contains(source))
+            return null;
+        var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigColumnId == source.Source.Id &&
+            field.ConfigPageId == page.Source.Id);
+        if (settings is null || string.IsNullOrWhiteSpace(settings.Extra.GetValueOrDefault("controlDetail").ToString()))
+            return null;
+        var baseline = SelectionControlDefinition.Resolve(source, null);
+        var effective = SelectionControlDefinition.Resolve(source, settings);
+        if (effective.NameField == baseline.NameField ||
+            ForeignValidationRenderer.Target(model, source) is not { } target ||
+            target.Columns.SingleOrDefault(column => column.Source.ColumnName == effective.NameField) is not { } name)
+            return null;
+        return StoredPageNameOverride(model, table, page, source, settings, target, name, baseline);
     }
 
     /// <summary>普通同项目冗余字段的既有文本名称可供展示和筛选，无需登记为自动联接或维护副本。</summary>

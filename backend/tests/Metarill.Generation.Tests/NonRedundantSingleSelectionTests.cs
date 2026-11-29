@@ -56,7 +56,8 @@ public sealed class NonRedundantSingleSelectionTests
         if(scenario=="arrayName")catalog.ConfigColumns.Single(column=>column.Id=="24").ControlKind="FileLibrary";
         if(scenario=="targetHidden"){var field=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="24");field.IsEdit=0;field.IsShow=0;}
         if(scenario=="scope")catalog.ConfigColumns.Single(column=>column.Id=="15").ControlDetail="{\"pageId\":\"201\",\"nameField\":\"name\",\"whereSql\":\"name=@parent_id\"}";
-        if(scenario=="nameOverride")catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="101"&&field.ConfigColumnId=="15").Extra["controlDetail"]=JsonSerializer.SerializeToElement("{\"nameField\":\"notes\"}");
+        // B366 已允许开放的物理文本覆盖，应拒绝的是目标页不存在的名称。
+        if(scenario=="nameOverride")catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="101"&&field.ConfigColumnId=="15").Extra["controlDetail"]=JsonSerializer.SerializeToElement("{\"nameField\":\"missing_name\"}");
         if(scenario=="foreignTarget")catalog.ConfigColumns.Single(column=>column.Id=="15").LinkConfigTableId="3";
         var directory=Path.Combine(Path.GetTempPath(),"metarill-nonred-single-reject",Guid.NewGuid().ToString("N"));Assert.Throws<InvalidOperationException>(()=>new CSharpGenerator().Generate(catalog,directory,"Example.NonRedSingle"));Assert.False(Directory.Exists(directory));
     }

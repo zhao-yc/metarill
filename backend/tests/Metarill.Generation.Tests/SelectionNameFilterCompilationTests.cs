@@ -86,11 +86,76 @@ public sealed class SelectionNameFilterCompilationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
-    /// <summary>原单选仅在筛选区开放时，查询使用已有物理名称列且两列都不出现在页面响应。</summary>
+    /// <summary>普通冗余单选切换页级简称后，回执与 Excel 用简称，原持久化名称键继续服务列表。</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Physical_single_filter_only_uses_stored_name_without_projecting_it(bool sameTableOverride)
+    public async Task Redundant_single_page_name_override_preserves_stored_list_and_matches_excel(bool overwrite)
+    {
+        const string ns = "Example.StoredSinglePageName";
+        var catalog = PublishedScalarCatalog();
+        var sourcePage = catalog.ConfigPages.Single(page => page.Id == "101");
+        sourcePage.IsImport = sourcePage.IsExport = 1;
+        sourcePage.Extra["exportMethod"] = JsonSerializer.SerializeToElement(overwrite ? "edit" : "list");
+        sourcePage.Extra["importMethod"] = JsonSerializer.SerializeToElement(overwrite ? "OverWriteByFirstColumn" : "OnlyNew");
+        var targetPage = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(catalog.ConfigPages.Single(page => page.Id == "201")))!;
+        targetPage.Id = "202";
+        catalog.ConfigPages.Add(targetPage);
+        catalog.ConfigColumns.Add(new() { Id = "205", ConfigTableId = "2", ColumnName = "short_name", LogicalType = "string",
+            YzProjectId = catalog.YzProjectId });
+        catalog.ConfigPageColumns.Add(new() { Id = "2205", ConfigPageId = "202", ConfigColumnId = "205",
+            YzProjectId = catalog.YzProjectId, IsShow = 1 });
+        var settings = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == "21");
+        settings.Extra["controlDetail"] = JsonSerializer.SerializeToElement(
+            """{"pageId":"202","nameField":"short_name","whereSql":"short_name <> '停用'"}""");
+
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(table => table.Source.Id == "1");
+        var page = table.Pages.Single();
+        var plan = SelectionNameFilterCompilation.ForPage(model, table, page);
+        Assert.Empty(plan.Gaps);
+        var binding = Assert.Single(plan.Bindings);
+        Assert.Equal("groupName", binding.FilterKey);
+        Assert.Equal(SelectionNameFilterKind.ScalarLike, binding.Kind);
+        var relation = Assert.Single(RelationCompilation.ForPage(model, page, forExcel: true));
+        Assert.Equal("202", relation.TargetPage.Source.Id);
+        Assert.Equal("short_name", relation.NameColumn.Source.ColumnName);
+        Assert.True(relation.StoredNameWrite);
+        Assert.NotNull(relation.ImportCondition);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-stored-single-page-name");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var package = new ApplicationPackager().Create(catalog, directory, ns, NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            var frontend = Path.Combine(directory, "frontend/pages/yzp");
+            var detail = await File.ReadAllTextAsync(Path.Combine(frontend, "customer-detail-101.vue"));
+            Assert.Contains("group_item-list-202.vue", detail);
+            Assert.Contains("this.entity.groupName=row.shortName;", detail);
+            var service = await File.ReadAllTextAsync(Path.Combine(directory, "backend/generated/Services/CustomerService.g.cs"));
+            Assert.Contains("StringNameQuery.ApplyLike(session, query, entity => entity.GroupName, value)", service);
+            Assert.Contains("row.ShortName==label", service);
+            Assert.Contains("Name = entity.ShortName", service);
+            Assert.Contains("single_control_import_101_21", service);
+            Assert.Matches(@"entity\.GroupName = derivedRows\d+\[0\]\.Name", service);
+            Assert.Contains("entity.GroupName = null; submitted.Add(\"group_name\")", service);
+            Assert.Matches(@"var relationQuery\d+ = await OptionsScope101_21Async", service);
+            await RunProbe(directory, "scalar");
+            if (!overwrite)
+                foreach (var operation in new[] { "restore", "build" })
+                    await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>原单选仅在筛选区开放时，查询使用已有物理名称列且两列都不出现在页面响应。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Physical_single_filter_only_uses_stored_name_without_projecting_it(bool sameTableOverride, bool changeName)
     {
         var catalog = PublishedScalarCatalog();
         var source = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == "21");
@@ -103,7 +168,15 @@ public sealed class SelectionNameFilterCompilationTests
             catalog.ConfigPages.Add(alternate);
             catalog.ConfigPageColumns.Add(new() { Id = "2202", ConfigPageId = "202", ConfigColumnId = "202",
                 YzProjectId = catalog.YzProjectId, IsShow = 1 });
-            source.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"202"}""");
+            if (changeName)
+            {
+                catalog.ConfigColumns.Add(new() { Id = "205", ConfigTableId = "2", ColumnName = "short_name",
+                    LogicalType = "string", YzProjectId = catalog.YzProjectId });
+                catalog.ConfigPageColumns.Add(new() { Id = "2205", ConfigPageId = "202", ConfigColumnId = "205",
+                    YzProjectId = catalog.YzProjectId, IsShow = 1 });
+            }
+            source.Extra["controlDetail"] = JsonSerializer.SerializeToElement(changeName
+                ? """{"pageId":"202","nameField":"short_name"}""" : """{"pageId":"202"}""");
         }
         const string ns = "Example.PhysicalSingleFilterOnly";
         var model = GenerationModel.Create(catalog, ns);
@@ -120,7 +193,7 @@ public sealed class SelectionNameFilterCompilationTests
             target.Extra["type"] = JsonSerializer.SerializeToElement(0);
             var invalid = GenerationModel.Create(catalog, ns);
             var invalidTable = invalid.Tables.Single(item => item.Source.Id == "1");
-            Assert.Contains("目标页面必须是单选页",
+            Assert.Contains(changeName ? "目标必须是原type=1单选页" : "目标页面必须是单选页",
                 Assert.Single(SelectionNameFilterCompilation.ForPage(invalid, invalidTable, invalidTable.Pages.Single()).Gaps).Reason);
             target.Extra["type"] = JsonSerializer.SerializeToElement(1);
         }

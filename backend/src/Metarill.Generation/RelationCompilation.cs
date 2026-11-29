@@ -22,6 +22,7 @@ internal sealed record RelationModel(ColumnModel SourceColumn, TableModel Target
     internal IReadOnlyList<ColumnModel> IndependentOrder { get; init; } = [];
     internal RelationConditionModel? ImportCondition { get; init; }
     internal bool ExcelOnly { get; init; }
+    internal bool StoredNameWrite { get; init; }
     internal bool CompoundGlobalSource { get; init; }
     internal bool FunctionForm { get; init; }
     internal ColumnModel? FunctionParentBusinessKey { get; init; }
@@ -75,8 +76,10 @@ internal static class RelationCompilation
         var imported = forExcel && ImportRenderer.Enabled(page) && ImportRenderer.Mode(page) != "custom" ? ImportRenderer.Columns(page) : [];
         bool ExcelSelection(ColumnModel column) => forExcel && owner.Source.IsRongyu == 1 && !column.IsSystem &&
             column.Source.ControlKind == "SelectPage" && (imported.Contains(column) || ExportRenderer.IncludesColumn(page, column));
+        bool StoredNameWrite(ColumnModel column) => (forService || forExcel) &&
+            NonRedundantSelectionCompilation.StoredOverrideBinding(model, owner, page, column) is not null;
         // 系统项目上下文保留既有List等接线，新缓存能力不额外追加隐藏候选或授权依赖。
-        var candidates = forService && !functionForm ? owner.Columns.Where(column=>FixedParentRelationCompilation.HasDeclaration(column)||owner.Source.IsRongyu==0&&column.Source.ControlKind=="SelectPage"||!column.IsSystem&&(DerivedRelationNamesCompilation.DeclaredSource(model,column)||FixedListTarget(model,page,column)||FixedSelectionTarget(model,page,column,includeExact:true)||(column.Source.ControlKind is "List" or "SelectPage")&&ForeignValidationRenderer.Target(model,column)?.IsGlobal==true)||ExcelSelection(column)) : CandidateColumns(model,page);
+        var candidates = forService && !functionForm ? owner.Columns.Where(column=>FixedParentRelationCompilation.HasDeclaration(column)||owner.Source.IsRongyu==0&&column.Source.ControlKind=="SelectPage"||!column.IsSystem&&(DerivedRelationNamesCompilation.DeclaredSource(model,column)||FixedListTarget(model,page,column)||FixedSelectionTarget(model,page,column,includeExact:true)||(column.Source.ControlKind is "List" or "SelectPage")&&ForeignValidationRenderer.Target(model,column)?.IsGlobal==true)||ExcelSelection(column)||StoredNameWrite(column)) : CandidateColumns(model,page);
         if (scopeSourceId is not null) candidates = owner.Columns.Where(column => column.Source.Id == scopeSourceId);
         foreach (var source in candidates)
         {
@@ -86,8 +89,9 @@ internal static class RelationCompilation
                 (owner.Source.IsRongyu == 0 || !source.IsSystem && (ForeignValidationRenderer.Target(model,source)?.IsGlobal == true ||
                     DerivedRelationNamesCompilation.DeclaredSource(model,source) || FixedSelectionTarget(model,page,source,includeExact:forService)));
             var excelSelection = ExcelSelection(source);
+            var storedNameWrite = StoredNameWrite(source);
             var excelOnly = !standard && excelSelection;
-            if ((!standard && !excelOnly) || FixedOptionCatalogCompilation.Resolve(model, page, source).Declared) continue;
+            if ((!standard && !excelOnly && !storedNameWrite) || FixedOptionCatalogCompilation.Resolve(model, page, source).Declared) continue;
             var field = model.Catalog.ConfigPageColumns.SingleOrDefault(candidate => candidate.ConfigPageId == page.Source.Id && candidate.ConfigColumnId == source.Source.Id);
             var root = Definition(source.Source.ControlDetail);
             var overlay = Definition(field?.Extra.GetValueOrDefault("controlDetail").ToString() ?? "");
@@ -397,8 +401,9 @@ internal static class RelationCompilation
                 ControlParentPageId = controlParentPageId,
                 ImportCondition = selection?.ImportCondition,
                 ExcelOnly = excelOnly,
+                StoredNameWrite = storedNameWrite,
                 CompoundGlobalSource = fixedParent is {Global:true}&&sourceBinding is {AdditionalColumns.Count:>0},
-                ExcelTargetExact = excelSelection && ExactDataManageCompilation.Declared(targetPage)
+                ExcelTargetExact = (excelSelection || storedNameWrite) && ExactDataManageCompilation.Declared(targetPage)
             };
             // 中间页的目标绑定只复用关系定义；外层计划随后编译完整的名称，避免孙级名称校验反复进入同一页。
             if (scopeSourceId is null && relation.IndependentOrder.Count > 0)
