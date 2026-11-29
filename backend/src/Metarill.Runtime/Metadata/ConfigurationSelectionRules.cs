@@ -212,13 +212,20 @@ internal static class ConfigurationSelectionRules
     }
 
     /// <summary>主键由目标页隐式返回。其它字段须有同项目活动映射并参与列表或详情投影。</summary>
-    private static async Task RequireProjectedDisplayFieldAsync(SqlRowStore store, long project, TableMetadata table,
+    private static Task RequireProjectedDisplayFieldAsync(SqlRowStore store, long project, TableMetadata table,
         long pageId, ColumnMetadata display, ColumnMetadata[] columns, CancellationToken token)
     {
         var error = "选择页目标页面未开放读取显示字段：" + display.ColumnName;
         if (display.IsVirtualColumn != 0 || table.IsRongyu == 0 && display.ControlKind is ("Title" or "Tab") &&
             MetadataStoragePolicy.Compile(table, columns).Kind(display) == MetadataFieldStorage.Layout)
             throw new BusinessRuleException(error);
+        return RequirePageDisplayProjectionAsync(store, project, pageId, display, error, token);
+    }
+
+    /// <summary>单选和下拉共用目标页的可见字段查询，主键由生成页面直接开放。</summary>
+    internal static async Task RequirePageDisplayProjectionAsync(SqlRowStore store, long project,
+        long pageId, ColumnMetadata display, string error, CancellationToken token)
+    {
         if (display.ColumnName == "id") return;
         if (!long.TryParse(display.Id, NumberStyles.None, CultureInfo.InvariantCulture, out var fieldId))
             throw new BusinessRuleException(error);

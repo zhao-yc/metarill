@@ -300,6 +300,8 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         await Save("config_column", 21, new() { ["link_config_page_id"] = 32L });
         f.Add("config_page", Row(("id",35L),("yz_project_id",1L),("config_table_id",11L),("name","另一个页面")));
+        // 两页都公开同一个名称，单独核对级联拒绝切换已绑定的字典页。
+        AddSelectionProjection(f, 77, 35, 62);
         var stored = f.Snapshot();
         var wrongPage = await Assert.ThrowsAsync<BusinessRuleException>(() =>
             Save("config_page_column", 41, new() { ["control_detail"] = """{"pageId":"35"}""" }));
@@ -1374,6 +1376,106 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(definition,SqlRowStore.Text(source,"control_detail"));
     }
 
+
+    /// <summary>同表其他页的可见字段不能替代实际下拉目标页。</summary>
+    [Theory]
+    [InlineData("table")]
+    [InlineData("overlay")]
+    [InlineData("legacy")]
+    [InlineData("batch")]
+    public async Task List_configuration_checks_visibility_on_its_explicit_target_page(string entry)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = 0;
+        f.Get("config_page_column", 70)["is_in_grid"] = 0;
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 11L), ("type", 0)));
+        AddSelectionProjection(f, 74, 36, 62);
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = """{"tableId":"11","nameField":"id"}""";
+        if (entry == "legacy") source["link_config_page_id"] = 32L;
+
+        if (entry == "batch")
+        {
+            var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+            var request = JsonSerializer.SerializeToElement(new { config_table_id = "10", content =
+                JsonSerializer.Serialize(new[] { new { name = "部门", columnName = "department_id", columnType = "bigint",
+                    controlKind = "List", controlDetail = new { pageId = "32", nameField = "name" } } }) });
+            var before = f.Snapshot();
+            var preview = await workbench.PreviewBatchColumnsAsync(request);
+            Assert.False(preview.Valid);
+            Assert.Contains("目标页面未开放读取显示字段", Assert.Single(preview.Rows[0].Errors).Message);
+            await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(request));
+            Assert.Equal(before, f.Snapshot());
+            f.Get("config_page_column", 70)["is_in_edit"] = 1;
+            Assert.True((await workbench.PreviewBatchColumnsAsync(request)).Valid);
+            await workbench.SaveBatchColumnsAsync(request);
+            Assert.Contains(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == "department_id");
+            return;
+        }
+
+        var (table, id) = entry == "overlay" ? ("config_page_column", 40L) : ("config_column", 20L);
+        var detail = entry == "legacy" ? """{"tableId":"11","nameField":"name"}""" : """{"pageId":"32","nameField":"name"}""";
+        var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
+        Task<bool> Save() => f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+            return true;
+        });
+        var previous = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Save);
+        Assert.Contains("目标页面未开放读取显示字段", error.Message);
+        Assert.Equal(previous, f.Snapshot());
+        f.Get("config_page_column", 70)["is_in_edit"] = 1;
+        await Save();
+        Assert.Equal(detail, SqlRowStore.Text(f.Get(table, id), "control_detail"));
+    }
+
+    /// <summary>保留由生成器按来源控件投影的辅助名称，避免要求重复登记页面字段。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task List_configuration_keeps_generated_display_candidates(bool globalCache)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_table", 11)["is_rongyu"] = 1;
+        string name;
+        if (globalCache)
+        {
+            f.Get("config_table", 11)["scope_kind"] = "global";
+            f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", "party_id"), ("logical_type", "int64"), ("control_kind", "List")));
+            name = "party_short_name";
+            f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", name), ("logical_type", "string"), ("is_join_column", 1),
+                ("column_full_name", "party.short_name")));
+        }
+        else
+        {
+            f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", "department_id"), ("logical_type", "int64"), ("control_kind", "CascadeTree"),
+                ("control_detail", RootCascadeDetail)));
+            name = "country_name";
+            f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", name), ("logical_type", "string")));
+        }
+        AddSelectionProjection(f, 74, 32, 63);
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = """{"tableId":"11","nameField":"id"}""";
+        var detail = JsonSerializer.Serialize(new { pageId = "32", nameField = name });
+        var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
+        await f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, patch));
+            return true;
+        });
+        Assert.Equal(detail, SqlRowStore.Text(f.Get("config_page_column", 40), "control_detail"));
+    }
 
     [Fact]
     public async Task Batch_list_keeps_page_binding_and_explicit_clear_of_order()

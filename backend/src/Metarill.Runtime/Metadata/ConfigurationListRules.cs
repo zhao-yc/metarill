@@ -21,12 +21,31 @@ internal static class ConfigurationListRules
         var target = await ResolveTargetAsync(store, project, source, definition, token);
         var (display, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
             Id(target.Id, "目标数据表"), definition.NameField, "下拉列表", token);
-        var joined = display.Extra.GetValueOrDefault("isJoinColumn");
-        if (display.IsVirtualColumn != 0 || MetadataStoragePolicy.IsLayoutField(target, display.ControlKind,
-            joined.ValueKind == JsonValueKind.True || joined.ToString() == "1"))
+        var join = display.Extra.GetValueOrDefault("isJoinColumn");
+        var joined = join.ValueKind == JsonValueKind.True || join.ToString() == "1";
+        if (display.IsVirtualColumn != 0 || MetadataStoragePolicy.IsLayoutField(target, display.ControlKind, joined))
             throw new BusinessRuleException("下拉列表显示字段必须可读取：" + definition.NameField);
+        if (definition.PageId.Length > 0 && !MayHaveGeneratedDisplayProjection(target, display, columns, joined))
+            await ConfigurationSelectionRules.RequirePageDisplayProjectionAsync(store, project, Id(definition.PageId, "目标页面"),
+                display, "下拉目标页面未开放读取显示字段：" + display.ColumnName, token);
         RequireOrderFields(target, columns, definition.Order);
         return new(target, definition.NameField);
+    }
+
+    /// <summary>级联层和全局名称副本可由可见来源控件加入页面，实际依赖继续由生成器证明。</summary>
+    private static bool MayHaveGeneratedDisplayProjection(TableMetadata target, ColumnMetadata display,
+        IReadOnlyList<ColumnMetadata> columns, bool joined)
+    {
+        if (ConfigurationCascadeRules.CanBeManagedColumn(display.ColumnName) &&
+            ConfigurationCascadeRules.ExistingManagedColumns(columns).ContainsKey(display.ColumnName))
+            return true;
+        if (!joined || target.IsRongyu != 1 || !GlobalCrossTableTarget.Declared(target)) return false;
+
+        var path = display.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
+        return path.Length == 2 && columns.Any(column => column.ControlKind is ("List" or "SelectPage") &&
+            column.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
+            (column.ColumnName == path[0] + "_id" || column.ColumnName == path[0]) &&
+            display.ColumnName == column.ColumnName[..^3] + "_" + path[1]);
     }
 
     /// <summary>在当前项目事务中保护仍会存在的下拉显示和排序字段。</summary>
