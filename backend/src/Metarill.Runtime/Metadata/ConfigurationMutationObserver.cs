@@ -142,9 +142,9 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         await ValidateCascadeColumnAsync(context, project, tables[0], row, type, cascade, token);
         var controlKind = SqlRowStore.Text(row, "control_kind");
         if (ConfigurationSelectionRules.Applies(controlKind) &&
-            (context.IsCreate || context.SubmittedFields.Keys.Any(key => key is "control_kind" or "control_detail" or "link_config_page_id")))
-            await ConfigurationSelectionRules.ValidateAsync(store, project, controlKind, SqlRowStore.Text(row, "control_detail"),
-                null, SqlRowStore.Text(row, "link_config_page_id"), token);
+            (context.IsCreate || context.SubmittedFields.Keys.Any(key =>
+                key is "control_kind" or "control_detail" or "link_config_page_id" or "link_config_table_id" or "join_table")))
+            await ConfigurationSelectionRules.ValidateAsync(store, project, MetadataRepository.DecodeRow<ColumnMetadata>(row), null, token);
         if (SqlRowStore.Text(row, "control_kind") == "List" &&
             (context.IsCreate || context.SubmittedFields.Keys.Any(key =>
                 key is "control_kind" or "control_detail" or "link_config_page_id" or "link_config_table_id" or "join_table")))

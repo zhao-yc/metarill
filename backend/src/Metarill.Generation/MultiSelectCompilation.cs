@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 
 namespace Metarill.Generation;
@@ -97,17 +96,20 @@ internal static class MultiSelectCompilation
         if (!forService && !page.Readable.Any(column => column.Source.Id == source.Source.Id)) return Gap("来源页未开放ID字段，无法形成完整字段合同。");
         try
         {
-            var root = Read(source.Source.ControlDetail);
             var field = rootDefinition ? null : model.Catalog.ConfigPageColumns.SingleOrDefault(candidate => candidate.ConfigPageId == page.Source.Id && candidate.ConfigColumnId == source.Source.Id);
-            var overlay = Read(field?.Extra.GetValueOrDefault("controlDetail").ToString() ?? "");
-            string Value(string key, string fallback = "") { var value = Scalar(overlay, key); if (string.IsNullOrWhiteSpace(value)) value = Scalar(root, key); return string.IsNullOrWhiteSpace(value) ? fallback : value; }
-            var pageId = Value("pageId", source.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString());
+            var linkedPage = source.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+            var root = SelectionControlDetail.Resolve(source.Source.ControlDetail, null, linkedPage);
+            var effective = field is null ? root : SelectionControlDetail.Resolve(source.Source.ControlDetail,
+                field.Extra.GetValueOrDefault("controlDetail").ToString(), linkedPage);
+            var pageId = effective.PageId;
             var target = model.Tables.SingleOrDefault(candidate => candidate.Pages.Any(targetPage => targetPage.Source.Id == pageId));
             var targetPage = target?.Pages.Single(candidate => candidate.Source.Id == pageId);
             if (target is null || target.Source.IsFunctionTable == 1 || targetPage is null || !SelectionPageRenderer.Enabled(targetPage)) return Gap("目标必须是已声明的type=2多选页面。");
-            if (!string.IsNullOrWhiteSpace(source.Source.LinkConfigTableId) && source.Source.LinkConfigTableId != target.Source.Id) return Gap("目标页与声明关联表不一致。");
+            if (!root.MatchesTarget(source.Source, effective, target.Source) ||
+                root.PageId.Length > 0 && !target.Pages.Any(candidate => candidate.Source.Id == root.PageId))
+                return Gap("目标页与声明关联表不一致。");
             if (!target.IsGlobal && !target.Columns.Any(column => column.Source.ColumnName == "yz_project_id")) return Gap("目标未声明项目归属或明确全局范围。");
-            var name = target.Columns.SingleOrDefault(column => column.Source.ColumnName == Value("nameField", "name"));
+            var name = target.Columns.SingleOrDefault(column => column.Source.ColumnName == effective.NameField);
             // R1全局名称副本必须通过完整发布证明，普通物理Join与任意缓存继续拒绝。
             var globalCachedName=name is not null&&target.IsGlobal&&NonRedundantReadCompilation.Physical(model,target,name)&&
                 GlobalPhysicalRelationValue.IsPublishedScalar(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source);
@@ -118,9 +120,7 @@ internal static class MultiSelectCompilation
                 allowSparseTarget:true,allowCompoundSource:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,targetPage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
-            var baselineName=Scalar(root,"nameField");
-            if(string.IsNullOrWhiteSpace(baselineName))baselineName="name";
-            var changedName=baselineName!=name.Source.ColumnName;
+            var changedName=root.NameField!=name.Source.ColumnName;
             // 非冗余字典的名称副本与 ID 校验共用实际范围锁读。
             var globalExactRead=(table.Source.IsRongyu==0&&(table.IsGlobal||changedName)||
                 table.Source.IsRongyu==1&&target.Source.IsRongyu==0)&&
@@ -137,8 +137,7 @@ internal static class MultiSelectCompilation
                 return Gap("共用文本父键的多选需要已证明的标量名称和发布页面条件。");
 
             if(!functionForm&&(scoped||derived))DerivedMultiNamesCompilation.Require(model,table,target,targetPage,name,exactTarget);
-            var fixedPage=Scalar(root,"pageId");
-            if(fixedPage.Length==0)fixedPage=source.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+            var fixedPage=root.PageId;
             var pageOverride=pageId!=fixedPage;
             if(sharedTextParent is not null&&pageOverride)return Gap("共用文本父键的多选需沿用表级候选页。");
             // 实时名称绑定实际候选页。普通备用页仍须证明同项目，但无需套用默认字典的固定条件。
@@ -152,7 +151,7 @@ internal static class MultiSelectCompilation
             if(!functionForm&&pageOverride&&!pageRead&&(scoped||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate))))
                 return Gap("限定范围的目标页必须与表级读取和缓存绑定一致。");
             var query=FixedPageQueryCompilation.For(target,targetPage);
-            var definition=new SelectionControlDefinition(pageId,name.Source.ColumnName,Value("buttonText"),Value("whereSql"),"");
+            var definition=new SelectionControlDefinition(pageId,name.Source.ColumnName,effective.ButtonText,effective.WhereSql,"");
             RelationConditionModel? importCondition=null;
             if(!FixedPageQueryCompilation.TryProveSelection(model.Catalog,query,definition,out _))
             {
@@ -164,7 +163,7 @@ internal static class MultiSelectCompilation
                 if(condition.HasLogicalFields)DerivedMultiNamesCompilation.ValidateLogicalImport(model,target,targetPage,name,condition,exactTarget);
                 importCondition=condition;
             }
-            if (!FixedPageQueryCompilation.MatchesDefaultOrder(query, Value("orderBy")))
+            if (!FixedPageQueryCompilation.MatchesDefaultOrder(query, effective.OrderBy))
                 return Gap("控件排序与目标页有效默认排序不一致。");
             TableModel Parent(ColumnModel column) => model.Tables.Single(candidate => !string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId) ? candidate.Source.Id == column.Source.LinkConfigTableId : candidate.Source.TableName + "_id" == column.Source.ColumnName);
             // 非冗余跨表祖先列按固定层位归属实际父表，列前缀与真实表名可以不同。
@@ -250,7 +249,7 @@ internal static class MultiSelectCompilation
                 // 功能表没有来源业务行，直接沿实际发布字典页的父键协议读取候选及已选值。
                 var textParent = CrossTableReadCompilation.TextSourceParent(model, target, targetPage) is not null;
                 return new(new(source, target, targetPage, name, name.IsId ? null : SelectionDisplayFieldCompilation.FunctionFormNames(table, source, name), same,
-                    targetField, targetParents, Value("buttonText", "选择"))
+                    targetField, targetParents, effective.ButtonText)
                     { GlobalParent = scopedParent?.Global == true, FunctionTextParent = textParent }, null);
             }
 
@@ -274,7 +273,7 @@ internal static class MultiSelectCompilation
                 usesNameOverride=changedName&&!name.IsId;
                 if(usesNameOverride&&!target.IsGlobal)
                 {
-                    var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==baselineName);
+                    var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==root.NameField);
                     if(names is null||baseline is null||
                         !PhysicalTextLabel(model,target,baseline)||!PhysicalTextLabel(model,target,name))
                         return Gap("页级名称必须为同一项目内目标的物理文本，沿用表级名称数组。");
@@ -308,7 +307,7 @@ internal static class MultiSelectCompilation
             }
             // R1派生数组不能只证明候选：同一根定义还须取得数据层缓存证明，Full报告与实际发布保持一致。
             if(table.Source.IsRongyu==1&&names is not null&&(scoped||derived))Metarill.Data.Relations.DerivedCrossTableCaches.Validate(model.Catalog,[new(table.Source.Id,source.Source.Id,target.Source.Id,name.Source.Id,names.Source.Id,true)],[]);
-            return new(new(source, target, targetPage, name, names, same, targetField, targetParents, Value("buttonText", "选择"))
+            return new(new(source, target, targetPage, name, names, same, targetField, targetParents, effective.ButtonText)
                 {
                     LogicalSourceParent=logicalSourceParent,
                     SharedTextParent=sharedTextParent,
@@ -342,15 +341,4 @@ internal static class MultiSelectCompilation
             MultiNameStorageColumns.IsDerivedScalarLabel(target.Source,name.Source,storage)||
             GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,storage,target.Source,name.Source);
     }
-
-    /// <summary>重复键、数组配置或复杂映射值必须拒绝，未知合法键保持在原元数据。</summary>
-    private static JsonObject Read(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return new();
-        using var doc = JsonDocument.Parse(text);
-        if (doc.RootElement.ValueKind != JsonValueKind.Object || doc.RootElement.EnumerateObject().Select(property => property.Name).Distinct(StringComparer.Ordinal).Count() != doc.RootElement.EnumerateObject().Count()) throw new InvalidOperationException("控件明细必须为无重复键对象。");
-        return JsonNode.Parse(text)!.AsObject();
-    }
-    /// <summary>只解释原协议中的标量配置，不执行脚本或SQL。</summary>
-    private static string Scalar(JsonObject source, string key) => source[key] is null ? "" : source[key]!.GetValueKind() is JsonValueKind.String or JsonValueKind.Number ? source[key]!.ToString() : throw new InvalidOperationException("控件映射字段必须为标量。");
 }

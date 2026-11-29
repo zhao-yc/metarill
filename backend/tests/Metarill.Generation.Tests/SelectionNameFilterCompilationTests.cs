@@ -90,12 +90,33 @@ public sealed class SelectionNameFilterCompilationTests
     [Theory]
     [InlineData("legacy")]
     [InlineData("overlay")]
+    [InlineData("sameTable")]
     [InlineData("missing")]
+    [InlineData("crossTable")]
+    [InlineData("wrongHint")]
     public async Task Full_single_selection_resolves_the_same_published_page_as_original_popup(string scenario)
     {
         var catalog = PublishedScalarCatalog();
         var source = catalog.ConfigColumns.Single(column => column.Id == "21");
         var settings = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == source.Id);
+        var alternatePage = scenario is "sameTable" or "crossTable";
+        if (alternatePage)
+        {
+            catalog.ConfigPages.Add(new()
+            {
+                Id = "301", ConfigTableId = scenario == "crossTable" ? "1" : "2", YzProjectId = catalog.YzProjectId,
+                YzAdminTypeId = "5", WhereSql = "yz_project_id=@current_yz_project_id",
+                Extra = new() { ["type"] = JsonSerializer.SerializeToElement(1) }
+            });
+            var name = catalog.ConfigColumns.Single(column => column.ConfigTableId == (scenario == "crossTable" ? "1" : "2") && column.ColumnName == "name");
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = "1301", ConfigPageId = "301", ConfigColumnId = name.Id, IsShow = 1, YzProjectId = catalog.YzProjectId
+            });
+            // 普通弹窗仍要保证目标一致，即使本字段未配置列表名称筛选。
+            settings.Extra.Remove("isSearch");
+            if (scenario == "crossTable") source.LinkConfigTableId = "";
+        }
         if (scenario == "legacy")
         {
             source.ControlDetail = "";
@@ -105,7 +126,13 @@ public sealed class SelectionNameFilterCompilationTests
         else
         {
             if (scenario == "overlay") source.ControlDetail = "";
-            settings.Extra["controlDetail"] = JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new { pageId = scenario == "missing" ? "999" : "201" }));
+            settings.Extra["controlDetail"] = JsonSerializer.SerializeToElement(scenario switch
+            {
+                "missing" => """{"pageId":"999"}""",
+                "sameTable" or "crossTable" => """{"pageId":"301"}""",
+                "wrongHint" => """{"tableId":"1"}""",
+                _ => """{"pageId":"201"}"""
+            });
         }
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-popup-source");
@@ -114,7 +141,7 @@ public sealed class SelectionNameFilterCompilationTests
         {
             var packager = new ApplicationPackager();
             var sourceRoot = NonRedundantApplicationFixture.Root();
-            if (scenario == "missing")
+            if (scenario is "missing" or "crossTable" or "wrongHint")
             {
                 var error = Assert.Throws<InvalidOperationException>(() => packager.Create(catalog, directory, "Example.PublishedSingle", sourceRoot));
                 Assert.Contains("目标关系尚未完成移植", error.Message);
@@ -125,7 +152,7 @@ public sealed class SelectionNameFilterCompilationTests
             var package = packager.Create(catalog, directory, "Example.PublishedSingle", sourceRoot);
             Assert.True(package.FrontendIncluded);
             var detail = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-101.vue"));
-            Assert.Contains("@/pages/yzp/group_item-list-201.vue", detail);
+            Assert.Contains(scenario == "sameTable" ? "@/pages/yzp/group_item-list-301.vue" : "@/pages/yzp/group_item-list-201.vue", detail);
             Assert.Contains("@onPopSelect=\"onPopSelect21\"", detail);
             Assert.Contains("selected-name-field=\"name\"", detail);
             Assert.Contains(":selectedIds=\"entity.groupId\"", detail);

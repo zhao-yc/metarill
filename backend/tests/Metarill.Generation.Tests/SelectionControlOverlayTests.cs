@@ -27,6 +27,35 @@ public sealed class SelectionControlOverlayTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
+    /// <summary>多选发布按原关联页限制目标表，并拒绝缓存配置中冲突的表标识。</summary>
+    [Theory]
+    [InlineData("""{"tableId":"3","table":"relation_target"}""", true)]
+    [InlineData("""{"tableId":"2"}""", false)]
+    [InlineData("""{"pageId":"101"}""", false)]
+    public void Multi_selection_release_uses_the_same_target_table(string overlay, bool valid)
+    {
+        var catalog = RedundantMultiNameCacheTests.Published(GeneratedMultiSelectContractTests.Catalog());
+        var column = catalog.ConfigColumns.Single(item => item.Id == "25");
+        column.LinkConfigTableId = "";
+        column.ControlDetail = """{"nameField":"name"}""";
+        column.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("301");
+        // 提供另一张有效多选页，确保拒绝来自表归属校验。
+        catalog.ConfigPages.Single(page => page.Id == "101").Extra["type"] = JsonSerializer.SerializeToElement(2);
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "25").Extra["controlDetail"] =
+            JsonSerializer.SerializeToElement(overlay);
+        var model = GenerationModel.Create(catalog, "Example.MultiTarget");
+        var table = model.Tables.Single(item => item.Source.Id == "2");
+        var page = table.Pages.Single(item => item.Source.Id == "201");
+        var result = MultiSelectCompilation.Resolve(model, table, page, table.Columns.Single(item => item.Source.Id == "25"));
+        if (valid)
+            Assert.Equal("301", Assert.IsType<MultiSelectModel>(result.Definition).TargetPage.Source.Id);
+        else
+        {
+            Assert.Null(result.Definition);
+            Assert.Contains("目标页与声明关联表不一致", result.Reason);
+        }
+    }
+
     /// <summary>重复键和已知复杂键不能在前后端得到不同解释；未知合法嵌套字段仍留存。</summary>
     [Theory]
     [InlineData("{\"nameField\":\"id\",\"nameField\":\"name\"}")]

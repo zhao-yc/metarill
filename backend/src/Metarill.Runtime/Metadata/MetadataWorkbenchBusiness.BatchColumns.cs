@@ -84,14 +84,12 @@ public sealed partial class MetadataWorkbenchBusiness
                 {
                     try
                     {
+                        var column = new ColumnMetadata { ControlKind = row.ControlKind, ControlDetail = row.ControlDetail };
+                        column.Extra["joinTable"] = JsonSerializer.SerializeToElement(row.JoinTable);
                         var selectionTarget = await ConfigurationSelectionRules.ValidateAsync(store, long.Parse(actor.ProjectId, CultureInfo.InvariantCulture),
-                            row.ControlKind, row.ControlDetail, null, "", cancellationToken);
+                            column, null, cancellationToken);
                         if (row.JoinTable.Length > 0)
-                        {
-                            if (row.JoinTable != selectionTarget.TableName)
-                                throw new BusinessRuleException("关联表必须与选择页的目标表一致。");
                             row.LinkTableId = long.Parse(selectionTarget.Id, CultureInfo.InvariantCulture);
-                        }
                     }
                     catch (BusinessRuleException error)
                     {

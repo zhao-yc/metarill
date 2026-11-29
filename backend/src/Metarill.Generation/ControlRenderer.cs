@@ -268,9 +268,17 @@ internal static class ControlRenderer
     {
         var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field =>
             field.ConfigPageId == page.Source.Id && field.ConfigColumnId == column.Source.Id);
-        var definition = SelectionControlDefinition.Resolve(column, settings);
+        var linkedPage = column.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+        var original = SelectionControlDetail.Resolve(column.Source.ControlDetail, null, linkedPage);
+        var definition = settings is null ? original : SelectionControlDetail.Resolve(column.Source.ControlDetail,
+            OriginalDetailContext.Text(settings.Extra, "controlDetail"), linkedPage);
         var target = model.Tables.SingleOrDefault(table => table.Pages.Any(candidate => candidate.Source.Id == definition.PageId));
-        return target is null ? null : $"/pages/yzp/{target.Source.TableName}-list-{definition.PageId}";
+        var foreignTarget = ForeignValidationRenderer.Target(model, column);
+        if (target is null || !original.MatchesTarget(column.Source, definition, target.Source) ||
+            original.PageId.Length > 0 && !target.Pages.Any(candidate => candidate.Source.Id == original.PageId) ||
+            foreignTarget is not null && foreignTarget.Source.Id != target.Source.Id)
+            return null;
+        return $"/pages/yzp/{target.Source.TableName}-list-{definition.PageId}";
     }
 
     /// <summary>转义标签和属性中的元数据文本。</summary>

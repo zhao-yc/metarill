@@ -5,6 +5,18 @@ namespace Metarill.Core.Metadata;
 /// <summary>单选、多选的有效控件明细。页面非空标量覆盖同名表级设置，空值沿用原字段。</summary>
 public sealed record SelectionControlDetail(string PageId, string NameField, string ButtonText, string WhereSql, string OrderBy)
 {
+    public string TableId { get; init; } = "";
+    public string Table { get; init; } = "";
+
+    /// <summary>核对所有已声明的表标识，页面覆盖不能掩盖原表级声明。</summary>
+    public bool MatchesTarget(ColumnMetadata source, SelectionControlDetail effective, TableMetadata target)
+    {
+        var ids = new[] { source.LinkConfigTableId, TableId, effective.TableId };
+        var names = new[] { source.Extra.GetValueOrDefault("joinTable").ToString(), Table, effective.Table };
+        return ids.All(value => value.Length == 0 || value == target.Id) &&
+            names.All(value => value.Length == 0 || value == target.TableName);
+    }
+
     /// <summary>在保存和生成时使用同一套标量继承和原关联页兜底规则。</summary>
     public static SelectionControlDetail Resolve(string sourceDetail, string? pageDetail, string linkedPageId = "")
     {
@@ -18,7 +30,7 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
         }
 
         return new(Value("pageId", linkedPageId), Value("nameField", "name"), Value("buttonText", "选择"),
-            Value("whereSql"), Value("orderBy"));
+            Value("whereSql"), Value("orderBy")) { TableId = Value("tableId"), Table = Value("table") };
     }
 
     /// <summary>只接收无重复键的对象。未知键保留给原声明，解析时不改变其中的内容。</summary>

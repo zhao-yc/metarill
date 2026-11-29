@@ -21,31 +21,28 @@ internal static class ConfigurationSelectionRules
 
     /// <summary>在调用方的项目事务中检查活动目标页、目标表及显示字段，返回已核实的表归属。</summary>
     internal static async Task<TableMetadata> ValidateAsync(SqlRowStore store, long project,
-        string kind, string definition, string? overlay, string linkedPageId, CancellationToken token)
+        ColumnMetadata source, string? overlay, CancellationToken token)
     {
-        var pageType = TargetPageType(kind) ?? throw new InvalidOperationException("选择控件类型未知。");
-        SelectionControlDetail detail;
+        var pageType = TargetPageType(source.ControlKind) ?? throw new InvalidOperationException("选择控件类型未知。");
+        var linkedPage = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+        SelectionControlDetail original, detail;
         try
         {
-            detail = SelectionControlDetail.Resolve(definition, overlay, linkedPageId);
+            original = SelectionControlDetail.Resolve(source.ControlDetail, null, linkedPage);
+            detail = string.IsNullOrWhiteSpace(overlay) ? original : SelectionControlDetail.Resolve(source.ControlDetail, overlay, linkedPage);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException)
         {
             throw new BusinessRuleException("选择页控件明细必须为合法的 JSON 对象，已知配置项须为有效标量。");
         }
 
-        if (!long.TryParse(detail.PageId, NumberStyles.None, CultureInfo.InvariantCulture, out var pageId) ||
-            pageId <= 0 || detail.PageId != pageId.ToString(CultureInfo.InvariantCulture))
-            throw new BusinessRuleException("选择页配置缺少有效目标页面。");
+        var pageId = PageId(detail.PageId);
         if (!MetadataValidation.IsIdentifier(detail.NameField))
             throw new BusinessRuleException("选择页显示字段必须为有效的数据库字段名。");
         if (!MetadataValidation.IsSortExpression(detail.OrderBy))
             throw new BusinessRuleException("选择页排序只能填写字段名及可选的 ASC 或 DESC。");
 
-        var page = (await store.ReadForUpdateAsync("config_page",
-            new Dictionary<string, object?> { ["id"] = pageId, ["yz_project_id"] = project }, token)).SingleOrDefault();
-        if (page is null)
-            throw new BusinessRuleException("选择页目标页面不存在或不属于当前项目。");
+        var page = await ReadPageAsync(pageId);
         if (MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")) != pageType)
             throw new BusinessRuleException(pageType == 1 ? "单选控件的目标页面必须是单选页。" : "多选控件的目标页面必须是多选页。");
 
@@ -56,9 +53,27 @@ internal static class ConfigurationSelectionRules
             throw new BusinessRuleException("选择页目标页面缺少当前项目内的活动目标表。");
 
         var target = MetadataRepository.DecodeRow<TableMetadata>(table);
+        // 与配置入口共用项目锁，原目标页与有效目标页均在本次事务内核对。
+        if (!original.MatchesTarget(source, detail, target))
+            throw new BusinessRuleException("选择页目标页面与关联表声明不一致。");
+        if (original.PageId.Length > 0 && original.PageId != detail.PageId &&
+            SqlRowStore.Id(await ReadPageAsync(PageId(original.PageId)), "config_table_id") != tableId)
+            throw new BusinessRuleException("选择页的页面覆盖必须沿用原目标表。");
+
         await RequireDisplayFieldAsync(store, project, target, tableId, detail.NameField, "选择页", token);
         return target;
+
+        async Task<Dictionary<string, object?>> ReadPageAsync(long id) =>
+            (await store.ReadForUpdateAsync("config_page",
+                new Dictionary<string, object?> { ["id"] = id, ["yz_project_id"] = project }, token)).SingleOrDefault()
+                ?? throw new BusinessRuleException("选择页目标页面不存在或不属于当前项目。");
     }
+
+    /// <summary>目标页 ID 按原十进制字符串协议校验，拒绝含有非数字内容的值。</summary>
+    private static long PageId(string value) =>
+        long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 &&
+        value == id.ToString(CultureInfo.InvariantCulture)
+            ? id : throw new BusinessRuleException("选择页配置缺少有效目标页面。");
 
     /// <summary>下拉和选择页都可显示既有级联或多值派生列，使用相同扩展规则。</summary>
     internal static async Task RequireDisplayFieldAsync(SqlRowStore store, long project, TableMetadata target,

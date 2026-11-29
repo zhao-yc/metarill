@@ -54,6 +54,8 @@ public sealed class GeneratedMultiSelectContractTests
         if (!mutual)
         {
             var column = catalog.ConfigColumns.Single(column => column.Id == "25"); column.LinkConfigTableId = "2"; column.ControlDetail = "{\"pageId\":\"201\",\"nameField\":\"name\"}";
+            // 自关联样本的旧关联页也必须指向来源表，才能通过既有名称回填校验。
+            column.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("201");
         }
         else
         {

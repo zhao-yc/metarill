@@ -644,6 +644,91 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == columnName);
     }
 
+    /// <summary>单选和多选可以同表换页，跨表覆盖及相互冲突的表声明必须回滚。</summary>
+    [Theory]
+    [InlineData("SelectPage", 1)]
+    [InlineData("MultiSelectPage", 2)]
+    public async Task Selection_configuration_keeps_one_target_table(string kind, int pageType)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = pageType;
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "other")));
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 11L), ("type", pageType)));
+        f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 12L), ("type", pageType)));
+        f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "name"), ("logical_type", "string")));
+        var source = f.Get("config_column", 20);
+        var multi = pageType == 2;
+        source["control_kind"] = kind;
+        source["column_name"] = multi ? "department_ids" : "department_id";
+        source["column_type"] = multi ? "nvarchar" : "bigint";
+        source["logical_type"] = multi ? "string" : "int64";
+        source["link_config_page_id"] = 32L;
+        source["control_detail"] = """{"nameField":"name"}""";
+
+        Task<bool> Save(string table, long id, string key, object value)
+        {
+            var patch = new Dictionary<string, object?> { [key] = value };
+            return f.Session.InTransactionAsync(async () =>
+            {
+                Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+                await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+                return true;
+            });
+        }
+        var before = f.Snapshot();
+        var cross = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            Save("config_page_column", 40, "control_detail", """{"pageId":"37"}"""));
+        Assert.Contains("页面覆盖必须沿用原目标表", cross.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        foreach (var (key, value) in new (string, object)[]
+        {
+            ("link_config_table_id", 12L), ("join_table", "other"),
+            ("control_detail", """{"tableId":"12","table":"department"}"""),
+            ("control_detail", """{"tableId":"11","table":"other"}""")
+        })
+        {
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("config_column", 20, key, value));
+            Assert.Contains("关联表声明不一致", failure.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+        var overlay = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            Save("config_page_column", 40, "control_detail", """{"pageId":"36","table":"other"}"""));
+        Assert.Contains("关联表声明不一致", overlay.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var columnName = multi ? "selected_department_ids" : "selected_department_id";
+        JsonElement Request(string joinTable) => JsonSerializer.SerializeToElement(new
+        {
+            config_table_id = "10",
+            content = JsonSerializer.Serialize(new[] { new
+            {
+                name = "部门", columnName, columnType = multi ? "nvarchar" : "bigint", columnLength = multi ? "500" : "",
+                controlKind = kind, joinTable, controlDetail = new { pageId = "36", tableId = 11L, table = "department" }
+            } })
+        });
+        var invalid = Request("other");
+        var preview = await workbench.PreviewBatchColumnsAsync(invalid);
+        Assert.False(preview.Valid);
+        var issue = Assert.Single(preview.Rows[0].Errors);
+        Assert.Equal("controlDetail", issue.Field);
+        Assert.Contains("关联表声明不一致", issue.Message);
+        await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(invalid));
+        Assert.Equal(before, f.Snapshot());
+
+        const string sameTable = """{"pageId":"36","tableId":"11","table":"department"}""";
+        await Save("config_page_column", 40, "control_detail", sameTable);
+        Assert.Equal(sameTable, f.Get("config_page_column", 40)["control_detail"]);
+        var valid = Request("department");
+        Assert.True((await workbench.PreviewBatchColumnsAsync(valid)).Valid);
+        await workbench.SaveBatchColumnsAsync(valid);
+        var saved = Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == columnName);
+        Assert.Equal(11L, SqlRowStore.Id(saved, "link_config_table_id"));
+    }
+
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>
     private static void AddSelectionTargets(Fixture fixture)
     {
