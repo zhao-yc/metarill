@@ -41,18 +41,19 @@ internal static partial class BackendRenderer
             {
                 foreach (var level in cross.Levels)
                 {
-                    levels.Add(level.Id.JsonName, Alternatives(PositiveId(allowLeadingZeros: true), Type("null")));
+                    levels.Add(level.Id.JsonName, CascadeNodeKey(level.Read.TextKey));
                     levels.Add(level.Name.JsonName, Alternatives(Type("string"), Type("null")));
                 }
             }
             else
             {
                 if (column.Type is not ("string?" or "long?") || !column.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal) ||
-                    CascadeTreeReadCompilation.Resolve(model, table, page, column).Definition is null) return null;
-                levels.Add(column.JsonName, Alternatives(PositiveId(allowLeadingZeros: true), Type("null")));
+                    CascadeTreeReadCompilation.Resolve(model, table, page, column).Definition is not { } tree) return null;
+                levels.Add(column.JsonName, CascadeNodeKey(tree.TextKey));
                 levels.Add(GenerationModel.Camel(column.Source.ColumnName[..^3] + "_name"), Alternatives(Type("string"), Type("null")));
             }
-            return Alternatives(ObjectShape(levels), Type("null"));
+            // 原查询同时跳过未选择的空白串和空数组；非空值只能按该控件的固定节点结构提交。
+            return Alternatives(ObjectShape(levels), Type("null"), EmptyFilterText(), new { type = "array", maxItems = 0 });
         }
 
         var checkbox = DatabaseCheckboxCompilation.Generic(table, column)
@@ -95,6 +96,15 @@ internal static partial class BackendRenderer
     private static FilterVariants PositiveId(bool allowLeadingZeros = false) =>
         Alternatives(new { type = "integer", minimum = 1 },
             new { type = "string", pattern = allowLeadingZeros ? "^0*[1-9][0-9]*$" : "^[1-9][0-9]*$" });
+
+    /// <summary>键取决于实际字典节点，不能从承载 ID 的来源列类型推断。</summary>
+    private static FilterVariants CascadeNodeKey(bool textKey) => textKey
+        ? Alternatives(new { type = "string", description = "使用字符串保留业务键的前导零和大小写。" },
+            new { type = "number", description = "兼容旧数字输入，按原 JSON 文本匹配。" }, Type("null"))
+        : Alternatives([..PositiveId(allowLeadingZeros: true).anyOf, EmptyFilterText(), Type("null")]);
+
+    /// <summary>只有完全空白的文本才代表没有选择。</summary>
+    private static object EmptyFilterText() => new { type = "string", pattern = @"^\s*$" };
 
     private static object Type(string type) => new { type };
     private static object ObjectShape(Dictionary<string, object?> fields) =>

@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using Metarill.Core.Cascades;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
@@ -184,6 +185,97 @@ public sealed class AgentCreateContractTests
         finally{if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>真实能力目录应逐层公开与原查询一致的节点键和清空形状。</summary>
+    [Theory]
+    [InlineData(false,0)]
+    [InlineData(false,1)]
+    [InlineData(true,0)]
+    [InlineData(true,1)]
+    public async Task Published_cascade_filters_use_actual_node_key_types(bool self,int storage)
+    {
+        const string rootNamespace="Example.AgentFilterKeys";
+        var catalog=self?NonRedundantSelfTreeTests.Catalog("agent_filter",parentType:"string",automatic:true)
+            :CrossTableFilterTests.Catalog("agent_filter","string","string");
+        if(self)
+            NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog,"3","25","string");
+        else
+        {
+            CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,catalog.ConfigColumns.Single(column=>column.Id=="25"),primaryLevel:1);
+            foreach(var key in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key"))
+            {
+                key.LogicalType="string";
+                key.ColumnLength="48";
+            }
+        }
+        catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=storage;
+        RedundantMultiNameCacheTests.Published(catalog);
+        var model=GenerationModel.Create(catalog,rootNamespace);
+        var table=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        var column=Assert.Single(page.Searchable,field=>field.Source.Id=="25");
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-agent-filter-keys");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),rootNamespace);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory,includeAgent:true);
+            var registrations=new ServiceCollection();
+            registrations.AddLogging();
+            registrations.AddControllers().AddApplicationPart(assembly);
+            using var services=registrations.BuildServiceProvider();
+            var index=new GeneratedCapabilityIndex(services.GetRequiredService<IActionDescriptorCollectionProvider>(),new Resources(catalog));
+            var agent=new AgentCapabilityCatalog(index,new Authorization(pageId:page.Source.Id,projectId:catalog.YzProjectId,
+                adminId:page.Source.YzAdminTypeId));
+            foreach(var action in new[]{"list","count","export"})
+            {
+                var published=agent.Describe($"page:{page.Source.Id}:{action}");
+                var body=JsonSerializer.SerializeToElement(published.RequestSchema);
+                var shape=body.GetProperty("properties").GetProperty("filters").GetProperty("properties").GetProperty(column.JsonName);
+                var alternatives=shape.GetProperty("anyOf").EnumerateArray().ToArray();
+                Assert.Contains(alternatives,choice=>choice.TryGetProperty("pattern",out var pattern)&&pattern.GetString()==@"^\s*$");
+                var empty=Assert.Single(alternatives,choice=>choice.GetProperty("type").GetString()=="array");
+                Assert.Equal(0,empty.GetProperty("maxItems").GetInt32());
+                var node=Assert.Single(alternatives,choice=>choice.GetProperty("type").GetString()=="object");
+                Assert.False(node.GetProperty("additionalProperties").GetBoolean());
+                var fields=node.GetProperty("properties");
+                if(self)
+                {
+                    AssertTextNode(fields.GetProperty(column.JsonName));
+                    var label=GenerationModel.Camel(column.Source.ColumnName[..^3]+"_name");
+                    Assert.Equal("0007-Ab",TextSelfTreeReader.FilterId(JsonSerializer.SerializeToElement(new Dictionary<string,string>
+                    {
+                        [column.JsonName]="0007-Ab"
+                    }),column.JsonName,label));
+                }
+                else
+                {
+                    AssertTextNode(fields.GetProperty("countryId"));
+                    AssertTextNode(fields.GetProperty("placeId"));
+                    var numeric=fields.GetProperty("areaId").GetProperty("anyOf").EnumerateArray().ToArray();
+                    Assert.Contains(numeric,choice=>choice.TryGetProperty("pattern",out var pattern)&&pattern.GetString()==@"^\s*$");
+                    var positive=Assert.Single(numeric,choice=>choice.TryGetProperty("minimum",out _));
+                    Assert.Equal("integer",positive.GetProperty("type").GetString());
+                    Assert.Equal(1,positive.GetProperty("minimum").GetInt32());
+                    Assert.DoesNotContain(numeric,choice=>choice.GetProperty("type").GetString()=="number");
+                    var sourceService=assembly.GetType(rootNamespace+".Generated.Services."+table.Name+"Service",true)!;
+                    var filter=Assert.IsType<CrossTableFilter>(sourceService.GetField("CrossFilter201_25",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null));
+                    Assert.Equal(new CrossTableFilterSelection(0,"0007-Ab"),filter.Parse(JsonSerializer.SerializeToElement(
+                        new {countryId="0007-Ab",areaId="",placeId=(string?)null})));
+                    Assert.Equal(new CrossTableFilterSelection(1,"0008"),filter.Parse(JsonSerializer.SerializeToElement(new {areaId="0008",placeId=""})));
+                }
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        static void AssertTextNode(JsonElement field)
+        {
+            var choices=field.GetProperty("anyOf").EnumerateArray().ToArray();
+            Assert.Equal(new[]{"null","number","string"},choices.Select(choice=>choice.GetProperty("type").GetString()).Order(StringComparer.Ordinal));
+            var text=Assert.Single(choices,choice=>choice.GetProperty("type").GetString()=="string");
+            Assert.False(text.TryGetProperty("pattern",out _));
+        }
+    }
+
     /// <summary>读取实际能力响应公开的排序候选。</summary>
     private static string?[] Choices(JsonElement property) =>
         property.GetProperty("enum").EnumerateArray().Select(item=>item.GetString()).ToArray();
@@ -195,13 +287,13 @@ public sealed class AgentCreateContractTests
         public bool IsPlatformRealm(string project,string admin)=>false;
     }
 
-    private sealed class Authorization(bool allowList=true):IRuntimeAuthorization
+    private sealed class Authorization(bool allowList=true,string pageId="101",string projectId="100",string adminId="1"):IRuntimeAuthorization
     {
         /// <summary>仅提供能力目录所需的固定测试身份。</summary>
-        public RuntimeActor RequireActor()=>new(1,"新增字段合同",true,"100","1");
-        public void RequirePagePermission(string pageId,string operation)
+        public RuntimeActor RequireActor()=>new(1,"生成能力合同",true,projectId,adminId);
+        public void RequirePagePermission(string requestedPage,string operation)
         {
-            Assert.Equal("101",pageId);
+            Assert.Equal(pageId,requestedPage);
             Assert.Contains(operation,new[]{"create","list","count","export","import"});
             if (operation=="list"&&!allowList) throw new UnauthorizedAccessException("测试缺少列表权限。");
         }
