@@ -33,8 +33,19 @@ public sealed partial class ConfigurationMutationObserver
         else if (!string.IsNullOrWhiteSpace(detail) && ConfigurationSelectionRules.Applies(kind))
             await ConfigurationSelectionRules.ValidateAsync(store, project, SqlRowStore.Text(column, "control_detail"),
                 detail, SqlRowStore.Text(column, "link_config_page_id"), token);
-        else if (!string.IsNullOrWhiteSpace(detail) && kind == "List")
-            await ConfigurationListRules.ValidateAsync(store, project, MetadataRepository.DecodeRow<ColumnMetadata>(column), detail, token);
+        else if (kind == "List")
+        {
+            var list = MetadataRepository.DecodeRow<ColumnMetadata>(column);
+            if (!string.IsNullOrWhiteSpace(detail))
+                await ConfigurationListRules.ValidateAsync(store, project, list, detail, token);
+            var source = MetadataRepository.DecodeRow<TableMetadata>(owner);
+            if (source.IsView == 0 && source.IsFunctionTable == 0 && ConfigurationCascadeRules.CanBeManagedColumn(list.ColumnName))
+            {
+                var declared = await ReadCascadeFieldsAsync(SqlRowStore.Id(owner), project, token);
+                await ConfigurationCascadeRules.ValidateManagedColumnAsync(list, ConfigurationCascadeRules.ExistingManagedColumns(declared),
+                    store, source, persistLink: false, token);
+            }
+        }
         else if (!string.IsNullOrWhiteSpace(detail) && kind == "MultiCheckBoxDatabase")
             await ConfigurationCheckboxRules.ValidateAsync(store, project, MetadataRepository.DecodeRow<TableMetadata>(owner),
                 MetadataRepository.DecodeRow<ColumnMetadata>(column), detail, token);
@@ -42,7 +53,7 @@ public sealed partial class ConfigurationMutationObserver
 
     /// <summary>明细保存检查本字段的级联定义，类型或存储属性变化也须复核已有级联对本字段的占用。</summary>
     private async Task ValidateCascadeColumnAsync(RecordMutationContext context, long project,
-        IReadOnlyDictionary<string, object?> table, Dictionary<string, object?> row, string type, bool cascade,
+        Dictionary<string, object?> table, Dictionary<string, object?> row, string type, bool cascade,
         CancellationToken token)
     {
         var changed = context.SubmittedFields;
@@ -52,32 +63,45 @@ public sealed partial class ConfigurationMutationObserver
         var entity = SqlRowStore.Id(table, "is_view") == 0 && SqlRowStore.Id(table, "is_function_table") == 0;
         var validateDefinition = cascade && definitionChanged;
         var validateManagedField = entity && ConfigurationCascadeRules.CanBeManagedColumn(name) &&
-            (definitionChanged || changed.ContainsKey("is_virtual_column") || changed.ContainsKey("is_join_column"));
+            (definitionChanged || changed.Keys.Any(key => key is "is_virtual_column" or "is_join_column" or
+                "link_config_table_id" or "link_config_page_id" or "join_table" or "is_auto_post_back_query" or
+                "default_value" or "is_db_not_null"));
         if (!validateDefinition && !validateManagedField) return;
 
         ColumnMetadata[] declared = [];
         if (entity)
         {
-            var filters = new Dictionary<string, object?>
-            {
-                ["config_table_id"] = SqlRowStore.Id(table), ["yz_project_id"] = project
-            };
-            if (!validateDefinition) filters["control_kind"] = "CascadeTree";
-            declared = (await store.ReadAsync("config_column", filters, token))
-                .Where(candidate => SqlRowStore.Id(candidate) != context.RecordId)
-                .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+            var tableId = SqlRowStore.Id(table);
+            declared = validateDefinition
+                ? (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+                    { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token))
+                    .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray()
+                : await ReadCascadeFieldsAsync(tableId, project, token);
+            declared = declared.Where(candidate => candidate.Id != SqlRowStore.Text(row, "id")).ToArray();
         }
 
+        var owner = MetadataRepository.DecodeRow<TableMetadata>(table);
         if (validateDefinition)
-            ConfigurationCascadeRules.ValidateTableField(SqlRowStore.Text(row, "control_detail"), name, type, declared);
+            await ConfigurationCascadeRules.ValidateTableFieldAsync(SqlRowStore.Text(row, "control_detail"), name, type, declared,
+                store, owner, persistLink: true, token);
 
         if (validateManagedField)
         {
             var field = MetadataRepository.DecodeRow<ColumnMetadata>(row);
             field.LogicalType = type;
-            ConfigurationCascadeRules.ValidateManagedColumn(field, ConfigurationCascadeRules.ExistingManagedColumns(declared));
+            await ConfigurationCascadeRules.ValidateManagedColumnAsync(field, ConfigurationCascadeRules.ExistingManagedColumns(declared),
+                store, owner, persistLink: true, token);
+            if (SqlRowStore.Text(row, "link_config_table_id").Length == 0 && field.LinkConfigTableId.Length > 0)
+                row["link_config_table_id"] = long.Parse(field.LinkConfigTableId);
         }
     }
+
+    /// <summary>在项目配置锁下读取当前实体的活动级联，普通字段和页级覆盖共用受管列判断。</summary>
+    private async Task<ColumnMetadata[]> ReadCascadeFieldsAsync(long tableId, long project, CancellationToken token) =>
+        (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+        {
+            ["config_table_id"] = tableId, ["yz_project_id"] = project, ["control_kind"] = "CascadeTree"
+        }, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
 
     /// <summary>改表名只同步当前目标的活动引用；先发现跨项目损坏，再按ID锁定自身引用并重验。</summary>
     private async Task SynchronizeTableNameAsync(IReadOnlyDictionary<string,object?> table,IReadOnlyList<Dictionary<string,object?>> pages,long project,CancellationToken token)

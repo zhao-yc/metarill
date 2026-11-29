@@ -15,30 +15,55 @@ public static class CrossTableStorageColumns
     public static bool IsScalarAuxiliary(ColumnMetadata column,bool root)=>
         IsPlainAuxiliary(column)||root&&column.ControlKind=="List"&&!string.IsNullOrWhiteSpace(column.LinkConfigTableId);
 
+    /// <summary>查找根级联使用的唯一可读页面。精确管理和带父参数的页面不是普通根字典。</summary>
+    public static PageMetadata? RootListPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name)
+    {
+        var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
+            .Select(column=>column.ColumnName).ToArray();
+        var readable=catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==name.Id&&
+            (Visible(field,"isInGrid",field.IsShow)||Visible(field,"isInEdit",field.IsEdit)))
+            .Select(field=>field.ConfigPageId).ToHashSet(StringComparer.Ordinal);
+        var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==target.Id&&
+            readable.Contains(page.Id)&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length==0&&
+            !FixedConditionPlan.Compile(page.WhereSql,columns).Variables.Any(variable=>
+                variable.Equals("parent_id",StringComparison.OrdinalIgnoreCase)||
+                variable.Equals("parentId",StringComparison.OrdinalIgnoreCase))).ToArray();
+        return pages.Length==1?pages[0]:null;
+
+        static bool Visible(PageColumnMetadata field,string key,int fallback)=>
+            field.Extra.TryGetValue(key,out var enabled)?enabled.ValueKind==JsonValueKind.True||enabled.ToString()=="1":fallback==1;
+    }
+
     /// <summary>只共用明确指向同一项目根字典的下拉。任何额外候选条件或不同页面均保留独立校验。</summary>
     public static bool MatchesRootList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata column,
-        TableMetadata target,PageMetadata targetPage,ColumnMetadata name)
+        TableMetadata target,PageMetadata targetPage,ColumnMetadata name,bool allowMissingSourcePages=false)
     {
         if(column.ControlKind!="List"||column.LinkConfigTableId!=target.Id||column.ConfigTableId!=source.Id||
             source.YzProjectId!=catalog.YzProjectId||target.YzProjectId!=catalog.YzProjectId||
             targetPage.YzProjectId!=catalog.YzProjectId||targetPage.ConfigTableId!=target.Id||
             GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)||
             target.IsFunctionTable!=0||target.IsView!=0||name.LogicalType!="string"||
-            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn"))return false;
-        if(!string.IsNullOrWhiteSpace(column.Extra.GetValueOrDefault("joinTable").ToString())||
+            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn")||!MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(name))return false;
+        // 原工作台将已验证的关联表名一并保存。相同表名是映射，不能指向另一张表。
+        var joinedTable=column.Extra.GetValueOrDefault("joinTable").ToString();
+        if(joinedTable.Length>0&&joinedTable!=target.TableName||
             Enabled(column,"isAutoPostBackQuery")||column.Extra.GetValueOrDefault("linkConfigPageId").ToString() is {Length:>0} declared&&declared!=targetPage.Id)return false;
 
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id).ToArray();
-        if(sourcePages.Length==0||!Matches(column.ControlDetail,requireName:true))return false;
         var uniquePage=catalog.ConfigPages.Count(page=>page.ConfigTableId==target.Id)==1;
+        if(!Matches(column.ControlDetail,requireName:true))return false;
+        // 配置阶段可以先保存字段；生成和运行时仍要求实际来源页。
+        if(sourcePages.Length==0)
+            return allowMissingSourcePages&&UsesPage(ProjectScopedSingleRelationTarget.ListPageId(catalog,new PageMetadata(),column));
         return sourcePages.All(page=>
         {
             var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id)
                 ?.Extra.GetValueOrDefault("controlDetail").ToString();
             if(!Matches(overlay,requireName:false))return false;
-            var linked=ProjectScopedSingleRelationTarget.ListPageId(catalog,page,column);
-            return linked==targetPage.Id||string.IsNullOrWhiteSpace(linked)&&uniquePage;
+            return UsesPage(ProjectScopedSingleRelationTarget.ListPageId(catalog,page,column));
         });
+
+        bool UsesPage(string linked)=>linked==targetPage.Id||string.IsNullOrWhiteSpace(linked)&&uniquePage;
 
         // 目标和名称按实际声明核对。常量排序可以独立设置，其它候选约束不能借级联绕开。
         bool Matches(string? detail,bool requireName)

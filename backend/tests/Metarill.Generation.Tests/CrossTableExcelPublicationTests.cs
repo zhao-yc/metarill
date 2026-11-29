@@ -675,6 +675,7 @@ public sealed class CrossTableExcelPublicationTests
         {
             upper.ControlDetail=JsonSerializer.Serialize(new { tableId="3",table=prefix+"_country",nameField="name",whereSql="",orderBy="id asc" });
             upper.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("301");
+            upper.Extra["joinTable"]=JsonSerializer.SerializeToElement(prefix+"_country");
         }
         catalog.ConfigColumns.Add(upper);
         catalog.ConfigPageColumns.Add(new(){Id="201281",ConfigPageId="201",ConfigColumnId="281",IsEdit=1,SortNo=1});

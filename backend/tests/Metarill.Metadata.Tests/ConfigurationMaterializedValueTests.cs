@@ -264,6 +264,156 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("更新显示标题",f.Get("config_column",21)["name"]);
     }
 
+    /// <summary>原字段保存补齐已验证的关联ID，页级覆盖仍须指向相同的根字典。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Cascade_root_list_saves_original_mapping_and_rejects_a_different_page_scope(int redundant)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        f.Get("config_table", 10)["is_rongyu"] = redundant;
+        var leaf = f.Get("config_column", 20);
+        leaf["control_kind"] = "CascadeTree";
+        leaf["control_detail"] = RootCascadeDetail;
+        var root = f.Get("config_column", 21);
+        root["control_kind"] = "";
+        root.Remove("control_detail");
+        var patch = new Dictionary<string, object?>
+        {
+            ["control_kind"] = "List", ["control_detail"] = RootListDetail, ["join_table"] = "country"
+        };
+        await Save("config_column", 21, patch);
+        Assert.Equal(11L, f.Get("config_column", 21)["link_config_table_id"]);
+
+        const string order = """{"orderBy":"name DESC"}""";
+        await Save("config_page_column", 41, new() { ["control_detail"] = order });
+        Assert.Equal(order, f.Get("config_page_column", 41)["control_detail"]);
+        foreach (var incompatible in new[] { """{"whereSql":"status=2"}""", """{"nameField":"id"}""" })
+        {
+            var before = f.Snapshot();
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+                Save("config_page_column", 41, new() { ["control_detail"] = incompatible }));
+            Assert.Contains("country_id", failure.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        await Save("config_column", 21, new() { ["link_config_page_id"] = 32L });
+        f.Add("config_page", Row(("id",35L),("yz_project_id",1L),("config_table_id",11L),("name","另一个页面")));
+        var stored = f.Snapshot();
+        var wrongPage = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            Save("config_page_column", 41, new() { ["control_detail"] = """{"pageId":"35"}""" }));
+        Assert.Contains("country_id", wrongPage.Message);
+        Assert.Equal(stored, f.Snapshot());
+        await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            Save("config_column", 21, new() { ["join_table"] = "department" }));
+        Assert.Equal(stored, f.Snapshot());
+
+        Task<bool> Save(string table, long id, Dictionary<string, object?> values) => f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, values));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, values));
+            return true;
+        });
+    }
+
+    /// <summary>已有级联的普通标量输入沿用同一存储位。</summary>
+    [Theory]
+    [InlineData("Text")]
+    [InlineData("TextArea")]
+    public async Task Existing_cascade_ancestors_can_use_the_original_text_controls(string kind)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        var leaf = f.Get("config_column", 20);
+        leaf["control_kind"] = "CascadeTree";
+        leaf["control_detail"] = RootCascadeDetail;
+        var patch = new Dictionary<string, object?> { ["control_kind"] = kind, ["control_detail"] = "" };
+        await f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 21, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 21, patch));
+            return true;
+        });
+        Assert.Equal(kind, f.Get("config_column", 21)["control_kind"]);
+    }
+
+    /// <summary>先有普通下拉时再保存级联，也要验证同一根字典并在该事务中同步原关联标识。</summary>
+    [Fact]
+    public async Task Cascade_definition_can_reuse_an_existing_list_with_a_verified_target()
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        await f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_kind"] = "CascadeTree", ["control_detail"] = RootCascadeDetail };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+            return true;
+        });
+        Assert.Equal(11L, f.Get("config_column", 21)["link_config_table_id"]);
+        Assert.Equal("CascadeTree", f.Get("config_column", 20)["control_kind"]);
+    }
+
+    /// <summary>批量新增整条定义时，先预检、再按相同规则保存两个原配置字段。</summary>
+    [Fact]
+    public async Task Batch_cascade_root_list_validates_the_combined_definitions_and_preserves_legacy_table_name()
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        f.Get("config_column", 20)["column_name"] = "source_column";
+        f.Get("config_column", 21)["column_name"] = "old_country_id";
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        JsonElement Request(string whereSql) => JsonSerializer.SerializeToElement(new
+        {
+            config_table_id = "10", content = JsonSerializer.Serialize(new object[]
+            {
+                new { name = "部门路径", columnName = "department_id", columnType = "bigint", controlKind = "CascadeTree",
+                    controlDetail = JsonSerializer.Deserialize<JsonElement>(RootCascadeDetail) },
+                new { name = "国家", columnName = "country_id", columnType = "bigint", controlKind = "List",
+                    controlDetail = new { tableId = "11", table = "country", nameField = "name", whereSql } }
+            })
+        });
+
+        var before = f.Snapshot();
+        var invalid = Request("status=2");
+        Assert.False((await workbench.PreviewBatchColumnsAsync(invalid)).Valid);
+        await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(invalid));
+        Assert.Equal(before, f.Snapshot());
+
+        var valid = Request("");
+        var preview = await workbench.PreviewBatchColumnsAsync(valid);
+        Assert.True(preview.Valid, JsonSerializer.Serialize(preview));
+        Assert.Equal(before, f.Snapshot());
+        await workbench.SaveBatchColumnsAsync(valid);
+        var list = Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == "country_id");
+        Assert.Equal("country", list["join_table"]);
+        Assert.Equal(11L, list["link_config_table_id"]);
+        Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == "department_id");
+    }
+
+    private const string RootCascadeDetail = """{"levels":[{"table":"country"},{"table":"department","parentField":"country_id"}]}""";
+    private const string RootListDetail = """{"tableId":"11","table":"country","nameField":"name","whereSql":"","orderBy":""}""";
+
+    /// <summary>模拟原工作台的已发布字典与来源字段，配置事务只走现有仓储。</summary>
+    private static void AddCascadeRootDictionary(Fixture f)
+    {
+        var leaf = f.Get("config_column", 20);
+        leaf["column_name"] = "department_id";
+        leaf["logical_type"] = "int64";
+        leaf["column_type"] = "bigint";
+        f.Add("config_column", Row(("id",21L),("config_table_id",10L),("yz_project_id",1L),("column_name","country_id"),
+            ("column_type","bigint"),("logical_type","int64"),("control_kind","List"),("control_detail",RootListDetail)));
+        f.Add("config_page_column", Row(("id",41L),("yz_project_id",1L),("config_page_id",30L),("config_column_id",21L)));
+        f.Add("config_table", Row(("id",11L),("yz_project_id",1L),("table_name","country")));
+        f.Add("config_page", Row(("id",32L),("yz_project_id",1L),("config_table_id",11L)));
+        f.Add("config_column", Row(("id",61L),("yz_project_id",1L),("config_table_id",11L),("column_name","id"),
+            ("logical_type","int64"),("is_db_not_null",1)));
+        f.Add("config_column", Row(("id",62L),("yz_project_id",1L),("config_table_id",11L),("column_name","name"),("logical_type","string")));
+        f.Add("config_page_column", Row(("id",71L),("yz_project_id",1L),("config_page_id",32L),("config_column_id",62L),
+            ("is_in_grid",1),("is_in_edit",0)));
+    }
+
     [Fact]
     public async Task Batch_auxiliary_column_creation_validates_existing_cascade_ownership()
     {

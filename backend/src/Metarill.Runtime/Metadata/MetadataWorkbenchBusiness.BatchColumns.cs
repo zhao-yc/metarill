@@ -148,7 +148,8 @@ public sealed partial class MetadataWorkbenchBusiness
             if(!columns.Any(column=>SqlRowStore.Text(column,"column_name")==nameField&&SqlRowStore.Text(column,"yz_project_id")==actor.ProjectId)){BatchColumnParser.Error(row,"controlDetail","INVALID_RELATION","关联显示字段不存在于当前项目目标表");continue;}
             row.LinkTableId=id;row.JoinTable=SqlRowStore.Text(target,"table_name");
         }
-        ValidateBatchCascadeColumns(scope.Columns, rows, hasPhysicalSchema);
+        await ValidateBatchCascadeColumnsAsync(scope.Columns, rows, MetadataRepository.DecodeRow<TableMetadata>(scope.Table),
+            hasPhysicalSchema, cancellationToken);
 
         // 保存沿用同一事务中核对的最大排序号，预检为首条超限输入返回行错误。
         var maximum = scope.Columns.Count == 0 ? 0 :
@@ -192,8 +193,8 @@ public sealed partial class MetadataWorkbenchBusiness
     }
 
     /// <summary>预检兼顾本批新级联和已有级联，配置写入在原事务锁内再次校验。</summary>
-    private static void ValidateBatchCascadeColumns(List<Dictionary<string, object?>> current,
-        IReadOnlyList<BatchColumnPreviewRow> rows, bool entityTable)
+    private async Task ValidateBatchCascadeColumnsAsync(List<Dictionary<string, object?>> current,
+        IReadOnlyList<BatchColumnPreviewRow> rows, TableMetadata owner, bool entityTable, CancellationToken token)
     {
         var valid = rows.Where(row => row.Errors.Count == 0).ToArray();
         var declaresCascade = valid.Any(row => row.ControlKind == "CascadeTree");
@@ -204,9 +205,12 @@ public sealed partial class MetadataWorkbenchBusiness
         var declared = entityTable ? current.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray() : [];
         var pending = valid.ToDictionary(row => row, row => new ColumnMetadata
         {
-            ColumnName = row.ColumnName, LogicalType = row.LogicalType, ControlKind = row.ControlKind
+            ConfigTableId = owner.Id, YzProjectId = owner.YzProjectId, ColumnName = row.ColumnName,
+            LogicalType = row.LogicalType, ControlKind = row.ControlKind, ControlDetail = row.ControlDetail,
+            LinkConfigTableId = row.LinkTableId?.ToString(CultureInfo.InvariantCulture) ?? "",
+            Extra = new() { ["joinTable"] = JsonSerializer.SerializeToElement(row.JoinTable) }
         });
-        var managed = ConfigurationCascadeRules.ExistingManagedColumns(declared);
+        var managed = ConfigurationCascadeRules.ExistingManagedColumns(entityTable ? declared.Concat(pending.Values) : []);
         foreach (var (row, field) in pending)
         {
             if (row.ControlKind == "CascadeTree")
@@ -214,8 +218,8 @@ public sealed partial class MetadataWorkbenchBusiness
                 try
                 {
                     var others = entityTable ? pending.Values.Where(column => column != field) : Enumerable.Empty<ColumnMetadata>();
-                    ConfigurationCascadeRules.ValidateTableField(row.ControlDetail, row.ColumnName, row.LogicalType,
-                        declared.Concat(others));
+                    await ConfigurationCascadeRules.ValidateTableFieldAsync(row.ControlDetail, row.ColumnName, row.LogicalType,
+                        declared.Concat(others), store, owner, persistLink: false, token);
                 }
                 catch (BusinessRuleException error)
                 {
@@ -226,7 +230,7 @@ public sealed partial class MetadataWorkbenchBusiness
 
             try
             {
-                ConfigurationCascadeRules.ValidateManagedColumn(field, managed);
+                await ConfigurationCascadeRules.ValidateManagedColumnAsync(field, managed, store, owner, persistLink: false, token);
             }
             catch (BusinessRuleException error)
             {
