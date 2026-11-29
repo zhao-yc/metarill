@@ -1098,6 +1098,8 @@ public sealed partial class ConfigurationMaterializedValueTests
             f.Get("config_page_column", 40)["control_detail"] = """{"nameField":"name"}""";
         var columnId = shape == "primary" ? 61L : 62L;
         f.Get("config_column", columnId)["is_virtual_column"] = 0;
+        f.Get("config_column", columnId)["control_kind"] = "Text";
+        f.Get("config_column", columnId)["is_join_column"] = 0;
         var metadata = new MetadataRepository(f.Store, f.Registry);
         var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
             new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
@@ -1141,6 +1143,60 @@ public sealed partial class ConfigurationMaterializedValueTests
         await Write(RecordMutationOperation.Delete, deletion);
         Assert.NotNull(f.Get("config_column", columnId)["delete_no"]);
         if (shape != "primary") Assert.NotNull(f.Get("config_page_column", 70)["delete_no"]);
+    }
+
+    /// <summary>验证表字段改作纯布局时，单选默认名称和多选页级覆盖均受保护。</summary>
+    [Theory]
+    [InlineData(1, "Title", false, 0, true)]
+    [InlineData(2, "Tab", false, 0, true)]
+    [InlineData(2, "Tab", true, 0, true)]
+    [InlineData(1, "Title", false, 1, false)]
+    public async Task Selection_display_layout_conversion_respects_active_references_and_storage(int mode, string layout,
+        bool removeJoin, int redundant, bool rejected)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_table", 11)["is_rongyu"] = redundant;
+        f.Get("config_page", 32)["type"] = mode;
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = mode == 1 ? "SelectPage" : "MultiSelectPage";
+        source["control_detail"] = mode == 1 ? """{"pageId":"32"}""" : """{"pageId":"32","nameField":"id"}""";
+        if (mode == 2) f.Get("config_page_column", 40)["control_detail"] = """{"nameField":"name"}""";
+        var display = f.Get("config_column", 62);
+        display["control_kind"] = removeJoin ? layout : "Text";
+        display["is_join_column"] = removeJoin ? 1 : 0;
+        display["is_virtual_column"] = 0;
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        var patch = removeJoin ? new Dictionary<string, object?> { ["is_join_column"] = 0 }
+            : new Dictionary<string, object?> { ["control_kind"] = layout };
+        Task<bool> Save() => f.Session.InTransactionAsync(async () =>
+        {
+            var original = f.Get("config_column", 62);
+            var current = new Dictionary<string, object?>(original);
+            foreach (var field in patch) current[field.Key] = field.Value;
+            await guard.BeforeWriteAsync(new(page, "config_column", RecordMutationOperation.Update, 62, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 62, patch));
+            return true;
+        });
+        if (rejected)
+        {
+            var before = f.Snapshot();
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(Save);
+            Assert.Contains(mode == 1 ? "字段 source_column" : "页面 30 的字段覆盖", failure.Message);
+            Assert.Contains("显示字段 name", failure.Message);
+            Assert.Equal(before, f.Snapshot());
+            if (mode == 1) f.Get("config_column", 20)["control_detail"] = """{"pageId":"32","nameField":"id"}""";
+            else f.Get("config_page_column", 40)["control_detail"] = "";
+        }
+        await Save();
+        Assert.Equal(layout, SqlRowStore.Text(f.Get("config_column", 62), "control_kind"));
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_column", 62), "is_join_column"));
     }
 
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>

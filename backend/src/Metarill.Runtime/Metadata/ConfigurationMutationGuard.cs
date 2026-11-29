@@ -1,4 +1,5 @@
 using System.Globalization;
+using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
@@ -52,7 +53,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return ValidateSelectionProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
-                validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column")) &&
+                validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "control_kind" or "is_join_column")) &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
             return ValidateSelectionDisplayColumnAsync(validation, cancellationToken);
         if (validation.Operation != RecordMutationOperation.Update) return Task.CompletedTask;
@@ -101,23 +102,36 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
     }
 
     /// <summary>表字段实体变更也可能使已有选择页名称或主键失效，不能绕过页面映射检查。</summary>
-    private Task ValidateSelectionDisplayColumnAsync(RecordMutationValidation validation, CancellationToken token)
+    private async Task ValidateSelectionDisplayColumnAsync(RecordMutationValidation validation, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
         if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction) ||
-            new[] { "config_table_id", "column_name", "is_virtual_column" }.Any(key =>
+            new[] { "config_table_id", "column_name", "is_virtual_column", "control_kind", "is_join_column" }.Any(key =>
                 !original.ContainsKey(key) || !current.ContainsKey(key)))
             throw new InvalidOperationException("缺少同事务的表字段快照，请重新生成平台服务。");
-        if (MetadataWorkbenchRules.StoredFlag(original["is_virtual_column"]) != 0) return Task.CompletedTask;
+        if (MetadataWorkbenchRules.StoredFlag(original["is_virtual_column"]) != 0) return;
         var tableId = SqlRowStore.Id(original, "config_table_id");
         var name = SqlRowStore.Text(original, "column_name");
+        var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
         var deleting = validation.Operation == RecordMutationOperation.Delete;
         if (!deleting && SqlRowStore.Id(current, "config_table_id") == tableId &&
             SqlRowStore.Text(current, "column_name") == name &&
             MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
-            return Task.CompletedTask;
-        return ConfigurationSelectionRules.RequireUnusedDisplayColumnAsync(store,
-            long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), tableId, validation.RecordId, name, deleting, token);
+        {
+            var kind = SqlRowStore.Text(current, "control_kind");
+            if (kind is not ("Title" or "Tab") || MetadataWorkbenchRules.StoredFlag(current["is_join_column"]) == 1)
+                return;
+            // 解除原联接也可能把标题或页签转成纯布局，须按实际目标表的存储模式判断。
+            var table = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+                { ["id"] = tableId, ["yz_project_id"] = project }, token)).SingleOrDefault();
+            if (table is null) return;
+            var target = MetadataRepository.DecodeRow<TableMetadata>(table);
+            if (!MetadataStoragePolicy.IsLayoutField(target, kind, false) ||
+                MetadataStoragePolicy.IsLayoutField(target, SqlRowStore.Text(original, "control_kind"),
+                    MetadataWorkbenchRules.StoredFlag(original["is_join_column"]) == 1))
+                return;
+        }
+        await ConfigurationSelectionRules.RequireUnusedDisplayColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
     }
 }

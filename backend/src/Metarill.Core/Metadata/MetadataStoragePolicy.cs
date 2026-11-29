@@ -34,7 +34,7 @@ public static class MetadataStoragePolicy
     {
         ArgumentNullException.ThrowIfNull(table);ArgumentNullException.ThrowIfNull(tableColumns);var columns=RelationStorageColumns.Expand(table,tableColumns).ToArray();
         if(columns.Any(column=>column.ConfigTableId!=table.Id)||columns.Select(column=>column.Id).Distinct(StringComparer.Ordinal).Count()!=columns.Length)throw new InvalidOperationException("存储计划的字段归属不一致或ID重复。");
-        var nonredundant=table.IsRongyu==0&&table.IsFunctionTable==0&&table.IsView==0;var managed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var nonredundant=UsesNonRedundantStorage(table);var managed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if(nonredundant)
         {
             // 固定跨表各级ID属于同一稀疏选择；显式关联目标不能再把其名称误作普通业务别名冲突。
@@ -63,7 +63,7 @@ public static class MetadataStoragePolicy
         foreach(var column in columns)
         {
             var kind=column.IsVirtualColumn!=0?MetadataFieldStorage.Virtual:!nonredundant?MetadataFieldStorage.Physical:
-                Enabled(column,"isJoinColumn")?MetadataFieldStorage.Join:column.ControlKind is "Title" or "Tab"?MetadataFieldStorage.Layout:
+                Enabled(column,"isJoinColumn")?MetadataFieldStorage.Join:IsLayoutControl(column.ControlKind)?MetadataFieldStorage.Layout:
                 AuditNames.Contains(column.ColumnName)||managed.Contains(column.ColumnName)?MetadataFieldStorage.RelationDisplay:MetadataFieldStorage.Physical;
             kinds.Add(column.Id,kind);
         }
@@ -71,6 +71,12 @@ public static class MetadataStoragePolicy
     }
     /// <summary>按表筛选后一次编译，避免每个调用点使用不同虚拟或派生字段规则。</summary>
     public static MetadataStoragePlan ForTable(MetadataCatalog catalog,TableMetadata table)=>Compile(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
+    /// <summary>只有非冗余实体中未声明为联接的标题和页签不再产生可读列。</summary>
+    public static bool IsLayoutField(TableMetadata table, string controlKind, bool isJoinColumn) =>
+        UsesNonRedundantStorage(table) && !isJoinColumn && IsLayoutControl(controlKind);
+
+    private static bool UsesNonRedundantStorage(TableMetadata table) => table.IsRongyu == 0 && table.IsFunctionTable == 0 && table.IsView == 0;
+    private static bool IsLayoutControl(string controlKind) => controlKind is "Title" or "Tab";
     /// <summary>原始业务_id本身不是关系，必须有明确控件、关联表或关联页声明。</summary>
     public static bool IsRelationColumn(ColumnMetadata column)=>RelationKinds.Contains(column.ControlKind)||column.LinkConfigTableId.Length>0||Text(column,"joinTable").Length>0||Text(column,"linkConfigPageId").Length>0;
     /// <summary>显式名称列只能接替同一外键的原辅助属性，不能借页级名称覆盖改写其他联接。</summary>
