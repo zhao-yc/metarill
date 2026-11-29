@@ -64,7 +64,7 @@ public static class GlobalSingleRelationTarget
         if(HasIndependentProjectParentPage(catalog,source,page))return true;
         if(page.Extra.GetValueOrDefault("type").ToString() is not ("" or "0")||
             IndependentParentColumn(catalog,source,page,rowProject:false) is not {} foreign)return false;
-        var target=catalog.ConfigTables.Single(table=>table.Id==foreign.LinkConfigTableId);
+        var target=MultiTargetParentScope.DeclaredPhysicalParent(catalog,foreign)!;
         var proof=source.IsRongyu==0?Require(catalog,source,foreign,target,page):RequireCached(catalog,source,foreign,target);
         return source.IsRongyu==0||proof.Parent is not null||proof.ScopedLogicalPage||proof.ScopedAccount||
             proof.FixedSelectionPage&&foreign.ControlKind=="SelectPage"||
@@ -96,7 +96,7 @@ public static class GlobalSingleRelationTarget
         var key=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName==parents[0].Field);
         return key is ({ControlKind:"List",LogicalType:"int64" or "string"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
             !CrossTableStorageColumns.DeclaresStoredTextKey(catalog,source,key)&&
-            catalog.ConfigTables.Any(target=>target.Id==key.LinkConfigTableId&&GlobalCrossTableTarget.Declared(target))
+            MultiTargetParentScope.DeclaredPhysicalParent(catalog,key) is {} target&&GlobalCrossTableTarget.Declared(target)
             ?sourceColumns.Single(column=>column.Id==key.Id):null;
     }
 

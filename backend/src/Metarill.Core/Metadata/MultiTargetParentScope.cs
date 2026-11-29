@@ -147,6 +147,30 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     public static MultiTargetParentScope? Compile(MetadataCatalog catalog,TableMetadata table,FixedConditionPlan condition)=>
         Compile(catalog,table,condition,checkbox:false);
 
+    /// <summary>物理父列优先使用明确的表关系；原下拉和单选也可通过已发布页证明实体，不能回退到同名表。</summary>
+    public static TableMetadata? DeclaredPhysicalParent(MetadataCatalog catalog,ColumnMetadata column)
+    {
+        if(column.LinkConfigTableId.Length>0)
+            return catalog.ConfigTables.SingleOrDefault(table=>table.Id==column.LinkConfigTableId);
+        if(column.ControlKind is not("List" or "SelectPage"))return null;
+        var linkedPage=column.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+        using var definition=string.IsNullOrWhiteSpace(column.ControlDetail)?null:
+            System.Text.Json.JsonDocument.Parse(column.ControlDetail);
+        var detail=definition?.RootElement;
+        var pageId=detail is {ValueKind:System.Text.Json.JsonValueKind.Object} json&&json.TryGetProperty("pageId",out var item)
+            &&item.ValueKind!=System.Text.Json.JsonValueKind.Null?item.ToString():"";
+        if(pageId.Length==0&&linkedPage.Length==0)return null;
+        var published=catalog.ConfigPages.SingleOrDefault(page=>page.Id==(pageId.Length>0?pageId:linkedPage))??throw Invalid();
+        var table=catalog.ConfigTables.SingleOrDefault(candidate=>candidate.Id==published.ConfigTableId)??throw Invalid();
+        if(published.YzProjectId.Length>0&&published.YzProjectId!=catalog.YzProjectId||
+            GlobalCrossTableTarget.Declared(table)&&
+                (published.YzProjectId!=catalog.YzProjectId||!catalog.YzAdminTypes.Any(admin=>admin.Id==published.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))||
+            GlobalSingleRelationTarget.ResolveTarget(catalog,column).Id!=table.Id||
+            linkedPage.Length>0&&!catalog.ConfigPages.Any(page=>page.Id==linkedPage&&page.ConfigTableId==table.Id))
+            throw Invalid();
+        return table;
+    }
+
     /// <summary>原复选控件可以显式绑定自定义物理父键，并允许目标使用 int32。</summary>
     public static MultiTargetParentScope? CompileCheckboxParent(MetadataCatalog catalog,TableMetadata table,FixedConditionPlan condition)=>
         Compile(catalog,table,condition,checkbox:true);
@@ -198,8 +222,9 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var checkboxKey=checkbox&&CheckboxKey(catalog,table,column,target:true);
         if(!originalKey&&!checkboxKey)throw Invalid();
         var logical=CrossTableStorageColumns.IsLogicalPathField(table,columns,column.ColumnName);
+        var declared=logical?null:DeclaredPhysicalParent(catalog,column);
         var parent=logical?CrossParent(catalog,columns,column):(PhysicalKey(catalog,table,column)||checkboxKey)
-            ?catalog.ConfigTables.SingleOrDefault(item=>References(column,item)):null;
+            ?declared??catalog.ConfigTables.SingleOrDefault(item=>References(column,item)):null;
         if(parent is null||parent.IsView!=0||parent.IsFunctionTable!=0||
             parent.YzProjectId.Length>0&&parent.YzProjectId!=catalog.YzProjectId)throw Invalid();
         var storage=MetadataStoragePolicy.ForTable(catalog,parent);
@@ -209,7 +234,7 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         // 全局父必须由实际级联层位或显式物理表关系证明，缺项目列不能推定全局。
         if(GlobalCrossTableTarget.Declared(parent))
         {
-            if(!logical&&column.LinkConfigTableId!=parent.Id||parent.YzProjectId!=catalog.YzProjectId||parent.IsRongyu is not(0 or 1))throw Invalid();
+            if(!logical&&declared?.Id!=parent.Id||parent.YzProjectId!=catalog.YzProjectId||parent.IsRongyu is not(0 or 1))throw Invalid();
         }
         else if(project is not {LogicalType:"int64" or "string"}||!GlobalPhysicalRelationValue.IsScalar(storage,parent,project))
             throw Invalid();

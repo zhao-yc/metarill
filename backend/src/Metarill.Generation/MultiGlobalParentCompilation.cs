@@ -119,7 +119,8 @@ internal static class MultiGlobalParentCompilation
         }
         if(parents.Length!=1)return null;
         var key=parents[0].Column;
-        if(!model.Tables.Any(candidate=>candidate.IsGlobal&&candidate.Source.Id==key.Source.LinkConfigTableId)||
+        if(MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,key.Source) is not {} parentTable||
+            !GlobalCrossTableTarget.Declared(parentTable)||
             CrossTableStorageColumns.IsLogicalPathField(table.Source,model.Catalog.ConfigColumns,key.Source.ColumnName))
             return null;
         // 已由共享级联冻结的 R1 父键沿完整祖先路径校验，不能再作为独立多选父键编译。

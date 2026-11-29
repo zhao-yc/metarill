@@ -316,14 +316,14 @@ public static partial class MySqlNonRedundantReadCompiler
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
         if(!IsIndependentGlobalSingleSource(catalog,source,page))return null;
         var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==tableId));
-        if(!columns.Any(column=>column.ControlKind is "List" or "SelectPage"&&column.LinkConfigTableId.Length>0))return null;
+        if(!columns.Any(column=>column.ControlKind is "List" or "SelectPage"))return null;
         var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         var terms=syntax.Terms.Where(UsesListParentParameter).ToArray();
         if(terms.Length!=1)return null;
         var singleColumn=columns.Single(column=>column.ColumnName==terms[0].Field);
         if(singleColumn is not {ControlKind:"List"} and not {ControlKind:"SelectPage",LogicalType:"int64"}||
             requiredListColumnId is not null&&singleColumn.Id!=requiredListColumnId||
-            catalog.ConfigTables.SingleOrDefault(table=>table.Id==singleColumn.LinkConfigTableId) is not {} target||
+            MultiTargetParentScope.DeclaredPhysicalParent(catalog,singleColumn) is not {} target||
             !catalog.ConfigPages.Any(candidate=>candidate.ConfigTableId==target.Id&&GlobalCrossTableTarget.DeclaresExactSingle(target,candidate)))return null;
         var parent=MultiTargetParentScope.Compile(catalog,source,syntax);
         if(parent is not {Global:true}||!IsIndependentGlobalSingleParent(catalog,source,page,parent,singleColumn.Id,allowRowProject:true))return null;
@@ -623,8 +623,10 @@ public static partial class MySqlNonRedundantReadCompiler
         if(storedLevels.Any(level=>level is not null)&&
             storedLevels.Select(level=>level?.KeyColumn).Distinct(StringComparer.Ordinal).Count()!=1)
             throw new InvalidOperationException("全局物理父范围必须使用同一个已发布文本业务键。");
+        var useActualTarget=table.IsRongyu==1||independentParent is not null||
+            parent.Target.LinkConfigTableId.Length==0&&MultiTargetParentScope.DeclaredPhysicalParent(catalog,parent.Target)?.Id==parent.Parent.Id;
         if(scopes.Length==1&&storedLevels[0] is null&&IsIndependentGlobalSingleParent(catalog,table,page,parent,null,allowRowProject:true)&&
-            (table.IsRongyu==1||independentParent is not null||
+            (useActualTarget||
                 catalog.ConfigPages.Any(candidate=>candidate.ConfigTableId==parent.Parent.Id&&IsPublishedProjectSingleParent(catalog,parent.Parent,candidate))))
         {
             // 带行项目的原下拉可以按来源页覆盖目标字典，预检也使用实际目标而非字段默认页。
@@ -634,7 +636,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 RequireMatchingSelectPage(catalog,page,parent.Target,proof.Page);
                 return(parent,proof.Page);
             }
-            if((table.IsRongyu==1||independentParent is not null)&&!GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,proof.Page)&&
+            if(useActualTarget&&!GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,proof.Page)&&
                 IsIndependentGlobalSingleParent(catalog,table,page,parent,null))
             {
                 RequireMatchingSelectPage(catalog,page,parent.Target,proof.Page);

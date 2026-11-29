@@ -143,7 +143,9 @@ internal static class FileReferenceScope
                 if(project)continue;
                 if(redundant.TryGetValue(column.Id,out var physicalParent)){crosses.Add(new FileCrossParentScope(physicalParent));continue;}
                 if(FileCrossParentScope.Compile(catalog,table,page,column) is{} cross){crosses.Add(cross);continue;}
-                var parents=catalog.ConfigTables.Where(candidate=>!string.IsNullOrWhiteSpace(column.LinkConfigTableId)?candidate.Id==column.LinkConfigTableId:candidate.TableName+"_id"==column.ColumnName).ToArray();
+                var declaredParent=MultiTargetParentScope.DeclaredPhysicalParent(catalog,column);
+                var parents=declaredParent is not null?[declaredParent]:
+                    catalog.ConfigTables.Where(candidate=>!string.IsNullOrWhiteSpace(column.LinkConfigTableId)?candidate.Id==column.LinkConfigTableId:candidate.TableName+"_id"==column.ColumnName).ToArray();
                 if(parents.Length!=1||parents[0].IsFunctionTable!=0||parents[0].IsView!=0)throw Unsupported();
                 var parent=parents[0];var parentColumns=MetadataStoragePolicy.ForTable(catalog,parent).PhysicalColumns;
                 var id=parentColumns.SingleOrDefault(candidate=>candidate.ColumnName=="id");var owner=parentColumns.SingleOrDefault(candidate=>candidate.ColumnName=="yz_project_id");

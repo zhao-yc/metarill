@@ -143,7 +143,7 @@ public static class ProjectScopedSingleRelationTarget
         {
             // 冗余精确字典仅用已声明的物理字段匹配同一全局父记录，实际父页另行逐列验证。
             if(terms.Any(term=>!columns.Any(column=>column.ColumnName==term.Field&&
-                catalog.ConfigTables.Any(parent=>parent.Id==column.LinkConfigTableId&&GlobalCrossTableTarget.Declared(parent)))))
+                MultiTargetParentScope.DeclaredPhysicalParent(catalog,column) is {} parent&&GlobalCrossTableTarget.Declared(parent))))
                 return null;
             var storage=MetadataStoragePolicy.ForTable(catalog,target);
             if(condition.Fields.Any(field=>!storage.PhysicalColumns.Any(column=>column.ColumnName==field&&
@@ -152,8 +152,8 @@ public static class ProjectScopedSingleRelationTarget
                 allowStoredPhysicalParents:true);
         }
         if(terms.Length==1&&!CrossTableStorageColumns.IsLogicalPathField(target,columns,terms[0].Field)&&
-            !columns.Any(column=>column.ColumnName==terms[0].Field&&catalog.ConfigTables.Any(parent=>
-                parent.Id==column.LinkConfigTableId&&GlobalCrossTableTarget.Declared(parent))))return null;
+            !columns.Any(column=>column.ColumnName==terms[0].Field&&
+                MultiTargetParentScope.DeclaredPhysicalParent(catalog,column) is {} parent&&GlobalCrossTableTarget.Declared(parent)))return null;
         return MultiTargetParentScope.CompileSelectionPage(catalog,target,condition,allowGlobalParent:true);
     }
 

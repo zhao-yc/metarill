@@ -540,8 +540,7 @@ internal static class RelationCompilation
         // 隐式跨表父位沿已证明读取链解析，不能靠列名前缀猜目标表。
         var cross=owner is not null&&page is not null?NonRedundantCrossParentCompilation.Find(model,owner,page,column):null;
         var redundant=owner is not null&&page is not null?SharedRedundantParentCompilation.ForColumn(model,owner,page,column).FirstOrDefault():null;
-        var parent = redundant?.Level.Target ?? (cross is{} path?path.Read.Levels[path.Index].Target:model.Tables.SingleOrDefault(candidate => !string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId)
-            ? candidate.Source.Id == column.Source.LinkConfigTableId : candidate.Source.TableName + "_id" == column.Source.ColumnName))
+        var parent = redundant?.Level.Target ?? (cross is{} path?path.Read.Levels[path.Index].Target:PhysicalParent(model,column))
             ?? throw new InvalidOperationException("关联父范围缺少明确目标表：" + column.Source.ColumnName);
         if(parent.IsGlobal&&owner is not null&&page is not null&&GlobalCachedParentCompilation.ForColumn(model,owner,page,column)?.Target.Source.Id==parent.Source.Id)return parent;
         if(parent.IsGlobal&&(redundant is not null||cross is not null))return parent;
@@ -549,6 +548,17 @@ internal static class RelationCompilation
         if(parent.IsGlobal&&owner is not null&&page is not null&&SharedGlobalParentCompilation.ForColumn(model,owner,page,column).Count>0)return parent;
         if (!parent.Columns.Any(candidate => candidate.Source.ColumnName == "yz_project_id")) throw new InvalidOperationException("关联父表未声明项目归属。");
         return parent;
+    }
+
+    /// <summary>物理父表的页级声明优先于列名前缀约定，生成关系与业务入口使用相同的解析规则。</summary>
+    internal static TableModel? PhysicalParent(GenerationModel model,ColumnModel column)
+    {
+        var declared=MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,column.Source);
+        return declared is not null
+            ?model.Tables.SingleOrDefault(table=>table.Source.Id==declared.Id)
+            :string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId)
+                ?model.Tables.SingleOrDefault(table=>table.Source.TableName+"_id"==column.Source.ColumnName)
+                :null;
     }
 
     /// <summary>只接受对象，重复键不得导致不同入口采用不同配置解释。</summary>

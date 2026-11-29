@@ -1613,11 +1613,16 @@ public sealed class FileCommandFactoryTests
     [InlineData(true,"int64",true,true,"int64",false,true,true)]
     [InlineData(false,null,false,true,"string",true,true,true)]
     [InlineData(true,"int64",true,false,"int64",true,true,true)]
+    [InlineData(false,null,false,false,null,false,true,true,true)]
+    [InlineData(true,"int64",true,true,"int64",false,true,false,true)]
+    [InlineData(false,null,false,true,"string",true,true,true,true)]
+    [InlineData(true,"int64",true,false,"int64",true,true,true,true)]
+    [InlineData(false,null,false,false,null,false,false,false,true)]
     public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string? projectType,bool selection,bool exact=false,
-        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false)
+        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false,bool pageOnly=false)
     {
         const long id=9007199254740993,upper=9007199254740995;
-        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType,storedSource,globalSource,noSourceProject)]);
+        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType,storedSource,globalSource,noSourceProject,pageOnly)]);
         var catalog=Assert.Single(registry.Catalogs);
         var source=catalog.ConfigPages.Single(page=>page.Id=="501");
         var parent=Assert.Single(registry.PageScope(catalog,source).Parents);
@@ -1702,6 +1707,29 @@ public sealed class FileCommandFactoryTests
         });
     }
 
+    /// <summary>缺失或互相冲突的页面声明不能按物理列名退回其它父表。</summary>
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("table")]
+    [InlineData("linked")]
+    public void Published_global_physical_file_parent_rejects_invalid_page_only_target(string invalid)
+    {
+        var catalog=ProjectFileParentCatalog(stored:false,projectType:null,selection:false,globalSource:true,pageOnly:true);
+        catalog.ConfigTables.Add(new(){Id="99",TableName="owner",IsRongyu=1,YzProjectId="1"});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="9901",ConfigTableId="99",YzProjectId="1",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="9902",ConfigTableId="99",YzProjectId="1",ColumnName="yz_project_id",LogicalType="int64"}
+        ]);
+        var source=catalog.ConfigTables.Single(table=>table.Id=="5");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="501");
+        var foreign=catalog.ConfigColumns.Single(column=>column.Id=="53");
+        if(invalid=="missing")foreign.ControlDetail="""{"pageId":"999","nameField":"name"}""";
+        if(invalid=="table")foreign.ControlDetail="""{"tableId":"5","pageId":"101","nameField":"name"}""";
+        if(invalid=="linked")foreign.Extra["linkConfigPageId"]=System.Text.Json.JsonSerializer.SerializeToElement("501");
+        Assert.Throws<InvalidOperationException>(()=>MultiTargetParentScope.DeclaredPhysicalParent(catalog,foreign));
+        Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,source,page));
+    }
+
     /// <summary>原全局冗余 List 的静态字典条件在下载和当前写入中都参与父记录判断。</summary>
     [Theory]
     [InlineData(false,false)]
@@ -1763,7 +1791,7 @@ public sealed class FileCommandFactoryTests
 
     /// <summary>发布页显式使用字典的物理项目列，保留实际门店和固定数据条件。</summary>
     private static MetadataCatalog ProjectFileParentCatalog(bool stored,string? projectType,bool selection,bool exact=false,
-        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false)
+        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false,bool pageOnly=false)
     {
         var catalog=RecordBoundFileParentCatalog("stored",false,upperType,pageUpper:upperType is not null);
         catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=stored?1:0;
@@ -1842,6 +1870,15 @@ public sealed class FileCommandFactoryTests
                 var source=catalog.ConfigPages.Single(page=>page.Id=="501");
                 source.WhereSql=source.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ",string.Empty,StringComparison.Ordinal);
             }
+        }
+        if(pageOnly)
+        {
+            // 原控件可只绑定实际发布页。列名 owner_id 不能用作目标表的猜测。
+            var foreign=catalog.ConfigColumns.Single(field=>field.Id=="53");
+            foreign.LinkConfigTableId=string.Empty;
+            var definition=System.Text.Json.Nodes.JsonNode.Parse(foreign.ControlDetail)!.AsObject();
+            definition.Remove("tableId");
+            foreign.ControlDetail=definition.ToJsonString();
         }
         return catalog;
     }
