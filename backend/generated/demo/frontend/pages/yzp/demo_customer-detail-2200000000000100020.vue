@@ -206,7 +206,7 @@ originalRequest(options) {
  if(mutation)this.permissionVersion++;if(mutation&&(this.saving||this.readOnlyCondition))return null;if(mutation)this.saving=true;
  const read=route.startsWith("/admin/auto/demo_customer/2200000000000100020"+'/detail/'),sequence=read?++this._detailRead:0,active=()=>current()&&(!read||sequence===this._detailRead)&&(typeof options.isCurrent!=='function'||options.isCurrent());
  const complete=options.complete,success=options.success,fail=options.fail;
- const task=yzp.request({...options,isCurrent:active,success:res=>{if(active())success?.call(options,res);},fail:error=>{if(active())fail?.call(options,error);},complete:value=>{if(this._alive&&epoch===this._detailEpoch&&parent===this.parent_id&&identity===this.currentIdentity()){if(mutation)this.saving=false;complete?.call(options,value);}}});
+ const task=yzp.request({...options,...(read||method==='POST'&&["/admin/auto/demo_customer/2200000000000100020/add","/admin/auto/demo_customer/2200000000000100020/update"].includes(route)?{decimalResponseFields:{"amount":false}}:{}),isCurrent:active,success:res=>{if(active())success?.call(options,res);},fail:error=>{if(active())fail?.call(options,error);},complete:value=>{if(this._alive&&epoch===this._detailEpoch&&parent===this.parent_id&&identity===this.currentIdentity()){if(mutation)this.saving=false;complete?.call(options,value);}}});
  if(task)this._detailTasks.push(task);else if(mutation)this.saving=false;return task;
 },
 /** 详情读取和保存回显可能改字段，Vue 本轮 watcher 只更新显示与候选，不触发自动保存。 */

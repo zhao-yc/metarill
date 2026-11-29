@@ -357,6 +357,36 @@ function compareRuleDecimals(left, right) {
 	return 0
 }
 
+/** 普通值沿用数字绑定，JSON 数字往返会丢位时改用等值的标准小数文本。 */
+function decimalFormValue(value, asText = false) {
+	if (typeof value !== 'string') return value
+	const exact = readRuleDecimal(value)
+	if (!exact || exact.order < -27 || exact.order > 29) return value
+	if (!asText) {
+		const numeric = Number(value)
+		const encoded = readRuleDecimal(String(numeric))
+		if (encoded && compareRuleDecimals(exact, encoded) === 0) return numeric
+	}
+	if (!exact.sign) return '0'
+	const { digits, order, sign } = exact
+	const magnitude = order <= 0 ? `0.${'0'.repeat(-order)}${digits}`
+		: order >= digits.length ? digits.padEnd(order, '0') : `${digits.slice(0, order)}.${digits.slice(order)}`
+	return (sign < 0 ? '-' : '') + magnitude
+}
+
+/** 详情信封及其他字段沿用默认解析，只恢复当前记录顶层已发布的小数。 */
+function readDecimalDetailResponse(text, fields) {
+	const response = JSON.parse(text)
+	if (response?.code !== 200 || !response.data || Array.isArray(response.data)) return response
+	const exact = parseJsonWithExactNumbers(text).data
+	for (const [field, asText] of Object.entries(fields)) {
+		const value = response.data[field]
+		if (Object.prototype.hasOwnProperty.call(response.data, field) && (typeof value === 'number' || asText && typeof value === 'string'))
+			response.data[field] = decimalFormValue(exact[field], asText)
+	}
+	return response
+}
+
 function isBlankValue(value) {
 	if (value == null) {
 		return true
@@ -380,5 +410,7 @@ export {
 	serializeRule,
 	readEditorRule,
 	serializeEditorRule,
-	evaluateRule
+	evaluateRule,
+	decimalFormValue,
+	readDecimalDetailResponse
 }

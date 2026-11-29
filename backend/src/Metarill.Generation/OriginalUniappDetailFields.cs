@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Metarill.Core.Contracts;
 using static Metarill.Generation.OriginalDetailContext;
 
 namespace Metarill.Generation;
@@ -46,13 +47,18 @@ internal static class OriginalUniappDetailFields
         if (f.Column.Type == "byte[]?" && f.Default == Metarill.Core.Contracts.BinaryFieldValue.EmptyDefault) return Js("");
         if (f.Column.IsBooleanConstant && !string.IsNullOrWhiteSpace(f.Default))
             return BackendRenderer.ReadBooleanConstant(f.Column, f.Default) ? "1" : "0";
+        if (f.Column.Type == "decimal?" && !string.IsNullOrWhiteSpace(f.Default))
+        {
+            var text = Js(DecimalText(f.Column, f.Default));
+            return f.Column.Source.ControlKind is "ConstList" or "ConstDownList" ? text : $"yzp.decimalFormValue({text})";
+        }
         // double默认值按有限binary64解析，保持原控件及数值绑定，避免误用decimal范围拒绝。
         if(f.Column.Type=="double?"&&!string.IsNullOrWhiteSpace(f.Default))
         {
             if(!Metarill.Core.Contracts.ExactNumericValue.TryDouble(f.Default,out var floating))throw new InvalidOperationException("原详情浮点默认值无效："+f.Column.Source.ColumnName);
             return floating==0?"0":global::Metarill.Core.Contracts.ExactNumericValue.FormatDouble(floating);
         }
-        if (f.Column.Type is "long" or "long?" or "int?" or "decimal?" && !string.IsNullOrWhiteSpace(f.Default))
+        if (f.Column.Type is "long" or "long?" or "int?" && !string.IsNullOrWhiteSpace(f.Default))
         {
             if (!decimal.TryParse(f.Default, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) throw new InvalidOperationException("原详情数值默认值无效：" + f.Column.Source.ColumnName);
             return f.Column.Type is "long" or "long?" ? Js(f.Default) : f.Default;
@@ -233,17 +239,22 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
             c.OptionWatchers.AppendLine($"this.$watch(()=>[this.entity,this.{method}(),this.entity.{parentField}],(current,previous)=>{{if(current[2]!==previous[2])this.{column.JsonName}List=[];this.{load}();}},{{flush:'post'}});");
         return method;
     }
-    /// <summary>沿用现有DTO/VO常量类型；长整数保留字符串，小数按decimal解析，不经JavaScript整数转换。</summary>
+    /// <summary>常量小数和长整数按文本匹配，避免原下拉的宽松比较将相邻高精度值认成同一选项。</summary>
     private static object? ConstValue(ColumnModel column, string value) => column.Type switch
     {
         "string?" => value,
         "long" or "long?" => value.Length==0?null:long.Parse(value,NumberStyles.Integer,CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
         "int?" => value.Length==0?null:int.Parse(value,NumberStyles.Integer,CultureInfo.InvariantCulture),
-        "decimal?" => value.Length==0?null:decimal.Parse(value,NumberStyles.Number,CultureInfo.InvariantCulture),
+        "decimal?" => value.Length == 0 ? null : DecimalText(column, value),
         "bool?" => value.Length == 0 ? null : BackendRenderer.ReadBooleanConstant(column, value) ? 1 : 0,
         "double?" => value.Length == 0 ? null : BackendRenderer.ReadDoubleConstant(column, value),
         _ => throw new InvalidOperationException("原详情常量值与字段类型不符："+column.Source.ColumnName)
     };
+
+    /// <summary>原控件使用等值规范文本匹配常量，编译时拒绝会舍入的配置。</summary>
+    private static string DecimalText(ColumnModel column, string value) => ExactNumericValue.TryDecimal(value, out var number)
+        ? number.ToString("0.############################", CultureInfo.InvariantCulture)
+        : throw new InvalidOperationException("原详情小数无法精确表示：" + column.Source.ColumnName);
     private static string Stem(ColumnModel column) => column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) ? column.Source.ColumnName[..^4] : column.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal) ? column.Source.ColumnName[..^3] : column.Source.ColumnName;
 
     /// <summary>文件库沿用原v-model、上下文和全部控件props，默认保护访问与可信后端一致。</summary>

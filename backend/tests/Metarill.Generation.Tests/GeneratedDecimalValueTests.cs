@@ -32,6 +32,10 @@ public sealed class GeneratedDecimalValueTests
                 var exact = new PageRequest { Filters = new() { ["amount"] = JsonSerializer.Deserialize<JsonElement>(raw) } };
                 Assert.NotNull(query.Invoke(service, [exact, run.Actor]));
             }
+            var updateType = assembly.GetType(Namespace + ".Generated.DTOs.CustomerPage101UpdateRequest", true)!;
+            var update = JsonSerializer.Deserialize("""{"id":"1","amount":"12345678901234567890.12345678"}""", updateType, JsonDefaults.Options)!;
+            Assert.Equal(new Optional<decimal?>(12345678901234567890.12345678m),
+                (Optional<decimal?>)updateType.GetProperty("Amount")!.GetValue(update)!);
             var input = new PageRequest { Filters = new() { ["amount"] = JsonSerializer.Deserialize<JsonElement>("1e-29") } };
             Assert.IsType<JsonException>(Assert.Throws<TargetInvocationException>(() => query.Invoke(service, [input, run.Actor])).InnerException);
 

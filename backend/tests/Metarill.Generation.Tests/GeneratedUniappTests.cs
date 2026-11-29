@@ -40,6 +40,28 @@ public sealed class GeneratedUniappTests
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
     }
 
+    /// <summary>执行两种存储模式的原详情新增、回显与更新，使用真实 JSON 数字输入。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Generated_decimal_detail_roundtrips_precise_values(int storage)
+    {
+        var catalog = Catalog();
+        catalog.ConfigTables.Single(table => table.Id == "1").IsRongyu = storage;
+        // 旧列表合同夹具的同名物理显示列只适用于冗余存储，精度场景无需依赖关联。
+        var relationColumns = new[] { "20", "21", "22" };
+        catalog.ConfigPageColumns.RemoveAll(field => relationColumns.Contains(field.ConfigColumnId));
+        catalog.ConfigColumns.RemoveAll(column => relationColumns.Contains(column.Id));
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-decimal-detail");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, output, "Example.Ui");
+            await RunProbe(output, "DecimalDetailValuesProbe.mjs");
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
+    }
+
     /// <summary>不支持的复杂只读控件仍列为缺口，不能因不可编辑就宣称已经完成。</summary>
     [Fact]
     public async Task Unsupported_readonly_control_is_explicit_in_capabilities()
@@ -113,6 +135,7 @@ public sealed class GeneratedUniappTests
         Add("16", "status", "int32", "ConstList", "启用|1,停用|0", search: true);
         Add("17", "enabled", "bool", "CheckBox", search: true);
         Add("18", "amount", "decimal", search: true, sort: true);
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "18").Extra["defaultValue"] = JsonSerializer.SerializeToElement("12345678901234567890.12345678");
         Add("19", "signed_at", "datetime", "date", search: true);
         Add("20", "group_id", "int64", "List", "{\"tableId\":\"2\",\"nameField\":\"name\"}", search: true);
         Add("21", "group_name", "string", readOnly: true);
@@ -120,9 +143,11 @@ public sealed class GeneratedUniappTests
         Add("23", "attachments", "string", "FileLibrary", "{\"accessMode\":\"PUBLIC\",\"accept\":\"image,video\",\"maxCount\":2,\"maxSizeMb\":3,\"extensions\":[\" PNG \",\" .webp \",\" .PNG \"],\"allowLibrary\":false,\"cropImages\":true}", search: true);
         Add("24", "protected_files", "string", "FileLibrary");
         Add("25", "large_enum", "int64", "ConstList", "大整数|9007199254740993");
-        Add("26", "fee", "decimal", "ConstList", "一个单位|1.00,同值重复|1");
+        Add("26", "fee", "decimal", "ConstList", "一个单位|1.00,同值重复|1,甲|9007199254740993.50,乙|9007199254740993.51");
         Add("27", "rank", "int64", "ConstList", "大整数|9007199254740993");
         Add("28", "tier", "string", "ConstDownList", "basic");
+        Add("29", "price", "decimal", "ConstDownList", "甲|-9007199254740993.50,乙|-9007199254740993.51");
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "29").Extra["defaultValue"] = JsonSerializer.SerializeToElement("-9007199254740993.510");
         catalog.ConfigTables.Add(new() { Id = "2", TableName = "group_item", Name = "分组" });
         catalog.ConfigColumns.Add(new() { Id = "201", ConfigTableId = "2", ColumnName = "id", LogicalType = "id" });
         catalog.ConfigColumns.Add(new() { Id = "202", ConfigTableId = "2", ColumnName = "name", LogicalType = "string" });
@@ -133,10 +158,10 @@ public sealed class GeneratedUniappTests
     }
 
     /// <summary>由 Node 执行已生成的页面，失败输出断言信息，不连接浏览器或真实业务库。</summary>
-    private static async Task RunProbe(string output, [CallerFilePath] string file = "")
+    private static async Task RunProbe(string output, string probe = "GeneratedVueBehaviorProbe.mjs", [CallerFilePath] string file = "")
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("NODE_HOST_PATH") ?? "node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding=Encoding.UTF8, StandardErrorEncoding=Encoding.UTF8 };
-        start.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(file)!, "GeneratedVueBehaviorProbe.mjs")); start.ArgumentList.Add(output);
+        start.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(file)!, probe)); start.ArgumentList.Add(output);
         using var process = Process.Start(start)!; var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         try { await process.WaitForExitAsync(timeout.Token); } catch { process.Kill(true); throw; }

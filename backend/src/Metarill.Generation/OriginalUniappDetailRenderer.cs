@@ -296,9 +296,15 @@ if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
             readKeys="this.originalChildParentKeys=this.recordReady?Object.fromEntries(["+
                 string.Join(",",fields)+"].map(([field,valid])=>[field,valid(this.entity[field])?this.entity[field]:''])):{};";
         }
+        // 仅原详情读写回显需要读取 JSON 原文。常量字段的所有选项统一按文本匹配。
+        var decimalFields = c.Page.Readable.Where(column => column.Type == "decimal?").ToDictionary(
+            column => column.JsonName, column => column.Source.ControlKind is "ConstList" or "ConstDownList", StringComparer.Ordinal);
+        var decimalResponse = decimalFields.Count == 0 ? "" :
+            $"...(read||method==='POST'&&[{Js(c.Api + "/add")},{Js(c.Api + "/update")}].includes(route)?{{decimalResponseFields:{Js(decimalFields)}}}:{{}}),";
         return Template("original-detail.methods.js.tpl")
             .Replace("##defaults##",c.Defaults.ToString(),StringComparison.Ordinal)
             .Replace("##api##",Js(c.Api),StringComparison.Ordinal)
+            .Replace("##decimal_response_fields##",decimalResponse,StringComparison.Ordinal)
             .Replace("##writable##",Js(c.Page.Writable.Select(column=>column.JsonName)),StringComparison.Ordinal)
             .Replace("##reset_child_parent_keys##",keys.Length==0?"":"this.originalChildParentKeys={};",StringComparison.Ordinal)
             .Replace("##read_child_parent_keys##",readKeys,StringComparison.Ordinal);

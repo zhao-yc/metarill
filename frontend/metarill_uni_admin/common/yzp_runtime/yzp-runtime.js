@@ -1,9 +1,7 @@
 import { generationDownloadRequest, downloadGeneration } from './generationDownload';
 import { mergeListRowAfterSave as mergeSavedRow } from './listPageRuntime';
 import utils from "../utils";
-import {
-	evaluateRule as evaluateButtonVisibleRuleCore
-} from "./buttonVisibleRule";
+import { evaluateRule as evaluateButtonVisibleRuleCore, decimalFormValue, readDecimalDetailResponse } from "./buttonVisibleRule";
 import {
 	cropImageFile
 } from "./imageUploadCropper";
@@ -133,6 +131,8 @@ function beginRequestLoading(path, showLoading) {
 }
 
 var yzp = {
+	/** 原详情常量与回显共用等值匹配，避免选项在二进制转换后重合。 */
+	decimalFormValue(value) { return decimalFormValue(value); },
 	// 保留原平台列表的保存通知入口，复用生成列表的字段合并规则。
 	mergeListRowAfterSave(row, entity) { return mergeSavedRow(row, entity); },
 	/** 登录失效和主动退出复用同一清理入口，宿主可保留纯界面偏好。 */
@@ -870,6 +870,7 @@ var yzp = {
 	request(obj) {
 		const url = getApp().globalData.environment.base_url + obj.url;
 		const path = String(obj.url).split(/[?#]/)[0];
+		const decimalFields = obj.decimalResponseFields;
 		const header = Object.assign({}, obj.header || {});
 		const timeout = Number.isFinite(Number(obj.timeout)) && Number(obj.timeout) > 0 ? Number(obj.timeout) : 60000;
 		if (uni.getStorageSync("sysParams")) {
@@ -916,13 +917,18 @@ var yzp = {
 			res = res || {};
 			settled = true;
 			clearTimeout(watchdog);
+			let data = res.data;
 			try {
 				if (!isCurrent()) {
 					recordRequestEvent(loading.id, path, 'stale');
 					return;
 				}
 				if (phase === 'success') {
-					const data = res.data;
+					// 已生成的详情请求读取 JSON 原文，避免 SDK 在回调前舍入小数。
+					if (decimalFields && typeof data === 'string') {
+						try { data = readDecimalDetailResponse(data, decimalFields); }
+						catch { data = null; }
+					}
 					if (data == null) {
 						if (obj.showError !== false) uni.showModal({ title: '请求失败', content: '接口返回内容为空', showCancel: false });
 					} else if (data.status == 500) {
@@ -945,7 +951,7 @@ var yzp = {
 				// 旧响应也释放凭据并通知 complete；调用方自行按请求序号决定是否收尾界面。
 				// 先运行业务回调，再释放凭据，串联的新请求会继续持有加载框。
 				loading.finish(phase);
-				callCallback(obj.complete, res.data === undefined ? res : res.data);
+				callCallback(obj.complete, data === undefined ? res : data);
 			}
 		};
 		/** 先主动收尾再调用 SDK，取消无回调的平台也不会留下加载凭据或超时任务。 */
@@ -972,7 +978,7 @@ var yzp = {
 				url,
 				// 生成清单裁剪标准写入 DTO；客户端适配不替代服务端白名单与权限校验。
 				data: filterPageWriteData(path, obj.method || 'GET', utils.isBlank(obj.data) ? {} : obj.data),
-				dataType: obj.dataType || 'json',
+				dataType: decimalFields ? 'text' : obj.dataType || 'json',
 				header,
 				method: obj.method || 'GET',
 				timeout,

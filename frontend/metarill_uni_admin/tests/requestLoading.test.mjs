@@ -11,6 +11,9 @@ const relationRuntime = await import('data:text/javascript;base64,' + Buffer.fro
 const writeFilterSource = await readFile(new URL('../common/yzp_runtime/pageWritePayload.js', import.meta.url), 'utf8')
 const { createPageWriteFilter } = await import('data:text/javascript;base64,' + Buffer.from(writeFilterSource).toString('base64'))
 const writeSchema = JSON.parse(await readFile(new URL('../common/yzp_runtime/page-write-schema.generated.json', import.meta.url), 'utf8'))
+const rulesSource = await readFile(new URL('../common/yzp_runtime/buttonVisibleRule.js', import.meta.url), 'utf8')
+const { readDecimalDetailResponse } = new Function(
+	rulesSource.replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '') + ';return {readDecimalDetailResponse}')()
 
 /** 使用真实请求封装和可控时钟，模拟 H5 加载框内部的延迟显示、关闭。 */
 function createFixture({ startError = false, loggedIn = true, abortCallbacks = true, document } = {}) {
@@ -77,6 +80,7 @@ function createFixture({ startError = false, loggedIn = true, abortCallbacks = t
 	}
 	const context = vm.createContext({
 		...relationRuntime,
+		readDecimalDetailResponse,
 		filterPageWriteData: createPageWriteFilter(writeSchema),
 		uni,
 		document,
@@ -99,6 +103,27 @@ function createFixture({ startError = false, loggedIn = true, abortCallbacks = t
 	}
 	return { runtime, advance, finish, requests, dialogs, errors, ui, timers, uni }
 }
+
+test('详情小数从真实请求原文精确回显，其他请求、错误和收尾协议沿用', () => {
+	const f = createFixture()
+	const values = []
+	const route = '/admin/auto/customer/101/detail/1'
+	const fields = { fee: true, amount: false, presentNull: true, missing: false }
+	f.runtime.request({ url: route, decimalResponseFields: fields, success: result => values.push(result), complete: result => values.push(result) })
+	assert.equal(f.requests[0].options.dataType, 'text')
+	f.finish(0, 'success', { data: '{"code":200,"data":{"fee":9007199254740993.5100,"amount":12345678901234567890.12345678,"presentNull":null,"nested":{"fee":2},"flag":false},"map":{"fee":4}}' })
+	assert.deepEqual(values[0], { code: 200, data: { fee: '9007199254740993.51', amount: '12345678901234567890.12345678', presentNull: null, nested: { fee: 2 }, flag: false }, map: { fee: 4 } })
+	assert.equal(values[1], values[0])
+	f.runtime.request({ url: '/admin/auto/customer/101/page' })
+	assert.equal(f.requests[1].options.dataType, 'json')
+	f.finish(1)
+	f.runtime.request({ url: route, decimalResponseFields: fields })
+	f.finish(2, 'success', { data: '{"code":500,"msg":"登录超时","data":null}' })
+	assert.equal(f.dialogs.at(-1).title, '重新登录')
+	f.runtime.request({ url: route, decimalResponseFields: fields, success: () => assert.fail('无效信封不能回填记录') })
+	f.finish(3, 'success', { data: '{' })
+	assert.equal(f.dialogs.at(-1).content, '接口返回内容为空')
+})
 
 test('快速完成的请求取消待显示任务，不出现迟到的加载框', () => {
 	const f = createFixture()
