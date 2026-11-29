@@ -119,8 +119,17 @@ internal static class OriginalUniappDetailFields
                     c.Methods.AppendLine($"{method}() {{this.loadOriginalRemoteOptions({Js(column.Source.Id)});}},");
                     (Enabled(column.Source.Extra,"isAutoPostBackQuery")?c.DynamicInit:c.Init).AppendLine($"that.{method}();");
                 }
-                c.Methods.AppendLine($"{handler}(item) {{ if(this.{ro}) return; this.entity.{name}=item ? item.id : ''; {(display == name ? "" : $"this.entity.{display}=item ? item.name : '';")} }},");
-                return Choice(ro, $"readonlyDisplayText(entity.{display})", $"<zxz-uni-data-select v-model='entity.{name}' :localdata='{list}' filterable :disabled='{ro}' dataKey='name' dataValue='id'{(remote is null ? "" : OriginalRemoteOptionsCompilation.Attributes(column))} @change='{handler}' />");
+                var cascadeChange=SharedCrossTableRenderer.FrontendForList(c.Model,c.Table,c.Page,column);
+                if(cascadeChange is null)
+                    c.Methods.AppendLine($"{handler}(item) {{ if(this.{ro}) return; this.entity.{name}=item ? item.id : ''; {(display == name ? "" : $"this.entity.{display}=item ? item.name : '';")} }},");
+                else
+                {
+                    // 原选择器先发 modelValue 再发 change，需在 change 里一次提交新值和清理，才能比较旧上级。
+                    var incoming=$"{{{name}:item ? item.id : ''{(display==name?"":$",{display}:item ? item.name : ''")}}}";
+                    c.Methods.AppendLine($"{handler}(item) {{ if(this.{ro}) return; const value={incoming}; {cascadeChange} }},");
+                }
+                var binding=cascadeChange is null?"v-model":":model-value";
+                return Choice(ro, $"readonlyDisplayText(entity.{display})", $"<zxz-uni-data-select {binding}='entity.{name}' :localdata='{list}' filterable :disabled='{ro}' dataKey='name' dataValue='id'{(remote is null ? "" : OriginalRemoteOptionsCompilation.Attributes(column))} @change='{handler}' />");
             case "MultiCheckBoxDatabase":
                 var formCheckbox=c.Table.Source.IsFunctionTable==1?DatabaseCheckboxCompilation.Resolve(c.Model,c.Table,c.Page,column).Definition:null;
                 var checkboxDisplay=formCheckbox?.Names?.JsonName??c.DisplayField(column);

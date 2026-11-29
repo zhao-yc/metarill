@@ -57,10 +57,26 @@ internal static class SharedCrossTableRenderer
         return FrontendChanges(rules);
     }
 
+    /// <summary>原下拉变更时，只清理本详情实际显示的级联下级。隐藏链的最终归一化仍由 Service 执行。</summary>
+    internal static string? FrontendForList(GenerationModel model,TableModel table,PageModel page,ColumnModel source)
+    {
+        var visible=page.DetailColumns.Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
+        var readable=page.Readable.Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
+        var descendants=CrossTableWriteCompilation.ForService(model,table,page)
+            .SelectMany(plan=>plan.Levels.Select((level,index)=>(level,index))
+                .Where(item=>item.level.Id.Source.Id==source.Source.Id)
+                .SelectMany(item=>plan.Levels.Skip(item.index+1))
+                .Where(level=>visible.Contains(plan.Read.Source.Source.Id)||visible.Contains(level.Id.Source.Id)))
+            .DistinctBy(level=>level.Id.Source.Id)
+            .Select(level=>new[]{level.Id.JsonName,readable.Contains(level.Name.Source.Id)?level.Name.JsonName:""})
+            .ToArray();
+        return descendants.Length==0?null:FrontendChanges([(source.JsonName,descendants)]);
+    }
+
     /// <summary>业务记录和功能表共用原共享上级变化后的清理规则。</summary>
     internal static string FrontendChanges(IEnumerable<(string Field,string[][] Descendants)> rules)
     {
-        return "const incoming=value||{},next=Object.assign({},this.entity,incoming);for(const rule of "+JsonSerializer.Serialize(rules.Select(rule=>new{field=rule.Field,descendants=rule.Descendants}))+"){if(String(this.entity[rule.field]??'')===String(next[rule.field]??''))continue;for(const pair of rule.descendants){if(!Object.prototype.hasOwnProperty.call(incoming,pair[0])){next[pair[0]]='';next[pair[1]]='';}}}this.entity=next;";
+        return "const incoming=value||{},next=Object.assign({},this.entity,incoming);for(const rule of "+JsonSerializer.Serialize(rules.Select(rule=>new{field=rule.Field,descendants=rule.Descendants}))+"){if(String(this.entity[rule.field]??'')===String(next[rule.field]??''))continue;for(const pair of rule.descendants){if(!Object.prototype.hasOwnProperty.call(incoming,pair[0])){next[pair[0]]='';if(pair[1])next[pair[1]]='';}}}this.entity=next;";
     }
     /// <summary>只输出已验证属性和转义字符串，不拼接来自请求的成员名。</summary>
     private static string Dictionary(IEnumerable<ColumnModel> columns,string entity)=>"new Dictionary<string,object?>{"+string.Join(",",columns.DistinctBy(c=>c.Source.Id).Select(c=>"["+Literal(c.Source.ColumnName)+"]="+entity+"."+c.Property))+"}";

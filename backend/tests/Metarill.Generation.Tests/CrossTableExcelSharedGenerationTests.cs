@@ -421,10 +421,10 @@ public sealed class CrossTableExcelSharedGenerationTests
             targetName.ColumnName="caption";
             foreach(var cascade in catalog.ConfigColumns.Where(column=>column.ConfigTableId=="2"&&column.ControlKind=="CascadeTree"))
             {
-                var detail=JsonNode.Parse(cascade.ControlDetail)!;
-                var entry=detail["levels"]!.AsArray().Single(item=>item!["table"]!.GetValue<string>()==Prefix+"_"+target)!;
+                var definition=JsonNode.Parse(cascade.ControlDetail)!;
+                var entry=definition["levels"]!.AsArray().Single(item=>item!["table"]!.GetValue<string>()==Prefix+"_"+target)!;
                 entry["nameField"]="caption";
-                cascade.ControlDetail=detail.ToJsonString();
+                cascade.ControlDetail=definition.ToJsonString();
             }
         }
         var source=new ColumnMetadata {Id="282",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName=fieldName,
@@ -435,6 +435,8 @@ public sealed class CrossTableExcelSharedGenerationTests
         catalog.ConfigPageColumns.Add(new() {Id="201282",ConfigPageId="201",ConfigColumnId="282",IsShow=1,IsEdit=1});
         if(hideCascade)
             catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigPageId=="201"&&field.ConfigColumnId is "25" or "80");
+        if(hideCascade&&root)
+            catalog.ConfigPages.Single(item=>item.Id=="201").Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
         object raw=kind switch
         {
             "int64"=>9_007_199_254_740_995L,
@@ -453,6 +455,7 @@ public sealed class CrossTableExcelSharedGenerationTests
         var plans=CrossTableWriteCompilation.ForService(model,table,page);
         var level=plans.Single(item=>item.Read.Source.Source.Id=="25").Levels.Single(item=>item.Id.Source.Id=="282");
         var list=OriginalUniappListRenderer.Render(model,table,page);
+        var detail=OriginalUniappDetailRenderer.Render(model,table,page,[]);
         Assert.Contains($"relationDisplayText(item.{target}Name)",list);
         if(hideCascade)
         {
@@ -467,10 +470,10 @@ public sealed class CrossTableExcelSharedGenerationTests
                 Assert.Contains(use.OutputFields,field=>field.JsonName==target+"Name");
                 Assert.DoesNotContain(use.OutputFields,field=>hiddenFields.Contains(field.JsonName)||field.JsonName==target+"Caption");
             }
-            var detail=OriginalUniappDetailRenderer.Render(model,table,page,[]);
             var detailProperty=target+(profile=="shared-r1"?"Name":"Id");
             Assert.Contains($"readonlyDisplayText(entity.{detailProperty})",detail);
             Assert.DoesNotContain("<yzp-cascade-tree",detail);
+            Assert.DoesNotContain($":model-value='entity.{target}Id'",detail);
         }
         new FrontendPackager().Validate(catalog);
 
@@ -483,9 +486,11 @@ public sealed class CrossTableExcelSharedGenerationTests
             var service=assembly.GetType(Namespace+".Generated.Services.SharedExcelSourceService",true)!;
             Assert.NotNull(service.GetMethod("Options201_282Async"));
             Assert.NotNull(service.GetMethod("OptionsSelected201_282Async"));
+            if(!hideCascade&&profile=="shared-r1")
+                await VerifyDictionaryListChange(detail,target,root,directory);
             var actor=new RuntimeActor(901,"标量级联下拉",false,catalog.YzProjectId,"5");
             using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource",actor:actor,
-                authorization:new CrossListOnly(actor),mysqlDialect:true);
+                authorization:new CrossListOnly(actor,allowExport:true),mysqlDialect:true);
             runtime.Add("SharedExcelCountry",new Dictionary<string,object?> {["Id"]=11L,[root&&explicitName?"Caption":"Name"]=root?raw:"国甲",
                 ["YzProjectId"]=catalog.YzProjectId,["Status"]=1});
             runtime.Add("SharedExcelArea",new Dictionary<string,object?> {["Id"]=21L,[!root&&explicitName?"Caption":"Name"]=root?"区甲":raw,
@@ -511,6 +516,39 @@ public sealed class CrossTableExcelSharedGenerationTests
             Assert.Equal("11",imported["countryId"].GetString());
             Assert.Null(imported["placeId"].GetString());
             await Assert.ThrowsAsync<PageImportException>(()=>runtime.Parse(new() {["上级下拉"]="无效名称"}));
+            if(hideCascade&&profile=="shared-r1")
+            {
+                runtime.Add("SharedExcelSource",new Dictionary<string,object?>
+                {
+                    ["Id"]=101L,["Name"]="现有记录",["YzProjectId"]=catalog.YzProjectId,
+                    ["CountryId"]="11",["AreaId"]=root?null:"21"
+                });
+                var dictionaryReads=0;
+                runtime.Transport.QueryRows=(sql,parameters)=>
+                {
+                    Assert.Contains("FROM `shared_excel_"+target+"`",sql);
+                    Assert.Contains(" AS `id`",sql);
+                    Assert.Contains(" AS `caption`",sql);
+                    Assert.Contains("`status`",sql);
+                    Assert.Contains("`yz_project_id`",sql);
+                    Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()==catalog.YzProjectId);
+                    Assert.Contains(parameters.Cast<DbParameter>(),parameter=>Equals(root?11L:21L,parameter.Value));
+                    dictionaryReads++;
+                    var projection=new System.Data.DataTable();
+                    projection.Columns.Add("id",typeof(long));
+                    projection.Columns.Add("caption",raw.GetType());
+                    projection.Rows.Add(root?11L:21L,raw);
+                    return projection;
+                };
+                var exported=await runtime.Export();
+                Assert.Equal(1,dictionaryReads);
+                var index=exported.Headers.ToList().IndexOf("上级下拉");
+                Assert.True(index>=0);
+                var cell=Assert.IsType<string>(Assert.Single(exported.Rows)[index]);
+                Assert.Equal(label,cell);
+                var restored=await runtime.Parse(new() {["上级下拉"]=cell});
+                Assert.Equal(root?"11":"21",restored[root?"countryId":"areaId"].GetString());
+            }
             if(profile=="shared-r1")
             {
                 var cache=Assert.Single(RelationPropagationCompilation.Bindings(model),binding=>binding.Foreign.Source.Id=="282");
@@ -526,12 +564,58 @@ public sealed class CrossTableExcelSharedGenerationTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
-    /// <summary>候选只允许实际来源页和主路径的三个目标页。</summary>
-    private sealed class CrossListOnly(RuntimeActor actor):IRuntimeAuthorization
+    /// <summary>执行真实详情生成的下拉 change 方法，验证原组件事件顺序和共享分支清理。</summary>
+    private static async Task VerifyDictionaryListChange(string detail,string target,bool root,string directory)
+    {
+        var field=target+"Id";
+        var method=field+"DetailChange";
+        Assert.Contains($":model-value='entity.{field}'",detail);
+        Assert.DoesNotContain($"v-model='entity.{field}'",detail);
+        var handler=Assert.Single(detail.Split('\n'),line=>line.TrimStart().StartsWith(method+"(item)",StringComparison.Ordinal));
+        var checks=$$"""
+            import assert from 'node:assert/strict';
+            const methods = { {{handler.Trim()}} };
+            const field = '{{field}}';
+            const label = '{{target}}Name';
+            const readOnly = field + 'ReadOnly';
+            const old = {
+                countryId: '9007199254740993', countryName: '原国家',
+                areaId: '9007199254740995', areaName: '原地区',
+                placeId: '31', placeName: '城市', warehouseId: '41', warehouseName: '仓库',
+                note: '独立字段'
+            };
+            const change = (state, item) => methods['{{method}}'].call(state, item);
+
+            const same = { entity: { ...old } };
+            change(same, { id: old[field], name: '最新名称' });
+            assert.deepEqual(same.entity, { ...old, [label]: '最新名称' });
+
+            const readonly = { entity: { ...old }, [readOnly]: true };
+            change(readonly, { id: '9007199254740997', name: '只读事件' });
+            assert.deepEqual(readonly.entity, old);
+
+            const cleared = { placeId: '', placeName: '', warehouseId: '', warehouseName: '' };
+            if ({{root.ToString().ToLowerInvariant()}}) Object.assign(cleared, { areaId: '', areaName: '' });
+            for (const item of [{ id: '9007199254740997', name: '新名称' }, undefined]) {
+                const changed = { entity: { ...old } };
+                change(changed, item);
+                assert.deepEqual(changed.entity, { ...old, ...cleared, [field]: item?.id ?? '', [label]: item?.name ?? '' });
+            }
+            """;
+        var script=Path.Combine(directory,"dictionary-list-change.mjs");
+        await File.WriteAllTextAsync(script,checks);
+        var probe=NonRedundantApplicationFixture.Start("node",directory);
+        probe.ArgumentList.Add(script);
+        await NonRedundantApplicationFixture.RunAsync(probe);
+    }
+
+    /// <summary>候选只允许实际来源页和主路径的三个目标页；导出另核对来源页。</summary>
+    private sealed class CrossListOnly(RuntimeActor actor,bool allowExport=false):IRuntimeAuthorization
     {
         public RuntimeActor RequireActor()=>actor;
         public void RequirePagePermission(string page,string operation)
         {
+            if(allowExport&&operation=="export"){Assert.Equal("201",page);return;}
             Assert.Equal("list",operation);
             Assert.Contains(page,new[]{"201","301","401","501"});
         }
