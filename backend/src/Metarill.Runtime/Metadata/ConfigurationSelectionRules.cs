@@ -34,23 +34,26 @@ internal static class ConfigurationSelectionRules
             MetadataWorkbenchRules.StoredFlag(Value("is_in_edit")) == 1;
     }
 
-    /// <summary>原映射失去最后一个可见标志或被移除时，只核对实际使用该回执字段的选择控件。</summary>
-    internal static async Task RequireUnusedDisplayAsync(SqlRowStore store, long project, long pageId,
+    /// <summary>原映射失去最后一个可见标志或被移除时，检查实际使用该页显示字段的选择控件和下拉。</summary>
+    internal static async Task RequireUnusedPageDisplayAsync(SqlRowStore store, long project, long pageId,
         long columnId, CancellationToken token)
     {
         var page = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
             { ["id"] = pageId, ["yz_project_id"] = project }, token)).SingleOrDefault();
-        var mode = MetadataWorkbenchRules.StoredFlag(page?.GetValueOrDefault("type"));
-        if (page is null || mode is not (1 or 2)) return;
+        if (page is null) return;
+        var tableId = SqlRowStore.Id(page, "config_table_id");
+        var mode = MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type"));
         var column = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
-            { ["id"] = columnId, ["config_table_id"] = SqlRowStore.Id(page, "config_table_id"), ["yz_project_id"] = project }, token))
+            { ["id"] = columnId, ["config_table_id"] = tableId, ["yz_project_id"] = project }, token))
             .SingleOrDefault();
         if (column is null) return;
         var name = SqlRowStore.Text(column, "column_name");
         // 主键即使没有页面字段映射，仍随原回执返回。
         if (name == "id") return;
-        await RequireUnreferencedPagesAsync(store, project, [pageId], [mode == 1 ? "SelectPage" : "MultiSelectPage"],
-            deleting: false, deletedTable: null, displayName: name, token);
+        if (mode is 1 or 2)
+            await RequireUnreferencedPagesAsync(store, project, [pageId], [mode == 1 ? "SelectPage" : "MultiSelectPage"],
+                deleting: false, deletedTable: null, displayName: name, token);
+        await ConfigurationListRules.RequireUnusedPageDisplayAsync(store, project, pageId, tableId, name, token);
     }
 
     /// <summary>按修改前的所属表核对发布页。删除字段时，仅忽略会随字段移除的来源控件。</summary>

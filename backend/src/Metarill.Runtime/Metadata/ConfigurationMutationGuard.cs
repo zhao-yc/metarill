@@ -50,7 +50,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6218035521716224") &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
                 validation.SubmittedFields.Any(key => key is "is_in_grid" or "is_in_edit" or "config_page_id" or "config_column_id")))
-            return ValidateSelectionProjectionAsync(validation, cancellationToken);
+            return ValidateReferencedProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
                 validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "control_kind" or "is_join_column")) &&
@@ -94,7 +94,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
     }
 
     /// <summary>普通页级字段保存与删除从同事务快照判断原回执字段是否仍可读。</summary>
-    private Task ValidateSelectionProjectionAsync(RecordMutationValidation validation, CancellationToken token)
+    private Task ValidateReferencedProjectionAsync(RecordMutationValidation validation, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
@@ -108,7 +108,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         if (validation.Operation == RecordMutationOperation.Update && ConfigurationSelectionRules.PublishesDisplay(current) &&
             SqlRowStore.Id(current, "config_page_id") == pageId && SqlRowStore.Id(current, "config_column_id") == columnId)
             return Task.CompletedTask;
-        return ConfigurationSelectionRules.RequireUnusedDisplayAsync(store,
+        return ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store,
             long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), pageId, columnId, token);
     }
 

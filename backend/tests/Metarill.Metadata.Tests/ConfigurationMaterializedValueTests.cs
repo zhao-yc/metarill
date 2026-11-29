@@ -1110,9 +1110,12 @@ public sealed partial class ConfigurationMaterializedValueTests
 
     /// <summary>普通保存、删除和批量工作台共用实际目标页显示字段的引用边界。</summary>
     [Theory]
-    [InlineData("SelectPage", 1, false)]
-    [InlineData("MultiSelectPage", 2, true)]
-    public async Task Selection_display_projection_cannot_be_removed_while_referenced(string kind, int mode, bool overlay)
+    [InlineData("SelectPage", 1, false, false)]
+    [InlineData("MultiSelectPage", 2, true, false)]
+    [InlineData("List", 0, false, false)]
+    [InlineData("List", 0, true, false)]
+    [InlineData("List", 0, false, true)]
+    public async Task Selection_display_projection_cannot_be_removed_while_referenced(string kind, int mode, bool overlay, bool linkedPage)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
@@ -1121,7 +1124,14 @@ public sealed partial class ConfigurationMaterializedValueTests
         column["control_kind"] = kind;
         column["control_detail"] = overlay ? """{"pageId":"32","nameField":"id"}""" : """{"pageId":"32"}""";
         if (overlay) f.Get("config_page_column", 40)["control_detail"] = """{"nameField":"name"}""";
+        if (linkedPage)
+        {
+            column["control_detail"] = """{"tableId":"11"}""";
+            column["link_config_page_id"] = 32L;
+        }
         AddSelectionProjection(f, 76, 32, 61);
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 11L), ("type", mode)));
+        AddSelectionProjection(f, 77, 36, 62);
         var metadata = new MetadataRepository(f.Store, f.Registry);
         var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
             new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
@@ -1145,6 +1155,7 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         await Save(RecordMutationOperation.Update, 70, 0, 1);
         await Save(RecordMutationOperation.Delete, 76, 0, 0);
+        await Save(RecordMutationOperation.Update, 77, 0, 0);
         var before = f.Snapshot();
         foreach (var operation in new[] { RecordMutationOperation.Update, RecordMutationOperation.Delete })
         {

@@ -44,6 +44,20 @@ internal static class ConfigurationListRules
             return target.Id == tableId.ToString(CultureInfo.InvariantCulture) ? $"下拉{usage}字段 {columnName}" : null;
         }, token, deletedColumn: deletedColumn);
 
+    /// <summary>保护显式发布到实际目标页的下拉显示字段，同表其他页可以独立调整。</summary>
+    internal static Task RequireUnusedPageDisplayAsync(SqlRowStore store, long project, long pageId, long tableId,
+        string columnName, CancellationToken token)
+    {
+        var pageKey = pageId.ToString(CultureInfo.InvariantCulture);
+        var tableKey = tableId.ToString(CultureInfo.InvariantCulture);
+        return RequireUnreferencedAsync(store, project, async (source, definition) =>
+        {
+            if (definition.PageId != pageKey || definition.NameField != columnName) return null;
+            var target = await ResolveTargetAsync(store, project, source, definition, token);
+            return target.Id == tableKey ? $"下拉目标页面的显示字段 {columnName}" : null;
+        }, token);
+    }
+
     /// <summary>在软删前解析实际绑定，仅保护删除后仍存在的配置。</summary>
     internal static async Task RequireDeletableTargetAsync(SqlRowStore store, long project, long recordId, bool deletingTable,
         CancellationToken token)
