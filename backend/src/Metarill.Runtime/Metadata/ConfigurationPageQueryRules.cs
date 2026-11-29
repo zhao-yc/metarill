@@ -76,11 +76,7 @@ internal static class ConfigurationPageQueryRules
                 throw InvalidCondition();
             return true;
         }
-        if (!AccountConditionVariables.IsPageField(variable, column.ColumnName) ||
-            column.ColumnName == "yz_project_id" || IsJoined(column) ||
-            ExactDataManageValues.IsSensitiveField(column.ColumnName) ||
-            column.ControlKind is ("FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList") ||
-            column.LogicalType.ToLowerInvariant() is not ("id" or "long" or "bigint" or "int64" or "integer" or "int" or "int32" or "string" or "text" or "varchar"))
+        if (!AccountConditionVariables.IsPageField(variable, column.ColumnName) || !IsAccountColumn(column))
             throw InvalidCondition();
         return false;
     }
@@ -128,10 +124,20 @@ internal static class ConfigurationPageQueryRules
     {
         var rows = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
             { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
-        return RelationStorageColumns.Expand(table, rows.Select(MetadataRepository.DecodeRow<ColumnMetadata>))
+        return QueryableColumns(table, rows.Select(MetadataRepository.DecodeRow<ColumnMetadata>));
+    }
+
+    /// <summary>页面与下拉条件复用生成模型可引用的表字段定义。</summary>
+    internal static ColumnMetadata[] QueryableColumns(TableMetadata table, IEnumerable<ColumnMetadata> declared) =>
+        RelationStorageColumns.Expand(table, declared)
             .Where(column => column.IsVirtualColumn == 0 && !MetadataStoragePolicy.IsLayoutField(table, column.ControlKind, IsJoined(column)))
             .ToArray();
-    }
+
+    /// <summary>认证归属来源只能限定真实标量，不能借联接、凭据或数组扩展当前身份范围。</summary>
+    internal static bool IsAccountColumn(ColumnMetadata column) =>
+        column.ColumnName != "yz_project_id" && !IsJoined(column) && !ExactDataManageValues.IsSensitiveField(column.ColumnName) &&
+        column.ControlKind is not ("FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList") &&
+        column.LogicalType.ToLowerInvariant() is ("id" or "long" or "bigint" or "int64" or "integer" or "int" or "int32" or "string" or "text" or "varchar");
 
     private static BusinessRuleException InvalidCondition() => new("页面数据条件无效，请核对字段、比较值及账号或父级变量。");
 

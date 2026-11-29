@@ -2,16 +2,19 @@ using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
 
 internal sealed record ListConfigurationTarget(TableMetadata Table, string NameField);
 
-/// <summary>原下拉配置在保存时核对目标绑定，附加条件仍由生成器按发布范围编译。</summary>
+/// <summary>原下拉配置保存时核对目标字段与附加条件，复杂逻辑路径由生成器按实际发布页校验。</summary>
 internal static class ConfigurationListRules
 {
-    private sealed record Definition(string TableId, string TableName, string PageId, string NameField, string Order);
+    private sealed record Definition(string TableId, string TableName, string PageId, string NameField, string Order,
+        string Where, string FixedWhere);
 
     /// <summary>解析表级及页面覆盖。仅受信任的模板版本目录无需业务目标表。</summary>
     internal static async Task<ListConfigurationTarget?> ValidateAsync(SqlRowStore store, long project,
@@ -29,8 +32,59 @@ internal static class ConfigurationListRules
             await ConfigurationSelectionRules.RequirePageDisplayProjectionAsync(store, project, Id(definition.PageId, "目标页面"),
                 display, "下拉目标页面未开放读取显示字段：" + display.ColumnName, token);
         RequireOrderFields(target, columns, definition.Order);
+        var condition = await EffectiveWhereAsync(store, project, target, definition, token);
+        if (condition.Length > 0)
+            ValidateCondition(target, ConfigurationPageQueryRules.QueryableColumns(target, columns), source.ColumnName, condition);
         return new(target, definition.NameField);
     }
+
+    /// <summary>固定字段与常量沿生成器语法校验；表单变量对应的实际页面字段和逻辑关系在发布时核验。</summary>
+    private static void ValidateCondition(TableMetadata table, ColumnMetadata[] fields, string sourceName, string definition)
+    {
+        try
+        {
+            var columns = fields.ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
+            var syntax = FixedConditionPlan.Compile(definition, columns.Keys);
+            foreach (var term in syntax.Terms)
+            {
+                var column = columns[term.Field];
+                if (ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind) ||
+                    table.Id == PlatformRoleCheckboxBinding.ManagerTable && table.TableName == "yz_manager" &&
+                    column.ColumnName is ("password" or "salt" or "old_password"))
+                    throw InvalidCondition();
+                foreach (var value in term.Values.Where(value => value.Kind == FixedConditionValueKind.Variable))
+                    RequireVariable(term, column, value.Text);
+            }
+            _ = FixedConditionSqlPlan.Compile(syntax, syntax.Fields.ToDictionary(field => field, field => columns[field].LogicalType, StringComparer.Ordinal));
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            throw new BusinessRuleException($"字段 {sourceName} 的下拉列表附加条件无效，请核对目标字段、比较值和变量。");
+        }
+    }
+
+    /// <summary>表单路径沿原单字段或表名槽；认证、项目及父范围只允许原等值变量。</summary>
+    private static void RequireVariable(FixedConditionTerm term, ColumnMetadata column, string variable)
+    {
+        const string formPrefix = "formParameters.";
+        if (variable.StartsWith(formPrefix, StringComparison.Ordinal))
+        {
+            var path = variable[formPrefix.Length..].Split('.');
+            if (path.Length <= 2 && path.All(MetadataValidation.IsIdentifier)) return;
+            throw InvalidCondition();
+        }
+        if (term.Comparison != FixedConditionComparison.Equal || term.Values.Count != 1)
+            throw InvalidCondition();
+        var valid = variable.ToLowerInvariant() switch
+        {
+            "current_yz_project_id" => column.ColumnName == "yz_project_id",
+            "parent_id" or "parentid" => column.ColumnName != "yz_project_id",
+            _ => AccountConditionVariables.IsSupported(variable) && ConfigurationPageQueryRules.IsAccountColumn(column)
+        };
+        if (!valid) throw InvalidCondition();
+    }
+
+    private static ArgumentException InvalidCondition() => new("下拉列表附加条件无效。");
 
     /// <summary>级联层和全局名称副本可由可见来源控件加入页面，实际依赖继续由生成器证明。</summary>
     private static bool MayHaveGeneratedDisplayProjection(TableMetadata target, ColumnMetadata display,
@@ -50,19 +104,36 @@ internal static class ConfigurationListRules
 
     /// <summary>在当前项目事务中保护仍会存在的下拉显示和排序字段。</summary>
     internal static Task RequireUnusedColumnAsync(SqlRowStore store, long project, long tableId,
-        string columnName, long? deletedColumn, CancellationToken token) =>
-        RequireUnreferencedAsync(store, project, async (source, definition) =>
+        string columnName, long? deletedColumn, CancellationToken token)
+    {
+        string[]? conditionFields = null;
+        var tableKey = tableId.ToString(CultureInfo.InvariantCulture);
+        return RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
-            var usage = "显示";
-            if (definition.NameField != columnName)
-            {
-                if (!ConfigurationSortRules.Fields(definition.Order).Any(field => ConfigurationSortRules.MatchesColumnName(columnName, field)))
-                    return null;
-                usage = "排序";
-            }
+            if (definition.TableId.Length > 0 && definition.TableId != tableKey) return null;
+            var usage = definition.NameField == columnName ? "显示" :
+                ConfigurationSortRules.Fields(definition.Order).Any(field => ConfigurationSortRules.MatchesColumnName(columnName, field))
+                    ? "排序" : null;
+            if (usage is null && definition.Where.Length == 0 && definition.FixedWhere.Length == 0) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
-            return target.Id == tableId.ToString(CultureInfo.InvariantCulture) ? $"下拉{usage}字段 {columnName}" : null;
+            if (target.Id != tableKey) return null;
+            if (usage is null)
+            {
+                var definitionText = await EffectiveWhereAsync(store, project, target, definition, token);
+                if (definitionText.Length == 0) return null;
+                conditionFields ??= ConfigurationPageQueryRules.QueryableColumns(target,
+                    (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+                    { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token))
+                    .Select(MetadataRepository.DecodeRow<ColumnMetadata>)).Select(column => column.ColumnName).ToArray();
+                FixedConditionPlan plan;
+                try { plan = FixedConditionPlan.Compile(definitionText, conditionFields); }
+                catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return null; }
+                if (!plan.Fields.Contains(columnName, StringComparer.Ordinal)) return null;
+                usage = "附加条件";
+            }
+            return $"下拉{usage}字段 {columnName}";
         }, token, deletedColumn: deletedColumn);
+    }
 
     /// <summary>保护显式发布到实际目标页的下拉显示字段，同表其他页可以独立调整。</summary>
     internal static Task RequireUnusedPageDisplayAsync(SqlRowStore store, long project, long pageId, long tableId,
@@ -140,7 +211,7 @@ internal static class ConfigurationListRules
     {
         JsonElement original;
         JsonElement overlay;
-        string tableId, tableName, pageId, nameField, order;
+        string tableId, tableName, pageId, nameField, order, where, fixedWhere;
         var linkedPage = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
         try
         {
@@ -159,7 +230,8 @@ internal static class ConfigurationListRules
             nameField = Effective("nameField", "name");
             // 原固定候选允许显式清空控件排序，数据库字段缺省时仍沿用目标页。
             order = Scalar(overlay.TryGetProperty("orderBy", out _) ? overlay : original, "orderBy");
-            _ = Effective("whereSql");
+            where = ProjectScopedSingleRelationTarget.EffectiveListWhereSql(original, overlay, fixedQuery: false);
+            fixedWhere = ProjectScopedSingleRelationTarget.EffectiveListWhereSql(original, overlay, fixedQuery: true);
         }
         catch (Exception error) when (error is JsonException || error is InvalidOperationException and not BusinessRuleException)
         {
@@ -170,14 +242,26 @@ internal static class ConfigurationListRules
             throw new BusinessRuleException("下拉列表显示字段必须为有效的数据库字段名。");
         if (!MetadataValidation.IsSortExpression(order))
             throw new BusinessRuleException("下拉列表排序只能填写字段名及可选的 ASC 或 DESC。");
-        return new(tableId, tableName, pageId, nameField, order);
+        return new(tableId, tableName, pageId, nameField, order, where, fixedWhere);
+    }
+
+    /// <summary>仅在显式清空覆盖会导致两种候选模式不同的时候读取项目类型。</summary>
+    private static async Task<string> EffectiveWhereAsync(SqlRowStore store, long project, TableMetadata target,
+        Definition definition, CancellationToken token)
+    {
+        if (definition.Where == definition.FixedWhere) return definition.Where;
+        if (target is { IsRongyu: 0, IsView: 0, IsFunctionTable: 0 }) return definition.FixedWhere;
+        var tables = await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+            { ["yz_project_id"] = project }, token);
+        var catalog = new MetadataCatalog { ConfigTables = tables.Select(MetadataRepository.DecodeRow<TableMetadata>).ToList() };
+        return ProjectScopedSingleRelationTarget.UsesFixedListCandidates(catalog) ? definition.FixedWhere : definition.Where;
     }
 
     /// <summary>依据原表、页面或旧外键前缀确定实际目标，不能借用同名字段的其它表。</summary>
     private static async Task<TableMetadata> ResolveTargetAsync(SqlRowStore store, long project,
         ColumnMetadata source, Definition definition, CancellationToken token)
     {
-        var (tableId, tableName, pageId, _, _) = definition;
+        var (tableId, tableName, pageId, _, _, _, _) = definition;
         long? pageTable = null;
         if (pageId.Length > 0)
         {

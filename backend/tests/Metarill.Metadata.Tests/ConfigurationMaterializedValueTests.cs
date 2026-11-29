@@ -1606,6 +1606,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("default", true)]
     [InlineData("page_order", false)]
     [InlineData("page_condition", false)]
+    [InlineData("list_condition", false)]
+    [InlineData("list_override_condition", false)]
     public async Task Configuration_reference_guards_target_column_changes(string shape, bool display)
     {
         using var f = new Fixture();
@@ -1620,19 +1622,20 @@ public sealed partial class ConfigurationMaterializedValueTests
         target["control_kind"] = "Text";
         target["is_virtual_column"] = 0;
         target["is_join_column"] = 0;
-        var member = display ? """ "nameField":"display_label" """ : """ "orderBy":"`sortNo` DESC" """;
+        var member = display ? """ "nameField":"display_label" """ : shape is ("list_condition" or "list_override_condition")
+            ? """ "whereSql":"sort_no>=1" """ : """ "orderBy":"`sortNo` DESC" """;
         var source = f.Get("config_column", 20);
         source["control_kind"] = "List";
         source["control_detail"] = shape switch
         {
             "page" => """{"pageId":"32",""" + member + "}",
             "legacy" => "{" + member + "}",
-            "override" => """{"table":"department","orderBy":"id"}""",
+            "override" or "list_override_condition" => """{"table":"department","orderBy":"id"}""",
             "default" => """{"tableId":"11"}""",
             _ => """{"tableId":"11",""" + member + "}"
         };
         if (shape == "legacy") source["column_name"] = "department_id";
-        if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = "{" + member + "}";
+        if (shape is "override" or "list_override_condition") f.Get("config_page_column", 40)["control_detail"] = "{" + member + "}";
         if (shape == "page_order")
         {
             source["control_kind"] = "Text";
@@ -1676,10 +1679,11 @@ public sealed partial class ConfigurationMaterializedValueTests
             {
                 "page_order" => $"页面 32 的默认排序正在使用字段 {targetName}",
                 "page_condition" => $"页面 32 的数据条件正在使用字段 {targetName}",
+                "list_condition" or "list_override_condition" => $"下拉附加条件字段 {targetName}",
                 _ => $"下拉{(display ? "显示" : "排序")}字段 {targetName}"
             };
             Assert.Contains(expected, failure.Message);
-            Assert.Contains(shape == "override" ? "页面 30 的字段覆盖" : "字段", failure.Message);
+            Assert.Contains(shape is "override" or "list_override_condition" ? "页面 30 的字段覆盖" : "字段", failure.Message);
             Assert.Equal(before, f.Snapshot());
         }
 
@@ -1693,6 +1697,10 @@ public sealed partial class ConfigurationMaterializedValueTests
             f.Get("config_page", 32)["where_sql"] = "name='sort_no'";
             f.Get("config_page", 30)["where_sql"] = "sort_no>=1";
         }
+        else if (shape == "list_condition")
+            f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","whereSql":"name='sort_no'"}""";
+        else if (shape == "list_override_condition")
+            f.Get("config_page_column", 40)["control_detail"] = """{"whereSql":"name='sort_no'"}""";
         else if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":""}""";
         else f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","nameField":"id","orderBy":"id"}""";
         f.Add("config_table", Row(("id", 91L), ("yz_project_id", 1L), ("table_name", "other_dictionary")));
@@ -1755,6 +1763,97 @@ public sealed partial class ConfigurationMaterializedValueTests
 
             Assert.True(await Save(validOrder));
             Assert.Equal(Detail(validOrder), SqlRowStore.Text(f.Get("config_column", 20), "control_detail"));
+        }
+    }
+
+    /// <summary>三个原保存入口共用目标字段与值检查，已支持的变量和固定覆盖保留。</summary>
+    [Theory]
+    [InlineData("table")]
+    [InlineData("page")]
+    [InlineData("batch")]
+    public async Task List_condition_configuration_validates_target_fields_and_values(string entry)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_table", 11)["is_rongyu"] = 0;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "score"), ("logical_type", "int32")));
+        f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "extra_data"), ("logical_type", "json")));
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = """{"tableId":"11","whereSql":"score=1"}""";
+        var before = f.Snapshot();
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        string Detail(string whereSql) => JsonSerializer.Serialize(new { tableId = "11", whereSql });
+        JsonElement Request(string whereSql) => JsonSerializer.SerializeToElement(new { config_table_id = "10", content =
+            JsonSerializer.Serialize(new[] { new { name = "部门", columnName = "department_id", columnType = "bigint",
+                controlKind = "List", controlDetail = JsonSerializer.Deserialize<JsonElement>(Detail(whereSql)) } }) });
+        Task<bool> Save(string condition) => f.Session.InTransactionAsync(async () =>
+        {
+            var (table, key) = entry == "page" ? ("config_page_column", 40L) : ("config_column", 20L);
+            var patch = new Dictionary<string, object?> { ["control_detail"] = Detail(condition) };
+            Assert.Equal(1, await f.Store.UpdateAsync(table, key, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, key, patch));
+            return true;
+        });
+        foreach (var invalid in new[] { "missing=1", "score=1.5", "score=1 OR id=1",
+            "score=@unknown", "score>@current_store_id", "score=@formParameters.a.b.c", "score=@current_yz_project_id" })
+        {
+            if (entry == "batch")
+            {
+                var request = Request(invalid);
+                var preview = await workbench.PreviewBatchColumnsAsync(request);
+                Assert.False(preview.Valid);
+                Assert.Contains("下拉列表附加条件", Assert.Single(preview.Rows[0].Errors).Message);
+                await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(request));
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(invalid));
+                Assert.Contains("下拉列表附加条件", error.Message);
+            }
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        const string valid = "name='甲 AND 乙' AND score IN (1,2) AND score=@formParameters.score AND score=@current_store_id AND extra_data IS NULL";
+        if (entry == "batch") await workbench.SaveBatchColumnsAsync(Request(valid));
+        else
+        {
+            await Save(valid);
+            await Save("");
+        }
+    }
+
+    /// <summary>固定候选的显式清空和旧实体模式的默认继承沿用生成规则，其他表的模式同样计入。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task List_condition_configuration_explicit_empty_keeps_original_candidate_mode(bool fixedCandidates)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_table", 10)["is_rongyu"] = fixedCandidates ? 0 : 1;
+        f.Get("config_table", 11)["is_rongyu"] = 1;
+        f.Get("config_column", 20)["control_kind"] = "List";
+        f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","whereSql":"missing=1"}""";
+        var before = f.Snapshot();
+        Task<bool> Save() => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = """{"whereSql":""}""" };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, patch));
+            return true;
+        });
+        if (fixedCandidates)
+        {
+            await Save();
+            Assert.Equal("""{"whereSql":""}""", f.Get("config_page_column", 40)["control_detail"]);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<BusinessRuleException>(() => Save());
+            Assert.Equal(before, f.Snapshot());
         }
     }
 

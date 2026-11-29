@@ -58,7 +58,8 @@ public static class ProjectScopedSingleRelationTarget
         return EffectiveListWhereSql(definition.RootElement,overlay?.RootElement,UsesFixedListCandidates(catalog));
     }
 
-    private static string EffectiveListWhereSql(JsonElement definition,JsonElement? overlay,bool fixedQuery)
+    /// <summary>配置保存与生成共用原下拉条件的继承和显式清空规则。</summary>
+    public static string EffectiveListWhereSql(JsonElement definition,JsonElement? overlay,bool fixedQuery)
     {
         if(overlay is {} detail)
         {
