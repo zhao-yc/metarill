@@ -1040,6 +1040,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
         private readonly Dictionary<string,IReadOnlyDictionary<string,NonRedundantSingleTargetScope>> projectAliasTargets=
             new(StringComparer.Ordinal);
+        private readonly Dictionary<string,PageMetadata> singleDisplayNamePages=new(StringComparer.Ordinal);
 
         internal PageMetadata? MultiNamePathPage { get; init; }
         private readonly Dictionary<string,PageMetadata> multiNamePathAliases=new(StringComparer.Ordinal);
@@ -1130,7 +1131,8 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>全局单值名称使用生成计划中的实际来源页；同时存在的页级证明必须一致。</summary>
         private PageMetadata? GlobalSingleSourcePage(string alias,TableMetadata source,ColumnMetadata relation)
         {
-            var actual=MultiNameSourcePage(alias)??(alias==rootAlias?candidatePage??SelectedMultiPage:null)??CrossNamePage(alias);
+            var actual=MultiNameSourcePage(alias)??(alias==rootAlias?candidatePage??SelectedMultiPage:null)??
+                CrossNamePage(alias)??singleDisplayNamePages.GetValueOrDefault(alias);
             if(relation.ControlKind is not("List" or "SelectPage")||ExplicitSingleBinding(alias,relation) is not {} binding||
                 (binding.SourcePageId??binding.ControlSourcePageId) is not {} pageId)return actual;
             if(actual is not null&&actual.Id!=pageId||binding.ControlSourcePageId is {} controlPage&&controlPage!=pageId)
@@ -1203,7 +1205,12 @@ public static partial class MySqlNonRedundantReadCompiler
             // 项目内跨表名称的后续联接也须保留当前字典页，空范围的中间段不能丢失来源。
             if(CrossNamePage(ownerAlias) is not null)crossNameSourcePages[alias]=page;
             if(binding.NestedTargets.Count>0)
+            {
                 projectAliasTargets.Add(alias,binding.NestedTargets.ToDictionary(item=>item.ColumnId,StringComparer.Ordinal));
+                // 页级名称沿当前字典页向下取值，内层绑定不能自行切换来源页。
+                if(global&&(binding.DisplayNameColumnId is not null||singleDisplayNamePages.ContainsKey(ownerAlias)))
+                    singleDisplayNamePages.Add(alias,page);
+            }
             if(!binding.ApplyPageCondition)return "";
             if(global)scopedGlobalCrossTarget=true;
 
@@ -1404,12 +1411,13 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     var target=Target(foreign);
                     var column=columns[target.Id].Values.SingleOrDefault(item=>item.Id==id);
+                    var global=GlobalCrossTableTarget.Declared(table)||GlobalCrossTableTarget.Declared(target);
                     if(foreign.ControlKind is not ("List" or "SelectPage")||
-                        column is null||column.LogicalType!="string"||!storage[target.Id].IsPhysical(column)||
+                        column is null||column.LogicalType!="string"||!global&&!storage[target.Id].IsPhysical(column)||
                         Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.ColumnName)||
                         !catalog.ConfigPages.Any(page=>page.Id==binding.PageId&&page.ConfigTableId==target.Id))
-                        throw new InvalidOperationException("页级关系名称必须是同一目标的物理文本列。");
-                    if(GlobalCrossTableTarget.Declared(table)||GlobalCrossTableTarget.Declared(target))
+                        throw new InvalidOperationException("页级关系名称必须是同一目标已证明的文本列。");
+                    if(global)
                     {
                         // 全局简称只能从冻结的实际来源页恢复，绑定标识本身不授予列可见性。
                         if(!GlobalCrossTableTarget.Declared(target)||foreign.ControlKind!="SelectPage"||

@@ -128,7 +128,7 @@ public static class GlobalSingleRelationTarget
             foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString());
         if(effective.NameField==plan.Name.ColumnName||effective.NameField=="id")return plan;
         var alternate=RealtimeSelectionText(catalog,owner,foreign,target,plan.Page,plan.Name,effective.NameField)
-            ??throw new InvalidOperationException("全局实时单选简称须是实际字典页已开放的物理文本。");
+            ??throw new InvalidOperationException("全局实时单选简称须是实际字典页已开放的单值文本。");
         return plan with{Name=alternate};
     }
 
@@ -196,19 +196,21 @@ public static class GlobalSingleRelationTarget
             resolving??new HashSet<string>(StringComparer.Ordinal),page,out _)?display:null;
     }
 
-    /// <summary>实时简称沿同一已发布字典页验证，不向任意物理列开放读取。</summary>
+    /// <summary>实时简称沿同一已发布字典页验证，联接字段逐段证明实际目标及类型。</summary>
     private static ColumnMetadata? RealtimeSelectionText(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
-        TableMetadata target,PageMetadata page,ColumnMetadata original,string field)
+        TableMetadata target,PageMetadata page,ColumnMetadata original,string field,ISet<string>? resolving=null)
     {
         if(owner.IsRongyu!=0||foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"||
             page.Extra.GetValueOrDefault("type").ToString()!="1"||original.LogicalType!="string")
             return null;
         var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        return display is {LogicalType:"string"}&&GlobalPhysicalRelationValue.IsScalar(storage,target,display)&&
-            GlobalPhysicalRelationValue.IsScalar(storage,target,original)&&catalog.ConfigPageColumns.Any(item=>
-                item.ConfigPageId==page.Id&&item.ConfigColumnId==display.Id&&(item.IsVisibleInGrid()||item.IsVisibleInEdit()))
-                ?display:null;
+        if(display is not {LogicalType:"string"}||!catalog.ConfigPageColumns.Any(item=>
+            item.ConfigPageId==page.Id&&item.ConfigColumnId==display.Id&&(item.IsVisibleInGrid()||item.IsVisibleInEdit())))
+            return null;
+        // 表级全称在 RequirePublishedTarget 已独立证明；此处仅核对实际页面的替代名称。
+        return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,storage,target,display,
+            resolving??new HashSet<string>(StringComparer.Ordinal),page,out _)?display:null;
     }
 
     /// <summary>带行项目列的自树可以绑定独立项目内父页，关联名称只读取真实父记录。</summary>
@@ -520,7 +522,7 @@ public static class GlobalSingleRelationTarget
                 if(selectedField.Length==0||selectedField==name.ColumnName||allowsIdDisplay&&selectedField=="id")continue;
                 if(cacheControl&&CachedSelectionText(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                     continue;
-                if(!cacheControl&&RealtimeSelectionText(catalog,owner,foreign,target,page,name,selectedField) is not null)
+                if(!cacheControl&&RealtimeSelectionText(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                 {
                     realtimeNameOverride|=field.ConfigPageId==sourcePage?.Id;
                     continue;

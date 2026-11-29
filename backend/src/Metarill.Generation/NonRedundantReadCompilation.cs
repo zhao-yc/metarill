@@ -326,8 +326,14 @@ internal static partial class NonRedundantReadCompilation
         var display=PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn);
         var scoped=UsesProjectSingleRead(relation);
         if(scoped||UsesPageBoundGlobalSingle(relation))
+        {
+            // 页级简称可能经过另一条联接。沿实际字典页保留它自己的下游范围。
+            var name=relation.NameColumn;
+            var nested=display is not null&&relation.Target.IsGlobal&&!Physical(model,relation.Target,name)
+                ?ProjectPathTargets(model,relation.Target,relation.TargetPage,[name.Source.ColumnName]):[];
             return ProjectTarget(model,table,page,relation) with
-                {ApplyPageCondition=scoped,DisplayNameColumnId=display is null?null:relation.NameColumn.Source.Id};
+                {ApplyPageCondition=scoped,DisplayNameColumnId=display is null?null:name.Source.Id,NestedTargets=nested};
+        }
         return display is null?null:new(relation.SourceColumn.Source.Id,relation.TargetPage.Source.Id)
             {ApplyPageCondition=false,DisplayNameColumnId=relation.NameColumn.Source.Id};
     }
@@ -338,18 +344,23 @@ internal static partial class NonRedundantReadCompilation
         if(source.Source.ControlKind is not ("List" or "SelectPage")||table.Source.IsRongyu!=0||
             (table.IsGlobal||target.IsGlobal)&&(source.Source.ControlKind!="SelectPage"||!target.IsGlobal)||
             source.IsSystem||!Physical(model,table,source)||ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id||
-            name.Type!="string?"||name.IsJsonArray||name.Source.ControlKind=="FileLibrary"||!Physical(model,target,name)||
-            Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(name.Source.ColumnName))
+            !NameShape(name))
             return null;
         var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
-        if(baseline is null||baseline==name||baseline.Type!="string?"||!Physical(model,target,baseline)||
-            Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(baseline.Source.ColumnName))return null;
+        if(baseline is null||baseline==name||!NameShape(baseline))return null;
         var automatic=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,baseline);
         if(automatic is not null)return automatic;
 
         var declared=SelectionDisplayFieldCompilation.Resolve(table,source);
         return !declared.IsJsonArray&&MetadataStoragePolicy.IsTextSingleDisplayJoin(source.Source,declared.Source,baseline.Source.ColumnName)
             ?declared:null;
+
+        // 全局单选的逻辑文本由实际发布页的证明收口；同项目普通下拉仍使用物理名称。
+        bool NameShape(ColumnModel column)=>column.Type=="string?"&&!column.IsJsonArray&&
+            column.Source.ControlKind!="FileLibrary"&&
+            !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.Source.ColumnName)&&
+            (Physical(model,target,column)||target.IsGlobal&&target.Source.IsRongyu==0&&
+                MetadataStoragePolicy.ForTable(model.Catalog,target.Source).Kind(column.Source)==MetadataFieldStorage.Join);
     }
 
     /// <summary>原响应属性从表级名称推导，页面覆盖不能改变 JSON 协议。</summary>

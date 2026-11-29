@@ -1331,9 +1331,19 @@ public sealed class NonRedundantGeneratedReadTests
         CheckGlobalSingleWithPhysicalParent(0,globalParent:true,globalSource,idLabel:false,excelOverride:false,storedTarget,
             textParent:false,managedTarget:false,textProject:false,alternateLabel:true);
 
+    /// <summary>读取派生简称时，保留下游字典的已发布条件，其他业务页照常返回全称。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public Task Global_realtime_single_can_use_linked_text_label(bool globalSource,bool storedTerminal)=>
+        CheckGlobalSingleWithPhysicalParent(0,globalParent:true,globalSource,idLabel:false,excelOverride:false,storedTarget:false,
+            textParent:false,managedTarget:false,textProject:false,alternateLabel:true,linkedLabel:true,storedTerminal:storedTerminal);
+
     private static async Task CheckGlobalSingleWithPhysicalParent(
         int storage,bool globalParent,bool globalSource,bool idLabel,bool excelOverride,bool storedTarget,bool textParent,
-        bool managedTarget,bool textProject,bool projectScope=false,bool alternateLabel=false)
+        bool managedTarget,bool textProject,bool projectScope=false,bool alternateLabel=false,bool linkedLabel=false,bool storedTerminal=false)
     {
         const string ns="Example.GlobalPhysicalParent";
         var catalog=NonRedundantApplicationFixture.Catalog("mt_parent_only");
@@ -1385,6 +1395,7 @@ public sealed class NonRedundantGeneratedReadTests
         {
             catalog.ConfigColumns.Add(new(){Id="22080",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
                 ColumnName="short_name",LogicalType="string"});
+            if(linkedLabel)AddPublishedShortNameLink(catalog,storedTerminal);
             catalog.ConfigPageColumns.Add(new(){Id="20122080",ConfigPageId="201",ConfigColumnId="22080",
                 YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
             // 非冗余对照页保留默认名称，用于验证两个页面各自生成固定的读取计划。
@@ -1513,7 +1524,7 @@ public sealed class NonRedundantGeneratedReadTests
                 var sql=read.GetType().GetProperty("MySql",instance)!.GetValue(read)!;
                 var names=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
                     sql.GetType().GetProperty("Expressions",instance)!.GetValue(sql));
-                Assert.Contains("`short_name`",names["customer_name"]);
+                Assert.Contains(linkedLabel?"`name`":"`short_name`",names["customer_name"]);
                 var joins=Assert.IsType<string>(sql.GetType().GetProperty("From",instance)!.GetValue(sql));
                 Assert.Contains("`group_id`",joins);
                 Assert.Contains("`delete_no`",joins);
@@ -1525,12 +1536,38 @@ public sealed class NonRedundantGeneratedReadTests
                     baselineSql.GetType().GetProperty("Expressions",instance)!.GetValue(baselineSql));
                 Assert.Contains("`name`",baselineNames["customer_name"]);
                 Assert.DoesNotContain("`short_name`",baselineNames["customer_name"]);
+                if(linkedLabel)
+                {
+                    Assert.Contains("`mt_parent_only_brand`",joins);
+                    Assert.Contains("`brand_id`",joins);
+                    var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                        sql.GetType().GetField("constants",instance)!.GetValue(sql));
+                    Assert.Contains("停用品牌",constants.Values);
+                    Assert.NotEqual(baselineNames["customer_name"],names["customer_name"]);
+                    Assert.DoesNotContain("`mt_parent_only_brand`",Assert.IsType<string>(
+                        baselineSql.GetType().GetProperty("From",instance)!.GetValue(baselineSql)));
+                    foreach(var pageId in new[]{"104","105"})
+                    {
+                        var excelPlan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                            serviceType.GetField("DerivedOptionsPlan"+pageId+"_15",members)!.GetValue(null));
+                        Assert.Equal("string",excelPlan.OutputTypes["short_name"]);
+                    }
+                    Assert.Contains("""scope.Filters.Add(new("short_name",FixedReadComparison.Equal,cell.ToString().Trim()))""",service);
+                }
                 var alternatePage=table.Pages.Single(page=>page.Source.Id=="104");
                 var bound=Assert.Single(NonRedundantReadCompilation.ProjectSingleTargets(model,table,alternatePage,["customer_name"]),
                     item=>item.ColumnId=="15");
                 var invalid=bound with{DisplayNameColumnId="24"};
                 Assert.Throws<InvalidOperationException>(()=>NonRedundantReadCompilation.CompilePage(model,table,
                     ["id","customer_name"],[],[],[invalid],[]));
+                if(linkedLabel)
+                {
+                    var nested=Assert.Single(bound.NestedTargets);
+                    Assert.Equal("201",nested.SourcePageId);
+                    var wrongPage=bound with{NestedTargets=[nested with{SourcePageId="301"}]};
+                    Assert.Throws<InvalidOperationException>(()=>NonRedundantReadCompilation.CompilePage(model,table,
+                        ["id","customer_name"],[],[],[wrongPage],[]));
+                }
             }
             var candidate=storedTarget
                 ?Metarill.Data.Queries.NonRedundantReads.CompileGlobalCandidate(catalog,"2","201",idLabel?["id"]:["id","name"])
@@ -1646,7 +1683,7 @@ public sealed class NonRedundantGeneratedReadTests
             }
             var package=new ApplicationPackager().Create(catalog,Path.Combine(root,"application"),ns,NonRedundantApplicationFixture.Root());
             Assert.Equal(ApplicationPackageMode.FullApplication,package.Mode);
-            if(alternateLabel&&globalSource&&storedTarget)
+            if(alternateLabel&&globalSource&&(storedTarget||linkedLabel&&storedTerminal))
                 foreach(var operation in new[]{"restore","build"})
                     await NonRedundantApplicationFixture.BuildAsync(Path.Combine(root,"application"),operation);
         }
@@ -1655,6 +1692,31 @@ public sealed class NonRedundantGeneratedReadTests
         GlobalSingleRelationPlan GlobalSingleRelationTargetForStorage()=>storage==0
             ?GlobalSingleRelationTarget.Require(catalog,owner,source,target)
             :GlobalSingleRelationTarget.RequireCached(catalog,owner,source,target);
+    }
+
+    /// <summary>简称经过另一份显式全局字典，实际发布页排除停用品牌。</summary>
+    private static void AddPublishedShortNameLink(MetadataCatalog catalog,bool stored)
+    {
+        var project=catalog.YzProjectId;
+        catalog.ConfigTables.Add(new(){Id="4",TableName="mt_parent_only_brand",YzProjectId=project,
+            IsRongyu=stored?1:0,Extra=new(){{"scopeKind",JsonSerializer.SerializeToElement("global")}}});
+        catalog.ConfigPages.Add(new(){Id="401",ConfigTableId="4",YzProjectId=project,YzAdminTypeId="5",
+            WhereSql="name <> '停用品牌'"});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="41",ConfigTableId="4",YzProjectId=project,ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="42",ConfigTableId="4",YzProjectId=project,ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="43",ConfigTableId="4",YzProjectId=project,ColumnName="name",LogicalType="string"},
+            new(){Id="22081",ConfigTableId="2",YzProjectId=project,ColumnName="brand_id",LogicalType="int64",
+                ControlKind="List",ControlDetail="""{"pageId":"401","nameField":"name"}"""}
+        ]);
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="40141",ConfigPageId="401",ConfigColumnId="41",YzProjectId=project,IsShow=1},
+            new(){Id="40143",ConfigPageId="401",ConfigColumnId="43",YzProjectId=project,IsShow=1},
+            new(){Id="20122081",ConfigPageId="201",ConfigColumnId="22081",YzProjectId=project,IsShow=1}
+        ]);
+        var label=catalog.ConfigColumns.Single(column=>column.Id=="22080");
+        label.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+        label.Extra["columnFullName"]=JsonSerializer.SerializeToElement("brand.name");
     }
 
     /// <summary>原普通下拉按真实主键显示，候选、回显、筛选及两种工作簿入口继续走本项目同父范围。</summary>
