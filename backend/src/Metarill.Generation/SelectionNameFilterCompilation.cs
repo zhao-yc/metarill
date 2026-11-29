@@ -164,6 +164,13 @@ internal static class SelectionNameFilterCompilation
     internal static string EffectiveFilterKind(GenerationModel model,PageModel page,ColumnModel column)
     {
         var field=model.Catalog.ConfigPageColumns.Single(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id);
+        return EffectiveFilterKind(column,field);
+    }
+
+    /// <summary>原列表的级联类型取自表字段。详情的控件覆盖不替换级联筛选协议。</summary>
+    internal static string EffectiveFilterKind(ColumnModel column,PageColumnMetadata field)
+    {
+        if(column.Source.ControlKind=="CascadeTree")return column.Source.ControlKind;
         return field.Extra.TryGetValue("controlKind",out var value)&&value.ValueKind!=JsonValueKind.Null&&value.ToString().Length>0?value.ToString():column.Source.ControlKind;
     }
     /// <summary>原多选复选筛选优先使用源ID键，即使基础控件为选择页也不提交名称键。</summary>

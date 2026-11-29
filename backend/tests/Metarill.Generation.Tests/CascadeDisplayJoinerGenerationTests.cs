@@ -75,6 +75,55 @@ public sealed class CascadeDisplayJoinerGenerationTests
         AssertComponentJoiner(OriginalUniappListRenderer.Render(model, table, page), expected);
     }
 
+    /// <summary>原筛选按表字段启用级联，页面空配置继承，独立筛选只生成原候选和查询。</summary>
+    [Theory]
+    [InlineData(false, 0, false)]
+    [InlineData(false, 1, true)]
+    [InlineData(true, 0, true)]
+    [InlineData(true, 1, false)]
+    public void Original_cascade_filter_keeps_table_control_and_inherits_blank_page_detail(
+        bool cross, int storage, bool detailControlOverride)
+    {
+        var catalog = cross
+            ? SharedCrossTableSparseGenerationTests.Catalog("int64", "int64", prefix: "filter_cascade")
+            : RedundantPhysicalSelfTreeTests.Catalog("filter_cascade", "string", "int64", storage == 0 ? "r0" : "single");
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = storage;
+        var column = catalog.ConfigColumns.Single(column => column.Id == "25");
+        var definition = JsonNode.Parse(column.ControlDetail)!.AsObject();
+        definition["displayJoiner"] = " > ";
+        column.ControlDetail = definition.ToJsonString();
+        var settings = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == column.Id);
+        settings.IsShow = settings.IsEdit = 0;
+        settings.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        settings.Extra["controlDetail"] = JsonSerializer.SerializeToElement(" \t");
+        if (detailControlOverride)
+            settings.Extra["controlKind"] = JsonSerializer.SerializeToElement(cross ? "SelectPage" : "Text");
+        var model = GenerationModel.Create(catalog, "Example.CascadeOnlyFilter");
+        var table = model.Tables.Single(item => item.Source.Id == "2");
+        var page = Assert.Single(table.Pages);
+        var source = Assert.Single(page.Searchable, item => item.Source.Id == column.Id);
+        Assert.DoesNotContain(page.Readable, item => item.Source.Id == column.Id);
+        Assert.DoesNotContain(page.Writable, item => item.Source.Id == column.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var list = OriginalUniappListRenderer.Render(model, table, page);
+        Assert.Contains($":value='filters.{source.JsonName}'", list);
+        AssertComponentJoiner(list, " > ");
+        Assert.Contains("receiveCascadeTreeFilter25", list);
+        var files = BackendRenderer.Render(model).ToDictionary(file => file.Path, file => file.Content);
+        var controller = files[$"Controllers/{page.Name}Controller.g.cs"];
+        Assert.Contains("[HttpPost(\"cascadeTreeOptions25\")]", controller);
+        Assert.Contains("[HttpPost(\"cascadeTreePath25\")]", controller);
+        Assert.Contains($"case \"{source.JsonName}\":", files[$"Services/{table.Name}Service.g.cs"]);
+        Assert.DoesNotContain($" {source.Property} {{", files[$"VOs/{page.Name}Vo.g.cs"]);
+        Assert.DoesNotContain($" {source.Property} {{", files[$"DTOs/{page.Name}Requests.g.cs"]);
+
+        definition["displayJoiner"] = " / ";
+        settings.Extra["controlDetail"] = JsonSerializer.SerializeToElement(definition.ToJsonString());
+        model = GenerationModel.Create(catalog, "Example.CascadeOnlyFilter");
+        table = model.Tables.Single(item => item.Source.Id == "2");
+        AssertComponentJoiner(OriginalUniappListRenderer.Render(model, table, Assert.Single(table.Pages)), " / ");
+    }
+
     /// <summary>表级值和页面覆盖分别验证，生成过程保留元数据原文。</summary>
     private static GenerationModel Configure(MetadataCatalog catalog, string? joiner, bool pageOverride)
     {
