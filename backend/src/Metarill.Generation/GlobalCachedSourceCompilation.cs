@@ -82,7 +82,7 @@ internal static class GlobalCachedSourceCompilation
         var foreign=binding.Foreign;
         var overlay=field.Extra.GetValueOrDefault("controlDetail").ToString();
         if(string.IsNullOrWhiteSpace(overlay)||
-            JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(foreign.Source.ControlDetail)))return;
+            JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(string.IsNullOrWhiteSpace(foreign.Source.ControlDetail)?"{}":foreign.Source.ControlDetail)))return;
 
         // 下拉副本的作用域已由各实际来源页统一证明，只允许这些页面重复声明等价条件。
         if(foreign.Source.ControlKind=="List"&&binding.Target.Source.IsRongyu==0&&binding.ScopedSingle&&

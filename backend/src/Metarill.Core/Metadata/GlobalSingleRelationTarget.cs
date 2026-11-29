@@ -161,7 +161,7 @@ public static class GlobalSingleRelationTarget
     /// <summary>从原控件的表声明或目标页定位候选实体，实际页面范围和冲突声明继续由发布证明核对。</summary>
     internal static TableMetadata ResolveTarget(MetadataCatalog catalog,ColumnMetadata foreign)
     {
-        using var document=ParseDefinition(catalog,foreign);
+        using var document=ParseDefinition(foreign);
         var definition=document.RootElement;
         if(definition.ValueKind!=JsonValueKind.Object||
             definition.EnumerateObject().Select(field=>field.Name).Distinct(StringComparer.Ordinal).Count()!=definition.EnumerateObject().Count())
@@ -213,7 +213,7 @@ public static class GlobalSingleRelationTarget
                         continue;
                     }
                 }
-                using var definition=ParseDefinition(catalog,foreign);
+                using var definition=ParseDefinition(foreign);
                 var selected=definition.RootElement.TryGetProperty("pageId",out var id)&&
                     id.ValueKind is JsonValueKind.String or JsonValueKind.Number?id.ToString():"";
                 if(selected.Length==0)selected=foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString();
@@ -227,12 +227,12 @@ public static class GlobalSingleRelationTarget
         return false;
     }
 
-    /// <summary>旧固定下拉可只在关系字段保存关联页，空明细采用原默认名称。</summary>
-    private static JsonDocument ParseDefinition(MetadataCatalog catalog,ColumnMetadata foreign)
+    /// <summary>旧下拉或单选可只在字段保存关联页，空明细采用原默认名称和固定页范围。</summary>
+    private static JsonDocument ParseDefinition(ColumnMetadata foreign)
     {
         var linkedPage=foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString();
-        var linkedOnly=foreign.ControlKind=="List"&&string.IsNullOrWhiteSpace(foreign.ControlDetail)&&
-            !string.IsNullOrWhiteSpace(linkedPage)&&ProjectScopedSingleRelationTarget.UsesFixedListCandidates(catalog);
+        var linkedOnly=foreign.ControlKind is "List" or "SelectPage"&&string.IsNullOrWhiteSpace(foreign.ControlDetail)&&
+            !string.IsNullOrWhiteSpace(linkedPage);
         return JsonDocument.Parse(linkedOnly?"{}":foreign.ControlDetail);
     }
 
@@ -241,7 +241,7 @@ public static class GlobalSingleRelationTarget
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,owner);
         if(foreign.ConfigTableId!=owner.Id||foreign.ControlKind is not("List" or "SelectPage")||!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal)||foreign.LogicalType is not("int64" or "string")||!storage.IsPhysical(foreign)||foreign.IsVirtualColumn!=0)throw new NotSupportedException("全局单值关系必须使用本表物理List或SelectPage外键。");
-        using var document=ParseDefinition(catalog,foreign);var definition=document.RootElement;if(definition.ValueKind!=JsonValueKind.Object||definition.EnumerateObject().Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=definition.EnumerateObject().Count())throw new InvalidOperationException("全局关系定义必须为无重复键对象。");
+        using var document=ParseDefinition(foreign);var definition=document.RootElement;if(definition.ValueKind!=JsonValueKind.Object||definition.EnumerateObject().Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=definition.EnumerateObject().Count())throw new InvalidOperationException("全局关系定义必须为无重复键对象。");
         static string ReadValue(JsonElement scope,string key)=>!scope.TryGetProperty(key,out var value)||value.ValueKind==JsonValueKind.Null
             ?"":value.ValueKind is JsonValueKind.String or JsonValueKind.Number?value.ToString():
                 throw new InvalidOperationException("全局关系标识必须是固定标量。");

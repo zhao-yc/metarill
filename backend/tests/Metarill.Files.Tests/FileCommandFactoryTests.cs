@@ -1618,11 +1618,17 @@ public sealed class FileCommandFactoryTests
     [InlineData(false,null,false,true,"string",true,true,true,true)]
     [InlineData(true,"int64",true,false,"int64",true,true,true,true)]
     [InlineData(false,null,false,false,null,false,false,false,true)]
+    [InlineData(false,null,false,false,null,false,true,true,true,true)]
+    [InlineData(true,"int64",true,true,"int64",false,true,false,true,true)]
+    [InlineData(true,"int64",true,false,"int64",true,true,true,true,true)]
+    [InlineData(true,"int64",false,true,"int64",true,true,false,true,true)]
+    [InlineData(true,"int64",false,false,"int64",true,true,true,true,true)]
+    [InlineData(true,"int64",false,false,"int64",true,true,true,true)]
     public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string? projectType,bool selection,bool exact=false,
-        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false,bool pageOnly=false)
+        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false,bool pageOnly=false,bool linkedOnly=false)
     {
         const long id=9007199254740993,upper=9007199254740995;
-        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType,storedSource,globalSource,noSourceProject,pageOnly)]);
+        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType,storedSource,globalSource,noSourceProject,pageOnly,linkedOnly)]);
         var catalog=Assert.Single(registry.Catalogs);
         var source=catalog.ConfigPages.Single(page=>page.Id=="501");
         var parent=Assert.Single(registry.PageScope(catalog,source).Parents);
@@ -1657,7 +1663,7 @@ public sealed class FileCommandFactoryTests
             if(projectType is not null)Assert.Contains(expectedProject,values);
             Assert.Contains("有效父字典",values);
             Assert.Contains(id,values);
-            Assert.Equal(fileCheck&&!selection,values.Contains("实际表单"));
+            Assert.Equal(fileCheck&&!selection&&!(linkedOnly&&storedSource),values.Contains("实际表单"));
             if(upperType is not null)
             {
                 Assert.Contains("EXISTS (SELECT 1 FROM `file_derived_parent_division`",sql);
@@ -1791,7 +1797,7 @@ public sealed class FileCommandFactoryTests
 
     /// <summary>发布页显式使用字典的物理项目列，保留实际门店和固定数据条件。</summary>
     private static MetadataCatalog ProjectFileParentCatalog(bool stored,string? projectType,bool selection,bool exact=false,
-        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false,bool pageOnly=false)
+        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false,bool pageOnly=false,bool linkedOnly=false)
     {
         var catalog=RecordBoundFileParentCatalog("stored",false,upperType,pageUpper:upperType is not null);
         catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=stored?1:0;
@@ -1878,7 +1884,15 @@ public sealed class FileCommandFactoryTests
             foreign.LinkConfigTableId=string.Empty;
             var definition=System.Text.Json.Nodes.JsonNode.Parse(foreign.ControlDetail)!.AsObject();
             definition.Remove("tableId");
-            foreign.ControlDetail=definition.ToJsonString();
+            if(linkedOnly)
+            {
+                foreign.Extra["linkConfigPageId"]=System.Text.Json.JsonSerializer.SerializeToElement(definition["pageId"]!.GetValue<string>());
+                foreign.ControlDetail=string.Empty;
+                if(storedSource&&selection)
+                    catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra["controlDetail"]=
+                        System.Text.Json.JsonSerializer.SerializeToElement("{}");
+            }
+            else foreign.ControlDetail=definition.ToJsonString();
         }
         return catalog;
     }

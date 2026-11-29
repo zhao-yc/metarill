@@ -114,11 +114,11 @@ internal static class RelationCompilation
             }
             else if (source.Source.ControlKind == "List" && tableId.Length == 0 && tableName.Length == 0)
             {
-                // 固定候选可通过表级的已发布页面证明实际实体，仍由项目内或全局绑定各自核验。
+                // 显式全局页可证明实体；纯冗余仍沿旧实体查询，固定范围由实际发布页核验。
                 var linkedTarget = ForeignValidationRenderer.Target(model, source);
                 if (Mapped("pageId").Length == 0 ||
                     linkedTarget is not null && (UsesProjectListPage(model,linkedTarget,page,source) ||
-                        linkedTarget.IsGlobal && fixedCandidateQuery))
+                        linkedTarget.IsGlobal))
                     target = linkedTarget;
             }
             if (target is null) continue; // 保留尚未移植的外部关系配置，能力清单明确列出未接入字段。
