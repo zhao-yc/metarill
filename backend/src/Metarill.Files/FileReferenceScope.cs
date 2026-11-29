@@ -160,12 +160,19 @@ internal static class FileReferenceScope
             foreach(var candidate in pending)
             {
                 // 独立物理父键按实际发布的单值页验证，逻辑父级已有的范围仍按原路径复核。
-                if(crosses.Count==0&&candidate.Project is null&&
+                if(crosses.Count==0&&
                     candidate.Source is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
-                    !GlobalCrossTableTarget.Declared(table))
+                    !GlobalCrossTableTarget.Declared(table)&&
+                    (candidate.Project is null||catalog.ConfigPages.Any(dictionary=>dictionary.ConfigTableId==candidate.Parent.Id&&
+                        GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,dictionary,allowListPage:candidate.Source.ControlKind=="List"))))
                 {
-                    result.Add(CompilePublishedPhysicalParent(catalog,table,page,candidate.Source,candidate.Parent,candidate.Deleted));
-                    continue;
+                    var single=GlobalSingleRelationTarget.Require(catalog,table,candidate.Source,candidate.Parent,page);
+                    if(candidate.Project is null||GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,single.Page,
+                        allowListPage:candidate.Source.ControlKind=="List"))
+                    {
+                        result.Add(CompilePublishedPhysicalParent(catalog,table,page,candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted,single));
+                        continue;
+                    }
                 }
                 if(!crosses.Any(cross=>cross.IsShared)){if(candidate.Project is null)throw Unsupported();result.Add(new(candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted));continue;}
                 var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==candidate.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(overlay),System.Text.Json.Nodes.JsonNode.Parse(candidate.Source.ControlDetail)))throw Unsupported();
@@ -189,9 +196,8 @@ internal static class FileReferenceScope
 
     /// <summary>独立物理父键只校验原控件实际发布的父页，派生条件复用业务父级计划。</summary>
     private static FileParentScope CompilePublishedPhysicalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata sourcePage,
-        ColumnMetadata source,TableMetadata parent,bool deleted)
+        ColumnMetadata source,TableMetadata parent,ColumnMetadata? project,bool deleted,GlobalSingleRelationPlan proof)
     {
-        var proof=GlobalSingleRelationTarget.Require(catalog,table,source,parent,sourcePage);
         var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,source,parent,sourcePage);
         if(GlobalCrossTableTarget.DeclaresExactPage(parent,proof.Page))
         {
@@ -206,16 +212,16 @@ internal static class FileReferenceScope
         if(scopedRead)
         {
             if(proof.Parent is not null||control.Variables.Any(variable=>!AccountConditionVariables.IsSupported(variable)))
-                return new(source,parent,null,deleted,proof.Page.Id,PublishedRecord:
+                return new(source,parent,project,deleted,proof.Page.Id,PublishedRecord:
                     NonRedundantReads.CompileRecordGlobalListParent(catalog,table.Id,sourcePage.Id,source.Id));
             var read=control.Terms.Count==0
                 ?NonRedundantReads.CompileMultiGlobalParent(catalog,table.Id,sourcePage.Id)
                 :NonRedundantReads.CompileMultiGlobalParent(catalog,table.Id,sourcePage.Id,source.Id);
-            return new(source,parent,null,deleted,proof.Page.Id,PublishedRead:read);
+            return new(source,parent,project,deleted,proof.Page.Id,PublishedRead:read);
         }
         var condition=CrossTableParentCondition.CompileNestedCandidate(catalog,parent,proof.Page,MetadataStoragePolicy.ForTable(catalog,parent));
         if(!condition.Allowed||condition.HasLogical)throw Unsupported();
-        return new(source,parent,null,deleted,proof.Page.Id,condition.Plan);
+        return new(source,parent,project,deleted,proof.Page.Id,condition.Plan);
     }
 
     /// <summary>实际父键必须是可表示的正整数，不能把null、浮点或表达式解释为记录身份。</summary>

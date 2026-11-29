@@ -102,7 +102,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var hasParentScope=physicalParent is not null||accountParentPage||displayBindings is not null||
             listFields is null&&treeNames.Count>0&&IsScopedMultiTarget(catalog,table,pageId);
         // 控件联接只能增加过滤。字典显式声明项目列时，仍由实际发布页固定项目范围。
-        var projectListScope=global&&(listJoins.Count>0||pageJoins.Count>0)&&physicalParent is null&&
+        var projectListScope=global&&(projectSingle||listJoins.Count>0||pageJoins.Count>0)&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
         if(global&&!globalExactSingle)
         {
@@ -259,7 +259,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var key=parent.LogicalAlternateKey(catalog,target)?.ColumnName;
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
         key??=PublishedStoredTextParent(catalog,target,page,parent)?.KeyColumn;
-        if(key is null&&IsIndependentGlobalSingleParent(catalog,target,parent,requiredListColumnId))
+        var projectSingle=IsPublishedProjectSingleParent(catalog,parent.Parent,published);
+        if(key is null&&IsIndependentGlobalSingleParent(catalog,target,parent,requiredListColumnId,allowRowProject:projectSingle))
         {
             var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,target,parent.Target,parent.Parent,page);
             var pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,parent.Parent,published);
@@ -281,13 +282,18 @@ public static partial class MySqlNonRedundantReadCompiler
         return CompileMultiParentPage(catalog,parent.Parent,published,"b","r",null,false,key);
     }
 
-    /// <summary>只接受普通项目页对无项目列全局父记录的一个真实单值外键。</summary>
+    /// <summary>只接受普通项目页的单一物理单值外键，有行归属的父字典由实际页面另证。</summary>
     private static bool IsIndependentGlobalSingleParent(MetadataCatalog catalog,TableMetadata source,MultiTargetParentScope parent,
-        string? requiredColumnId)=>
+        string? requiredColumnId,bool allowRowProject=false)=>
         parent is {Logical:false,AdditionalTargets.Count:0}&&parent.Target is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
         (requiredColumnId is null||parent.Target.Id==requiredColumnId)&&
         source is {IsRongyu:0,IsView:0,IsFunctionTable:0}&&!GlobalCrossTableTarget.Declared(source)&&
-        !MetadataStoragePolicy.ForTable(catalog,parent.Parent).PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id");
+        (allowRowProject||!MetadataStoragePolicy.ForTable(catalog,parent.Parent).PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id"));
+
+    /// <summary>项目列只有在真实发布页明确使用当前项目等值时，才作为此单值范围的一部分。</summary>
+    private static bool IsPublishedProjectSingleParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        MetadataStoragePolicy.ForTable(catalog,table).PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id")&&
+        GlobalCrossTableTarget.IsProjectSinglePage(catalog,table,page,allowListPage:true);
 
     /// <summary>仅按独立的物理单值父键找到实际目标页，通用父查询仍不能使用精确页。</summary>
     internal static GlobalExactListParentPlan? CompileExactGlobalListParent(MetadataCatalog catalog,string tableId,string pageId,
@@ -375,7 +381,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var (parent,published)=ResolveMultiGlobalParent(catalog,tableId,pageId);
         var source=catalog.ConfigTables.Single(table=>table.Id==tableId);
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
-        if(!IsIndependentGlobalSingleParent(catalog,source,parent,columnId)||
+        if(!IsIndependentGlobalSingleParent(catalog,source,parent,columnId,
+            allowRowProject:IsPublishedProjectSingleParent(catalog,parent.Parent,published))||
             parent.LogicalAlternateKey(catalog,source) is not null||PublishedStoredTextParent(catalog,source,page,parent) is not null)
             throw new NotSupportedException("文件父范围必须应用实际下拉字段的附加条件。");
         RequireGlobalListParentPage(catalog,source,page,parent,published);
@@ -598,6 +605,17 @@ public static partial class MySqlNonRedundantReadCompiler
         if(storedLevels.Any(level=>level is not null)&&
             storedLevels.Select(level=>level?.KeyColumn).Distinct(StringComparer.Ordinal).Count()!=1)
             throw new InvalidOperationException("全局物理父范围必须使用同一个已发布文本业务键。");
+        if(scopes.Length==1&&storedLevels[0] is null&&IsIndependentGlobalSingleParent(catalog,table,parent,null,allowRowProject:true)&&
+            catalog.ConfigPages.Any(candidate=>candidate.ConfigTableId==parent.Parent.Id&&IsPublishedProjectSingleParent(catalog,parent.Parent,candidate)))
+        {
+            // 带行项目的原下拉可以按来源页覆盖目标字典，预检也使用实际目标而非字段默认页。
+            var proof=GlobalSingleRelationTarget.Require(catalog,table,parent.Target,parent.Parent,page);
+            if(IsPublishedProjectSingleParent(catalog,parent.Parent,proof.Page))
+            {
+                RequireMatchingSelectPage(catalog,page,parent.Target,proof.Page);
+                return(parent,proof.Page);
+            }
+        }
         var pages=scopes.Select((scope,index)=>scope.Logical?PublishedLogicalMultiParent(catalog,table,page,scope):
             PublishedPhysicalMultiParent(catalog,scope,storedLevels[index]?.PageId,
                 allowStoredUpper:scopes.Length==1&&storedLevels[index] is null&&IsIndependentGlobalSingleParent(catalog,table,scope,null)))

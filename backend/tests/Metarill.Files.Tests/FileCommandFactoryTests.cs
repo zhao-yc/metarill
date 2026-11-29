@@ -1577,6 +1577,95 @@ public sealed class FileCommandFactoryTests
         return catalog;
     }
 
+    /// <summary>真实项目、字典页固定值及附件实际表单条件同时参与父级验证。</summary>
+    [Theory]
+    [InlineData(false,"int64",false)]
+    [InlineData(true,"string",false)]
+    [InlineData(false,"string",true)]
+    [InlineData(true,"int64",true)]
+    public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string projectType,bool selection)
+    {
+        const long id=9007199254740993;
+        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection)]);
+        var catalog=Assert.Single(registry.Catalogs);
+        var source=catalog.ConfigPages.Single(page=>page.Id=="501");
+        var parent=Assert.Single(registry.PageScope(catalog,source).Parents);
+        Assert.Equal("101",parent.PublishedPageId);
+        Assert.Equal(projectType,parent.Project!.LogicalType);
+        var actor=new RuntimeActor(12,"测试",false,"1","900"){StoreId=29};
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var record=new Dictionary<string,object?>{{"scope_label","实际表单"}};
+        var rowProjectMatches=true;
+        var rowVisible=true;
+        var fileCheck=true;
+        object expectedProject=projectType=="string"?"1":1L;
+        bool Matches(DbCommand command)
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            var sql=command.CommandText;
+            Assert.Contains("`yz_project_id`",sql);
+            Assert.Contains("`delete_no` IS NULL",sql);
+            Assert.Contains("`store_id`",sql);
+            var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
+            Assert.Contains(expectedProject,values);
+            Assert.Contains(29L,values);
+            Assert.Contains("有效父字典",values);
+            Assert.Contains(id,values);
+            Assert.Equal(fileCheck&&!selection,values.Contains("实际表单"));
+            return rowProjectMatches&&rowVisible;
+        }
+        provider.Scalar=command=>Matches(command)?id:null;
+        provider.Read=command=>Matches(command)?PublishedParentRow(command.CommandText,id):new DataTable().CreateDataReader();
+        await session.InTransactionAsync(async()=>
+        {
+            Task<bool> Check()=>parent.ExistsAsync(session,id,actor,true,default,record);
+            Assert.True(await Check());
+            rowProjectMatches=false;
+            Assert.False(await Check());
+            rowProjectMatches=true;
+            rowVisible=false;
+            Assert.False(await Check());
+            fileCheck=false;
+            rowVisible=true;
+            var plan=NonRedundantReads.CompileMultiGlobalParent(catalog,"5","501");
+            Assert.Single(await new NonRedundantReader(session).KeyRowsAsync(plan.BindAccount(actor),[],[id],default,actor.ProjectId,currentRead:true));
+            return true;
+        });
+    }
+
+    /// <summary>发布页显式使用字典的物理项目列，保留实际门店和固定数据条件。</summary>
+    private static MetadataCatalog ProjectFileParentCatalog(bool stored,string projectType,bool selection)
+    {
+        var catalog=RecordBoundFileParentCatalog("stored",false);
+        catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=stored?1:0;
+        catalog.ConfigColumns.Add(new(){Id="95",ConfigTableId="1",YzProjectId="1",ColumnName="yz_project_id",LogicalType=projectType});
+        var target=catalog.ConfigPages.Single(page=>page.Id=="101");
+        target.WhereSql="yz_project_id=@current_yz_project_id AND store_id=@current_store_id AND name='有效父字典'";
+        if(selection)
+        {
+            target.Extra["type"]=System.Text.Json.JsonSerializer.SerializeToElement(1);
+            var source=catalog.ConfigColumns.Single(field=>field.Id=="53");
+            source.ControlDetail="""{"tableId":"1","pageId":"101","nameField":"name"}""";
+            source.ControlKind="SelectPage";
+            source.LogicalType="int64";
+            catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra.Remove("controlDetail");
+        }
+        else if(!stored)
+        {
+            // 字段默认页与本页覆盖故意不同，预检和附件都应使用覆盖后的项目字典。
+            catalog.ConfigPages.Add(new(){Id="109",ConfigTableId="1",YzProjectId="1",YzAdminTypeId="900",
+                WhereSql="yz_project_id=@current_yz_project_id AND name='其他字典页'"});
+            var name=catalog.ConfigColumns.Single(column=>column.ConfigTableId=="1"&&column.ColumnName=="name");
+            catalog.ConfigPageColumns.Add(new(){Id="10901",ConfigPageId="109",YzProjectId="1",ConfigColumnId=name.Id,IsShow=1});
+            var source=catalog.ConfigColumns.Single(field=>field.Id=="53");
+            source.ControlDetail="""{"tableId":"1","pageId":"109","nameField":"name"}""";
+            catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(
+                """{"pageId":"101","whereSql":"scope_label=@formParameters.scopeLabel AND manager_id=@current_yz_manager_id"}""");
+        }
+        return catalog;
+    }
+
     /// <summary>受保护下载和引用写入只绑定已存业务值，拒绝不匹配的实际值和伪造的提交值。</summary>
     [Theory]
     [InlineData("stored",false)]

@@ -98,7 +98,9 @@ internal static class ForeignValidationRenderer
                         constantRelation.FixedParent is {Global:true,Logical:false}&&
                         constantRelation.TargetPage.Scopes.Any(scope=>scope.Source=="parent"))&&
                     page.Scopes.Count(scope=>scope.Source=="parent")==1&&
-                    !constantRelation.Target.Columns.Any(field=>field.Source.ColumnName=="yz_project_id");
+                    (!constantRelation.Target.Columns.Any(field=>field.Source.ColumnName=="yz_project_id")||
+                        GlobalCrossTableTarget.IsProjectSinglePage(model.Catalog,constantRelation.Target.Source,
+                            constantRelation.TargetPage.Source,allowListPage:column.Source.ControlKind=="List"));
                 if(!rowCondition)
                 {
                     // 按写入前的真实物理键复核，手写规则修改实体也不能绕过父页条件。
