@@ -1396,6 +1396,8 @@ public sealed class FileCommandFactoryTests
     [InlineData("joined",true,"int64")]
     [InlineData("stored",false,"string",true)]
     [InlineData("joined",true,"int64",true)]
+    [InlineData("tree",false,"string",true)]
+    [InlineData("cross",true,"int64",true)]
     public async Task Published_global_physical_file_parent_uses_stored_form_values(string mode,bool nested,string? upperType=null,
         bool pageUpper=false)
     {
@@ -1479,11 +1481,16 @@ public sealed class FileCommandFactoryTests
                 Assert.Contains("EXISTS (SELECT 1 FROM `file_derived_parent_division`",sql);
                 Assert.Contains(".`enabled`",sql);
                 Assert.Equal(syncing,sql.Contains(" FOR SHARE)",StringComparison.Ordinal));
+                if(mode is "tree" or "cross")
+                {
+                    Assert.Contains("`file_derived_parent_country`",sql);
+                    Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"已停用"));
+                }
             }
             if(prechecking)
             {
                 Assert.DoesNotContain(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,upperId));
-                return Row(("id",id));
+                return ParentRow(sql);
             }
             if(mode=="joined")Assert.Contains(".`enabled`",sql);
             var parameters=command.Parameters.Cast<DbParameter>().ToArray();
@@ -1502,7 +1509,10 @@ public sealed class FileCommandFactoryTests
             else
                 Assert.Contains(parameters,parameter=>parameter.ParameterName.Contains("page_condition",StringComparison.Ordinal)&&
                     Equals(parameter.Value,stored));
-            if(stored!="可绑定"||!parentUpperMatches)return new DataTable().CreateDataReader();
+            return stored=="可绑定"&&parentUpperMatches?ParentRow(sql):new DataTable().CreateDataReader();
+        };
+        DbDataReader ParentRow(string sql)
+        {
             var fields=new List<(string Name,object? Value)>{("id",id)};
             var hasInput=false;
             foreach(System.Text.RegularExpressions.Match alias in System.Text.RegularExpressions.Regex.Matches(sql,
@@ -1518,7 +1528,7 @@ public sealed class FileCommandFactoryTests
                 }
             }
             return Row(fields.ToArray());
-        };
+        }
         provider.Write=command=>
         {
             Assert.True(syncing);
@@ -1606,7 +1616,11 @@ public sealed class FileCommandFactoryTests
         {
             AddPublishedUpperDivision(catalog,upperType);
             if(pageUpper)
+            {
                 parent.WhereSql+=" AND division_id=@parentId";
+                if(mode is "tree" or "cross")
+                    parent.WhereSql+=$" AND {term}<>'已停用'";
+            }
             else
                 condition+=" AND division_id=@parentId";
         }

@@ -260,8 +260,8 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
                 ValidateOrderBy(page.OrderBy, columns);
                 var compiledPage = new PageModel(page, Pascal(table.TableName) + "Page" + page.Id, readable, writable, search, sortable, scopes, pageColumns.Where(c => Has(c, InGrid)).ToArray(), pageColumns.Where(c => Has(c, InEdit)).ToArray()){Condition=condition};
                 if(table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table)&&scopes.Any(scope=>scope.Source=="parent")&&
-                    GlobalCrossTableTarget.IsListParentPage(catalog,table,page)&&
-                    GlobalSingleRelationTarget.HasExplicitListReference(catalog,table,page))
+                    GlobalSingleRelationTarget.HasExplicitListReference(catalog,table,page)&&
+                    GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,page) is not null)
                     compiledPage=compiledPage with{PublishedListDictionary=true};
                 // 视图的原只读页面可生成。显式写入配置须保留并告知配置者，不能悄悄裁掉已开的操作。
                 if (table.IsView == 1 && (page.IsNew != 0 || PageUpdatePolicy.CanUpdate(page) ||

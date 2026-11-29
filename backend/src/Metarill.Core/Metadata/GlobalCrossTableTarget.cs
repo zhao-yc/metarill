@@ -237,6 +237,11 @@ public static class GlobalCrossTableTarget
     public static MultiTargetParentScope? PhysicalSingleParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
         SingleParent(catalog,table,page) is {Logical:false} parent?parent:null;
 
+    /// <summary>原业务字典页可同时声明物理上级与已证明的逻辑条件，两者分别按发布计划执行。</summary>
+    public static MultiTargetParentScope? PublishedListPhysicalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        IsBusinessPage(page)&&!DeclaresExactPage(table,page)&&
+        PhysicalSingleParent(catalog,table,page) is {Global:true} parent?parent:null;
+
     /// <summary>逻辑父仅接受已发布跨表层位，其完整路径由数据适配器展开。</summary>
     public static MultiTargetParentScope? SingleParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
         SingleParent(catalog,table,page,allowLogical:true,allowSelectionParentOnly:true);
