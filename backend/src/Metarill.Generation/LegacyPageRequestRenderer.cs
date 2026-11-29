@@ -41,8 +41,8 @@ internal static class LegacyPageRequestRenderer
         var request = page.Name + (create ? "CreateRequest" : delete ? "RecordRequest" : "UpdateRequest");
         var result = delete ? "string" : page.Name + "Vo";
         var call = delete
-            ? $"return await service.Delete{page.Source.Id}Async(request.Id, parentId, actor, cancellationToken) ? R<string>.Success(\"删除成功\") : R<string>.Error(\"删除失败\");"
-            : $"return R<{result}>.Success(await service.{(create ? "Create" : "Update")}{page.Source.Id}Async(request, parentId, actor, cancellationToken));";
+            ? $"        return await service.Delete{page.Source.Id}Async(request.Id, parentId, actor, cancellationToken) ? R<string>.Success(\"删除成功\") : R<string>.Error(\"删除失败\");"
+            : WriteReply(result, $"service.{(create ? "Create" : "Update")}{page.Source.Id}Async(request, parentId, actor, cancellationToken)");
         var supplied = string.Join(", ", (serverSuppliedFields ?? []).Distinct(StringComparer.Ordinal)
             .Select(field => JsonSerializer.Serialize(field)));
         var scope = supplied.Length == 0 ? "" : ", ServerSuppliedFields = new string[] { " + supplied + " }";
@@ -52,9 +52,21 @@ internal static class LegacyPageRequestRenderer
     {
         var actor = Actor("{{permission}}");
         var request = LegacyRequest<{{request}}>(entity, LegacyPageWriteOperation.{{operation}}, actor, parentId);
-        {{call}}
+{{call}}
     }
 
 """;
     }
+
+    /// <summary>只在原页面入口还原零行提示，导入和其他调用方继续处理原执行失败。</summary>
+    internal static string WriteReply(string result, string serviceCall) => $$"""
+        try
+        {
+            return R<{{result}}>.Success(await {{serviceCall}});
+        }
+        catch (RecordWriteRejectedException error)
+        {
+            return R<{{result}}>.Error(error.Message);
+        }
+""";
 }

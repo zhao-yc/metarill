@@ -10,6 +10,9 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -122,6 +125,18 @@ public partial class CustomerService
             await Call("""{"requestJson":[{"名称":"第一行含中文、🌏与引号\"","数量":"7","长编号":"9007199254740993"},{"名称":"空","数量":null},{"名称":"省"}]}""");
             var execution = await Assert.ThrowsAsync<PageImportException>(() => Call("{\"requestJson\":[{\"名称\":\"首行\"},{\"名称\":\"内部失败\"}]}"));
             Assert.False(execution.IsInputError); Assert.Equal(2, execution.RowNumber); Assert.IsType<InvalidOperationException>(execution.InnerException); Assert.DoesNotContain("SELECT", execution.Message);
+            // 标准页面的零行提示不能改变 Excel 的行级错误合同。
+            probe.InsertAffectedRows.Enqueue(1);
+            probe.InsertAffectedRows.Enqueue(0);
+            var zeroWriteRollbacks = probe.Rollbacks;
+            var zeroWriteCommits = probe.Commits;
+            var zeroWrite = await Assert.ThrowsAsync<PageImportException>(() => Call("""{"requestJson":[{"名称":"首行"},{"名称":"次行"}]}"""));
+            Assert.False(zeroWrite.IsInputError);
+            Assert.Equal(2, zeroWrite.RowNumber);
+            Assert.Equal("导入第2行执行失败。", zeroWrite.Message);
+            Assert.IsType<RecordWriteRejectedException>(zeroWrite.InnerException);
+            Assert.Equal(zeroWriteRollbacks + 1, probe.Rollbacks);
+            Assert.Equal(zeroWriteCommits, probe.Commits);
             // 明确业务规则须原样穿过行级包装；首行写入后末行拒绝仍触发同一事务回滚。
             var businessInserts = probe.Inserts; var businessRollbacks = probe.Rollbacks; var businessCommits = probe.Commits;
             var business = await Assert.ThrowsAsync<BusinessRuleException>(() => Call("{\"requestJson\":[{\"名称\":\"首行\"},{\"名称\":\"业务拒绝\"}]}"));
@@ -148,6 +163,78 @@ public partial class CustomerService
             Assert.Equal(0, probe.Commands); Assert.True(probe.Commits > 0);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>用真实生成的页面动作核对原响应和事务，并让内部失败继续交给宿主。</summary>
+    [Fact]
+    public async Task Actual_generated_page_write_actions_preserve_original_zero_row_replies()
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-record-write-errors");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        const string ns = "Example.RecordWriteReplies";
+        try
+        {
+            var catalog = GeneratorTests.Catalog();
+            catalog.ConfigPages[0].IsCopy = 1;
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var probe = new OfflineOrm { FoundRecord = true, AffectedRows = 0 };
+            using var session = new DatabaseSession(new(), probe.Orm, probe);
+            var mapper = Activator.CreateInstance(assembly.GetType(ns + ".Generated.Mappers.CustomerMapper", true)!, session);
+            var service = Activator.CreateInstance(assembly.GetType(ns + ".Generated.Services.CustomerService", true)!, session,
+                mapper, new SnowflakeIdGenerator(866), Array.Empty<IRecordMutationObserver>(), Array.Empty<IRecordMutationGuard>())!;
+            var authorization = new PageAuthorization(new RuntimeActor(1, "离线页面写入", true, catalog.YzProjectId, "1"));
+            var type = assembly.GetType(ns + ".Generated.Controllers.CustomerPage101Controller", true)!;
+            var controller = (ControllerBase)Activator.CreateInstance(type, service, authorization)!;
+            using var services = new ServiceCollection().AddOptions().BuildServiceProvider();
+            controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } };
+            const long id = 9007199254740993L;
+            using var create = JsonDocument.Parse("""{"name":"测试新增"}""");
+            using var update = JsonDocument.Parse("""{"id":"9007199254740993","name":"测试修改"}""");
+
+            Task Call(string operation, object argument) => (Task)type.GetMethod(operation)!
+                .Invoke(controller, [argument, null, CancellationToken.None])!;
+            foreach (var (method, argument, message) in new (string, object, string)[]
+            {
+                ("Add", create.RootElement, "新增失败"), ("Update", update.RootElement, "修改失败"), ("Copy", id, "复制失败")
+            })
+            {
+                var call = Call(method, argument);
+                await call;
+                var response = JsonSerializer.SerializeToElement(call.GetType().GetProperty("Result")!.GetValue(call),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                Assert.Equal(500, response.GetProperty("code").GetInt32());
+                Assert.Equal(message, response.GetProperty("msg").GetString());
+                Assert.Equal(JsonValueKind.Null, response.GetProperty("data").ValueKind);
+                Assert.Empty(response.GetProperty("map").EnumerateObject());
+            }
+            Assert.Equal(new[] { "create", "update", "copy" }, authorization.Operations);
+            Assert.Equal(2, probe.Inserts);
+            Assert.Equal(1, probe.Updates);
+            Assert.Equal(3, probe.Rollbacks);
+            Assert.Equal(0, probe.Commits);
+
+            probe.AffectedRows = 2;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Call("Add", create.RootElement));
+            var driverFailure = new IOException("离线驱动故障");
+            probe.WriteFailure = driverFailure;
+            Assert.Same(driverFailure, await Assert.ThrowsAsync<IOException>(() => Call("Update", update.RootElement)));
+            Assert.Equal(5, probe.Rollbacks);
+            Assert.Equal(0, probe.Commits);
+            Assert.Equal(0, probe.Commands);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    private sealed class PageAuthorization(RuntimeActor actor) : IRuntimeAuthorization
+    {
+        internal List<string> Operations { get; } = [];
+        public RuntimeActor RequireActor() => actor;
+        public void RequirePagePermission(string pageId, string operation)
+        {
+            Assert.Equal("101", pageId);
+            Operations.Add(operation);
+        }
     }
 
     /// <summary>原修改、删除和复制的空记录统一走显式业务拒绝，读取故障继续送入内部错误边界。</summary>
@@ -213,8 +300,18 @@ public partial class CustomerService
     /// <summary>只返回固定写入计数，不执行SQL；事务/命令计数明确区分模拟与真实数据库行为。</summary>
     private sealed class OfflineOrm : IDatabaseProvider
     {
-        internal int Inserts, Commits, Rollbacks, Commands, Matches, LockedReads; internal Exception? ReadFailure;
-        internal IFreeSql Orm => ProxyFor<IFreeSql>((method, _) => method.Name switch { "Insert" => Insert(method.ReturnType), "Select" => Select(method.ReturnType, method.GetGenericArguments()[0]), _ => throw new NotSupportedException("离线ORM未开放" + method.Name) });
+        internal int Inserts, Updates, Commits, Rollbacks, Commands, Matches, LockedReads;
+        internal int AffectedRows = 1;
+        internal bool FoundRecord;
+        internal Exception? ReadFailure, WriteFailure;
+        internal Queue<int> InsertAffectedRows { get; } = new();
+        internal IFreeSql Orm => ProxyFor<IFreeSql>((method, _) => method.Name switch
+        {
+            "Insert" => Write(method.ReturnType, true),
+            "Update" => Write(method.ReturnType, false),
+            "Select" => Select(method.ReturnType, method.GetGenericArguments()[0]),
+            _ => throw new NotSupportedException("离线ORM未开放" + method.Name)
+        });
         private object Select(Type type, Type entity)
         {
             object? query = null;
@@ -226,7 +323,14 @@ public partial class CustomerService
                 {
                     if(ReadFailure is not null)throw ReadFailure;
                     if(locking)LockedReads++;
-                    return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(entity).Invoke(null,[null]);
+                    var row = FoundRecord ? Activator.CreateInstance(entity) : null;
+                    if (row is not null)
+                    {
+                        entity.GetProperty("Id")!.SetValue(row, 9007199254740993L);
+                        entity.GetProperty("Name")!.SetValue(row, "原记录");
+                        entity.GetProperty("YzProjectId")!.SetValue(row, 100L);
+                    }
+                    return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(entity).Invoke(null,[row]);
                 }
                 if (method.Name == "ToListAsync")
                 {
@@ -247,8 +351,19 @@ public partial class CustomerService
             });
             return query;
         }
-        private object Insert(Type type)
-        { object? command = null; command = ProxyFor(type, (method, _) => { if (method.Name == "ExecuteAffrowsAsync") { Inserts++; return Task.FromResult(1); } return command; }); return command; }
+        private object Write(Type type, bool inserting)
+        {
+            object? command = null;
+            command = ProxyFor(type, (method, _) =>
+            {
+                if (method.Name != "ExecuteAffrowsAsync") return command;
+                if (inserting) Inserts++;
+                else Updates++;
+                if (WriteFailure is not null) throw WriteFailure;
+                return Task.FromResult(inserting && InsertAffectedRows.TryDequeue(out var rows) ? rows : AffectedRows);
+            });
+            return command;
+        }
         public string Name => "offline"; public DatabaseCapabilities Capabilities => new("offline", false, false); public void Validate(DatabaseOptions _) { }
         public IFreeSql CreateOrm(DatabaseOptions _) => throw new NotSupportedException(); public DbConnection CreateConnection(DatabaseOptions _) => new Connection(this);
         public string QuoteIdentifier(string _) => throw new NotSupportedException(); public string ParameterPlaceholder(string _) => throw new NotSupportedException();

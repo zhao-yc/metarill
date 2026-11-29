@@ -55,7 +55,7 @@ public sealed class GlobalCachedSourceGenerationTests
         Assert.Contains("deferParentCandidate: deferredParent is not null",rendered);
         Assert.Contains("if (deferredParent is not null && insertedCache is null)",rendered);
         Assert.Contains("TryInsertScalarSourceAsync",rendered);
-        Assert.Contains("insertedCache is null && await mapper.InsertAsync",rendered);
+        Assert.Contains("if (insertedCache is null) RecordWriteRejectedException.RequireOne(await mapper.InsertAsync",rendered);
         Assert.Contains("var relationPatch=insertedCache ?? await",rendered);
         Assert.Contains("guards.All(guard => guard.CanBufferScalarAppend(\"sample_contract_line\"))",rendered);
         Assert.Contains("observers.All(observer => observer.CanBufferScalarAppend",rendered);
