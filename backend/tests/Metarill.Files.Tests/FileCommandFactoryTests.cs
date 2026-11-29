@@ -1591,15 +1591,22 @@ public sealed class FileCommandFactoryTests
     [InlineData(true,"string",false,true,"string")]
     [InlineData(false,"string",true,true,"string")]
     [InlineData(true,"int64",true,true,"int64")]
-    public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string projectType,bool selection,bool exact=false,string? upperType=null)
+    [InlineData(false,"int64",false,false,null,true)]
+    [InlineData(true,"string",false,true,null,true)]
+    [InlineData(false,"string",true,true,null,true)]
+    [InlineData(true,"int64",true,false,null,true)]
+    [InlineData(false,null,false,false,null,true)]
+    [InlineData(true,null,true,true,null,true)]
+    public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string? projectType,bool selection,bool exact=false,
+        string? upperType=null,bool storedSource=false)
     {
         const long id=9007199254740993,upper=9007199254740995;
-        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType)]);
+        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType,storedSource)]);
         var catalog=Assert.Single(registry.Catalogs);
         var source=catalog.ConfigPages.Single(page=>page.Id=="501");
         var parent=Assert.Single(registry.PageScope(catalog,source).Parents);
         Assert.Equal("101",parent.PublishedPageId);
-        Assert.Equal(projectType,parent.Project!.LogicalType);
+        Assert.Equal(projectType,parent.Project?.LogicalType);
         Assert.Equal(exact,parent.PublishedExact is not null);
         var actor=new RuntimeActor(12,"测试",false,"1","900"){StoreId=29};
         var allowed=new JoinedFileAuthorization(actor,false,"角色允许",pageId:"101");
@@ -1625,8 +1632,8 @@ public sealed class FileCommandFactoryTests
                 Assert.EndsWith(" FOR SHARE",sql,StringComparison.Ordinal);
                 return upperVisible;
             }
-            Assert.Contains("`yz_project_id`",sql);
-            Assert.Contains(expectedProject,values);
+            Assert.Equal(projectType is not null,sql.Contains("`yz_project_id`",StringComparison.Ordinal));
+            if(projectType is not null)Assert.Contains(expectedProject,values);
             Assert.Contains("有效父字典",values);
             Assert.Contains(id,values);
             Assert.Equal(fileCheck&&!selection,values.Contains("实际表单"));
@@ -1659,9 +1666,12 @@ public sealed class FileCommandFactoryTests
                 Assert.False(await Check(allowed));
                 upperVisible=true;
             }
-            rowProjectMatches=false;
-            Assert.False(await Check(allowed));
-            rowProjectMatches=true;
+            if(projectType is not null)
+            {
+                rowProjectMatches=false;
+                Assert.False(await Check(allowed));
+                rowProjectMatches=true;
+            }
             rowVisible=false;
             Assert.False(await Check(allowed));
             fileCheck=false;
@@ -1689,13 +1699,16 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>发布页显式使用字典的物理项目列，保留实际门店和固定数据条件。</summary>
-    private static MetadataCatalog ProjectFileParentCatalog(bool stored,string projectType,bool selection,bool exact=false,string? upperType=null)
+    private static MetadataCatalog ProjectFileParentCatalog(bool stored,string? projectType,bool selection,bool exact=false,
+        string? upperType=null,bool storedSource=false)
     {
         var catalog=RecordBoundFileParentCatalog("stored",false,upperType,pageUpper:upperType is not null);
         catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=stored?1:0;
-        catalog.ConfigColumns.Add(new(){Id="95",ConfigTableId="1",YzProjectId="1",ColumnName="yz_project_id",LogicalType=projectType});
+        if(projectType is not null)
+            catalog.ConfigColumns.Add(new(){Id="95",ConfigTableId="1",YzProjectId="1",ColumnName="yz_project_id",LogicalType=projectType});
         var target=catalog.ConfigPages.Single(page=>page.Id=="101");
-        target.WhereSql="yz_project_id=@current_yz_project_id AND store_id=@current_store_id AND name='有效父字典'";
+        var projectCondition=projectType is null?"":"yz_project_id=@current_yz_project_id AND ";
+        target.WhereSql=projectCondition+"store_id=@current_store_id AND name='有效父字典'";
         if(upperType is not null)target.WhereSql+=" AND division_id=@parentId";
         if(exact)
         {
@@ -1716,13 +1729,27 @@ public sealed class FileCommandFactoryTests
         {
             // 字段默认页与本页覆盖故意不同，预检和附件都应使用覆盖后的项目字典。
             catalog.ConfigPages.Add(new(){Id="109",ConfigTableId="1",YzProjectId="1",YzAdminTypeId="900",
-                WhereSql="yz_project_id=@current_yz_project_id AND name='其他字典页'"});
+                WhereSql=projectCondition+"name='其他字典页'"});
             var name=catalog.ConfigColumns.Single(column=>column.ConfigTableId=="1"&&column.ColumnName=="name");
             catalog.ConfigPageColumns.Add(new(){Id="10901",ConfigPageId="109",YzProjectId="1",ConfigColumnId=name.Id,IsShow=1});
             var source=catalog.ConfigColumns.Single(field=>field.Id=="53");
             source.ControlDetail="""{"tableId":"1","pageId":"109","nameField":"name"}""";
             catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(
                 """{"pageId":"101","whereSql":"scope_label=@formParameters.scopeLabel AND manager_id=@current_yz_manager_id"}""");
+        }
+        if(storedSource)
+        {
+            // 冗余名称按来源行所属门店和经理回填，附件读取实际来源记录的表单值。
+            catalog.ConfigTables.Single(table=>table.Id=="5").IsRongyu=1;
+            catalog.ConfigPages.Single(page=>page.Id=="501").WhereSql+=" AND store_id=@current_store_id AND manager_id=@current_yz_manager_id";
+            catalog.ConfigColumns.AddRange([
+                new(){Id="58",ConfigTableId="5",YzProjectId="1",ColumnName="store_id",LogicalType="int64"},
+                new(){Id="59",ConfigTableId="5",YzProjectId="1",ColumnName="manager_id",LogicalType="int64"},
+                new(){Id="60",ConfigTableId="5",YzProjectId="1",ColumnName="owner_name",LogicalType="string",
+                    Extra=new(){["isJoinColumn"]=System.Text.Json.JsonSerializer.SerializeToElement(1),
+                        ["columnFullName"]=System.Text.Json.JsonSerializer.SerializeToElement("owner.name")}}
+            ]);
+            catalog.ConfigPageColumns.Add(new(){Id="50160",ConfigPageId="501",ConfigColumnId="60",YzProjectId="1",IsShow=1});
         }
         return catalog;
     }

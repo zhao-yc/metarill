@@ -153,7 +153,9 @@ internal static class FileReferenceScope
                 // 无项目列来源只在同一已发布物理List证明下省略父项目谓词，不能按字段缺失降级。
                 if(table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)&&GlobalCrossTableTarget.Declared(parent))
                 {var published=catalog.ConfigColumns.Single(field=>field.Id==column.Id&&field.ConfigTableId==table.Id);GlobalSingleRelationTarget.RequireCached(catalog,table,published,parent);result.Add(new(column,parent,null,deleted is not null));continue;}
-                if(table.IsRongyu==0&&GlobalCrossTableTarget.Declared(parent))pending.Add((column,parent,owner,deleted is not null));
+                if(GlobalCrossTableTarget.Declared(parent)&&(table.IsRongyu==0||table.IsRongyu==1&&
+                    column is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})))
+                    pending.Add((column,parent,owner,deleted is not null));
                 else{if(owner is null)throw Unsupported();result.Add(new(column,parent,owner,deleted is not null));}
             }
             // SQL条件次序不影响证明：收齐所有共享逻辑父后再验证全局物理父的独立声明及同页等值。
@@ -167,7 +169,8 @@ internal static class FileReferenceScope
                         (GlobalCrossTableTarget.DeclaresExactSingle(candidate.Parent,dictionary)||
                             GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,dictionary,allowListPage:candidate.Source.ControlKind=="List")))))
                 {
-                    var single=GlobalSingleRelationTarget.Require(catalog,table,candidate.Source,candidate.Parent,page);
+                    var single=table.IsRongyu==0?GlobalSingleRelationTarget.Require(catalog,table,candidate.Source,candidate.Parent,page):
+                        GlobalSingleRelationTarget.RequireCached(catalog,table,candidate.Source,candidate.Parent);
                     if(candidate.Project is null||GlobalCrossTableTarget.DeclaresExactSingle(candidate.Parent,single.Page)||
                         GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,single.Page,allowListPage:candidate.Source.ControlKind=="List"))
                     {
@@ -175,7 +178,7 @@ internal static class FileReferenceScope
                         continue;
                     }
                 }
-                if(!crosses.Any(cross=>cross.IsShared)){if(candidate.Project is null)throw Unsupported();result.Add(new(candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted));continue;}
+                if(table.IsRongyu!=0||!crosses.Any(cross=>cross.IsShared)){if(candidate.Project is null)throw Unsupported();result.Add(new(candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted));continue;}
                 var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==candidate.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(overlay),System.Text.Json.Nodes.JsonNode.Parse(candidate.Source.ControlDetail)))throw Unsupported();
                 // 按实际文件来源页证明名称，使用与生成业务相同的发布目标及末端字典。
                 var proof=GlobalSingleRelationTarget.Require(catalog,table,candidate.Source,candidate.Parent,page);

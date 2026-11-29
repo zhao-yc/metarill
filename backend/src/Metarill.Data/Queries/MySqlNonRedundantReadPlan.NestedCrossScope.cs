@@ -287,8 +287,20 @@ public static partial class MySqlNonRedundantReadCompiler
         string? requiredColumnId,bool allowRowProject=false)=>
         parent is {Logical:false,AdditionalTargets.Count:0}&&parent.Target is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
         (requiredColumnId is null||parent.Target.Id==requiredColumnId)&&
-        source is {IsRongyu:0,IsView:0,IsFunctionTable:0}&&!GlobalCrossTableTarget.Declared(source)&&
+        IsIndependentGlobalSingleSource(catalog,source)&&
         (allowRowProject||!MetadataStoragePolicy.ForTable(catalog,parent.Parent).PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id"));
+
+    /// <summary>冗余业务记录必须保留本项目的真实物理隔离列。</summary>
+    private static bool IsIndependentGlobalSingleSource(MetadataCatalog catalog,TableMetadata source)=>
+        source is {IsRongyu:0 or 1,IsView:0,IsFunctionTable:0}&&!GlobalCrossTableTarget.Declared(source)&&
+        (source.IsRongyu==0||MetadataStoragePolicy.ForTable(catalog,source).PhysicalColumns.Any(column=>
+            column is {ColumnName:"yz_project_id",LogicalType:"int64" or "string"}));
+
+    /// <summary>冗余来源沿原固定字典证明，非冗余来源可按当前页读取实际目标。</summary>
+    private static GlobalSingleRelationPlan RequireIndependentGlobalSingleTarget(MetadataCatalog catalog,TableMetadata source,
+        ColumnMetadata column,TableMetadata target,PageMetadata page)=>source.IsRongyu==0
+        ?GlobalSingleRelationTarget.Require(catalog,source,column,target,page)
+        :GlobalSingleRelationTarget.RequireCached(catalog,source,column,target);
 
     /// <summary>项目列只有在真实发布页明确使用当前项目等值时，才作为此单值范围的一部分。</summary>
     private static bool IsPublishedProjectSingleParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
@@ -300,7 +312,7 @@ public static partial class MySqlNonRedundantReadCompiler
         string? requiredListColumnId=null)
     {
         var source=catalog.ConfigTables.Single(table=>table.Id==tableId);
-        if(source is not {IsRongyu:0,IsView:0,IsFunctionTable:0}||GlobalCrossTableTarget.Declared(source))return null;
+        if(!IsIndependentGlobalSingleSource(catalog,source))return null;
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
         var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==tableId));
         if(!columns.Any(column=>column.ControlKind is "List" or "SelectPage"&&column.LinkConfigTableId.Length>0))return null;
@@ -314,7 +326,7 @@ public static partial class MySqlNonRedundantReadCompiler
             !catalog.ConfigPages.Any(candidate=>candidate.ConfigTableId==target.Id&&GlobalCrossTableTarget.DeclaresExactSingle(target,candidate)))return null;
         var parent=MultiTargetParentScope.Compile(catalog,source,syntax);
         if(parent is not {Global:true}||!IsIndependentGlobalSingleParent(catalog,source,parent,singleColumn.Id,allowRowProject:true))return null;
-        var proof=GlobalSingleRelationTarget.Require(catalog,source,singleColumn,target,page);
+        var proof=RequireIndependentGlobalSingleTarget(catalog,source,singleColumn,target,page);
         if(!GlobalCrossTableTarget.DeclaresExactSingle(target,proof.Page))return null;
         if(!IsIndependentGlobalSingleParent(catalog,source,parent,singleColumn.Id,
             allowRowProject:GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,proof.Page)))return null;
@@ -367,7 +379,7 @@ public static partial class MySqlNonRedundantReadCompiler
     private static void RequireGlobalListParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page,
         MultiTargetParentScope parent,PageMetadata published)
     {
-        var proof=GlobalSingleRelationTarget.Require(catalog,source,parent.Target,parent.Parent,page);
+        var proof=RequireIndependentGlobalSingleTarget(catalog,source,parent.Target,parent.Parent,page);
         if(proof.Page.Id!=published.Id||proof.Parent is not null&&
             GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,parent.Parent,published) is null||
             GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,published))
@@ -608,11 +620,17 @@ public static partial class MySqlNonRedundantReadCompiler
             storedLevels.Select(level=>level?.KeyColumn).Distinct(StringComparer.Ordinal).Count()!=1)
             throw new InvalidOperationException("全局物理父范围必须使用同一个已发布文本业务键。");
         if(scopes.Length==1&&storedLevels[0] is null&&IsIndependentGlobalSingleParent(catalog,table,parent,null,allowRowProject:true)&&
-            catalog.ConfigPages.Any(candidate=>candidate.ConfigTableId==parent.Parent.Id&&IsPublishedProjectSingleParent(catalog,parent.Parent,candidate)))
+            (table.IsRongyu==1||catalog.ConfigPages.Any(candidate=>candidate.ConfigTableId==parent.Parent.Id&&IsPublishedProjectSingleParent(catalog,parent.Parent,candidate))))
         {
             // 带行项目的原下拉可以按来源页覆盖目标字典，预检也使用实际目标而非字段默认页。
-            var proof=GlobalSingleRelationTarget.Require(catalog,table,parent.Target,parent.Parent,page);
+            var proof=RequireIndependentGlobalSingleTarget(catalog,table,parent.Target,parent.Parent,page);
             if(IsPublishedProjectSingleParent(catalog,parent.Parent,proof.Page))
+            {
+                RequireMatchingSelectPage(catalog,page,parent.Target,proof.Page);
+                return(parent,proof.Page);
+            }
+            if(table.IsRongyu==1&&!GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,proof.Page)&&
+                IsIndependentGlobalSingleParent(catalog,table,parent,null))
             {
                 RequireMatchingSelectPage(catalog,page,parent.Target,proof.Page);
                 return(parent,proof.Page);
@@ -1283,6 +1301,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 // 项目范围由已发布目录绑定。账号和父记录仍使用正在回填的来源行。
                 var projectScope=GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true)||
+                    GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,table,page)||
                     parentField is not null&&GlobalCrossTableTarget.Declared(table)&&
                     (GlobalCrossTableTarget.IsSingleProjectParentPage(page,syntax)||
                         GlobalCrossTableTarget.IsProjectListParentPage(table,page,syntax));
