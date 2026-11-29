@@ -19,19 +19,30 @@ internal static class ConfigurationListRules
     {
         if (ReadDefinition(source, pageDetail) is not { } definition) return null;
         var target = await ResolveTargetAsync(store, project, source, definition, token);
-        var (_, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
+        var (display, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
             Id(target.Id, "目标数据表"), definition.NameField, "下拉列表", token);
+        var joined = display.Extra.GetValueOrDefault("isJoinColumn");
+        if (display.IsVirtualColumn != 0 || MetadataStoragePolicy.IsLayoutField(target, display.ControlKind,
+            joined.ValueKind == JsonValueKind.True || joined.ToString() == "1"))
+            throw new BusinessRuleException("下拉列表显示字段必须可读取：" + definition.NameField);
         RequireOrderFields(target, columns, definition.Order);
         return new(target, definition.NameField);
     }
 
-    /// <summary>在当前项目事务中保护仍会存在的表级排序及页面覆盖。</summary>
-    internal static Task RequireUnusedOrderColumnAsync(SqlRowStore store, long project, long tableId,
+    /// <summary>在当前项目事务中保护仍会存在的下拉显示和排序字段。</summary>
+    internal static Task RequireUnusedColumnAsync(SqlRowStore store, long project, long tableId,
         string columnName, long? deletedColumn, CancellationToken token) =>
-        RequireUnreferencedAsync(store, project, $"下拉排序字段 {columnName}", async (source, definition) =>
-            OrderFields(definition.Order).Any(field => MatchesColumnName(columnName, field)) &&
-            (await ResolveTargetAsync(store, project, source, definition, token)).Id == tableId.ToString(CultureInfo.InvariantCulture),
-            token, deletedColumn: deletedColumn);
+        RequireUnreferencedAsync(store, project, async (source, definition) =>
+        {
+            var usage = "显示";
+            if (definition.NameField != columnName)
+            {
+                if (!OrderFields(definition.Order).Any(field => MatchesColumnName(columnName, field))) return null;
+                usage = "排序";
+            }
+            var target = await ResolveTargetAsync(store, project, source, definition, token);
+            return target.Id == tableId.ToString(CultureInfo.InvariantCulture) ? $"下拉{usage}字段 {columnName}" : null;
+        }, token, deletedColumn: deletedColumn);
 
     /// <summary>在软删前解析实际绑定，仅保护删除后仍存在的配置。</summary>
     internal static async Task RequireDeletableTargetAsync(SqlRowStore store, long project, long recordId, bool deletingTable,
@@ -43,18 +54,18 @@ internal static class ConfigurationListRules
                 { ["config_table_id"] = recordId, ["yz_project_id"] = project }, token)).Select(row => SqlRowStore.Id(row)).ToHashSet()
             : new HashSet<long> { recordId };
         var subject = deletingTable ? "该下拉目标数据表" : "该下拉目标页面";
-        await RequireUnreferencedAsync(store, project, subject, async (source, definition) =>
+        await RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
-            if (!deletingTable && definition.PageId != key) return false;
-            if (deletingTable && definition.TableId.Length > 0 && definition.TableId != key) return false;
+            if (!deletingTable && definition.PageId != key) return null;
+            if (deletingTable && definition.TableId.Length > 0 && definition.TableId != key) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
-            return !deletingTable || target.Id == key;
+            return !deletingTable || target.Id == key ? subject : null;
         }, token, deletedTable: deletingTable ? recordId : null, deletedPages: deletedPages);
     }
 
     /// <summary>活动表级控件及其覆盖共用项目锁和匹配规则，跳过随操作一起移除的引用。</summary>
-    private static async Task RequireUnreferencedAsync(SqlRowStore store, long project, string subject,
-        Func<ColumnMetadata, Definition, Task<bool>> matches, CancellationToken token, long? deletedColumn = null,
+    private static async Task RequireUnreferencedAsync(SqlRowStore store, long project,
+        Func<ColumnMetadata, Definition, Task<string?>> resolveSubject, CancellationToken token, long? deletedColumn = null,
         long? deletedTable = null, IReadOnlySet<long>? deletedPages = null)
     {
         var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
@@ -63,7 +74,7 @@ internal static class ConfigurationListRules
             .Where(row => SqlRowStore.Id(row) != deletedColumn && SqlRowStore.Id(row, "config_table_id") != deletedTable)
             .ToDictionary(row => SqlRowStore.Id(row), MetadataRepository.DecodeRow<ColumnMetadata>);
         foreach (var control in controls.Values)
-            if (await HasReferenceAsync(control, null))
+            if (await ReferenceSubjectAsync(control, null) is { } subject)
                 throw new BusinessRuleException($"字段 {control.ColumnName} 正在使用{subject}，请先调整引用。");
 
         foreach (var ids in controls.Keys.Order().Chunk(1000))
@@ -73,19 +84,20 @@ internal static class ConfigurationListRules
             {
                 if (deletedPages?.Contains(SqlRowStore.Id(field, "config_page_id")) == true) continue;
                 var detail = SqlRowStore.Text(field, "control_detail");
-                if (!string.IsNullOrWhiteSpace(detail) && await HasReferenceAsync(controls[SqlRowStore.Id(field, "config_column_id")], detail))
+                if (!string.IsNullOrWhiteSpace(detail) &&
+                    await ReferenceSubjectAsync(controls[SqlRowStore.Id(field, "config_column_id")], detail) is { } subject)
                     throw new BusinessRuleException($"页面 {SqlRowStore.Text(field, "config_page_id")} 的字段覆盖正在使用{subject}，请先调整引用。");
             }
         }
 
         // 旧的无效配置由配置保存和生成报告，不能以坏声明阻止无关目标字段的修改。
-        async Task<bool> HasReferenceAsync(ColumnMetadata source, string? overlay)
+        async Task<string?> ReferenceSubjectAsync(ColumnMetadata source, string? overlay)
         {
             try
             {
-                return ReadDefinition(source, overlay) is { } definition && await matches(source, definition);
+                return ReadDefinition(source, overlay) is { } definition ? await resolveSubject(source, definition) : null;
             }
-            catch (BusinessRuleException) { return false; }
+            catch (BusinessRuleException) { return null; }
         }
     }
 

@@ -112,7 +112,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), pageId, columnId, token);
     }
 
-    /// <summary>表字段失效前检查已有选择页回执和下拉排序，复用同一锁定的原值。</summary>
+    /// <summary>表字段失效前检查已有选择页回执及下拉显示和排序，复用同一锁定的原值。</summary>
     private async Task ValidateReferencedColumnAsync(RecordMutationValidation validation, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
@@ -144,6 +144,6 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 return;
         }
         await ConfigurationSelectionRules.RequireUnusedDisplayColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
-        await ConfigurationListRules.RequireUnusedOrderColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
+        await ConfigurationListRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
     }
 }

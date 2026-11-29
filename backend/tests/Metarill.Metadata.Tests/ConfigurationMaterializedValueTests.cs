@@ -1312,12 +1312,19 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("""{"table":"other"}""","目标数据表")]
     [InlineData("""{"pageId":"34"}""","目标页面")]
     [InlineData("""{"nameField":"missing"}""","显示字段")]
+    [InlineData("""{"nameField":"virtual_label"}""","显示字段")]
+    [InlineData("""{"nameField":"layout_label"}""","显示字段")]
     [InlineData("""{"orderBy":"name sideways"}""","排序")]
     [InlineData("""{"orderBy":"id ASC, `missing` DESC"}""","排序字段")]
     public async Task Page_list_override_rejects_invalid_destination_and_preserves_saved_value(string detail,string reason)
     {
         using var f=new Fixture();
         AddSelectionTargets(f);
+        f.Get("config_table", 11)["is_rongyu"] = 0;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "virtual_label"), ("logical_type", "string"), ("is_virtual_column", 1)));
+        f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "layout_label"), ("logical_type", "string"), ("control_kind", "Tab")));
         var source=f.Get("config_column",20);
         source["control_kind"]="List";
         source["control_detail"]="""{"tableId":"11","table":"department","nameField":"name"}""";
@@ -1384,31 +1391,44 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("",detail.RootElement.GetProperty("orderBy").GetString());
     }
 
-    /// <summary>目标字段失效前保护活动下拉排序，取消引用后可继续编辑。</summary>
+    /// <summary>目标字段失效前保护活动下拉名称和排序，取消引用后可继续编辑。</summary>
     [Theory]
-    [InlineData("table")]
-    [InlineData("page")]
-    [InlineData("legacy")]
-    [InlineData("override")]
-    public async Task List_sort_reference_guards_target_column_changes(string shape)
+    [InlineData("table", false)]
+    [InlineData("page", false)]
+    [InlineData("legacy", false)]
+    [InlineData("override", false)]
+    [InlineData("table", true)]
+    [InlineData("page", true)]
+    [InlineData("legacy", true)]
+    [InlineData("override", true)]
+    [InlineData("default", true)]
+    public async Task List_reference_guards_target_column_changes(string shape, bool display)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
-        const long targetColumn = 63L;
-        f.Add("config_column", Row(("id", targetColumn), ("yz_project_id", 1L), ("config_table_id", 11L),
-            ("column_name", "sort_no"), ("logical_type", "int32"), ("control_kind", "Text"),
-            ("is_virtual_column", 0), ("is_join_column", 0)));
+        f.Get("config_table", 11)["is_rongyu"] = 0;
+        var targetColumn = shape == "default" ? 62L : 63L;
+        var targetName = shape == "default" ? "name" : display ? "display_label" : "sort_no";
+        if (targetColumn == 63L)
+            f.Add("config_column", Row(("id", targetColumn), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", targetName), ("logical_type", display ? "string" : "int32")));
+        var target = f.Get("config_column", targetColumn);
+        target["control_kind"] = "Text";
+        target["is_virtual_column"] = 0;
+        target["is_join_column"] = 0;
+        var member = display ? """ "nameField":"display_label" """ : """ "orderBy":"`sortNo` DESC" """;
         var source = f.Get("config_column", 20);
         source["control_kind"] = "List";
         source["control_detail"] = shape switch
         {
-            "page" => """{"pageId":"32","orderBy":"id, sort_no DESC"}""",
-            "legacy" => """{"orderBy":"sort_no DESC"}""",
+            "page" => """{"pageId":"32",""" + member + "}",
+            "legacy" => "{" + member + "}",
             "override" => """{"table":"department","orderBy":"id"}""",
-            _ => """{"tableId":"11","orderBy":"`sortNo` DESC"}"""
+            "default" => """{"tableId":"11"}""",
+            _ => """{"tableId":"11",""" + member + "}"
         };
         if (shape == "legacy") source["column_name"] = "department_id";
-        if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":"`sortNo` DESC"}""";
+        if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = "{" + member + "}";
 
         var metadata = new MetadataRepository(f.Store, f.Registry);
         var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
@@ -1426,32 +1446,33 @@ public sealed partial class ConfigurationMaterializedValueTests
             return await f.Store.UpdateAsync("config_column", targetColumn, patch) == 1;
         });
 
-        Assert.True(await Write(RecordMutationOperation.Update, new() { ["name"] = "排序值" }));
+        Assert.True(await Write(RecordMutationOperation.Update, new() { ["name"] = "字段标题" }));
         var before = f.Snapshot();
         foreach (var (operation, patch) in new (RecordMutationOperation, Dictionary<string, object?>)[]
         {
-            (RecordMutationOperation.Update, new() { ["column_name"] = "sort_value" }),
+            (RecordMutationOperation.Update, new() { ["column_name"] = "renamed_value" }),
             (RecordMutationOperation.Update, new() { ["is_virtual_column"] = 1 }),
             (RecordMutationOperation.Update, new() { ["config_table_id"] = 10L }),
+            (RecordMutationOperation.Update, new() { ["control_kind"] = "Title" }),
             (RecordMutationOperation.Delete, new() { ["delete_no"] = DateTime.UtcNow })
         })
         {
             var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Write(operation, patch));
-            Assert.Contains("下拉排序字段 sort_no", failure.Message);
+            Assert.Contains($"下拉{(display ? "显示" : "排序")}字段 {targetName}", failure.Message);
             Assert.Contains(shape == "override" ? "页面 30 的字段覆盖" : "字段", failure.Message);
             Assert.Equal(before, f.Snapshot());
         }
 
         if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":""}""";
-        else f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","orderBy":"id"}""";
+        else f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","nameField":"id","orderBy":"id"}""";
         f.Add("config_table", Row(("id", 91L), ("yz_project_id", 1L), ("table_name", "other_dictionary")));
         f.Add("config_column", Row(("id", 92L), ("yz_project_id", 1L), ("config_table_id", 91L),
-            ("column_name", "sort_no"), ("logical_type", "int32")));
+            ("column_name", targetName), ("logical_type", display ? "string" : "int32")));
         f.Add("config_column", Row(("id", 93L), ("yz_project_id", 1L), ("config_table_id", 10L),
             ("column_name", "other_id"), ("control_kind", "List"),
-            ("control_detail", """{"tableId":"91","orderBy":"sort_no DESC"}""")));
-        Assert.True(await Write(RecordMutationOperation.Update, new() { ["column_name"] = "sort_value" }));
-        Assert.Equal("sort_value", SqlRowStore.Text(f.Get("config_column", targetColumn), "column_name"));
+            ("control_detail", JsonSerializer.Serialize(new { tableId = "91", nameField = targetName, orderBy = targetName }))));
+        Assert.True(await Write(RecordMutationOperation.Update, new() { ["column_name"] = "renamed_value" }));
+        Assert.Equal("renamed_value", SqlRowStore.Text(f.Get("config_column", targetColumn), "column_name"));
     }
 
     /// <summary>原表字段保存和批量预检均绑定目标排序列，合法驼峰别名及复合顺序继续可用。</summary>
