@@ -51,14 +51,11 @@ public sealed partial class {{page.Name}}ImportRequest
             .Where(relation => columns.Contains(relation.SourceColumn)).ToDictionary(relation => relation.SourceColumn);
         var plans=CrossTableWriteCompilation.ForService(model,table,page);
         var auxiliaries=CrossTableExcelRenderer.Auxiliaries(table,plans,columns).ToDictionary(auxiliary=>auxiliary.Column.Source.Id);
-        // 共享上级的其它分支也可能承载不可覆盖的固定父参数。
-        var crosses=plans.Where(plan=>columns.Any(column=>column.Source.Id==plan.Read.Source.Source.Id)||
-            plan.Levels.Any(level=>auxiliaries.ContainsKey(level.Id.Source.Id))).ToArray();
-        var hasCross=crosses.Length>0;
+        var crosses=CrossImportPlans(table,plans,columns);
+        var hasCross=crosses.Count>0;
         var hiddenSlots=CrossTableExcelRenderer.HiddenImportSlots(model,table,page);
         var hiddenArgument=hiddenSlots.Count==0?"":", crossImportValues: values";
-        var fixedParents=FixedSharedCrossParents(model,table,page,crosses);
-        var fixedCrossReader=fixedParents.Count==0?RedundantFixedCrossBatchReader(model,table,page,crosses):FixedCrossBatchReader(page,fixedParents);
+        var fixedCrossReader=FixedCrossReader(model,table,page,crosses,locking:true);
         var hasFixedCross=fixedCrossReader.Length>0;
         var fixedCrossParameter=hasFixedCross?", ReadFixedCrossParent":"";
         var dependency = ImportDependencyCompilation.ForPage(model, table, page);
@@ -192,14 +189,7 @@ public sealed partial class {{page.Name}}ImportRequest
             var textKeys=crosses.SelectMany(plan=>plan.Levels).Where(level=>level.Read.TextKey).Select(level=>level.Id.JsonName).Distinct(StringComparer.Ordinal).ToArray();
             var textArgument=textKeys.Length==0?"":"new HashSet<string>(StringComparer.Ordinal){"+string.Join(",",textKeys.Select(Literal))+"}";
             result.AppendLine($"        var crossInputs=new Metarill.Core.Cascades.CrossTableExcelRow({textArgument});");
-            var slots=crosses.SelectMany(cross=>cross.Levels).Select(level=>level.Id.Source.Id).ToHashSet(StringComparer.Ordinal);
-            foreach(var scope in page.Scopes.Where(scope=>slots.Contains(scope.Column.Source.Id)))
-            {
-                var value=scope.Source=="parent"&&(NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
-                    SharedRedundantParentCompilation.IsText(model,table,page,scope.Column))?"parentId!":
-                    ScopeValue(scope.Column,scope.Source=="parent"?"parentId!":"actor.ProjectId");
-                result.AppendLine($"        values[{Literal(scope.Column.JsonName)}]=JsonSerializer.SerializeToElement({value},JsonOptions);");
-            }
+            result.Append(CrossScopeInputs(model,table,page,crosses,"parentId","values","        "));
         }
         if (contextual)
         {
@@ -343,7 +333,38 @@ public sealed partial class {{page.Name}}ImportRequest
         foreach(var multi in MultiSelectCompilation.ForPage(model,table,page).Where(multi=>columns.Any(column=>column.Source.Id==multi.Source.Source.Id)))result.Append(MultiSelectExcelRenderer.Import(model,table,page,multi,dependency));
         return result.ToString();
     }
-    /// <summary>页面固定的共享末级从工作簿排除，其各自祖先仍须作为同行解析约束。</summary>
+    /// <summary>按原导入字段选出所有受影响分支，保留不在工作簿中的固定父路径。</summary>
+    internal static IReadOnlyList<CrossTableWriteModel> CrossImportPlans(TableModel table,IReadOnlyList<CrossTableWriteModel> plans,IReadOnlyList<ColumnModel> columns)
+    {
+        // 共享上级的其它分支也可能承载不可覆盖的固定父参数。
+        var auxiliaryIds=CrossTableExcelRenderer.Auxiliaries(table,plans,columns).Select(auxiliary=>auxiliary.Column.Source.Id).ToHashSet(StringComparer.Ordinal);
+        return plans.Where(plan=>columns.Any(column=>column.Source.Id==plan.Read.Source.Source.Id)||
+            plan.Levels.Any(level=>auxiliaryIds.Contains(level.Id.Source.Id))).ToArray();
+    }
+
+    /// <summary>导入与导出往返校验共用来源范围，只取实际关联的固定槽。</summary>
+    internal static string CrossScopeInputs(GenerationModel model,TableModel table,PageModel page,IReadOnlyList<CrossTableWriteModel> plans,
+        string parent,string dictionary,string indent)
+    {
+        var slots=plans.SelectMany(plan=>plan.Levels).Select(level=>level.Id.Source.Id).ToHashSet(StringComparer.Ordinal);
+        return string.Concat(page.Scopes.Where(scope=>slots.Contains(scope.Column.Source.Id)).Select(scope=>
+        {
+            var value=scope.Source=="parent"&&(NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
+                SharedRedundantParentCompilation.IsText(model,table,page,scope.Column))?parent+"!":
+                ScopeValue(scope.Column,scope.Source=="parent"?parent+"!":"actor.ProjectId");
+            return $"{indent}{dictionary}[{Literal(scope.Column.JsonName)}]=JsonSerializer.SerializeToElement({value},JsonOptions);\n";
+        }));
+    }
+
+    /// <summary>同一固定父路径在导入事务内锁读，在导出快照内普通读。</summary>
+    internal static string FixedCrossReader(GenerationModel model,TableModel table,PageModel page,
+        IReadOnlyList<CrossTableWriteModel> plans,bool locking)
+    {
+        var parents=FixedSharedCrossParents(model,table,page,plans);
+        return parents.Count==0?RedundantFixedCrossBatchReader(model,table,page,plans,locking):FixedCrossBatchReader(page,parents,locking);
+    }
+
+    /// <summary>共享非冗余末级父范围必须反查真实路径祖先。</summary>
     private static IReadOnlyList<CrossTableWriteModel> FixedSharedCrossParents(GenerationModel model,TableModel table,PageModel page,
         IReadOnlyList<CrossTableWriteModel> imported)
     {
@@ -357,13 +378,13 @@ public sealed partial class {{page.Name}}ImportRequest
     }
 
     /// <summary>按固定层位锁读，重合祖先必须一致，且不能成为用户提交字段。</summary>
-    private static string FixedCrossBatchReader(PageModel page,IReadOnlyList<CrossTableWriteModel> parents)
+    private static string FixedCrossBatchReader(PageModel page,IReadOnlyList<CrossTableWriteModel> parents,bool locking)
     {
         var body=new StringBuilder();
         foreach(var parent in parents)
         {
             var source=parent.Read.Source.Source.Id;
-            body.AppendLine($"            var path{source}=await CrossReader{page.Source.Id}_{source}(actor,true,false){NonRedundantCrossParentCompilation.PathSuffix(parent.Read,parent.Levels.Count-1,$"LogicalParentId{page.Source.Id}(request.ParentId)")};");
+            body.AppendLine($"            var path{source}=await CrossReader{page.Source.Id}_{source}(actor,{(locking?"true":"false")},false){NonRedundantCrossParentCompilation.PathSuffix(parent.Read,parent.Levels.Count-1,$"LogicalParentId{page.Source.Id}(request.ParentId)")};");
             foreach(var (level,index) in parent.Levels.Take(parent.Levels.Count-1).Select((level,index)=>(level,index)))
             {
                 var key=Literal(level.Id.JsonName);
@@ -385,7 +406,7 @@ public sealed partial class {{page.Name}}ImportRequest
 
     /// <summary>从实际绑定的冗余路径父键读取同行约束。独立父外键只限制来源记录，不代替级联选择。</summary>
     private static string RedundantFixedCrossBatchReader(GenerationModel model,TableModel table,PageModel page,
-        IReadOnlyList<CrossTableWriteModel> imported)
+        IReadOnlyList<CrossTableWriteModel> imported,bool locking)
     {
         if(imported.Count==0||!SharedRedundantParentCompilation.Enabled(model,table,page))return "";
         var slots=imported.SelectMany(plan=>plan.Levels.Select(level=>level.Id))
@@ -400,7 +421,7 @@ public sealed partial class {{page.Name}}ImportRequest
                 .Where(level=>slots.ContainsKey(level.Name)).ToArray();
             if(shared.Length==0)continue;
             var local="path"+path.Read.Source.Source.Id+"_"+path.Index;
-            body.AppendLine($"            var {local}=await {SharedRedundantParentCompilation.ReadPath(path,page,"true","request.ParentId")};");
+            body.AppendLine($"            var {local}=await {SharedRedundantParentCompilation.ReadPath(path,page,locking?"true":"false","request.ParentId")};");
             foreach(var (column,index) in shared)
             {
                 var key=Literal(slots[column].JsonName);

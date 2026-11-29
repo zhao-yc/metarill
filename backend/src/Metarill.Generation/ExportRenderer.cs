@@ -170,7 +170,7 @@ internal static class ExportRenderer
                 .AppendLine($"            foreach (var row in rows{name}) names{name}[(group{name}.Key, row.Id)] = row.Name;")
                 .AppendLine("        }");
         }
-        result.Append(CascadeTreeExcelRenderer.Export(model,table,page,columns));
+        result.Append(CascadeTreeExcelRenderer.Export(model,table,page,columns)).Append(CrossTableExcelRenderer.VerifyAuxiliaryExports(model,table,page,columns,crossLabels));
         result.AppendLine(admin is null ? "        var rows = entities.Select(entity => (IReadOnlyList<object?>)new object?[]" : "        var rows = entities.Select((entity,index) => (IReadOnlyList<object?>)new object?[]").AppendLine("        {");
         foreach (var column in columns)
         {

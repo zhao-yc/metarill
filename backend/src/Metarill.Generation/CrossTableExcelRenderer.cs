@@ -19,7 +19,15 @@ internal static class CrossTableExcelRenderer
 
     /// <summary>隐式各级ID只作为读取依赖，不扩大原导出表头。</summary>
     internal static IReadOnlyList<ColumnModel> ExportDependencies(GenerationModel model,TableModel table,PageModel page,IReadOnlyList<ColumnModel> columns)=>
-        CrossTableWriteCompilation.ForService(model,table,page).Where(plan=>columns.Any(column=>column.Source.Id==plan.Read.Source.Source.Id)).SelectMany(plan=>plan.Levels.Select(level=>level.Id)).DistinctBy(column=>column.Source.Id).ToArray();
+        CrossTableWriteCompilation.ForService(model,table,page).Where(plan=>columns.Any(column=>column.Source.Id==plan.Read.Source.Source.Id)).SelectMany(plan=>plan.Levels.Select(level=>level.Id))
+            .Concat(ExportedAuxiliaries(model,table,page,columns).Select(auxiliary=>auxiliary.Column)).DistinctBy(column=>column.Source.Id).ToArray();
+
+    /// <summary>同时开放导入和导出的上级列需要保证可往返。只作报表输出的原列沿用已有投影。</summary>
+    private static IReadOnlyList<CrossTableExcelAuxiliary> ExportedAuxiliaries(GenerationModel model,TableModel table,PageModel page,
+        IReadOnlyList<ColumnModel> columns)=>
+        !ImportRenderer.Enabled(page)||ImportRenderer.Mode(page)=="custom"?[]:
+        Auxiliaries(table,CrossTableWriteCompilation.ForService(model,table,page),ImportRenderer.Columns(page))
+            .Where(auxiliary=>columns.Any(column=>column.Source.Id==auxiliary.Column.Source.Id)).ToArray();
 
     /// <summary>按原导出规则解析辅助 ID 的显示列，非冗余名称由同一逻辑读取计划投影。</summary>
     internal static IReadOnlyDictionary<string,ColumnModel> ExportLabels(
@@ -157,9 +165,9 @@ internal static class CrossTableExcelRenderer
         var suffix=page.Source.Id+"_"+plan.Read.Source.Source.Id;
         var byKey=plan.Read.HasTextKeys;
         var result=new StringBuilder().AppendLine("    /// <summary>解析显式上级单元格，返回完整祖先和当前节点，后续深度由整行合并决定。</summary>")
-            .AppendLine($"    private async Task<IReadOnlyDictionary<string,JsonElement>> ImportCrossAuxiliary{page.Source.Id}_{column.Source.Id}Async(JsonElement cell,IReadOnlyDictionary<string,JsonElement> context,RuntimeActor actor,CancellationToken cancellationToken)")
+            .AppendLine($"    private async Task<IReadOnlyDictionary<string,JsonElement>> ImportCrossAuxiliary{page.Source.Id}_{column.Source.Id}Async(JsonElement cell,IReadOnlyDictionary<string,JsonElement> context,RuntimeActor actor,CancellationToken cancellationToken,bool locking=true)")
             .AppendLine("    {")
-            .AppendLine("        if(!session.HasWriteTransaction)throw new InvalidOperationException(\"跨表辅助列导入要求来源写事务。\");")
+            .AppendLine("        if(session.CurrentTransaction is null||locking&&!session.HasWriteTransaction)throw new InvalidOperationException(\"跨表辅助列反查要求来源事务。\");")
             .AppendLine("        var values=new Dictionary<string,JsonElement>(StringComparer.Ordinal);")
             .AppendLine($"        if(cell.ValueKind==JsonValueKind.Null||cell.ValueKind==JsonValueKind.String&&string.IsNullOrWhiteSpace(cell.GetString())){{values[{L(column.JsonName)}]=JsonSerializer.SerializeToElement<object?>(null);return values;}}");
         var boolean=auxiliary.UsesName&&plan.Levels[index].Read.Name.Source.LogicalType=="bool";
@@ -170,7 +178,7 @@ internal static class CrossTableExcelRenderer
             var parentKey=index==0?"null":$"context.TryGetValue({L(plan.Levels[index-1].Id.JsonName)},out var parent)&&parent.ValueKind!=JsonValueKind.Null?parent.ToString():null";
             result.AppendLine($"        string? parentKey={parentKey};");
             var parent=byKey?"parentKey":"parentKey is null?(long?)null:long.Parse(parentKey,CultureInfo.InvariantCulture)";
-            result.AppendLine($"        var candidates=await CrossExcelFind{suffix}Async({index},name,{parent},{(index==0?"true":"!string.IsNullOrEmpty(parentKey)")},true,actor,cancellationToken);")
+            result.AppendLine($"        var candidates=await CrossExcelFind{suffix}Async({index},name,{parent},{(index==0?"true":"!string.IsNullOrEmpty(parentKey)")},locking,actor,cancellationToken);")
                 .AppendLine("        if(candidates.Count!=1||candidates[0].Name!=name)throw PageImportException.Input(PageImportError.Relation);")
                 .AppendLine($"        var key=candidates[0].{(byKey?"Key":"Id")};");
         }
@@ -182,7 +190,7 @@ internal static class CrossTableExcelRenderer
             else result.AppendLine("        if(cell.ValueKind!=JsonValueKind.String)throw PageImportException.Input(PageImportError.Relation);");
             result.AppendLine($"        var key={(byKey?"text":"numeric")};");
         }
-        result.AppendLine($"        var path=await CrossReader{suffix}(actor,true,false).Path{(byKey?"ByKey":"")}Async({index},key,cancellationToken);");
+        result.AppendLine($"        var path=await CrossReader{suffix}(actor,locking,false).Path{(byKey?"ByKey":"")}Async({index},key,cancellationToken);");
         for(var depth=0;depth<=index;depth++)
         {
             var level=plan.Levels[depth];var resolved=$"path.Path[{depth}].Id";
@@ -237,6 +245,67 @@ internal static class CrossTableExcelRenderer
             .AppendLine($"        string? ExcelCascade{source.Property}({table.EntityType} entity)=>crossExcel{name}[entity.Id];");
         return result.ToString();
     }
+    /// <summary>复用导入的解析顺序与固定父范围，确认已输出的上级列能还原到同一节点。</summary>
+    internal static string VerifyAuxiliaryExports(GenerationModel model,TableModel table,PageModel page,
+        IReadOnlyList<ColumnModel> columns,IReadOnlyDictionary<string,ColumnModel> labels)
+    {
+        var auxiliaries=ExportedAuxiliaries(model,table,page,columns).ToDictionary(auxiliary=>auxiliary.Column.Source.Id);
+        if(auxiliaries.Count==0)return "";
+        var imported=ImportRenderer.Columns(page);
+        var crosses=ImportRenderer.CrossImportPlans(table,CrossTableWriteCompilation.ForService(model,table,page),imported);
+        var exported=columns.Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
+        var contextPaths=crosses.Where(plan=>exported.Contains(plan.Read.Source.Source.Id)&&
+            imported.Any(column=>column.Source.Id==plan.Read.Source.Source.Id)&&
+            plan.Levels.Any(level=>auxiliaries.ContainsKey(level.Id.Source.Id))).ToDictionary(plan=>plan.Read.Source.Source.Id);
+        var order=ImportDependencyCompilation.ForPage(model,table,page).Order;
+        var fixedReader=ImportRenderer.FixedCrossReader(model,table,page,crosses,locking:false);
+        var textKeys=crosses.SelectMany(plan=>plan.Levels).Where(level=>level.Read.TextKey).Select(level=>level.Id.JsonName).Distinct(StringComparer.Ordinal).ToArray();
+        var textArgument=textKeys.Length==0?"":"new HashSet<string>(StringComparer.Ordinal){"+string.Join(",",textKeys.Select(L))+"}";
+        var result=new StringBuilder().Append(fixedReader);
+        foreach(var id in auxiliaries.Keys)
+            result.AppendLine($"        var crossAuxCache{id}=new Dictionary<(string? Cell,string? Parent),IReadOnlyDictionary<string,JsonElement>>();");
+        result.AppendLine("        foreach(var entity in entities){")
+            .AppendLine("            cancellationToken.ThrowIfCancellationRequested();")
+            .AppendLine($"            var inputs=new Metarill.Core.Cascades.CrossTableExcelRow({textArgument});")
+            .AppendLine("            var declared=new Dictionary<string,JsonElement>(StringComparer.Ordinal);")
+            .Append(ImportRenderer.CrossScopeInputs(model,table,page,crosses,"request.ParentId","declared","            "))
+            .AppendLine($"            IReadOnlyDictionary<string,JsonElement>? fixedPath={(fixedReader.Length>0?"await ReadFixedCrossParent()":"null")};")
+            .AppendLine("            try{");
+        foreach(var column in order)
+        {
+            if(contextPaths.TryGetValue(column.Source.Id,out var path))
+            {
+                var suffix=page.Source.Id+"_"+column.Source.Id;
+                // 完整路径已用同一名称解析校验，只将工作簿实际包含的路径作为同行上下文。
+                result.AppendLine($"                if(crossExcelSelections{suffix}.TryGetValue(entity.Id,out var selected{suffix})){{")
+                    .AppendLine($"                    var ancestors=crossExcelPaths{suffix}[(selected{suffix}.Depth,selected{suffix}.Id)].Path;")
+                    .AppendLine("                    var prefix=new Dictionary<string,JsonElement>(StringComparer.Ordinal);");
+                foreach(var (level,index) in path.Levels.Select((level,index)=>(level,index)))
+                    result.AppendLine($"                    if(ancestors.Count>{index})prefix[{L(level.Id.JsonName)}]=JsonSerializer.SerializeToElement(ancestors[{index}].Id);");
+                result.AppendLine($"                    inputs.Add({L(ImportRenderer.Header(column))},prefix,false,fixedPath);")
+                    .AppendLine("                }");
+            }
+            if(!auxiliaries.TryGetValue(column.Source.Id,out var auxiliary))continue;
+            var id=column.Source.Id;var key=L(column.JsonName);
+            var label=labels.TryGetValue(id,out var display)?$"entity.{display.Property}":$"Convert.ToString(entity.{column.Property},CultureInfo.InvariantCulture)";
+            var parent=auxiliary.Index==0?"null":$"context.TryGetValue({L(auxiliary.Plan.Levels[auxiliary.Index-1].Id.JsonName)},out var ancestor)&&ancestor.ValueKind!=JsonValueKind.Null?ancestor.ToString():null";
+            result.AppendLine("                {")
+                .AppendLine($"                    var cell={label};var context=inputs.Merge(declared);")
+                .AppendLine("                    if(fixedPath is not null)foreach(var pair in fixedPath)if(!context.TryGetValue(pair.Key,out var current)||current.ValueKind==JsonValueKind.Null)context[pair.Key]=pair.Value;")
+                .AppendLine($"                    (string? Cell,string? Parent) cacheKey=(cell,{parent});")
+                .AppendLine($"                    if(!crossAuxCache{id}.TryGetValue(cacheKey,out var restored)){{")
+                .AppendLine($"                        restored=await ImportCrossAuxiliary{page.Source.Id}_{id}Async(JsonSerializer.SerializeToElement(cell),context,actor,cancellationToken,locking:false);")
+                .AppendLine($"                        crossAuxCache{id}.Add(cacheKey,restored);")
+                .AppendLine("                    }")
+                .AppendLine($"                    if(restored[{key}].ToString()!=(Convert.ToString(entity.{column.Property},CultureInfo.InvariantCulture)??string.Empty))throw new InvalidOperationException(\"跨表导出上级列不能唯一还原原节点。\");")
+                .AppendLine($"                    inputs.Add({L(ImportRenderer.Header(column))},restored,restored[{key}].ValueKind==JsonValueKind.Null,fixedPath);")
+                .AppendLine("                }");
+        }
+        return result.AppendLine("                _=inputs.Merge(declared);")
+            .AppendLine("            }catch(PageImportException error)when(error.IsInputError){throw new InvalidOperationException(\"跨表导出上级列不能唯一还原原节点。\",error);}")
+            .AppendLine("        }").ToString();
+    }
+
     private static string NodeType(CrossTableReadModel plan)=>"Metarill.Core.Cascades."+(plan.HasTextKeys?"TextCascadeTreeNode":"CascadeTreeNode");
 
     /// <summary>配置文本仅作为C#字面量，不成为代码或SQL。</summary>

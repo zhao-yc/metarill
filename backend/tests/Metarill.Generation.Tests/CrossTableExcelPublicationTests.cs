@@ -1,4 +1,6 @@
+using System.Data;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
@@ -620,6 +622,135 @@ public sealed class CrossTableExcelPublicationTests
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+    }
+
+    /// <summary>导出上级列只能使用工作簿和固定范围中的上下文，还原同一已授权节点。</summary>
+    [Theory]
+    [InlineData("list",1,false,false,false,true)]
+    [InlineData("edit",1,true,true,false,true)]
+    [InlineData("list",1,true,false,true,true)]
+    [InlineData("edit",0,true,true,false,true)]
+    [InlineData("list",0,false,false,false,false)]
+    [InlineData("list",1,true,false,false,true,true)]
+    public async Task Cross_ancestor_export_validates_the_same_workbook_context(
+        string mode,int redundant,bool shared,bool includeRoot,bool includePath,bool linked,bool fixedRoot=false)
+    {
+        const string prefix="aux_round",ns="Example.CrossAuxiliaryRoundTrip";
+        var catalog=shared?SharedCrossTableGenerationTests.Catalog(prefix,"int64","int64"):
+            RedundantMultiNameCacheTests.Published(CrossTableExcelImportColumnsTests.Catalog(prefix,"int64"));
+        catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=redundant;
+        var page=catalog.ConfigPages.Single(candidate=>candidate.Id=="201");
+        page.IsExport=page.IsImport=page.IsNew=page.IsSave=1;
+        page.WhereSql="yz_project_id=@current_yz_project_id";
+        page.Extra.Remove("type");
+        page.Extra["importMethod"]=JsonSerializer.SerializeToElement("OnlyNew");
+        page.Extra["exportMethod"]=JsonSerializer.SerializeToElement(mode);
+        foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId=="201"))
+        {
+            field.IsShow=mode=="list"&&includePath&&field.ConfigColumnId=="25"?1:0;
+            field.IsEdit=includePath&&field.ConfigColumnId=="25"?1:0;
+        }
+        var leaf=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        leaf.Name="城市路径";
+        if(includeRoot) AddColumn("281","country_id","国家","3",1);
+        if(fixedRoot)
+        {
+            catalog.ConfigColumns.Add(new(){Id="281",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="country_id",
+                Name="国家",LinkConfigTableId="3",LogicalType="int64"});
+            page.WhereSql+=" AND country_id=@parent_id";
+        }
+        AddColumn("282","area_id","地区",linked?"4":"",2);
+        var model=GenerationModel.Create(catalog,ns);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-aux-roundtrip");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var runtime=new SharedExcelReadTransport(assembly,ns,"AuxRoundSource",mysqlDialect:true);
+            foreach(var (id,name) in new[]{(11L,"国甲"),(12L,"国乙")})
+                Add(runtime,"Country",id,name);
+            Add(runtime,"Area",21L,"同名区","AuxRoundCountryId",11L);
+            Add(runtime,"Area",23L,"别名区","AuxRoundCountryId",11L);
+            Add(runtime,"Place",31L,"城甲","AuxRoundAreaId",21L);
+            var cells=new Dictionary<string,object?>{["id"]=51L,["country_id"]=11L,["country_name"]="国甲",
+                ["area_id"]=21L,["area_name"]="同名区",["place_id"]=31L};
+            if(redundant==1)runtime.Add("AuxRoundSource",new Dictionary<string,object?>
+            {
+                ["Id"]=51L,["YzProjectId"]=catalog.YzProjectId,["CountryId"]=11L,["CountryName"]="国甲",
+                ["AreaId"]=21L,["AreaName"]="同名区",["PlaceId"]=31L
+            });
+            else runtime.Transport.QueryRows=(sql,parameters)=>
+            {
+                const char tick=(char)96;
+                if(!sql.Contains($"FROM {tick}{prefix}_source{tick}",StringComparison.Ordinal))return null;
+                Assert.Contains(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>parameter.Value?.ToString()==catalog.YzProjectId);
+                Assert.DoesNotContain("FOR UPDATE",sql,StringComparison.OrdinalIgnoreCase);
+                var projection=sql.Replace(tick.ToString(),"",StringComparison.Ordinal);
+                projection=projection[..projection.IndexOf(" FROM ",StringComparison.Ordinal)];
+                Assert.Contains(" AS area_id",projection);
+                var rows=new DataTable();
+                var values=new List<object?>();
+                foreach(var (key,value) in cells)
+                    if(Regex.IsMatch(projection,$@"\bAS {key}\b"))Column(key,value);
+                foreach(Match input in Regex.Matches(projection,@"b\.(\w+) AS (metarill_cross_input_\d+)"))
+                    Column(input.Groups[2].Value,input.Groups[1].Value=="place_id"?31L:null);
+                foreach(Match valid in Regex.Matches(projection,@" AS (metarill_cross_valid_\d+)"))
+                    Column(valid.Groups[1].Value,1);
+                rows.Rows.Add(values.ToArray());
+                return rows;
+                void Column(string key,object? value){rows.Columns.Add(key,typeof(object));values.Add(value??DBNull.Value);}
+            };
+
+            var request=new PageRequest{ParentId=fixedRoot?"11":null};
+            var initial=await runtime.Export(request);
+            Assert.Contains("地区",initial.Headers);
+            Assert.Equal(linked?"同名区":"21",Assert.Single(initial.Rows)[initial.Headers.ToList().IndexOf("地区")]);
+            Assert.Equal(1,runtime.Snapshots);
+            Assert.Equal(0,runtime.ExportLockCount);
+            if(redundant==0&&linked)
+            {
+                cells["area_name"]="别名区";
+                var wrongId=await Assert.ThrowsAsync<InvalidOperationException>(()=>runtime.Export(request));
+                Assert.Contains("不能唯一还原原节点",wrongId.Message);
+                cells["area_name"]="同名区";
+            }
+
+            Add(runtime,"Area",22L,"同名区","AuxRoundCountryId",12L);
+            if(!linked)
+            {
+                var valid=await runtime.Export(request);
+                Assert.Equal("21",Assert.Single(Assert.Single(valid.Rows)));
+                return;
+            }
+            if(includeRoot||includePath||fixedRoot)
+            {
+                var valid=await runtime.Export(request);
+                Assert.Equal("同名区",Assert.Single(valid.Rows)[valid.Headers.ToList().IndexOf("地区")]);
+                Add(runtime,"Area",24L,"同名区","AuxRoundCountryId",11L);
+            }
+            var ambiguous=await Assert.ThrowsAsync<InvalidOperationException>(()=>runtime.Export(request));
+            Assert.Contains("不能唯一还原",ambiguous.Message);
+            Assert.Equal(0,runtime.ExportLockCount);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        void AddColumn(string id,string field,string name,string link,int sort)
+        {
+            catalog.ConfigColumns.Add(new(){Id=id,ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+                ColumnName=field,Name=name,LinkConfigTableId=link,LogicalType="int64",SortNo=sort});
+            catalog.ConfigPageColumns.Add(new(){Id="201"+id,ConfigPageId="201",ConfigColumnId=id,
+                IsShow=mode=="list"?1:0,IsEdit=1,SortNo=sort});
+        }
+        void Add(SharedExcelReadTransport runtime,string target,long id,string name,string? parentField=null,long parentId=0)
+        {
+            var row=new Dictionary<string,object?>{["Id"]=id,["YzProjectId"]=catalog.YzProjectId,["Name"]=name,["Status"]=1};
+            if(parentField is not null)row[parentField]=parentId;
+            runtime.Add("AuxRound"+target,row);
+        }
     }
 
     /// <summary>原追加、覆盖、列表和详情仍拒绝未声明的导入或导出模式。</summary>
