@@ -7,10 +7,10 @@ internal sealed record CrossTableWriteResult(CrossTableWriteModel? Definition,st
 /// <summary>以同一读取链证明各级物理列归属，生成ID输入及只读名称，不增加页面布局字段。</summary>
 internal static class CrossTableWriteCompilation
 {
-    /// <summary>根下拉和级联共用同一主键与候选页，附加候选范围不能被跳过。</summary>
+    /// <summary>辅助下拉和所在级联层共用同一主键与候选页，附加范围仍须独立证明。</summary>
     internal static bool SupportsAuxiliary(GenerationModel model,TableModel owner,CrossTableLevelModel level,ColumnModel column)=>
         CrossTableStorageColumns.IsPlainAuxiliary(column.Source)||
-        level.Parent is null&&level.AlternateKey is null&&CrossTableStorageColumns.MatchesRootList(
+        level.AlternateKey is null&&CrossTableStorageColumns.MatchesDictionaryList(
             model.Catalog,owner.Source,column.Source,level.Target.Source,level.Page.Source,level.Name.Source);
 
     /// <summary>隐藏控件也在默认值、复制和钩子更新后执行，不能靠页面隐藏绕过规则。</summary>

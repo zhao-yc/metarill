@@ -11,31 +11,35 @@ public static class CrossTableStorageColumns
     /// <summary>默认输入、文本框和多行输入均只编辑标量ID，不引入独立候选或写入规则。</summary>
     public static bool IsPlainAuxiliary(ColumnMetadata column)=>string.IsNullOrWhiteSpace(column.ControlKind)||
         column.ControlKind is "Text" or "TextArea";
-    /// <summary>根下拉与文本输入可占同一标量存储位，实际目标仍由生成器及回填计划证明。</summary>
-    public static bool IsScalarAuxiliary(ColumnMetadata column,bool root)=>
-        IsPlainAuxiliary(column)||root&&column.ControlKind=="List"&&!string.IsNullOrWhiteSpace(column.LinkConfigTableId);
+    /// <summary>明确关联的下拉可占标量存储位，实际候选范围由生成器和回填计划校验。</summary>
+    public static bool IsScalarAuxiliary(ColumnMetadata column)=>
+        IsPlainAuxiliary(column)||column.ControlKind=="List"&&!string.IsNullOrWhiteSpace(column.LinkConfigTableId);
 
-    /// <summary>查找根级联使用的唯一可读页面。精确管理和带父参数的页面不是普通根字典。</summary>
-    public static PageMetadata? RootListPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name)
+    /// <summary>查找层级使用的唯一可读字典页。中间层还须开放实际父键。</summary>
+    public static PageMetadata? DictionaryListPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name,string parentField)
     {
-        var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
-            .Select(column=>column.ColumnName).ToArray();
-        var readable=catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==name.Id&&
-            (Visible(field,"isInGrid",field.IsShow)||Visible(field,"isInEdit",field.IsEdit)))
-            .Select(field=>field.ConfigPageId).ToHashSet(StringComparer.Ordinal);
+        var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id)).ToArray();
+        var parent=columns.SingleOrDefault(column=>column.ColumnName==parentField);
+        if(parentField.Length>0&&parent is null)return null;
+        var readable=ReadablePages(name.Id);
+        if(parent is not null)readable.IntersectWith(ReadablePages(parent.Id));
         var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==target.Id&&
             readable.Contains(page.Id)&&page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length==0&&
-            !FixedConditionPlan.Compile(page.WhereSql,columns).Variables.Any(variable=>
+            !FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName)).Variables.Any(variable=>
                 variable.Equals("parent_id",StringComparison.OrdinalIgnoreCase)||
                 variable.Equals("parentId",StringComparison.OrdinalIgnoreCase))).ToArray();
         return pages.Length==1?pages[0]:null;
+
+        HashSet<string> ReadablePages(string fieldId)=>catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==fieldId&&
+            (Visible(field,"isInGrid",field.IsShow)||Visible(field,"isInEdit",field.IsEdit)))
+            .Select(field=>field.ConfigPageId).ToHashSet(StringComparer.Ordinal);
 
         static bool Visible(PageColumnMetadata field,string key,int fallback)=>
             field.Extra.TryGetValue(key,out var enabled)?enabled.ValueKind==JsonValueKind.True||enabled.ToString()=="1":fallback==1;
     }
 
-    /// <summary>只共用明确指向同一项目根字典的下拉。任何额外候选条件或不同页面均保留独立校验。</summary>
-    public static bool MatchesRootList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata column,
+    /// <summary>只共用明确指向同一项目字典的下拉。额外候选条件和不同页面仍须独立证明。</summary>
+    public static bool MatchesDictionaryList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata column,
         TableMetadata target,PageMetadata targetPage,ColumnMetadata name,bool allowMissingSourcePages=false)
     {
         if(column.ControlKind!="List"||column.LinkConfigTableId!=target.Id||column.ConfigTableId!=source.Id||

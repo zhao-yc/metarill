@@ -52,7 +52,7 @@ public sealed class CrossTableSparseSelection
         {
             var column=columns.SingleOrDefault(column=>column.ColumnName==prefix+"_id")??throw new InvalidOperationException("稀疏级联缺少明确的层级ID位。");
             var type=column.LogicalType.ToLowerInvariant();
-            if(column.IsVirtualColumn!=0||Enabled(column,"isJoinColumn")||type is not("string" or "int64")||column.IsDbNotNull!=0||!string.IsNullOrWhiteSpace(column.DefaultValue)||column.Id!=source.Id&&!CrossTableStorageColumns.IsScalarAuxiliary(column,slots.Count==0))throw new InvalidOperationException("稀疏级联各ID位须为可空、无默认值的字符串／int64物理列，且使用可证明的标量输入或级联控件。");
+            if(column.IsVirtualColumn!=0||Enabled(column,"isJoinColumn")||type is not("string" or "int64")||column.IsDbNotNull!=0||!string.IsNullOrWhiteSpace(column.DefaultValue)||column.Id!=source.Id&&!CrossTableStorageColumns.IsScalarAuxiliary(column))throw new InvalidOperationException("稀疏级联各ID位须为可空、无默认值的字符串／int64物理列，且使用可证明的标量输入或级联控件。");
             slots.Add(new(column.Id,column.ColumnName,type));
         }
         var names=slots.Select(slot=>slot.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);

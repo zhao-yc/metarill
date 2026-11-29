@@ -24,7 +24,7 @@ internal static class CrossTableWriteRenderer
         Enumerable.Range(0, plan.Levels.Count-1).Where(index =>
         {
             var column=plan.Levels[index].Id;
-            return (CrossTableStorageColumns.IsPlainAuxiliary(column.Source)||index==0&&column.Source.ControlKind=="List") &&
+            return CrossTableStorageColumns.IsScalarAuxiliary(column.Source) &&
                 page.DeclaredWritable.Any(field=>field.Source.Id==column.Source.Id);
         }).ToArray();
 

@@ -317,6 +317,53 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>中间层下拉可复用原字典，字典页必须同时开放名称和级联父键。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Cascade_middle_list_saves_only_the_published_dictionary_with_the_parent_key(int redundant)
+    {
+        using var f=new Fixture();
+        AddCascadeRootDictionary(f);
+        f.Get("config_table",10)["is_rongyu"]=redundant;
+        var leaf=f.Get("config_column",20);
+        leaf["column_name"]="office_id";
+        leaf["control_kind"]="CascadeTree";
+        leaf["control_detail"]="""{"levels":[{"table":"country"},{"table":"department","parentField":"country_id"},{"table":"office","parentField":"department_id"}]}""";
+        f.Add("config_column", Row(("id",22L),("config_table_id",10L),("yz_project_id",1L),("column_name","department_id"),
+            ("column_type","bigint"),("logical_type","int64")));
+        f.Add("config_page_column", Row(("id",42L),("yz_project_id",1L),("config_page_id",30L),("config_column_id",22L)));
+        f.Add("config_table", Row(("id",12L),("yz_project_id",1L),("table_name","department")));
+        f.Add("config_page", Row(("id",33L),("yz_project_id",1L),("config_table_id",12L)));
+        f.Add("config_column", Row(("id",63L),("config_table_id",12L),("yz_project_id",1L),("column_name","id"),("logical_type","int64")));
+        f.Add("config_column", Row(("id",64L),("config_table_id",12L),("yz_project_id",1L),("column_name","name"),("logical_type","string")));
+        f.Add("config_column", Row(("id",65L),("config_table_id",12L),("yz_project_id",1L),("column_name","country_id"),("logical_type","int64")));
+        f.Add("config_page_column", Row(("id",72L),("yz_project_id",1L),("config_page_id",33L),("config_column_id",64L),("is_in_grid",1)));
+        f.Add("config_page_column", Row(("id",73L),("yz_project_id",1L),("config_page_id",33L),("config_column_id",65L),("is_in_grid",0)));
+        var patch=new Dictionary<string,object?> {["control_kind"]="List",["join_table"]="department",
+            ["control_detail"]="""{"tableId":"12","table":"department","nameField":"name"}"""};
+
+        var before=f.Snapshot();
+        var hidden=await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_column",22,patch));
+        Assert.Contains("department_id",hidden.Message);
+        Assert.Equal(before,f.Snapshot());
+
+        f.Get("config_page_column",73)["is_in_edit"]=1;
+        await Save("config_column",22,patch);
+        Assert.Equal(12L,f.Get("config_column",22)["link_config_table_id"]);
+        var good=f.Snapshot();
+        await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",42,
+            new() {["control_detail"]="""{"whereSql":"country_id=1"}"""}));
+        Assert.Equal(good,f.Snapshot());
+
+        Task<bool> Save(string table,long id,Dictionary<string,object?> values)=>f.Session.InTransactionAsync(async()=>
+        {
+            Assert.Equal(1,await f.Store.UpdateAsync(table,id,values));
+            await f.Observer.BeforeCommitAsync(f.Context(table,id,values));
+            return true;
+        });
+    }
+
     /// <summary>已有级联的普通标量输入沿用同一存储位。</summary>
     [Theory]
     [InlineData("Text")]

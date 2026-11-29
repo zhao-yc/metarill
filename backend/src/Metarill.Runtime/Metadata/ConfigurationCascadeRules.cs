@@ -9,8 +9,8 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>校验级联定义及实体受管列，不重写输入或表级绑定。</summary>
 internal static class ConfigurationCascadeRules
 {
-    internal sealed record RootDictionary(string Table, string NameField);
-    internal sealed record ManagedSlot(string Name, bool IsId, RootDictionary? Root = null);
+    internal sealed record DictionaryLevel(string Table, string NameField, string ParentField);
+    internal sealed record ManagedSlot(string Name, bool IsId, DictionaryLevel? Dictionary = null);
     /// <summary>页面可清空覆盖以继承表级定义。显式设置须满足原自树或跨表的字段约束。</summary>
     internal static void ValidatePageOverride(string detail, string columnName, string logicalType)
     {
@@ -41,8 +41,8 @@ internal static class ConfigurationCascadeRules
             {
                 foreach (var slot in ManagedColumns(source.ControlDetail, source.ColumnName, source.LogicalType))
                 {
-                    if (!managed.TryAdd(slot.Key, slot.Value) && managed[slot.Key].Root != slot.Value.Root)
-                        managed[slot.Key] = managed[slot.Key] with { Root = null };
+                    if (!managed.TryAdd(slot.Key, slot.Value) && managed[slot.Key].Dictionary != slot.Value.Dictionary)
+                        managed[slot.Key] = managed[slot.Key] with { Dictionary = null };
                 }
             }
             catch (BusinessRuleException)
@@ -58,31 +58,31 @@ internal static class ConfigurationCascadeRules
         SqlRowStore store, TableMetadata owner, bool persistLink, CancellationToken token)
     {
         if (!slots.TryGetValue(column.ColumnName, out var slot)) return;
-        var rootList = slot.IsId && column.ControlKind == "List" && slot.Root is not null &&
+        var dictionaryList = slot.IsId && column.ControlKind == "List" && slot.Dictionary is not null &&
             (owner.IsRongyu != 0 || column.IsDbNotNull == 0 && string.IsNullOrWhiteSpace(column.DefaultValue));
         var incompatibleType = slot.IsId
             ? IsJoinColumn(column) || column.LogicalType is not ("string" or "int64") ||
-                !CrossTableStorageColumns.IsPlainAuxiliary(column) && column.ControlKind != "CascadeTree" && !rootList
+                !CrossTableStorageColumns.IsPlainAuxiliary(column) && column.ControlKind != "CascadeTree" && !dictionaryList
             : column.LogicalType != "string";
         if (column.ColumnName != slot.Name || column.IsVirtualColumn != 0 || incompatibleType ||
             column.ControlKind is "Title" or "Tab" || ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind))
             throw Error("受管列与已有字段类型或存储属性冲突：" + column.ColumnName);
-        if (rootList)
-            await RequireRootListAsync(store, owner, column, slot.Root!, persistLink, token);
+        if (dictionaryList)
+            await RequireDictionaryListAsync(store, owner, column, slot.Dictionary!, persistLink, token);
     }
 
-    /// <summary>仅核对当前项目两张表的实际根字典和来源覆盖。原编辑器未提交外键时，从已验证目标补齐。</summary>
-    private static async Task RequireRootListAsync(SqlRowStore store, TableMetadata owner, ColumnMetadata column,
-        RootDictionary root, bool persistLink, CancellationToken token)
+    /// <summary>核对所在层的字典和来源覆盖。原编辑器未提交外键时，从已验证目标补齐。</summary>
+    private static async Task RequireDictionaryListAsync(SqlRowStore store, TableMetadata owner, ColumnMetadata column,
+        DictionaryLevel level, bool persistLink, CancellationToken token)
     {
         var project = long.Parse(owner.YzProjectId, CultureInfo.InvariantCulture);
         var missingLink = column.LinkConfigTableId.Length == 0;
-        BusinessRuleException Conflict() => Error("根下拉与级联必须共用同一项目的主键、文本名称及候选页：" + column.ColumnName);
+        BusinessRuleException Conflict() => Error("辅助下拉与级联层必须共用同一项目的主键、文本名称及候选页：" + column.ColumnName);
 
         try
         {
             var list = await ConfigurationListRules.ValidateAsync(store, project, column, null, token);
-            if (list is null || list.Table.TableName != root.Table || list.NameField != root.NameField)
+            if (list is null || list.Table.TableName != level.Table || list.NameField != level.NameField)
                 throw Conflict();
             var target = list.Table;
             var filters = new Dictionary<string, object?> { ["yz_project_id"] = project };
@@ -95,8 +95,12 @@ internal static class ConfigurationCascadeRules
             filters["config_table_id"] = long.Parse(target.Id, CultureInfo.InvariantCulture);
             catalog.ConfigColumns = (await store.ReadForUpdateAsync("config_column", filters, token))
                 .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList();
-            var name = catalog.ConfigColumns.SingleOrDefault(field => field.ColumnName == root.NameField);
+            var name = catalog.ConfigColumns.SingleOrDefault(field => field.ColumnName == level.NameField);
             if (name is null) throw Conflict();
+            var parent = catalog.ConfigColumns.SingleOrDefault(field => field.ColumnName == level.ParentField);
+            if (level.ParentField.Length > 0 && (parent is null || parent.IsVirtualColumn != 0 || IsJoinColumn(parent) ||
+                parent.LogicalType is not ("int64" or "string") || !MetadataStoragePolicy.ForTable(catalog, target).IsPhysical(parent)))
+                throw Conflict();
 
             foreach (var tableId in new[] { target.Id, owner.Id }.Distinct(StringComparer.Ordinal))
             {
@@ -105,20 +109,20 @@ internal static class ConfigurationCascadeRules
                     .Select(MetadataRepository.DecodeRow<PageMetadata>));
             }
             filters.Remove("config_table_id");
-            foreach (var columnId in new[] { name.Id, column.Id }.Where(id => id.Length > 0).Distinct(StringComparer.Ordinal))
+            foreach (var columnId in new[] { name.Id, column.Id, parent?.Id ?? "" }.Where(id => id.Length > 0).Distinct(StringComparer.Ordinal))
             {
                 filters["config_column_id"] = long.Parse(columnId, CultureInfo.InvariantCulture);
                 catalog.ConfigPageColumns.AddRange((await store.ReadForUpdateAsync("config_page_column", filters, token))
                     .Select(MetadataRepository.DecodeRow<PageColumnMetadata>));
             }
             column.LinkConfigTableId = target.Id;
-            var page = CrossTableStorageColumns.RootListPage(catalog, target, name);
-            if (page is null || !CrossTableStorageColumns.MatchesRootList(catalog, owner, column, target, page, name, allowMissingSourcePages: true))
+            var page = CrossTableStorageColumns.DictionaryListPage(catalog, target, name, level.ParentField);
+            if (page is null || !CrossTableStorageColumns.MatchesDictionaryList(catalog, owner, column, target, page, name, allowMissingSourcePages: true))
                 throw Conflict();
             if (missingLink && persistLink &&
                 await store.UpdateAsync("config_column", long.Parse(column.Id, CultureInfo.InvariantCulture),
                     new Dictionary<string, object?> { ["link_config_table_id"] = long.Parse(target.Id, CultureInfo.InvariantCulture) }, token) != 1)
-                throw new InvalidOperationException("同步级联根下拉的已验证目标表失败。");
+                throw new InvalidOperationException("同步级联辅助下拉的已验证目标表失败。");
         }
         catch (Exception error) when (error is JsonException or ArgumentException or NotSupportedException or BusinessRuleException)
         {
@@ -130,13 +134,13 @@ internal static class ConfigurationCascadeRules
     private static Dictionary<string, ManagedSlot> ManagedColumns(string detail, string columnName, string logicalType)
     {
         if (string.IsNullOrWhiteSpace(detail)) throw Error("控件明细不能为空。");
-        var (prefixes, root) = ValidateDefinition(detail, columnName, logicalType);
+        var levels = ValidateDefinition(detail, columnName, logicalType);
         var slots = new Dictionary<string, ManagedSlot>(StringComparer.OrdinalIgnoreCase);
-        foreach (var prefix in prefixes)
+        foreach (var (prefix, dictionary) in levels)
         {
             var id = prefix + "_id";
             var name = prefix + "_name";
-            slots.Add(id, new(id, true, prefix == prefixes[0] ? root : null));
+            slots.Add(id, new(id, true, dictionary));
             slots.Add(name, new(name, false));
         }
 
@@ -155,7 +159,7 @@ internal static class ConfigurationCascadeRules
         column.Extra.TryGetValue("isJoinColumn", out var join) && (join.ValueKind == JsonValueKind.True || join.ToString() == "1");
 
     /// <summary>保存与批量预检共用定义解析，返回用于核对实体辅助列的前缀。</summary>
-    private static (IReadOnlyList<string> Prefixes, RootDictionary? Root) ValidateDefinition(string detail, string columnName, string logicalType)
+    private static IReadOnlyList<(string Prefix, DictionaryLevel? Dictionary)> ValidateDefinition(string detail, string columnName, string logicalType)
     {
         if (logicalType is not ("string" or "int64") || !columnName.EndsWith("_id", StringComparison.Ordinal))
             throw Error("叶子必须为字符串或 int64 的 _id 字段。");
@@ -171,7 +175,7 @@ internal static class ConfigurationCascadeRules
                     if (!definition.TryGetProperty("selfTree", out var tree))
                         throw Error("缺少 selfTree 定义。");
                     ValidateTree(tree);
-                    return ([columnName[..^3]], null);
+                    return [(columnName[..^3], null)];
                 case "crossTable":
                     if (!definition.TryGetProperty("levels", out var levels) || levels.ValueKind != JsonValueKind.Array || levels.GetArrayLength() < 2)
                         throw Error("跨表级联至少需要两级配置。");
@@ -198,12 +202,11 @@ internal static class ConfigurationCascadeRules
     }
 
     /// <summary>同一目标表可重复出现，层标识和来源字段前缀仍须独立，且末级匹配原叶子字段。</summary>
-    private static (IReadOnlyList<string> Prefixes, RootDictionary? Root) ValidateLevels(JsonElement levels, string columnName)
+    private static IReadOnlyList<(string Prefix, DictionaryLevel? Dictionary)> ValidateLevels(JsonElement levels, string columnName)
     {
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        var prefixes = new List<string>();
+        var slots = new List<(string Prefix, DictionaryLevel? Dictionary)>();
         var seenPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        RootDictionary? root = null;
         var lastPrefix = "";
         foreach (var level in levels.EnumerateArray())
         {
@@ -214,14 +217,16 @@ internal static class ConfigurationCascadeRules
                 throw Error("跨表级联的层标识不能重复。");
             if (!seenPrefixes.Add(lastPrefix))
                 throw Error("跨表级联的字段前缀不能重复。");
-            if (prefixes.Count == 0 && Text(level, "idField", "id") == "id")
-                root = new(table, Text(level, "nameField", "name"));
-            prefixes.Add(lastPrefix);
+            var parent = slots.Count == 0 ? "" : Text(level, "parentField");
+            var dictionary = Text(level, "idField", "id") == "id"
+                ? new DictionaryLevel(table, Text(level, "nameField", "name"), parent)
+                : null;
+            slots.Add((lastPrefix, dictionary));
         }
 
         if (lastPrefix + "_id" != columnName)
             throw Error("跨表级联的末级字段前缀必须与当前叶子字段一致。");
-        return (prefixes, root);
+        return slots;
     }
 
     /// <summary>先校验原字段和排序格式，具体目标列及发布范围继续由生成器根据项目目录解析。</summary>

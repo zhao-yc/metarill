@@ -1,6 +1,7 @@
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Data.Relations;
+using System.Text.Json;
 namespace Metarill.Generation;
 
 internal sealed record RelationPropagationBinding(TableModel Source,ColumnModel Foreign,TableModel Target,ColumnModel Value,ColumnModel Cache,bool Multiple=true,string? CrossTableColumnId=null,string? CrossTableLevelKey=null,string? CrossTablePageId=null)
@@ -38,7 +39,7 @@ internal static class RelationPropagationCompilation
                         {ScopedSinglePageId=binding.Page.Source.Id}));
                 continue;
             }
-            var crossRootLists=new HashSet<string>(StringComparer.Ordinal);
+            var crossLists=new HashSet<string>(StringComparer.Ordinal);
             // 完整写入链定义各级ID／名称归属；不按字段后缀猜目标，也不接受页间冲突定义。
             foreach(var page in table.Pages)foreach(var plan in CrossTableWriteCompilation.ForService(model,table,page))
             {
@@ -46,7 +47,7 @@ internal static class RelationPropagationCompilation
                     (level.Target.Source.IsRongyu==0||FixedPageConditionCompilation.HasAccountVariables(level.Page)))||SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is not null?GlobalPages(plan):null;
                 foreach(var level in plan.Levels)
                 {
-                    if(level.Read.Parent is null&&level.Id.Source.ControlKind=="List")crossRootLists.Add(level.Id.Source.Id);
+                    if(level.Id.Source.ControlKind=="List")crossLists.Add(level.Id.Source.Id);
                     var recursive=FixedPageConditionCompilation.HasLogicalFields(level.Read.Page);
                     result.Add(new(table,level.Id,level.Read.Target,level.Read.Name,level.Name,false,plan.Read.Source.Source.Id,level.Read.Key,level.Read.Target.IsGlobal?level.Read.Page.Source.Id:null)
                     {
@@ -58,7 +59,7 @@ internal static class RelationPropagationCompilation
                 }
             }
             // 同一上级下拉已由固定级联计划维护，避免为同一物理名称副本登记第二份关系。
-            result.AddRange(ScopedSingleBindings(model,table,crossRootLists));
+            result.AddRange(ScopedSingleBindings(model,table,crossLists));
         }
         foreach(var group in result.GroupBy(binding=>(binding.Source.Source.Id,binding.Cache.Source.Id)))
             if(group.Select(binding=>(binding.Foreign.Source.Id,binding.Target.Source.Id,binding.Value.Source.Id,binding.Multiple,binding.CrossTableColumnId,binding.CrossTableLevelKey,binding.CrossTablePageId,binding.SelfTreePageId,binding.CrossTableAccountPageId,binding.CrossTableRecursivePageId,binding.ScopedSinglePageId,binding.CheckboxTargetPageId,binding.CheckboxSourceParentId,binding.TargetKey,PagesIdentity(binding.CrossTableGlobalPages))).Distinct().Count()!=1&&!group.All(binding=>SharedCrossTableCompilation.Equivalent(model,group.First(),binding)))throw new InvalidOperationException("同一名称缓存存在相互冲突的页面关系定义，未发布传播计划。");
@@ -66,9 +67,9 @@ internal static class RelationPropagationCompilation
         var physical=bindings.Where(binding=>!Derived(model,binding)).ToArray();var derived=bindings.Where(binding=>Derived(model,binding)).ToArray();if(physical.Length>0)_=RelationMutationPlan.Compile(model.Catalog,Definitions(physical));if(derived.Length>0)DerivedCrossTableCaches.Validate(model.Catalog,Definitions(derived),Definitions(physical));return bindings;
     }
     /// <summary>从原单值外键登记名称副本，由实际固定目标页决定逻辑路径和账号归属。</summary>
-    private static IEnumerable<RelationPropagationBinding> ScopedSingleBindings(GenerationModel model,TableModel table,IReadOnlySet<string> crossRootLists)
+    private static IEnumerable<RelationPropagationBinding> ScopedSingleBindings(GenerationModel model,TableModel table,IReadOnlySet<string> crossLists)
     {
-        foreach(var foreign in table.Columns.Where(column=>!column.IsSystem&&!crossRootLists.Contains(column.Source.Id)&&column.Source.ControlKind is "List" or "SelectPage"))
+        foreach(var foreign in table.Columns.Where(column=>!column.IsSystem&&!crossLists.Contains(column.Source.Id)&&column.Source.ControlKind is "List" or "SelectPage"))
         {
             var target=ForeignValidationRenderer.Target(model,foreign);
             if(target is null)continue;
@@ -181,13 +182,22 @@ internal static class RelationPropagationCompilation
             if(definition.CrossTableColumnId is not null&&model.Catalog.ConfigColumns.Any(column=>
                 column.Id==definition.ForeignColumnId&&column.ControlKind=="List"))
             {
-                // 重启后须核对所有来源覆盖、目标页资格和名称可见性，才能重新证明同一根下拉。
+                // 重启后重新核对所有来源覆盖、目标页及名称、父键的可见性。
+                var control=model.Catalog.ConfigColumns.Single(column=>column.Id==definition.CrossTableColumnId);
+                using var detail=JsonDocument.Parse(control.ControlDetail);
+                var levels=CrossTableFrontendProof.ComponentDefinition(detail.RootElement).GetProperty("levels").EnumerateArray().ToArray();
+                var rank=Array.FindIndex(levels,level=>(level.TryGetProperty("key",out var key)?key.GetString():null)
+                    is { Length:>0 } declared?declared==definition.CrossTableLevelKey:level.GetProperty("table").GetString()==definition.CrossTableLevelKey);
+                if(rank<0)throw new InvalidOperationException("辅助下拉缺少已发布的级联层位。");
+                var parentId=rank==0?null:model.Catalog.ConfigColumns.Single(column=>
+                    column.ConfigTableId==definition.TargetTableId&&column.ColumnName==levels[rank].GetProperty("parentField").GetString()).Id;
                 foreach(var page in model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.SourceTableId))
                     fields.Add((page.Id,definition.ForeignColumnId));
                 foreach(var page in model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.TargetTableId))
                 {
                     listPages.Add(page.Id);
                     fields.Add((page.Id,definition.ValueColumnId));
+                    if(parentId is not null)fields.Add((page.Id,parentId));
                 }
             }
             if(!definition.Multiple)continue;

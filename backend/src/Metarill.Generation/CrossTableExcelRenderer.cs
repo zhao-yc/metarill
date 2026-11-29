@@ -54,7 +54,7 @@ internal static class CrossTableExcelRenderer
         var imported=columns.Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
         return plans.SelectMany(plan=>plan.Levels.Take(plan.Levels.Count-1).Select((level,index)=>
                 new CrossTableExcelAuxiliary(plan,index,table.Source.IsRongyu==1||MetadataStoragePolicy.IsRelationColumn(level.Id.Source))))
-            .Where(auxiliary=>imported.Contains(auxiliary.Column.Source.Id)&&CrossTableStorageColumns.IsScalarAuxiliary(auxiliary.Column.Source,auxiliary.Index==0))
+            .Where(auxiliary=>imported.Contains(auxiliary.Column.Source.Id)&&CrossTableStorageColumns.IsScalarAuxiliary(auxiliary.Column.Source))
             .DistinctBy(auxiliary=>auxiliary.Column.Source.Id).ToArray();
     }
 
