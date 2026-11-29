@@ -1504,7 +1504,46 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("",detail.RootElement.GetProperty("orderBy").GetString());
     }
 
-    /// <summary>目标字段失效前保护活动下拉名称和排序，取消引用后可继续编辑。</summary>
+    /// <summary>页面默认排序按本页所属表校验，并保留合法的多列写法及显式清空。</summary>
+    [Theory]
+    [InlineData("id ASC, missing DESC", "排序字段", false)]
+    [InlineData("name sideways", "排序只能", false)]
+    [InlineData("virtual_key DESC", "排序字段", false)]
+    [InlineData("layout_label ASC", "排序字段", false)]
+    [InlineData("name ASC", "功能表", true)]
+    public async Task Page_default_order_rejects_invalid_fields_during_save(string invalidOrder, string message, bool functionTable)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        f.Get("config_table", 11)["is_rongyu"] = functionTable ? 1 : 0;
+        f.Get("config_table", 11)["is_function_table"] = functionTable ? 1 : 0;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "sort_no"), ("logical_type", "int32")));
+        f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "virtual_key"), ("logical_type", "int32"), ("is_virtual_column", 1)));
+        f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "layout_label"), ("logical_type", "string"), ("control_kind", "Tab")));
+        var before = f.Snapshot();
+        Task<bool> Save(string order) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["order_by"] = order };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", 32, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page", 32, patch));
+            return true;
+        });
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(invalidOrder));
+        Assert.Contains(message, error.Message);
+        Assert.Equal(before, f.Snapshot());
+        f.Get("config_table", 11)["is_function_table"] = 0;
+        const string validOrder = "`sortNo` DESC, id ASC";
+        await Save(validOrder);
+        Assert.Equal(validOrder, SqlRowStore.Text(f.Get("config_page", 32), "order_by"));
+        await Save("");
+        Assert.Equal("", SqlRowStore.Text(f.Get("config_page", 32), "order_by"));
+    }
+
+    /// <summary>目标字段失效前保护活动下拉和页面默认排序，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]
     [InlineData("page", false)]
@@ -1515,7 +1554,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("legacy", true)]
     [InlineData("override", true)]
     [InlineData("default", true)]
-    public async Task List_reference_guards_target_column_changes(string shape, bool display)
+    [InlineData("page_order", false)]
+    public async Task Configuration_reference_guards_target_column_changes(string shape, bool display)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
@@ -1542,6 +1582,11 @@ public sealed partial class ConfigurationMaterializedValueTests
         };
         if (shape == "legacy") source["column_name"] = "department_id";
         if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = "{" + member + "}";
+        if (shape == "page_order")
+        {
+            source["control_kind"] = "Text";
+            f.Get("config_page", 32)["order_by"] = "id, `sortNo` DESC";
+        }
 
         var metadata = new MetadataRepository(f.Store, f.Registry);
         var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
@@ -1571,12 +1616,18 @@ public sealed partial class ConfigurationMaterializedValueTests
         })
         {
             var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Write(operation, patch));
-            Assert.Contains($"下拉{(display ? "显示" : "排序")}字段 {targetName}", failure.Message);
+            Assert.Contains(shape == "page_order" ? $"页面 32 的默认排序正在使用字段 {targetName}" :
+                $"下拉{(display ? "显示" : "排序")}字段 {targetName}", failure.Message);
             Assert.Contains(shape == "override" ? "页面 30 的字段覆盖" : "字段", failure.Message);
             Assert.Equal(before, f.Snapshot());
         }
 
-        if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":""}""";
+        if (shape == "page_order")
+        {
+            f.Get("config_page", 32)["order_by"] = "";
+            f.Get("config_page", 30)["order_by"] = "sort_no";
+        }
+        else if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":""}""";
         else f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","nameField":"id","orderBy":"id"}""";
         f.Add("config_table", Row(("id", 91L), ("yz_project_id", 1L), ("table_name", "other_dictionary")));
         f.Add("config_column", Row(("id", 92L), ("yz_project_id", 1L), ("config_table_id", 91L),

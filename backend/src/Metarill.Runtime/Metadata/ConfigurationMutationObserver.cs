@@ -105,6 +105,9 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             if(context.IsCreate||context.SubmittedFields.ContainsKey("config_table_id"))
                 ConfigurationMaterializedValues.RequirePage(row,tables[0]);
             await ValidateAdminTypeAsync(row,project,true,token);
+            if (context.IsCreate || context.SubmittedFields.Keys.Any(key => key is "order_by" or "config_table_id"))
+                await ConfigurationSortRules.RequirePageOrderAsync(store, project, tableId,
+                    MetadataRepository.DecodeRow<TableMetadata>(tables[0]), SqlRowStore.Text(row, "order_by"), token);
             var layout=await ValidatePageFieldsAsync(row,project,token);
             // 只归一明确写入的布局；普通改名不重写历史配置，失败仍由原事务整笔回滚。
             if(context.IsCreate||context.SubmittedFields.ContainsKey("detail_layout"))

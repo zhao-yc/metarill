@@ -56,7 +56,8 @@ internal static class ConfigurationListRules
             var usage = "显示";
             if (definition.NameField != columnName)
             {
-                if (!OrderFields(definition.Order).Any(field => MatchesColumnName(columnName, field))) return null;
+                if (!ConfigurationSortRules.Fields(definition.Order).Any(field => ConfigurationSortRules.MatchesColumnName(columnName, field)))
+                    return null;
                 usage = "排序";
             }
             var target = await ResolveTargetAsync(store, project, source, definition, token);
@@ -219,16 +220,8 @@ internal static class ConfigurationListRules
     {
         if (string.IsNullOrWhiteSpace(order)) return;
         var declared = RelationStorageColumns.Expand(target, columns).Where(column => column.IsVirtualColumn == 0).ToArray();
-        foreach (var field in OrderFields(order))
-            if (declared.Count(column => MatchesColumnName(column.ColumnName, field)) != 1)
-                throw new BusinessRuleException("下拉列表排序字段在目标表中不存在或无法唯一确定：" + field);
+        ConfigurationSortRules.RequireFields(declared, order, "下拉列表");
     }
-
-    /// <summary>只拆分已通过格式检查的排序表达式，保留原数据库名或 JSON 名。</summary>
-    private static IEnumerable<string> OrderFields(string order) => string.IsNullOrWhiteSpace(order) ? [] :
-        order.Split(',').Select(term => term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0].Trim('`'));
-
-    private static bool MatchesColumnName(string column, string field) => column == field || MetadataNames.Camel(column) == field;
 
     /// <summary>版本目录须使用平台版本字段的固定声明，不按普通关系查库。</summary>
     private static void RequireTemplateCatalog(ColumnMetadata source, JsonElement original, JsonElement overlay, string? pageDetail)
