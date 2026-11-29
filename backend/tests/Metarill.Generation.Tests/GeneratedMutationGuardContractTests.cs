@@ -196,6 +196,7 @@ public sealed class GeneratedMutationGuardRun : IDisposable
     public string? ParentId { get; set; }
     // 专项可为真实查询返回行补充初值，不代替Service处理省略字段。
     public Action<object>? SeedRow { get; set; }
+    public Action<System.Linq.Expressions.LambdaExpression>? ObserveWhere { get; set; }
     public GeneratedMutationGuardRun(Assembly assembly,Action<TimeSpan>? validateTime=null,Func<string,TimeSpan?,TimeSpan?>? persistedTime=null)
     {
         this.assembly = assembly; entityType = assembly.GetType("Example.GuardContract.Generated.Entities.Customer", true)!;
@@ -228,6 +229,7 @@ public sealed class GeneratedMutationGuardRun : IDisposable
     {
         object? query = null; query = Proxy(typeof(ISelect<>).MakeGenericType(type), (method, args) =>
         {
+            if (method.Name == "Where" && args is [System.Linq.Expressions.LambdaExpression predicate]) ObserveWhere?.Invoke(predicate);
             if (method.Name == "ForUpdate") Trace.Add("read:ForUpdate");
             if (method.Name == "FirstAsync")
             {

@@ -7,7 +7,7 @@ import {
 } from "./imageUploadCropper";
 import * as XLSX from 'xlsx'; //官网https://docs.sheetjs.com/docs/api/parse-options
 import { relationArray, relationDisplayText, selectedRelationRows, refreshSelectedRelationRows, relationWriteEntity } from './relationReadValues';
-import { spreadsheetDecimalCells } from './spreadsheetDecimalImport';
+import { spreadsheetDecimalCells, spreadsheetImportBody, spreadsheetJsonNumber, spreadsheetNumericText } from './spreadsheetDecimalImport';
 
 import pageWriteSchema from './page-write-schema.generated.json';
 import { createPageWriteFilter } from './pageWritePayload';
@@ -252,7 +252,7 @@ var yzp = {
 			})
 		}
 	},
-	chooseImportFile(onSelect, timeHeaders = [], decimalHeaders = []) {
+	chooseImportFile(onSelect, timeHeaders = [], decimalHeaders = [], integerHeaders = []) {
 		uni.chooseFile({
 			count: 1, //默认100
 			extension: ['.xls', '.xlsx', '.csv'],
@@ -266,7 +266,8 @@ var yzp = {
 					try {
 						const data = ev.target.result;
 						const isCsv = /\.csv$/i.test(file.name);
-						const bookFiles = decimalHeaders.length > 0 && /\.xlsx$/i.test(file.name);
+						const numericHeaders = new Set([...decimalHeaders, ...integerHeaders]);
+						const bookFiles = numericHeaders.size > 0 && /\.xlsx$/i.test(file.name);
 						const workbook = XLSX.read(data, { type: "binary", cellDates: true, ...(bookFiles ? { bookFiles } : {}) });
 						const firstSheetName = workbook.SheetNames[0];
 						const worksheet = workbook.Sheets[firstSheetName];
@@ -300,7 +301,7 @@ var yzp = {
 
 						// 两种精度处理只看生成页已开放的标题，沿用 SheetJS 对重复标题的编号。
 						const importColumns = new Map();
-						if ((rawSheet && timeHeaders.length > 0 || decimalHeaders.length > 0) && worksheet?.['!ref']) {
+						if ((rawSheet && timeHeaders.length > 0 || numericHeaders.size > 0) && worksheet?.['!ref']) {
 							const { s: first, e: last } = XLSX.utils.decode_range(worksheet['!ref']);
 							const used = new Set();
 							for (let column = first.c; column <= last.c; column++) {
@@ -309,11 +310,12 @@ var yzp = {
 								let header = base;
 								for (let suffix = 1; used.has(header); suffix++) header = base + '_' + suffix;
 								used.add(header);
-								if (timeHeaders.includes(header) || decimalHeaders.includes(header)) importColumns.set(header, column);
+								if (timeHeaders.includes(header) || numericHeaders.has(header)) importColumns.set(header, column);
 							}
 						}
-						const decimalColumns = new Set(decimalHeaders.filter(header => importColumns.has(header)).map(header => importColumns.get(header)));
-						const decimalAt = decimalColumns.size > 0 ? spreadsheetDecimalCells(XLSX, workbook, data, isCsv, decimalColumns) : null;
+						const numericColumns = new Set([...numericHeaders].filter(header => importColumns.has(header)).map(header => importColumns.get(header)));
+						const numberAt = numericColumns.size > 0 ? spreadsheetDecimalCells(XLSX, workbook, data, isCsv, numericColumns) : null;
+						const exactNumbers = new Map();
 
 						// Excel 日期是无时区的本地日历值，移除时区标记后再交给原导入协议。
 						const rows = XLSX.utils.sheet_to_json(worksheet, { UTC: true });
@@ -321,11 +323,15 @@ var yzp = {
 							for (const [column, value] of Object.entries(row)) {
 								const columnIndex = importColumns.get(column);
 								const address = columnIndex === undefined ? null : XLSX.utils.encode_cell({ r: row.__rowNum__, c: columnIndex });
-								if (address && decimalAt && decimalColumns.has(columnIndex) && typeof value === 'number') {
-									const original = decimalAt(address);
-									const exact = typeof original === 'string' ? original.trim() : '';
-									if (exact && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(exact)) {
-										row[column] = decimalFormValue(exact);
+								if (address && numberAt && numericColumns.has(columnIndex) && typeof value === 'number') {
+									const exact = spreadsheetNumericText(numberAt(address), isCsv);
+									if (exact) {
+										const restored = decimalFormValue(exact);
+										if (integerHeaders.includes(column) && typeof restored === 'string') {
+											// 数字关系 ID 与文本名称走不同校验。只替换序列化词元，保留原 JSON 数字类型。
+											if (!exactNumbers.has(row)) exactNumbers.set(row, new Map());
+											exactNumbers.get(row).set(column, spreadsheetJsonNumber(restored));
+										} else row[column] = restored;
 										continue;
 									}
 								}
@@ -350,7 +356,7 @@ var yzp = {
 								}
 							}
 						}
-						onSelect(rows)
+						onSelect(rows, exactNumbers.size > 0 ? parentId => spreadsheetImportBody(rows, exactNumbers, parentId) : undefined)
 					} catch (e) {
 						console.error("上传失败", e)
 					}

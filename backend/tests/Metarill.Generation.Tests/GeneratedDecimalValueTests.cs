@@ -1,7 +1,9 @@
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Metarill.Runtime;
 using Xunit;
 
@@ -69,17 +71,90 @@ public sealed class GeneratedDecimalValueTests
         }
     }
 
+    /// <summary>从原 CSV 回调到生成覆盖入口，执行实际匹配谓词以区分相邻长整数。</summary>
+    [Fact]
+    public async Task Generated_overwrite_matches_adjacent_integer_cells_by_exact_numeric_value()
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-generated-integer");
+        var root = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var catalog = GeneratorTests.Catalog();
+        var page = catalog.ConfigPages.Single();
+        page.IsImport = 1;
+        page.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        catalog.ConfigColumns.Add(new() { Id = "908", ConfigTableId = "1", ColumnName = "serial_no", Name = "编号", LogicalType = "int64", SortNo = -100 });
+        catalog.ConfigPageColumns.Add(new() { Id = "909", ConfigPageId = "101", ConfigColumnId = "908", IsEdit = 1, IsShow = 1, SortNo = -100 });
+
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(root, "generated"), Namespace);
+            var list = await File.ReadAllTextAsync(Path.Combine(root, "generated/frontend/pages/yzp/customer-list-101.vue"));
+            Assert.Contains("data:writeBody ? writeBody(that.parent_id) : {parentId:that.parent_id,requestJson:importData}", list);
+            Assert.Contains("},[],[]," + JsonSerializer.Serialize(new[] { "编号" }) + ");}", list);
+
+            var payload = await ReadOriginalCsv(root, "编号,名称\r\n9007199254740992,甲\r\n9007199254740993,乙\r\n9223372036854775808,溢出\r\n",
+                """[{"编号":9007199254740992,"名称":"甲"},{"编号":9007199254740993,"名称":"乙"},{"编号":9223372036854775808,"名称":"溢出"}]""", ["编号"]);
+            var rows = payload.GetProperty("requestJson");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var entityType = assembly.GetType(Namespace + ".Generated.Entities.Customer", true)!;
+            var id = entityType.GetProperty("Id")!;
+            var serial = entityType.GetProperty("SerialNo")!;
+            var name = entityType.GetProperty("Name")!;
+            var dto = assembly.GetType(Namespace + ".Generated.DTOs.CustomerPage101ImportRequest", true)!;
+            object Request(JsonElement row) => JsonSerializer.Deserialize(JsonSerializer.Serialize(new { requestJson = new[] { row } }), dto, JsonDefaults.Options)!;
+            const long first = 9007199254740992, second = 9007199254740993;
+
+            for (var index = 0; index < 2; index++)
+            {
+                var key = index == 0 ? first : second;
+                Assert.Equal(key, rows[index].GetProperty("编号").GetInt64());
+                using var run = new GeneratedMutationGuardRun(assembly);
+                run.SeedRow = row => { id.SetValue(row, 1L); serial.SetValue(row, key); name.SetValue(row, "之前"); };
+                var matches = new List<bool[]>();
+                run.ObserveWhere = predicate =>
+                {
+                    if (predicate.Body is not BinaryExpression { Left: MemberExpression { Member.Name: "SerialNo" } }) return;
+                    var predicateDelegate = predicate.Compile();
+                    matches.Add([Matches(first), Matches(second)]);
+                    bool Matches(long candidate)
+                    {
+                        var row = Activator.CreateInstance(entityType)!;
+                        serial.SetValue(row, candidate);
+                        return (bool)predicateDelegate.DynamicInvoke(row)!;
+                    }
+                };
+                await run.Invoke(run.Service([]), RecordMutationOperation.Import, Request(rows[index]));
+                Assert.Equal(new[] { index == 0, index == 1 }, Assert.Single(matches));
+                Assert.Contains("write:Update", run.Trace);
+            }
+
+            using var invalid = new GeneratedMutationGuardRun(assembly);
+            Assert.Equal("9223372036854775808", rows[2].GetProperty("编号").GetRawText());
+            await Assert.ThrowsAsync<PageImportException>(() => invalid.Invoke(invalid.Service([]), RecordMutationOperation.Import, Request(rows[2])));
+            Assert.DoesNotContain("write:Update", invalid.Trace);
+            Assert.Contains("rollback", invalid.Trace);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) await TestDirectoryCleanup.DeleteAsync(root, boundary);
+        }
+    }
+
     /// <summary>原文件选择回调生成实际请求行，避免夹具提前把数值转换成 JavaScript Number。</summary>
-    private static async Task<JsonElement> ReadOriginalCsv(string output)
+    private static Task<JsonElement> ReadOriginalCsv(string output) => ReadOriginalCsv(output,
+        "名称,金额\r\n精确,12345678901234567890.12345678\r\n下溢,1e-29\r\n",
+        """[{"名称":"精确","金额":"12345678901234567890.12345678"},{"名称":"下溢","金额":"1e-29"}]""");
+
+    private static async Task<JsonElement> ReadOriginalCsv(string output, string csvText, string expectedJson, string[]? integers = null)
     {
         var csv = Path.Combine(output, "decimal.csv");
-        await File.WriteAllTextAsync(csv, "名称,金额\r\n精确,12345678901234567890.12345678\r\n下溢,1e-29\r\n", new System.Text.UTF8Encoding(true));
+        await File.WriteAllTextAsync(csv, csvText, new System.Text.UTF8Encoding(true));
         var expected = Path.Combine(output, "expected.json");
-        await File.WriteAllTextAsync(expected, """[{"名称":"精确","金额":"12345678901234567890.12345678"},{"名称":"下溢","金额":"1e-29"}]""");
+        await File.WriteAllTextAsync(expected, expectedJson);
         var actual = Path.Combine(output, "callback.json");
         var source = NonRedundantApplicationFixture.Root();
         var start = NonRedundantApplicationFixture.Start(Environment.GetEnvironmentVariable("NODE_HOST_PATH") ?? "node", source);
-        start.Environment["METARILL_EXCEL_DECIMAL_HEADERS"] = """["金额"]""";
+        if (integers is null) start.Environment["METARILL_EXCEL_DECIMAL_HEADERS"] = """["金额"]""";
+        else start.Environment["METARILL_EXCEL_INTEGER_HEADERS"] = JsonSerializer.Serialize(integers);
         foreach (var argument in new[] { Path.Combine(source, "backend/tests/Metarill.Generation.Tests/OriginalExcelImportProbe.mjs"), source, csv, expected, actual })
             start.ArgumentList.Add(argument);
         await NonRedundantApplicationFixture.RunAsync(start);

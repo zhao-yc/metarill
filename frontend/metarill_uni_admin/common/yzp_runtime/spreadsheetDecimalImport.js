@@ -29,7 +29,7 @@ function firstWorksheetPart(workbook) {
 	return decodeURIComponent(url.pathname.slice(1));
 }
 
-/** 仅为标准导入的已发布小数列恢复原始字面值。XLS 的数字在文件中已是二进制浮点。 */
+/** 仅为标准导入的已发布数值列恢复原始字面值。XLS 的数字在文件中已是二进制浮点。 */
 export function spreadsheetDecimalCells(xlsx, workbook, binary, isCsv, columns) {
 	if (columns.size === 0) return () => undefined;
 	if (isCsv) {
@@ -57,4 +57,59 @@ export function spreadsheetDecimalCells(xlsx, workbook, binary, isCsv, columns) 
 		}
 	}
 	return address => values.get(address);
+}
+
+const decimalParts = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:[eE]([+-]?\d+))?$/;
+
+/** CSV 推断数字时也识别分组、货币、百分比及括号负数。用文本变换保留同一数值语义。 */
+export function spreadsheetNumericText(original, isCsv) {
+	if (typeof original !== 'string') return undefined;
+	const text = original.trim();
+	if (decimalParts.test(text)) return text;
+	if (!isCsv) return undefined;
+	let percent = 0;
+	let formatted = text.replace(/(\d),(\d)/g, '$1$2').replace(/\$/g, '')
+		.replace(/%/g, () => { percent++; return ''; });
+	let negative = false;
+	let parts = numberParts(formatted);
+	if (!parts) {
+		formatted = formatted.replace(/\(([^()]*)\)/, (_, value) => { negative = true; return value; });
+		parts = numberParts(formatted);
+	}
+	if (!parts) return undefined;
+	const [mantissa, exponent] = parts;
+	const value = negative ? (mantissa.startsWith('-') ? mantissa.slice(1) : '-' + mantissa.replace(/^\+/, '')) : mantissa;
+	return percent ? value + 'e' + (BigInt(exponent ?? '0') - BigInt(2 * percent))
+		: exponent === undefined ? value : value + 'e' + exponent;
+}
+
+/** JS 数值推断兼容进制前缀，读原文本时必须先做精确的十进制转换。 */
+function numberParts(text) {
+	const value = text.trim();
+	const parts = decimalParts.exec(value);
+	if (parts) return parts.slice(1);
+	return /^0(?:x[0-9a-f]+|o[0-7]+|b[01]+)$/i.test(value) ? [BigInt(value).toString()] : undefined;
+}
+
+/** 表格数字可能带正号、前导零或省略小数点一侧的数字。规范为安全的 JSON 数字词元。 */
+export function spreadsheetJsonNumber(value) {
+	const token = value.replace(/^\+/, '').replace(/^(-?)0+(?=\d)/, '$1')
+		.replace(/^(-?)\./, (_, sign) => sign + '0.').replace(/\.(?=[eE]|$)/, '.0');
+	if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(token)) throw new Error('工作簿数字格式无效。');
+	return token;
+}
+
+/** 仅已核验的数字词元原样输出，其余列和缺省父 ID 沿用 JSON.stringify 语义。 */
+export function spreadsheetImportBody(rows, exactNumbers, parentId) {
+	const requestRows = rows.map(row => {
+		const fields = [];
+		const exact = exactNumbers.get(row);
+		for (const [name, value] of Object.entries(row)) {
+			const data = exact?.get(name) ?? JSON.stringify(value);
+			if (data !== undefined) fields.push(JSON.stringify(name) + ':' + data);
+		}
+		return '{' + fields.join(',') + '}';
+	});
+	const parent = parentId === undefined ? '' : '"parentId":' + JSON.stringify(parentId) + ',';
+	return '{' + parent + '"requestJson":[' + requestRows.join(',') + ']}';
 }

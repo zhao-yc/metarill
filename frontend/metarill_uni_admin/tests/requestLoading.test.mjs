@@ -136,6 +136,15 @@ test('分页原文只恢复已发布行字段和精确合计，页码、比例�
 	assert.deepEqual(response.map.statistics, { amount: { currentPage: 0, total: '9007199254740993.51' }, quantity: { total: '9007199254740993' }, ratio: { total: 12.34 }, score: { total: 1e100 } })
 })
 
+test('原导入入口将带精确数值词元的 JSON 请求体原样传给 uni.request', () => {
+	const f = createFixture()
+	const body = '{"parentId":"9007199254741000","requestJson":[{"编号":9007199254740993,"名称":"9007199254740993"}]}'
+	f.runtime.request({ url: '/admin/auto/customer/101/importDatas101', method: 'POST', data: body, sendSessionId: true })
+	assert.equal(f.requests[0].options.data, body)
+	assert.equal(f.requests[0].options.header.loginStateId, '测试登录信息')
+	f.finish(0)
+})
+
 test('快速完成的请求取消待显示任务，不出现迟到的加载框', () => {
 	const f = createFixture()
 	f.runtime.request({ url: '/详情' })

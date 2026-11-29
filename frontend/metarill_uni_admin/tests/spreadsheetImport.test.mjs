@@ -5,23 +5,26 @@ import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import * as XLSX from 'xlsx'
 import * as relationRuntime from '../common/yzp_runtime/relationReadValues.js'
-import { spreadsheetDecimalCells } from '../common/yzp_runtime/spreadsheetDecimalImport.js'
+import * as precision from '../common/yzp_runtime/spreadsheetDecimalImport.js'
 
 const source = await readFile(new URL('../common/yzp_runtime/yzp-runtime.js', import.meta.url), 'utf8')
 const rules = await readFile(new URL('../common/yzp_runtime/buttonVisibleRule.js', import.meta.url), 'utf8')
 const decimalFormValue = new Function(rules.replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '') + ';return decimalFormValue')()
 
 /** 使用升级后的真实 SheetJS，模拟浏览器选文件/读取事件并执行原共享导入方法。 */
-function chooseImportFile(binary, extension, decimalHeaders = []) {
- const selections = [], errors = [], choices = []
- const context = { ...relationRuntime, spreadsheetDecimalCells, decimalFormValue, XLSX, Blob, console: { error: (...args) => errors.push(args) },
+function chooseImportFile(binary, extension, decimalHeaders = [], integerHeaders = []) {
+ const selections = [], bodies = [], errors = [], choices = []
+ const context = { ...relationRuntime, ...precision, decimalFormValue, XLSX, Blob, console: { error: (...args) => errors.push(args) },
   FileReader: class {
    readAsBinaryString(blob) { assert.ok(blob instanceof Blob); this.onload({ target: { result: binary } }) }
   },
   uni: { chooseFile: options => { choices.push(options); options.success({ tempFiles: [{ path: '模拟浏览器文件', name: '导入.' + extension }] }) } } }
  vm.runInNewContext(source.slice(source.indexOf('const TAB_BAR_PAGES')).replace('export default yzp;', 'globalThis.runtime = yzp;'), context)
- context.runtime.chooseImportFile(rows => selections.push(rows), [], decimalHeaders)
- return { selections, errors, choices }
+ context.runtime.chooseImportFile((rows, serialize) => {
+  selections.push(rows)
+  bodies.push(serialize?.('9007199254741000'))
+ }, [], decimalHeaders, integerHeaders)
+ return { selections, bodies, errors, choices }
 }
 
 /** 同时写入第二张工作表，验证旧协议始终只读取首张而不合并其他表。 */
@@ -70,6 +73,20 @@ test('标准 CSV 小数保留高精度和下溢输入，普通数值和未授权
   { 姓名: '丁', 测量值: 2, 备注: '空值' },
   { 姓名: '戊', 金额: '1e-400', 测量值: 3, 备注: '浏览器下溢' }
  ])
+})
+
+test('标准 CSV 精确区分相邻整数和数值 ID，保留原请求的数字与文本类型', () => {
+ const text = '\ufeff编号,关联,金额,备注\r\n9007199254740992,9007199254740993,12345678901234567890.12345678,"引号""与,逗号"\r\n9007199254740993,关系名称,1.25,\r\n9223372036854775808,1e-400,,空\r\n'
+ const f = chooseImportFile(Buffer.from(text, 'utf8').toString('binary'), 'csv', ['金额'], ['编号', '关联'])
+ assert.deepEqual(f.errors, [])
+ assert.equal(f.bodies[0], '{"parentId":"9007199254741000","requestJson":[{"编号":9007199254740992,"关联":9007199254740993,"金额":"12345678901234567890.12345678","备注":"引号\\\"与,逗号"},{"编号":9007199254740993,"关联":"关系名称","金额":1.25},{"编号":9223372036854775808,"关联":1e-400,"备注":"空"}]}')
+})
+
+test('CSV 分组和既有数字格式不把相邻编号合并', () => {
+ const csv = '\ufeff编号,单位\r\n"9,007,199,254,740,993",分组\r\n"($9,007,199,254,740,993)",括号货币\r\n900719925474099300%,百分比\r\n0x20000000000001,十六进制\r\n"1,234",普通\r\n'
+ const f = chooseImportFile(Buffer.from(csv, 'utf8').toString('binary'), 'csv', [], ['编号'])
+ assert.deepEqual(f.errors, [])
+ assert.equal(f.bodies[0], '{"parentId":"9007199254741000","requestJson":[{"编号":9007199254740993,"单位":"分组"},{"编号":-9007199254740993,"单位":"括号货币"},{"编号":9007199254740993,"单位":"百分比"},{"编号":9007199254740993,"单位":"十六进制"},{"编号":1234,"单位":"普通"}]}')
 })
 
 test('损坏的实际Excel文件不调用导入回调，错误沿用原处理流程', () => {

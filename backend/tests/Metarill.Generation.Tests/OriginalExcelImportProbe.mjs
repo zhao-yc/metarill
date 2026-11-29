@@ -16,14 +16,15 @@ const method = source.slice(start, end).trim().replace(/,$/, '');
 assert.ok(method.includes('XLSX.utils.sheet_to_json'), '必须执行原SheetJS分支');
 const xlsx = await import(pathToFileURL(path.join(root, 'frontend/metarill_uni_admin/node_modules/xlsx/xlsx.mjs')).href);
 const decimalHeaders = JSON.parse(process.env.METARILL_EXCEL_DECIMAL_HEADERS ?? '[]');
-const precision = decimalHeaders.length === 0 ? {} : {
+const integerHeaders = JSON.parse(process.env.METARILL_EXCEL_INTEGER_HEADERS ?? '[]');
+const precision = decimalHeaders.length === 0 && integerHeaders.length === 0 ? {} : {
   ...await import(pathToFileURL(path.join(root, 'frontend/metarill_uni_admin/common/yzp_runtime/spreadsheetDecimalImport.js')).href),
   decimalFormValue: new Function(fs.readFileSync(path.join(root, 'frontend/metarill_uni_admin/common/yzp_runtime/buttonVisibleRule.js'), 'utf8')
     .replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '') + ';return decimalFormValue')()
 };
 const bytes = fs.readFileSync(workbook);
 const filename = path.basename(workbook);
-let result, reads = 0, conversions = 0, choices = 0;
+let result, body, reads = 0, conversions = 0, choices = 0;
 const XLSX = {
   ...xlsx,
   read(...args) {
@@ -47,9 +48,9 @@ const handlers = vm.runInNewContext('({' + method + '})', {
   console: {error(...args) { throw new Error(args.map(String).join(' ')); }},
 });
 const timeHeaders = JSON.parse(process.env.METARILL_EXCEL_TIME_HEADERS ?? '[]');
-handlers.chooseImportFile(rows => { result = rows; }, timeHeaders, decimalHeaders);
+handlers.chooseImportFile((rows, writeBody) => { result = rows; body = writeBody?.(); }, timeHeaders, decimalHeaders, integerHeaders);
 assert.equal(choices, 1); assert.ok(reads === 1 || reads === 2); assert.equal(conversions, 1);
 assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(fs.readFileSync(expectedPath, 'utf8')));
 // 可选输出仍来自原回调，仅交给外部实际HTTP用例；本脚本不自行发送请求。
-if (outputPath) fs.writeFileSync(outputPath, JSON.stringify(result));
+if (outputPath) fs.writeFileSync(outputPath, body ?? JSON.stringify(result));
 process.stdout.write('真实XLSX与原Excel方法：' + result.length + '行逐字保持。\n');
