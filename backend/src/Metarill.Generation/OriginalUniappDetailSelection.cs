@@ -13,16 +13,14 @@ internal static class OriginalUniappDetailSelection
     {
         var functionSelection=c.Table.Source.IsFunctionTable==1&&f.Column.Source.ControlKind=="SelectPage"
             ?FunctionTableSelectionCompilation.Resolve(c.Model,c.Table,c.Page,f.Column):null;
-        var definition=functionSelection?.Definition??SelectionControlDefinition.Resolve(f.Column,f.Settings);var pageId=definition.PageId;
-        var target=functionSelection is {} knownTarget?(Table:knownTarget.Target,Page:knownTarget.Page):
-            c.Model.Tables.SelectMany(table=>table.Pages.Select(page=>(Table:table,Page:page))).SingleOrDefault(item=>item.Page.Source.Id==pageId);
-        if(target.Page is null)throw new InvalidOperationException("原选择页目标不存在："+pageId);
-        if(target.Table.Source.IsFunctionTable==1)throw new InvalidOperationException("功能表没有可选择的记录："+pageId);
-        var nameField=definition.NameField; var targetName=functionSelection?.Name??target.Table.Columns.SingleOrDefault(column=>column.Source.ColumnName==nameField||column.JsonName==nameField);
-        if(targetName is null||!target.Page.Readable.Any(column=>column.Source.Id==targetName.Source.Id))throw new InvalidOperationException("原选择页名称列未开放读取。");
+        var (definition,targetTable,targetPage)=functionSelection is {} knownTarget
+            ? (knownTarget.Definition,knownTarget.Target,knownTarget.Page)
+            : SelectionControlDefinition.ResolveTarget(c.Model,f.Column,f.Settings);
+        var nameField=definition.NameField; var targetName=functionSelection?.Name??targetTable.Columns.SingleOrDefault(column=>column.Source.ColumnName==nameField||column.JsonName==nameField);
+        if(targetName is null||!targetPage.Readable.Any(column=>column.Source.Id==targetName.Source.Id))throw new InvalidOperationException("原选择页名称列未开放读取。");
         var button=definition.ButtonText; var id=f.Column.Source.Id; var field=f.Column.JsonName; var display=c.DisplayField(f.Column,targetName.Source.ColumnName); var component="OriginalSelection"+id;
-        c.Import(component,$"@/pages/yzp/{target.Table.Source.TableName}-list-{pageId}.vue");
-        var multi=SelectionPageRenderer.Enabled(target.Page);
+        c.Import(component,$"@/pages/yzp/{targetTable.Source.TableName}-list-{targetPage.Source.Id}.vue");
+        var multi=SelectionPageRenderer.Enabled(targetPage);
         if(multi)
         {
             var compiled=MultiSelectCompilation.Resolve(c.Model,c.Table,c.Page,f.Column);
@@ -39,7 +37,7 @@ internal static class OriginalUniappDetailSelection
         }
         else
         {
-            var targetParent=functionSelection is null?TargetParent(c,f.Column,target.Table,target.Page):"''";
+            var targetParent=functionSelection is null?TargetParent(c,f.Column,targetTable,targetPage):"''";
             var parentField = functionSelection?.Parent?.JsonName;
             if (targetParent.StartsWith("entity.", StringComparison.Ordinal))
                 parentField = targetParent["entity.".Length..];

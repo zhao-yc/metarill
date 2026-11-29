@@ -53,9 +53,11 @@ internal static class ControlRenderer
             }
         }
         // 只读展示也不能把未编译关系伪装成已完成的选择控件。
-        var selectionTarget = column.Source.ControlKind == "SelectPage" ? SelectionTarget(model, page, column) : null;
+        string? selectionGap = null;
+        var selectionTarget = column.Source.ControlKind == "SelectPage" ? SelectionTarget(model, page, column, out selectionGap) : null;
         if (column.Source.ControlKind == "List" && !RelationCompilation.ForPage(model, page).Any(relation => relation.SourceColumn == column) || column.Source.ControlKind == "SelectPage" && selectionTarget is null)
-            return Wrap($"<text>{{{{ entity.{column.JsonName} }}}}</text><text>此关系控件待移植，当前只读</text>", "目标关系尚未完成移植：" + column.Source.ControlKind);
+            return Wrap($"<text>{{{{ entity.{column.JsonName} }}}}</text><text>此关系控件待移植，当前只读</text>",
+                "目标关系尚未完成移植：" + column.Source.ControlKind + (selectionGap is null ? "" : "。" + selectionGap));
         if (column.Source.ControlKind == "List")
         {
             var relation = RelationCompilation.ForPage(model, page).Single(candidate => candidate.SourceColumn == column);
@@ -264,21 +266,21 @@ internal static class ControlRenderer
     }
 
     /// <summary>完整包检查与原详情使用相同的页级覆盖及旧关联页，只接受本批实际生成的目标页。</summary>
-    private static string? SelectionTarget(GenerationModel model, PageModel page, ColumnModel column)
+    private static string? SelectionTarget(GenerationModel model, PageModel page, ColumnModel column, out string? gap)
     {
         var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field =>
             field.ConfigPageId == page.Source.Id && field.ConfigColumnId == column.Source.Id);
-        var linkedPage = column.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
-        var original = SelectionControlDetail.Resolve(column.Source.ControlDetail, null, linkedPage);
-        var definition = settings is null ? original : SelectionControlDetail.Resolve(column.Source.ControlDetail,
-            OriginalDetailContext.Text(settings.Extra, "controlDetail"), linkedPage);
-        var target = model.Tables.SingleOrDefault(table => table.Pages.Any(candidate => candidate.Source.Id == definition.PageId));
-        var foreignTarget = ForeignValidationRenderer.Target(model, column);
-        if (target is null || !original.MatchesTarget(column.Source, definition, target.Source) ||
-            original.PageId.Length > 0 && !target.Pages.Any(candidate => candidate.Source.Id == original.PageId) ||
-            foreignTarget is not null && foreignTarget.Source.Id != target.Source.Id)
+        try
+        {
+            var target = SelectionControlDefinition.ResolveTarget(model, column, settings);
+            gap = null;
+            return $"/pages/yzp/{target.Table.Source.TableName}-list-{target.Page.Source.Id}";
+        }
+        catch (Exception error) when (error is InvalidOperationException or JsonException)
+        {
+            gap = error.Message;
             return null;
-        return $"/pages/yzp/{target.Source.TableName}-list-{definition.PageId}";
+        }
     }
 
     /// <summary>转义标签和属性中的元数据文本。</summary>

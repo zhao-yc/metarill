@@ -119,7 +119,7 @@ public sealed class OriginalUniappDetailTests
         var single=new ColumnMetadata{Id="28",ConfigTableId=source.Id,ColumnName="single_id",LogicalType="int64",LinkConfigTableId="3",ControlKind="SelectPage",ControlDetail="{\"pageId\":\"302\",\"nameField\":\"name\",\"buttonText\":\"选择单项\"}"};
         catalog.ConfigColumns.Add(single);catalog.ConfigColumns.Add(new(){Id="29",ConfigTableId=source.Id,ColumnName="single_name",LogicalType="string"});
         catalog.ConfigPageColumns.AddRange([new(){Id="2004",ConfigPageId=sourcePage.Id,ConfigColumnId="28",IsShow=1,IsEdit=1},new(){Id="2005",ConfigPageId=sourcePage.Id,ConfigColumnId="29",IsShow=1,IsEdit=1}]);
-        var targetPage=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(catalog.ConfigPages.Single(page=>page.Id=="301")))!;targetPage.Id="302";targetPage.Extra.Remove("type");catalog.ConfigPages.Add(targetPage);
+        var targetPage=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(catalog.ConfigPages.Single(page=>page.Id=="301")))!;targetPage.Id="302";targetPage.Extra["type"]=JsonSerializer.SerializeToElement(1);catalog.ConfigPages.Add(targetPage);
         catalog.ConfigPageColumns.Add(new(){Id="3003",ConfigPageId="302",ConfigColumnId="32",IsShow=1});
         var model=GenerationModel.Create(catalog,"Example.OriginalSelection");var table=model.Tables.Single(table=>table.Source.Id==source.Id);var page=table.Pages.Single();
         var detail=OriginalUniappDetailRenderer.Render(model,table,page,[]);

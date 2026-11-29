@@ -106,7 +106,7 @@ public sealed class SelectionNameFilterCompilationTests
             {
                 Id = "301", ConfigTableId = scenario == "crossTable" ? "1" : "2", YzProjectId = catalog.YzProjectId,
                 YzAdminTypeId = "5", WhereSql = "yz_project_id=@current_yz_project_id",
-                Extra = new() { ["type"] = JsonSerializer.SerializeToElement(1) }
+                Extra = new() { ["type"] = JsonSerializer.SerializeToElement("1") }
             });
             var name = catalog.ConfigColumns.Single(column => column.ConfigTableId == (scenario == "crossTable" ? "1" : "2") && column.ColumnName == "name");
             catalog.ConfigPageColumns.Add(new()
@@ -143,6 +143,8 @@ public sealed class SelectionNameFilterCompilationTests
             var sourceRoot = NonRedundantApplicationFixture.Root();
             if (scenario is "missing" or "crossTable" or "wrongHint")
             {
+                Assert.Throws<InvalidOperationException>(() => new CSharpGenerator().Generate(catalog, directory, "Example.PublishedSingle"));
+                Assert.False(Directory.Exists(directory));
                 var error = Assert.Throws<InvalidOperationException>(() => packager.Create(catalog, directory, "Example.PublishedSingle", sourceRoot));
                 Assert.Contains("目标关系尚未完成移植", error.Message);
                 Assert.False(Directory.Exists(directory));
@@ -159,6 +161,39 @@ public sealed class SelectionNameFilterCompilationTests
             Assert.Contains("this.entity.groupId=row.id", detail);
             foreach (var operation in new[] { "restore", "build" })
                 await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>从旧快照直接生成与打包都须拒绝无法回传单条记录的目标列表。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task Ordinary_single_publish_rejects_a_target_without_the_single_selection_contract(int? mode)
+    {
+        var catalog = PublishedScalarCatalog();
+        var field = catalog.ConfigPageColumns.Single(setting => setting.ConfigPageId == "101" && setting.ConfigColumnId == "21");
+        field.Extra.Remove("isSearch");
+        var target = catalog.ConfigPages.Single(page => page.Id == "201");
+        if (mode is int kind) target.Extra["type"] = JsonSerializer.SerializeToElement(kind);
+        else target.Extra.Remove("type");
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-single-mode");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var model = GenerationModel.Create(catalog, "Example.SingleMode");
+            Assert.Contains(GenerationCapabilityAudit.Collect(model), gap => gap.PageId == "101" &&
+                gap.Column == "group_id" && gap.Reason.Contains("目标页面必须是单选页", StringComparison.Ordinal));
+            var direct = Assert.Throws<InvalidOperationException>(() => new CSharpGenerator().Generate(
+                catalog, directory, model.Namespace));
+            Assert.Contains("目标页面必须是单选页", direct.Message);
+            Assert.False(Directory.Exists(directory));
+            var full = Assert.Throws<InvalidOperationException>(() => new ApplicationPackager().Create(
+                catalog, directory, model.Namespace, NonRedundantApplicationFixture.Root()));
+            Assert.Contains("目标页面必须是单选页", full.Message);
+            Assert.False(Directory.Exists(directory));
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }

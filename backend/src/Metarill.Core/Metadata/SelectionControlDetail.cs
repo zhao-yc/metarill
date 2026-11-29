@@ -8,6 +8,14 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
     public string TableId { get; init; } = "";
     public string Table { get; init; } = "";
 
+    /// <summary>原候选和生成按控件类型约定单条或多条选择回执。</summary>
+    public static int? TargetPageType(string? kind) => kind switch
+    {
+        "SelectPage" => 1,
+        "MultiSelectPage" => 2,
+        _ => null
+    };
+
     /// <summary>核对所有已声明的表标识，页面覆盖不能掩盖原表级声明。</summary>
     public bool MatchesTarget(ColumnMetadata source, SelectionControlDetail effective, TableMetadata target)
     {

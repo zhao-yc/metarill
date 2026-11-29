@@ -9,21 +9,13 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>保存原单选及多选配置时核对目标元数据，固定查询的条件和权限仍在生成阶段证明。</summary>
 internal static class ConfigurationSelectionRules
 {
-    /// <summary>原候选列表和保存使用相同的页面类型。</summary>
-    internal static int? TargetPageType(string? kind) => kind switch
-    {
-        "SelectPage" => 1,
-        "MultiSelectPage" => 2,
-        _ => null
-    };
-
-    internal static bool Applies(string kind) => TargetPageType(kind) is not null;
+    internal static bool Applies(string kind) => SelectionControlDetail.TargetPageType(kind) is not null;
 
     /// <summary>在调用方的项目事务中检查活动目标页、目标表及显示字段，返回已核实的表归属。</summary>
     internal static async Task<TableMetadata> ValidateAsync(SqlRowStore store, long project,
         ColumnMetadata source, string? overlay, CancellationToken token)
     {
-        var pageType = TargetPageType(source.ControlKind) ?? throw new InvalidOperationException("选择控件类型未知。");
+        var pageType = SelectionControlDetail.TargetPageType(source.ControlKind) ?? throw new InvalidOperationException("选择控件类型未知。");
         var linkedPage = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
         SelectionControlDetail original, detail;
         try
