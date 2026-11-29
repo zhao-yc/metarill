@@ -89,7 +89,7 @@ internal static class CrossTableReadCompilation
             if(result[^1].Prefix+"_id"!=source.Source.ColumnName)return Gap("末级前缀与来源叶子字段不一致。");
             if(!string.IsNullOrWhiteSpace(source.Source.LinkConfigTableId)&&source.Source.LinkConfigTableId!=result[^1].Target.Source.Id)return Gap("叶子关联表与末级不一致。");
             if(result.Select(level=>GenerationModel.Camel(level.Prefix+"_id")).Distinct(StringComparer.Ordinal).Count()!=result.Count)return Gap("层级JSON字段名冲突。");
-            var joiner=Text(root,"displayJoiner","/");var plan=new CrossTableReadModel(source,result.ToArray(),joiner);
+            var plan=new CrossTableReadModel(source,result.ToArray(),CascadeDisplayJoiner.Read(root));
             var functionForm=table.Source.IsFunctionTable==1;
             // 全局非冗余多选字典沿实际发布链校验父键，冗余全局来源仍走原发布限制。
             var globalTextDictionary=table.Source.IsRongyu==0&&SelectionPageRenderer.Enabled(page);

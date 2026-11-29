@@ -29,6 +29,10 @@ public sealed class CrossTableExcelLosslessGenerationTests
         foreach(var column in catalog.ConfigColumns.Where(column=>column.Id is "45" or "55"))column.LogicalType=parentType;
         catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=redundant;
         catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId=="25").IsShow=1;
+        var cascade=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        var definition=JsonNode.Parse(cascade.ControlDetail)!.AsObject();
+        definition["displayJoiner"]=" \t";
+        cascade.ControlDetail=definition.ToJsonString();
         catalog.ConfigColumns.Add(new(){Id="28",ConfigTableId="2",ColumnName="country_id",Name="祖先ID",LogicalType=sourceType,LinkConfigTableId="3"});
         catalog.ConfigPageColumns.Add(new(){Id="20128",ConfigPageId="201",ConfigColumnId="28",IsShow=0,IsEdit=1,SortNo=30});
         if(redundant==1)
@@ -365,17 +369,18 @@ public sealed class CrossTableExcelLosslessGenerationTests
             var values=await Parse(new Dictionary<string,object?>{{"名称","样本"},{"级联",item.Item1}});
             Assert.Equal(item.Item2,Text(values["countryId"]));Assert.Equal(item.Item3,Text(values["areaId"]));Assert.Equal(item.Item4,Text(values["placeId"]));
         }
-        var clear=await Parse(new Dictionary<string,object?>{{"级联",null},{"祖先ID","11"}});Assert.Equal("11",Text(clear["countryId"]));Assert.Null(Text(clear["placeId"]));
+        // 关联上级列使用原导出的名称，物理 ID 只在解析结果中断言。
+        var clear=await Parse(new Dictionary<string,object?>{{"级联",null},{"祖先ID","国甲"}});Assert.Equal("11",Text(clear["countryId"]));Assert.Null(Text(clear["placeId"]));
         foreach(var reverse in new[]{false,true})
         {
-            var entries=new[]{new KeyValuePair<string,object?>("祖先ID","12"),new("级联","国甲//")};
+            var entries=new[]{new KeyValuePair<string,object?>("祖先ID","国乙"),new("级联","国甲//")};
             await Assert.ThrowsAsync<PageImportException>(()=>Parse((reverse?entries.Reverse():entries).ToDictionary(pair=>pair.Key,pair=>pair.Value)));
         }
         await Assert.ThrowsAsync<PageImportException>(()=>Parse(new Dictionary<string,object?>{{"级联","国甲/区乙/城市乙"}}));
         await Assert.ThrowsAsync<PageImportException>(()=>Parse(new Dictionary<string,object?>{{"级联","国甲//"}},"202","12"));
         Assert.Equal("12",Text((await Parse(new Dictionary<string,object?>{{"级联",null}},"202","12"))["countryId"]));
         Assert.Equal("12",Text((await Parse(new Dictionary<string,object?>{{"级联","国乙//"}},"202","12"))["countryId"]));
-        await Assert.ThrowsAsync<PageImportException>(()=>Parse(new Dictionary<string,object?>{{"祖先ID","12"},{"级联","国乙//"}},"202","12"));
+        await Assert.ThrowsAsync<PageImportException>(()=>Parse(new Dictionary<string,object?>{{"祖先ID","国乙"},{"级联","国乙//"}},"202","12"));
         var locksBeforeExport=reads.Count(value=>value.StartsWith("lock:",StringComparison.Ordinal));
         AddSource(101,"根",11,null,null);AddSource(102,"中",11,21,null);AddSource(103,"叶",11,21,31);
         var exported=await (Task<PageExportRequest>)type.GetMethod("Export201Async")!.Invoke(service,[new PageRequest(),actor,100,CancellationToken.None])!;
@@ -526,7 +531,14 @@ public sealed class CrossTableExcelLosslessGenerationTests
                 Task task;
                 var parameters=new List<object?>{JsonSerializer.SerializeToElement(row),parent,actor};
                 var method=type.GetMethod("ParseImport"+page+"Async",BindingFlags.Instance|BindingFlags.NonPublic)!;
-                if(method.GetParameters().Any(parameter=>parameter.Name=="readFixedCrossParent"))
+                var signature=method.GetParameters();
+                // 与原追加入口保持一致：联动解析接收空的历史行，并解析完整数据行。
+                if(signature.Any(parameter=>parameter.Name=="existing"))
+                {
+                    parameters.Add(null);
+                    parameters.Add(false);
+                }
+                if(signature.Any(parameter=>parameter.Name=="readFixedCrossParent"))
                     parameters.Add((Func<Task<IReadOnlyDictionary<string,JsonElement>>>)ReadFixedParent);
                 parameters.Add(CancellationToken.None);
                 try{task=(Task)method.Invoke(service,parameters.ToArray())!;}

@@ -302,9 +302,8 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
         {
             if(!d.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()==0)throw new InvalidOperationException("原跨表级联必须包含levels。");
             var names=new List<string>(); foreach(var level in levels.EnumerateArray()) { var prefix=Property(level,"columnPrefix",Property(level,"table")); var id=Property(level,"idPropertyName",GenerationModel.Camel(prefix+"_id")); var label=Property(level,"namePropertyName",GenerationModel.Camel(prefix+"_name")); if(!Regex.IsMatch(id,"^[A-Za-z_][A-Za-z0-9_]*$")||!Regex.IsMatch(label,"^[A-Za-z_][A-Za-z0-9_]*$"))throw new InvalidOperationException("级联需要已经解析的属性定义。"); DefaultCascade(id); DefaultCascade(label); names.Add("entity."+label); }
-            // 原组件将空分隔符回退为斜线。只读详情和生成接口使用同一个显示结果。
-            var joiner = Property(d, "displayJoiner", "/");
-            display = $"readonlyDisplayText([{string.Join(',', names)}], {Html(Js(joiner.Length == 0 ? "/" : joiner))})";
+            // 只读详情与路径、Excel 使用同一分隔符。
+            display = $"readonlyDisplayText([{string.Join(',', names)}], {Html(Js(CascadeDisplayJoiner.Read(d)))})";
         }
         var shared=functionForm?FunctionTableCascadeCompilation.Frontend(c.Model,c.Table,c.Page,f.Column):
             SharedCrossTableRenderer.Frontend(c.Model,c.Table,c.Page,f.Column);
