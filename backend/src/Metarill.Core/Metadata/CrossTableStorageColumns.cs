@@ -124,6 +124,8 @@ public static class CrossTableStorageColumns
         if (levels.FirstOrDefault() is JsonObject root)
             RemoveDefaultProperty(root, "parentField", "");
 
+        var crossTable = IsCrossTableDefinition(definition);
+        ApplyLegacyLevelDefaults(definition);
         foreach (var level in levels.OfType<JsonObject>())
         {
             var order = level["orderBy"];
@@ -132,6 +134,12 @@ public static class CrossTableStorageColumns
 
             RemoveDefaultProperty(level, "idField", "id");
             RemoveDefaultProperty(level, "nameField", "name");
+            if (crossTable && level["table"] is JsonValue table && table.TryGetValue<string>(out var tableName) &&
+                !string.IsNullOrWhiteSpace(tableName))
+            {
+                RemoveDefaultProperty(level, "key", tableName);
+                RemoveDefaultProperty(level, "columnPrefix", tableName);
+            }
 
             var prefix = level["columnPrefix"] ?? level["table"];
             if (prefix is not JsonValue value || !value.TryGetValue<string>(out var name) || string.IsNullOrEmpty(name))
@@ -141,6 +149,40 @@ public static class CrossTableStorageColumns
             RemoveDefaultProperty(level, "namePropertyName", MetadataNames.Camel(name + "_name"));
         }
     }
+
+    /// <summary>原 Java 用目标表名补齐旧配置的空层标识和前缀，仅在解析副本上应用默认值。</summary>
+    public static bool ApplyLegacyLevelDefaults(JsonObject definition)
+    {
+        if (!IsCrossTableDefinition(definition) || definition["levels"] is not JsonArray levels)
+            return false;
+
+        var changed = false;
+        foreach (var level in levels.OfType<JsonObject>())
+        {
+            if (level["table"] is not JsonValue table || !table.TryGetValue<string>(out var name) ||
+                string.IsNullOrWhiteSpace(name))
+                continue;
+
+            changed |= ReplaceBlank(level, "key", name);
+            changed |= ReplaceBlank(level, "columnPrefix", name);
+        }
+        return changed;
+
+        static bool ReplaceBlank(JsonObject level, string property, string fallback)
+        {
+            if (level[property] is not JsonValue value || !value.TryGetValue<string>(out var text) ||
+                !string.IsNullOrWhiteSpace(text))
+                return false;
+
+            level[property] = fallback;
+            return true;
+        }
+    }
+
+    private static bool IsCrossTableDefinition(JsonObject definition) =>
+        definition["sourceMode"] is null ||
+        definition["sourceMode"] is JsonValue value && value.TryGetValue<string>(out var mode) &&
+        (string.IsNullOrWhiteSpace(mode) || mode == "crossTable");
 
     /// <summary>只归一原契约的默认值，保留不同映射、大小写和非字符串供差异比较。</summary>
     private static void RemoveDefaultProperty(JsonObject level, string property, string defaultName)

@@ -284,8 +284,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 var control=catalog.ConfigColumns.Single(column=>column.Id==binding.SourceColumnId&&column.ConfigTableId==sparse.Id);
                 if(!CrossTableStorageColumns.ContainsPathField(control,field))continue;
                 var entries=Definition(control).GetProperty("levels").EnumerateArray().ToArray();
-                var index=System.Array.FindIndex(entries,entry=>(Value(entry,"columnPrefix") is {Length:>0} prefix?
-                    prefix:Value(entry,"table"))+"_id"==field);
+                var index=System.Array.FindIndex(entries,entry=>
+                {
+                    var prefix=Value(entry,"columnPrefix");
+                    return (string.IsNullOrWhiteSpace(prefix)?Value(entry,"table"):prefix)+"_id"==field;
+                });
                 if(index<0)throw new InvalidOperationException("稀疏记录缺少已声明的父路径层位。");
                 paths.Add(entries.Take(index+1).Select((entry,levelIndex)=>
                 {

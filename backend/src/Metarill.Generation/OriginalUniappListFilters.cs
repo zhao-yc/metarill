@@ -97,7 +97,7 @@ internal static partial class OriginalUniappListRenderer
                 case "CheckBox": markup.Append($"<uni-data-checkbox v-model='filters.{key}' :localdata='$checkboxRange' />"); break;
                 case "CascadeTree":
                     // 后端级联能力仍由导出门禁检查；模板保持原组件，不能降级成普通输入框。
-                    var definition = JsonValue(detail);
+                    var definition = CascadeDefinition(detail);
                     var prefix = "/admin/auto/" + table.Source.TableName + "/" + page.Source.Id;
                     var leaf = key.EndsWith("Id", StringComparison.Ordinal) ? key[..^2] : key;
                     markup.Append($"<yzp-cascade-tree :value='filters.{key}' :definition='{Html(definition)}' request-url='{prefix}/cascadeTreeOptions{column.Source.Id}' path-request-url='{prefix}/cascadeTreePath{column.Source.Id}' leaf-id-property='{key}' leaf-name-property='{leaf}Name' placeholder=\"请选择{Html(column.Source.Name)}\" primary-color=\"{color}\" @input='receiveCascadeTreeFilter{column.Source.Id}' />");
@@ -286,5 +286,14 @@ internal static partial class OriginalUniappListRenderer
         "long?" or "long" when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) => number.ToString(CultureInfo.InvariantCulture),
         _ => value
     };
-    private static string JsonValue(string value) { try { using var document = JsonDocument.Parse(value); return document.RootElement.GetRawText(); } catch (JsonException) { return "{}"; } }
+    /// <summary>筛选沿用原组件，层级字段与详情的保留默认值一致。</summary>
+    private static string CascadeDefinition(string value)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(value);
+            return CrossTableFrontendProof.ComponentDefinition(document.RootElement).GetRawText();
+        }
+        catch (JsonException) { return "{}"; }
+    }
 }

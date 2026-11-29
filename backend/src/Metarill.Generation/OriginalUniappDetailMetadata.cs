@@ -60,7 +60,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
         if(column.Source.ControlKind=="CascadeTree"&&SharedCrossTableCompilation.ForSource(Model,Table,Page,column.Source.Id) is not null)return false;
         foreach(var cascade in Table.Columns.Where(item=>item.Source.ControlKind=="CascadeTree"&&item.Source.Id!=column.Source.Id))
         {
-            var definition=Object(cascade.Source.ControlDetail,"级联");
+            var definition=CrossTableFrontendProof.ComponentDefinition(Object(cascade.Source.ControlDetail,"级联"));
             var stem=cascade.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)?cascade.Source.ColumnName[..^3]:cascade.Source.ColumnName;
             if(column.JsonName==GenerationModel.Camel(stem+"_name"))return true;
             if(!definition.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array)continue;

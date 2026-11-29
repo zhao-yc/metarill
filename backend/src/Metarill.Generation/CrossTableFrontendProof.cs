@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 using System.Text.RegularExpressions;
 namespace Metarill.Generation;
@@ -16,6 +17,16 @@ internal static class CrossTableFrontendProof
     internal static bool KeepsStorageDefinition(GenerationModel model, PageModel page, ColumnModel source) =>
         CrossTableStorageColumns.KeepsDefinition(source.Source.ControlDetail, PageOverride(model, page, source));
 
+    /// <summary>原详情、筛选与生成证明共用缺省层位，健康定义继续使用原 JSON。</summary>
+    internal static JsonElement ComponentDefinition(JsonElement definition)
+    {
+        if (definition.ValueKind != JsonValueKind.Object || !definition.TryGetProperty("levels", out _))
+            return definition;
+        var copy = JsonNode.Parse(definition.GetRawText())!.AsObject();
+        return CrossTableStorageColumns.ApplyLegacyLevelDefaults(copy)
+            ? JsonSerializer.SerializeToElement(copy) : definition;
+    }
+
     /// <summary>固定key、前缀、分隔符和显式属性必须与原组件／页面及后端JSON同时一致。</summary>
     internal static string? Reason(GenerationModel model, PageModel page, CrossTableWriteModel plan) =>
         Reason(model, page, plan.Read);
@@ -26,7 +37,7 @@ internal static class CrossTableFrontendProof
         var overlay = PageOverride(model, page, plan.Source);
         using var json = JsonDocument.Parse(string.IsNullOrWhiteSpace(overlay)
             ? plan.Source.Source.ControlDetail : overlay);
-        var definition = json.RootElement;
+        var definition = ComponentDefinition(json.RootElement);
         var entries = definition.GetProperty("levels").EnumerateArray().ToArray();
         if (definition.TryGetProperty("displayJoiner", out var joiner) && joiner.ValueKind != JsonValueKind.Null &&
             (joiner.ValueKind != JsonValueKind.String || (joiner.GetString() is "" ? "/" : joiner.GetString()) != plan.Joiner))

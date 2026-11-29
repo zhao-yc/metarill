@@ -111,7 +111,24 @@ internal static class SharedCrossTableCompilation
     /// <summary>仅识别固定结构以定位坏同伴，真正读取和存储证明仍由编译链完成。</summary>
     private static HashSet<string> Prefixes(GenerationModel model,PageModel page,ColumnModel column)
     {
-        try{var overlay=CrossTableFrontendProof.PageOverride(model,page,column);using var json=JsonDocument.Parse(string.IsNullOrWhiteSpace(overlay)?column.Source.ControlDetail:overlay);var root=json.RootElement;if(root.TryGetProperty("sourceMode",out var mode)&&mode.GetString()!="crossTable"||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array)return new(StringComparer.Ordinal);return levels.EnumerateArray().Select(level=>level.TryGetProperty("columnPrefix",out var p)?p.GetString():level.TryGetProperty("table",out var t)?t.GetString():null).Where(p=>!string.IsNullOrWhiteSpace(p)).Select(p=>p!).ToHashSet(StringComparer.Ordinal);}
+        try
+        {
+            var overlay=CrossTableFrontendProof.PageOverride(model,page,column);
+            using var json=JsonDocument.Parse(string.IsNullOrWhiteSpace(overlay)?column.Source.ControlDetail:overlay);
+            var root=json.RootElement;
+            var mode=root.TryGetProperty("sourceMode",out var sourceMode)?sourceMode.GetString():null;
+            if(!string.IsNullOrWhiteSpace(mode)&&mode!="crossTable"||
+                !root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array)
+                return new(StringComparer.Ordinal);
+            return levels.EnumerateArray().Select(level=>
+            {
+                var prefix=Property(level,"columnPrefix");
+                return string.IsNullOrWhiteSpace(prefix)?Property(level,"table"):prefix;
+            })
+                .OfType<string>().Where(prefix=>!string.IsNullOrWhiteSpace(prefix)).ToHashSet(StringComparer.Ordinal);
+        }
         catch(Exception error)when(error is InvalidOperationException or JsonException){return new(StringComparer.Ordinal);}
+
+        static string? Property(JsonElement level,string key)=>level.TryGetProperty(key,out var value)?value.GetString():null;
     }
 }

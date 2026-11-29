@@ -172,6 +172,70 @@ public sealed class SharedCrossTableSparseGenerationTests
                 $"未发布的测试权限 {pageId}/{operation}");
     }
 
+    /// <summary>实际生成原详情与筛选，并验证默认前缀未割裂共享组或修改原元数据。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,false)]
+    [InlineData(0,true)]
+    [InlineData(1,true)]
+    public void Legacy_blank_cross_levels_keep_both_original_web_renderers_and_write_plans(int redundant,bool shared)
+    {
+        const string prefix="legacy_default";
+        var catalog=Catalog("int64","int64",prefix:prefix);
+        catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=redundant;
+        if(!shared)
+        {
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="80");
+            catalog.ConfigColumns.RemoveAll(column=>column.Id=="80");
+        }
+
+        foreach(var column in catalog.ConfigColumns.Where(column=>column.ConfigTableId=="2"&&column.ControlKind=="CascadeTree"))
+        {
+            var definition=JsonNode.Parse(column.ControlDetail)!;
+            var levels=definition["levels"]!.AsArray();
+            foreach(var level in levels.Take(2))
+            {
+                var target=level!["table"]!.GetValue<string>();
+                level["key"]=column.Id=="25"?target:"";
+                level["columnPrefix"]=column.Id=="25"?target:" ";
+            }
+            column.ControlDetail=definition.ToJsonString();
+            var field=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==column.Id);
+            field.IsEdit=1;
+            field.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+            if(column.Id=="25")
+            {
+                levels[0]!["columnPrefix"]="";
+                levels[0]!["key"]=" ";
+                levels[1]!["columnPrefix"]=" ";
+                levels[1]!["key"]="";
+                field.Extra["controlDetail"]=JsonSerializer.SerializeToElement(definition.ToJsonString());
+            }
+        }
+
+        var before=JsonSerializer.Serialize(catalog);
+        var model=GenerationModel.Create(catalog,"Example.LegacyDefaults");
+        var table=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        var plans=CrossTableWriteCompilation.ForService(model,table,page);
+        var groups=SharedCrossTableCompilation.ForPage(model,table,page);
+        Assert.True(plans.Count==(shared?2:1),string.Join("；",groups.Gaps.Values));
+        Assert.Equal(shared?1:0,groups.Groups.Count);
+        Assert.All(plans,plan=>Assert.Null(CrossTableFrontendProof.Reason(model,page,plan)));
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var detail=OriginalUniappDetailRenderer.Render(model,table,page,[]);
+        var list=OriginalUniappListRenderer.Render(model,table,page);
+        foreach(var vue in new[]{detail,list})
+        {
+            Assert.Contains("<yzp-cascade-tree",vue);
+            Assert.Contains("&quot;columnPrefix&quot;:&quot;legacy_default_country&quot;",vue);
+            Assert.Contains("&quot;key&quot;:&quot;legacy_default_area&quot;",vue);
+            Assert.DoesNotContain("&quot;columnPrefix&quot;:&quot; &quot;",vue);
+        }
+        Assert.Contains("entity.legacyDefaultCountryName",detail);
+        Assert.Equal(before,JsonSerializer.Serialize(catalog));
+    }
+
     /// <summary>歧义存储、页覆盖、无效父身份／精确范围及隐藏坏同伴不能提前放开。</summary>
     [Theory][InlineData("default")][InlineData("overlay")][InlineData("parentName")][InlineData("exact")][InlineData("badPeer")]
     public void Invalid_shared_R0_keeps_all_members_closed(string kind)

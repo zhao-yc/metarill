@@ -286,7 +286,7 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
     /// <summary>级联原定义和事件直接移植，依赖原固定级联/路径端点，未知定义不生成空壳。</summary>
     private static string Cascade(OriginalDetailContext c, OriginalDetailField f, string ro)
     {
-        var d=Object(f.Detail,"级联"); var name=f.Column.JsonName; var mode=Property(d,"sourceMode","crossTable");
+        var d=CrossTableFrontendProof.ComponentDefinition(Object(f.Detail,"级联")); var name=f.Column.JsonName; var mode=Property(d,"sourceMode","crossTable");
         if(mode is not ("selfTree" or "crossTable"))throw new InvalidOperationException("原级联sourceMode无效。");
         var leafName=GenerationModel.Camel(Stem(f.Column)+"_name");
         if(leafName==name)throw new InvalidOperationException("原级联叶子ID和名称不能使用同一属性。");

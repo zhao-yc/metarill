@@ -56,6 +56,27 @@ public sealed class CrossTableStorageColumnsTests
         Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline,overlay.ToJsonString()));
     }
 
+    /// <summary>原 Java 按表名补齐的空值与显式默认等效，实际层标识和前缀变化仍可检测。</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(" \t")]
+    [InlineData(null)]
+    public void Empty_legacy_level_names_are_equivalent_to_the_declared_table(string? blank)
+    {
+        var baseline=JsonNode.Parse(Catalog().ConfigColumns[2].ControlDetail)!;
+        baseline["levels"]![0]!["key"]="country";
+        var legacy=baseline.DeepClone();
+        legacy["levels"]![0]!["key"]=blank;
+        legacy["levels"]![0]!["columnPrefix"]=blank;
+        Assert.True(CrossTableStorageColumns.KeepsDefinition(baseline.ToJsonString(),legacy.ToJsonString()));
+        Assert.True(CrossTableStorageColumns.KeepsDefinition(legacy.ToJsonString(),baseline.ToJsonString()));
+        legacy["levels"]![0]!["columnPrefix"]="other_country";
+        Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline.ToJsonString(),legacy.ToJsonString()));
+        legacy["levels"]![0]!["columnPrefix"]="country";
+        legacy["levels"]![0]!["key"]="other_country";
+        Assert.False(CrossTableStorageColumns.KeepsDefinition(baseline.ToJsonString(),legacy.ToJsonString()));
+    }
+
     /// <summary>标题和排序不进入物理路径比较，但实际业务键和目标名称变更仍有差异。</summary>
     [Fact]
     public void Page_presentation_does_not_change_the_fixed_path()

@@ -130,7 +130,11 @@ public sealed class SharedCrossTableSparseSelection
         try{using var json=JsonDocument.Parse(source.ControlDetail);if(!json.RootElement.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array)return new(StringComparer.OrdinalIgnoreCase);return levels.EnumerateArray().Where(l=>l.ValueKind==JsonValueKind.Object).Select(l=>Text(l,"columnPrefix",Text(l,"table",""))).Where(p=>p.Length>0).ToHashSet(StringComparer.OrdinalIgnoreCase);}catch(Exception error)when(error is JsonException or InvalidOperationException){return new(StringComparer.OrdinalIgnoreCase);}
     }
     /// <summary>结构文本使用与固定层级相同的默认值，不接受任意对象转换。</summary>
-    private static string Text(JsonElement value,string key,string fallback)=>!value.TryGetProperty(key,out var field)||field.ValueKind==JsonValueKind.Null?fallback:field.GetString() is{Length:>0} text?text:fallback;
+    private static string Text(JsonElement value,string key,string fallback)
+    {
+        var text=value.TryGetProperty(key,out var field)?field.GetString():null;
+        return string.IsNullOrWhiteSpace(text)?fallback:text;
+    }
     /// <summary>只沿原整数／布尔开关语义读取联接标志。</summary>
     private static bool Enabled(ColumnMetadata column,string key)=>column.Extra.TryGetValue(key,out var value)&&(value.ValueKind==JsonValueKind.True||value.ToString()=="1");
 }
