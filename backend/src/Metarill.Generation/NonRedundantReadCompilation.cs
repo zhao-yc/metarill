@@ -145,7 +145,8 @@ internal static partial class NonRedundantReadCompilation
         // 固定候选约束实际发布页，普通业务页可使用自己的项目条件。
         if(GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source))
             _=GlobalCrossTableTarget.ExactPageParent(model.Catalog,table.Source,page.Source);
-        else if(HasGlobalRowProject(table))GlobalDerivedRelationSource.RequireTable(model.Catalog,table.Source);
+        else if(HasGlobalRowProject(table)||GlobalSingleRelationTarget.HasIndependentGlobalParentPage(model.Catalog,table.Source,page.Source))
+            GlobalDerivedRelationSource.RequireTable(model.Catalog,table.Source);
         else if(table.IsGlobal&&GlobalCrossTableTarget.SingleParent(model.Catalog,table.Source,page.Source) is null&&
             GlobalCrossTableTarget.StoredMultiParent(model.Catalog,table.Source,page.Source,
                 NonRedundantReads.IsPublishedCheckboxTarget(model.Catalog,table.Source,page.Source.Id)) is null)

@@ -93,7 +93,7 @@ internal static class ForeignValidationRenderer
                 (ShortCheckboxParent(column)||MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null))
             {
                 var rowCondition=column.Source.ControlKind is ("List" or "SelectPage")&&table.Source.IsRongyu is 0 or 1&&
-                    (!table.IsGlobal||GlobalSingleRelationTarget.HasIndependentProjectParentPage(model.Catalog,table.Source,page.Source))&&
+                    (!table.IsGlobal||GlobalSingleRelationTarget.HasIndependentGlobalParentPage(model.Catalog,table.Source,page.Source))&&
                     constantRelation is {Target.IsGlobal:true}&&
                     (constantRelation.Conditions?.Forms.Count>0||constantRelation.ControlParentPageId is not null||
                         constantRelation.FixedParent is {Global:true,Logical:false}&&

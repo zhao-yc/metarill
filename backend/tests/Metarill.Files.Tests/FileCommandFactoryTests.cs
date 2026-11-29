@@ -1609,11 +1609,15 @@ public sealed class FileCommandFactoryTests
     [InlineData(true,"int64",true,false,"int64",false,true)]
     [InlineData(false,"string",false,true,"string",false,true)]
     [InlineData(true,"int64",true,true,"int64",false,true)]
+    [InlineData(false,null,false,false,null,false,true,true)]
+    [InlineData(true,"int64",true,true,"int64",false,true,true)]
+    [InlineData(false,null,false,true,"string",true,true,true)]
+    [InlineData(true,"int64",true,false,"int64",true,true,true)]
     public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string? projectType,bool selection,bool exact=false,
-        string? upperType=null,bool storedSource=false,bool globalSource=false)
+        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false)
     {
         const long id=9007199254740993,upper=9007199254740995;
-        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType,storedSource,globalSource)]);
+        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType,storedSource,globalSource,noSourceProject)]);
         var catalog=Assert.Single(registry.Catalogs);
         var source=catalog.ConfigPages.Single(page=>page.Id=="501");
         var parent=Assert.Single(registry.PageScope(catalog,source).Parents);
@@ -1712,7 +1716,7 @@ public sealed class FileCommandFactoryTests
 
     /// <summary>发布页显式使用字典的物理项目列，保留实际门店和固定数据条件。</summary>
     private static MetadataCatalog ProjectFileParentCatalog(bool stored,string? projectType,bool selection,bool exact=false,
-        string? upperType=null,bool storedSource=false,bool globalSource=false)
+        string? upperType=null,bool storedSource=false,bool globalSource=false,bool noSourceProject=false)
     {
         var catalog=RecordBoundFileParentCatalog("stored",false,upperType,pageUpper:upperType is not null);
         catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=stored?1:0;
@@ -1781,6 +1785,15 @@ public sealed class FileCommandFactoryTests
                 var condition=ProjectScopedSingleRelationTarget.ListWhereSql(catalog,source,column);
                 column.ControlDetail=System.Text.Json.JsonSerializer.Serialize(new{tableId="1",pageId="101",nameField="name",whereSql=condition});
                 catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra.Remove("controlDetail");
+            }
+            if(noSourceProject)
+            {
+                // 纯全局来源没有行归属列，独立父级仍绑定真实发布目录与字典范围。
+                var rowProject=catalog.ConfigColumns.Single(field=>field.ConfigTableId=="5"&&field.ColumnName=="yz_project_id");
+                catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId==rowProject.Id);
+                catalog.ConfigColumns.Remove(rowProject);
+                var source=catalog.ConfigPages.Single(page=>page.Id=="501");
+                source.WhereSql=source.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ",string.Empty,StringComparison.Ordinal);
             }
         }
         return catalog;

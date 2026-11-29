@@ -152,7 +152,7 @@ internal static class FileReferenceScope
                 if(deleted is not null&&(deleted.LogicalType.ToLowerInvariant() is not("datetime" or "timestamp")||deleted.IsDbNotNull!=0))throw Unsupported();
                 // 无项目列来源只在同一已发布物理List证明下省略父项目谓词，不能按字段缺失降级。
                 if(table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)&&GlobalCrossTableTarget.Declared(parent)&&
-                    !GlobalCachedRelationSource.HasIndependentProjectParentPage(catalog,table,page))
+                    !GlobalSingleRelationTarget.HasIndependentGlobalParentPage(catalog,table,page))
                 {var published=catalog.ConfigColumns.Single(field=>field.Id==column.Id&&field.ConfigTableId==table.Id);GlobalSingleRelationTarget.RequireCached(catalog,table,published,parent);result.Add(new(column,parent,null,deleted is not null));continue;}
                 if(GlobalCrossTableTarget.Declared(parent)&&(table.IsRongyu==0||table.IsRongyu==1&&
                     column is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})))
@@ -165,7 +165,7 @@ internal static class FileReferenceScope
                 // 独立物理父键按实际发布的单值页验证，逻辑父级已有的范围仍按原路径复核。
                 if(crosses.Count==0&&
                     candidate.Source is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
-                    (!GlobalCrossTableTarget.Declared(table)||GlobalSingleRelationTarget.HasIndependentProjectParentPage(catalog,table,page))&&
+                    (!GlobalCrossTableTarget.Declared(table)||GlobalSingleRelationTarget.HasIndependentGlobalParentPage(catalog,table,page))&&
                     (candidate.Project is null||catalog.ConfigPages.Any(dictionary=>dictionary.ConfigTableId==candidate.Parent.Id&&
                         (GlobalCrossTableTarget.DeclaresExactSingle(candidate.Parent,dictionary)||
                             GlobalCrossTableTarget.IsProjectPhysicalSinglePage(catalog,candidate.Parent,dictionary,allowListPage:candidate.Source.ControlKind=="List")))))

@@ -95,10 +95,10 @@ internal static class MultiGlobalParentCompilation
     internal static MultiTargetParentScope? PhysicalPageParent(GenerationModel model,TableModel table,PageModel page)
     {
         var parents=page.Scopes.Where(scope=>scope.Source=="parent").ToArray();
-        var globalProjectSingle=parents.Length==1&&parents[0].Column.Source.ControlKind is ("List" or "SelectPage")&&
-            GlobalSingleRelationTarget.HasIndependentProjectParentPage(model.Catalog,table.Source,page.Source);
+        var independentGlobal=parents.Length==1&&parents[0].Column.Source.ControlKind is ("List" or "SelectPage")&&
+            GlobalSingleRelationTarget.HasIndependentGlobalParentPage(model.Catalog,table.Source,page.Source);
         if(table.Source.IsView!=0||table.Source.IsFunctionTable!=0||
-            table.IsGlobal&&!globalProjectSingle&&!SelectionPageRenderer.Enabled(page)&&
+            table.IsGlobal&&!independentGlobal&&!SelectionPageRenderer.Enabled(page)&&
             !NonRedundantReads.IsScopedMultiTarget(model.Catalog,table.Source,page.Source.Id))return null;
         if(parents.Length>1)
         {

@@ -575,6 +575,8 @@ public static partial class MySqlNonRedundantReadCompiler
                             _=GlobalCrossTableTarget.ExactPageParent(catalog,root,page);
                             continue;
                         }
+                        // 普通业务页的父条件由生成入口与附件共用的实际字典计划执行。
+                        if(GlobalSingleRelationTarget.HasIndependentGlobalParentPage(catalog,root,page))continue;
                         var parent=GlobalCrossTableTarget.SingleParent(catalog,root,page);
                         if(GlobalCrossTableTarget.PageJoinedConditionFields(catalog,root,page).Count>0)
                         {

@@ -53,23 +53,49 @@ public sealed record GlobalSingleRelationPlan(PageMetadata Page,ColumnMetadata N
 public static class GlobalSingleRelationTarget
 {
     /// <summary>独立父级只接入明确按当前项目过滤真实行归属、且以单个物理外键绑定已发布全局字典的业务页。</summary>
-    public static bool HasIndependentProjectParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page)
+    public static bool HasIndependentProjectParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page)=>
+        IndependentParentColumn(catalog,source,page,rowProject:true) is not null;
+
+    /// <summary>纯全局业务页可沿独立物理父键验证已发布范围，冗余来源保留简单 List 的原合并路径。</summary>
+    public static bool HasIndependentGlobalParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page)
+    {
+        if(HasIndependentProjectParentPage(catalog,source,page))return true;
+        if(page.Extra.GetValueOrDefault("type").ToString() is not ("" or "0")||
+            IndependentParentColumn(catalog,source,page,rowProject:false) is not {} foreign)return false;
+        var target=catalog.ConfigTables.Single(table=>table.Id==foreign.LinkConfigTableId);
+        var proof=source.IsRongyu==0?Require(catalog,source,foreign,target,page):RequireCached(catalog,source,foreign,target);
+        return source.IsRongyu==0||proof.Parent is not null||proof.ScopedLogicalPage||proof.ScopedAccount||
+            proof.FixedSelectionPage&&foreign.ControlKind=="SelectPage"||
+            GlobalCrossTableTarget.DeclaresExactPage(target,proof.Page)||
+            ProjectScopedSingleRelationTarget.ControlScope(catalog,source,foreign,target,page).Terms.Count>0;
+    }
+
+    /// <summary>真实行项目和纯全局发布是两种来源证明；虚拟或派生项目列不能充当任一证明。</summary>
+    private static ColumnMetadata? IndependentParentColumn(MetadataCatalog catalog,TableMetadata source,PageMetadata page,bool rowProject)
     {
         if(source is not {IsRongyu:0 or 1,IsView:0,IsFunctionTable:0}||!GlobalCrossTableTarget.Declared(source)||
             page.ConfigTableId!=source.Id||source.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId)
-            return false;
+            return null;
         var storage=MetadataStoragePolicy.ForTable(catalog,source);
-        var project=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
-        if(project is not {LogicalType:"int64" or "string"}||!GlobalPhysicalRelationValue.IsScalar(storage,source,project))return false;
-        var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id));
+        var sourceColumns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
+        var project=sourceColumns.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
+        if(rowProject?(project is not {LogicalType:"int64" or "string"}||!GlobalPhysicalRelationValue.IsScalar(storage,source,project)):project is not null)
+            return null;
+        var columns=RelationStorageColumns.Expand(source,sourceColumns);
         var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         var parents=condition.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
             MultiTargetParentScope.IsParameter(value.Text))).ToArray();
-        if(parents is not [{Comparison:FixedConditionComparison.Equal,Values:[_]}]||!condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope))return false;
+        if(parents is not [{Comparison:FixedConditionComparison.Equal,Values:[_]}]||
+            rowProject!=condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope))return null;
+        if(!rowProject&&condition.Terms.Any(term=>term!=parents[0]&&
+            term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable)&&
+            (term is not {Comparison:FixedConditionComparison.Equal,Values:[_]}||
+                !AccountConditionVariables.IsPageField(term.Values[0].Text,term.Field))))return null;
         var key=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName==parents[0].Field);
         return key is ({ControlKind:"List",LogicalType:"int64" or "string"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
             !CrossTableStorageColumns.DeclaresStoredTextKey(catalog,source,key)&&
-            catalog.ConfigTables.Any(target=>target.Id==key.LinkConfigTableId&&GlobalCrossTableTarget.Declared(target));
+            catalog.ConfigTables.Any(target=>target.Id==key.LinkConfigTableId&&GlobalCrossTableTarget.Declared(target))
+            ?sourceColumns.Single(column=>column.Id==key.Id):null;
     }
 
     /// <summary>只允许普通R0来源的物理单值外键；缺项目列不能自动变成全局许可。</summary>

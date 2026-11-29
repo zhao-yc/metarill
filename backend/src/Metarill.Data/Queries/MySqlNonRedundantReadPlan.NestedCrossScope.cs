@@ -290,9 +290,9 @@ public static partial class MySqlNonRedundantReadCompiler
         IsIndependentGlobalSingleSource(catalog,source,page)&&
         (allowRowProject||!MetadataStoragePolicy.ForTable(catalog,parent.Parent).PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id"));
 
-    /// <summary>显式全局来源及普通冗余来源必须保留本项目的真实物理隔离列。</summary>
+    /// <summary>显式全局来源绑定真实发布，普通冗余来源必须具有本项目的物理隔离列。</summary>
     private static bool IsIndependentGlobalSingleSource(MetadataCatalog catalog,TableMetadata source,PageMetadata page)=>
-        GlobalCrossTableTarget.Declared(source)?GlobalSingleRelationTarget.HasIndependentProjectParentPage(catalog,source,page):
+        GlobalCrossTableTarget.Declared(source)?GlobalSingleRelationTarget.HasIndependentGlobalParentPage(catalog,source,page):
             source is {IsRongyu:0 or 1,IsView:0,IsFunctionTable:0}&&
             (source.IsRongyu==0||MetadataStoragePolicy.ForTable(catalog,source).PhysicalColumns.Any(column=>
                 column is {ColumnName:"yz_project_id",LogicalType:"int64" or "string"}));
@@ -608,7 +608,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var checkbox=IsPublishedCheckboxTarget(catalog,table,page.Id);
         // 精确单选沿自己已发布的父级证明。冗余页的多个物理父键不属于普通多值范围。
         var exactSingle=GlobalCrossTableTarget.DeclaresExactSingle(table,page);
-        var independentParent=checkbox||exactSingle?null:IndependentGlobalRowProjectParent(catalog,table,page);
+        var independentParent=checkbox||exactSingle?null:IndependentGlobalParent(catalog,table,page);
         var parent=checkbox?MultiParent(catalog,page,checkbox:true):
             exactSingle?GlobalCrossTableTarget.ExactSingleParent(catalog,table,page):
             independentParent??
@@ -653,9 +653,9 @@ public static partial class MySqlNonRedundantReadCompiler
     }
 
     /// <summary>全局业务页的单值父列沿物理外键解析，复合和已存文本级联分别使用既有范围。</summary>
-    private static MultiTargetParentScope? IndependentGlobalRowProjectParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    private static MultiTargetParentScope? IndependentGlobalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
     {
-        if(!GlobalSingleRelationTarget.HasIndependentProjectParentPage(catalog,table,page))return null;
+        if(!GlobalSingleRelationTarget.HasIndependentGlobalParentPage(catalog,table,page))return null;
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
         var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         var terms=syntax.Terms.Where(UsesListParentParameter).ToArray();
@@ -1418,9 +1418,13 @@ public static partial class MySqlNonRedundantReadCompiler
         private bool PublishedGlobalValue(ColumnMetadata column)
         {
             var rootStorage=storage[root.Id];
-            // 物理文件 ID 只随已隔离的来源记录读取，附件下载及变更继续单独校验真实引用。
-            if(IsGlobalOwnedBusinessRead()&&column is {ControlKind:"FileLibrary",LogicalType:"string",IsVirtualColumn:0}&&
-                rootStorage.IsPhysical(column)&&!ExactDataManageValues.IsSensitiveField(column.ColumnName))
+            // 文件列只随已发布的来源业务记录投影，候选与维护仍禁止借关联读取附件。
+            if(column is {ControlKind:"FileLibrary",LogicalType:"string",IsVirtualColumn:0}&&
+                rootStorage.IsPhysical(column)&&!ExactDataManageValues.IsSensitiveField(column.ColumnName)&&
+                (IsGlobalOwnedBusinessRead()||candidatePage is null&&SelectedMultiPage is null&&!GlobalCrossCandidate&&
+                    !matching&&!trackReverse&&refreshFields is null&&catalog.ConfigPages.Any(page=>page.ConfigTableId==root.Id&&
+                        catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id)&&
+                        GlobalSingleRelationTarget.HasIndependentGlobalParentPage(catalog,root,page))))
                 return true;
             if(rootStorage.Kind(column)!=MetadataFieldStorage.Join)
                 return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,rootStorage,root,column);

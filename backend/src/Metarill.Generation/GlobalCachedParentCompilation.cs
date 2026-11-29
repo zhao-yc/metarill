@@ -27,7 +27,7 @@ internal static class GlobalCachedParentCompilation
     /// <summary>只合并同一直接父角色与纯常量的原候选当前读，其他来源父或动态范围仍由原OptionsScope处理。</summary>
     internal static bool CanCombineCandidate(GenerationModel model,TableModel table,PageModel page,RelationModel relation)
         =>relation.Target.IsGlobal&&relation.TargetPage.Condition is not null&&relation.Conditions is null
-            &&!Metarill.Core.Metadata.GlobalCachedRelationSource.HasIndependentProjectParentPage(model.Catalog,table.Source,page.Source)
+            &&!Metarill.Core.Metadata.GlobalSingleRelationTarget.HasIndependentGlobalParentPage(model.Catalog,table.Source,page.Source)
             &&relation.ParentBinding?.Declared!=true&&relation.TargetParents.Count==0&&relation.Scopes.Count==0
             &&relation.TargetPage.Scopes.Count==0&&relation.SourceParents.Count==1&&relation.SourceParents[0].Source.Id==relation.Target.Source.Id
             &&page.Scopes.Count(scope=>scope.Source=="parent")==1
