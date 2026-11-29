@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Metarill.Core.Security;
 namespace Metarill.Core.Metadata;
 
 /// <summary>跨表级联各级ID/名称的共同定义；是否物理由统一存储计划决定，不写元数据或执行DDL。</summary>
@@ -38,7 +39,7 @@ public static class CrossTableStorageColumns
             field.Extra.TryGetValue(key,out var enabled)?enabled.ValueKind==JsonValueKind.True||enabled.ToString()=="1":fallback==1;
     }
 
-    /// <summary>只共用明确指向同一项目字典的下拉。额外候选条件和不同页面仍须独立证明。</summary>
+    /// <summary>只共用明确指向同一项目字典的下拉。重复的固定条件须已由同一发布页执行。</summary>
     public static bool MatchesDictionaryList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata column,
         TableMetadata target,PageMetadata targetPage,ColumnMetadata name,bool allowMissingSourcePages=false)
     {
@@ -47,7 +48,9 @@ public static class CrossTableStorageColumns
             targetPage.YzProjectId!=catalog.YzProjectId||targetPage.ConfigTableId!=target.Id||
             GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)||
             target.IsFunctionTable!=0||target.IsView!=0||name.LogicalType!="string"||
-            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn")||!MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(name))return false;
+            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn"))return false;
+        var storage=MetadataStoragePolicy.ForTable(catalog,target);
+        if(!storage.IsPhysical(name))return false;
         // 原工作台将已验证的关联表名一并保存。相同表名是映射，不能指向另一张表。
         var joinedTable=column.Extra.GetValueOrDefault("joinTable").ToString();
         if(joinedTable.Length>0&&joinedTable!=target.TableName||
@@ -55,6 +58,8 @@ public static class CrossTableStorageColumns
 
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id).ToArray();
         var uniquePage=catalog.ConfigPages.Count(page=>page.ConfigTableId==target.Id)==1;
+        Dictionary<string,ColumnMetadata>? targetFields=null;
+        HashSet<string>? publishedTerms=null;
         if(!Matches(column.ControlDetail,requireName:true))return false;
         // 配置阶段可以先保存字段；生成和运行时仍要求实际来源页。
         if(sourcePages.Length==0)
@@ -69,7 +74,29 @@ public static class CrossTableStorageColumns
 
         bool UsesPage(string linked)=>linked==targetPage.Id||string.IsNullOrWhiteSpace(linked)&&uniquePage;
 
-        // 目标和名称按实际声明核对。常量排序可以独立设置，其它候选约束不能借级联绕开。
+        // 普通下拉和级联都执行实际目标页。只接受原页已执行的物理常量项，避免把控制专属约束漏掉。
+        bool RepeatsPublishedConditions(string where)
+        {
+            if(string.IsNullOrWhiteSpace(where))return true;
+            targetFields??=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(field=>field.ConfigTableId==target.Id))
+                .ToDictionary(field=>field.ColumnName,StringComparer.Ordinal);
+            try
+            {
+                var plan=FixedConditionPlan.Compile(where,targetFields.Keys);
+                if(plan.Variables.Count>0||plan.Fields.Any(field=>
+                {
+                    var column=targetFields[field];
+                    return !storage.IsPhysical(column)||Enabled(column,"isJoinColumn")||
+                        ArrayFieldControl.UsesJsonArray(column.LogicalType,column.ControlKind)||ExactDataManageValues.IsSensitiveField(field);
+                }))return false;
+                publishedTerms??=FixedConditionPlan.Compile(targetPage.WhereSql,targetFields.Keys).Terms
+                    .Select(term=>term.ToDefinition()).ToHashSet(StringComparer.Ordinal);
+                return plan.Terms.All(term=>publishedTerms.Contains(term.ToDefinition()));
+            }
+            catch(ArgumentException){return false;}
+        }
+
+        // 目标和名称按实际声明核对，排序仍可独立设置。
         bool Matches(string? detail,bool requireName)
         {
             if(string.IsNullOrWhiteSpace(detail))return !requireName||name.ColumnName=="name";
@@ -87,7 +114,7 @@ public static class CrossTableStorageColumns
                     "table"=>value.Length>0&&value!=target.TableName,
                     "pageId"=>value.Length>0&&value!=targetPage.Id,
                     "nameField"=>value.Length>0&&value!=name.ColumnName,
-                    "whereSql"=>!string.IsNullOrWhiteSpace(value),
+                    "whereSql"=>!RepeatsPublishedConditions(value),
                     "orderBy"=>false,
                     _=>true
                 })return false;

@@ -334,14 +334,15 @@ public sealed partial class ConfigurationMaterializedValueTests
             ("column_type","bigint"),("logical_type","int64")));
         f.Add("config_page_column", Row(("id",42L),("yz_project_id",1L),("config_page_id",30L),("config_column_id",22L)));
         f.Add("config_table", Row(("id",12L),("yz_project_id",1L),("table_name","department")));
-        f.Add("config_page", Row(("id",33L),("yz_project_id",1L),("config_table_id",12L)));
+        f.Add("config_page", Row(("id",33L),("yz_project_id",1L),("config_table_id",12L),("where_sql","status=1 AND name<>''")));
         f.Add("config_column", Row(("id",63L),("config_table_id",12L),("yz_project_id",1L),("column_name","id"),("logical_type","int64")));
         f.Add("config_column", Row(("id",64L),("config_table_id",12L),("yz_project_id",1L),("column_name","name"),("logical_type","string")));
         f.Add("config_column", Row(("id",65L),("config_table_id",12L),("yz_project_id",1L),("column_name","country_id"),("logical_type","int64")));
+        f.Add("config_column", Row(("id",66L),("config_table_id",12L),("yz_project_id",1L),("column_name","status"),("logical_type","int32")));
         f.Add("config_page_column", Row(("id",72L),("yz_project_id",1L),("config_page_id",33L),("config_column_id",64L),("is_in_grid",1)));
         f.Add("config_page_column", Row(("id",73L),("yz_project_id",1L),("config_page_id",33L),("config_column_id",65L),("is_in_grid",0)));
         var patch=new Dictionary<string,object?> {["control_kind"]="List",["join_table"]="department",
-            ["control_detail"]="""{"tableId":"12","table":"department","nameField":"name"}"""};
+            ["control_detail"]="""{"tableId":"12","table":"department","nameField":"name","whereSql":"status=1"}"""};
 
         var before=f.Snapshot();
         var hidden=await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_column",22,patch));
@@ -351,10 +352,17 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Get("config_page_column",73)["is_in_edit"]=1;
         await Save("config_column",22,patch);
         Assert.Equal(12L,f.Get("config_column",22)["link_config_table_id"]);
+        const string repeat="""{"whereSql":"(NAME != '') and (`status` = 1)"}""";
+        await Save("config_page_column",42,new() {["control_detail"]=repeat});
+        Assert.Equal(repeat,f.Get("config_page_column",42)["control_detail"]);
         var good=f.Snapshot();
-        await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",42,
-            new() {["control_detail"]="""{"whereSql":"country_id=1"}"""}));
-        Assert.Equal(good,f.Snapshot());
+        foreach(var extra in new[]{"status=2","status=1 AND country_id=1","status=@formParameters.status"})
+        {
+            var different=JsonSerializer.Serialize(new {whereSql=extra});
+            await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",42,
+                new() {["control_detail"]=different}));
+            Assert.Equal(good,f.Snapshot());
+        }
 
         Task<bool> Save(string table,long id,Dictionary<string,object?> values)=>f.Session.InTransactionAsync(async()=>
         {

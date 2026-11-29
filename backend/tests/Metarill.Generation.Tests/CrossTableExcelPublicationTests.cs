@@ -1007,8 +1007,12 @@ public sealed class CrossTableExcelPublicationTests
     [InlineData("edit",0,false,true,false,true,false,"List")]
     [InlineData("list",1,true,true,false,true,false,"MiddleList")]
     [InlineData("edit",0,false,true,false,true,false,"MiddleList")]
+    [InlineData("list",1,true,true,false,true,false,"List",true)]
+    [InlineData("list",1,true,true,false,true,false,"MiddleList",true)]
+    [InlineData("edit",0,false,true,false,true,false,"MiddleList",true)]
     public async Task Cross_ancestor_export_validates_the_same_workbook_context(
-        string mode,int redundant,bool shared,bool includeRoot,bool includePath,bool linked,bool fixedRoot=false,string auxiliaryKind="")
+        string mode,int redundant,bool shared,bool includeRoot,bool includePath,bool linked,bool fixedRoot=false,
+        string auxiliaryKind="",bool repeatsPage=false)
     {
         const string prefix="aux_round",ns="Example.CrossAuxiliaryRoundTrip";
         var catalog=shared?SharedCrossTableGenerationTests.Catalog(prefix,"int64","int64"):
@@ -1028,7 +1032,7 @@ public sealed class CrossTableExcelPublicationTests
         var leaf=catalog.ConfigColumns.Single(column=>column.Id=="25");
         leaf.Name="城市路径";
         if(includeRoot) AddColumn("281","country_id","国家","3",1);
-        var scopedList=redundant==1&&auxiliaryKind is "List" or "MiddleList";
+        var scopedList=repeatsPage||redundant==1&&auxiliaryKind is "List" or "MiddleList";
         var scopedRoot=scopedList&&auxiliaryKind=="List";
         var cacheName=scopedRoot?"country_name":"area_name";
         if(scopedList)catalog.ConfigPages.Single(candidate=>candidate.Id==(scopedRoot?"301":"401")).WhereSql="yz_project_id=@current_yz_project_id AND status=1";
@@ -1061,6 +1065,9 @@ public sealed class CrossTableExcelPublicationTests
                     {["Id"]=13L,["YzProjectId"]=catalog.YzProjectId,["Name"]=scopedRoot?"国甲":"同名区",["Status"]=0};
                 if(!scopedRoot)hiddenOption["AuxRoundCountryId"]=11L;
                 runtime.Add(scopedRoot?"AuxRoundCountry":"AuxRoundArea",hiddenOption);
+            }
+            if(scopedList&&redundant==1)
+            {
                 var bindingFlags=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
                 var mutationType=assembly.GetType(ns+".Generated.GeneratedRelationMutation",true)!;
                 var mutation=Assert.IsType<Metarill.Data.Relations.RelationMutationPlan>(mutationType.GetField("Plan",bindingFlags)!.GetValue(null));
@@ -1117,6 +1124,16 @@ public sealed class CrossTableExcelPublicationTests
             Assert.Equal(linked?"同名区":"21",Assert.Single(initial.Rows)[initial.Headers.ToList().IndexOf("地区")]);
             Assert.Equal(1,runtime.Snapshots);
             Assert.Equal(0,runtime.ExportLockCount);
+            var importLocks=0;
+            if(repeatsPage)
+            {
+                var exportedRow=Assert.Single(initial.Rows);
+                var imported=await runtime.Parse(initial.Headers.Zip(exportedRow).ToDictionary(pair=>pair.First,pair=>pair.Second));
+                Assert.Equal("11",imported["countryId"].GetString());
+                Assert.Equal("21",imported["areaId"].GetString());
+                importLocks=runtime.Reads.Count(value=>value.StartsWith("lock:",StringComparison.Ordinal));
+                Assert.True(importLocks>0);
+            }
             if(redundant==0&&linked)
             {
                 cells["area_name"]="别名区";
@@ -1149,7 +1166,7 @@ public sealed class CrossTableExcelPublicationTests
             }
             var ambiguous=await Assert.ThrowsAsync<InvalidOperationException>(()=>runtime.Export(request));
             Assert.Contains("不能唯一还原",ambiguous.Message);
-            Assert.Equal(0,runtime.ExportLockCount);
+            Assert.Equal(importLocks,runtime.ExportLockCount);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
 
@@ -1164,6 +1181,12 @@ public sealed class CrossTableExcelPublicationTests
                 column.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("301");
             }
             if(auxiliaryKind=="MiddleList"&&field=="area_id")ConfigureMiddleList(column,prefix);
+            if(repeatsPage&&column.ControlKind=="List")
+            {
+                var definition=JsonNode.Parse(column.ControlDetail)!.AsObject();
+                definition["whereSql"]="(STATUS = 1)";
+                column.ControlDetail=definition.ToJsonString();
+            }
             catalog.ConfigColumns.Add(column);
             catalog.ConfigPageColumns.Add(new(){Id="201"+id,ConfigPageId="201",ConfigColumnId=id,
                 IsShow=mode=="list"?1:0,IsEdit=1,SortNo=sort});
