@@ -45,6 +45,11 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
     /// <summary>更新时使用原事务内锁定的记录比较存储模式，避免旧整实体或直接调用绕过首次保存规则。</summary>
     public Task BeforeWriteAsync(RecordMutationValidation validation, CancellationToken cancellationToken = default)
     {
+        if (validation.TableName == "config_page_column" &&
+            registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6218035521716224") &&
+            (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
+                validation.SubmittedFields.Any(key => key is "is_in_grid" or "is_in_edit" or "config_page_id" or "config_column_id")))
+            return ValidateSelectionProjectionAsync(validation, cancellationToken);
         if (validation.Operation != RecordMutationOperation.Update) return Task.CompletedTask;
         if (validation.TableName == "config_page" && validation.SubmittedFields.Contains("type") &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6191173858623488"))
@@ -69,5 +74,24 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         if (!Equals(original, current))
             throw new ArgumentException("配置表首次保存后不能修改冗余模式，请新建配置表");
         return Task.CompletedTask;
+    }
+
+    /// <summary>普通页级字段保存与删除从同事务快照判断原回执字段是否仍可读。</summary>
+    private Task ValidateSelectionProjectionAsync(RecordMutationValidation validation, CancellationToken token)
+    {
+        var original = validation.OriginalScopeValues;
+        var current = validation.ScopeValues;
+        if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction) ||
+            new[] { "config_page_id", "config_column_id", "is_in_grid", "is_in_edit" }.Any(key =>
+                !original.ContainsKey(key) || !current.ContainsKey(key)))
+            throw new InvalidOperationException("缺少同事务的页面字段可读快照，请重新生成平台服务。");
+        if (!ConfigurationSelectionRules.PublishesDisplay(original)) return Task.CompletedTask;
+        var pageId = SqlRowStore.Id(original, "config_page_id");
+        var columnId = SqlRowStore.Id(original, "config_column_id");
+        if (validation.Operation == RecordMutationOperation.Update && ConfigurationSelectionRules.PublishesDisplay(current) &&
+            SqlRowStore.Id(current, "config_page_id") == pageId && SqlRowStore.Id(current, "config_column_id") == columnId)
+            return Task.CompletedTask;
+        return ConfigurationSelectionRules.RequireUnusedDisplayAsync(store,
+            long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), pageId, columnId, token);
     }
 }

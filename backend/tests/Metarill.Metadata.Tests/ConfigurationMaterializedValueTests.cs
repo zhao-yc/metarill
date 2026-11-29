@@ -1018,6 +1018,69 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(entireTable, f.Get("config_column", 20).GetValueOrDefault("delete_no") is not null);
     }
 
+    /// <summary>普通保存、删除和批量工作台共用实际目标页显示字段的引用边界。</summary>
+    [Theory]
+    [InlineData("SelectPage", 1, false)]
+    [InlineData("MultiSelectPage", 2, true)]
+    public async Task Selection_display_projection_cannot_be_removed_while_referenced(string kind, int mode, bool overlay)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = mode;
+        var column = f.Get("config_column", 20);
+        column["control_kind"] = kind;
+        column["control_detail"] = overlay ? """{"pageId":"32","nameField":"id"}""" : """{"pageId":"32"}""";
+        if (overlay) f.Get("config_page_column", 40)["control_detail"] = """{"nameField":"name"}""";
+        AddSelectionProjection(f, 76, 32, 61);
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var configPage = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6218035521716224").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        Task<bool> Save(RecordMutationOperation operation, long id, int grid, int edit, long? moveToColumn = null) => f.Session.InTransactionAsync(async () =>
+        {
+            var previous = f.Get("config_page_column", id);
+            var patch = operation == RecordMutationOperation.Delete
+                ? new Dictionary<string, object?> { ["delete_no"] = DateTime.UtcNow }
+                : new() { ["is_in_grid"] = grid, ["is_in_edit"] = edit };
+            if (moveToColumn is not null) patch["config_column_id"] = moveToColumn;
+            var next = new Dictionary<string, object?>(previous);
+            foreach (var field in patch) next[field.Key] = field.Value;
+            await guard.BeforeWriteAsync(new(configPage, "config_page_column", operation, id, actor,
+                previous, next, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", id, patch));
+            return true;
+        });
+
+        await Save(RecordMutationOperation.Update, 70, 0, 1);
+        await Save(RecordMutationOperation.Delete, 76, 0, 0);
+        var before = f.Snapshot();
+        foreach (var operation in new[] { RecordMutationOperation.Update, RecordMutationOperation.Delete })
+        {
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(operation, 70, 0, 0));
+            Assert.Contains("显示字段 name", failure.Message);
+            Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 source_column", failure.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+        Assert.Contains("显示字段 name", (await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            Save(RecordMutationOperation.Update, 70, 1, 0, moveToColumn: 61L))).Message);
+        Assert.Equal(before, f.Snapshot());
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("32");
+        var patch = JsonSerializer.SerializeToElement(new[] { new { id = "70", isInEdit = 0 } });
+        var bulkFailure = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(patch, fields.Revision));
+        Assert.Contains("显示字段 name", bulkFailure.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        if (overlay) f.Get("config_page_column", 40)["control_detail"] = "";
+        else f.Get("config_column", 20)["control_detail"] = """{"pageId":"32","nameField":"id"}""";
+        await workbench.SavePageFieldsAsync(patch, fields.Revision);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 70), "is_in_edit"));
+        await Save(RecordMutationOperation.Delete, 70, 0, 0);
+        Assert.NotNull(f.Get("config_page_column", 70)["delete_no"]);
+    }
+
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>
     private static void AddSelectionTargets(Fixture fixture)
     {

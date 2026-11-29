@@ -16,20 +16,53 @@ internal static class ConfigurationSelectionRules
         CancellationToken token) =>
         previousType is 1 or 2
             ? RequireUnreferencedPagesAsync(store, project, [pageId], [previousType == 1 ? "SelectPage" : "MultiSelectPage"],
-                deleting: false, deletedTable: null, token)
+                deleting: false, deletedTable: null, displayName: null, token)
             : Task.CompletedTask;
 
     /// <summary>只阻止删除后仍会存在的引用；整表删除可清理自己的字段和覆盖。</summary>
     internal static Task RequireDeletablePagesAsync(SqlRowStore store, long project, long[] pageIds, long? deletedTable,
         CancellationToken token) =>
-        RequireUnreferencedPagesAsync(store, project, pageIds, ["SelectPage", "MultiSelectPage"], deleting: true, deletedTable, token);
+        RequireUnreferencedPagesAsync(store, project, pageIds, ["SelectPage", "MultiSelectPage"], deleting: true, deletedTable, displayName: null, token);
+
+    /// <summary>合并实际提交标志，普通保存和字段工作台共用目标页可读判定。</summary>
+    internal static bool PublishesDisplay(IReadOnlyDictionary<string, object?> original,
+        IReadOnlyDictionary<string, object?>? patch = null)
+    {
+        object? Value(string key) => patch is not null && patch.TryGetValue(key, out var value)
+            ? value : original.GetValueOrDefault(key);
+        return MetadataWorkbenchRules.StoredFlag(Value("is_in_grid")) == 1 ||
+            MetadataWorkbenchRules.StoredFlag(Value("is_in_edit")) == 1;
+    }
+
+    /// <summary>原映射失去最后一个可见标志或被移除时，只核对实际使用该回执字段的选择控件。</summary>
+    internal static async Task RequireUnusedDisplayAsync(SqlRowStore store, long project, long pageId,
+        long columnId, CancellationToken token)
+    {
+        var page = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
+            { ["id"] = pageId, ["yz_project_id"] = project }, token)).SingleOrDefault();
+        var mode = MetadataWorkbenchRules.StoredFlag(page?.GetValueOrDefault("type"));
+        if (page is null || mode is not (1 or 2)) return;
+        var column = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+            { ["id"] = columnId, ["config_table_id"] = SqlRowStore.Id(page, "config_table_id"), ["yz_project_id"] = project }, token))
+            .SingleOrDefault();
+        if (column is null) return;
+        var name = SqlRowStore.Text(column, "column_name");
+        // 主键即使没有页面字段映射，仍随原回执返回。
+        if (name == "id") return;
+        await RequireUnreferencedPagesAsync(store, project, [pageId], [mode == 1 ? "SelectPage" : "MultiSelectPage"],
+            deleting: false, deletedTable: null, displayName: name, token);
+    }
 
     /// <summary>使用项目事务锁下的活动引用。按控件类型及字段 ID 查询，避免加载无关页面明细。</summary>
     private static async Task RequireUnreferencedPagesAsync(SqlRowStore store, long project, long[] pageIds,
-        string[] kinds, bool deleting, long? deletedTable, CancellationToken token)
+        string[] kinds, bool deleting, long? deletedTable, string? displayName, CancellationToken token)
     {
         if (pageIds.Length == 0) return;
         var targets = pageIds.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
+        var subject = displayName is null ? "该选择页" : $"该选择页的显示字段 {displayName}";
+        bool Matches(IReadOnlyDictionary<string, object?> column, string? overlay) =>
+            SelectionDefinition(column, overlay) is { } definition && targets.Contains(definition.PageId) &&
+            (displayName is null || definition.NameField == displayName || definition.NameField == MetadataNames.Camel(displayName));
         var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
         foreach (var kind in kinds)
         {
@@ -38,8 +71,8 @@ internal static class ConfigurationSelectionRules
                 .Where(column => deletedTable is null || SqlRowStore.Id(column, "config_table_id") != deletedTable)
                 .ToDictionary(column => SqlRowStore.Id(column));
             foreach (var column in controls.Values)
-                if (targets.Contains(SelectionPageId(column, null)))
-                    throw new BusinessRuleException($"字段 {SqlRowStore.Text(column, "column_name")} 正在使用该选择页，请先调整引用。");
+                if (Matches(column, null))
+                    throw new BusinessRuleException($"字段 {SqlRowStore.Text(column, "column_name")} 正在使用{subject}，请先调整引用。");
 
             foreach (var batch in controls.Keys.Order().Chunk(1000))
             {
@@ -50,24 +83,24 @@ internal static class ConfigurationSelectionRules
                     if (deleting && targets.Contains(fromPage)) continue;
                     var overlay = SqlRowStore.Text(field, "control_detail");
                     if (!string.IsNullOrWhiteSpace(overlay) &&
-                        targets.Contains(SelectionPageId(controls[SqlRowStore.Id(field, "config_column_id")], overlay)))
-                        throw new BusinessRuleException($"页面 {fromPage} 的字段覆盖正在使用该选择页，请先调整引用。");
+                        Matches(controls[SqlRowStore.Id(field, "config_column_id")], overlay))
+                        throw new BusinessRuleException($"页面 {fromPage} 的字段覆盖正在使用{subject}，请先调整引用。");
                 }
             }
         }
     }
 
     /// <summary>沿有效控件解析规则识别引用；无法解析的旧明细单独由配置保存与生成报告。</summary>
-    private static string SelectionPageId(IReadOnlyDictionary<string, object?> column, string? overlay)
+    private static SelectionControlDetail? SelectionDefinition(IReadOnlyDictionary<string, object?> column, string? overlay)
     {
         try
         {
             return SelectionControlDetail.Resolve(SqlRowStore.Text(column, "control_detail"), overlay,
-                SqlRowStore.Text(column, "link_config_page_id")).PageId;
+                SqlRowStore.Text(column, "link_config_page_id"));
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException)
         {
-            return "";
+            return null;
         }
     }
 

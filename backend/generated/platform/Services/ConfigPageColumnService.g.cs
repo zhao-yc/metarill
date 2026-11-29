@@ -381,8 +381,11 @@ public partial class ConfigPageColumnService
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.ConfigPageColumn entity) => guards.Any()
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["yz_project_id"] = entity.YzProjectId,
+            ["config_column_id"] = entity.ConfigColumnId,
             ["config_page_id"] = entity.ConfigPageId,
+            ["is_in_grid"] = entity.IsInGrid,
+            ["is_in_edit"] = entity.IsInEdit,
+            ["yz_project_id"] = entity.YzProjectId,
         }) : EmptyMutationScope;
     private static readonly IReadOnlyDictionary<string, object?> EmptyMutationScope = new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>());
     /// <summary>身份先验证，归属值仅为提示，宿主必须在当前读中验证实际项目和后台。</summary>
