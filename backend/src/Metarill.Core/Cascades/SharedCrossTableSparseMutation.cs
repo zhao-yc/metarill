@@ -27,7 +27,7 @@ public sealed class SharedCrossTableSparseMutation
     {
         token.ThrowIfCancellationRequested();if(normalized)throw new InvalidOperationException("共享变更已经归一化，不能再次恢复原值。");logical??=await ReadLogicalAsync(raw,readOriginal,token);hydrated=true;return logical;
     }
-    /// <summary>钩子后的真实变化在原逻辑路径上合并；整组省略不读取，明确全清不要求旧目标仍然存在。</summary>
+    /// <summary>钩子后的真实变化在原逻辑路径上合并。显式完整替换只验证本次选择，省略或保留的旧路径仍按原规则恢复。</summary>
     public async Task<SharedCrossTableResult> NormalizeAsync(IReadOnlyDictionary<string,object?> current,IReadOnlySet<string> submitted,bool creating,
         Func<string,IReadOnlyDictionary<string,object?>,CancellationToken,Task<IReadOnlyDictionary<string,object?>>> readCurrent,
         Func<string,IReadOnlyDictionary<string,object?>,CancellationToken,Task<IReadOnlyDictionary<string,object?>>> readOriginal,CancellationToken token=default,bool restoreForDependencies=false)
@@ -39,12 +39,25 @@ public sealed class SharedCrossTableSparseMutation
             if(restoreForDependencies){logical??=await ReadLogicalAsync(raw,readOriginal,token);expected=Canonical(logical);packed=IdValues(raw);hydrated=true;}normalized=true;return new(restoreForDependencies?logical!:Freeze(current),FrozenSet<string>.Empty);
         }
         var merged=current.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal);var original=raw;
-        if(!creating&&!selection.Slots.All(s=>submitted.Contains(s.ColumnName)&&Empty(current[s.ColumnName])))
+        if(!creating&&!ReplacesEntireSelection(current,submitted))
         {
             logical??=await ReadLogicalAsync(raw,readOriginal,token);original=logical;foreach(var field in fields)if(!submitted.Contains(field)&&Equals(current[field],baseline[field]))merged[field]=logical[field];
         }
         var result=await coordinator.NormalizeAsync(merged,original,submitted,creating,readCurrent,token);expected=Canonical(result.Values);writesSelection=true;normalized=true;return result;
     }
+    /// <summary>显式更新所有槽且换掉每个旧选择位时，既有原值只需核对稀疏结构，无需读取旧字典行。</summary>
+    private bool ReplacesEntireSelection(IReadOnlyDictionary<string,object?> current,IReadOnlySet<string> submitted)
+    {
+        if(!selection.Slots.All(slot=>submitted.Contains(slot.ColumnName)))return false;
+        // 整组清空沿原规则允许处理历史无效槽位。其它完整替换先证明原始物理结构。
+        if(selection.Slots.All(slot=>Empty(current[slot.ColumnName])))return true;
+        return selection.ReadStoredKeys(OriginalStoredIds).All(node=>
+        {
+            var slot=selection.Slots.Single(candidate=>candidate.ColumnName==node.ColumnName);
+            return selection.ParseStoredKey(slot,current[node.ColumnName])!=node.Id;
+        });
+    }
+
     /// <summary>只打包一次整组预期路径；未触及的组返回null，不能把原始空祖先位当作逻辑值再编码。</summary>
     public IReadOnlyDictionary<string,object?>? Pack()
     {

@@ -113,6 +113,54 @@ public sealed class SharedCrossTableSparseMutationTests
     {
         var f=Fixture("string");var current=f.Raw.ToDictionary();foreach(var key in f.Ids.Keys)current[key]=emptyStrings?"":null;var calls=new List<string>();await f.State.NormalizeAsync(current,Set(f.Ids.Keys.ToArray()),false,Reader("string",calls),(id,input,token)=>throw new InvalidOperationException("不得读取旧节点"));var packed=f.State.Pack()!;Assert.All(packed.Values,Assert.Null);await f.State.VerifyStoredAsync(packed,Reader("string"));Assert.All(calls,id=>Assert.NotEqual("old",id));
     }
+    /// <summary>显式替换整组末端时，只校验新路径，已失效的旧节点不阻挡保存。</summary>
+    [Theory]
+    [InlineData("string",false)]
+    [InlineData("int64",true)]
+    public async Task Complete_replacement_validates_only_new_frontiers(string type,bool clearWarehouse)
+    {
+        var fixture=Fixture(type);
+        var current=fixture.Raw.ToDictionary();
+        current["country_id"]=Value(type,3);
+        current["area_id"]=Value(type,4);
+        current["place_id"]=Value(type,11);
+        current["warehouse_id"]=clearWarehouse?null:Value(type,21);
+        var calls=new List<string>();
+        var result=await fixture.State.NormalizeAsync(current,Set(fixture.Ids.Keys.ToArray()),false,Reader(type,calls),
+            (_,_,_)=>throw new InvalidOperationException("旧节点已不存在"));
+        Assert.Equal(Value(type,3),result.Values["country_id"]);
+        Assert.Equal(Value(type,4),result.Values["area_id"]);
+        Assert.NotEmpty(calls);
+        var packed=fixture.State.Pack()!;
+        Assert.Null(packed["country_id"]);
+        Assert.Null(packed["area_id"]);
+        Assert.Equal(Value(type,11),packed["place_id"]);
+        Assert.Equal(current["warehouse_id"],packed["warehouse_id"]);
+        await fixture.State.VerifyStoredAsync(packed,Reader(type));
+    }
+
+    /// <summary>仍提交同一旧末端就必须读回其真实路径。完整替换也不能放过新分支的祖先冲突。</summary>
+    [Fact]
+    public async Task Retained_or_conflicting_frontiers_do_not_bypass_validation()
+    {
+        var retained=Fixture("int64");
+        var current=retained.Raw.ToDictionary();
+        current["country_id"]=3L;
+        current["area_id"]=4L;
+        current["place_id"]=11L;
+        var missing=new InvalidOperationException("旧仓库路径已经失效");
+        Assert.Same(missing,await Assert.ThrowsAsync<InvalidOperationException>(()=>retained.State.NormalizeAsync(
+            current,Set(retained.Ids.Keys.ToArray()),false,Reader("int64"),(_,_,_)=>throw missing)));
+        Assert.Throws<InvalidOperationException>(()=>retained.State.Pack());
+
+        var conflicting=Fixture("int64");
+        current["warehouse_id"]=10L;
+        var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>conflicting.State.NormalizeAsync(
+            current,Set(conflicting.Ids.Keys.ToArray()),false,Reader("int64"),(_,_,_)=>throw missing));
+        Assert.Contains("多个主动路径不一致",error.Message);
+        Assert.Throws<InvalidOperationException>(()=>conflicting.State.Pack());
+    }
+
     /// <summary>只清一个独立叶子仍保留另一分支，公共祖先不丢失，最后仅存仓库。</summary>
     [Theory][InlineData("string")][InlineData("int64")]
     public async Task Clearing_own_leaf_keeps_shared_ancestors_from_other_frontier(string type)

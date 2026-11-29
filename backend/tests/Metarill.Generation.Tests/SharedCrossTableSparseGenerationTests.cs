@@ -1,5 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Metarill.Core.Contracts;
+using Metarill.Core.Persistence;
+using Metarill.Core.Security;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -21,6 +24,101 @@ public sealed class SharedCrossTableSparseGenerationTests
         var c=Catalog("string","int64",shorter,derived);var root=NonRedundantApplicationFixture.Root();var boundary=Path.Combine(Path.GetTempPath(),"metarill-shared-sparse-full");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));var output=Path.Combine(directory,"app");
         try{new ApplicationPackager().Create(c,output,"Example.SharedSparseFull",root);var hand=Path.Combine(output,"backend/generated/Services/SharedCrossSourceService.cs");await File.AppendAllTextAsync(hand,"\n// 共享R0完整包手写扩展。\n");var saved=await File.ReadAllBytesAsync(hand);var candidate=Path.Combine(directory,"candidate");new ApplicationPackager().Create(c,candidate,"Example.SharedSparseFull",root);var updater=new LocalGenerationUpdater();var actions=new[]{"generate-project-config","sync-runtime","generate-all-page"};var plan=updater.Preview(output,candidate,actions);Assert.True(plan.CanApply);updater.Apply(plan,plan.PlanSha256);Assert.Equal(saved,await File.ReadAllBytesAsync(hand));Assert.Equal("unchanged",updater.Apply(updater.Preview(output,candidate,actions),updater.Preview(output,candidate,actions).PlanSha256).Status);foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);Assert.Equal(File.ReadAllBytes(Path.Combine(root,"frontend/metarill_uni_admin/components/yzp-cascade-tree/yzp-cascade-tree.vue")),File.ReadAllBytes(Path.Combine(output,"frontend/components/yzp-cascade-tree/yzp-cascade-tree.vue")));var probe=NonRedundantApplicationFixture.Start("node",output);probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"SharedCrossTableVueProbe.mjs"));probe.ArgumentList.Add(Path.Combine(output,"frontend"));probe.ArgumentList.Add(shorter.ToString().ToLowerInvariant());await NonRedundantApplicationFixture.RunAsync(probe);}finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+    /// <summary>原更新入口整组换掉已失效的旧末端，仍核对本次新路径、权限和实际打包值。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Generated_shared_R0_replaces_missing_frontiers_only_for_complete_updates(bool shorter)
+    {
+        const string prefix="shared_replace",ns="Example.SharedSparseReplace";
+        var catalog=Catalog("int64","int64",shorter,prefix:prefix);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-shared-sparse-replace");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            await File.WriteAllTextAsync(Path.Combine(directory,"ObserveReplacement.cs"),"""
+                using System.Collections.Generic;
+                using Metarill.Core.Security;
+                namespace Example.SharedSparseReplace.Generated.Services;
+                public sealed partial class SharedReplaceSourceService
+                {
+                    public static object? Observed { get; private set; }
+                    partial void BeforeSave(Entities.SharedReplaceSource entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
+                        => Observed=entity;
+                }
+                """);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var actor=new RuntimeActor(901,"共享级联替换",false,catalog.YzProjectId,"5");
+            var complete=new Dictionary<string,object?>{["id"]="51",["countryId"]="12",["areaId"]="22",["warehouseId"]="42"};
+            if(!shorter)complete["placeId"]="32";
+
+            var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
+            using(var runtime=Runtime(guard))
+            {
+                Assert.Same(guard.Stop,await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update(JsonSerializer.Serialize(complete))));
+                Assert.Equal(RecordMutationOperation.Update,guard.Validation!.Operation);
+                var service=assembly.GetType(ns+".Generated.Services.SharedReplaceSourceService",true)!;
+                var entity=service.GetProperty("Observed")!.GetValue(null)!;
+                Assert.Null(entity.GetType().GetProperty("CountryId")!.GetValue(entity));
+                Assert.Null(entity.GetType().GetProperty("AreaId")!.GetValue(entity));
+                Assert.Equal(42L,entity.GetType().GetProperty("WarehouseId")!.GetValue(entity));
+                if(!shorter)Assert.Equal(32L,entity.GetType().GetProperty("PlaceId")!.GetValue(entity));
+            }
+
+            using(var runtime=Runtime())
+            {
+                var retained=new Dictionary<string,object?>(complete){["warehouseId"]="41"};
+                var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>runtime.Update(JsonSerializer.Serialize(retained)));
+                Assert.Contains("节点不存在",error.Message);
+            }
+            using(var runtime=Runtime())
+            {
+                var partial=new Dictionary<string,object?>(complete);
+                partial.Remove("countryId");
+                var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>runtime.Update(JsonSerializer.Serialize(partial)));
+                Assert.Contains("节点不存在",error.Message);
+            }
+            using(var runtime=Runtime())
+            {
+                var missing=new Dictionary<string,object?>(complete){["warehouseId"]="999"};
+                var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>runtime.Update(JsonSerializer.Serialize(missing)));
+                Assert.Contains("节点不存在",error.Message);
+            }
+
+            SharedExcelReadTransport Runtime(CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite? writeGuard=null)
+            {
+                var runtime=new SharedExcelReadTransport(assembly,ns,"SharedReplaceSource",actor:actor,
+                    authorization:new ReplacementAuthorization(actor),guard:writeGuard,mysqlDialect:true);
+                Add("Country",12,"国乙");
+                Add("Area",22,"区乙","SharedReplaceCountryId",12);
+                Add("Warehouse",42,"仓乙","SharedReplaceAreaId",22);
+                if(!shorter)Add("Place",32,"城乙","SharedReplaceAreaId",22);
+                var original=new Dictionary<string,object?>{["Id"]=51L,["Name"]="原记录",["YzProjectId"]=catalog.YzProjectId,["WarehouseId"]=41L};
+                if(!shorter)original["PlaceId"]=31L;
+                runtime.Add("SharedReplaceSource",original);
+                return runtime;
+
+                void Add(string target,long id,string label,string? parent=null,long parentId=0)
+                {
+                    var row=new Dictionary<string,object?>{["Id"]=id,["Name"]=label,["YzProjectId"]=catalog.YzProjectId,["Status"]=1};
+                    if(parent is not null)row[parent]=parentId;
+                    runtime.Add("SharedReplace"+target,row);
+                }
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>整组替换只允许当前页更新及已发布的新目标字典查询。</summary>
+    private sealed class ReplacementAuthorization(RuntimeActor actor):IRuntimeAuthorization
+    {
+        public RuntimeActor RequireActor()=>actor;
+        public void RequirePagePermission(string pageId,string operation)=>
+            Assert.True((pageId,operation) is ("201","update") or ("301","list") or ("401","list") or ("501","list") or ("801","list"),
+                $"未发布的测试权限 {pageId}/{operation}");
+    }
+
     /// <summary>歧义存储、页覆盖、无效父身份／精确范围及隐藏坏同伴不能提前放开。</summary>
     [Theory][InlineData("default")][InlineData("overlay")][InlineData("parentName")][InlineData("exact")][InlineData("badPeer")]
     public void Invalid_shared_R0_keeps_all_members_closed(string kind)
