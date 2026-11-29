@@ -729,6 +729,66 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(11L, SqlRowStore.Id(saved, "link_config_table_id"));
     }
 
+    /// <summary>默认目标变更时，锁内复核所有活动页面覆盖，失败保留原字段及整组覆盖。</summary>
+    [Theory]
+    [InlineData("SelectPage", 1, false)]
+    [InlineData("SelectPage", 1, true)]
+    [InlineData("MultiSelectPage", 2, false)]
+    [InlineData("MultiSelectPage", 2, true)]
+    public async Task Selection_source_retarget_keeps_saved_page_overrides(string kind, int pageType, bool legacy)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = pageType;
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "warehouse")));
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 11L), ("type", pageType)));
+        f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 12L), ("type", pageType)));
+        f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "name"), ("logical_type", "string")));
+        f.Add("config_page", Row(("id", 38L), ("yz_project_id", 1L), ("config_table_id", 10L), ("yz_admin_type_id", 90L)));
+        f.Add("config_page", Row(("id", 39L), ("yz_project_id", 1L), ("config_table_id", 10L), ("yz_admin_type_id", 90L)));
+        const string pinned = """{"pageId":"36","buttonText":"选部门"}""";
+        const string inherited = """{"nameField":"name","orderBy":"name DESC"}""";
+        f.Get("config_page_column", 40)["control_detail"] = pinned;
+        f.Add("config_page_column", Row(("id", 41L), ("yz_project_id", 1L), ("config_column_id", 20L),
+            ("config_page_id", 38L), ("control_detail", inherited)));
+        f.Add("config_page_column", Row(("id", 42L), ("yz_project_id", 1L), ("config_column_id", 20L),
+            ("config_page_id", 39L), ("control_detail", """{"pageId":"999"}"""), ("delete_no", DateTime.UtcNow)));
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = kind;
+        source["column_name"] = pageType == 2 ? "department_ids" : "department_id";
+        source["column_type"] = pageType == 2 ? "nvarchar" : "bigint";
+        source["logical_type"] = pageType == 2 ? "string" : "int64";
+        source["link_config_page_id"] = legacy ? 32L : null;
+        source["control_detail"] = legacy ? """{"nameField":"name"}""" : """{"pageId":"32","nameField":"name"}""";
+
+        Dictionary<string, object?> Target(long pageId) => legacy
+            ? new() { ["link_config_page_id"] = pageId }
+            : new() { ["control_detail"] = JsonSerializer.Serialize(new { pageId, nameField = "name" }) };
+        Task<bool> Save(string table, long id, Dictionary<string, object?> patch) => f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+            return true;
+        });
+
+        await Save("config_column", 20, Target(36));
+        var before = f.Snapshot();
+        var badTarget = Target(37);
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("config_column", 20, badTarget));
+        Assert.Contains("页面 30", failure.Message);
+        Assert.Contains("页面覆盖必须沿用原目标表", failure.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 清除指定页面覆盖后可改目标；只覆盖名称或排序的页面会继续继承新目标。
+        await Save("config_page_column", 40, new() { ["control_detail"] = "" });
+        await Save("config_column", 20, badTarget);
+        Assert.All(badTarget, pair => Assert.Equal(pair.Value, f.Get("config_column", 20)[pair.Key]));
+        Assert.Equal(inherited, f.Get("config_page_column", 41)["control_detail"]);
+        Assert.Empty(SqlRowStore.Text(f.Get("config_page_column", 40), "control_detail"));
+        Assert.Equal("""{"pageId":"999"}""", f.Get("config_page_column", 42)["control_detail"]);
+    }
+
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>
     private static void AddSelectionTargets(Fixture fixture)
     {

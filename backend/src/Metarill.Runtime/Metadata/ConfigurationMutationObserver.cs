@@ -144,7 +144,24 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         if (ConfigurationSelectionRules.Applies(controlKind) &&
             (context.IsCreate || context.SubmittedFields.Keys.Any(key =>
                 key is "control_kind" or "control_detail" or "link_config_page_id" or "link_config_table_id" or "join_table")))
-            await ConfigurationSelectionRules.ValidateAsync(store, project, MetadataRepository.DecodeRow<ColumnMetadata>(row), null, token);
+        {
+            var selection = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+            await ConfigurationSelectionRules.ValidateAsync(store, project, selection, null, token);
+            // 表级配置会改变各页的有效目标及继承项。复核已锁定的活动覆盖，保留原始明细。
+            foreach (var reference in references)
+            {
+                var detail = SqlRowStore.Text(reference, "control_detail");
+                if (string.IsNullOrWhiteSpace(detail)) continue;
+                try
+                {
+                    await ConfigurationSelectionRules.ValidateAsync(store, project, selection, detail, token);
+                }
+                catch (BusinessRuleException error)
+                {
+                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(reference, "config_page_id")} 的选择控件配置冲突。{error.Message}");
+                }
+            }
+        }
         if (SqlRowStore.Text(row, "control_kind") == "List" &&
             (context.IsCreate || context.SubmittedFields.Keys.Any(key =>
                 key is "control_kind" or "control_detail" or "link_config_page_id" or "link_config_table_id" or "join_table")))
