@@ -1639,6 +1639,66 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("", SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
     }
 
+    /// <summary>字段变更提交前用归一后的类型复核页面仍在使用的比较，失败保留原字段。</summary>
+    [Theory]
+    [InlineData("int64", "bigint", "score>=2147483648", "column_type", "int", "int32")]
+    [InlineData("int64", "bigint", "score=1", "logical_type", "string", "string")]
+    [InlineData("string", "nvarchar", "score='甲'", "control_kind", "FileLibrary", "string")]
+    [InlineData("int64", "bigint", "score=@parentId", "logical_type", "bool", "bool")]
+    public async Task Page_data_condition_rejects_incompatible_column_shape(string logical, string physical, string where,
+        string field, string replacement, string expectedType)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "score"), ("logical_type", logical), ("column_type", physical), ("control_kind", "Text")));
+        f.Get("config_page", 32)["where_sql"] = where;
+        var before = f.Snapshot();
+        Task<bool> Save() => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { [field] = replacement };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 63, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 63, patch));
+            return true;
+        });
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save());
+        Assert.Contains("页面 32", error.Message);
+        Assert.Contains("score", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 同名文字、其它表条件及已删除页均不是当前字段的有效引用。
+        f.Get("config_page", 32)["where_sql"] = "name='score'";
+        f.Get("config_page", 30)["where_sql"] = where;
+        f.Get("config_page", 34)["where_sql"] = where;
+        await Save();
+        Assert.Equal(expectedType, f.Get("config_column", 63)["logical_type"]);
+        Assert.Equal(replacement, f.Get("config_column", 63)[field]);
+        Assert.Equal("name='score'", f.Get("config_page", 32)["where_sql"]);
+    }
+
+    /// <summary>比较仍然成立时允许修改，且仅复核变更列对应的条件。</summary>
+    [Fact]
+    public async Task Page_data_condition_compatible_column_type_preserves_remaining_terms()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "score"), ("logical_type", "int64"), ("column_type", "bigint")));
+        const string where = "score BETWEEN 1 AND 9 AND name=@old_legacy_variable";
+        f.Get("config_page", 32)["where_sql"] = where;
+        await f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["column_type"] = "int" };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 63, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 63, patch));
+            return true;
+        });
+        Assert.Equal("int32", f.Get("config_column", 63)["logical_type"]);
+        Assert.Equal(where, f.Get("config_page", 32)["where_sql"]);
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

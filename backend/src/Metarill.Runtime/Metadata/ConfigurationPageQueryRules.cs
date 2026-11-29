@@ -41,26 +41,30 @@ internal static class ConfigurationPageQueryRules
         var columns = fieldsByName.ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
         try
         {
-            var syntax = FixedConditionPlan.Compile(definition, columns.Keys);
-            var conditions = new List<FixedConditionTerm>();
-            foreach (var term in syntax.Terms)
-            {
-                var column = columns[term.Field];
-                if (IsIdentityScope(term, column)) continue;
-                if (column.LogicalType.Equals("json", StringComparison.OrdinalIgnoreCase) ||
-                    ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind))
-                    throw InvalidCondition();
-                conditions.Add(term);
-            }
-            var fields = conditions.Select(term => term.Field).Distinct(StringComparer.Ordinal)
-                .ToDictionary(field => field, field => columns[field].LogicalType, StringComparer.Ordinal);
-            var fixedTerms = FixedConditionPlan.Compile(string.Join(" AND ", conditions.Select(term => term.ToDefinition())), fields.Keys);
-            _ = FixedConditionSqlPlan.Compile(fixedTerms, fields);
+            RequireTerms(FixedConditionPlan.Compile(definition, columns.Keys).Terms, columns);
         }
         catch (Exception error) when (error is not BusinessRuleException && error is (ArgumentException or InvalidOperationException or NotSupportedException))
         {
             throw InvalidCondition();
         }
+    }
+
+    /// <summary>保存或字段类型变更共用固定比较验证，项目和父键保留原标量类型要求。</summary>
+    private static void RequireTerms(IEnumerable<FixedConditionTerm> terms, IReadOnlyDictionary<string, ColumnMetadata> columns)
+    {
+        var conditions = new List<FixedConditionTerm>();
+        foreach (var term in terms)
+        {
+            var column = columns[term.Field];
+            if (column.LogicalType.Equals("json", StringComparison.OrdinalIgnoreCase) ||
+                ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind))
+                throw InvalidCondition();
+            if (!IsIdentityScope(term, column)) conditions.Add(term);
+        }
+        var fields = conditions.Select(term => term.Field).Distinct(StringComparer.Ordinal)
+            .ToDictionary(field => field, field => columns[field].LogicalType, StringComparer.Ordinal);
+        var fixedTerms = FixedConditionPlan.Compile(string.Join(" AND ", conditions.Select(term => term.ToDefinition())), fields.Keys);
+        _ = FixedConditionSqlPlan.Compile(fixedTerms, fields);
     }
 
     /// <summary>身份范围变量只允许等值且绑定原指定字段，账号值仍从生成应用的认证上下文获取。</summary>
@@ -72,13 +76,43 @@ internal static class ConfigurationPageQueryRules
         var variable = term.Values[0].Text.ToLowerInvariant();
         if (variable is "current_yz_project_id" or "parent_id" or "parentid")
         {
-            if ((column.ColumnName == "yz_project_id") != (variable == "current_yz_project_id"))
+            if ((column.ColumnName == "yz_project_id") != (variable == "current_yz_project_id") || !HasIdentityType(column))
                 throw InvalidCondition();
             return true;
         }
         if (!AccountConditionVariables.IsPageField(variable, column.ColumnName) || !IsAccountColumn(column))
             throw InvalidCondition();
         return false;
+    }
+
+    /// <summary>按变更后在当前事务中的列定义复核已用的条件，仅检查此次变更所涉及的比较项。</summary>
+    internal static async Task RequireValidAfterColumnShapeChangeAsync(SqlRowStore store, long project, long tableId,
+        TableMetadata table, string name, CancellationToken token)
+    {
+        if (table.IsFunctionTable == 1) return;
+        var pages = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
+            { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token))
+            .Where(page => !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "where_sql"))).ToArray();
+        if (pages.Length == 0) return;
+        var columns = (await ReadColumnsAsync(store, project, tableId, table, token))
+            .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
+        if (!columns.ContainsKey(name)) return;
+        foreach (var page in pages)
+        {
+            FixedConditionPlan syntax;
+            try { syntax = FixedConditionPlan.Compile(SqlRowStore.Text(page, "where_sql"), columns.Keys); }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+            {
+                // 不可解析的旧配置仍由页面编辑或生成入口报告。
+                continue;
+            }
+            if (!syntax.Fields.Contains(name, StringComparer.Ordinal)) continue;
+            try { RequireTerms(syntax.Terms.Where(term => term.Field == name), columns); }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                throw new BusinessRuleException($"页面 {SqlRowStore.Text(page, "id")} 的数据条件与字段 {name} 的新类型不兼容，请先调整条件。");
+            }
+        }
     }
 
     /// <summary>排序和数据条件共用活动页面的锁定快照，只将实际字段引用视为占用。</summary>
@@ -137,6 +171,10 @@ internal static class ConfigurationPageQueryRules
     internal static bool IsAccountColumn(ColumnMetadata column) =>
         column.ColumnName != "yz_project_id" && !IsJoined(column) && !ExactDataManageValues.IsSensitiveField(column.ColumnName) &&
         column.ControlKind is not ("FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList") &&
+        HasIdentityType(column);
+
+    /// <summary>页面身份条件绑定整数或文本 ID，类型沿生成查询的范围参数。</summary>
+    private static bool HasIdentityType(ColumnMetadata column) =>
         column.LogicalType.ToLowerInvariant() is ("id" or "long" or "bigint" or "int64" or "integer" or "int" or "int32" or "string" or "text" or "varchar");
 
     private static BusinessRuleException InvalidCondition() => new("页面数据条件无效，请核对字段、比较值及账号或父级变量。");

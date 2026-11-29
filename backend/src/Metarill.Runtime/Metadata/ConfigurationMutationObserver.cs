@@ -185,6 +185,10 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         if (!string.Equals(type, originalType, StringComparison.Ordinal)) normalization["logical_type"] = type;
         if (normalization.Count > 0 && await store.UpdateAsync("config_column", context.RecordId, normalization, token) != 1)
             throw new InvalidOperationException("同步字段类型与精度失败。");
+        if (!context.IsCreate && context.SubmittedFields.Keys.Any(key =>
+            key is "logical_type" or "column_type" or "control_kind" or "is_join_column"))
+            await ConfigurationPageQueryRules.RequireValidAfterColumnShapeChangeAsync(store, project, tableId,
+                MetadataRepository.DecodeRow<TableMetadata>(tables[0]), column, token);
         await SynchronizeColumnValuesAsync(row,references,context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal),token);
     }
 
