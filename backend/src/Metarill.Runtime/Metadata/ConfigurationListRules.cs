@@ -16,7 +16,7 @@ internal static class ConfigurationListRules
 
     /// <summary>解析表级及页面覆盖。仅受信任的模板版本目录无需业务目标表。</summary>
     internal static async Task<ListConfigurationTarget?> ValidateAsync(SqlRowStore store, long project,
-        ColumnMetadata source, string? pageDetail, CancellationToken token)
+        ColumnMetadata source, string? pageDetail, CancellationToken token, RelationConditionFormScope? formScope = null)
     {
         if (ReadDefinition(source, pageDetail) is not { } definition) return null;
         var target = await ResolveTargetAsync(store, project, source, definition, token);
@@ -32,8 +32,8 @@ internal static class ConfigurationListRules
         RequireOrderFields(target, columns, definition.Order);
         var condition = await EffectiveWhereAsync(store, project, target, definition, token);
         if (condition.Length > 0)
-            ConfigurationRelationConditions.RequireValid(target, ConfigurationPageQueryRules.QueryableColumns(target, columns),
-                source.ColumnName, "下拉列表", condition);
+            await ConfigurationRelationConditions.RequireValidAsync(store, project, target,
+                ConfigurationPageQueryRules.QueryableColumns(target, columns), source, "下拉列表", condition, token, formScope);
         return new(target, definition.NameField);
     }
 

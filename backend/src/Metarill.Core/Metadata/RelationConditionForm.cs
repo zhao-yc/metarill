@@ -7,7 +7,7 @@ public static class RelationConditionForm
 
     /// <summary>路径只接受当前对象的属性或以原表名为首段的属性。</summary>
     public static bool MatchesOwner(string[] path, string tableName) =>
-        path.Length == 1 || path.Length == 2 && path[0] == MetadataNames.Camel(tableName);
+        path.Length == 1 || path.Length == 2 && tableName.Trim('_').Length > 0 && path[0] == MetadataNames.Camel(tableName);
 
     /// <summary>整数宽度可不同，表单变量和候选比较列必须使用同类参数。</summary>
     public static bool TypesMatch(string source, string target) =>

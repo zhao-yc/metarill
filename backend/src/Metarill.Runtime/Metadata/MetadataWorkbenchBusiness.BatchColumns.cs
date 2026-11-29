@@ -72,22 +72,34 @@ public sealed partial class MetadataWorkbenchBusiness
             SqlRowStore.Id(scope.Table, "is_function_table") == 0;
         var rows = BatchColumnParser.Parse(SqlRowStore.Id(scope.Table), content, hasPhysicalSchema);
         var names=scope.Columns.Select(row=>SqlRowStore.Text(row,"column_name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows.Where(row => names.Contains(row.ColumnName)))
+            BatchColumnParser.Error(row, "columnName", "ALREADY_EXISTS", "数据库字段名已存在于当前表");
+        var owner = MetadataRepository.DecodeRow<TableMetadata>(scope.Table);
+        // 在第一行校验前纳入同批已解析字段，关联行可以引用排在它后面的表单字段。
+        var formScope = new RelationConditionFormScope(owner, scope.Columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>)
+            .Concat(rows.Where(row => row.Errors.Count == 0).Select(row => new ColumnMetadata
+            {
+                ColumnName = row.ColumnName, LogicalType = row.LogicalType, ControlKind = row.ControlKind
+            })).ToArray());
         var actor=authorization.RequireAdministrator();
         var tables=await store.ReadForUpdateAsync("config_table",new Dictionary<string,object?>{{"yz_project_id",long.Parse(actor.ProjectId)}},cancellationToken);
         var columnCache=new Dictionary<long,List<Dictionary<string,object?>>>();
         foreach(var row in rows)
         {
-            if(names.Contains(row.ColumnName))BatchColumnParser.Error(row,"columnName","ALREADY_EXISTS","数据库字段名已存在于当前表");
             if (ConfigurationSelectionRules.Applies(row.ControlKind))
             {
                 if (row.Errors.Count == 0)
                 {
                     try
                     {
-                        var column = new ColumnMetadata { ControlKind = row.ControlKind, ControlDetail = row.ControlDetail };
+                        var column = new ColumnMetadata
+                        {
+                            ColumnName = row.ColumnName, LogicalType = row.LogicalType,
+                            ControlKind = row.ControlKind, ControlDetail = row.ControlDetail
+                        };
                         column.Extra["joinTable"] = JsonSerializer.SerializeToElement(row.JoinTable);
                         var selectionTarget = await ConfigurationSelectionRules.ValidateAsync(store, long.Parse(actor.ProjectId, CultureInfo.InvariantCulture),
-                            column, null, cancellationToken);
+                            column, null, cancellationToken, formScope);
                         if (row.JoinTable.Length > 0)
                             row.LinkTableId = long.Parse(selectionTarget.Id, CultureInfo.InvariantCulture);
                     }
@@ -102,7 +114,7 @@ public sealed partial class MetadataWorkbenchBusiness
             if (row.ControlKind == "List")
             {
                 if (row.Errors.Count == 0)
-                    await PrepareListColumnAsync(row, long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), cancellationToken);
+                    await PrepareListColumnAsync(row, long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), formScope, cancellationToken);
                 continue;
             }
 
@@ -119,7 +131,7 @@ public sealed partial class MetadataWorkbenchBusiness
                     try
                     {
                         var checkboxTarget = await ConfigurationCheckboxRules.ValidateAsync(store, long.Parse(actor.ProjectId, CultureInfo.InvariantCulture),
-                            MetadataRepository.DecodeRow<TableMetadata>(scope.Table), column, null, cancellationToken);
+                            owner, column, null, cancellationToken, formScope);
                         if (row.JoinTable.Length > 0 && checkboxTarget is not null)
                             row.LinkTableId = long.Parse(checkboxTarget.Id, CultureInfo.InvariantCulture);
                     }
@@ -146,7 +158,7 @@ public sealed partial class MetadataWorkbenchBusiness
             if(!columns.Any(column=>SqlRowStore.Text(column,"column_name")==nameField&&SqlRowStore.Text(column,"yz_project_id")==actor.ProjectId)){BatchColumnParser.Error(row,"controlDetail","INVALID_RELATION","关联显示字段不存在于当前项目目标表");continue;}
             row.LinkTableId=id;row.JoinTable=SqlRowStore.Text(target,"table_name");
         }
-        await ValidateBatchCascadeColumnsAsync(scope.Columns, rows, MetadataRepository.DecodeRow<TableMetadata>(scope.Table),
+        await ValidateBatchCascadeColumnsAsync(scope.Columns, rows, owner,
             hasPhysicalSchema, cancellationToken);
 
         // 保存沿用同一事务中核对的最大排序号，预检为首条超限输入返回行错误。
@@ -159,7 +171,8 @@ public sealed partial class MetadataWorkbenchBusiness
     }
 
     /// <summary>批量保存补齐已核实的目标表，保留原 pageId、排序和清空键。</summary>
-    private async Task PrepareListColumnAsync(BatchColumnPreviewRow row, long project, CancellationToken token)
+    private async Task PrepareListColumnAsync(BatchColumnPreviewRow row, long project, RelationConditionFormScope formScope,
+        CancellationToken token)
     {
         var source = new ColumnMetadata
         {
@@ -168,7 +181,7 @@ public sealed partial class MetadataWorkbenchBusiness
         source.Extra["joinTable"] = JsonSerializer.SerializeToElement(row.JoinTable);
         try
         {
-            var target = await ConfigurationListRules.ValidateAsync(store, project, source, null, token)
+            var target = await ConfigurationListRules.ValidateAsync(store, project, source, null, token, formScope)
                 ?? throw new BusinessRuleException("普通批量字段不能声明平台固定目录。");
             if (row.JoinTable.Length > 0 && row.JoinTable != target.Table.TableName)
                 throw new BusinessRuleException("下拉列表关联表与目标数据表不一致。");

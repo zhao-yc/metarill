@@ -13,7 +13,7 @@ internal static class ConfigurationCheckboxRules
 
     /// <summary>校验表级和有效页面定义，确保页面覆盖仍指向同一业务表。</summary>
     internal static async Task<TableMetadata?> ValidateAsync(SqlRowStore store, long project, TableMetadata owner,
-        ColumnMetadata source, string? overlay, CancellationToken token)
+        ColumnMetadata source, string? overlay, CancellationToken token, RelationConditionFormScope? formScope = null)
     {
         if (!source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) || source.LogicalType != "string")
             throw Error("来源必须为字符串 _ids 字段。");
@@ -34,7 +34,8 @@ internal static class ConfigurationCheckboxRules
         if (!queryable.Any(column => column.Id == display.Id) || ArrayFieldControl.UsesJsonArray(display.LogicalType, display.ControlKind))
             throw Error("显示字段必须为实际可读取的单值字段：" + effective.NameField);
         ConfigurationSortRules.RequireFields(queryable, effective.OrderBy, "数据库复选");
-        ConfigurationRelationConditions.RequireValid(target, queryable, source.ColumnName, "数据库复选", effective.WhereSql);
+        await ConfigurationRelationConditions.RequireValidAsync(store, project, target, queryable, source, "数据库复选",
+            effective.WhereSql, token, formScope);
         return target;
     }
 

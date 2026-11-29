@@ -53,15 +53,14 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
                 !value.Text.StartsWith(RelationConditionForm.Prefix, StringComparison.Ordinal)) continue;
             var path = value.Text[RelationConditionForm.Prefix.Length..].Split('.');
             if (!RelationConditionForm.MatchesOwner(path, owner.TableName)) continue;
-            var changesFormField = changesSource && path[^1] == MetadataNames.Camel(name);
+            var changesFormField = changesSource && path[^1] == ConfigurationRelationConditions.FormPropertyName(name);
             if (!changesFormField && (!changesTarget || term.Field != name)) continue;
             var formField = changesFormField ? formFields.GetValueOrDefault(name) :
-                formFields.Values.FirstOrDefault(field => MetadataNames.Camel(field.ColumnName) == path[^1]);
+                formFields.Values.FirstOrDefault(field => ConfigurationRelationConditions.FormPropertyName(field.ColumnName) == path[^1]);
             // 未找到的旧表单引用仍由生成器报告，只阻止本次编辑造成的改型冲突。
             if (formField is null) continue;
             var targetField = targetFields[term.Field];
-            if (ArrayFieldControl.UsesJsonArray(formField.LogicalType, formField.ControlKind) ||
-                !RelationConditionForm.TypesMatch(formField.LogicalType, targetField.LogicalType))
+            if (!ConfigurationRelationConditions.CanCompareFormField(formField, targetField))
                 return $"{label}附加条件的表单字段 {formField.ColumnName} 与目标字段 {targetField.ColumnName} 改型后类型不兼容";
         }
         return null;

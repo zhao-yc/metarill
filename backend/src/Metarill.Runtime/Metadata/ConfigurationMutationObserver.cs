@@ -162,6 +162,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         if (ConfigurationSelectionRules.Applies(controlKind) && bindingChanged)
         {
             var selection = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+            selection.LogicalType = type;
             await ValidateRelationOptionsAsync(references, "选择控件",
                 detail => ConfigurationSelectionRules.ValidateAsync(store, project, selection, detail, token));
         }

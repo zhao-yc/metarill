@@ -212,7 +212,7 @@ internal static class ConfigurationSelectionRules
 
     /// <summary>在调用方的项目事务中检查活动目标页、目标表及显示字段，返回已核实的表归属。</summary>
     internal static async Task<TableMetadata> ValidateAsync(SqlRowStore store, long project,
-        ColumnMetadata source, string? overlay, CancellationToken token)
+        ColumnMetadata source, string? overlay, CancellationToken token, RelationConditionFormScope? formScope = null)
     {
         var pageType = SelectionControlDetail.TargetPageType(source.ControlKind) ?? throw new InvalidOperationException("选择控件类型未知。");
         var linkedPage = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
@@ -259,7 +259,8 @@ internal static class ConfigurationSelectionRules
         {
             var queryable = ConfigurationPageQueryRules.QueryableColumns(target, columns);
             ConfigurationSortRules.RequireFields(queryable, detail.OrderBy, "选择页");
-            ConfigurationRelationConditions.RequireValid(target, queryable, source.ColumnName, "选择页", detail.WhereSql);
+            await ConfigurationRelationConditions.RequireValidAsync(store, project, target, queryable, source, "选择页",
+                detail.WhereSql, token, formScope);
         }
         return target;
 

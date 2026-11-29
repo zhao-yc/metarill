@@ -1803,6 +1803,98 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(Detail(condition), binding["control_detail"]);
     }
 
+    /// <summary>候选附加条件的来源类型在工作台和普通配置保存时都能提前提示。</summary>
+    [Theory]
+    [InlineData("List", 0, "table")]
+    [InlineData("List", 0, "page")]
+    [InlineData("List", 0, "batch")]
+    [InlineData("SelectPage", 1, "table")]
+    [InlineData("SelectPage", 1, "page")]
+    [InlineData("SelectPage", 1, "batch")]
+    [InlineData("MultiSelectPage", 2, "table")]
+    [InlineData("MultiSelectPage", 2, "page")]
+    [InlineData("MultiSelectPage", 2, "batch")]
+    [InlineData("MultiCheckBoxDatabase", 0, "table")]
+    [InlineData("MultiCheckBoxDatabase", 0, "page")]
+    [InlineData("MultiCheckBoxDatabase", 0, "batch")]
+    public async Task Relation_form_configuration_checks_declared_operand_before_commit(string kind, int pageType, string entry)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Get("config_page", 32)["type"] = pageType;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "score"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "form_rank"), ("logical_type", "string")));
+        f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "approved_rank"), ("logical_type", "int32")));
+        // 同名目标字段不属于来源表单，不能用来证明表单参数类型。
+        f.Add("config_column", Row(("id", 66L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "form_rank"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 67L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "_"), ("logical_type", "string")));
+        var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        var physical = multiple ? "nvarchar" : "bigint";
+        var name = multiple ? "department_ids" : "department_id";
+        var source = f.Get("config_column", 20);
+        source["column_name"] = name;
+        source["control_kind"] = kind;
+        source["logical_type"] = multiple ? "string" : "int64";
+        source["column_type"] = physical;
+        string Detail(string whereSql) => JsonSerializer.Serialize(new { tableId = "11", pageId = "32", whereSql });
+        source["control_detail"] = Detail("score>=1");
+        var before = f.Snapshot();
+        if (entry == "batch")
+        {
+            var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+            JsonElement Request(string candidate, string pendingType) => JsonSerializer.SerializeToElement(new { config_table_id = "10",
+                content = JsonSerializer.Serialize(new object[] {
+                    new { name = "部门", columnName = "chosen_" + name, columnType = physical, columnLength = multiple ? "500" : "",
+                        controlKind = kind, controlDetail = JsonSerializer.Deserialize<JsonElement>(Detail(candidate)) },
+                    new { name = "本批顺序", columnName = "pending_rank", columnType = pendingType, controlKind = "Text" }
+                }) });
+            foreach (var (request, field) in new[] {
+                (Request("score=@formParameters.formRank", "int"), "form_rank"),
+                (Request("score=@formParameters.actualTable.pendingRank", "nvarchar"), "pending_rank")
+            })
+            {
+                var preview = await workbench.PreviewBatchColumnsAsync(request);
+                Assert.False(preview.Valid);
+                var error = Assert.Single(preview.Rows[0].Errors);
+                Assert.Equal("controlDetail", error.Field);
+                Assert.Contains(field, error.Message);
+                Assert.Contains("score", error.Message);
+                await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(request));
+                Assert.Equal(before, f.Snapshot());
+            }
+            var valid = Request("score=@formParameters.actualTable.pendingRank", "int");
+            Assert.True((await workbench.PreviewBatchColumnsAsync(valid)).Valid);
+            await workbench.SaveBatchColumnsAsync(valid);
+            Assert.Contains(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == "pending_rank");
+            return;
+        }
+
+        var (table, id) = entry == "page" ? ("config_page_column", 40L) : ("config_column", 20L);
+        Task<bool> Save(string condition) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = Detail(condition) };
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+            return true;
+        });
+        var conflict = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("score=@formParameters.actualTable.formRank"));
+        Assert.Contains("form_rank", conflict.Message);
+        Assert.Contains("score", conflict.Message);
+        Assert.Equal(before, f.Snapshot());
+        var wrongOwner = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("score=@formParameters.department.approvedRank"));
+        Assert.Contains("当前表", wrongOwner.Message);
+        Assert.Equal(before, f.Snapshot());
+        var good = "score=@formParameters.approvedRank";
+        await Save(good);
+        Assert.Equal(Detail(good), f.Get(table, id)["control_detail"]);
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]
