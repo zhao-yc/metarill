@@ -58,7 +58,7 @@ internal static class LegacyPageRequestRenderer
 """;
     }
 
-    /// <summary>只在原页面入口还原零行提示，导入和其他调用方继续处理原执行失败。</summary>
+    /// <summary>只在原页面入口还原标准写入失败提示，导入和其他调用方继续处理原执行失败。</summary>
     internal static string WriteReply(string result, string serviceCall) => $$"""
         try
         {

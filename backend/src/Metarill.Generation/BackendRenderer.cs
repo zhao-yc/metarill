@@ -1322,12 +1322,22 @@ public partial class {{table.Name}}Service
     /// <summary>固定角色名称只在受限读取后进入VO，不新增实体写入字段。</summary>
     private static string RoleResult(GenerationModel model, TableModel table, PageModel page,string operation)
     {
-        var expression=NonRedundantReadCompilation.Requires(model,table)?$"await {((ExactDataManageCompilation.Declared(page) || page.Condition is not null) && operation is "create" or "update" or "copy"?"MutationResult":operation is "create" or "update" or "copy"?"ReadDetail":"Detail")}{page.Source.Id}Async(entity.Id,parentId,actor,cancellationToken{(!ExactDataManageCompilation.Declared(page)&&page.Condition is null&&operation is "create" or "update" or "copy"?",true":"")}) ?? throw new InvalidOperationException(\"写入后的读取范围不一致。\")" : FixedRoleCheckboxCompilation.ForPage(model,table,page) is null && (FixedRoleAdminNameCompilation.ForPage(model,table,page) is not {} admin || !FixedRoleAdminNameCompilation.Used(page,admin,operation)) ? $"{page.Name}Vo.FromEntity(entity)" : "("+ProjectResults(model,table,page,"[entity]",operation)+")[0]";
+        if (NonRedundantReadCompilation.Requires(model,table))
+        {
+            // 非冗余详情已有独立入口，此处写后回显沿用当前读或已授权的窄回执。
+            var dedicatedReceipt = ExactDataManageCompilation.Declared(page) || page.Condition is not null;
+            var method = dedicatedReceipt ? "MutationResult" : "ReadDetail";
+            var currentRead = dedicatedReceipt ? "" : ",true";
+            return $"await {method}{page.Source.Id}Async(entity.Id,parentId,actor,cancellationToken{currentRead}) ?? throw RecordWriteRejectedException.MissingReadBack()";
+        }
+        var expression = FixedRoleCheckboxCompilation.ForPage(model,table,page) is null &&
+            (FixedRoleAdminNameCompilation.ForPage(model,table,page) is not {} admin || !FixedRoleAdminNameCompilation.Used(page,admin,operation))
+            ? $"{page.Name}Vo.FromEntity(entity)" : "("+ProjectResults(model,table,page,"[entity]",operation)+")[0]";
         // 业务按钮是独立授权来源，回显不得重新索取普通update/query权；客户端没有此选择槽。
         if(operation=="update"&&BusinessRecordButtons(model,page).Count>0&&FixedRoleCheckboxCompilation.ForPage(model,table,page) is null
             &&FixedRoleAdminNameCompilation.ForPage(model,table,page) is {} buttonAdmin&&FixedRoleAdminNameCompilation.Used(page,buttonAdmin,operation))
             expression="(businessButtonId is null ? "+expression+" : await ProjectButtonRoleAdminName"+page.Source.Id+"Async(entity,businessButtonId,actor,cancellationToken))";
-        return NonRedundantReadCompilation.Requires(model,table)?expression:CascadeTreeViewRenderer.One(model,table,page,expression,operation);
+        return CascadeTreeViewRenderer.One(model,table,page,expression,operation);
     }
     /// <summary>页读取和写回执共享整页名称计划，避免单个入口遗漏或逐行补名。</summary>
     private static string ProjectResults(GenerationModel model,TableModel table,PageModel page,string entities,string operation)

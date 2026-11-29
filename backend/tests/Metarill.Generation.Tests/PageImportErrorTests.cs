@@ -226,6 +226,96 @@ public partial class CustomerService
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>分别走普通当前读和固定条件页的窄回执，验证三种写入后的空结果在同一事务被拒绝。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Actual_nonredundant_page_write_rolls_back_on_missing_readback(bool fixedCondition)
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-record-write-errors");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        const string ns = "Example.MissingWriteReceipt";
+        try
+        {
+            var catalog = GeneratorTests.Catalog();
+            catalog.ConfigTables[0].IsRongyu = 0;
+            foreach (var idColumn in catalog.ConfigColumns.Where(column => column.LogicalType == "id"))
+                idColumn.LogicalType = "int64";
+            catalog.ConfigColumns.AddRange([
+                new() { Id = "16", ConfigTableId = "1", ColumnName = "insert_manager_id", LogicalType = "int64" },
+                new() { Id = "17", ConfigTableId = "1", ColumnName = "insert_manager_real_name", LogicalType = "string" }
+            ]);
+            var page = catalog.ConfigPages[0];
+            page.IsCopy = 1;
+            page.IsImport = 1;
+            if (fixedCondition) page.WhereSql += " AND name <> '其它记录'";
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var probe = new OfflineOrm { FoundRecord = true };
+            var transport = new DerivedRuleRecordGenerationTests.Transport(new Dictionary<string, string>()) { HasRow = false };
+            using var session = new DatabaseSession(new(), probe.Orm, transport);
+            var mapper = Activator.CreateInstance(assembly.GetType(ns + ".Generated.Mappers.CustomerMapper", true)!, session);
+            var serviceType = assembly.GetType(ns + ".Generated.Services.CustomerService", true)!;
+            Assert.Equal(fixedCondition, serviceType.GetMethod("MutationResult101Async", BindingFlags.NonPublic | BindingFlags.Instance) is not null);
+            var service = Activator.CreateInstance(serviceType, session, mapper, new SnowflakeIdGenerator(866),
+                Array.Empty<IRecordMutationObserver>(), Array.Empty<IRecordMutationGuard>())!;
+            var actor = new RuntimeActor(1, "离线写入回执", true, catalog.YzProjectId, "1");
+            var type = assembly.GetType(ns + ".Generated.Controllers.CustomerPage101Controller", true)!;
+            var controller = (ControllerBase)Activator.CreateInstance(type, service, new PageAuthorization(actor))!;
+            using var services = new ServiceCollection().AddOptions().BuildServiceProvider();
+            controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } };
+            const long id = 9007199254740993L;
+            using var create = JsonDocument.Parse("""{"name":"测试新增"}""");
+            using var update = JsonDocument.Parse("""{"id":"9007199254740993","name":"测试修改"}""");
+            Task Call(string method, object argument) => (Task)type.GetMethod(method)!
+                .Invoke(controller, [argument, null, CancellationToken.None])!;
+
+            foreach (var (method, argument) in new (string, object)[] { ("Add", create.RootElement), ("Update", update.RootElement), ("Copy", id) })
+            {
+                var call = Call(method, argument);
+                await call;
+                var response = JsonSerializer.SerializeToElement(call.GetType().GetProperty("Result")!.GetValue(call),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                Assert.Equal(500, response.GetProperty("code").GetInt32());
+                Assert.Equal("保存后记录读取失败", response.GetProperty("msg").GetString());
+                Assert.Equal(JsonValueKind.Null, response.GetProperty("data").ValueKind);
+                Assert.Empty(response.GetProperty("map").EnumerateObject());
+            }
+            Assert.Equal(2, probe.Inserts);
+            Assert.Equal(1, probe.Updates);
+            Assert.Equal(3, transport.Rollbacks);
+            Assert.Equal(0, transport.Commits);
+            Assert.Equal(3, transport.Commands.Count);
+            Assert.All(transport.Commands, read =>
+            {
+                Assert.EndsWith(" FOR SHARE", read.Sql);
+                Assert.Contains("`yz_project_id`", read.Sql);
+                Assert.Contains("`id`", read.Sql);
+            });
+
+            if (!fixedCondition)
+            {
+                // 同一回读缺失只在原 Web 写入口展示，Excel 继续返回行级执行错误。
+                var requestType = assembly.GetType(ns + ".Generated.DTOs.CustomerPage101ImportRequest", true)!;
+                var request = JsonSerializer.Deserialize("""{"requestJson":[{"名称":"测试导入"}]}""",
+                    requestType, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                var failure = await Assert.ThrowsAsync<PageImportException>(() => (Task)serviceType.GetMethod("Import101Async")!
+                    .Invoke(service, [request, actor, CancellationToken.None])!);
+                Assert.False(failure.IsInputError);
+                Assert.Equal("导入第1行执行失败。", failure.Message);
+                Assert.IsType<RecordWriteRejectedException>(failure.InnerException);
+            }
+
+            var rolls = transport.Rollbacks;
+            var unexpected = new IOException("离线回读失败");
+            transport.OnRootRead = () => throw unexpected;
+            Assert.Same(unexpected, await Assert.ThrowsAsync<IOException>(() => Call("Add", create.RootElement)));
+            Assert.Equal(rolls + 1, transport.Rollbacks);
+            Assert.Equal(0, transport.Commits);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     private sealed class PageAuthorization(RuntimeActor actor) : IRuntimeAuthorization
     {
         internal List<string> Operations { get; } = [];
