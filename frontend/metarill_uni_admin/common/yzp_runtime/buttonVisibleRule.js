@@ -374,15 +374,34 @@ function decimalFormValue(value, asText = false) {
 	return (sign < 0 ? '-' : '') + magnitude
 }
 
-/** 详情信封及其他字段沿用默认解析，只恢复当前记录顶层已发布的小数。 */
-function readDecimalDetailResponse(text, fields) {
+/** 只恢复已发布的顶层标量，嵌套字段和空值沿用默认解析。 */
+function restoreDecimalFields(record, exact, fields) {
+	if (!record || !exact) return
+	for (const [field, asText] of fields) {
+		const value = record[field]
+		if (Object.prototype.hasOwnProperty.call(record, field) && (typeof value === 'number' || asText && typeof value === 'string'))
+			record[field] = decimalFormValue(exact[field], asText)
+	}
+}
+
+/** 原详情、分页及已选回读均保留原信封，只处理生成器已发布的数值位置。 */
+function readDecimalResponse(text, { fields, shape, sums = [] }) {
 	const response = JSON.parse(text)
-	if (response?.code !== 200 || !response.data || Array.isArray(response.data)) return response
-	const exact = parseJsonWithExactNumbers(text).data
-	for (const [field, asText] of Object.entries(fields)) {
-		const value = response.data[field]
-		if (Object.prototype.hasOwnProperty.call(response.data, field) && (typeof value === 'number' || asText && typeof value === 'string'))
-			response.data[field] = decimalFormValue(exact[field], asText)
+	if (response?.code !== 200 || !response.data) return response
+	const exact = parseJsonWithExactNumbers(text)
+	const columns = Object.entries(fields)
+	if (!shape) {
+		if (!Array.isArray(response.data)) restoreDecimalFields(response.data, exact.data, columns)
+		return response
+	}
+	const records = shape === 'page' ? response.data.records : response.data
+	const exactRecords = shape === 'page' ? exact.data.records : exact.data
+	if (Array.isArray(records)) {
+		for (const [index, record] of records.entries()) restoreDecimalFields(record, exactRecords[index], columns)
+	}
+	const totalFields = [['currentPage', false], ['total', false]]
+	for (const field of sums) {
+		restoreDecimalFields(response.map?.statistics?.[field], exact.map?.statistics?.[field], totalFields)
 	}
 	return response
 }
@@ -412,5 +431,5 @@ export {
 	serializeEditorRule,
 	evaluateRule,
 	decimalFormValue,
-	readDecimalDetailResponse
+	readDecimalResponse
 }

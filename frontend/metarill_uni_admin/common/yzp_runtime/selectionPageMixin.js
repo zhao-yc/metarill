@@ -13,7 +13,7 @@ function selectedIds(value) {
 }
 
 /** 仅type=2生成页使用的选择草稿；端点来自固定生成页面，不写入业务实体。 */
-export function createSelectionPageMixin(endpoint, requiresParent = false) {
+export function createSelectionPageMixin(endpoint, requiresParent = false, decimalFields) {
  return {
   props: { selectedIds: { type: [Array, String], default: () => [] }, selectedNames: { type: [Array, String], default: () => [] }, selectedNameField: { type: String, default: 'name' } },
   data() { return { selectedDraftIds: [], selectedRows: [], showSelectedOnly: false, selectionBusy: false, selectionReady: false, selectionError: '' } },
@@ -64,6 +64,7 @@ export function createSelectionPageMixin(endpoint, requiresParent = false) {
     if (requiresParent && !parentId) { failure('为避免数据丢失，请先保存当前页面的数据。'); return }
     this.selectionBusy = true; this.selectionReady = false; this.selectionError = ''; this.selectedRows = []
     const options = { url: endpoint + '/selection/selected', method: 'POST', sendSessionId: true, data: { parentId: parentId || null, selectedIds: ids }, isCurrent: current,
+     ...(decimalFields ? { decimalResponse: { shape: 'selection', fields: decimalFields } } : {}),
      success: response => {
       if (!current()) return
       if (response.code !== 200 || !Array.isArray(response.data)) { failure(response.msg); return }

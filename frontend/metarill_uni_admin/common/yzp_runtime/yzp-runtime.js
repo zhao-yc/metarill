@@ -1,7 +1,7 @@
 import { generationDownloadRequest, downloadGeneration } from './generationDownload';
 import { mergeListRowAfterSave as mergeSavedRow } from './listPageRuntime';
 import utils from "../utils";
-import { evaluateRule as evaluateButtonVisibleRuleCore, decimalFormValue, readDecimalDetailResponse } from "./buttonVisibleRule";
+import { evaluateRule as evaluateButtonVisibleRuleCore, decimalFormValue, readDecimalResponse } from "./buttonVisibleRule";
 import {
 	cropImageFile
 } from "./imageUploadCropper";
@@ -870,7 +870,7 @@ var yzp = {
 	request(obj) {
 		const url = getApp().globalData.environment.base_url + obj.url;
 		const path = String(obj.url).split(/[?#]/)[0];
-		const decimalFields = obj.decimalResponseFields;
+		const decimalResponse = obj.decimalResponse || (obj.decimalResponseFields && { fields: obj.decimalResponseFields });
 		const header = Object.assign({}, obj.header || {});
 		const timeout = Number.isFinite(Number(obj.timeout)) && Number(obj.timeout) > 0 ? Number(obj.timeout) : 60000;
 		if (uni.getStorageSync("sysParams")) {
@@ -924,9 +924,9 @@ var yzp = {
 					return;
 				}
 				if (phase === 'success') {
-					// 已生成的详情请求读取 JSON 原文，避免 SDK 在回调前舍入小数。
-					if (decimalFields && typeof data === 'string') {
-						try { data = readDecimalDetailResponse(data, decimalFields); }
+					// 已发布的精确数值请求读取 JSON 原文，避免 SDK 在回调前舍入小数。
+					if (decimalResponse && typeof data === 'string') {
+						try { data = readDecimalResponse(data, decimalResponse); }
 						catch { data = null; }
 					}
 					if (data == null) {
@@ -978,7 +978,7 @@ var yzp = {
 				url,
 				// 生成清单裁剪标准写入 DTO；客户端适配不替代服务端白名单与权限校验。
 				data: filterPageWriteData(path, obj.method || 'GET', utils.isBlank(obj.data) ? {} : obj.data),
-				dataType: decimalFields ? 'text' : obj.dataType || 'json',
+				dataType: decimalResponse ? 'text' : obj.dataType || 'json',
 				header,
 				method: obj.method || 'GET',
 				timeout,

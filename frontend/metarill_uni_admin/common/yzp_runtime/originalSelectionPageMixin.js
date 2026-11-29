@@ -12,9 +12,9 @@ function validateOriginalIds(value) {
 }
 
 /** 原列表只保留selectedList/isSelectAll/chkChange接口；内部桥接已验证的完整同权回读，不改变组件和工具栏。 */
-export function createOriginalSelectionPageMixin(endpoint, requiresParent = false) {
+export function createOriginalSelectionPageMixin(endpoint, requiresParent = false, decimalFields) {
  return {
-  mixins: [createSelectionPageMixin(endpoint, requiresParent)],
+  mixins: [createSelectionPageMixin(endpoint, requiresParent, decimalFields)],
   data() { return { selectedList: [], isSelectAll: false } },
   computed: {
    records() { return this.list },

@@ -12,8 +12,8 @@ const writeFilterSource = await readFile(new URL('../common/yzp_runtime/pageWrit
 const { createPageWriteFilter } = await import('data:text/javascript;base64,' + Buffer.from(writeFilterSource).toString('base64'))
 const writeSchema = JSON.parse(await readFile(new URL('../common/yzp_runtime/page-write-schema.generated.json', import.meta.url), 'utf8'))
 const rulesSource = await readFile(new URL('../common/yzp_runtime/buttonVisibleRule.js', import.meta.url), 'utf8')
-const { readDecimalDetailResponse } = new Function(
-	rulesSource.replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '') + ';return {readDecimalDetailResponse}')()
+const { readDecimalResponse } = new Function(
+	rulesSource.replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '') + ';return {readDecimalResponse}')()
 
 /** 使用真实请求封装和可控时钟，模拟 H5 加载框内部的延迟显示、关闭。 */
 function createFixture({ startError = false, loggedIn = true, abortCallbacks = true, document } = {}) {
@@ -80,7 +80,7 @@ function createFixture({ startError = false, loggedIn = true, abortCallbacks = t
 	}
 	const context = vm.createContext({
 		...relationRuntime,
-		readDecimalDetailResponse,
+		readDecimalResponse,
 		filterPageWriteData: createPageWriteFilter(writeSchema),
 		uni,
 		document,
@@ -123,6 +123,17 @@ test('详情小数从真实请求原文精确回显，其他请求、错误和�
 	f.runtime.request({ url: route, decimalResponseFields: fields, success: () => assert.fail('无效信封不能回填记录') })
 	f.finish(3, 'success', { data: '{' })
 	assert.equal(f.dialogs.at(-1).content, '接口返回内容为空')
+})
+
+test('分页原文只恢复已发布行字段和精确合计，页码、比例与浮点沿用原格式', () => {
+	const f = createFixture()
+	let response
+	f.runtime.request({ url: '/admin/auto/customer/101/page', method: 'POST',
+		decimalResponse: { shape: 'page', fields: { amount: false }, sums: ['amount', 'quantity'] }, success: value => { response = value } })
+	assert.equal(f.requests[0].options.dataType, 'text')
+	f.finish(0, 'success', { data: '{"code":200,"data":{"records":[{"id":"1","amount":9007199254740993.51,"quantity":"9007199254740993"},{"id":"2","amount":null}],"pages":1,"total":2},"map":{"statistics":{"amount":{"currentPage":0,"total":9007199254740993.51},"quantity":{"total":9007199254740993},"ratio":{"total":12.34},"score":{"total":1e100}}}}' })
+	assert.deepEqual(response.data, { records: [{ id: '1', amount: '9007199254740993.51', quantity: '9007199254740993' }, { id: '2', amount: null }], pages: 1, total: 2 })
+	assert.deepEqual(response.map.statistics, { amount: { currentPage: 0, total: '9007199254740993.51' }, quantity: { total: '9007199254740993' }, ratio: { total: 12.34 }, score: { total: 1e100 } })
 })
 
 test('快速完成的请求取消待显示任务，不出现迟到的加载框', () => {

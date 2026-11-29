@@ -40,11 +40,11 @@ public sealed class GeneratedUniappTests
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
     }
 
-    /// <summary>执行两种存储模式的原详情新增、回显与更新，使用真实 JSON 数字输入。</summary>
+    /// <summary>执行两种存储模式的原详情写入、列表统计和已选回读，使用真实 JSON 数字输入。</summary>
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
-    public async Task Generated_decimal_detail_roundtrips_precise_values(int storage)
+    public async Task Generated_decimal_pages_roundtrip_precise_values(int storage)
     {
         var catalog = Catalog();
         catalog.ConfigTables.Single(table => table.Id == "1").IsRongyu = storage;
@@ -52,12 +52,17 @@ public sealed class GeneratedUniappTests
         var relationColumns = new[] { "20", "21", "22" };
         catalog.ConfigPageColumns.RemoveAll(field => relationColumns.Contains(field.ConfigColumnId));
         catalog.ConfigColumns.RemoveAll(column => relationColumns.Contains(column.Id));
+        catalog.ConfigPages.Single(page => page.Id == "101").Extra["isSum"] = JsonSerializer.SerializeToElement(1);
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "18").Extra["sumKind"] = JsonSerializer.SerializeToElement(1);
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-decimal-detail");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
         {
             new CSharpGenerator().Generate(catalog, output, "Example.Ui");
             await RunProbe(output, "DecimalDetailValuesProbe.mjs");
+            catalog.ConfigPages.Single(page => page.Id == "101").Extra["type"] = JsonSerializer.SerializeToElement(2);
+            new CSharpGenerator().Generate(catalog, Path.Combine(output, "selection"), "Example.Ui");
+            await RunProbe(output, "DecimalListValuesProbe.mjs");
         }
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
     }
