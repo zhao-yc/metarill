@@ -70,7 +70,7 @@ public sealed class RelationMaintenanceCatalog
                 all.TryGetValue("yz_project_id",out var projectColumn);
                 if(globalSource)
                 {
-                    GlobalCachedRelationSource.RequireSelfTree(catalog,table);
+                    GlobalCachedRelationSource.RequireCacheMaintenance(catalog,table);
                     foreach(var field in fields.Where(field=>!bindings.Any(binding=>binding.CacheColumnId==field.Id&&
                         (SelfTreeCache.UsesWholePath(catalog,table,binding.SelfTreePageId)||
                             DerivedMultipleCacheProof.IsStoredGlobalSource(catalog,table,binding)))))

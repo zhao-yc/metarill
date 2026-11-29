@@ -308,9 +308,9 @@ public static partial class MySqlNonRedundantReadCompiler
         if(parent is not {Global:true}||!IsIndependentGlobalListParent(catalog,source,parent,listColumn.Id))return null;
         var proof=GlobalSingleRelationTarget.Require(catalog,source,listColumn,target,page);
         if(!GlobalCrossTableTarget.DeclaresExactSingle(target,proof.Page))return null;
-        if(proof.Parent is not null)return null;
+        if(proof.Parent is not null and not {Global:true,Logical:false})return null;
         if(catalog.DatabaseProvider!="mysql"||parent.LogicalAlternateKey(catalog,source) is not null)
-            throw new NotSupportedException("精确父字典必须使用已发布的独立物理根范围。");
+            throw new NotSupportedException("精确父字典必须使用已发布的独立物理 List 父键。");
         var field=ExactDataManageValues.Field(proof.Page.Extra["exactDataManageMatchField"].GetString());
         var targetColumns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var match=targetColumns.Single(column=>column.ColumnName==field);
@@ -322,17 +322,22 @@ public static partial class MySqlNonRedundantReadCompiler
         if(ExactDataManageValues.IsSensitiveField(managerField))
             throw new NotSupportedException("精确父字典不能按账号凭据匹配。");
         var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,source,listColumn,target,page);
-        var forms=RecordGlobalListForms(catalog,source,page,list,requireForm:false);
-        var stored=RecordPlan(list,forms);
-        var point=forms.Count==0?stored:RecordPlan(FixedConditionPlan.Compile(string.Join(" AND ",list.Terms
+        var upper=RecordGlobalListUpper(catalog,source,page,parent,proof.Page,list,proof.Parent);
+        var local=WithoutListParentParameter(list,upper);
+        var forms=RecordGlobalListForms(catalog,source,page,local,requireForm:false);
+        var stored=RecordPlan(local,forms,upper);
+        // 业务预检只接收父 ID，从字典自己的外键还原上级；附件再核对实际来源行绑定。
+        var point=forms.Count==0&&upper is null?stored:RecordPlan(FixedConditionPlan.Compile(string.Join(" AND ",local.Terms
             .Where(term=>term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable||AccountConditionVariables.IsSupported(value.Text)))
-            .Select(term=>term.ToDefinition())),list.Fields),new Dictionary<string,ColumnMetadata>());
+            .Select(term=>term.ToDefinition())),local.Fields),new Dictionary<string,ColumnMetadata>(),null);
         return new(proof.Page.Id,managerField,match,cross,point,stored);
 
-        GlobalListParentRecordPlan RecordPlan(FixedConditionPlan condition,IReadOnlyDictionary<string,ColumnMetadata> bindings)
+        GlobalListParentRecordPlan RecordPlan(FixedConditionPlan condition,IReadOnlyDictionary<string,ColumnMetadata> bindings,
+            GlobalListUpperScope? recordUpper)
         {
-            var (read,filter)=CompileListScopedGlobalParent(catalog,target,proof.Page,condition,bindings,exactField:field);
-            return new(new NonRedundantReadPlan(read),filter,bindings);
+            var (read,filter)=CompileListScopedGlobalParent(catalog,target,proof.Page,condition,bindings,
+                recordUpper?.Targets.Select(item=>item.Name),pageUpper:proof.Parent,exactField:field);
+            return new(new NonRedundantReadPlan(read),filter,bindings,recordUpper);
         }
     }
 
@@ -363,8 +368,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,source,parent.Target,parent.Parent,page);
         var pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,parent.Parent,published);
         var upper=RecordGlobalListUpper(catalog,source,page,parent,published,list,pageUpper);
-        var local=upper is null?list:FixedConditionPlan.Compile(string.Join(" AND ",list.Terms
-            .Where(term=>!UsesListParentParameter(term)).Select(term=>term.ToDefinition())),list.Fields);
+        var local=WithoutListParentParameter(list,upper);
         var forms=RecordGlobalListForms(catalog,source,page,local,requireForm:upper is null);
         var (read,condition)=CompileListScopedGlobalParent(catalog,parent.Parent,published,local,forms,
             upper?.Targets.Select(field=>field.Name),pageUpper);
@@ -373,6 +377,11 @@ public static partial class MySqlNonRedundantReadCompiler
 
     private static bool UsesListParentParameter(FixedConditionTerm term)=>term.Values.Any(value=>
         value.Kind==FixedConditionValueKind.Variable&&MultiTargetParentScope.IsParameter(value.Text));
+
+    /// <summary>上级参数由实际来源外键单独绑定，其余控件条件保留原值类型。</summary>
+    private static FixedConditionPlan WithoutListParentParameter(FixedConditionPlan list,GlobalListUpperScope? upper)=>
+        upper is null?list:FixedConditionPlan.Compile(string.Join(" AND ",list.Terms
+            .Where(term=>!UsesListParentParameter(term)).Select(term=>term.ToDefinition())),list.Fields);
 
     /// <summary>额外父参数必须从来源唯一公开的物理外键取得，并复核实际发布的全局上级页。</summary>
     private static GlobalListUpperScope? RecordGlobalListUpper(MetadataCatalog catalog,TableMetadata source,
@@ -460,17 +469,18 @@ public static partial class MySqlNonRedundantReadCompiler
             types[term.Field]=column.LogicalType;
         }
         var dependencies=(additionalFields??[]).ToArray();
+        var usedFields=list.Fields.Concat(dependencies).Distinct(StringComparer.Ordinal).ToArray();
         var plan=exactField is not null
             ?parent.IsRongyu==0
-                ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],list.Fields.Append(exactField).Distinct(StringComparer.Ordinal).ToArray(),
-                    listFields:derived?list.Fields:null,globalExactSingle:true)
-                :CompileGlobalCandidate(catalog,parent.Id,published.Id,["id"],list.Fields.Append(exactField).Distinct(StringComparer.Ordinal).ToArray(),
-                    deferCascadeNames:false,exactSingleCandidate:true)
+                ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],usedFields.Append(exactField).Distinct(StringComparer.Ordinal).ToArray(),
+                    listFields:derived?list.Fields:null,globalExactSingle:true,useStoredGlobalParent:pageUpper is not null)
+                :CompileGlobalCandidate(catalog,parent.Id,published.Id,["id"],usedFields.Append(exactField).Distinct(StringComparer.Ordinal).ToArray(),
+                    deferCascadeNames:false,exactSingleCandidate:true,useStoredGlobalParent:pageUpper is not null)
             :derived
             ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],dependencies,listFields:list.Fields,
                 useStoredGlobalParent:pageUpper is not null)
             :CompileMultiParentPage(catalog,parent,published,"b","r",null,false,
-                conditionFields:list.Fields.Concat(dependencies).Distinct(StringComparer.Ordinal).ToArray(),
+                conditionFields:usedFields,
                 useStoredGlobalParent:pageUpper is not null);
         return (plan,FixedConditionSqlPlan.Compile(list,types));
 

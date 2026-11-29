@@ -1405,32 +1405,49 @@ public sealed class FileCommandFactoryTests
     [Theory]
     [InlineData("cross",false)]
     [InlineData("stored",true)]
-    public async Task Published_global_physical_file_parent_requires_target_exact_values(string mode,bool locking)
+    [InlineData("cross",false,"int64")]
+    [InlineData("stored",true,"string")]
+    public async Task Published_global_physical_file_parent_requires_target_exact_values(string mode,bool locking,string? upperType=null)
     {
-        const long id=9007199254740993;
-        var catalog=ExactFileParentCatalog(mode);
+        const long id=9007199254740993,upperId=9007199254740995;
+        var catalog=ExactFileParentCatalog(mode,upperType);
         var registry=new FileMetadataContext([catalog]);
         var frozen=Assert.Single(registry.Catalogs);
         var parent=Assert.Single(registry.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="501")).Parents);
         Assert.Equal("101",parent.PublishedExact!.PageId);
-        Assert.Equal(new[]{"scope_label"},parent.PublishedExact.SourceFields);
+        Assert.Equal(upperType is null?new[]{"scope_label"}:new[]{"division_id","scope_label"},parent.PublishedExact.SourceFields);
         Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMultiGlobalParent(frozen,"5","501"));
         var actor=new RuntimeActor(12,"测试",false,"1","900"){StoreId=29};
         var provider=new Provider();
         using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
-        var record=new Dictionary<string,object?>{{"scope_label","表单限定"}};
+        var record=new Dictionary<string,object?>{{"scope_label","表单限定"},{"division_id",upperId.ToString()}};
         var reads=0;
+        var upperReads=0;
+        var upperVisible=true;
+        var point=false;
+        var sameUpper=true;
         provider.Read=command=>
         {
-            reads++;
             Assert.Same(session.CurrentTransaction,command.Transaction);
             Assert.Contains("`delete_no` IS NULL",command.CommandText);
             Assert.Equal(locking,command.CommandText.EndsWith(" FOR SHARE",StringComparison.Ordinal));
             var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
+            if(command.CommandText.Split(" FROM ",2)[1].StartsWith("`file_derived_parent_division`",StringComparison.Ordinal))
+            {
+                upperReads++;
+                Assert.Contains(upperId,values);
+                Assert.Contains(29L,values);
+                return upperVisible?Row(("id",upperId)):new DataTable().CreateDataReader();
+            }
+            reads++;
             Assert.Contains(id,values);
             Assert.Contains(29L,values);
-            Assert.Contains("表单限定",values);
-            return values.Contains("字典允许")?PublishedParentRow(command.CommandText,id):new DataTable().CreateDataReader();
+            Assert.Equal(!point,values.Contains("表单限定"));
+            Assert.Equal(upperType is not null,command.CommandText.Contains("EXISTS (SELECT 1 FROM `file_derived_parent_division`",StringComparison.Ordinal));
+            Assert.Equal(upperType is not null&&locking,command.CommandText.Contains(" FOR SHARE)",StringComparison.Ordinal));
+            if(upperType is not null&&!point)
+                Assert.Contains(upperType=="string"?(object)upperId.ToString():upperId,values);
+            return sameUpper&&values.Contains("字典允许")?PublishedParentRow(command.CommandText,id):new DataTable().CreateDataReader();
         };
         async Task<bool> Run()
         {
@@ -1441,17 +1458,30 @@ public sealed class FileCommandFactoryTests
             Assert.Equal(0,reads);
             Assert.True(await Check(new JoinedFileAuthorization(actor,false,"字典允许",pageId:"101")));
             Assert.False(await Check(new JoinedFileAuthorization(actor,false,"其他",pageId:"101")));
+            if(upperType is not null)
+            {
+                var allowed=new JoinedFileAuthorization(actor,false,"字典允许",pageId:"101");
+                upperVisible=false;
+                Assert.False(await Check(allowed));
+                upperVisible=true;
+                sameUpper=false;
+                Assert.False(await Check(allowed));
+                point=true;
+                sameUpper=true;
+                Assert.True(await parent.PublishedExact.ExistsAsync(session,id,actor,allowed,locking,default));
+            }
             return true;
         }
         if(locking)await session.InTransactionAsync(Run);
         else await session.InReadSnapshotAsync(Run);
-        Assert.Equal(2,reads);
+        Assert.Equal(upperType is null?2:4,reads);
+        Assert.Equal(upperType is null?0:4,upperReads);
     }
 
     /// <summary>匹配字段来自目标字典配置，仍保留来源表单范围。</summary>
-    private static MetadataCatalog ExactFileParentCatalog(string mode)
+    private static MetadataCatalog ExactFileParentCatalog(string mode,string? upperType=null)
     {
-        var catalog=RecordBoundFileParentCatalog(mode,false);
+        var catalog=RecordBoundFileParentCatalog(mode,false,upperType,pageUpper:upperType is not null);
         var page=catalog.ConfigPages.Single(item=>item.Id=="101");
         page.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("name");
         catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("real_name");

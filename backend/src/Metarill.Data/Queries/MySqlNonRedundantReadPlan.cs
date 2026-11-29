@@ -193,7 +193,7 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>全局候选页面由生成的固定树图补齐显示路径，单值候选仍直接读取标量。</summary>
     internal static MySqlNonRedundantReadPlan CompileGlobalCandidate(MetadataCatalog catalog,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string>? dependencies,bool deferCascadeNames,
-        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleCandidate=false)
+        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleCandidate=false,bool useStoredGlobalParent=false)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(outputs);
@@ -216,7 +216,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var builder=new Builder(catalog,tableId,candidatePage:page,deferCascadeNames:deferCascadeNames,exactSingleCandidate:exactSingleCandidate,
             accountPhysicalCandidate:storedSingle,globalCandidate:table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table))
         {
-            ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal)
+            ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
+            UseStoredGlobalParent=useStoredGlobalParent
         };
         var fields=dependencies??[];
         if(builder.MultiCandidateParent is {} parent)
@@ -540,7 +541,7 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             if(globalSource)
             {
-                GlobalCachedRelationSource.RequireSelfTree(catalog,root);
+                GlobalCachedRelationSource.RequireCacheMaintenance(catalog,root);
                 foreach(var name in refreshFields!)
                 {
                     var field=columns[root.Id][name];

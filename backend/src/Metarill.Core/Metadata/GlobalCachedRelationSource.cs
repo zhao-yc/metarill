@@ -18,8 +18,12 @@ public static class GlobalCachedRelationSource
     /// <summary>自树缓存另允许真实的行项目列，普通全局 List 的发布范围沿用原约束。</summary>
     public static void RequireSelfTree(MetadataCatalog catalog,TableMetadata source)=>Require(catalog,source,allowsRowProject:true);
 
+    /// <summary>按真实行维护固定名称副本；已发布精确 List 父页仍由业务入口逐次授权。</summary>
+    public static void RequireCacheMaintenance(MetadataCatalog catalog,TableMetadata source)=>
+        Require(catalog,source,allowsRowProject:true,allowsExactListParent:true);
+
     /// <summary>全局发布身份与行归属分别验证，项目列只能使用原物理标量和两种 ID 类型。</summary>
-    private static void Require(MetadataCatalog catalog,TableMetadata source,bool allowsRowProject)
+    private static void Require(MetadataCatalog catalog,TableMetadata source,bool allowsRowProject,bool allowsExactListParent=false)
     {
         if(!long.TryParse(catalog.YzProjectId,NumberStyles.None,CultureInfo.InvariantCulture,out var project)||project<=0||catalog.YzProjectId!=project.ToString(CultureInfo.InvariantCulture))throw Invalid();
         if(!GlobalCrossTableTarget.Declared(source)||source.IsRongyu!=1||source.IsView!=0||source.IsFunctionTable!=0||source.YzProjectId!=catalog.YzProjectId||!ReferenceEquals(catalog.ConfigTables.SingleOrDefault(table=>table.Id==source.Id),source))throw Invalid();
@@ -34,8 +38,17 @@ public static class GlobalCachedRelationSource
         var deleted=columns.SingleOrDefault(column=>column.ColumnName=="delete_no");
         if(deleted is not null&&(deleted.LogicalType!="datetime"||deleted.IsDbNotNull!=0||!storage.IsPhysical(deleted)||Joined(deleted)||deleted.IsVirtualColumn!=0))throw Invalid();
         var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id).ToArray();
-        if(pages.Length==0||pages.Any(page=>page.YzProjectId!=catalog.YzProjectId||!catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||page.Extra.TryGetValue("exactDataManageMatchField",out var exact)&&!string.IsNullOrWhiteSpace(exact.ToString())))throw Invalid();
+        if(pages.Length==0||pages.Any(page=>page.YzProjectId!=catalog.YzProjectId||
+            !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
+            page.Extra.TryGetValue("exactDataManageMatchField",out var exact)&&!string.IsNullOrWhiteSpace(exact.ToString())&&
+            !(allowsExactListParent&&rowProject is null&&HasExactPhysicalListParent(catalog,source,page))))throw Invalid();
     }
+
+    /// <summary>允许的精确页必须显式绑定全局物理上级，固定缓存继续按自己的实际目标证明。</summary>
+    private static bool HasExactPhysicalListParent(MetadataCatalog catalog,TableMetadata source,PageMetadata page)=>
+        GlobalCrossTableTarget.DeclaresExactSingle(source,page)&&
+        GlobalCrossTableTarget.ExactSingleParent(catalog,source,page) is {Global:true,Logical:false} parent&&
+        parent.AdditionalTargets.Prepend(parent).All(scope=>!scope.Logical&&scope.Target.ControlKind=="List");
     /// <summary>带行项目列时，只允许自树页实际使用的唯一物理 List 父角色进入全局名称缓存。</summary>
     public static IReadOnlyList<PageMetadata> RowProjectSelfTreeParentPages(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign)
     {
@@ -68,7 +81,7 @@ public static class GlobalCachedRelationSource
     /// <summary>共同验证下拉和单选的物理来源。允许项目列的具体用途由实际目标页或自树父级继续证明。</summary>
     internal static void RequireCachedSingleSource(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign)
     {
-        Require(catalog,source,allowsRowProject:true);
+        Require(catalog,source,allowsRowProject:true,allowsExactListParent:true);
         if(foreign.ControlKind!="List"&&(foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"))throw Invalid();
         RequirePhysicalForeign(catalog,source,foreign);
     }
@@ -85,7 +98,7 @@ public static class GlobalCachedRelationSource
     internal static GlobalCachedRelationBinding RequireCache(MetadataCatalog catalog,TableMetadata source,ColumnMetadata cache,ISet<string> resolving)
     {
         // 先检查来源行，再用同一个目标解析证明原下拉、原单选或自树父角色。
-        RequireSelfTree(catalog,source);var storage=MetadataStoragePolicy.ForTable(catalog,source);var path=cache.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
+        RequireCacheMaintenance(catalog,source);var storage=MetadataStoragePolicy.ForTable(catalog,source);var path=cache.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
         if(!ReferenceEquals(catalog.ConfigColumns.SingleOrDefault(column=>column.Id==cache.Id),cache)||cache.ConfigTableId!=source.Id||path.Length!=2||!Joined(cache)||cache.IsVirtualColumn!=0||!storage.IsPhysical(cache)||(cache.LogicalType!="string"&&!MultiValueLabel.IsTyped(cache.LogicalType))||cache.ControlKind is not("" or "TextArea")||cache.LinkConfigTableId.Length>0||cache.Extra.GetValueOrDefault("joinTable").ToString().Length>0||cache.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0)throw Invalid();
         var foreign=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==source.Id&&(column.ColumnName==path[0]+"_id"||column.ColumnName==path[0]));
         if(foreign is null)throw Invalid();
