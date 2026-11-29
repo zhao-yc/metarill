@@ -49,7 +49,7 @@ internal static partial class BackendRenderer
                 DerivedRelationNamesCompilation.HasGlobalAccountScope(relation.Target,relation.TargetPage)||
                 NonRedundantReadCompilation.GlobalSingleParentPage(relation.Target,relation.TargetPage)||
                 FixedPageConditionCompilation.HasGlobalProjectSingleScope(relation.Target,relation.TargetPage)||
-                NonRedundantReadCompilation.UsesPageBoundGlobalList(relation)||
+                NonRedundantReadCompilation.UsesPageBoundGlobalSingle(relation)||
                 DerivedRelationNamesCompilation.UsesGlobalPrimaryKeyDisplay(relation)||
                 NonRedundantReadCompilation.UsesProjectSingleRead(relation)).ToArray();
         scopedPages=scopedPages.Concat(scopedRelations.Select(relation=>(relation.Target,relation.TargetPage)));
@@ -218,7 +218,7 @@ internal static partial class BackendRenderer
         var helpers=cross?"    /// <summary>目标条件与页面一起冻结，静态初始化不读取后声明字段。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileCross(string tableId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[] bindings)=>Metarill.Data.Queries.NonRedundantReads.CompileWithCrossTables(Snapshot,tableId,outputs,bindings,dependencies,deferCascadeNames:true);\n    /// <summary>与统一物理结构共用稀疏选择编码器。</summary>\n    internal static Metarill.Core.Metadata.CrossTableSparseSelection CompileSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.CrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n":"";
         if(model.Tables.Any(table=>table.Source.IsRongyu==0&&table.Pages.Any(page=>SharedCrossTableCompilation.ForPage(model,table,page).Groups.Count>0)))helpers+="    /// <summary>共享R0由整组编译，成员不能分别打包覆盖。</summary>\n    internal static Metarill.Core.Metadata.SharedCrossTableSparseSelection CompileSharedSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.SharedCrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n";
         if(scopedRelations.Any(relation=>NonRedundantReadCompilation.UsesProjectSingleRead(relation)||
-            NonRedundantReadCompilation.UsesPageBoundGlobalList(relation))||multiPageIds.Count>0||
+            NonRedundantReadCompilation.UsesPageBoundGlobalSingle(relation))||multiPageIds.Count>0||
             model.Tables.Any(table=>table.Pages.Any(FixedPageConditionCompilation.HasJoinedFields))||
             relations.Any(relation=>NonRedundantReadCompilation.PageSingleDisplayOverride(model,
                 model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId),

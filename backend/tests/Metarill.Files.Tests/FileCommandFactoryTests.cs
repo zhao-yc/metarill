@@ -1713,6 +1713,78 @@ public sealed class FileCommandFactoryTests
         });
     }
 
+    /// <summary>原业务页覆盖默认单选页后，附件使用同一实体的实际发布范围。</summary>
+    [Theory]
+    [InlineData(false,false,false)]
+    [InlineData(false,true,true)]
+    [InlineData(true,true,false)]
+    [InlineData(true,false,false)]
+    public void Published_global_physical_file_parent_uses_selection_page_override(bool storedSource,bool exact,bool independent)
+    {
+        var catalog=SelectionOverlayFileParentCatalog(storedSource,exact,independent);
+        var registry=new FileMetadataContext([catalog]);
+        var snapshot=Assert.Single(registry.Catalogs);
+        var page=snapshot.ConfigPages.Single(item=>item.Id=="501");
+        var parent=Assert.Single(registry.PageScope(snapshot,page).Parents);
+        Assert.Equal("101",parent.PublishedPageId);
+        Assert.Equal(exact,parent.PublishedExact is not null);
+        Assert.Equal("101",NonRedundantReads.MultiGlobalParentPageId(snapshot,"5","501"));
+        if(independent)
+        {
+            var other=snapshot.ConfigPages.Single(item=>item.Id=="502");
+            var otherParent=Assert.Single(registry.PageScope(snapshot,other).Parents);
+            Assert.Equal("109",otherParent.PublishedPageId);
+            Assert.Equal("109",NonRedundantReads.MultiGlobalParentPageId(snapshot,"5","502"));
+        }
+    }
+
+    /// <summary>同一个冗余物理副本不能在不同业务页使用两套过滤后的名称。</summary>
+    [Fact]
+    public void Published_global_physical_file_parent_rejects_multiple_selection_pages_for_cache()
+    {
+        var catalog=SelectionOverlayFileParentCatalog(storedSource:true,exact:true,independent:true);
+        Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireCached(catalog,
+            catalog.ConfigTables.Single(table=>table.Id=="5"),catalog.ConfigColumns.Single(column=>column.Id=="53"),
+            catalog.ConfigTables.Single(table=>table.Id=="1")));
+    }
+
+    /// <summary>同一实际字典发布两页，源端使用原页面字段的非空覆盖选择目标。</summary>
+    private static MetadataCatalog SelectionOverlayFileParentCatalog(bool storedSource,bool exact,bool independent)
+    {
+        var catalog=ProjectFileParentCatalog(stored:true,projectType:"int64",selection:true,exact:exact,upperType:"int64",
+            storedSource:storedSource,globalSource:true,noSourceProject:storedSource);
+        var foreign=catalog.ConfigColumns.Single(field=>field.Id=="53");
+        foreign.ControlDetail="""{"tableId":"1","pageId":"109","nameField":"name"}""";
+        var target=catalog.ConfigPages.Single(page=>page.Id=="101");
+        var source=catalog.ConfigPages.Single(page=>page.Id=="501");
+        var sourceField=catalog.ConfigPageColumns.Single(field=>field.Id=="50153");
+        sourceField.Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(new{pageId="101"});
+        CopyPage(target,"109").WhereSql=target.WhereSql.Replace("有效父字典","独立发布字典",StringComparison.Ordinal);
+        if(independent)
+        {
+            CopyPage(source,"502");
+            catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="502"&&field.ConfigColumnId=="53").Extra["controlDetail"]=
+                System.Text.Json.JsonSerializer.SerializeToElement(new{pageId="109"});
+        }
+        return catalog;
+
+        // 单选页同表同后台，分别保留自己的实际条件和开放字段。
+        PageMetadata CopyPage(PageMetadata original,string id)
+        {
+            var copy=System.Text.Json.JsonSerializer.Deserialize<PageMetadata>(System.Text.Json.JsonSerializer.Serialize(original))!;
+            copy.Id=id;
+            catalog.ConfigPages.Add(copy);
+            foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==original.Id).ToArray())
+            {
+                var link=System.Text.Json.JsonSerializer.Deserialize<PageColumnMetadata>(System.Text.Json.JsonSerializer.Serialize(field))!;
+                link.Id=id+field.Id;
+                link.ConfigPageId=id;
+                catalog.ConfigPageColumns.Add(link);
+            }
+            return copy;
+        }
+    }
+
     /// <summary>缺失或互相冲突的页面声明不能按物理列名退回其它父表。</summary>
     [Theory]
     [InlineData("missing")]

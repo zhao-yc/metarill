@@ -298,7 +298,8 @@ internal static partial class NonRedundantReadCompilation
                 (relation.TargetPage.Condition is not null||relation.TargetPage.Scopes.Any(scope=>scope.Source=="parent"))));
 
     /// <summary>即使没有附加筛选，发布后的 SQL 也须沿实际来源页验证全局目标。</summary>
-    internal static bool UsesPageBoundGlobalList(RelationModel relation)=>relation.Target.IsGlobal&&relation.ListPageOverride;
+    internal static bool UsesPageBoundGlobalSingle(RelationModel relation)=>
+        relation.Target.IsGlobal&&(relation.ListPageOverride||relation.SelectionPageOverride);
 
     /// <summary>原下拉可以仅在控件中限定目标，读取名称时也要保留该范围。</summary>
     internal static bool UsesProjectControlRead(RelationModel relation)=>
@@ -324,7 +325,7 @@ internal static partial class NonRedundantReadCompilation
     {
         var display=PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn);
         var scoped=UsesProjectSingleRead(relation);
-        if(scoped||UsesPageBoundGlobalList(relation))
+        if(scoped||UsesPageBoundGlobalSingle(relation))
             return ProjectTarget(model,table,page,relation) with
                 {ApplyPageCondition=scoped,DisplayNameColumnId=display is null?null:relation.NameColumn.Source.Id};
         return display is null?null:new(relation.SourceColumn.Source.Id,relation.TargetPage.Source.Id)
@@ -374,7 +375,7 @@ internal static partial class NonRedundantReadCompilation
         }
         return new(relation.SourceColumn.Source.Id,relation.TargetPage.Source.Id,parent?.Source.Id)
         {
-            SourcePageId=relation.ScopedStoredSingle||relation.MixedStoredTextParent||relation.CompoundProjectSource||UsesPageBoundGlobalList(relation)||
+            SourcePageId=relation.ScopedStoredSingle||relation.MixedStoredTextParent||relation.CompoundProjectSource||UsesPageBoundGlobalSingle(relation)||
                 relation.FixedParent is not null||relation.Target.IsGlobal&&parent is not null?page.Source.Id:null,
             ControlSourcePageId=relation.ScopedStoredSingle||UsesProjectControlRead(relation)?page.Source.Id:null
         };

@@ -90,7 +90,7 @@ internal static class GlobalCachedSourceCompilation
 
         if(foreign.Source.ControlKind=="SelectPage")
         {
-            var baseline=SelectionControlDefinition.Resolve(foreign,null);
+            var baseline=SelectionControlDefinition.Resolve(foreign,null) with{PageId=binding.Page.Source.Id};
             var effective=SelectionControlDefinition.Resolve(foreign,field);
             using var document=JsonDocument.Parse(overlay);
             var definition=document.RootElement;

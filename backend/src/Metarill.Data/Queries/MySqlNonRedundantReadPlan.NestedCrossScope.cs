@@ -1153,7 +1153,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 var storedSource=catalog.ConfigPages.Single(page=>page.Id==storedSourceId&&page.ConfigTableId==owner.Id);
                 var storedProof=global?GlobalSingleRelationTarget.Require(catalog,owner,relation,target,storedSource):null;
                 var stored=global
-                    ?storedProof is {UsesListPageScope:true}?storedProof.Page:null
+                    ?storedProof is {UsesListPageScope:true} or {UsesSelectionPageScope:true}?storedProof.Page:null
                     :ProjectScopedSingleRelationTarget.NestedPage(catalog,owner,storedSource,relation,target,allowStoredTarget:true)?.Page;
                 if(stored is null||stored.Id!=binding.PageId)
                     throw new InvalidOperationException("名称联接必须使用冗余字典的实际目标页。");

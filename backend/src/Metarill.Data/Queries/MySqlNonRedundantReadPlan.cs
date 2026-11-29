@@ -1025,7 +1025,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 parentBinding=proof.SourceParent;
                 // 已发布的项目或账号条件跟随该目录，不能切换到其它项目标识。
                 if(scopedAccount||scopedProject)scopedGlobalCrossTarget=true;
-                if(proof.UsesListPageScope||proof.RequiresScopedPage||HasGlobalRowProject(target)||owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&
+                if(proof.UsesListPageScope||proof.UsesSelectionPageScope||proof.RequiresScopedPage||HasGlobalRowProject(target)||owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&
                     columns[owner.Id].ContainsKey("yz_project_id"))publishedPage=proof.Page;
                 // 冗余字典不走非冗余子计划，物理常量直接留在这段联接的可见性条件中。
                 if(AllowsStoredExactCheckbox&&actualPage is not null&&target.IsRongyu==1&&!string.IsNullOrWhiteSpace(proof.Page.WhereSql))

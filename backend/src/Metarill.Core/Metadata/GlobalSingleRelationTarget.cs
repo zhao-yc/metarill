@@ -49,6 +49,9 @@ public sealed record GlobalSingleRelationPlan(PageMetadata Page,ColumnMetadata N
 
     /// <summary>固定下拉按实际页面解析目标实体或选择替代页时，该页条件贯穿候选、名称读取和维护。</summary>
     public bool UsesListPageScope => AlternateListPage || PageOnlyList || StoredListAccount || FixedListPage;
+
+    /// <summary>同一实体有多个有效单选目标时，每个来源页包括默认页都必须冻结实际选择。</summary>
+    public bool UsesSelectionPageScope { get; internal init; }
 }
 
 /// <summary>普通单值全局关系的静态证明，目标和页面必须来自同一明确发布目录。</summary>
@@ -274,6 +277,21 @@ public static class GlobalSingleRelationTarget
             pageId=independentPages?ProjectScopedSingleRelationTarget.ListPageId(catalog,sourcePage!,foreign):
                 selected.SingleOrDefault()??baseline;
         }
+        else if(!projectParent&&foreign.ControlKind=="SelectPage"&&baseline.Length>0)
+        {
+            // 原页面的非空覆盖只允许同一实体；持久名称副本必须始终使用同一字典页。
+            var selections=catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id).ToDictionary(page=>page.Id,page=>
+                SelectionControlDetail.Resolve(foreign.ControlDetail,catalog.ConfigPageColumns
+                    .SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==foreign.Id)
+                    ?.Extra.GetValueOrDefault("controlDetail").ToString(),linkedPage).PageId,StringComparer.Ordinal);
+            var selected=selections.Values.Distinct(StringComparer.Ordinal).ToArray();
+            if(selected.Append(baseline).Any(id=>!pages.Any(candidate=>candidate.Id==id)))
+                throw new InvalidOperationException("全局单选覆盖须使用同一实体的已发布目标页。");
+            independentPages=selected.Length>1;
+            if(independentPages&&(cacheControl||owner.IsRongyu!=0||sourcePage is null))
+                throw new InvalidOperationException("不同来源页的全局单选需要实际非冗余来源页；物理名称副本必须使用同一目标页。");
+            pageId=sourcePage is null?selected.SingleOrDefault()??baseline:selections.GetValueOrDefault(sourcePage.Id,baseline);
+        }
         var alternateListPage=fixedList&&(independentPages||pageId.Length>0&&(pageId!=baseline||
             declaredPage.Length>0&&linkedPage.Length>0&&declaredPage!=linkedPage));
         // 只有页面声明时，实体通过该真实页面发布，不能沿无页面的字典联接取名称。
@@ -366,6 +384,15 @@ public static class GlobalSingleRelationTarget
             !(projectParent?Scalar(name):GlobalPhysicalRelationValue.IsPublishedScalar(catalog,targetStorage,target,name,
                 resolving??new HashSet<string>(StringComparer.Ordinal),namePage,out nestedScope)))
             throw new NotSupportedException("全局单值名称要求已证明的非凭据单值标量。");
+        if(foreign.ControlKind=="SelectPage"&&pageId!=baseline&&!selectPage)
+            throw new InvalidOperationException("全局单选覆盖必须指向实际单选页。");
+        if(selectPage&&pageId!=baseline&&
+            !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
+                (Visible(field,"isInGrid",field.IsShow)||Visible(field,"isInEdit",field.IsEdit))))
+            throw new NotSupportedException("全局单选覆盖必须绑定开放显示字段的实际单选页。");
+        // 与生成读取一致，优先使用明确的原页面可见标志。
+        static bool Visible(PageColumnMetadata field,string key,int fallback)=>
+            field.Extra.TryGetValue(key,out var value)?value.ValueKind==JsonValueKind.True||value.ToString()=="1":fallback==1;
         // 逻辑范围只允许已声明的级联字段，其他成员仍按非凭据物理标量验证。
         foreach(var field in condition.Fields)
         {
@@ -409,14 +436,18 @@ public static class GlobalSingleRelationTarget
                     throw new InvalidOperationException("全局单值关系范围要求来源页使用已发布的目标和名称。");
             }
         }
+        var usesSelectionPageScope=foreign.ControlKind=="SelectPage"&&(independentPages||pageId!=baseline);
         var plan=new GlobalSingleRelationPlan(page,name){ScopedSelfTree=scopedSelfTree,ScopedCrossTable=scopedCrossTable,
-            ScopedAccount=scopedAccount,ScopedJoinedPage=joinedFields.Count>0,FixedSelectionPage=fixedSelectionPage,ProjectSelectionPage=projectSelectionPage,
+            ScopedAccount=scopedAccount,ScopedJoinedPage=joinedFields.Count>0,FixedSelectionPage=fixedSelectionPage,
+            ProjectSelectionPage=projectSelectionPage||usesSelectionPageScope&&exactSingle&&
+                GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page),
             FixedPhysicalConstantPage=!exactSingle&&condition.Terms.Count>0&&condition.Variables.Count==0&&
                 condition.Fields.All(field=>Scalar(expanded.Single(column=>column.ColumnName==field))),
             Parent=fixedParent,SourceParent=sourceParent,
             CacheControl=control,NestedCacheScope=nestedScope,
             AlternateListPage=alternateListPage,PageOnlyList=pageOnlyList,StoredListAccount=storedListAccount,
-            FixedListPage=fixedListPage||scopedExactProject&&foreign.ControlKind=="List"};
+            FixedListPage=fixedListPage||scopedExactProject&&foreign.ControlKind=="List",
+            UsesSelectionPageScope=usesSelectionPageScope};
         if(owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&foreign.ControlKind=="SelectPage"&&
             (!plan.RequiresScopedCache||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             throw new NotSupportedException("全局冗余单选要求有固定数据范围的已发布type=1目标页。");
