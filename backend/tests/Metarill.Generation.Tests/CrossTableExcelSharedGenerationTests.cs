@@ -564,6 +564,110 @@ public sealed class CrossTableExcelSharedGenerationTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>执行原详情的完整实体回传，隐藏共享分支由服务清理，旧 HTTP 合同不接收越权字段。</summary>
+    [Theory]
+    [InlineData("shared-r1",false)]
+    [InlineData("shared-r0",false)]
+    [InlineData("shared-r1",true)]
+    [InlineData("shared-r0",true)]
+    public async Task Shared_cascade_detail_keeps_hidden_sibling_out_of_the_save(string profile,bool listOnly)
+    {
+        var catalog=Catalog(profile);
+        var sibling=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="80");
+        if(listOnly) sibling.IsEdit=0;
+        else catalog.ConfigPageColumns.Remove(sibling);
+        var model=GenerationModel.Create(catalog,Namespace);
+        var table=model.Tables.Single(item=>item.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        Assert.DoesNotContain(page.DetailColumns,column=>column.Source.Id=="80");
+        Assert.Equal(listOnly,page.ListColumns.Any(column=>column.Source.Id=="80"));
+        Assert.DoesNotContain(page.Writable,column=>column.JsonName=="warehouseId");
+        Assert.Single(SharedCrossTableCompilation.ForPage(model,table,page).Groups);
+
+        var detail=OriginalUniappDetailRenderer.Render(model,table,page,[]);
+        var handler=Assert.Single(detail.Split('\n'),line=>line.TrimStart().StartsWith("receiveCascadeTree25(value)",StringComparison.Ordinal));
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-hidden-shared-detail");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),Namespace);
+            await File.WriteAllTextAsync(Path.Combine(directory,"ObserveSharedEdit.cs"),"""
+                using System.Collections.Generic;
+                using Metarill.Core.Security;
+                namespace Example.SharedExcel.Generated.Services;
+                public sealed partial class SharedExcelSourceService
+                {
+                    public static object? Observed { get; private set; }
+                    partial void BeforeSave(Entities.SharedExcelSource entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
+                    {
+                        Observed=entity;
+                    }
+                }
+                """);
+            var script=Path.Combine(directory,"hidden-shared-detail.mjs");
+            var payload=Path.Combine(directory,"payload.json");
+            await File.WriteAllTextAsync(script,$$"""
+                import { writeFileSync } from 'node:fs';
+                const form = { entity: { id: '101', name: '原记录', countryId: '11', countryName: '国甲',
+                    areaId: '21', areaName: '区甲', placeId: '31', placeName: '城甲' } };
+                const methods = { {{handler.Trim()}} };
+                methods.receiveCascadeTree25.call(form, { countryId: '12', countryName: '国乙',
+                    areaId: '', areaName: '', placeId: '', placeName: '' });
+                writeFileSync(process.argv[2], JSON.stringify(form.entity), 'utf8');
+                """);
+            var probe=NonRedundantApplicationFixture.Start("node",directory);
+            probe.ArgumentList.Add(script);
+            probe.ArgumentList.Add(payload);
+            await NonRedundantApplicationFixture.RunAsync(probe);
+
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var controller=assembly.GetType(Namespace+".Generated.Controllers."+page.Name+"Controller",true)!;
+            var legacy=Assert.IsType<LegacyPageWriteContract>(controller.GetField("LegacyWrite",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+            var submitted=JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(payload));
+            var normalized=legacy.Normalize(submitted,LegacyPageWriteOperation.Update,catalog.YzProjectId,null);
+            Assert.Equal("12",normalized.GetProperty("countryId").GetString());
+            Assert.False(submitted.TryGetProperty("warehouseId",out _));
+            Assert.False(submitted.TryGetProperty("warehouseName",out _));
+            Assert.False(normalized.TryGetProperty("warehouseId",out _));
+            if(!listOnly)
+                Assert.Throws<ArgumentException>(()=>legacy.Normalize(JsonSerializer.SerializeToElement(new {id="101",warehouseId="41"}),
+                    LegacyPageWriteOperation.Update,catalog.YzProjectId,null));
+            else
+                Assert.False(legacy.Normalize(JsonSerializer.SerializeToElement(new {id="101",warehouseId="41"}),
+                    LegacyPageWriteOperation.Update,catalog.YzProjectId,null).TryGetProperty("warehouseId",out _));
+
+            var actor=new RuntimeActor(901,"共享详情编辑",false,catalog.YzProjectId,"5");
+            var guard=new StopBeforeExcelWrite();
+            using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource",actor:actor,guard:guard,
+                authorization:new CrossListOnly(actor,allowSharedUpdate:true),mysqlDialect:true);
+            Seed("Country",11,"国甲");
+            Seed("Country",12,"国乙");
+            Seed("Area",21,"区甲","SharedExcelCountryId",11);
+            Seed("Place",31,"城甲","SharedExcelAreaId",21);
+            Seed("Warehouse",41,"仓库","SharedExcelAreaId",21);
+            runtime.Add("SharedExcelSource",new Dictionary<string,object?>
+            {
+                ["Id"]=101L,["Name"]="原记录",["YzProjectId"]=catalog.YzProjectId,
+                ["CountryId"]=profile=="shared-r1"?"11":null,["AreaId"]=profile=="shared-r1"?"21":null,
+                ["PlaceId"]="31",["WarehouseId"]="41"
+            });
+            Assert.Same(guard.Stop,await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update(normalized.GetRawText())));
+            Assert.Contains("warehouse_id",guard.Validation!.SubmittedFields);
+            var service=assembly.GetType(Namespace+".Generated.Services.SharedExcelSourceService",true)!;
+            var entity=service.GetProperty("Observed")!.GetValue(null)!;
+            Assert.Equal("12",entity.GetType().GetProperty("CountryId")!.GetValue(entity));
+            Assert.True(entity.GetType().GetProperty("WarehouseId")!.GetValue(entity) is null or "");
+
+            void Seed(string target,long id,string name,string? parent=null,long parentId=0)
+            {
+                var row=new Dictionary<string,object?> {["Id"]=id,["Name"]=name,["YzProjectId"]=catalog.YzProjectId,["Status"]=1};
+                if(parent is not null) row[parent]=parentId;
+                runtime.Add("SharedExcel"+target,row);
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
     /// <summary>执行真实详情生成的下拉 change 方法，验证原组件事件顺序和共享分支清理。</summary>
     private static async Task VerifyDictionaryListChange(string detail,string target,bool root,string directory)
     {
@@ -609,14 +713,16 @@ public sealed class CrossTableExcelSharedGenerationTests
         await NonRedundantApplicationFixture.RunAsync(probe);
     }
 
-    /// <summary>候选只允许实际来源页和主路径的三个目标页；导出另核对来源页。</summary>
-    private sealed class CrossListOnly(RuntimeActor actor,bool allowExport=false):IRuntimeAuthorization
+    /// <summary>按测试入口验证来源动作与级联所需的固定字典页权限。</summary>
+    private sealed class CrossListOnly(RuntimeActor actor,bool allowExport=false,bool allowSharedUpdate=false):IRuntimeAuthorization
     {
         public RuntimeActor RequireActor()=>actor;
         public void RequirePagePermission(string page,string operation)
         {
             if(allowExport&&operation=="export"){Assert.Equal("201",page);return;}
+            if(allowSharedUpdate&&operation=="update"){Assert.Equal("201",page);return;}
             Assert.Equal("list",operation);
+            if(allowSharedUpdate&&page=="801")return;
             Assert.Contains(page,new[]{"201","301","401","501"});
         }
     }

@@ -46,31 +46,38 @@ internal static class SharedCrossTableRenderer
         }
         return output.Append(SharedCrossTableSparseRenderer.Factory(model,table,page)).ToString();
     }
-    /// <summary>原表单只追加已确认的跨控件清理规则，组件、DOM、样式与对象负载保持。</summary>
+    /// <summary>原级联只联动同一详情显示的其它分支，当前控件的路径已由自身事件携带。</summary>
     internal static string? Frontend(GenerationModel model,TableModel table,PageModel page,ColumnModel source)
     {
-        var group=SharedCrossTableCompilation.ForSource(model,table,page,source.Source.Id);if(group is null)return null;var current=group.Plans.Single(p=>p.Read.Source.Source.Id==source.Source.Id);var rules=new List<(string Field,string[][] Descendants)>();
-        foreach(var level in current.Levels)
-        {
-            var descendants=group.Plans.Where(p=>p.Read.Source.Source.Id!=source.Source.Id).SelectMany(p=>p.Levels.Select((l,i)=>(l,i)).Where(x=>x.l.Id.Source.Id==level.Id.Source.Id).SelectMany(x=>p.Levels.Skip(x.i+1))).DistinctBy(l=>l.Id.Source.Id).Select(l=>new[]{l.Id.JsonName,l.Name.JsonName}).ToArray();if(descendants.Length>0)rules.Add((level.Id.JsonName,descendants));
-        }
-        return FrontendChanges(rules);
+        var group=SharedCrossTableCompilation.ForSource(model,table,page,source.Source.Id);
+        if(group is null)return null;
+        var current=group.Plans.Single(plan=>plan.Read.Source.Source.Id==source.Source.Id);
+        var siblings=group.Plans.Where(plan=>plan.Read.Source.Source.Id!=source.Source.Id);
+        return FrontendForDetail(page,siblings,current.Levels.Select(level=>level.Id.Source.Id));
     }
 
-    /// <summary>原下拉变更时，只清理本详情实际显示的级联下级。隐藏链的最终归一化仍由 Service 执行。</summary>
-    internal static string? FrontendForList(GenerationModel model,TableModel table,PageModel page,ColumnModel source)
+    /// <summary>原下拉只以自身的层位触发详情联动，保存时完整路径仍由 Service 校验。</summary>
+    internal static string? FrontendForList(GenerationModel model,TableModel table,PageModel page,ColumnModel source) =>
+        FrontendForDetail(page,CrossTableWriteCompilation.ForService(model,table,page),[source.Source.Id]);
+
+    /// <summary>完整表单会回传实体。列表专用或未开放的分支不能因此产生新的请求字段。</summary>
+    private static string? FrontendForDetail(PageModel page,IEnumerable<CrossTableWriteModel> plans,IEnumerable<string> changedIds)
     {
+        var changed=changedIds.ToHashSet(StringComparer.Ordinal);
         var visible=page.DetailColumns.Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
         var readable=page.Readable.Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
-        var descendants=CrossTableWriteCompilation.ForService(model,table,page)
-            .SelectMany(plan=>plan.Levels.Select((level,index)=>(level,index))
-                .Where(item=>item.level.Id.Source.Id==source.Source.Id)
-                .SelectMany(item=>plan.Levels.Skip(item.index+1))
-                .Where(level=>visible.Contains(plan.Read.Source.Source.Id)||visible.Contains(level.Id.Source.Id)))
-            .DistinctBy(level=>level.Id.Source.Id)
-            .Select(level=>new[]{level.Id.JsonName,readable.Contains(level.Name.Source.Id)?level.Name.JsonName:""})
+        var rules=plans.SelectMany(plan=>plan.Levels.Select((level,index)=>(level,index))
+                .Where(item=>changed.Contains(item.level.Id.Source.Id))
+                .SelectMany(item=>plan.Levels.Skip(item.index+1)
+                    .Where(level=>visible.Contains(plan.Read.Source.Source.Id)||visible.Contains(level.Id.Source.Id))
+                    .Select(level=>(Field:item.level.Id.JsonName,Descendant:level))))
+            .GroupBy(item=>item.Field,StringComparer.Ordinal)
+            .Select(group=>(Field:group.Key,Descendants:group.Select(item=>item.Descendant)
+                .DistinctBy(level=>level.Id.Source.Id)
+                .Select(level=>new[]{level.Id.JsonName,readable.Contains(level.Name.Source.Id)?level.Name.JsonName:""})
+                .ToArray()))
             .ToArray();
-        return descendants.Length==0?null:FrontendChanges([(source.JsonName,descendants)]);
+        return rules.Length==0?null:FrontendChanges(rules);
     }
 
     /// <summary>业务记录和功能表共用原共享上级变化后的清理规则。</summary>
