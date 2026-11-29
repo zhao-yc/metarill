@@ -1143,6 +1143,132 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(1,provider.Connections);
     }
 
+    /// <summary>全局物理父在下载快照和写事务中按相同的级联条件与服务端账号校验。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public async Task Published_global_physical_file_parent_uses_derived_page(bool selfTree,bool locking)
+    {
+        const long id=9007199254740993;
+        var catalog=DerivedFileParentCatalog(selfTree);
+        const string parentPageId="101";
+        // 先证明业务入口已经接受该模型，再核对附件沿用同一个发布父页。
+        Assert.Equal(parentPageId,Metarill.Data.Queries.NonRedundantReads.MultiGlobalParentPageId(catalog,"5","501"));
+        _=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(catalog,"5","501");
+        var registry=new FileMetadataContext([catalog]);
+        var frozen=Assert.Single(registry.Catalogs);
+        var scope=registry.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="501"));
+        var physical=Assert.Single(scope.Parents);
+        Assert.Empty(scope.Crosses);
+        Assert.Equal(parentPageId,physical.PublishedPageId);
+        Assert.True(registry.NeedsFileReadSnapshot);
+        Assert.Equal(id,physical.ReadStoredId(new Dictionary<string,object?>{{"owner_id",id.ToString()}}));
+        Assert.Throws<UnauthorizedAccessException>(()=>physical.ReadStoredId(new Dictionary<string,object?>{{"owner_id","0"+id}}));
+
+        var actor=new RuntimeActor(12,"测试",false,"1","900"){StoreId=29};
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var expectedMatch=true;
+        var executions=0;
+        provider.Read=command=>
+        {
+            executions++;
+            Assert.NotNull(command.Transaction);
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            var sql=command.CommandText;
+            Assert.Contains("`file_derived_parent_source`",sql);
+            Assert.Contains("`file_derived_parent_country`",sql);
+            Assert.Contains("`store_id`",sql);
+            Assert.Contains("`delete_no` IS NULL",sql);
+            Assert.DoesNotContain("`yz_project_id`",sql);
+            Assert.Equal(locking,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
+            Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,id));
+            Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"有效"));
+            var data=new DataTable();
+            if(expectedMatch&&command.Parameters.Cast<DbParameter>().Any(parameter=>Equals(parameter.Value,29L)))
+            {
+                // 模拟适配器查询返回的合法物理行，并按实际投影补齐跨表校验列。
+                var aliases=System.Text.RegularExpressions.Regex.Matches(sql.Split(" FROM ",2)[0],@" AS `([^`]+)`")
+                    .Select(match=>match.Groups[1].Value).ToArray();
+                Assert.Contains("id",aliases);
+                foreach(var alias in aliases)data.Columns.Add(alias,typeof(long));
+                var stored=aliases.FirstOrDefault(alias=>alias.StartsWith("metarill_cross_input_",StringComparison.Ordinal));
+                var row=data.NewRow();
+                row["id"]=id;
+                foreach(var alias in aliases.Where(alias=>alias.StartsWith("metarill_cross_valid_",StringComparison.Ordinal)))
+                    row[alias]=1L;
+                if(stored is not null)row[stored]=10L;
+                data.Rows.Add(row);
+            }
+            return data.CreateDataReader();
+        };
+        async Task<bool> Run()
+        {
+            Task<bool> Check(RuntimeActor identity)=>physical.ExistsAsync(session,id,identity,locking,default);
+            Assert.True(await Check(actor));
+            Assert.False(await Check(actor with{StoreId=30}));
+            expectedMatch=false;
+            Assert.False(await Check(actor));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Check(actor with{StoreId=null}));
+            return true;
+        }
+        if(locking)await session.InTransactionAsync(Run);
+        else await session.InReadSnapshotAsync(Run);
+        Assert.Equal(3,executions);
+        Assert.Equal(1,provider.Connections);
+    }
+
+    /// <summary>使用已发布的自树或跨表条件构造同一类全局父页。</summary>
+    private static MetadataCatalog DerivedFileParentCatalog(bool selfTree)
+    {
+        var catalog=FileCrossParentScopeTests.Catalog("file_derived_parent","int64","int64");
+        var parent=catalog.ConfigTables.Single(item=>item.Id=="1");
+        var target=catalog.ConfigPages.Single(item=>item.Id=="101");
+        var control=catalog.ConfigColumns.Single(item=>item.Id=="15");
+        var projectColumns=catalog.ConfigColumns.Where(item=>item.ColumnName=="yz_project_id"||item.ColumnName=="attachments")
+            .Select(item=>item.Id).ToHashSet();
+        catalog.ConfigColumns.RemoveAll(item=>projectColumns.Contains(item.Id));
+        catalog.ConfigPageColumns.RemoveAll(item=>projectColumns.Contains(item.ConfigColumnId));
+        foreach(var table in catalog.ConfigTables)
+            table.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+        catalog.YzAdminTypes.Add(new(){Id="900",YzProjectId="1"});
+        foreach(var page in catalog.ConfigPages)
+        {
+            page.YzAdminTypeId="900";
+            page.WhereSql="enabled=1";
+        }
+        if(selfTree)
+        {
+            var dictionary=catalog.ConfigTables.Single(item=>item.Id=="2");
+            catalog.ConfigColumns.Add(new(){Id="27",ConfigTableId=dictionary.Id,YzProjectId="1",
+                ColumnName="parent_file_derived_parent_country_id",LogicalType="int64",LinkConfigTableId=dictionary.Id});
+            catalog.ConfigPageColumns.Add(new(){Id="20127",ConfigPageId="201",ConfigColumnId="27",YzProjectId="1",IsShow=1});
+            control.ColumnName="tree_id";
+            control.LinkConfigTableId=dictionary.Id;
+            control.ControlDetail="""{"sourceMode":"selfTree","selfTree":{"table":"file_derived_parent_country","idField":"id","nameField":"name","parentField":"parent_file_derived_parent_country_id","rootMode":"blank"}}""";
+        }
+        var label=selfTree?"tree_name":"country_name";
+        catalog.ConfigColumns.Add(new(){Id="19",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="store_id",LogicalType="int64"});
+        target.WhereSql=label+"='有效' AND store_id=@current_store_id";
+        catalog.ConfigTables.Add(new(){Id="5",TableName="file_derived_parent_child",YzProjectId="1",IsRongyu=0});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="51",ConfigTableId="5",YzProjectId="1",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="52",ConfigTableId="5",YzProjectId="1",ColumnName="yz_project_id",LogicalType="int64"},
+            new(){Id="53",ConfigTableId="5",YzProjectId="1",ColumnName="owner_id",LogicalType="string",ControlKind="List",
+                LinkConfigTableId=parent.Id,ControlDetail="""{"tableId":"1","pageId":"101","nameField":"name"}"""},
+            new(){Id="54",ConfigTableId="5",YzProjectId="1",ColumnName="attachments",LogicalType="string",ControlKind="FileLibrary"}
+        ]);
+        catalog.ConfigPages.Add(new(){Id="501",ConfigTableId="5",YzProjectId="1",YzAdminTypeId="900",
+            WhereSql="yz_project_id=@current_yz_project_id AND owner_id=@parent_id"});
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="50153",ConfigPageId="501",ConfigColumnId="53",YzProjectId="1",IsShow=1,IsEdit=1},
+            new(){Id="50154",ConfigPageId="501",ConfigColumnId="54",YzProjectId="1",IsShow=1,IsEdit=1}
+        ]);
+        return catalog;
+    }
+
     /// <summary>原附件查询与写前校验按发布的文本级联授权，页面无需把匹配路径同时用作父级。</summary>
     [Theory]
     [InlineData(false,false)]

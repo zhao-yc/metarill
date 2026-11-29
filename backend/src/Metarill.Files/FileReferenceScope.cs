@@ -8,7 +8,7 @@ using Metarill.Core.Security;
 namespace Metarill.Runtime.Files;
 
 internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Parent, ColumnMetadata? Project, bool HasSoftDelete,
-    string? PublishedPageId = null, FixedConditionSqlPlan? PublishedCondition = null)
+    string? PublishedPageId = null, FixedConditionSqlPlan? PublishedCondition = null, NonRedundantReadPlan? PublishedRead = null)
 {
     /// <summary>文本外键必须保留父主键的唯一拼写，下载和写事务都核对实际存储值。</summary>
     internal long ReadStoredId(IReadOnlyDictionary<string, object?> record)
@@ -22,6 +22,13 @@ internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Pare
     /// <summary>附件读取和写入共用已发布父范围。当前读沿原事务持锁，普通读取复用来源快照。</summary>
     internal async Task<bool> ExistsAsync(DatabaseSession session, long id, RuntimeActor actor, bool locking, CancellationToken token)
     {
+        if (PublishedRead is { } read)
+        {
+            // 派生条件由业务父页计划执行，当前读同时保护判定所依赖的级联记录。
+            var rows = await new NonRedundantReader(session).KeyRowsAsync(read.BindAccount(actor), [], [id],
+                token, actor.ProjectId, currentRead: locking);
+            return rows.Count == 1;
+        }
         var condition = PublishedCondition?.BindAccount(actor);
         var provider = session.Provider;
         var transaction = session.CurrentTransaction;
@@ -166,15 +173,23 @@ internal static class FileReferenceScope
         catch(Exception invalid)when(invalid is ArgumentException or InvalidOperationException or JsonException){throw Unsupported();}
     }
 
-    /// <summary>独立物理父键只有发布页的固定物理条件可以直接转成父记录校验。</summary>
+    /// <summary>独立物理父键只校验 List 实际发布的父页，派生级联复用业务父级计划。</summary>
     private static FileParentScope CompilePublishedPhysicalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata sourcePage,
         ColumnMetadata source,TableMetadata parent,bool deleted)
     {
         var proof=GlobalSingleRelationTarget.Require(catalog,table,source,parent,sourcePage);
-        if(proof.Parent is not null||proof.ScopedLogicalPage||
+        if(proof.Parent is not null||proof.ScopedJoinedPage||
             GlobalCrossTableTarget.DeclaresExactPage(parent,proof.Page)||
             ProjectScopedSingleRelationTarget.ControlScope(catalog,table,source,parent,sourcePage).Terms.Count>0)
             throw Unsupported();
+        if(proof.ScopedSelfTree||proof.ScopedCrossTable)
+        {
+            // 业务入口必须证明同一发布页，防止借用同表另一页的较宽范围。
+            if(NonRedundantReads.MultiGlobalParentPageId(catalog,table.Id,sourcePage.Id)!=proof.Page.Id)
+                throw Unsupported();
+            var read=NonRedundantReads.CompileMultiGlobalParent(catalog,table.Id,sourcePage.Id);
+            return new(source,parent,null,deleted,proof.Page.Id,PublishedRead:read);
+        }
         var condition=CrossTableParentCondition.CompileNestedCandidate(catalog,parent,proof.Page,MetadataStoragePolicy.ForTable(catalog,parent));
         if(!condition.Allowed||condition.HasLogical)throw Unsupported();
         return new(source,parent,null,deleted,proof.Page.Id,condition.Plan);
