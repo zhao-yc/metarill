@@ -70,14 +70,14 @@ internal static class GlobalCachedSourceCompilation
                 target.Pages.Single(page=>page.Source.Id==single.Page.Id),
                 target.Columns.Single(column=>column.Source.Id==single.Name.Id),cache,single.RequiresScopedCache,single.FixedPhysicalConstantPage);
             foreach(var field in model.Catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==foreign.Source.Id))
-                RequireSameTarget(binding,field);
+                RequireSameTarget(model,binding,field);
             result.Add(binding);
         }
         return result;
     }
 
-    /// <summary>原页面可指定按真实主键显示。固定目标页、来源外键和表级名称副本仍由原证明确定。</summary>
-    private static void RequireSameTarget(GlobalCachedSourceBinding binding,PageColumnMetadata field)
+    /// <summary>主键或已发布简称只改变回执，实际候选范围及物理名称副本仍由原证明确定。</summary>
+    private static void RequireSameTarget(GenerationModel model,GlobalCachedSourceBinding binding,PageColumnMetadata field)
     {
         var foreign=binding.Foreign;
         var overlay=field.Extra.GetValueOrDefault("controlDetail").ToString();
@@ -101,7 +101,11 @@ internal static class GlobalCachedSourceCompilation
 
             // 单选的附加条件只用于来源页 Excel，编译时仍逐页证明字段、值及父范围。
             var displaysId=binding.Target.IsGlobal&&binding.ScopedSingle&&foreign.Type=="long?"&&effective.NameField=="id";
-            var display=displaysId?baseline.NameField:effective.NameField;
+            var displaysAlternate=binding.Target.IsGlobal&&binding.ScopedSingle&&effective.NameField!=baseline.NameField&&
+                effective.NameField!="id"&&GlobalSingleRelationTarget.RequireCachedForPage(model.Catalog,binding.Source.Source,
+                    foreign.Source,binding.Target.Source,binding.Source.Pages.Single(page=>page.Source.Id==field.ConfigPageId).Source)
+                .Name.ColumnName==effective.NameField;
+            var display=displaysId||displaysAlternate?baseline.NameField:effective.NameField;
             if(baseline==(effective with{ButtonText=baseline.ButtonText,WhereSql=baseline.WhereSql,NameField=display})&&
                 Matches("tableId",binding.Target.Source.Id)&&Matches("table",binding.Target.Source.TableName))return;
         }

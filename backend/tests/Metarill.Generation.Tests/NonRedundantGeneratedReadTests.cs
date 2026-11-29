@@ -1311,9 +1311,19 @@ public sealed class NonRedundantGeneratedReadTests
         CheckGlobalSingleWithPhysicalParent(storage,globalParent,globalSource,idLabel,excelOverride:false,storedTarget,
             textParent:textProject,managedTarget:false,textProject,projectScope:true);
 
+    /// <summary>普通和显式全局来源使用同一目标页简称，实际父范围及表级副本不因简称而变化。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public Task Global_cached_single_can_use_published_text_label(bool globalSource,bool storedTarget)=>
+        CheckGlobalSingleWithPhysicalParent(1,globalParent:true,globalSource,idLabel:false,excelOverride:false,storedTarget,
+            textParent:false,managedTarget:false,textProject:false,alternateLabel:true);
+
     private static async Task CheckGlobalSingleWithPhysicalParent(
         int storage,bool globalParent,bool globalSource,bool idLabel,bool excelOverride,bool storedTarget,bool textParent,
-        bool managedTarget,bool textProject,bool projectScope=false)
+        bool managedTarget,bool textProject,bool projectScope=false,bool alternateLabel=false)
     {
         const string ns="Example.GlobalPhysicalParent";
         var catalog=NonRedundantApplicationFixture.Catalog("mt_parent_only");
@@ -1361,6 +1371,21 @@ public sealed class NonRedundantGeneratedReadTests
             foreign.ControlDetail=JsonSerializer.Serialize(new{pageId="201",tableId="2",nameField=label,whereSql=targetPage.WhereSql});
         }
         targetPage.IsExport=1;
+        if(alternateLabel)
+        {
+            catalog.ConfigColumns.Add(new(){Id="22080",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+                ColumnName="short_name",LogicalType="string"});
+            catalog.ConfigPageColumns.Add(new(){Id="20122080",ConfigPageId="201",ConfigColumnId="22080",
+                YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
+            foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId=="15"))
+                field.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""");
+            var mapping=catalog.ConfigPageColumns.Single(field=>field.Id=="20122080");
+            mapping.IsShow=0;
+            var sourceColumn=catalog.ConfigColumns.Single(column=>column.Id=="15");
+            var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="104");
+            Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireCachedForPage(catalog,owner,sourceColumn,target,sourcePage));
+            mapping.IsShow=1;
+        }
         if(managedTarget)AddManagedPartyDictionary(catalog,"mt_parent_only",textProject);
         var independent=catalog.ConfigPages.Single(page=>page.Id=="104");
         independent.IsExport=1;
@@ -1372,6 +1397,20 @@ public sealed class NonRedundantGeneratedReadTests
         Assert.Equal("group_id",binding.Parent?.Target.ColumnName);
         Assert.Equal("19",binding.SourceParent?.Column.Id);
         Assert.False(binding.ScopedAccount);
+        if(alternateLabel)
+        {
+            Assert.Equal("name",binding.Name.ColumnName);
+            var page=table.Pages.Single(item=>item.Source.Id=="104");
+            var dictionary=model.Tables.Single(item=>item.Source.Id==target.Id);
+            var foreign=table.Columns.Single(item=>item.Source.Id==source.Id);
+            var effective=RelationCompilation.GlobalTargetForPage(model,table,page,foreign,dictionary);
+            Assert.Equal(binding.Page.Id,effective.Page.Id);
+            Assert.Equal("short_name",effective.Name.ColumnName);
+            var selection=NonRedundantSelectionCompilation.Resolve(model,table,page,foreign);
+            Assert.Equal("customerName",selection.DisplayOverride!.JsonName);
+            var cell=Assert.Single(RelationCompilation.ForPage(model,page,forExcel:true),item=>item.SourceColumn==foreign);
+            Assert.Equal("short_name",cell.NameColumn.Source.ColumnName);
+        }
 
         var root=Path.Combine(Path.GetTempPath(),"metarill-parent-only",Guid.NewGuid().ToString("N"));
         try
@@ -1421,7 +1460,9 @@ public sealed class NonRedundantGeneratedReadTests
             var detail=await File.ReadAllTextAsync(Path.Combine(generated,"frontend/pages/yzp/mt_parent_only_order-detail-104.vue"));
             Assert.Contains(":parent_id=\"originalSelectionParent15\"", detail);
             Assert.Contains("const parent=String(this.entity.groupId??'');", detail);
-            Assert.Contains(idLabel?"selected-name-field=\"id\"":"selected-name-field=\"name\"",detail);
+            var label=idLabel?"id":alternateLabel?"shortName":"name";
+            Assert.Contains($"selected-name-field=\"{label}\"",detail);
+            if(alternateLabel) Assert.Contains("this.entity.customerName=row.shortName;",detail);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
             var candidateType=assembly.GetType(ns+".Generated.Services.MtParentOnlyPartyService",true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(candidateType.TypeHandle);
@@ -1536,6 +1577,15 @@ public sealed class NonRedundantGeneratedReadTests
                 var cache=MixedRelationPropagationCompilation.ForModel(model);
                 Assert.Contains("customer_name",cache.MixedSourceColumns[table.Source.TableName]);
                 Assert.Contains("mt_parent_only_group",cache.MixedTargets);
+                if(alternateLabel)
+                {
+                    var canonical=Assert.Single(RelationPropagationCompilation.DerivedBindings(model),item=>item.Foreign.Source.Id=="15");
+                    Assert.Equal("name",canonical.Value.Source.ColumnName);
+                    Assert.Contains("ShortName",service);
+                    var published=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
+                        assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!.GetProperty("Catalog")!.GetValue(null));
+                    Assert.Contains("customer_name",published.MixedSourceColumns[table.Source.TableName]);
+                }
                 if(projectScope)
                 {
                     const System.Reflection.BindingFlags members=hidden|System.Reflection.BindingFlags.Instance;
@@ -1554,6 +1604,9 @@ public sealed class NonRedundantGeneratedReadTests
             }
             var package=new ApplicationPackager().Create(catalog,Path.Combine(root,"application"),ns,NonRedundantApplicationFixture.Root());
             Assert.Equal(ApplicationPackageMode.FullApplication,package.Mode);
+            if(alternateLabel&&globalSource&&storedTarget)
+                foreach(var operation in new[]{"restore","build"})
+                    await NonRedundantApplicationFixture.BuildAsync(Path.Combine(root,"application"),operation);
         }
         finally{if(Directory.Exists(root))Directory.Delete(root,true);}
 

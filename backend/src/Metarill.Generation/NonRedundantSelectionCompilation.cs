@@ -101,14 +101,26 @@ internal static class NonRedundantSelectionCompilation
         !ManagerCredentialCompilation.IsCredential(table,storage) &&
         !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(storage.Source.ColumnName) &&
         NonRedundantReadCompilation.Physical(model,table,storage) &&
-        ProjectScopedSingleRelationTarget.Resolve(model.Catalog,table.Source,source.Source,target.Source) is {} proof &&
-        proof.Page.Id==targetPage.Source.Id && proof.Name.Id==original.Source.Id;
+        UsesManagedTarget(model,table,source,target,targetPage,original);
+
+    /// <summary>同一实际目标页允许简称；副本的来源和值均取原表级关系。</summary>
+    private static bool UsesManagedTarget(GenerationModel model,TableModel table,ColumnModel source,TableModel target,
+        PageModel targetPage,ColumnModel original)
+    {
+        if(target.IsGlobal)
+        {
+            var proof=GlobalSingleRelationTarget.RequireCached(model.Catalog,table.Source,source.Source,target.Source);
+            return proof.RequiresScopedCache&&proof.Page.Id==targetPage.Source.Id&&proof.Name.Id==original.Source.Id;
+        }
+        return ProjectScopedSingleRelationTarget.Resolve(model.Catalog,table.Source,source.Source,target.Source) is {} project &&
+            project.Page.Id==targetPage.Source.Id&&project.Name.Id==original.Source.Id;
+    }
 
     /// <summary>按实际来源页证明保存需要的表级名称，只按原单选范围重算已提交关联。</summary>
     internal static MaterializedDerivedWriteBinding? StoredOverrideBinding(GenerationModel model, TableModel table, PageModel page, ColumnModel source)
     {
         if (table.Source.IsRongyu != 1 || table.Source.IsFunctionTable != 0 || table.Source.IsView != 0 ||
-            table.IsGlobal || source.Source.ControlKind != "SelectPage" ||
+            source.Source.ControlKind != "SelectPage" ||
             !page.Readable.Contains(source) && !page.Searchable.Contains(source))
             return null;
         var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigColumnId == source.Source.Id &&

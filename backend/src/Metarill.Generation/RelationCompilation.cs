@@ -447,12 +447,12 @@ internal static class RelationCompilation
             sourceParents.All(column=>Parent(model,column,owner,sourcePage).Source.Id==parent.Parent.Id)?parent:null;
     }
 
-    /// <summary>实时下拉和单选按实际使用页证明派生名称；冗余副本保持全表唯一绑定。</summary>
+    /// <summary>候选按实际来源页解析；维护仍直接使用全表唯一的名称副本证明。</summary>
     internal static GlobalSingleRelationPlan GlobalTargetForPage(GenerationModel model,TableModel owner,PageModel page,
         ColumnModel source,TableModel target)
     {
         if(owner.Source.IsRongyu==1)
-            return GlobalSingleRelationTarget.RequireCached(model.Catalog,owner.Source,source.Source,target.Source);
+            return GlobalSingleRelationTarget.RequireCachedForPage(model.Catalog,owner.Source,source.Source,target.Source,page.Source);
         return GlobalSingleRelationTarget.Require(model.Catalog,owner.Source,source.Source,target.Source,page.Source);
     }
 

@@ -129,6 +129,56 @@ public static class GlobalSingleRelationTarget
 
     /// <summary>仅供物理R1消费者的冻结缓存计划使用；普通来源保留行项目范围，全局来源须另证发布目录。</summary>
     public static GlobalSingleRelationPlan RequireCached(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target)=>RequireSource(catalog,owner,foreign,target,true);
+
+    /// <summary>候选和工作簿使用实际页的已发布名称，物理名称副本继续沿表级证明维护。</summary>
+    public static GlobalSingleRelationPlan RequireCachedForPage(MetadataCatalog catalog,TableMetadata owner,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage)
+    {
+        var plan=RequireCached(catalog,owner,foreign,target);
+        if(foreign.ControlKind!="SelectPage")return plan;
+        if(sourcePage.ConfigTableId!=owner.Id||
+            !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(page=>page.Id==sourcePage.Id),sourcePage))
+            throw new InvalidOperationException("全局单选来源页必须属于当前发布目录。");
+        var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==sourcePage.Id&&field.ConfigColumnId==foreign.Id)
+            ?.Extra.GetValueOrDefault("controlDetail").ToString();
+        if(string.IsNullOrWhiteSpace(overlay))return plan;
+        var linkedPage=foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+        var original=SelectionControlDetail.Resolve(foreign.ControlDetail,null,linkedPage);
+        var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay,linkedPage);
+        if(effective.PageId.Length>0&&effective.PageId!=plan.Page.Id||!original.MatchesTarget(foreign,effective,target))
+            throw new InvalidOperationException("全局单选名称覆盖必须使用原发布页和目标表。");
+        if(effective.NameField==plan.Name.ColumnName||effective.NameField=="id")return plan;
+        var display=(plan.RequiresScopedCache
+            ?CachedSelectionText(catalog,owner,foreign,target,plan.Page,plan.Name,effective.NameField,null):null)
+            ??throw new InvalidOperationException("全局单选简称必须是目标页已开放的文本，并使用原名称副本。");
+        return plan with {Name=display};
+    }
+
+    /// <summary>只有真实名称副本才能共享原响应键，并且简称须按同一个已发布目标页证明。</summary>
+    private static ColumnMetadata? CachedSelectionText(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
+        TableMetadata target,PageMetadata page,ColumnMetadata original,string field,ISet<string>? resolving)
+    {
+        if(owner.IsRongyu!=1||foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"||
+            page.Extra.GetValueOrDefault("type").ToString()!="1"||original.LogicalType!="string")
+            return null;
+        var stem=foreign.ColumnName[..^3];
+        var cache=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==owner.Id&&column.ColumnName==stem+"_"+original.ColumnName);
+        if(cache is not {LogicalType:"string",IsVirtualColumn:0}||
+            !MetadataStoragePolicy.ForTable(catalog,owner).IsPhysical(cache)||ExactDataManageValues.IsSensitiveField(cache.ColumnName))
+            return null;
+        var joined=cache.Extra.GetValueOrDefault("isJoinColumn");
+        var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();
+        if((joined.ValueKind!=JsonValueKind.True&&joined.ToString()!="1")||
+            path!=stem+"."+original.ColumnName&&path!=foreign.ColumnName+"."+original.ColumnName)
+            return null;
+        var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
+        if(display is not {LogicalType:"string"}||!catalog.ConfigPageColumns.Any(item=>item.ConfigPageId==page.Id&&
+            item.ConfigColumnId==display.Id&&(item.IsVisibleInGrid()||item.IsVisibleInEdit())))
+            return null;
+        return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,MetadataStoragePolicy.ForTable(catalog,target),target,display,
+            resolving??new HashSet<string>(StringComparer.Ordinal),page,out _)?display:null;
+    }
+
     /// <summary>带行项目列的自树可以绑定独立项目内父页，关联名称只读取真实父记录。</summary>
     public static GlobalSingleRelationPlan RequireProjectParent(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target)
     {
@@ -432,7 +482,8 @@ public static class GlobalSingleRelationTarget
                     ReadValue(scope,"pageId") is {Length:>0} selectedPage&&selectedPage!=page.Id||
                     ReadValue(scope,"tableId") is {Length:>0} selectedTable&&selectedTable!=target.Id||
                     ReadValue(scope,"table") is {Length:>0} selectedName&&selectedName!=target.TableName||
-                    ReadValue(scope,"nameField") is {Length:>0} selectedField&&selectedField!=name.ColumnName&&!(allowsIdDisplay&&selectedField=="id"))
+                    ReadValue(scope,"nameField") is {Length:>0} selectedField&&selectedField!=name.ColumnName&&!(allowsIdDisplay&&selectedField=="id")&&
+                        !(cacheControl&&CachedSelectionText(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null))
                     throw new InvalidOperationException("全局单值关系范围要求来源页使用已发布的目标和名称。");
             }
         }
