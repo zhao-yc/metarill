@@ -267,6 +267,15 @@ public static class GlobalSingleRelationTarget
         // 原下拉可以引用业务页；弹窗单选继续要求实际发布的 type=1 页面。
         var exactSingle=GlobalCrossTableTarget.DeclaresExactSingle(target,page)&&
             (foreign.ControlKind=="List"||page.Extra.GetValueOrDefault("type").ToString()=="1");
+        // 带行项目的冗余副本也须保留精确字典的实际项目和固定范围。
+        var scopedExactProject=exactSingle&&cacheControl&&allowScopedRowProject&&
+            storage.PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id")&&
+            GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page);
+        if(scopedExactProject)
+        {
+            usesListPageScope|=foreign.ControlKind=="List";
+            scopedAccount|=condition.Variables.Any(AccountConditionVariables.IsSupported);
+        }
         var fixedParent=exactSingle?GlobalCrossTableTarget.ExactSingleParent(catalog,target,page,resolving):
             allowsLogical?GlobalCrossTableTarget.SingleParent(catalog,target,page,joinedFields):null;
         var sourceParent=sourcePage is not null&&usesListPageScope
@@ -328,7 +337,7 @@ public static class GlobalSingleRelationTarget
             condition.Terms.Count==0&&string.IsNullOrWhiteSpace(Value("whereSql"))&&
             targetColumns.Any(column=>column.ColumnName=="yz_project_id");
         // 物理常量已通过实际发布页和字段证明。普通冗余来源同样使用此范围执行保存和名称维护。
-        var fixedSelectionPage=projectSelectionPage||listParent||unfilteredStoredSelection||cacheControl&&owner.IsRongyu==1&&selectPage&&
+        var fixedSelectionPage=projectSelectionPage||listParent||unfilteredStoredSelection||scopedExactProject&&selectPage||cacheControl&&owner.IsRongyu==1&&selectPage&&
             condition.Terms.Count>0&&condition.Variables.Count==0&&
             (globalOwner||!exactSingle&&!scopedCrossTable&&!scopedSelfTree);
         // 实时按实际页证明表和名称。冻结的物理副本仍需跨所有入口使用同一范围。
@@ -355,7 +364,8 @@ public static class GlobalSingleRelationTarget
             ScopedAccount=scopedAccount,ScopedJoinedPage=joinedFields.Count>0,FixedSelectionPage=fixedSelectionPage,ProjectSelectionPage=projectSelectionPage,
             Parent=fixedParent,SourceParent=sourceParent,
             CacheControl=control,NestedCacheScope=nestedScope,
-            AlternateListPage=alternateListPage,PageOnlyList=pageOnlyList,StoredListAccount=storedListAccount,FixedListPage=fixedListPage};
+            AlternateListPage=alternateListPage,PageOnlyList=pageOnlyList,StoredListAccount=storedListAccount,
+            FixedListPage=fixedListPage||scopedExactProject&&foreign.ControlKind=="List"};
         if(owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&foreign.ControlKind=="SelectPage"&&
             (!plan.RequiresScopedCache||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             throw new NotSupportedException("全局冗余单选要求有固定数据范围的已发布type=1目标页。");

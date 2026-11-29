@@ -1597,11 +1597,15 @@ public sealed class FileCommandFactoryTests
     [InlineData(true,"int64",true,false,null,true)]
     [InlineData(false,null,false,false,null,true)]
     [InlineData(true,null,true,true,null,true)]
+    [InlineData(false,"int64",false,false,null,true,true)]
+    [InlineData(true,"string",false,true,null,true,true)]
+    [InlineData(false,null,true,true,null,true,true)]
+    [InlineData(true,null,true,false,null,true,true)]
     public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string? projectType,bool selection,bool exact=false,
-        string? upperType=null,bool storedSource=false)
+        string? upperType=null,bool storedSource=false,bool globalSource=false)
     {
         const long id=9007199254740993,upper=9007199254740995;
-        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType,storedSource)]);
+        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType,storedSource,globalSource)]);
         var catalog=Assert.Single(registry.Catalogs);
         var source=catalog.ConfigPages.Single(page=>page.Id=="501");
         var parent=Assert.Single(registry.PageScope(catalog,source).Parents);
@@ -1700,7 +1704,7 @@ public sealed class FileCommandFactoryTests
 
     /// <summary>发布页显式使用字典的物理项目列，保留实际门店和固定数据条件。</summary>
     private static MetadataCatalog ProjectFileParentCatalog(bool stored,string? projectType,bool selection,bool exact=false,
-        string? upperType=null,bool storedSource=false)
+        string? upperType=null,bool storedSource=false,bool globalSource=false)
     {
         var catalog=RecordBoundFileParentCatalog("stored",false,upperType,pageUpper:upperType is not null);
         catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=stored?1:0;
@@ -1750,6 +1754,19 @@ public sealed class FileCommandFactoryTests
                         ["columnFullName"]=System.Text.Json.JsonSerializer.SerializeToElement("owner.name")}}
             ]);
             catalog.ConfigPageColumns.Add(new(){Id="50160",ConfigPageId="501",ConfigColumnId="60",YzProjectId="1",IsShow=1});
+        }
+        if(globalSource)
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="5").Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+            if(!selection)
+            {
+                // 全局名称副本的固定字典由表字段统一发布。
+                var source=catalog.ConfigPages.Single(page=>page.Id=="501");
+                var column=catalog.ConfigColumns.Single(field=>field.Id=="53");
+                var condition=ProjectScopedSingleRelationTarget.ListWhereSql(catalog,source,column);
+                column.ControlDetail=System.Text.Json.JsonSerializer.Serialize(new{tableId="1",pageId="101",nameField="name",whereSql=condition});
+                catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra.Remove("controlDetail");
+            }
         }
         return catalog;
     }

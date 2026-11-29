@@ -92,7 +92,8 @@ internal static class ForeignValidationRenderer
             if(page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==column.Source.Id)&&
                 (ShortCheckboxParent(column)||MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null))
             {
-                var rowCondition=column.Source.ControlKind is ("List" or "SelectPage")&&table.Source.IsRongyu is 0 or 1&&!table.IsGlobal&&
+                var rowCondition=column.Source.ControlKind is ("List" or "SelectPage")&&table.Source.IsRongyu is 0 or 1&&
+                    (!table.IsGlobal||GlobalCachedRelationSource.HasIndependentProjectParentPage(model.Catalog,table.Source,page.Source))&&
                     constantRelation is {Target.IsGlobal:true}&&
                     (constantRelation.Conditions?.Forms.Count>0||constantRelation.ControlParentPageId is not null||
                         constantRelation.FixedParent is {Global:true,Logical:false}&&

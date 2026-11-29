@@ -94,10 +94,12 @@ internal static class MultiGlobalParentCompilation
     /// <summary>项目内目标页与原全局多选页可声明物理全局父，绑定仍由实际页面和外键证明。</summary>
     internal static MultiTargetParentScope? PhysicalPageParent(GenerationModel model,TableModel table,PageModel page)
     {
-        if(table.Source.IsView!=0||table.Source.IsFunctionTable!=0||
-            table.IsGlobal&&!SelectionPageRenderer.Enabled(page)&&
-            !NonRedundantReads.IsScopedMultiTarget(model.Catalog,table.Source,page.Source.Id))return null;
         var parents=page.Scopes.Where(scope=>scope.Source=="parent").ToArray();
+        var globalProjectSingle=parents.Length==1&&parents[0].Column.Source.ControlKind is ("List" or "SelectPage")&&
+            GlobalCachedRelationSource.HasIndependentProjectParentPage(model.Catalog,table.Source,page.Source);
+        if(table.Source.IsView!=0||table.Source.IsFunctionTable!=0||
+            table.IsGlobal&&!globalProjectSingle&&!SelectionPageRenderer.Enabled(page)&&
+            !NonRedundantReads.IsScopedMultiTarget(model.Catalog,table.Source,page.Source.Id))return null;
         if(parents.Length>1)
         {
             if(table.IsGlobal)
