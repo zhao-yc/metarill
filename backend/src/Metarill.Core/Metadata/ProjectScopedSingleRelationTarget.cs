@@ -254,14 +254,20 @@ public static class ProjectScopedSingleRelationTarget
         // 主键显示使用整数外键，名称副本继续按表级定义和同一目标范围维护。
         var integerId=foreign.LogicalType=="int64"&&
             columns.Any(column=>column.ColumnName=="id"&&column.LogicalType=="int64");
-        var matches=sourcePages
-            .Select(page=>TargetFor(catalog,page,foreign,definition,selected,nameField,pages,names,integerId,fixedList)).ToArray();
         var nameCache=foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal)
             ? catalog.ConfigColumns.FirstOrDefault(column=>column.ConfigTableId==owner.Id&&column.ColumnName==foreign.ColumnName[..^3]+"_"+nameField)
             : null;
         // 无父字典的固定条件只约束生成器管理的物理副本，普通同名字段仍由业务维护。
         var managedCache=nameCache is {IsVirtualColumn:0}&&nameCache.Extra.TryGetValue("isJoinColumn",out var joined)&&
             (joined.ValueKind==JsonValueKind.True||joined.ToString()=="1");
+        var matches=sourcePages.Select(sourcePage=>
+        {
+            var match=TargetFor(catalog,sourcePage,foreign,definition,selected,nameField,pages,names,integerId,fixedList);
+            if(storedSelection&&managedCache&&match.Name!=nameField&&match.Page is {} page&&page.Id==selected&&
+                PublishedSelectionTextOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name))
+                return (match.Page,Name:nameField);
+            return match;
+        }).ToArray();
         if(storedList&&!fixedList&&!managedCache)return null;
         if(storedSelection&&!matches.Any(match=>match.Page is {} page&&
             (PhysicalSelectionParent(catalog,target,page) is not null||
@@ -283,6 +289,25 @@ public static class ProjectScopedSingleRelationTarget
             name.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "MultiList" or "CheckBoxList")
             throw Invalid();
         return(matches[0].Page!,name);
+    }
+
+    /// <summary>同页简称只影响选择回执。副本继续用原目标页、原名称及行归属重算。</summary>
+    private static bool PublishedSelectionTextOverride(MetadataCatalog catalog,PageMetadata sourcePage,ColumnMetadata foreign,
+        TableMetadata target,PageMetadata targetPage,IReadOnlyList<ColumnMetadata> columns,string originalName,string alternateName)
+    {
+        if(targetPage.Extra.GetValueOrDefault("type").ToString()!="1"||foreign.LogicalType!="int64")
+            return false;
+        var original=columns.SingleOrDefault(column=>column.ColumnName==originalName&&column.LogicalType=="string");
+        var alternate=columns.SingleOrDefault(column=>column.ColumnName==alternateName&&column.LogicalType=="string");
+        var storage=MetadataStoragePolicy.ForTable(catalog,target);
+        if(original is null||alternate is null||!GlobalPhysicalRelationValue.IsScalar(storage,target,original)||
+            !GlobalPhysicalRelationValue.IsScalar(storage,target,alternate)||!catalog.ConfigPageColumns.Any(field=>
+                field.ConfigPageId==targetPage.Id&&field.ConfigColumnId==alternate.Id&&(field.IsVisibleInGrid()||field.IsVisibleInEdit())))
+            return false;
+        using var overlay=PageDetail(catalog,sourcePage,foreign);
+        var baseline=SelectionControlDetail.Resolve(foreign.ControlDetail,null,Text(foreign,"linkConfigPageId"));
+        var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay?.RootElement.GetRawText(),Text(foreign,"linkConfigPageId"));
+        return baseline.PageId==effective.PageId&&effective.NameField==alternateName&&baseline.MatchesTarget(foreign,effective,target);
     }
 
     /// <summary>沿中间记录的实际页面解析下一个目标，即使当前段没有额外范围也继续保留页归属。</summary>

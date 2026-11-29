@@ -54,7 +54,8 @@ internal static class ForeignValidationRenderer
         var crossFields=CrossTableWriteCompilation.ForService(model,table,page).SelectMany(plan=>plan.Levels).SelectMany(level=>new[]{level.Id.Source.Id,level.Name.Source.Id}).ToHashSet(StringComparer.Ordinal);
         var derived = MaterializedDerivedWriteCompilation.ForTable(model, table)
             .Concat(table.Columns.Select(column => NonRedundantSelectionCompilation.StoredOverrideBinding(model, table, page, column))
-                .OfType<MaterializedDerivedWriteBinding>())
+                .OfType<MaterializedDerivedWriteBinding>()
+                .Where(binding=>!GenerationModel.Enabled(binding.Storage.Source.Extra,"isJoinColumn")))
             .Where(binding=>!crossFields.Contains(binding.Storage.Source.Id)).ToArray();
         var cascadeNames=CascadeTreeWriteCompilation.ForService(model,table,page).Select(plan=>plan.Name.Source.Id).Concat(crossFields).ToHashSet(StringComparer.Ordinal);
         var checkboxCaches=DatabaseCheckboxCompilation.Caches(model,table).ToLookup(binding=>binding.Source.Source.Id);

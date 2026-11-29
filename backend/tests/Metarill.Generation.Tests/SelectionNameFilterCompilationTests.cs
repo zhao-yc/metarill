@@ -394,7 +394,17 @@ public sealed class SelectionNameFilterCompilationTests
     public Task Stored_project_selection_uses_physical_exact_dictionary_cache(bool independentParent,bool targetHasParent,bool accountScope) =>
         VerifyStoredProjectCache(independentParent,targetHasParent,accountScope,exactTarget:true);
 
-    private static async Task VerifyStoredProjectCache(bool independentParent,bool targetHasParent,bool accountScope=false,bool exactTarget=false)
+    /// <summary>页级简称与表级名称写回共用同一字典范围，维护继续按来源行归属计算全称。</summary>
+    [Theory]
+    [InlineData(false,false,false,false)]
+    [InlineData(false,true,true,false)]
+    [InlineData(true,true,true,true)]
+    public Task Stored_project_selection_page_label_keeps_canonical_cache_in_all_paths(
+        bool independentParent,bool targetHasParent,bool accountScope,bool exactTarget) =>
+        VerifyStoredProjectCache(independentParent,targetHasParent,accountScope,exactTarget,alternateName:true);
+
+    private static async Task VerifyStoredProjectCache(bool independentParent,bool targetHasParent,bool accountScope=false,
+        bool exactTarget=false,bool alternateName=false)
     {
         const string ns = "Example.StoredSelectionFilter";
         var catalog = RedundantMultiNameCacheTests.Published(RelationOptionsContractTests.Catalog());
@@ -435,8 +445,22 @@ public sealed class SelectionNameFilterCompilationTests
             targetPage.WhereSql+=" AND store_id=@current_store_id";
         }
         catalog.ConfigPageColumns.Add(new(){Id="20127",ConfigPageId="201",ConfigColumnId="27",YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
-        catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="25")
-            .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        var sourceField=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="25");
+        sourceField.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        if(alternateName)
+        {
+            catalog.ConfigColumns.Add(new(){Id="40",ConfigTableId="3",ColumnName="short_name",LogicalType="string",YzProjectId=catalog.YzProjectId});
+            catalog.ConfigPageColumns.Add(new(){Id="30140",ConfigPageId="301",ConfigColumnId="40",YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
+            const string overlay="""{"nameField":"short_name"}""";
+            sourceField.Extra["controlDetail"]=JsonSerializer.SerializeToElement(overlay);
+            var display=catalog.ConfigPageColumns.Single(field=>field.Id=="30140");
+            display.IsShow=0;
+            Assert.Throws<InvalidOperationException>(()=>ProjectScopedSingleRelationTarget.Resolve(catalog,owner,foreign,target));
+            display.IsShow=1;
+            sourceField.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"short_name","tableId":"2"}""");
+            Assert.Throws<InvalidOperationException>(()=>ProjectScopedSingleRelationTarget.Resolve(catalog,owner,foreign,target));
+            sourceField.Extra["controlDetail"]=JsonSerializer.SerializeToElement(overlay);
+        }
 
         var published=ProjectScopedSingleRelationTarget.Resolve(catalog,owner,foreign,target);
         Assert.NotNull(published);
@@ -483,6 +507,20 @@ public sealed class SelectionNameFilterCompilationTests
             var nameSql=Assert.IsType<string>(read.GetType().GetMethod("Expression",hidden)!.Invoke(read,["target_name"]));
             var joins=Assert.IsType<string>(read.GetType().GetProperty("From",hidden)!.GetValue(read));
             Assert.Contains("`relation_target`",joins);
+            if(alternateName)
+            {
+                Assert.DoesNotContain("`short_name`",joins+nameSql);
+                Assert.Contains("`name`",nameSql);
+                var excel=Assert.Single(RelationCompilation.ForPage(model,page,forExcel:true),
+                    relation=>relation.SourceColumn.Source.Id=="25");
+                Assert.Equal("short_name",excel.NameColumn.Source.ColumnName);
+                Assert.Matches("ShortName|short_name",serviceCode);
+                Assert.Contains("AfterMutationAsync",serviceCode);
+                Assert.DoesNotContain("entity.TargetName = derivedRows",serviceCode);
+                var proof=Assert.Single(RelationPropagationCompilation.DerivedBindings(model),item=>item.Foreign.Source.Id=="25");
+                Assert.Equal("301",proof.ScopedSinglePageId);
+                Assert.Equal("32",proof.Value.Source.Id);
+            }
             if(targetHasParent) Assert.Contains("`parent_id`",joins+nameSql);
             else Assert.DoesNotContain("`parent_id`",nameSql);
             Assert.Contains("`status`",joins+nameSql);
@@ -525,11 +563,22 @@ public sealed class SelectionNameFilterCompilationTests
                 });
             }
 
-            var front=Path.Combine(directory,"app");
-            Assert.True(new ApplicationPackager().Create(catalog,front,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);
-            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(front,operation);
+            var front=output;
+            // 新的物理分支已独立编译生成代码；组合中最复杂的精确权限模型额外编译完整包。
+            if(!alternateName||exactTarget)
+            {
+                front=Path.Combine(directory,"app");
+                Assert.True(new ApplicationPackager().Create(catalog,front,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);
+                foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(front,operation);
+            }
             var list=await File.ReadAllTextAsync(Path.Combine(front,"frontend/pages/yzp/relation_source-list-201.vue"));
             Assert.Contains("v-model='filters.targetName'",list);
+            if(alternateName)
+            {
+                var detail=await File.ReadAllTextAsync(Path.Combine(front,"frontend/pages/yzp/relation_source-detail-201.vue"));
+                Assert.Contains("this.entity.targetName=row.shortName;",detail);
+                Assert.Contains("selected-name-field=\"shortName\"",detail);
+            }
             await RunProbe(output,independentParent?"stored-independent":"stored-same");
         }
         finally { if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary); }

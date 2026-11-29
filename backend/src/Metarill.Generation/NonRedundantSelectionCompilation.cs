@@ -81,12 +81,27 @@ internal static class NonRedundantSelectionCompilation
         if (original is null || original == name || original.IsJsonArray || original.Source.ControlKind == "FileLibrary" ||
             ManagerCredentialCompilation.IsCredential(target, original) ||
             Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(original.Source.ColumnName) ||
-            !UsesOrdinaryStoredName(model, table, source, storage, target, original) ||
             page.Readable.Contains(source) && !page.Readable.Contains(storage))
             return null;
-        _ = SelectionControlDefinition.ResolveTarget(model, source, settings);
+        var selected = SelectionControlDefinition.ResolveTarget(model, source, settings);
+        if (!UsesOrdinaryStoredName(model, table, source, storage, target, original) &&
+            !UsesManagedStoredName(model, table, source, storage, target, original, selected.Page))
+            return null;
         return new(storage, source, target, original);
     }
+
+    /// <summary>固定副本继续读取表级名称，且实际选择页必须与原维护计划相同。</summary>
+    private static bool UsesManagedStoredName(GenerationModel model,TableModel table,ColumnModel source,ColumnModel storage,
+        TableModel target,ColumnModel original,PageModel targetPage) =>
+        storage.Type=="string?" && !storage.IsJsonArray &&
+        GenerationModel.Enabled(storage.Source.Extra,"isJoinColumn") &&
+        (IsDisplay(source,storage,original) || storage.Source.Extra.GetValueOrDefault("columnFullName").ToString()==
+            source.Source.ColumnName+"."+original.Source.ColumnName) &&
+        !ManagerCredentialCompilation.IsCredential(table,storage) &&
+        !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(storage.Source.ColumnName) &&
+        NonRedundantReadCompilation.Physical(model,table,storage) &&
+        ProjectScopedSingleRelationTarget.Resolve(model.Catalog,table.Source,source.Source,target.Source) is {} proof &&
+        proof.Page.Id==targetPage.Source.Id && proof.Name.Id==original.Source.Id;
 
     /// <summary>按实际来源页证明保存需要的表级名称，只按原单选范围重算已提交关联。</summary>
     internal static MaterializedDerivedWriteBinding? StoredOverrideBinding(GenerationModel model, TableModel table, PageModel page, ColumnModel source)

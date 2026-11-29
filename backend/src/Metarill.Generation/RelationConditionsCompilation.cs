@@ -174,7 +174,8 @@ internal static class RelationConditionsCompilation
         var target=context.TargetParentField is null?null:table.Columns.Single(column=>column.JsonName==context.TargetParentField);
         if(target is not null&&!MetadataStoragePolicy.ForTable(model.Catalog,table.Source).IsPhysical(target.Source))throw new InvalidOperationException("固定条件目标父必须来自真实物理字段。");
         var (check,sourceParent)=WriteSourceScope(model,table,page,relation);
-        return check+$"            var relationQuery{number} = await OptionsScope{page.Source.Id}_{relation.SourceColumn.Source.Id}Async({sourceParent}, {Value(target)}, actor, cancellationToken, true, false{WriteArgument(relation)}{(relation.StoredNameWrite?relation.ExcelScopeArgument:"")});\n"
+        var exactScope=relation.StoredNameWrite&&!DerivedRelationNamesCompilation.UsesFixedRead(model,relation)?relation.ExcelScopeArgument:"";
+        return check+$"            var relationQuery{number} = await OptionsScope{page.Source.Id}_{relation.SourceColumn.Source.Id}Async({sourceParent}, {Value(target)}, actor, cancellationToken, true, false{WriteArgument(relation)}{exactScope});\n"
             +$"            relationQuery{number} = relationQuery{number}.Where(row => relationIds{number}.Contains(row.Id));\n";
     }
     /// <summary>原单选和下拉按钩子处理后的实际来源字段校验，稀疏逻辑父使用已授权的页范围。</summary>

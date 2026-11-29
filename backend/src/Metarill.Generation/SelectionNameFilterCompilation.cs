@@ -70,9 +70,10 @@ internal static class SelectionNameFilterCompilation
                     !storage.IsManagedMultiNames&&!typedStorage;
                 // 本地冗余字典同样可用。名称副本须与写入及维护共用真实目标页的证明。
                 var scopedCache=joinedCache&&source.Source.ControlKind=="SelectPage"&&
-                    NonRedundantSelectionCompilation.IsDisplay(source,storage,name)&&
                     NonRedundantReadCompilation.Physical(model,table,storage)&&
-                    HasPublishedCacheTarget(model,table,source,target,targetPage,name);
+                    (overrideSelection?.DisplayOverride?.Source.Id==storage.Source.Id||
+                        NonRedundantSelectionCompilation.IsDisplay(source,storage,name)&&
+                        HasPublishedCacheTarget(model,table,source,target,targetPage,name));
                 // 原列表允许单选仅作为筛选项。普通文本副本可查询，但不得借筛选配置加入返回投影。
                 var ordinaryStoredFilter = filterOnly && !multiple && !changedName && source.Type == "long?" &&
                     table.Source.YzProjectId == model.Catalog.YzProjectId &&
