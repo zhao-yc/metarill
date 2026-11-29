@@ -178,16 +178,19 @@ internal static class FileReferenceScope
         ColumnMetadata source,TableMetadata parent,bool deleted)
     {
         var proof=GlobalSingleRelationTarget.Require(catalog,table,source,parent,sourcePage);
+        var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,source,parent,sourcePage);
         if(proof.Parent is not null||
             GlobalCrossTableTarget.DeclaresExactPage(parent,proof.Page)||
-            ProjectScopedSingleRelationTarget.ControlScope(catalog,table,source,parent,sourcePage).Terms.Count>0)
+            control.Variables.Any(variable=>!AccountConditionVariables.IsSupported(variable)))
             throw Unsupported();
-        if(proof.ScopedLogicalPage)
+        if(proof.ScopedLogicalPage||control.Terms.Count>0)
         {
             // 业务入口必须证明同一发布页，防止借用同表另一页的较宽范围。
             if(NonRedundantReads.MultiGlobalParentPageId(catalog,table.Id,sourcePage.Id)!=proof.Page.Id)
                 throw Unsupported();
-            var read=NonRedundantReads.CompileMultiGlobalParent(catalog,table.Id,sourcePage.Id);
+            var read=control.Terms.Count==0
+                ?NonRedundantReads.CompileMultiGlobalParent(catalog,table.Id,sourcePage.Id)
+                :NonRedundantReads.CompileMultiGlobalParent(catalog,table.Id,sourcePage.Id,source.Id);
             return new(source,parent,null,deleted,proof.Page.Id,PublishedRead:read);
         }
         var condition=CrossTableParentCondition.CompileNestedCandidate(catalog,parent,proof.Page,MetadataStoragePolicy.ForTable(catalog,parent));

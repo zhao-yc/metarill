@@ -399,6 +399,10 @@ public static class NonRedundantReads
     public static NonRedundantReadPlan CompileMultiGlobalParent(MetadataCatalog metadata,string tableId,string pageId)=>
         new(MySqlNonRedundantReadCompiler.CompileMultiGlobalParent(metadata,tableId,pageId));
 
+    /// <summary>附件按 List 实际来源字段要求完整附加条件，无法绑定时拒绝发布。</summary>
+    public static NonRedundantReadPlan CompileMultiGlobalParent(MetadataCatalog metadata,string tableId,string pageId,string requiredListColumnId)=>
+        new(MySqlNonRedundantReadCompiler.CompileMultiGlobalParent(metadata,tableId,pageId,requiredListColumnId));
+
     /// <summary>控件独有的全局父字段不改变实际字典页的查询条件。</summary>
     public static NonRedundantReadPlan CompileControlGlobalParent(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> fieldIds)=>new(MySqlNonRedundantReadCompiler.CompileControlGlobalParent(metadata,tableId,pageId,fieldIds));

@@ -1155,10 +1155,22 @@ public sealed class FileCommandFactoryTests
     [InlineData(false,true,"combined")]
     [InlineData(true,false,"combined")]
     [InlineData(true,true,"combined")]
-    public async Task Published_global_physical_file_parent_uses_derived_page(bool selfTree,bool locking,string? joinMode=null)
+    [InlineData(false,false,null,"physical-r1")]
+    [InlineData(false,true,null,"physical-r1")]
+    [InlineData(false,false,null,"physical")]
+    [InlineData(false,true,null,"physical")]
+    [InlineData(false,false,null,"logical")]
+    [InlineData(false,true,null,"logical")]
+    [InlineData(true,false,null,"logical")]
+    [InlineData(true,true,null,"logical")]
+    [InlineData(false,false,"joined","logical")]
+    [InlineData(false,true,"joined","logical")]
+    [InlineData(false,false,null,"override")]
+    [InlineData(false,true,null,"cleared")]
+    public async Task Published_global_physical_file_parent_uses_derived_page(bool selfTree,bool locking,string? joinMode=null,string? listMode=null)
     {
         const long id=9007199254740993;
-        var catalog=DerivedFileParentCatalog(selfTree,joinMode);
+        var catalog=DerivedFileParentCatalog(selfTree,joinMode,listMode);
         const string parentPageId="101";
         // 先证明业务入口已经接受该模型，再核对附件沿用同一个发布父页。
         Assert.Equal(parentPageId,Metarill.Data.Queries.NonRedundantReads.MultiGlobalParentPageId(catalog,"5","501"));
@@ -1185,26 +1197,43 @@ public sealed class FileCommandFactoryTests
             Assert.Same(session.CurrentTransaction,command.Transaction);
             var sql=command.CommandText;
             Assert.Contains("`file_derived_parent_source`",sql);
-            if(joinMode!="joined")
+            if(joinMode!="joined"&&listMode!="physical-r1")
                 Assert.Contains("`file_derived_parent_country`",sql);
+            var parameters=command.Parameters.Cast<DbParameter>().ToArray();
             if(joinMode is not null)
             {
                 var region=System.Text.RegularExpressions.Regex.Match(sql,@"JOIN `file_derived_parent_region` (\w+)");
                 Assert.True(region.Success,sql);
                 var alias=region.Groups[1].Value;
-                Assert.Contains(alias+".`enabled`",sql);
+                Assert.True(sql.Contains(alias+".`enabled`",StringComparison.Ordinal),sql);
                 Assert.Contains(alias+".`delete_no` IS NULL",sql);
-                Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"内区"));
+                Assert.Contains(parameters,parameter=>Equals(parameter.Value,listMode=="logical"?"附加值":"内区"));
             }
             Assert.Contains("`store_id`",sql);
             Assert.Contains("`delete_no` IS NULL",sql);
             Assert.DoesNotContain("`yz_project_id`",sql);
             Assert.Equal(locking,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
-            Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,id));
-            if(joinMode!="joined")
-                Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"有效"));
+            Assert.Contains(parameters,parameter=>Equals(parameter.Value,id));
+            if(joinMode!="joined"&&listMode is not("logical" or "physical-r1"))
+                Assert.Contains(parameters,parameter=>Equals(parameter.Value,"有效"));
+            var activeList=listMode is not null and not "cleared";
+            Assert.Equal(activeList,parameters.Any(parameter=>parameter.ParameterName.StartsWith("mt_parent_list",StringComparison.Ordinal)));
+            if(activeList)
+            {
+                Assert.Contains("`manager_id`",sql);
+                if(listMode=="logical")
+                    Assert.Contains(parameters,parameter=>Equals(parameter.Value,"附加值"));
+                else if(listMode=="override")
+                {
+                    Assert.Contains(parameters,parameter=>Equals(parameter.Value,"页面条件"));
+                    Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"字段条件"));
+                }
+                else
+                    Assert.Contains(parameters,parameter=>Equals(parameter.Value,"字段条件"));
+            }
             var data=new DataTable();
-            if(expectedMatch&&command.Parameters.Cast<DbParameter>().Any(parameter=>Equals(parameter.Value,29L)))
+            if(expectedMatch&&parameters.Any(parameter=>Equals(parameter.Value,29L))&&
+                (!activeList||parameters.Any(parameter=>Equals(parameter.Value,12L))))
             {
                 // 模拟适配器查询返回的合法物理行，并按实际投影补齐跨表校验列。
                 var aliases=System.Text.RegularExpressions.Regex.Matches(sql.Split(" FROM ",2)[0],@" AS `([^`]+)`")
@@ -1226,6 +1255,8 @@ public sealed class FileCommandFactoryTests
             Task<bool> Check(RuntimeActor identity)=>physical.ExistsAsync(session,id,identity,locking,default);
             Assert.True(await Check(actor));
             Assert.False(await Check(actor with{StoreId=30}));
+            if(listMode is not null and not "cleared")
+                Assert.False(await Check(actor with{AccountId=13}));
             expectedMatch=false;
             Assert.False(await Check(actor));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Check(actor with{StoreId=null}));
@@ -1233,12 +1264,12 @@ public sealed class FileCommandFactoryTests
         }
         if(locking)await session.InTransactionAsync(Run);
         else await session.InReadSnapshotAsync(Run);
-        Assert.Equal(3,executions);
+        Assert.Equal(listMode is not null and not "cleared"?4:3,executions);
         Assert.Equal(1,provider.Connections);
     }
 
     /// <summary>使用已发布的级联和联接条件构造同一类全局父页。</summary>
-    private static MetadataCatalog DerivedFileParentCatalog(bool selfTree,string? joinMode=null)
+    private static MetadataCatalog DerivedFileParentCatalog(bool selfTree,string? joinMode=null,string? listMode=null)
     {
         var catalog=FileCrossParentScopeTests.Catalog("file_derived_parent","int64","int64");
         var parent=catalog.ConfigTables.Single(item=>item.Id=="1");
@@ -1285,7 +1316,53 @@ public sealed class FileCommandFactoryTests
         ]);
         if(joinMode is not null)
             AddPublishedParentJoin(catalog,target,joinMode=="joined");
+        if(listMode is not null)
+            ApplyParentListCondition(catalog,parent,target,selfTree?"tree_name":joinMode is null?"country_name":"region_name",listMode);
         return catalog;
+    }
+
+    /// <summary>控件条件使用真实字段定义或原页面逐键覆盖，发布页另有账号条件。</summary>
+    private static void ApplyParentListCondition(MetadataCatalog catalog,TableMetadata parent,PageMetadata target,string logicalField,string mode)
+    {
+        const string account=" AND manager_id=@current_yz_manager_id";
+        var source=catalog.ConfigColumns.Single(column=>column.Id=="53");
+        var where="scope_label='字段条件'";
+        catalog.ConfigColumns.AddRange([
+            new(){Id="91",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="manager_id",LogicalType="int64"},
+            new(){Id="92",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="scope_label",LogicalType="string"}
+        ]);
+        if(mode=="logical")
+        {
+            target.WhereSql="store_id=@current_store_id";
+            where=logicalField+"='附加值'";
+        }
+        else if(mode=="physical-r1")
+        {
+            parent.IsRongyu=1;
+            catalog.ConfigColumns.RemoveAll(column=>column.Id=="15");
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="15");
+            target.WhereSql="store_id=@current_store_id";
+        }
+        source.ControlDetail=System.Text.Json.JsonSerializer.Serialize(new{tableId=parent.Id,pageId=target.Id,nameField="name",whereSql=where+account});
+        if(mode is "override" or "cleared")
+        {
+            var field=catalog.ConfigPageColumns.Single(item=>item.Id=="50153");
+            field.Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(
+                System.Text.Json.JsonSerializer.Serialize(new{whereSql=mode=="cleared"?"":"scope_label='页面条件'"+account}));
+        }
+    }
+
+    /// <summary>没有来源行表单上下文的父 ID 查询不能跳过实际控件条件。</summary>
+    [Fact]
+    public void Published_global_physical_file_parent_requires_actual_list_scope()
+    {
+        var catalog=DerivedFileParentCatalog(false,listMode:"physical");
+        var child=catalog.ConfigTables.Single(table=>table.Id=="5");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="501");
+        var field=catalog.ConfigColumns.Single(item=>item.Id=="53");
+        Assert.Throws<NotSupportedException>(()=>Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(catalog,child.Id,page.Id,"54"));
+        field.ControlDetail="""{"tableId":"1","pageId":"101","nameField":"name","whereSql":"scope_label=@formParameters.scopeLabel"}""";
+        Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,child,page));
     }
 
     /// <summary>联接终点使用独立全局 List 字典页，既校验显示值，也校验字典自己的固定条件。</summary>

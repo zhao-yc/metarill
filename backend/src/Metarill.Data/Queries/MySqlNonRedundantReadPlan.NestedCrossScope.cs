@@ -183,7 +183,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     GlobalCrossTableTarget.IsProjectListParentPage(table,page,syntax))),
             GlobalCrossCandidate=global,
             CrossNameSourcePage=page,
-            MultiNamePathPage=globalExactSingle?page:null,
+            // 全局下拉的联接条件也要沿该发布页恢复字典自身的固定范围。
+            MultiNamePathPage=globalExactSingle||global&&listJoins.Count>0?page:null,
             ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
             ScopedRootControls=(pageScopes??scopes).Select(path=>path.SourceColumnId).ToHashSet(StringComparer.Ordinal),
             CrossAliasPrefix=rootAlias=="b"?"cross":aliasPrefix+"c"
@@ -247,7 +248,8 @@ public static partial class MySqlNonRedundantReadCompiler
     }
 
     /// <summary>独立父ID校验取实际全局层的发布页。多个共享分支必须指向同一页，不回退到任意全局候选。</summary>
-    internal static MySqlNonRedundantReadPlan CompileMultiGlobalParent(MetadataCatalog catalog,string tableId,string pageId)
+    internal static MySqlNonRedundantReadPlan CompileMultiGlobalParent(MetadataCatalog catalog,string tableId,string pageId,
+        string? requiredListColumnId=null)
     {
         MetadataValidation.Validate(catalog);
         if(catalog.DatabaseProvider!="mysql")throw new NotSupportedException("固定全局父页要求已发布的MySQL读取计划。");
@@ -256,7 +258,54 @@ public static partial class MySqlNonRedundantReadCompiler
         var key=parent.LogicalAlternateKey(catalog,target)?.ColumnName;
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
         key??=PublishedStoredTextParent(catalog,target,page,parent)?.KeyColumn;
+        if(key is null&&parent is {Logical:false,AdditionalTargets.Count:0,Target.ControlKind:"List"}&&
+            (requiredListColumnId is null||parent.Target.Id==requiredListColumnId)&&
+            target is {IsRongyu:0,IsView:0,IsFunctionTable:0}&&!GlobalCrossTableTarget.Declared(target)&&
+            !MetadataStoragePolicy.ForTable(catalog,parent.Parent).PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id"))
+        {
+            var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,target,parent.Target,parent.Parent,page);
+            // 表单和上级参数必须由原控件绑定，独立父 ID 校验没有该上下文。
+            if(list.Terms.Count>0&&list.Variables.All(AccountConditionVariables.IsSupported))
+            {
+                var proof=GlobalSingleRelationTarget.Require(catalog,target,parent.Target,parent.Parent,page);
+                if(proof.Page.Id!=published.Id||proof.Parent is not null||GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,published))
+                    throw new NotSupportedException("原下拉附加条件必须绑定同一个独立发布父页。");
+                return CompileListScopedGlobalParent(catalog,parent.Parent,published,list);
+            }
+        }
+        if(requiredListColumnId is not null)
+            throw new NotSupportedException("文件父范围必须应用实际下拉字段的附加条件。");
         return CompileMultiParentPage(catalog,parent.Parent,published,"b","r",null,false,key);
+    }
+
+    /// <summary>控件附加条件复用已发布的物理列和逻辑路径，只允许常量或认证账号。</summary>
+    private static MySqlNonRedundantReadPlan CompileListScopedGlobalParent(MetadataCatalog catalog,TableMetadata parent,
+        PageMetadata published,FixedConditionPlan list)
+    {
+        var storage=MetadataStoragePolicy.ForTable(catalog,parent);
+        var columns=RelationStorageColumns.Expand(parent,catalog.ConfigColumns.Where(column=>column.ConfigTableId==parent.Id));
+        var joins=GlobalCrossTableTarget.ListJoinedConditionFields(catalog,parent,published,list.Fields);
+        var types=new Dictionary<string,string>(StringComparer.Ordinal);
+        var derived=false;
+        foreach(var term in list.Terms)
+        {
+            var column=columns.Single(field=>field.ColumnName==term.Field);
+            var physical=GlobalPhysicalRelationValue.IsScalar(storage,parent,column);
+            if(term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable)&&
+                (!physical||column.LogicalType is not("int32" or "int64" or "string")||
+                    term.Comparison!=FixedConditionComparison.Equal||term.Values.Count!=1))
+                throw new NotSupportedException("原下拉账号条件要求已发布物理标量的等值。");
+            if(!physical&&(column.IsVirtualColumn!=0||ExactDataManageValues.IsSensitiveField(term.Field)||
+                !(joins.Contains(term.Field)||CrossTableStorageColumns.IsLogicalPathField(parent,columns,term.Field)||
+                    CascadeTreeStorageColumns.IsLogicalNameField(parent,columns,term.Field))))
+                throw new NotSupportedException("原下拉附加条件缺少已发布物理或派生字段。");
+            derived|=!physical;
+            types[term.Field]=column.LogicalType;
+        }
+        var plan=derived
+            ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],[],listFields:list.Fields)
+            :CompileMultiParentPage(catalog,parent,published,"b","r",null,false,conditionFields:list.Fields);
+        return plan.WithPublishedListCondition(FixedConditionSqlPlan.Compile(list,types));
     }
 
     /// <summary>无父参数的字典页按原权限读取，控件单独从固定物理字段证明实际全局父页。</summary>
@@ -301,12 +350,13 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>同一父页供请求点查和关联范围使用，维护从实际来源行读取账号归属。</summary>
     private static MySqlNonRedundantReadPlan CompileMultiParentPage(MetadataCatalog catalog,TableMetadata parent,
-        PageMetadata published,string alias,string prefix,CascadeCacheOwner? owner,bool trackReverse,string? businessKey=null)
+        PageMetadata published,string alias,string prefix,CascadeCacheOwner? owner,bool trackReverse,string? businessKey=null,
+        IReadOnlyList<string>? conditionFields=null)
     {
         var columns=RelationStorageColumns.Expand(parent,catalog.ConfigColumns.Where(column=>column.ConfigTableId==parent.Id));
         var syntax=FixedConditionPlan.Compile(published.WhereSql,columns.Select(column=>column.ColumnName));
         // 业务键仅用于过滤，父页查询仍只输出原记录 ID。
-        var dependencies=businessKey is null?Array.Empty<string>():new[]{businessKey};
+        var dependencies=conditionFields??(businessKey is null?[]:[businessKey]);
         var joined=GlobalCrossTableTarget.PageJoinedConditionFields(catalog,parent,published).Count>0;
         var derived=joined||syntax.Fields.Any(member=>CrossTableStorageColumns.IsLogicalPathField(parent,columns,member)||
             CascadeTreeStorageColumns.IsLogicalNameField(parent,columns,member));
@@ -1153,7 +1203,8 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             if(cacheOwner is not null&&owner==rootAlias&&(MultiNamePathPage??CrossNameSourcePage) is {} namePage)
                 singleCachePages.TryAdd(owner,namePage);
-            if(multiLabel&&JoinGlobalStoredName(table,owner,foreign,target,source,cacheOwner) is {} globalStored)
+            if((multiLabel||ControlConditionJoins.Contains(output))&&
+                JoinGlobalStoredName(table,owner,foreign,target,source,cacheOwner) is {} globalStored)
                 return(globalStored.Alias,globalStored.Visibility,cacheOwner);
             if(cacheOwner is not null&&GlobalCrossTableTarget.Declared(target)&&
                 JoinNestedSingleCache(table,owner,foreign,target,source,cacheOwner) is {} globalNested)
