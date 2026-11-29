@@ -75,8 +75,15 @@ internal static class SelectionNameFilterCompilation
                     NonRedundantSelectionCompilation.IsDisplay(source,storage,name)&&
                     NonRedundantReadCompilation.Physical(model,table,storage)&&
                     HasPublishedCacheTarget(model,table,source,target,targetPage,name);
-                // 仅筛选时，只允许参与固定联接或已有维护证明的名称；名称不进入记录投影。
-                var provenFilterOnly=filterOnly&&(table.Source.IsRongyu==0||multiple||scopedCache||typedStorage);
+                // 原列表允许单选仅作为筛选项。普通文本副本可查询，但不得借筛选配置加入返回投影。
+                var ordinaryStoredFilter = filterOnly && !multiple && !changedName && source.Type == "long?" &&
+                    table.Source.YzProjectId == model.Catalog.YzProjectId &&
+                    NonRedundantReadCompilation.Physical(model, table, source) &&
+                    NonRedundantSelectionCompilation.UsesOrdinaryStoredName(model, table, source, storage, target, name);
+                if (ordinaryStoredFilter)
+                    _ = SelectionControlDefinition.ResolveTarget(model, source, settings);
+                // 名称须由固定联接、已证明的副本或原普通物理名称列提供。
+                var provenFilterOnly=filterOnly&&(table.Source.IsRongyu==0||multiple||scopedCache||typedStorage||ordinaryStoredFilter);
                 if(filterOnly&&(ExactDataManageValues.IsSensitiveField(name.Source.ColumnName)||
                     ExactDataManageValues.IsSensitiveField(storage.Source.ColumnName)||
                     ManagerCredentialCompilation.IsCredential(target,name)||ManagerCredentialCompilation.IsCredential(table,storage)))

@@ -64,8 +64,9 @@ internal static class NonRedundantSelectionCompilation
     }
 
     /// <summary>普通同项目冗余字段的既有文本名称可供展示和筛选，无需登记为自动联接或维护副本。</summary>
-    private static bool UsesOrdinaryStoredName(GenerationModel model,TableModel table,ColumnModel source,
+    internal static bool UsesOrdinaryStoredName(GenerationModel model,TableModel table,ColumnModel source,
         ColumnModel display,TableModel target,ColumnModel name) =>
+        source.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
         table.Source.IsRongyu==1 && !table.IsGlobal && target.Source.IsRongyu==1 && !target.IsGlobal &&
         table.Source.YzProjectId==target.Source.YzProjectId && display.Type=="string?" && name.Type=="string?" &&
         display.Source.ColumnName==source.Source.ColumnName[..^3]+"_"+name.Source.ColumnName &&

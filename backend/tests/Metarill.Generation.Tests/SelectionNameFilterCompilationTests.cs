@@ -86,6 +86,68 @@ public sealed class SelectionNameFilterCompilationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>原单选仅在筛选区开放时，查询使用已有物理名称列且两列都不出现在页面响应。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Physical_single_filter_only_uses_stored_name_without_projecting_it(bool sameTableOverride)
+    {
+        var catalog = PublishedScalarCatalog();
+        var source = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == "21");
+        source.IsShow = source.IsEdit = 0;
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "101" && field.ConfigColumnId == "22");
+        if (sameTableOverride)
+        {
+            var alternate = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(catalog.ConfigPages.Single(page => page.Id == "201")))!;
+            alternate.Id = "202";
+            catalog.ConfigPages.Add(alternate);
+            catalog.ConfigPageColumns.Add(new() { Id = "2202", ConfigPageId = "202", ConfigColumnId = "202",
+                YzProjectId = catalog.YzProjectId, IsShow = 1 });
+            source.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"202"}""");
+        }
+        const string ns = "Example.PhysicalSingleFilterOnly";
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(table => table.Source.Id == "1");
+        var plan = SelectionNameFilterCompilation.ForPage(model, table, table.Pages.Single());
+        Assert.Empty(plan.Gaps);
+        var binding = Assert.Single(plan.Bindings);
+        Assert.Equal(SelectionNameFilterKind.ScalarLike, binding.Kind);
+        Assert.Equal("groupName", binding.FilterKey);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if (sameTableOverride)
+        {
+            var target = catalog.ConfigPages.Single(page => page.Id == "202");
+            target.Extra["type"] = JsonSerializer.SerializeToElement(0);
+            var invalid = GenerationModel.Create(catalog, ns);
+            var invalidTable = invalid.Tables.Single(item => item.Source.Id == "1");
+            Assert.Contains("目标页面必须是单选页",
+                Assert.Single(SelectionNameFilterCompilation.ForPage(invalid, invalidTable, invalidTable.Pages.Single()).Gaps).Reason);
+            target.Extra["type"] = JsonSerializer.SerializeToElement(1);
+        }
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-single-filter-only");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var package = new ApplicationPackager().Create(catalog, directory, ns, NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            var list = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-list-101.vue"));
+            Assert.Contains("v-model='filters.groupName'", list);
+            Assert.DoesNotContain("item.groupName", list);
+            var generated = Path.Combine(directory, "backend/generated");
+            var service = await File.ReadAllTextAsync(Path.Combine(generated, "Services/CustomerService.g.cs"));
+            Assert.Contains("StringNameQuery.ApplyLike(session, query, entity => entity.GroupName, value)", service);
+            var vo = await File.ReadAllTextAsync(Path.Combine(generated, "VOs/CustomerPage101Vo.g.cs"));
+            Assert.DoesNotContain("GroupName", vo);
+            Assert.DoesNotContain("GroupId", vo);
+            await RunProbe(directory, "scalar");
+            if (!sameTableOverride)
+                foreach (var operation in new[] { "restore", "build" })
+                    await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>用真实完整包核对单选门禁和原弹窗采用同一个有效目标页。</summary>
     [Theory]
     [InlineData("legacy")]
