@@ -32,6 +32,10 @@ public sealed class GlobalCachedSourceGenerationTests
         Assert.False(GlobalCachedParentCompilation.CanCombineCandidate(model,table,page,relation with { TargetParents=[relation.Target] }));
         Assert.False(GlobalCachedParentCompilation.CanCombineCandidate(model,table,page,relation with { SourceParents=[] }));
         var rendered=BackendRenderer.Render(model).Single(file=>file.Path=="Services/SampleContractLineService.g.cs").Content;
+        var parentReader=rendered.Split("private async Task ValidateGlobalCachedParent81003_82008Async",StringSplitOptions.None)[1]
+            .Split("    }",StringSplitOptions.None)[0];
+        Assert.Contains("ApplyConstants(query,session",parentReader);
+        Assert.Contains("await ValidateParents81003Async(request.ParentId, actor, cancellationToken, locking:false);",rendered);
         Assert.Contains("MySqlExactParentCandidate.RequireAsync",rendered);
         Assert.Contains("session.InScalarCacheImportTransactionAsync",rendered);
         Assert.Contains("OptionsScope81003_82008Async",rendered);

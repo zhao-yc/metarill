@@ -1702,6 +1702,53 @@ public sealed class FileCommandFactoryTests
         });
     }
 
+    /// <summary>原全局冗余 List 的静态字典条件在下载和当前写入中都参与父记录判断。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(true,false)]
+    [InlineData(false,true)]
+    [InlineData(true,true)]
+    public async Task Published_global_physical_file_parent_uses_legacy_list_constants(bool stored,bool locking)
+    {
+        const long id=9007199254740993;
+        var catalog=ProjectFileParentCatalog(stored,null,false,storedSource:true,globalSource:true,noSourceProject:true);
+        catalog.ConfigColumns.Single(column=>column.Id=="53").ControlDetail="""{"tableId":"1","pageId":"101","nameField":"name"}""";
+        catalog.ConfigPages.Single(page=>page.Id=="101").WhereSql="name='有效父字典' AND store_id<>0";
+        var registry=new FileMetadataContext([catalog]);
+        var snapshot=Assert.Single(registry.Catalogs);
+        var parent=Assert.Single(registry.PageScope(snapshot,snapshot.ConfigPages.Single(page=>page.Id=="501")).Parents);
+        Assert.Equal("101",parent.PublishedPageId);
+        Assert.Null(parent.Project);
+        Assert.NotNull(parent.PublishedCondition);
+
+        var actor=new RuntimeActor(12,"测试",false,"1","900"){StoreId=29};
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var visible=true;
+        provider.Scalar=command=>
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.Contains("`delete_no` IS NULL",command.CommandText);
+            Assert.DoesNotContain("`yz_project_id`",command.CommandText);
+            var compact=command.CommandText.Replace(" ",string.Empty,StringComparison.Ordinal);
+            Assert.Contains("`name`=",compact);
+            Assert.Contains("`store_id`<>",compact);
+            Assert.Equal(locking,command.CommandText.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
+            Assert.Equal(id,command.Parameters["parent_id"].Value);
+            Assert.Contains("有效父字典",command.Parameters.Cast<DbParameter>().Select(item=>item.Value));
+            return visible?id:null;
+        };
+        async Task<bool> Check()
+        {
+            Assert.True(await parent.ExistsAsync(session,id,actor,locking,default));
+            visible=false;
+            Assert.False(await parent.ExistsAsync(session,id,actor,locking,default));
+            return true;
+        }
+        if(locking)await session.InTransactionAsync(Check);
+        else await session.InReadSnapshotAsync(Check);
+    }
+
     /// <summary>有项目列的精确字典省略发布项目条件时，附件范围不能退回只检查行项目。</summary>
     [Fact]
     public void Published_global_physical_file_parent_requires_explicit_exact_project_scope()

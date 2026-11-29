@@ -5,7 +5,8 @@ using Metarill.Core.Metadata;
 using Metarill.Data.Relations;
 namespace Metarill.Generation;
 
-internal sealed record GlobalCachedSourceBinding(TableModel Source,ColumnModel Foreign,TableModel Target,PageModel Page,ColumnModel Name,ColumnModel? Cache,bool ScopedSingle=false);
+internal sealed record GlobalCachedSourceBinding(TableModel Source,ColumnModel Foreign,TableModel Target,PageModel Page,ColumnModel Name,
+    ColumnModel? Cache,bool ScopedSingle=false,bool FixedPhysicalConstantPage=false);
 
 /// <summary>验证全局R1下拉及原单选的固定目标页。仅显示业务名称的关系需要物理副本。</summary>
 internal static class GlobalCachedSourceCompilation
@@ -67,7 +68,7 @@ internal static class GlobalCachedSourceCompilation
             }
             var binding=new GlobalCachedSourceBinding(table,foreign,target,
                 target.Pages.Single(page=>page.Source.Id==single.Page.Id),
-                target.Columns.Single(column=>column.Source.Id==single.Name.Id),cache,single.RequiresScopedCache);
+                target.Columns.Single(column=>column.Source.Id==single.Name.Id),cache,single.RequiresScopedCache,single.FixedPhysicalConstantPage);
             foreach(var field in model.Catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==foreign.Source.Id))
                 RequireSameTarget(binding,field);
             result.Add(binding);

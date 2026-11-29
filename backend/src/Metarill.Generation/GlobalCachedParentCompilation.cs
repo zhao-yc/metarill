@@ -24,6 +24,11 @@ internal static class GlobalCachedParentCompilation
     /// <summary>同一父表的不同来源列分别验证，不能只凭表名代替角色。</summary>
     internal static IReadOnlyList<GlobalCachedSourceBinding> ForTable(GenerationModel model,TableModel table,PageModel page,TableModel parent)
         =>page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>ForColumn(model,table,page,scope.Column)).OfType<GlobalCachedSourceBinding>().Where(binding=>binding.Target.Source.Id==parent.Source.Id).ToArray();
+
+    /// <summary>旧全局父关系若绑定了静态字典页，读取与保存必须校验相同的物理常量。</summary>
+    internal static bool HasFixedReadParent(GenerationModel model,TableModel table,PageModel page)=>
+        table.IsGlobal&&table.Source.IsRongyu==1&&page.Scopes.Where(scope=>scope.Source=="parent")
+            .Any(scope=>ForColumn(model,table,page,scope.Column) is {FixedPhysicalConstantPage:true});
     /// <summary>只合并同一直接父角色与纯常量的原候选当前读，其他来源父或动态范围仍由原OptionsScope处理。</summary>
     internal static bool CanCombineCandidate(GenerationModel model,TableModel table,PageModel page,RelationModel relation)
         =>relation.Target.IsGlobal&&relation.TargetPage.Condition is not null&&relation.Conditions is null
@@ -84,16 +89,17 @@ internal static class GlobalCachedParentCompilation
     /// <summary>写入取当前写锁，候选来源父只读；原父范围规则仍不借用目标页面的列表权限。</summary>
     internal static string Call(GlobalCachedSourceBinding binding,PageModel page,string parent,string locking)
         =>$"        await ValidateGlobalCachedParent{page.Source.Id}_{binding.Foreign.Source.Id}Async({parent},actor,{locking},cancellationToken);\n";
-    /// <summary>与普通物理父规则一致，只校验真实ID/软删除；目录及Actor绑定由独立证明和服务入口保证。</summary>
+    /// <summary>复用原父记录查找，并应用实际发布页证明的物理常量和已支持的自树父条件。</summary>
     internal static string Service(GenerationModel model,TableModel table,PageModel page)
     {
         var result=new System.Text.StringBuilder();
         var treeParent=ForSelfTree(model,table,page);
         foreach(var binding in page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>ForColumn(model,table,page,scope.Column)).OfType<GlobalCachedSourceBinding>().DistinctBy(binding=>binding.Foreign.Source.Id))
         {
-            var conditionName="GlobalTreeParentCondition"+page.Source.Id+"_"+binding.Foreign.Source.Id;
             var usesTreeParent=treeParent?.Foreign.Source.Id==binding.Foreign.Source.Id;
-            if(usesTreeParent)result.Append(FixedPageConditionCompilation.Declaration(binding.Page,conditionName));
+            var usesCondition=usesTreeParent||binding.FixedPhysicalConstantPage;
+            var conditionName=(usesTreeParent?"GlobalTreeParentCondition":"GlobalCachedParentCondition")+page.Source.Id+"_"+binding.Foreign.Source.Id;
+            if(usesCondition)result.Append(FixedPageConditionCompilation.Declaration(binding.Page,conditionName));
             result.AppendLine("    /// <summary>父记录使用实际发布范围；parentId 必须通过归属和活动状态校验。</summary>")
                 .AppendLine($"    private async Task ValidateGlobalCachedParent{page.Source.Id}_{binding.Foreign.Source.Id}Async(string? parentId,RuntimeActor actor,bool locking,CancellationToken cancellationToken)")
                 .AppendLine("    {").AppendLine("        ValidateActor(actor);")
@@ -106,7 +112,8 @@ internal static class GlobalCachedParentCompilation
                 result.AppendLine($"        query=query.Where(entity=>entity.{project.Property}=={key});");
             }
             if(binding.Target.Columns.Any(column=>column.Source.ColumnName=="delete_no"))result.AppendLine("        query=query.Where(entity=>entity.DeleteNo==null);");
-            if(usesTreeParent)result.Append(FixedPageConditionCompilation.Apply(binding.Page,conditionName,"tree_parent_"+page.Source.Id));
+            if(usesCondition)result.Append(FixedPageConditionCompilation.Apply(binding.Page,conditionName,
+                (usesTreeParent?"tree_parent_":"cached_parent_")+page.Source.Id));
             result.AppendLine("        if(locking){if((await query.ForUpdate().Limit(1).ToListAsync(entity=>new{entity.Id},cancellationToken)).Count!=1)throw new InvalidOperationException(\"父记录不存在或已删除。\");}")
                 .AppendLine("        else if(!await query.AnyAsync(cancellationToken))throw new InvalidOperationException(\"父记录不存在或已删除。\");").AppendLine("    }");
         }

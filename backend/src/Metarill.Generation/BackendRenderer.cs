@@ -306,7 +306,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var buttonParent=page.Scopes.Any(scope=>scope.Source=="parent")&&BusinessRecordButtons(model,page).Count>0;
         var projectSelectionParent=ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source);
         var supportsReadOnlyParent=multiGlobal is not null||projectSelectionParent is not null||FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
-            GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||sharedRedundant||
+            GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||GlobalCachedParentCompilation.HasFixedReadParent(model,table,page)||sharedRedundant||
             NonRedundantCrossParentCompilation.ChecksPhysicalParentOnExport(model,table,page)||buttonParent;
         var locking=supportsReadOnlyParent?"locking":"true";
         var multiPlan="PageMultiGlobalParent"+page.Source.Id;
@@ -409,7 +409,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null||
         ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source) is not null||
         FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
-        GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null;
+        GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||
+        GlobalCachedParentCompilation.HasFixedReadParent(model,table,page);
 
     /// <summary>冗余页先验证真实父记录，选择页复用自己的已选范围入口。</summary>
     internal static string RedundantReadParentCheck(PageModel page,bool physicalParent,string key)

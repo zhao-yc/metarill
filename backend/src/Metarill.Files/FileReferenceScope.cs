@@ -153,7 +153,14 @@ internal static class FileReferenceScope
                 // 无项目列来源只在同一已发布物理List证明下省略父项目谓词，不能按字段缺失降级。
                 if(table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)&&GlobalCrossTableTarget.Declared(parent)&&
                     !GlobalSingleRelationTarget.HasIndependentGlobalParentPage(catalog,table,page))
-                {var published=catalog.ConfigColumns.Single(field=>field.Id==column.Id&&field.ConfigTableId==table.Id);GlobalSingleRelationTarget.RequireCached(catalog,table,published,parent);result.Add(new(column,parent,null,deleted is not null));continue;}
+                {
+                    var published=catalog.ConfigColumns.Single(field=>field.Id==column.Id&&field.ConfigTableId==table.Id);
+                    var proof=GlobalSingleRelationTarget.RequireCached(catalog,table,published,parent);
+                    result.Add(proof.FixedPhysicalConstantPage
+                        ?CompilePublishedPhysicalCondition(catalog,column,parent,null,deleted is not null,proof.Page)
+                        :new(column,parent,null,deleted is not null));
+                    continue;
+                }
                 if(GlobalCrossTableTarget.Declared(parent)&&(table.IsRongyu==0||table.IsRongyu==1&&
                     column is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})))
                     pending.Add((column,parent,owner,deleted is not null));
@@ -224,9 +231,16 @@ internal static class FileReferenceScope
                 :NonRedundantReads.CompileMultiGlobalParent(catalog,table.Id,sourcePage.Id,source.Id);
             return new(source,parent,project,deleted,proof.Page.Id,PublishedRead:read);
         }
-        var condition=CrossTableParentCondition.CompileNestedCandidate(catalog,parent,proof.Page,MetadataStoragePolicy.ForTable(catalog,parent));
+        return CompilePublishedPhysicalCondition(catalog,source,parent,project,deleted,proof.Page);
+    }
+
+    /// <summary>原物理常量计划和普通发布计划共用相同的固定父记录条件。</summary>
+    private static FileParentScope CompilePublishedPhysicalCondition(MetadataCatalog catalog,ColumnMetadata source,
+        TableMetadata parent,ColumnMetadata? project,bool deleted,PageMetadata published)
+    {
+        var condition=CrossTableParentCondition.CompileNestedCandidate(catalog,parent,published,MetadataStoragePolicy.ForTable(catalog,parent));
         if(!condition.Allowed||condition.HasLogical)throw Unsupported();
-        return new(source,parent,project,deleted,proof.Page.Id,condition.Plan);
+        return new(source,parent,project,deleted,published.Id,condition.Plan);
     }
 
     /// <summary>实际父键必须是可表示的正整数，不能把null、浮点或表达式解释为记录身份。</summary>

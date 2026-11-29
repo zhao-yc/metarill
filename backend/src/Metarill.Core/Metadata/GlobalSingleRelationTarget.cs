@@ -13,6 +13,8 @@ public sealed record GlobalSingleRelationPlan(PageMetadata Page,ColumnMetadata N
     public bool ScopedAccount { get; internal init; }
     /// <summary>原单值使用实际发布页的固定范围；有账号条件时继续按来源行归属维护。</summary>
     public bool FixedSelectionPage { get; internal init; }
+    /// <summary>物理常量可直接由原父记录查询执行，无需构造动态候选计划。</summary>
+    public bool FixedPhysicalConstantPage { get; internal init; }
     /// <summary>单选页已明确要求当前项目，实时名称必须沿实际字典行归属读取。</summary>
     public bool ProjectSelectionPage { get; internal init; }
     /// <summary>名称读取和维护从来源行取得持久父键，候选才使用实际父参数。</summary>
@@ -409,6 +411,8 @@ public static class GlobalSingleRelationTarget
         }
         var plan=new GlobalSingleRelationPlan(page,name){ScopedSelfTree=scopedSelfTree,ScopedCrossTable=scopedCrossTable,
             ScopedAccount=scopedAccount,ScopedJoinedPage=joinedFields.Count>0,FixedSelectionPage=fixedSelectionPage,ProjectSelectionPage=projectSelectionPage,
+            FixedPhysicalConstantPage=!exactSingle&&condition.Terms.Count>0&&condition.Variables.Count==0&&
+                condition.Fields.All(field=>Scalar(expanded.Single(column=>column.ColumnName==field))),
             Parent=fixedParent,SourceParent=sourceParent,
             CacheControl=control,NestedCacheScope=nestedScope,
             AlternateListPage=alternateListPage,PageOnlyList=pageOnlyList,StoredListAccount=storedListAccount,

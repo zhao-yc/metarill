@@ -49,10 +49,7 @@ internal static class ExportRenderer
         var crossLabels=CrossTableExcelRenderer.ExportLabels(model,table,page,columns);
         var crossDependencies=CrossTableExcelRenderer.ExportDependencies(model,table,page,columns)
             .Concat(crossLabels.Values).DistinctBy(column=>column.Source.Id).ToArray();
-        var physicalParent=MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null||
-            ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source) is not null||
-            FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
-            GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null;
+        var physicalParent=BackendRenderer.HasPublishedPhysicalReadParent(model,table,page);
         var snapshot=physicalParent||CascadeTreeQueryCompilation.Snapshot(model,table,page)||crossDependencies.Length>0;
         var contexts = relations.ToDictionary(relation => relation.SourceColumn.Source.Id, relation => ControlRenderer.RelationContext(page, relation, false));
         var dependencies = contexts.Values.Where(context => context.TargetParentField is not null).Select(context => table.Columns.Single(column => column.JsonName == context.TargetParentField)).Concat(relations.SelectMany(relation=>relation.Conditions?.Forms.Select(binding=>binding.Column)??[])).Concat(checkboxes.SelectMany(def=>def.Dependencies)).DistinctBy(column=>column.Source.Id);
