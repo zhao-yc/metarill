@@ -1601,6 +1601,10 @@ public sealed class FileCommandFactoryTests
     [InlineData(true,"string",false,true,null,true,true)]
     [InlineData(false,null,true,true,null,true,true)]
     [InlineData(true,null,true,false,null,true,true)]
+    [InlineData(false,"int64",false,true,"int64",true)]
+    [InlineData(true,"string",true,true,"string",true)]
+    [InlineData(false,"string",true,true,"string",true,true)]
+    [InlineData(true,"int64",false,true,"int64",true,true)]
     public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string? projectType,bool selection,bool exact=false,
         string? upperType=null,bool storedSource=false,bool globalSource=false)
     {
@@ -1754,6 +1758,13 @@ public sealed class FileCommandFactoryTests
                         ["columnFullName"]=System.Text.Json.JsonSerializer.SerializeToElement("owner.name")}}
             ]);
             catalog.ConfigPageColumns.Add(new(){Id="50160",ConfigPageId="501",ConfigColumnId="60",YzProjectId="1",IsShow=1});
+            if(upperType is not null)
+            {
+                catalog.ConfigColumns.Add(new(){Id="61",ConfigTableId="5",YzProjectId="1",ColumnName="division_name",LogicalType="string",
+                    Extra=new(){["isJoinColumn"]=System.Text.Json.JsonSerializer.SerializeToElement(1),
+                        ["columnFullName"]=System.Text.Json.JsonSerializer.SerializeToElement("division.name")}});
+                catalog.ConfigPageColumns.Add(new(){Id="50161",ConfigPageId="501",ConfigColumnId="61",YzProjectId="1",IsShow=1});
+            }
         }
         if(globalSource)
         {

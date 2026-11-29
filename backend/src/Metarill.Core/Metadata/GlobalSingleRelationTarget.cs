@@ -248,7 +248,8 @@ public static class GlobalSingleRelationTarget
         // 冗余消费者已通过物理来源证明，固定到同一发布页后由回填计划核对所有入口的持久归属。
         var boundStoredList=owner.IsRongyu==0?sourcePage is not null:
             cacheControl&&pageId.Length>0;
-        var storedListAccount=allowsLogical&&target.IsRongyu==1&&fixedList&&boundStoredList&&
+        // 冗余来源已有显式发布页时，只用该页证明物理账号范围，项目中是否存在 R0 表不影响此范围。
+        var storedListAccount=allowsLogical&&target.IsRongyu==1&&foreign.ControlKind=="List"&&(fixedList||cacheControl)&&boundStoredList&&
             condition.Variables.Any(AccountConditionVariables.IsSupported);
         var listParent=foreign.ControlKind=="List"&&pageId.Length>0&&
             GlobalCrossTableTarget.IsListParentPage(target,page,condition,expanded);
