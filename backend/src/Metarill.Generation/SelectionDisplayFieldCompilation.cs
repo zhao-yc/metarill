@@ -40,6 +40,12 @@ internal static class SelectionDisplayFieldCompilation
         return new(metadata,GenerationModel.Pascal(expected),GenerationModel.Camel(expected),"string?",IsManagedMultiNames:true);
     }
 
+    /// <summary>只返回实际选为显示值的级联名称，保留独立声明的名称属性优先级。</summary>
+    internal static ColumnModel? SharedCascadeDisplay(TableModel table,ColumnModel source) =>
+        source.Source.ControlKind=="List" && source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal) &&
+        Resolve(table,source) is {IsManagedCascadeName:true} shared
+            ? shared : null;
+
     /// <summary>只为功能表提供原名称数组属性，显式同名字段优先。</summary>
     internal static ColumnModel FunctionFormNames(TableModel table, ColumnModel source, ColumnModel name)
     {

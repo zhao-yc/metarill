@@ -118,6 +118,8 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
         var stem = column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) ? column.Source.ColumnName[..^4] : column.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal) ? column.Source.ColumnName[..^3] : column.Source.ColumnName;
         var expected = stem + "_" + nameField + (column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) ? "s" : "");
         return table.Columns.SingleOrDefault(item => item.Source.ColumnName == expected)?.JsonName ??
+            (nameField==SelectionDisplayFieldCompilation.NameField(table,column)
+                ? SelectionDisplayFieldCompilation.SharedCascadeDisplay(table,column)?.JsonName : null) ??
             SelectionDisplayFieldCompilation.AutomaticSingle(model,table,page,column,nameField)?.JsonName ?? column.JsonName;
     }
 }

@@ -52,8 +52,22 @@ internal static class CrossTableWriteCompilation
         ColumnModel Fix(ColumnModel column)=>names.Contains(column.Source.Id)?column with{IsManagedCascadeName=true}:column;
         var pages=table.Pages.Select(page=>
         {
-            var plans=ForService(model,table,page);var read=plans.Where(plan=>page.Readable.Any(column=>column.Source.Id==plan.Read.Source.Source.Id)).SelectMany(plan=>plan.Levels).SelectMany(level=>new[]{level.Id,level.Name});var write=plans.Where(plan=>page.Writable.Any(column=>column.Source.Id==plan.Read.Source.Source.Id)).SelectMany(plan=>plan.Levels).Select(level=>level.Id);
-            return page with{Readable=page.Readable.Concat(read).DistinctBy(column=>column.Source.Id).Select(Fix).ToArray(),Writable=page.Writable.Concat(write).Where(column=>!names.Contains(column.Source.Id)).DistinctBy(column=>column.Source.Id).Select(Fix).ToArray(),ListColumns=page.ListColumns.Select(Fix).ToArray(),DetailColumns=page.DetailColumns.Select(Fix).ToArray(),Searchable=page.Searchable.Select(Fix).ToArray(),Sortable=page.Sortable.Select(Fix).ToArray()};
+            var plans=ForService(model,table,page);
+            var visible=page.Readable.Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
+            var read=plans.Where(plan=>visible.Contains(plan.Read.Source.Source.Id))
+                .SelectMany(plan=>plan.Levels).SelectMany(level=>new[]{level.Id,level.Name});
+            // 单独显示的原下拉只需当前层的名称，不开放隐藏级联或其它层的数据。
+            var listNames=plans.SelectMany(plan=>plan.Levels)
+                .Where(level=>
+                {
+                    if(level.Id.Source.ControlKind!="List"||!visible.Contains(level.Id.Source.Id))return false;
+                    var display=SelectionDisplayFieldCompilation.Resolve(table,level.Id).Source.Id;
+                    return display==level.Id.Source.Id||display==level.Name.Source.Id;
+                })
+                .Select(level=>level.Name);
+            var write=plans.Where(plan=>page.Writable.Any(column=>column.Source.Id==plan.Read.Source.Source.Id))
+                .SelectMany(plan=>plan.Levels).Select(level=>level.Id);
+            return page with{Readable=page.Readable.Concat(read).Concat(listNames).DistinctBy(column=>column.Source.Id).Select(Fix).ToArray(),Writable=page.Writable.Concat(write).Where(column=>!names.Contains(column.Source.Id)).DistinctBy(column=>column.Source.Id).Select(Fix).ToArray(),ListColumns=page.ListColumns.Select(Fix).ToArray(),DetailColumns=page.DetailColumns.Select(Fix).ToArray(),Searchable=page.Searchable.Select(Fix).ToArray(),Sortable=page.Sortable.Select(Fix).ToArray()};
         }).ToArray();return table with{Columns=table.Columns.Select(Fix).ToArray(),Pages=pages};
     }).ToArray()};
     /// <summary>来源父范围若使用隐式级ID，目标只能由同一固定链唯一推导。</summary>

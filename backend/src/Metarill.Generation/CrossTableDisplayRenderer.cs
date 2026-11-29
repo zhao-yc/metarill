@@ -9,8 +9,14 @@ internal static class CrossTableDisplayRenderer
     internal static IReadOnlyList<CrossTableWriteModel> ForPage(GenerationModel model,TableModel table,PageModel page)
     {
         var plans=CrossTableWriteCompilation.ForService(model,table,page).Where(plan=>page.Readable.Any(column=>column.Source.Id==plan.Read.Source.Source.Id)).ToArray();
-        foreach(var plan in plans)if(table.Columns.Any(column=>column.Property.Equals(plan.Read.Source.Property+"DisplayText",StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("跨表显示别名与物理字段冲突。");
+        foreach(var plan in plans)RequireDisplayAlias(table,plan);
         return plans;
+    }
+    /// <summary>当前用途公开级联显示文本时，不能占用已有业务属性。</summary>
+    internal static void RequireDisplayAlias(TableModel table,CrossTableWriteModel plan)
+    {
+        if(table.Columns.Any(column=>column.Property.Equals(plan.Read.Source.Property+"DisplayText",StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("跨表显示别名与物理字段冲突。");
     }
     /// <summary>DisplayText仅由后端填充，不能加入写DTO。</summary>
     internal static string Vo(GenerationModel model,TableModel table,PageModel page)=>string.Concat(ForPage(model,table,page).Select(plan=>$"    [JsonPropertyName({Literal(plan.Read.Source.JsonName+"DisplayText")})] public string? {plan.Read.Source.Property}DisplayText {{ get; set; }}\n"));

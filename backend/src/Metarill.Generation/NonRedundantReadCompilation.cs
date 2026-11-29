@@ -229,6 +229,8 @@ internal static partial class NonRedundantReadCompilation
             if(relation.Source.ControlKind!="SelectPage"&&pageField?.Extra.TryGetValue("controlDetail",out var detail)==true&&!string.IsNullOrWhiteSpace(detail.ToString())&&HasEffectiveOverride(relation.Source.ControlDetail,detail.ToString())&&!ProvenOptionsOverride(model,page,relation,detail.ToString()))throw new InvalidOperationException("非冗余页级关系控件覆盖尚需接线。");
             var nameField=BaselineSingleName(relation);
             if(nameField=="id"||!relation.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal))continue;
+            if(SelectionDisplayFieldCompilation.SharedCascadeDisplay(table,relation) is {} shared &&
+                page.Readable.Any(field=>field.Source.Id==shared.Source.Id))continue;
             var target=ForeignValidationRenderer.Target(model,relation)??throw new InvalidOperationException("关联目标缺少已接通的固定候选来源。");
             ValidateTargetDeclarations(model,relation,target);
             if(NonRedundantSelectionCompilation.DisplaysId(model,page,relation)||RelationCompilation.ListDisplaysId(model,page,relation))continue;

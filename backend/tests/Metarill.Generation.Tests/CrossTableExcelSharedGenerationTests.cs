@@ -403,7 +403,12 @@ public sealed class CrossTableExcelSharedGenerationTests
     [InlineData("shared-r0","bool",true)]
     [InlineData("shared-r1","int32",false,true)]
     [InlineData("shared-r0","time",false,true)]
-    public async Task Typed_dictionary_list_shares_the_original_cascade_level(string profile,string kind,bool root,bool explicitName=false)
+    [InlineData("shared-r1","decimal",false,true,true)]
+    [InlineData("shared-r0","datetime",false,true,true)]
+    [InlineData("shared-r1","bool",true,true,true)]
+    [InlineData("shared-r0","int64",true,false,true)]
+    public async Task Typed_dictionary_list_shares_the_original_cascade_level(string profile,string kind,bool root,
+        bool explicitName=false,bool hideCascade=false)
     {
         var catalog=Catalog(profile);
         var target=root?"country":"area";
@@ -428,6 +433,8 @@ public sealed class CrossTableExcelSharedGenerationTests
         source.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement(root?"301":"401");
         catalog.ConfigColumns.Add(source);
         catalog.ConfigPageColumns.Add(new() {Id="201282",ConfigPageId="201",ConfigColumnId="282",IsShow=1,IsEdit=1});
+        if(hideCascade)
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigPageId=="201"&&field.ConfigColumnId is "25" or "80");
         object raw=kind switch
         {
             "int64"=>9_007_199_254_740_995L,
@@ -447,6 +454,24 @@ public sealed class CrossTableExcelSharedGenerationTests
         var level=plans.Single(item=>item.Read.Source.Source.Id=="25").Levels.Single(item=>item.Id.Source.Id=="282");
         var list=OriginalUniappListRenderer.Render(model,table,page);
         Assert.Contains($"relationDisplayText(item.{target}Name)",list);
+        if(hideCascade)
+        {
+            var hiddenNames=new[]{root?"area":"country","place","warehouse"};
+            var hiddenFields=hiddenNames.SelectMany(name=>new[]{name+"Id",name+"Name",name+"DisplayText"}).ToHashSet(StringComparer.Ordinal);
+            Assert.DoesNotContain(page.Readable,field=>hiddenFields.Contains(field.JsonName));
+            Assert.DoesNotContain(page.Writable,field=>hiddenFields.Contains(field.JsonName)||field.JsonName==target+"Name");
+            var projections=ReadProjectionCompilation.ForPage(model,table,page);
+            foreach(var use in new[]{projections.List,projections.Detail,projections.Selection})
+            {
+                Assert.Empty(use.Gaps);
+                Assert.Contains(use.OutputFields,field=>field.JsonName==target+"Name");
+                Assert.DoesNotContain(use.OutputFields,field=>hiddenFields.Contains(field.JsonName)||field.JsonName==target+"Caption");
+            }
+            var detail=OriginalUniappDetailRenderer.Render(model,table,page,[]);
+            var detailProperty=target+(profile=="shared-r1"?"Name":"Id");
+            Assert.Contains($"readonlyDisplayText(entity.{detailProperty})",detail);
+            Assert.DoesNotContain("<yzp-cascade-tree",detail);
+        }
         new FrontendPackager().Validate(catalog);
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-typed-cascade-list");
@@ -461,13 +486,26 @@ public sealed class CrossTableExcelSharedGenerationTests
             var actor=new RuntimeActor(901,"标量级联下拉",false,catalog.YzProjectId,"5");
             using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource",actor:actor,
                 authorization:new CrossListOnly(actor),mysqlDialect:true);
-            runtime.Add("SharedExcelCountry",new Dictionary<string,object?> {["Id"]=11L,["Name"]=root?raw:"国甲",
+            runtime.Add("SharedExcelCountry",new Dictionary<string,object?> {["Id"]=11L,[root&&explicitName?"Caption":"Name"]=root?raw:"国甲",
                 ["YzProjectId"]=catalog.YzProjectId,["Status"]=1});
-            runtime.Add("SharedExcelArea",new Dictionary<string,object?> {["Id"]=21L,[explicitName?"Caption":"Name"]=root?"区甲":raw,
+            runtime.Add("SharedExcelArea",new Dictionary<string,object?> {["Id"]=21L,[!root&&explicitName?"Caption":"Name"]=root?"区甲":raw,
                 ["YzProjectId"]=catalog.YzProjectId,["Status"]=1,["SharedExcelCountryId"]=11L});
-            var options=await runtime.CrossOptions("25",new CascadeTreeOptionsRequest {LevelKey=level.Read.Key,
-                SelectedPath=JsonSerializer.SerializeToElement(root?new Dictionary<string,string>():new() {["countryId"]="11"})});
-            Assert.Equal(label,Assert.Single(options).Text);
+            if(hideCascade)
+            {
+                var controller=assembly.GetType(Namespace+".Generated.Controllers."+page.Name+"Controller",true)!;
+                Assert.Null(controller.GetMethod("CrossOptions25"));
+                var vo=assembly.GetType(Namespace+".Generated.VOs."+page.Name+"Vo",true)!;
+                Assert.NotNull(vo.GetProperty(GenerationModel.Pascal(target)+"Name"));
+                Assert.Null(vo.GetProperty("PlaceId"));
+                Assert.Null(vo.GetProperty("PlaceDisplayText"));
+                Assert.Null(vo.GetProperty(GenerationModel.Pascal(target)+"Caption"));
+            }
+            else
+            {
+                var options=await runtime.CrossOptions("25",new CascadeTreeOptionsRequest {LevelKey=level.Read.Key,
+                    SelectedPath=JsonSerializer.SerializeToElement(root?new Dictionary<string,string>():new() {["countryId"]="11"})});
+                Assert.Equal(label,Assert.Single(options).Text);
+            }
             var imported=await runtime.Parse(new() {["上级下拉"]=label});
             Assert.Equal(root?"11":"21",imported[root?"countryId":"areaId"].GetString());
             Assert.Equal("11",imported["countryId"].GetString());

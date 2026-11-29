@@ -232,6 +232,11 @@ internal static class ReadProjectionCompilation
                 Reason(column.Source.Id, "名称仅由固定C#模板目录及本用途版本ID计算");
                 return;
             }
+            if (kind=="List"&&SelectionDisplayFieldCompilation.SharedCascadeDisplay(table,column) is{} shared)
+            {
+                Auxiliary(column,shared);
+                return;
+            }
             // 原列表的后缀展示分支先于常量分支；页覆盖只影响显示/筛选，不创建详情选择弹层。
             if (purpose != ReadProjectionPurpose.Detail &&
                 (column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) || column.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal) && kind.Length > 0) && kind != "FileLibrary")
@@ -267,7 +272,7 @@ internal static class ReadProjectionCompilation
         {
             try
             {
-                var crosses = crossPlans ??= CrossTableDisplayRenderer.ForPage(model, table, page);
+                var crosses = crossPlans ??= CrossTableWriteCompilation.ForService(model, table, page);
                 var cross = crosses.FirstOrDefault(plan => plan.Read.Source.Source.Id == column.Source.Id)
                     ?? crosses.FirstOrDefault(plan => plan.Levels.Any(level =>
                         level.Id.Source.Id == column.Source.Id || level.Name.Source.Id == column.Source.Id));
@@ -275,8 +280,13 @@ internal static class ReadProjectionCompilation
                 {
                     AddPublishedCascadeValue(column, reason);
                     if (cross.Read.Source.Source.Id != column.Source.Id)
+                    {
+                        if (SelectionDisplayFieldCompilation.SharedCascadeDisplay(table,column) is {} shared)
+                            Add(shared, "共用级联下拉的逻辑名称：" + column.JsonName, false);
                         return true;
+                    }
 
+                    CrossTableDisplayRenderer.RequireDisplayAlias(table,cross);
                     foreach (var level in cross.Levels)
                     {
                         AddPublishedCascadeValue(level.Name, "跨表逻辑层名称：" + column.JsonName);
