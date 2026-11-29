@@ -276,10 +276,11 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
     {
         if(context.TableName is not ("config_table" or "config_column" or "config_page" or "config_custom_page"))return;
         if(store.Session.CurrentTransaction is null||store.Session.CurrentTransaction!=context.Transaction)throw new InvalidOperationException("配置删除联动必须在同一事务内。");
-        await LockProjectAsync(long.Parse(context.ProjectId),token);
+        var project=long.Parse(context.ProjectId);
+        await LockProjectAsync(project,token);
         async Task DeleteRows(string table,string field,long id)
         {
-            foreach(var row in await store.ReadAsync(table,new Dictionary<string,object?>{{field,id},{"yz_project_id",long.Parse(context.ProjectId)}},token))
+            foreach(var row in await store.ReadAsync(table,new Dictionary<string,object?>{{field,id},{"yz_project_id",project}},token))
                 await store.UpdateAsync(table,SqlRowStore.Id(row),new Dictionary<string,object?>{{"delete_no",BusinessCalendar.Now}},token);
         }
         if(context.TableName=="config_custom_page")await DeleteRows("config_menu","config_custom_page_id",context.RecordId);
@@ -289,7 +290,18 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             await RequireColumnNotIndexedAsync(context.RecordId,token);
             await DeleteRows("config_page_column","config_column_id",context.RecordId);
         }
-        var pageIds=context.TableName=="config_page"?new[]{context.RecordId}:context.TableName=="config_table"?(await store.ReadAsync("config_page",new Dictionary<string,object?>{{"config_table_id",context.RecordId},{"yz_project_id",long.Parse(context.ProjectId)}},token)).Select(r=>SqlRowStore.Id(r)).ToArray():[];
+        var deletedTable = context.TableName == "config_table" ? (long?)context.RecordId : null;
+        // 先核对全部直接从属字段，再读取同项目的选择引用，项目筛选不能掩盖跨项目损坏数据。
+        var columns = deletedTable is { } ownerId
+            ? await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?> { ["config_table_id"] = ownerId }, token)
+            : [];
+        foreach (var column in columns) RequireProject(column, project);
+        var pageIds = context.TableName == "config_page" ? new[] { context.RecordId } : deletedTable is { } tableId
+            ? (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
+                { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token)).Select(row => SqlRowStore.Id(row)).ToArray()
+            : [];
+        // 先阻止外部悬空引用，再清理附属记录；失败会与主记录软删一起回滚。
+        await ConfigurationSelectionRules.RequireDeletablePagesAsync(store, project, pageIds, deletedTable, token);
         foreach(var pageId in pageIds)
         {
             await DeleteRows("config_page_column","config_page_id",pageId);await DeleteRows("config_button","config_page_id",pageId);
@@ -297,7 +309,6 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         }
         if(context.TableName=="config_table")
         {
-            var project=long.Parse(context.ProjectId);
             // 整表删除先解除本表自有索引，再逐列使用同一规则；不能借table上下文跳过残存外部引用。
             // 先读全部直接从属再核归属，项目条件不能隐藏既有的跨项目损坏引用。
             var indexes=await store.ReadForUpdateAsync("config_index",new Dictionary<string,object?>{{"config_table_id",context.RecordId}},token);
@@ -311,8 +322,6 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
                     await store.UpdateAsync("config_index_column",SqlRowStore.Id(field),new Dictionary<string,object?>{{"delete_no",BusinessCalendar.Now}},token);
                 await store.UpdateAsync("config_index",indexId,new Dictionary<string,object?>{{"delete_no",BusinessCalendar.Now}},token);
             }
-            var columns=await store.ReadForUpdateAsync("config_column",new Dictionary<string,object?>{{"config_table_id",context.RecordId}},token);
-            foreach(var column in columns)RequireProject(column,project);
             foreach(var column in columns.OrderBy(row=>SqlRowStore.Id(row)))await RequireColumnNotIndexedAsync(SqlRowStore.Id(column),token);
             foreach(var column in columns.OrderBy(row=>SqlRowStore.Id(row)))
                 await store.UpdateAsync("config_column",SqlRowStore.Id(column),new Dictionary<string,object?>{{"delete_no",BusinessCalendar.Now}},token);

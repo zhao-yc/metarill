@@ -12,28 +12,47 @@ internal static class ConfigurationSelectionRules
     internal static bool Applies(string kind) => SelectionControlDetail.TargetPageType(kind) is not null;
 
     /// <summary>类型真正变化时，在项目锁内按旧回执查找活动字段和页面覆盖。</summary>
-    internal static async Task RequireUnusedPageTypeAsync(SqlRowStore store, long project, long pageId, int previousType,
-        CancellationToken token)
-    {
-        if (previousType is not (1 or 2)) return;
-        var kind = previousType == 1 ? "SelectPage" : "MultiSelectPage";
-        var target = pageId.ToString(CultureInfo.InvariantCulture);
-        var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
-        var controls = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(projectFilter)
-            { ["control_kind"] = kind }, token)).ToDictionary(column => SqlRowStore.Id(column));
-        foreach (var column in controls.Values)
-            if (SelectionPageId(column, null) == target)
-                throw new BusinessRuleException($"字段 {SqlRowStore.Text(column, "column_name")} 正在使用该选择页，请先调整引用。");
+    internal static Task RequireUnusedPageTypeAsync(SqlRowStore store, long project, long pageId, int previousType,
+        CancellationToken token) =>
+        previousType is 1 or 2
+            ? RequireUnreferencedPagesAsync(store, project, [pageId], [previousType == 1 ? "SelectPage" : "MultiSelectPage"],
+                deleting: false, deletedTable: null, token)
+            : Task.CompletedTask;
 
-        foreach (var batch in controls.Keys.Order().Chunk(1000))
+    /// <summary>只阻止删除后仍会存在的引用；整表删除可清理自己的字段和覆盖。</summary>
+    internal static Task RequireDeletablePagesAsync(SqlRowStore store, long project, long[] pageIds, long? deletedTable,
+        CancellationToken token) =>
+        RequireUnreferencedPagesAsync(store, project, pageIds, ["SelectPage", "MultiSelectPage"], deleting: true, deletedTable, token);
+
+    /// <summary>使用项目事务锁下的活动引用。按控件类型及字段 ID 查询，避免加载无关页面明细。</summary>
+    private static async Task RequireUnreferencedPagesAsync(SqlRowStore store, long project, long[] pageIds,
+        string[] kinds, bool deleting, long? deletedTable, CancellationToken token)
+    {
+        if (pageIds.Length == 0) return;
+        var targets = pageIds.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
+        var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        foreach (var kind in kinds)
         {
-            var fields = await store.ReadForUpdateByIdsAsync("config_page_column", "config_column_id", batch, projectFilter, token);
-            foreach (var field in fields)
+            var controls = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(projectFilter)
+                { ["control_kind"] = kind }, token))
+                .Where(column => deletedTable is null || SqlRowStore.Id(column, "config_table_id") != deletedTable)
+                .ToDictionary(column => SqlRowStore.Id(column));
+            foreach (var column in controls.Values)
+                if (targets.Contains(SelectionPageId(column, null)))
+                    throw new BusinessRuleException($"字段 {SqlRowStore.Text(column, "column_name")} 正在使用该选择页，请先调整引用。");
+
+            foreach (var batch in controls.Keys.Order().Chunk(1000))
             {
-                var overlay = SqlRowStore.Text(field, "control_detail");
-                if (!string.IsNullOrWhiteSpace(overlay) &&
-                    SelectionPageId(controls[SqlRowStore.Id(field, "config_column_id")], overlay) == target)
-                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(field, "config_page_id")} 的字段覆盖正在使用该选择页，请先调整引用。");
+                var fields = await store.ReadForUpdateByIdsAsync("config_page_column", "config_column_id", batch, projectFilter, token);
+                foreach (var field in fields)
+                {
+                    var fromPage = SqlRowStore.Text(field, "config_page_id");
+                    if (deleting && targets.Contains(fromPage)) continue;
+                    var overlay = SqlRowStore.Text(field, "control_detail");
+                    if (!string.IsNullOrWhiteSpace(overlay) &&
+                        targets.Contains(SelectionPageId(controls[SqlRowStore.Id(field, "config_column_id")], overlay)))
+                        throw new BusinessRuleException($"页面 {fromPage} 的字段覆盖正在使用该选择页，请先调整引用。");
+                }
             }
         }
     }

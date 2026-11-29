@@ -932,6 +932,92 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page", 32), "type"));
     }
 
+    /// <summary>目标页或表软删前检查活动选择引用，失败回滚主记录和已有关联配置。</summary>
+    [Theory]
+    [InlineData("config_page", "root", "SelectPage")]
+    [InlineData("config_page", "localRoot", "MultiSelectPage")]
+    [InlineData("config_page", "legacy", "MultiSelectPage")]
+    [InlineData("config_page", "overlay", "SelectPage")]
+    [InlineData("config_table", "root", "MultiSelectPage")]
+    [InlineData("config_table", "legacy", "SelectPage")]
+    [InlineData("config_table", "overlay", "MultiSelectPage")]
+    public async Task Selection_target_deletion_rolls_back_while_a_reference_remains(string targetTable, string shape, string kind)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = kind == "SelectPage" ? 1 : 2;
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 11L), ("type", f.Get("config_page", 32)["type"])));
+        var column = f.Get("config_column", 20);
+        column["control_kind"] = kind;
+        column["control_detail"] = shape switch
+        {
+            "root" or "localRoot" => """{"pageId":32}""",
+            "legacy" => """{"nameField":"name"}""",
+            "overlay" when targetTable == "config_table" => """{"nameField":"name"}""",
+            _ => """{"pageId":"36"}"""
+        };
+        if (shape == "localRoot")
+        {
+            column["config_table_id"] = 11L;
+            f.Get("config_page_column", 40)["config_page_id"] = 32L;
+        }
+        if (shape == "legacy") column["link_config_page_id"] = 32L;
+        if (shape == "overlay") f.Get("config_page_column", 40)["control_detail"] = """{"pageId":"32"}""";
+        f.Add("config_button", Row(("id", 76L), ("yz_project_id", 1L), ("config_page_id", 32L)));
+        var targetId = targetTable == "config_table" ? 11L : 32L;
+        Task<bool> Delete() => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["delete_no"] = DateTime.UtcNow };
+            Assert.Equal(1, await f.Store.UpdateAsync(targetTable, targetId, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(targetTable, targetId, patch) with { IsDelete = true });
+            return true;
+        });
+
+        var before = f.Snapshot();
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(Delete);
+        Assert.Contains(shape == "overlay" ? "页面 30 的字段覆盖" : "字段 source_column", failure.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("UPDATE") && sql.Contains("config_button", StringComparison.Ordinal));
+        // 解除活动引用后再走同一删除入口。
+        if (shape == "overlay")
+            f.Get("config_page_column", 40)["control_detail"] = "";
+        else
+            f.Get("config_column", 20)["delete_no"] = DateTime.UtcNow;
+        await Delete();
+        Assert.NotNull(f.Get(targetTable, targetId)["delete_no"]);
+        Assert.NotNull(f.Get("config_page", 32)["delete_no"]);
+        Assert.NotNull(f.Get("config_page_column", 70)["delete_no"]);
+        Assert.NotNull(f.Get("config_button", 76)["delete_no"]);
+    }
+
+    /// <summary>删除所属页面或表时，随本次删除消失的本地引用不会拦阻清理。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Selection_target_deletion_allows_references_that_are_removed_with_the_owner(bool entireTable)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 11L), ("type", 1)));
+        var column = f.Get("config_column", 20);
+        column["config_table_id"] = 11L;
+        column["control_kind"] = "SelectPage";
+        column["control_detail"] = entireTable ? """{"pageId":"32"}""" : """{"pageId":"36"}""";
+        var field = f.Get("config_page_column", 40);
+        field["config_page_id"] = 32L;
+        field["control_detail"] = """{"pageId":"32"}""";
+        var (table, id) = entireTable ? ("config_table", 11L) : ("config_page", 32L);
+        await f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["delete_no"] = DateTime.UtcNow };
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch) with { IsDelete = true });
+            return true;
+        });
+        Assert.NotNull(f.Get("config_page_column", 40)["delete_no"]);
+        Assert.Equal(entireTable, f.Get("config_column", 20).GetValueOrDefault("delete_no") is not null);
+    }
+
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>
     private static void AddSelectionTargets(Fixture fixture)
     {
