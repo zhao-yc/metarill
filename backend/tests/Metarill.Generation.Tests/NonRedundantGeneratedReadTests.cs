@@ -889,9 +889,17 @@ public sealed class NonRedundantGeneratedReadTests
         VerifyGlobalListBusinessParent(sourceStorage,0,globalParent,projectScope,textProject:projectScope,
             literal:true,accountScope:!projectScope,joinedControl:true,conditionOnPage:true);
 
+    /// <summary>原下拉的联接名称必须沿两种真实父范围保留冗余字典页条件。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Global_list_linked_name_keeps_stored_dictionary_scope(bool globalParent)=>
+        VerifyGlobalListBusinessParent(0,0,globalParent,projectScope:false,textProject:false,literal:true,linkedDisplay:true);
+
     /// <summary>校验原下拉、生成的字典读写和名称维护是否共用实际父记录。</summary>
     private static async Task VerifyGlobalListBusinessParent(int sourceStorage,int targetStorage,
-        bool globalParent,bool projectScope,bool textProject,bool literal,bool accountScope=false,bool joinedControl=false,bool conditionOnPage=false)
+        bool globalParent,bool projectScope,bool textProject,bool literal,bool accountScope=false,bool joinedControl=false,
+        bool conditionOnPage=false,bool linkedDisplay=false)
     {
         const string ns="Example.GlobalListProjectParent";
         var catalog=NonRedundantApplicationFixture.Catalog("mt_list_project_parent");
@@ -953,7 +961,7 @@ public sealed class NonRedundantGeneratedReadTests
         foreign.ControlKind="List";
         if(extraControl)
             foreign.ControlDetail="""{"pageId":"201","tableId":"2","nameField":"name","whereSql":"amount<=500"}""";
-        if(joinedControl)
+        if(joinedControl||linkedDisplay)
         {
             var project=catalog.YzProjectId;
             catalog.ConfigTables.Add(new(){Id="5",YzProjectId=project,TableName="mt_list_project_parent_area",
@@ -977,9 +985,16 @@ public sealed class NonRedundantGeneratedReadTests
             catalog.ConfigMenus.Add(new(){Id="8501",ConfigPageId="501",YzProjectId=project,YzAdminTypeId="5",
                 Kind="GENERATED_PAGE",Name="地区"});
             const string condition="area_name <> '隐藏地区'";
-            foreign.ControlDetail=JsonSerializer.Serialize(new{pageId="201",tableId="2",nameField="name",
-                whereSql=conditionOnPage?"":condition});
+            foreign.ControlDetail=JsonSerializer.Serialize(new{pageId="201",tableId="2",
+                nameField=linkedDisplay?"area_name":"name",whereSql=conditionOnPage||linkedDisplay?"":condition});
             if(conditionOnPage)published.WhereSql+=" AND "+condition;
+            if(linkedDisplay)
+            {
+                catalog.ConfigPageColumns.Add(new(){Id="201291",ConfigPageId="201",ConfigColumnId="291",YzProjectId=project,IsShow=1});
+                var display=catalog.ConfigColumns.Single(item=>item.Id=="111");
+                display.ColumnName="customer_area_name";
+                display.Extra["columnFullName"]=JsonSerializer.SerializeToElement("customer.area_name");
+            }
         }
         foreign.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("201");
         var sourcePage=catalog.ConfigPages.Single(item=>item.Id=="101");
@@ -1025,7 +1040,8 @@ public sealed class NonRedundantGeneratedReadTests
         Assert.Equal("group_id",read.GetType().GetProperty("RequiredMultiParent",hidden)!.GetValue(read));
         if(sourceStorage==0)
         {
-            var source=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.Compile(model.Catalog,"1",["customer_name"]);
+            var source=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.Compile(model.Catalog,"1",
+                [linkedDisplay?"customer_area_name":"customer_name"]);
             var from=Assert.IsType<string>(source.GetType().GetProperty("From",hidden)!.GetValue(source));
             if(projectScope)Assert.Contains(projectMarker,from);
             Assert.Contains("group_id",from);
@@ -1071,7 +1087,14 @@ public sealed class NonRedundantGeneratedReadTests
                 Assert.Contains(method,service);
             if(globalParent)Assert.Contains("OptionsGlobalParent104_15.BindAccount(actor)",service);
             var dictionary=await File.ReadAllTextAsync(Path.Combine(generated,"Services/MtListProjectParentPartyService.g.cs"));
-            if(targetStorage==0)Assert.Contains("CompileGlobalSingleParentPage",dictionary);
+            if(targetStorage==0)
+            {
+                // 字典页面直接访问可走普通业务读取；专用候选计划只为发布资格已证明的页面生成。
+                var dictionaryModel=model.Tables.Single(item=>item.Source.Id==target.Id);
+                var dictionaryPage=dictionaryModel.Pages.Single(item=>item.Source.Id==published.Id);
+                Assert.Contains(NonRedundantReadCompilation.GlobalSingleParentPage(dictionaryModel,dictionaryPage)
+                    ?"CompileGlobalSingleParentPage":"ReadPlan201",dictionary);
+            }
             if(globalParent)Assert.Contains("ValidateParents201Async",dictionary);
             if(storedGlobalStatistics)
             {
@@ -1095,6 +1118,8 @@ public sealed class NonRedundantGeneratedReadTests
             foreach(var name in new[]{"MtListProjectParentOrderService","MtListProjectParentPartyService"})
                 System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(
                     assembly.GetType(ns+".Generated.Services."+name,true)!.TypeHandle);
+            if(linkedDisplay)
+                AssertLinkedListPlans(assembly.GetType(ns+".Generated.Services.MtListProjectParentOrderService",true)!,service);
             if(extraControl)
             {
                 // 目标父只绑定一次，控件的附加条件仍限制原名称回显。
@@ -1117,6 +1142,25 @@ public sealed class NonRedundantGeneratedReadTests
             Assert.Equal(ApplicationPackageMode.FullApplication,package.Mode);
         }
         finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
+
+    /// <summary>生成服务的候选、回读和 Excel 都应以实际下游页约束名称。</summary>
+    private static void AssertLinkedListPlans(Type serviceType,string service)
+    {
+        const BindingFlags instance=BindingFlags.NonPublic|BindingFlags.Instance;
+        const BindingFlags statics=BindingFlags.NonPublic|BindingFlags.Static;
+        foreach(var field in new[]{"ReadPlan101","ReadPlan104","DerivedOptionsPlan101_15","DerivedOptionsPlan103_15",
+            "DerivedOptionsPlan104_15","DerivedOptionsPlan105_15"})
+        {
+            var read=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(serviceType.GetField(field,statics)!.GetValue(null));
+            var sql=read.GetType().GetProperty("MySql",instance)!.GetValue(read)!;
+            var expressions=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                sql.GetType().GetProperty("Expressions",instance)!.GetValue(sql));
+            var label=expressions[field.StartsWith("Read",StringComparison.Ordinal)?"customer_area_name":"area_name"];
+            Assert.Contains("active",label);
+            Assert.Contains("`name`",label);
+        }
+        Assert.Contains("""scope.Filters.Add(new("area_name",FixedReadComparison.Equal,cell.ToString().Trim()))""",service);
     }
 
     /// <summary>原 List 绑定全局业务字典页时，只按实际物理父级和常量限定候选。</summary>

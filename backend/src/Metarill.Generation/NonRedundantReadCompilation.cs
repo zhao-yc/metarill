@@ -327,7 +327,7 @@ internal static partial class NonRedundantReadCompilation
     {
         var display=PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn);
         var scoped=UsesProjectSingleRead(relation);
-        var nested=DerivedRelationNamesCompilation.SelectionNameTargets(model,relation);
+        var nested=DerivedRelationNamesCompilation.PublishedNameTargets(model,relation);
         if(scoped||UsesPageBoundGlobalSingle(relation)||nested.Count>0||
             display is not null&&!Physical(model,relation.Target,relation.NameColumn))
         {
