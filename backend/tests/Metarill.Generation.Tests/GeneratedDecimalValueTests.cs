@@ -26,6 +26,12 @@ public sealed class GeneratedDecimalValueTests
             using var run = new GeneratedMutationGuardRun(assembly);
             var service = run.Service([]);
             var query = service.GetType().GetMethod("Query101", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            // 生成的原列表以字符串传入精确小数，复选则提交同一种文本的数组。
+            foreach (var raw in new[] { "\"12345678901234567890.12345678\"", "[\"9007199254740993.5\",\"9007199254740993.51\"]" })
+            {
+                var exact = new PageRequest { Filters = new() { ["amount"] = JsonSerializer.Deserialize<JsonElement>(raw) } };
+                Assert.NotNull(query.Invoke(service, [exact, run.Actor]));
+            }
             var input = new PageRequest { Filters = new() { ["amount"] = JsonSerializer.Deserialize<JsonElement>("1e-29") } };
             Assert.IsType<JsonException>(Assert.Throws<TargetInvocationException>(() => query.Invoke(service, [input, run.Actor])).InnerException);
 

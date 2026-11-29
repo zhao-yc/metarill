@@ -130,7 +130,8 @@ internal static partial class OriginalUniappListRenderer
                 {
                     "ConstList" or "ConstDownList" => J(ConstantValue(column, value, scalar: true)),
                     "CheckBox" when column.Type == "bool?" => J(StandardCheckboxValue(ConstantValue(column, value))),
-                    _ => column.Type is "int?" or "decimal?" && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _) ? value : J(value)
+                    // 普通小数输入沿用原文本，保留发出首次请求前的完整精度。
+                    _ => column.Type == "int?" && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _) ? value : J(value)
                 };
                 defaults.Append("this.filters.").Append(inputKey).Append('=').Append(literal).Append(';');
             }
@@ -280,7 +281,7 @@ internal static partial class OriginalUniappListRenderer
         if(sourceParent)request="if(!that.parent_id)return;"+request;
         return "that."+name+"_list=[];(()=>{"+request+"})();";
     }
-    /// <summary>常量保留原text/value，长整数字符串不经过浮点转换。</summary>
+    /// <summary>常量保留原标签，精确小数和长整数的值以文本传递。</summary>
     private static string ConstantRange(ColumnModel column, string detail, bool scalar = false) => J(detail.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(option =>
     {
         var parts = option.Split('|', 2); var value = parts.Length > 1 ? parts[1] : "";
@@ -294,7 +295,8 @@ internal static partial class OriginalUniappListRenderer
         "double?" when value.Length != 0 => BackendRenderer.ReadDoubleConstant(column, value),
         "bool?" when bool.TryParse(value, out var boolean) => scalar ? (object)(boolean ? 1 : 0) : boolean,
         "int?" when int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) => number,
-        "decimal?" when decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var number) => number,
+        // 让等值的不同写法匹配同一候选，同时区分相邻的高精度选项。
+        "decimal?" when ExactNumericValue.TryDecimal(value, out var number) => number.ToString("G29", CultureInfo.InvariantCulture),
         "long?" or "long" when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) => number.ToString(CultureInfo.InvariantCulture),
         _ => value
     };

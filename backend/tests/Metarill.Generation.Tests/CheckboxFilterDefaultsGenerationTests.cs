@@ -31,6 +31,10 @@ public sealed class CheckboxFilterDefaultsGenerationTests
         Add("59", "approved_flag", "bool", "Text", "", "1", multiple: false, pageControl: "CheckBox");
         Add("60", "constant_priority", "int32", "ConstDownList", "高|02,低|1", "02", multiple: false);
         Add("61", "constant_reference", "int64", "ConstList", "甲|9007199254740993,乙|9007199254740994", "9007199254740993", multiple: false);
+        Add("62", "exact_amount", "decimal", "Text", "", "12345678901234567890.12345678", multiple: false);
+        Add("63", "amount_option", "decimal", "ConstList", "甲|9007199254740993.50,乙|9007199254740993.51", "9007199254740993.5", multiple: false);
+        Add("64", "amount_dropdown", "decimal", "ConstDownList", "甲|-9007199254740993.50,乙|-9007199254740993.51", "-9007199254740993.51", multiple: false);
+        Add("65", "amount_checkbox", "decimal", "ConstList", "甲|9007199254740993.50,乙|9007199254740993.51", "9007199254740993.51");
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-defaults");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
