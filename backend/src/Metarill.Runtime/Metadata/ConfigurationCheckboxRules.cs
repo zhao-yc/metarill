@@ -6,9 +6,11 @@ using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
 
-/// <summary>复选配置只验证已声明的目标及显示字段，候选范围由发布的生成计划执行。</summary>
+/// <summary>普通复选保存核对目标、显示和查询字段，候选范围由发布的生成计划执行。</summary>
 internal static class ConfigurationCheckboxRules
 {
+    private const string ControlKind = "MultiCheckBoxDatabase";
+
     /// <summary>校验表级和有效页面定义，确保页面覆盖仍指向同一业务表。</summary>
     internal static async Task<TableMetadata?> ValidateAsync(SqlRowStore store, long project, TableMetadata owner,
         ColumnMetadata source, string? overlay, CancellationToken token)
@@ -21,30 +23,114 @@ internal static class ConfigurationCheckboxRules
             return null;
         }
 
-        DatabaseCheckboxDefinition baseline, effective;
+        var (baseline, effective) = ReadDefinitions(source, overlay);
+        if (!MetadataValidation.IsSortExpression(effective.OrderBy))
+            throw Error("排序只能填写字段名及可选的 ASC 或 DESC。");
+
+        var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
+        var (display, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
+            Id(target.Id, "目标表"), effective.NameField, "数据库复选", token);
+        var queryable = ConfigurationPageQueryRules.QueryableColumns(target, columns);
+        if (!queryable.Any(column => column.Id == display.Id) || ArrayFieldControl.UsesJsonArray(display.LogicalType, display.ControlKind))
+            throw Error("显示字段必须为实际可读取的单值字段：" + effective.NameField);
+        ConfigurationSortRules.RequireFields(queryable, effective.OrderBy, "数据库复选");
+        ConfigurationRelationConditions.RequireValid(target, queryable, source.ColumnName, "数据库复选", effective.WhereSql);
+        return target;
+    }
+
+    /// <summary>删除明确绑定的目标时，从现行定义排除随该操作消失的控制项。</summary>
+    internal static async Task RequireDeletableTargetAsync(SqlRowStore store, long project, long recordId, bool deletingTable,
+        CancellationToken token)
+    {
+        var key = recordId.ToString(CultureInfo.InvariantCulture);
+        var deletedPages = deletingTable
+            ? (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
+                { ["config_table_id"] = recordId, ["yz_project_id"] = project }, token)).Select(row => SqlRowStore.Id(row)).ToHashSet()
+            : new HashSet<long> { recordId };
+        await RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
+        {
+            var current = TargetReferences(effective, source);
+            if (!deletingTable && !current.PageIds.Contains(key, StringComparer.Ordinal)) return null;
+            if (deletingTable && current.TableIds.Length > 0 && !current.TableIds.Contains(key, StringComparer.Ordinal)) return null;
+            var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
+            return deletingTable ? target.Id == key ? "该数据库复选目标表" : null : "该数据库复选目标页";
+        }, token, deletedTable: deletingTable ? recordId : null, deletedPages: deletedPages);
+    }
+
+    /// <summary>已用的普通复选显示、排序及条件列须先解除实际目标表上的引用。</summary>
+    internal static Task RequireUnusedColumnAsync(SqlRowStore store, long project, long tableId, string name, long? deletedColumn,
+        CancellationToken token)
+    {
+        var key = tableId.ToString(CultureInfo.InvariantCulture);
+        string[]? fields = null;
+        return RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
+        {
+            var current = TargetReferences(effective, source);
+            if (current.TableIds.Length > 0 && !current.TableIds.Contains(key, StringComparer.Ordinal)) return null;
+            var usage = effective.NameField == name ? "显示" :
+                MetadataValidation.IsSortExpression(effective.OrderBy) &&
+                ConfigurationSortRules.Fields(effective.OrderBy).Any(field => ConfigurationSortRules.MatchesColumnName(name, field))
+                    ? "排序" : null;
+            if (usage is null && string.IsNullOrWhiteSpace(effective.WhereSql)) return null;
+            var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
+            if (target.Id != key) return null;
+            if (usage is null)
+            {
+                var filter = new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project };
+                fields ??= ConfigurationPageQueryRules.QueryableColumns(target, (await store.ReadForUpdateAsync("config_column", filter, token))
+                    .Select(MetadataRepository.DecodeRow<ColumnMetadata>)).Select(column => column.ColumnName).ToArray();
+                if (!ConfigurationRelationConditions.ReferencesField(effective.WhereSql, fields, name)) return null;
+                usage = "附加条件";
+            }
+            return $"数据库复选{usage}字段 {name}";
+        }, token, deletedColumn: deletedColumn);
+    }
+
+    /// <summary>共享活动控件扫描，固定账号角色的配置仍由专用流程处理。</summary>
+    private static Task RequireUnreferencedAsync(SqlRowStore store, long project,
+        Func<ColumnMetadata, DatabaseCheckboxDefinition, DatabaseCheckboxDefinition, Task<string?>> evaluate, CancellationToken token,
+        long? deletedColumn = null, long? deletedTable = null, IReadOnlySet<long>? deletedPages = null) =>
+        ConfigurationControlReferences.RequireUnusedAsync(store, project, ControlKind, async (source, overlay) =>
+        {
+            if (source.Id == PlatformRoleCheckboxBinding.RoleColumn) return null;
+            var (baseline, effective) = ReadDefinitions(source, overlay);
+            return await evaluate(source, baseline, effective);
+        }, token, deletedColumn, deletedTable, deletedPages);
+
+    /// <summary>普通复选的原格式及覆盖沿用 Core 解析，保留空值和四段格式。</summary>
+    private static (DatabaseCheckboxDefinition Baseline, DatabaseCheckboxDefinition Effective) ReadDefinitions(ColumnMetadata source, string? overlay)
+    {
         try
         {
-            baseline = DatabaseCheckboxDefinition.Parse(source.ControlDetail);
-            effective = baseline.WithPageOverride(overlay);
+            var baseline = DatabaseCheckboxDefinition.Parse(source.ControlDetail);
+            return (baseline, baseline.WithPageOverride(overlay));
         }
         catch (Exception error) when (error is InvalidOperationException or NotSupportedException)
         {
             throw Error("控件明细无效，请检查原目标表、四段或 JSON 配置。");
         }
-        if (!MetadataValidation.IsSortExpression(effective.OrderBy))
-            throw Error("排序只能填写字段名及可选的 ASC 或 DESC。");
+    }
 
-        var original = baseline.TargetReferences(source);
-        var current = effective.TargetReferences(source);
+    /// <summary>保存和引用保护都以有效绑定为准，页面覆盖必须与表级使用同一目标表。</summary>
+    private static async Task<TableMetadata> ResolveEffectiveAsync(SqlRowStore store, long project, ColumnMetadata source,
+        DatabaseCheckboxDefinition baseline, DatabaseCheckboxDefinition effective, CancellationToken token)
+    {
+        var original = TargetReferences(baseline, source);
+        var current = TargetReferences(effective, source);
         var target = await ResolveTargetAsync(store, project, current, token);
         if ((!original.TableIds.SequenceEqual(current.TableIds) || !original.TableNames.SequenceEqual(current.TableNames) ||
                 !original.PageIds.SequenceEqual(current.PageIds)) &&
             (await ResolveTargetAsync(store, project, original, token)).Id != target.Id)
             throw Error("页面覆盖必须沿用原目标表。");
-
-        await ConfigurationSelectionRules.RequireDisplayFieldAsync(store, project, target,
-            Id(target.Id, "目标表"), effective.NameField, "数据库复选", token);
         return target;
+    }
+
+    /// <summary>无效的历史目标交给配置校验提示，引用扫描可以继续核对其它控件。</summary>
+    private static (string[] TableIds, string[] TableNames, string[] PageIds) TargetReferences(DatabaseCheckboxDefinition definition,
+        ColumnMetadata source)
+    {
+        try { return definition.TargetReferences(source); }
+        catch (InvalidOperationException) { throw Error("配置缺少明确目标表。"); }
     }
 
     /// <summary>固定账号角色字段按原协议保存，不进入普通候选表查找。</summary>

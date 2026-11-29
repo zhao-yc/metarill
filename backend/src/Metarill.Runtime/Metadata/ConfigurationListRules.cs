@@ -116,43 +116,13 @@ internal static class ConfigurationListRules
         }, token, deletedTable: deletingTable ? recordId : null, deletedPages: deletedPages);
     }
 
-    /// <summary>活动表级控件及其覆盖共用项目锁和匹配规则，跳过随操作一起移除的引用。</summary>
-    private static async Task RequireUnreferencedAsync(SqlRowStore store, long project,
+    /// <summary>下拉使用共享扫描，按原表级及页面规则解释目标。</summary>
+    private static Task RequireUnreferencedAsync(SqlRowStore store, long project,
         Func<ColumnMetadata, Definition, Task<string?>> resolveSubject, CancellationToken token, long? deletedColumn = null,
-        long? deletedTable = null, IReadOnlySet<long>? deletedPages = null)
-    {
-        var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
-        var controls = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(projectFilter)
-            { ["control_kind"] = "List" }, token))
-            .Where(row => SqlRowStore.Id(row) != deletedColumn && SqlRowStore.Id(row, "config_table_id") != deletedTable)
-            .ToDictionary(row => SqlRowStore.Id(row), MetadataRepository.DecodeRow<ColumnMetadata>);
-        foreach (var control in controls.Values)
-            if (await ReferenceSubjectAsync(control, null) is { } subject)
-                throw new BusinessRuleException($"字段 {control.ColumnName} 正在使用{subject}，请先调整引用。");
-
-        foreach (var ids in controls.Keys.Order().Chunk(1000))
-        {
-            var fields = await store.ReadForUpdateByIdsAsync("config_page_column", "config_column_id", ids, projectFilter, token);
-            foreach (var field in fields)
-            {
-                if (deletedPages?.Contains(SqlRowStore.Id(field, "config_page_id")) == true) continue;
-                var detail = SqlRowStore.Text(field, "control_detail");
-                if (!string.IsNullOrWhiteSpace(detail) &&
-                    await ReferenceSubjectAsync(controls[SqlRowStore.Id(field, "config_column_id")], detail) is { } subject)
-                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(field, "config_page_id")} 的字段覆盖正在使用{subject}，请先调整引用。");
-            }
-        }
-
-        // 旧的无效配置由配置保存和生成报告，不能以坏声明阻止无关目标字段的修改。
-        async Task<string?> ReferenceSubjectAsync(ColumnMetadata source, string? overlay)
-        {
-            try
-            {
-                return ReadDefinition(source, overlay) is { } definition ? await resolveSubject(source, definition) : null;
-            }
-            catch (BusinessRuleException) { return null; }
-        }
-    }
+        long? deletedTable = null, IReadOnlySet<long>? deletedPages = null) =>
+        ConfigurationControlReferences.RequireUnusedAsync(store, project, "List", (source, overlay) =>
+            ReadDefinition(source, overlay) is { } definition ? resolveSubject(source, definition) : Task.FromResult<string?>(null),
+            token, deletedColumn, deletedTable, deletedPages);
 
     /// <summary>保存和引用保护共用控件及覆盖的实际合并规则。</summary>
     private static Definition? ReadDefinition(ColumnMetadata source, string? pageDetail)

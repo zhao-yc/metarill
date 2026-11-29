@@ -223,11 +223,6 @@ internal static class ConfigurationSelectionRules
         value == id.ToString(CultureInfo.InvariantCulture)
             ? id : throw new BusinessRuleException("选择页配置缺少有效目标页面。");
 
-    /// <summary>只核对显示字段，供无需继续读取字段列表的控件使用。</summary>
-    internal static Task RequireDisplayFieldAsync(SqlRowStore store, long project, TableMetadata target,
-        long tableId, string nameField, string label, CancellationToken token) =>
-        ReadDisplayFieldAsync(store, project, target, tableId, nameField, label, token);
-
     /// <summary>锁定目标字段，供下拉和选择页复用同一批物理及派生列。</summary>
     internal static async Task<(ColumnMetadata Display, ColumnMetadata[] Columns)> ReadDisplayFieldAsync(
         SqlRowStore store, long project, TableMetadata target, long tableId, string nameField, string label, CancellationToken token)

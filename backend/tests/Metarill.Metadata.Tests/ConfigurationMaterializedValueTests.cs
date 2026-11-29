@@ -1023,7 +1023,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         if (binding == "legacy") column["column_name"] = "department_id";
         if (binding == "overlay") f.Get("config_page_column", 40)["control_detail"] = """{"pageId":"32","tableId":"11"}""";
         var before = f.Snapshot();
-        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => DeleteListTargetAsync(f, entireTable));
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => DeleteConfigurationTargetAsync(f, entireTable));
         Assert.Contains(entireTable ? "下拉目标数据表" : "下拉目标页面", failure.Message);
         Assert.Contains(binding == "overlay" ? "页面 30 的字段覆盖" : "字段", failure.Message);
         Assert.Equal(before, f.Snapshot());
@@ -1033,7 +1033,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             f.Get("config_page_column", 40)["control_detail"] = "";
         else
             f.Get("config_column", 20)["delete_no"] = DateTime.UtcNow;
-        await DeleteListTargetAsync(f, entireTable);
+        await DeleteConfigurationTargetAsync(f, entireTable);
         Assert.NotNull(f.Get("config_page", 32)["delete_no"]);
         Assert.NotNull(f.Get("config_page_column", 70)["delete_no"]);
         Assert.NotNull(f.Get("config_button", 76)["delete_no"]);
@@ -1055,13 +1055,59 @@ public sealed partial class ConfigurationMaterializedValueTests
         var field = f.Get("config_page_column", 40);
         field["config_page_id"] = 32L;
         field["control_detail"] = """{"pageId":"32"}""";
-        await DeleteListTargetAsync(f, entireTable);
+        await DeleteConfigurationTargetAsync(f, entireTable);
         Assert.NotNull(f.Get("config_page_column", 40)["delete_no"]);
         Assert.Equal(entireTable, f.Get("config_column", 20).GetValueOrDefault("delete_no") is not null);
     }
 
+    /// <summary>外部复选配置仍依赖目标时拒绝删除，独立目标页和随同删除的覆盖按实际范围处理。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Checkbox_target_deletion_protects_active_references(bool entireTable, bool overlay)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "department_ids";
+        source["control_kind"] = "MultiCheckBoxDatabase";
+        source["control_detail"] = overlay ? """{"tableId":"11"}""" :
+            entireTable ? "department" : """{"pageId":"32"}""";
+        if (overlay)
+            f.Get("config_page_column", 40)["control_detail"] = """{"tableId":"11","pageId":"32"}""";
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => DeleteConfigurationTargetAsync(f, entireTable));
+        Assert.Contains(entireTable ? "数据库复选目标表" : "数据库复选目标页", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        if (overlay && !entireTable) f.Get("config_page_column", 40)["control_detail"] = "";
+        else f.Get("config_column", 20)["delete_no"] = DateTime.UtcNow;
+        await DeleteConfigurationTargetAsync(f, entireTable);
+        Assert.NotNull(f.Get("config_page", 32)["delete_no"]);
+    }
+
+    /// <summary>删除目标页时，只保护删除后仍会存在的页面覆盖。</summary>
+    [Fact]
+    public async Task Checkbox_target_deletion_ignores_the_deleted_pages_own_override()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var source = f.Get("config_column", 20);
+        source["config_table_id"] = 11L;
+        source["column_name"] = "department_ids";
+        source["control_kind"] = "MultiCheckBoxDatabase";
+        source["control_detail"] = "department";
+        var field = f.Get("config_page_column", 40);
+        field["config_page_id"] = 32L;
+        field["control_detail"] = """{"pageId":"32"}""";
+        await DeleteConfigurationTargetAsync(f, false);
+        Assert.NotNull(f.Get("config_page_column", 40)["delete_no"]);
+    }
+
     /// <summary>执行生成删除使用的写前守卫及写后清理，并复用同一事务。</summary>
-    private static Task<bool> DeleteListTargetAsync(Fixture f, bool entireTable)
+    private static Task<bool> DeleteConfigurationTargetAsync(Fixture f, bool entireTable)
     {
         var (table, tableId, id) = entireTable ? ("config_table", "6191080026669056", 11L) : ("config_page", "6191173858623488", 32L);
         var metadata = new MetadataRepository(f.Store, f.Registry);
@@ -1610,6 +1656,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("list_override_condition", false)]
     [InlineData("selection_where", false)]
     [InlineData("selection_order", false)]
+    [InlineData("checkbox_where", false)]
+    [InlineData("checkbox_order", false)]
+    [InlineData("checkbox_display", true)]
     public async Task Configuration_reference_guards_target_column_changes(string shape, bool display)
     {
         using var f = new Fixture();
@@ -1624,7 +1673,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         target["control_kind"] = "Text";
         target["is_virtual_column"] = 0;
         target["is_join_column"] = 0;
-        var member = display ? """ "nameField":"display_label" """ : shape is ("list_condition" or "list_override_condition" or "selection_where")
+        var member = display ? """ "nameField":"display_label" """ : shape is ("list_condition" or "list_override_condition" or "selection_where" or "checkbox_where")
             ? """ "whereSql":"sort_no>=1" """ : """ "orderBy":"`sortNo` DESC" """;
         var source = f.Get("config_column", 20);
         source["control_kind"] = "List";
@@ -1655,6 +1704,13 @@ public sealed partial class ConfigurationMaterializedValueTests
             source["control_kind"] = where ? "SelectPage" : "MultiSelectPage";
             source["control_detail"] = where ? """{"pageId":"32"}""" : """{"pageId":"32",""" + member + "}";
             if (where) f.Get("config_page_column", 40)["control_detail"] = "{" + member + "}";
+        }
+        if (shape is "checkbox_where" or "checkbox_order" or "checkbox_display")
+        {
+            source["control_kind"] = "MultiCheckBoxDatabase";
+            source["column_name"] = "department_ids";
+            source["control_detail"] = shape == "checkbox_where" ? "department" : """{"table":"department",""" + member + "}";
+            if (shape == "checkbox_where") f.Get("config_page_column", 40)["control_detail"] = "{" + member + "}";
         }
 
         var metadata = new MetadataRepository(f.Store, f.Registry);
@@ -1692,10 +1748,13 @@ public sealed partial class ConfigurationMaterializedValueTests
                 "list_condition" or "list_override_condition" => $"下拉附加条件字段 {targetName}",
                 "selection_where" => $"选择页的附加条件字段 {targetName}",
                 "selection_order" => $"选择页的排序字段 {targetName}",
+                "checkbox_where" => $"数据库复选附加条件字段 {targetName}",
+                "checkbox_order" => $"数据库复选排序字段 {targetName}",
+                "checkbox_display" => $"数据库复选显示字段 {targetName}",
                 _ => $"下拉{(display ? "显示" : "排序")}字段 {targetName}"
             };
             Assert.Contains(expected, failure.Message);
-            Assert.Contains(shape is "override" or "list_override_condition" or "selection_where" ? "页面 30 的字段覆盖" : "字段", failure.Message);
+            Assert.Contains(shape is "override" or "list_override_condition" or "selection_where" or "checkbox_where" ? "页面 30 的字段覆盖" : "字段", failure.Message);
             Assert.Equal(before, f.Snapshot());
         }
 
@@ -1717,6 +1776,10 @@ public sealed partial class ConfigurationMaterializedValueTests
             f.Get("config_page_column", 40)["control_detail"] = """{"whereSql":"name='sort_no'"}""";
         else if (shape == "selection_order")
             f.Get("config_column", 20)["control_detail"] = """{"pageId":"32","orderBy":"name"}""";
+        else if (shape == "checkbox_where")
+            f.Get("config_page_column", 40)["control_detail"] = """{"whereSql":"name='sort_no'"}""";
+        else if (shape is "checkbox_order" or "checkbox_display")
+            f.Get("config_column", 20)["control_detail"] = "department";
         else if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":""}""";
         else f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","nameField":"id","orderBy":"id"}""";
         f.Add("config_table", Row(("id", 91L), ("yz_project_id", 1L), ("table_name", "other_dictionary")));
@@ -2045,6 +2108,67 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(32,detail.RootElement.GetProperty("pageId").GetInt32());
         Assert.Equal("id",detail.RootElement.GetProperty("nameField").GetString());
         Assert.Equal(11L,SqlRowStore.Id(field,"link_config_table_id"));
+    }
+
+    /// <summary>原四段条件、JSON 及页面清空均使用同一目标字段和类型校验。</summary>
+    [Fact]
+    public async Task Database_checkbox_query_validates_conditions_and_sort_in_all_configuration_entries()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "rank_no"), ("logical_type", "int32")));
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "department_ids";
+        source["control_kind"] = "MultiCheckBoxDatabase";
+        source["logical_type"] = "string";
+        source["column_type"] = "nvarchar";
+        source["control_detail"] = "department";
+        var before = f.Snapshot();
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        string Detail(string whereSql, string orderBy) => JsonSerializer.Serialize(new { table = "department", whereSql, orderBy });
+        JsonElement Request(string whereSql, string orderBy) => JsonSerializer.SerializeToElement(new
+        {
+            config_table_id = "10",
+            content = JsonSerializer.Serialize(new[] { new { name = "部门", columnName = "chosen_department_ids",
+                columnType = "nvarchar", columnLength = "500", controlKind = "MultiCheckBoxDatabase",
+                controlDetail = JsonSerializer.Deserialize<JsonElement>(Detail(whereSql, orderBy)) } })
+        });
+        Task<bool> Save(string table, long id, string detail) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+            return true;
+        });
+        foreach (var (where, order, expected) in new[]
+        {
+            ("missing=1", "", "附加条件"), ("rank_no=1.5", "", "附加条件"),
+            ("rank_no=@unknown", "", "附加条件"), ("", "missing DESC", "排序字段")
+        })
+        {
+            var preview = await workbench.PreviewBatchColumnsAsync(Request(where, order));
+            Assert.False(preview.Valid);
+            Assert.Contains(expected, Assert.Single(preview.Rows[0].Errors).Message);
+            await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(Request(where, order)));
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("config_column", 20, $"部门;选择;{where};{order}"));
+            Assert.Contains(expected, error.Message);
+            error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("config_page_column", 40, Detail(where, order)));
+            Assert.Contains(expected, error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        const string valid = "rank_no>=1 AND rank_no=@formParameters.rankNo";
+        const string validOrder = "`rankNo` DESC";
+        await workbench.SaveBatchColumnsAsync(Request(valid, validOrder));
+        var legacy = $"部门;选择;{valid};{validOrder}";
+        await Save("config_column", 20, legacy);
+        const string clear = """{"whereSql":null,"orderBy":""}""";
+        await Save("config_page_column", 40, clear);
+        Assert.Equal(legacy, f.Get("config_column", 20)["control_detail"]);
+        var effective = Metarill.Core.Metadata.DatabaseCheckboxDefinition.Parse(legacy).WithPageOverride(clear);
+        Assert.Equal("", effective.WhereSql);
+        Assert.Equal("", effective.OrderBy);
     }
 
     [Theory]

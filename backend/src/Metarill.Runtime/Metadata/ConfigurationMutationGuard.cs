@@ -60,12 +60,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId &&
                 page.ConfigTableId == (validation.TableName == "config_table" ? "6191080026669056" : "6191173858623488")))
         {
-            // 目标还未软删，按保存时的当前读解析引用，无需恢复墓碑。
-            if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction))
-                throw new InvalidOperationException("下拉目标删除检查必须加入当前事务。");
-            return ConfigurationListRules.RequireDeletableTargetAsync(store,
-                long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId,
-                validation.TableName == "config_table", cancellationToken);
+            return ValidateDeletableTargetAsync(validation, cancellationToken);
         }
         if (validation.Operation != RecordMutationOperation.Update) return Task.CompletedTask;
         if (validation.TableName == "config_page" && validation.SubmittedFields.Contains("type") &&
@@ -91,6 +86,17 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         if (!Equals(original, current))
             throw new ArgumentException("配置表首次保存后不能修改冗余模式，请新建配置表");
         return Task.CompletedTask;
+    }
+
+    /// <summary>目标还未软删，从同一事务的当前读解析实际候选绑定。</summary>
+    private async Task ValidateDeletableTargetAsync(RecordMutationValidation validation, CancellationToken token)
+    {
+        if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction))
+            throw new InvalidOperationException("候选目标删除检查必须加入当前事务。");
+        var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
+        var deletingTable = validation.TableName == "config_table";
+        await ConfigurationListRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
+        await ConfigurationCheckboxRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
     }
 
     /// <summary>普通页级字段保存与删除从同事务快照判断原回执字段是否仍可读。</summary>
@@ -145,6 +151,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         }
         await ConfigurationSelectionRules.RequireUnusedColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
         await ConfigurationListRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
+        await ConfigurationCheckboxRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
         await ConfigurationPageQueryRules.RequireUnusedColumnAsync(store, project, tableId, name, token);
     }
 }
