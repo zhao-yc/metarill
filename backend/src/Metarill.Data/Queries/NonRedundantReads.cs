@@ -23,20 +23,27 @@ public sealed class NonRedundantReadPlan
     public void RequireScalarLabelOrigin(string field)=>MySql.RequireScalarLabelOrigin(field);
 }
 
+/// <summary>下拉附加父范围保留实际引用的全局上级页以及对应的物理外键。</summary>
+internal sealed record GlobalListUpperScope(NonRedundantReadPlan Read,string SourceField,
+    IReadOnlyList<(string Name,bool Text)> Targets);
+
 /// <summary>全局物理父页的窄记录计划，仅从真实来源记录提取已经发布的表单依赖。</summary>
 public sealed class GlobalListParentRecordPlan
 {
     private readonly NonRedundantReadPlan read;
     private readonly FixedConditionSqlPlan condition;
     private readonly IReadOnlyDictionary<string,(string ColumnName,string LogicalType)> forms;
+    private readonly GlobalListUpperScope? upper;
 
     internal GlobalListParentRecordPlan(NonRedundantReadPlan read,FixedConditionSqlPlan condition,
-        IReadOnlyDictionary<string,ColumnMetadata> forms)
+        IReadOnlyDictionary<string,ColumnMetadata> forms,GlobalListUpperScope? upper=null)
     {
         this.read=read;
         this.condition=condition;
+        this.upper=upper;
         this.forms=forms.ToDictionary(pair=>pair.Key,pair=>(pair.Value.ColumnName,pair.Value.LogicalType),StringComparer.Ordinal);
-        SourceFields=Array.AsReadOnly(this.forms.Values.Select(field=>field.ColumnName).Distinct(StringComparer.Ordinal).ToArray());
+        var fields=this.forms.Values.Select(field=>field.ColumnName);
+        SourceFields=Array.AsReadOnly((upper is null?fields:fields.Prepend(upper.SourceField)).Distinct(StringComparer.Ordinal).ToArray());
     }
 
     public IReadOnlyList<string> SourceFields { get; }
@@ -58,7 +65,22 @@ public sealed class GlobalListParentRecordPlan
                 throw new UnauthorizedAccessException("实际来源记录缺少已发布的下拉依赖字段。");
             variables.Add(variable,FixedConditionSqlPlan.BindScalar(value,field.LogicalType));
         }
-        var rows=await new NonRedundantReader(session).KeyRowsAsync(read.BindAccount(actor),[],[id],
+        var reader=new NonRedundantReader(session);
+        IReadOnlyList<FixedReadFilter> filters=[];
+        if(upper is not null)
+        {
+            // 上级只取实际来源列。规范文本逐字节比较，拒绝空值和数字的非规范别名。
+            var text=Convert.ToString(record.GetValueOrDefault(upper.SourceField),CultureInfo.InvariantCulture);
+            if(!long.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out var key)||key<=0||
+                text!=key.ToString(CultureInfo.InvariantCulture))
+                throw new UnauthorizedAccessException("实际来源记录的下拉上级外键无效。");
+            if((await reader.KeyRowsAsync(upper.Read.BindAccount(actor),[],[key],
+                token,actor.ProjectId,currentRead:currentRead)).Count!=1)
+                return false;
+            filters=upper.Targets.Select(field=>field.Text?FixedReadFilter.ForTextParent(field.Name,text):
+                new FixedReadFilter(field.Name,FixedReadComparison.Equal,key)).ToArray();
+        }
+        var rows=await reader.KeyRowsAsync(read.BindAccount(actor),filters,[id],
             token,actor.ProjectId,condition.BindVariables(variables),currentRead);
         return rows.Count==1;
     }

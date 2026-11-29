@@ -35,7 +35,7 @@ internal static partial class BackendRenderer
         scopedPages=scopedPages.Concat(globalExactPages);
         var functionRelations = relations.Where(relation => relation.FunctionForm &&
             DerivedRelationNamesCompilation.UsesFixedRead(model, relation)).ToArray();
-        var controlParentRelations=functionRelations.Where(relation=>relation.ControlParentPageId is not null).ToArray();
+        var controlParentRelations=relations.Where(relation=>relation.ControlParentPageId is not null).ToArray();
         // 字典不带父参数时将控件实际引用的父页也保留在宿主静态目录。
         scopedPages=scopedPages.Concat(controlParentRelations.Select(relation=>
         {

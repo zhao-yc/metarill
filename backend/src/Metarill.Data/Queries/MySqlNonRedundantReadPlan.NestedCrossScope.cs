@@ -305,14 +305,49 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new NotSupportedException("文件父范围必须应用实际下拉字段的附加条件。");
         RequireGlobalListParentPage(catalog,source,page,parent,published);
         var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,source,parent.Target,parent.Parent,page);
-        var forms=RecordGlobalListForms(catalog,source,page,list);
-        var (read,condition)=CompileListScopedGlobalParent(catalog,parent.Parent,published,list,forms);
-        return new(new NonRedundantReadPlan(read),condition,forms);
+        var upper=RecordGlobalListUpper(catalog,source,page,parent,published,list);
+        var local=upper is null?list:FixedConditionPlan.Compile(string.Join(" AND ",list.Terms
+            .Where(term=>!UsesListParentParameter(term)).Select(term=>term.ToDefinition())),list.Fields);
+        var forms=RecordGlobalListForms(catalog,source,page,local,requireForm:upper is null);
+        var (read,condition)=CompileListScopedGlobalParent(catalog,parent.Parent,published,local,forms,
+            upper?.Targets.Select(field=>field.Name));
+        return new(new NonRedundantReadPlan(read),condition,forms,upper);
     }
+
+    private static bool UsesListParentParameter(FixedConditionTerm term)=>term.Values.Any(value=>
+        value.Kind==FixedConditionValueKind.Variable&&MultiTargetParentScope.IsParameter(value.Text));
+
+    /// <summary>额外父参数必须从来源唯一公开的物理外键取得，并复核实际发布的全局上级页。</summary>
+    private static GlobalListUpperScope? RecordGlobalListUpper(MetadataCatalog catalog,TableMetadata source,
+        PageMetadata page,MultiTargetParentScope parent,PageMetadata published,FixedConditionPlan list)
+    {
+        var terms=list.Terms.Where(UsesListParentParameter).ToArray();
+        if(terms.Length==0)return null;
+        if(terms.Any(term=>term is not {Comparison:FixedConditionComparison.Equal,Values.Count:1}))
+            throw new NotSupportedException("下拉的上级条件须为已发布外键等值。");
+        var fields=terms.Select(term=>catalog.ConfigColumns.Single(column=>
+            column.ConfigTableId==parent.Parent.Id&&column.ColumnName==term.Field).Id).ToArray();
+        var (upper,upperPage)=ResolveControlGlobalParent(catalog,parent.Parent.Id,published.Id,fields);
+        var binding=upper.SingleSource(catalog,source,parent.Target,page);
+        if(binding.Column.Id==parent.Target.Id||binding.LogicalPages.Count!=0||binding.AdditionalColumns.Count!=0||
+            !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==binding.Column.Id&&PublishedRecordField(field)))
+            throw new NotSupportedException("下拉的上级必须来自当前页已开放的独立业务外键。");
+        var targets=upper.AdditionalTargets.Prepend(upper).Select(scope=>
+            (scope.Target.ColumnName,scope.Target.LogicalType=="string")).ToArray();
+        var read=CompileMultiParentPage(catalog,upper.Parent,upperPage,"b","r",null,false);
+        return new GlobalListUpperScope(new NonRedundantReadPlan(read),binding.Column.ColumnName,Array.AsReadOnly(targets));
+    }
+
+    /// <summary>按原页面的显式显示和编辑标志认领来源记录字段。</summary>
+    private static bool PublishedRecordField(PageColumnMetadata field)=>
+        Enabled(field,"isInGrid",field.IsShow)||Enabled(field,"isInEdit",field.IsEdit);
+
+    private static bool Enabled(PageColumnMetadata field,string flag,int fallback)=>
+        field.Extra.TryGetValue(flag,out var value)?value.ValueKind==System.Text.Json.JsonValueKind.True||value.ToString()=="1":fallback==1;
 
     /// <summary>支持原表单叶值和来源表命名槽，字段必须在本页开放且实际持久化。</summary>
     private static IReadOnlyDictionary<string,ColumnMetadata> RecordGlobalListForms(MetadataCatalog catalog,TableMetadata source,
-        PageMetadata page,FixedConditionPlan list)
+        PageMetadata page,FixedConditionPlan list,bool requireForm)
     {
         const string prefix="formParameters.";
         var storage=MetadataStoragePolicy.ForTable(catalog,source);
@@ -327,22 +362,18 @@ public static partial class MySqlNonRedundantReadCompiler
                 field.ColumnName is "id" or "delete_no" or "insert_time" or "update_time" or "insert_manager_id" or "update_manager_id" or
                     "insert_manager_name" or "update_manager_name" or "insert_manager_real_name" or "update_manager_real_name" or
                     "insert_user_name" or "update_user_name" or "yz_project_name"||
-                !catalog.ConfigPageColumns.Any(link=>link.ConfigPageId==page.Id&&link.ConfigColumnId==field.Id&&
-                    (Enabled(link,"isInGrid",link.IsShow)||Enabled(link,"isInEdit",link.IsEdit))))
+                !catalog.ConfigPageColumns.Any(link=>link.ConfigPageId==page.Id&&link.ConfigColumnId==field.Id&&PublishedRecordField(link)))
                 throw new NotSupportedException("文件父范围的表单值必须为本页已发布的物理标量。");
             forms.Add(variable,field);
         }
-        if(forms.Count==0)throw new NotSupportedException("文件父范围没有可读取的来源表单字段。");
+        if(requireForm&&forms.Count==0)throw new NotSupportedException("文件父范围没有可读取的来源表单字段。");
         return forms;
-
-        static bool Enabled(PageColumnMetadata field,string flag,int fallback)=>
-            field.Extra.TryGetValue(flag,out var value)?value.ValueKind==System.Text.Json.JsonValueKind.True||value.ToString()=="1":fallback==1;
     }
 
     /// <summary>控件附加条件复用已发布的物理列和逻辑路径，账号与表单按各自类型约束。</summary>
     private static (MySqlNonRedundantReadPlan Read,FixedConditionSqlPlan Condition) CompileListScopedGlobalParent(
         MetadataCatalog catalog,TableMetadata parent,PageMetadata published,FixedConditionPlan list,
-        IReadOnlyDictionary<string,ColumnMetadata>? forms=null)
+        IReadOnlyDictionary<string,ColumnMetadata>? forms=null,IEnumerable<string>? additionalFields=null)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,parent);
         var columns=RelationStorageColumns.Expand(parent,catalog.ConfigColumns.Where(column=>column.ConfigTableId==parent.Id));
@@ -368,9 +399,11 @@ public static partial class MySqlNonRedundantReadCompiler
             derived|=!physical;
             types[term.Field]=column.LogicalType;
         }
+        var dependencies=(additionalFields??[]).ToArray();
         var plan=derived
-            ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],[],listFields:list.Fields)
-            :CompileMultiParentPage(catalog,parent,published,"b","r",null,false,conditionFields:list.Fields);
+            ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],dependencies,listFields:list.Fields)
+            :CompileMultiParentPage(catalog,parent,published,"b","r",null,false,
+                conditionFields:list.Fields.Concat(dependencies).Distinct(StringComparer.Ordinal).ToArray());
         return (plan,FixedConditionSqlPlan.Compile(list,types));
 
         static string FormKind(string type)=>FixedConditionSqlPlan.Type(type) switch

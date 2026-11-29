@@ -1365,21 +1365,44 @@ public sealed class FileCommandFactoryTests
         Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,child,page));
     }
 
+    /// <summary>只有上级外键的控件条件也能发布，隐藏列或非等值上级条件拒绝。</summary>
+    [Fact]
+    public void Published_global_physical_file_parent_requires_open_upper_key()
+    {
+        var catalog=RecordBoundFileParentCatalog("stored",false,"string");
+        var target=catalog.ConfigPageColumns.Single(field=>field.Id=="50153");
+        var source=catalog.ConfigPageColumns.Single(field=>field.Id=="50157");
+        var child=catalog.ConfigTables.Single(table=>table.Id=="5");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="501");
+        target.Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(
+            """{"whereSql":"division_id=@parent_id"}""");
+        var plan=Assert.Single(FileReferenceScope.CompilePage(catalog,child,page).Parents).PublishedRecord;
+        Assert.Equal(new[]{"division_id"},plan!.SourceFields);
+        source.IsShow=source.IsEdit=0;
+        Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,child,page));
+        source.IsShow=1;
+        target.Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(
+            """{"whereSql":"division_id<>@parentId"}""");
+        Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,child,page));
+    }
+
     /// <summary>受保护下载和引用写入只绑定已存业务值，拒绝不匹配的实际值和伪造的提交值。</summary>
     [Theory]
     [InlineData("stored",false)]
     [InlineData("cross",true)]
     [InlineData("tree",false)]
     [InlineData("joined",true)]
-    public async Task Published_global_physical_file_parent_uses_stored_form_values(string mode,bool nested)
+    [InlineData("stored",false,"string")]
+    [InlineData("joined",true,"int64")]
+    public async Task Published_global_physical_file_parent_uses_stored_form_values(string mode,bool nested,string? upperType=null)
     {
-        const long id=9007199254740993,recordId=71,fileId=81;
-        var catalog=RecordBoundFileParentCatalog(mode,nested);
+        const long id=9007199254740993,upperId=9007199254740995,recordId=71,fileId=81;
+        var catalog=RecordBoundFileParentCatalog(mode,nested,upperType);
         var registry=new FileMetadataContext([catalog]);
         var frozen=Assert.Single(registry.Catalogs);
         var page=frozen.ConfigPages.Single(item=>item.Id=="501");
         var parent=Assert.Single(registry.PageScope(frozen,page).Parents);
-        Assert.Equal(new[]{"scope_label"},parent.PublishedRecord!.SourceFields);
+        Assert.Equal(upperType is null?["scope_label"]:new[]{"division_id","scope_label"},parent.PublishedRecord!.SourceFields);
 
         var infrastructure=System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
             File.ReadAllText(Path.Combine(Path.GetDirectoryName(SourcePath())!,"../../metadata/files.json")),
@@ -1393,6 +1416,9 @@ public sealed class FileCommandFactoryTests
         string? stored="可绑定";
         var syncing=false;
         var parentReads=0;
+        var upperReads=0;
+        var upperVisible=true;
+        var upperValue=upperId.ToString();
         var writes=0;
         provider.Scalar=command=>
         {
@@ -1420,14 +1446,36 @@ public sealed class FileCommandFactoryTests
                 Assert.Contains("`scope_label`",sql);
                 Assert.Equal(syncing,sql.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
                 if(!syncing)Assert.DoesNotContain("`hidden_value`",sql);
-                return Row(("id",recordId),("yz_project_id",1L),("owner_id",id.ToString()),
-                    ("attachments","[\"81\"]"),("scope_label",stored));
+                var values=new List<(string,object?)>{("id",recordId),("yz_project_id",1L),("owner_id",id.ToString()),
+                    ("attachments","[\"81\"]"),("scope_label",stored)};
+                if(upperType is not null)
+                {
+                    Assert.Contains("`division_id`",sql);
+                    values.Add(("division_id",upperValue));
+                }
+                return Row(values.ToArray());
+            }
+            if(sql.Contains("FROM `file_derived_parent_division`",StringComparison.Ordinal))
+            {
+                Assert.Equal(syncing,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
+                Assert.Contains("`enabled`",sql);
+                Assert.Contains("`delete_no` IS NULL",sql);
+                Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,29L));
+                Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,upperId));
+                upperReads++;
+                return upperVisible?Row(("id",upperId)):new DataTable().CreateDataReader();
             }
             Assert.Contains("FROM `file_derived_parent_source`",sql);
             Assert.Equal(syncing,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
             Assert.Contains("`delete_no` IS NULL",sql);
             if(mode=="joined")Assert.Contains(".`enabled`",sql);
             var parameters=command.Parameters.Cast<DbParameter>().ToArray();
+            if(upperType is not null)
+            {
+                object expected=upperType=="string"?upperId.ToString():upperId;
+                Assert.Contains(parameters,parameter=>Equals(parameter.Value,expected));
+                Assert.Equal(upperType=="string",sql.Contains("BINARY (b.`division_id`)",StringComparison.Ordinal));
+            }
             Assert.Contains(parameters,parameter=>Equals(parameter.Value,id));
             Assert.Contains(parameters,parameter=>Equals(parameter.Value,29L));
             Assert.Contains(parameters,parameter=>Equals(parameter.Value,12L));
@@ -1484,6 +1532,19 @@ public sealed class FileCommandFactoryTests
         Assert.True(await Synchronize());
         Assert.Equal(1,writes);
         Assert.Equal(5,parentReads);
+        if(upperType is not null)
+        {
+            Assert.Equal(5,upperReads);
+            upperVisible=false;
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Synchronize());
+            syncing=false;
+            Assert.False(await Download());
+            upperValue="0"+upperId;
+            Assert.False(await Download());
+            Assert.Equal(7,upperReads);
+            Assert.Equal(5,parentReads);
+            Assert.Equal(1,writes);
+        }
 
         static DbDataReader Row(params (string Name,object? Value)[] fields)
         {
@@ -1495,7 +1556,7 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>用实际页配置覆盖字段条件，保持来源物理字段与目标已发布路径的类型一致。</summary>
-    private static MetadataCatalog RecordBoundFileParentCatalog(string mode,bool nested)
+    private static MetadataCatalog RecordBoundFileParentCatalog(string mode,bool nested,string? upperType=null)
     {
         var catalog=DerivedFileParentCatalog(mode=="tree",mode=="joined"?"joined":null,mode=="stored"?"physical-r1":null);
         var parent=catalog.ConfigPages.Single(page=>page.Id=="101");
@@ -1509,10 +1570,44 @@ public sealed class FileCommandFactoryTests
         var term=mode switch{"tree"=>"tree_name","cross"=>"country_name","joined"=>"region_name",_=>"scope_label"};
         var variable=nested?"formParameters.fileDerivedParentChild.scopeLabel":"formParameters.scopeLabel";
         var condition=term+"=@"+variable+" AND manager_id=@current_yz_manager_id";
+        if(upperType is not null)
+        {
+            AddPublishedUpperDivision(catalog,upperType);
+            condition+=" AND division_id=@parentId";
+        }
         catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(
             System.Text.Json.JsonSerializer.Serialize(new{whereSql=condition}));
         catalog.ConfigColumns.Single(column=>column.Id=="54").ControlDetail="""{"accessMode":"PROTECTED","extensions":[".txt"]}""";
         return catalog;
+    }
+
+    /// <summary>上级页独立发布，来源业务外键与父字典字段分别保留自己的物理类型。</summary>
+    private static void AddPublishedUpperDivision(MetadataCatalog catalog,string type)
+    {
+        catalog.ConfigTables.Add(new(){Id="7",TableName="file_derived_parent_division",YzProjectId="1",IsRongyu=1,
+            Extra=new(){["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global")}});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="71",ConfigTableId="7",YzProjectId="1",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="72",ConfigTableId="7",YzProjectId="1",ColumnName="name",LogicalType="string"},
+            new(){Id="73",ConfigTableId="7",YzProjectId="1",ColumnName="enabled",LogicalType="bool"},
+            new(){Id="74",ConfigTableId="7",YzProjectId="1",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="75",ConfigTableId="7",YzProjectId="1",ColumnName="store_id",LogicalType="int64"},
+            new(){Id="93",ConfigTableId="1",YzProjectId="1",ColumnName="division_id",LogicalType=type,LinkConfigTableId="7",
+                ControlKind="List",ControlDetail="""{"tableId":"7","pageId":"701","nameField":"name"}"""},
+            new(){Id="57",ConfigTableId="5",YzProjectId="1",ColumnName="division_id",LogicalType="string",LinkConfigTableId="7",
+                ControlKind="List",ControlDetail="""{"tableId":"7","pageId":"701","nameField":"name"}"""}
+        ]);
+        if(catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu==1)
+            catalog.ConfigColumns.Add(new(){Id="94",ConfigTableId="1",YzProjectId="1",ColumnName="division_name",LogicalType="string",
+                Extra=new(){["isJoinColumn"]=System.Text.Json.JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"]=System.Text.Json.JsonSerializer.SerializeToElement("division.name")}});
+        catalog.ConfigPages.Add(new(){Id="701",ConfigTableId="7",YzProjectId="1",YzAdminTypeId="900",
+            WhereSql="enabled=1 AND store_id=@current_store_id"});
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="70172",ConfigPageId="701",ConfigColumnId="72",YzProjectId="1",IsShow=1},
+            new(){Id="10193",ConfigPageId="101",ConfigColumnId="93",YzProjectId="1",IsShow=1,IsEdit=1},
+            new(){Id="50157",ConfigPageId="501",ConfigColumnId="57",YzProjectId="1",IsShow=1,IsEdit=1}
+        ]);
     }
 
     /// <summary>联接终点使用独立全局 List 字典页，既校验显示值，也校验字典自己的固定条件。</summary>
