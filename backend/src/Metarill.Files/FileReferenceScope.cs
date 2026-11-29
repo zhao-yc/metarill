@@ -173,16 +173,16 @@ internal static class FileReferenceScope
         catch(Exception invalid)when(invalid is ArgumentException or InvalidOperationException or JsonException){throw Unsupported();}
     }
 
-    /// <summary>独立物理父键只校验 List 实际发布的父页，派生级联复用业务父级计划。</summary>
+    /// <summary>独立物理父键只校验 List 实际发布的父页，派生条件复用业务父级计划。</summary>
     private static FileParentScope CompilePublishedPhysicalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata sourcePage,
         ColumnMetadata source,TableMetadata parent,bool deleted)
     {
         var proof=GlobalSingleRelationTarget.Require(catalog,table,source,parent,sourcePage);
-        if(proof.Parent is not null||proof.ScopedJoinedPage||
+        if(proof.Parent is not null||
             GlobalCrossTableTarget.DeclaresExactPage(parent,proof.Page)||
             ProjectScopedSingleRelationTarget.ControlScope(catalog,table,source,parent,sourcePage).Terms.Count>0)
             throw Unsupported();
-        if(proof.ScopedSelfTree||proof.ScopedCrossTable)
+        if(proof.ScopedLogicalPage)
         {
             // 业务入口必须证明同一发布页，防止借用同表另一页的较宽范围。
             if(NonRedundantReads.MultiGlobalParentPageId(catalog,table.Id,sourcePage.Id)!=proof.Page.Id)

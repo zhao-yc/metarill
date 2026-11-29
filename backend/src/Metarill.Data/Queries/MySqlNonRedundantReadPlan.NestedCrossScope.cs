@@ -307,10 +307,16 @@ public static partial class MySqlNonRedundantReadCompiler
         var syntax=FixedConditionPlan.Compile(published.WhereSql,columns.Select(column=>column.ColumnName));
         // 业务键仅用于过滤，父页查询仍只输出原记录 ID。
         var dependencies=businessKey is null?Array.Empty<string>():new[]{businessKey};
-        return syntax.Fields.Any(member=>CrossTableStorageColumns.IsLogicalPathField(parent,columns,member)||
-            CascadeTreeStorageColumns.IsLogicalNameField(parent,columns,member))
+        var joined=GlobalCrossTableTarget.PageJoinedConditionFields(catalog,parent,published).Count>0;
+        var derived=joined||syntax.Fields.Any(member=>CrossTableStorageColumns.IsLogicalPathField(parent,columns,member)||
+            CascadeTreeStorageColumns.IsLogicalNameField(parent,columns,member));
+        return derived
             ?new Builder(catalog,parent.Id,rootAlias:alias,aliasPrefix:prefix,trackReverse:trackReverse,multiLabel:true,cascadeLabelField:"id",cascadeCacheOwner:owner)
-                {SelectedMultiPage=published,GlobalCrossCandidate=true,CrossAliasPrefix=prefix+"cross"}.Compile(["id"],dependencies)
+            {
+                SelectedMultiPage=published,GlobalCrossCandidate=true,CrossAliasPrefix=prefix+"cross",
+                // 联接必须从父页恢复字典的发布条件，写事务使用同一范围锁读。
+                MultiNamePathPage=joined?published:null,LockPublishedJoinScopes=joined
+            }.Compile(["id"],dependencies)
             :new Builder(catalog,parent.Id,rootAlias:alias,aliasPrefix:prefix,trackReverse:trackReverse,candidatePage:published,
                 cascadeCacheOwner:owner,accountPhysicalCandidate:true,
                 globalCandidate:parent.IsRongyu==0&&GlobalCrossTableTarget.Declared(parent)).Compile(["id"],dependencies);
@@ -456,12 +462,14 @@ public static partial class MySqlNonRedundantReadCompiler
         return pages[0];
     }
 
-    /// <summary>来自多值页的全局父只使用实际发布页；叶名条件随后由同一读取计划执行。</summary>
+    /// <summary>全局父只使用实际发布页；级联和联接条件随后由同一读取计划执行。</summary>
     private static void RequireFixedGlobalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
     {
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
         if(PublishedSelfTreeConditionFields(catalog,table,page,columns).Count>0)
             GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page);
+        else if(GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page).Count>0)
+            GlobalCrossTableTarget.RequireJoinedSingleCandidate(catalog,table,page);
         else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page);
     }
 

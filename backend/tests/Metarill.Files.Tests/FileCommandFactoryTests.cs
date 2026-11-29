@@ -1143,16 +1143,22 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(1,provider.Connections);
     }
 
-    /// <summary>全局物理父在下载快照和写事务中按相同的级联条件与服务端账号校验。</summary>
+    /// <summary>全局物理父在下载快照和写事务中按相同的级联、联接条件与服务端账号校验。</summary>
     [Theory]
     [InlineData(false,false)]
     [InlineData(false,true)]
     [InlineData(true,false)]
     [InlineData(true,true)]
-    public async Task Published_global_physical_file_parent_uses_derived_page(bool selfTree,bool locking)
+    [InlineData(false,false,"joined")]
+    [InlineData(false,true,"joined")]
+    [InlineData(false,false,"combined")]
+    [InlineData(false,true,"combined")]
+    [InlineData(true,false,"combined")]
+    [InlineData(true,true,"combined")]
+    public async Task Published_global_physical_file_parent_uses_derived_page(bool selfTree,bool locking,string? joinMode=null)
     {
         const long id=9007199254740993;
-        var catalog=DerivedFileParentCatalog(selfTree);
+        var catalog=DerivedFileParentCatalog(selfTree,joinMode);
         const string parentPageId="101";
         // 先证明业务入口已经接受该模型，再核对附件沿用同一个发布父页。
         Assert.Equal(parentPageId,Metarill.Data.Queries.NonRedundantReads.MultiGlobalParentPageId(catalog,"5","501"));
@@ -1179,13 +1185,24 @@ public sealed class FileCommandFactoryTests
             Assert.Same(session.CurrentTransaction,command.Transaction);
             var sql=command.CommandText;
             Assert.Contains("`file_derived_parent_source`",sql);
-            Assert.Contains("`file_derived_parent_country`",sql);
+            if(joinMode!="joined")
+                Assert.Contains("`file_derived_parent_country`",sql);
+            if(joinMode is not null)
+            {
+                var region=System.Text.RegularExpressions.Regex.Match(sql,@"JOIN `file_derived_parent_region` (\w+)");
+                Assert.True(region.Success,sql);
+                var alias=region.Groups[1].Value;
+                Assert.Contains(alias+".`enabled`",sql);
+                Assert.Contains(alias+".`delete_no` IS NULL",sql);
+                Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"内区"));
+            }
             Assert.Contains("`store_id`",sql);
             Assert.Contains("`delete_no` IS NULL",sql);
             Assert.DoesNotContain("`yz_project_id`",sql);
             Assert.Equal(locking,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
             Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,id));
-            Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"有效"));
+            if(joinMode!="joined")
+                Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"有效"));
             var data=new DataTable();
             if(expectedMatch&&command.Parameters.Cast<DbParameter>().Any(parameter=>Equals(parameter.Value,29L)))
             {
@@ -1220,8 +1237,8 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(1,provider.Connections);
     }
 
-    /// <summary>使用已发布的自树或跨表条件构造同一类全局父页。</summary>
-    private static MetadataCatalog DerivedFileParentCatalog(bool selfTree)
+    /// <summary>使用已发布的级联和联接条件构造同一类全局父页。</summary>
+    private static MetadataCatalog DerivedFileParentCatalog(bool selfTree,string? joinMode=null)
     {
         var catalog=FileCrossParentScopeTests.Catalog("file_derived_parent","int64","int64");
         var parent=catalog.ConfigTables.Single(item=>item.Id=="1");
@@ -1266,7 +1283,35 @@ public sealed class FileCommandFactoryTests
             new(){Id="50153",ConfigPageId="501",ConfigColumnId="53",YzProjectId="1",IsShow=1,IsEdit=1},
             new(){Id="50154",ConfigPageId="501",ConfigColumnId="54",YzProjectId="1",IsShow=1,IsEdit=1}
         ]);
+        if(joinMode is not null)
+            AddPublishedParentJoin(catalog,target,joinMode=="joined");
         return catalog;
+    }
+
+    /// <summary>联接终点使用独立全局 List 字典页，既校验显示值，也校验字典自己的固定条件。</summary>
+    private static void AddPublishedParentJoin(MetadataCatalog catalog,PageMetadata target,bool joinedOnly)
+    {
+        var global=System.Text.Json.JsonSerializer.SerializeToElement("global");
+        catalog.ConfigTables.Add(new(){Id="6",TableName="file_derived_parent_region",YzProjectId="1",IsRongyu=1,
+            Extra=new(){["scopeKind"]=global}});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="61",ConfigTableId="6",YzProjectId="1",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="62",ConfigTableId="6",YzProjectId="1",ColumnName="name",LogicalType="string"},
+            new(){Id="63",ConfigTableId="6",YzProjectId="1",ColumnName="enabled",LogicalType="bool"},
+            new(){Id="64",ConfigTableId="6",YzProjectId="1",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="16",ConfigTableId="1",YzProjectId="1",ColumnName="region_id",LogicalType="int64",
+                ControlKind="List",LinkConfigTableId="6",ControlDetail="""{"tableId":"6","pageId":"601","nameField":"name"}"""},
+            new(){Id="17",ConfigTableId="1",YzProjectId="1",ColumnName="region_name",LogicalType="string",
+                Extra=new(){["isJoinColumn"]=System.Text.Json.JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"]=System.Text.Json.JsonSerializer.SerializeToElement("region.name")}}
+        ]);
+        catalog.ConfigPages.Add(new(){Id="601",ConfigTableId="6",YzProjectId="1",YzAdminTypeId="900",WhereSql="enabled=1"});
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="60162",ConfigPageId="601",ConfigColumnId="62",YzProjectId="1",IsShow=1},
+            new(){Id="10116",ConfigPageId=target.Id,ConfigColumnId="16",YzProjectId="1",IsShow=1,IsEdit=1},
+            new(){Id="10117",ConfigPageId=target.Id,ConfigColumnId="17",YzProjectId="1",IsShow=1}
+        ]);
+        target.WhereSql=(joinedOnly?"store_id=@current_store_id":target.WhereSql)+" AND region_name='内区'";
     }
 
     /// <summary>原附件查询与写前校验按发布的文本级联授权，页面无需把匹配路径同时用作父级。</summary>
