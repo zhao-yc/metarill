@@ -164,11 +164,12 @@ internal static class FileReferenceScope
                     candidate.Source is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
                     !GlobalCrossTableTarget.Declared(table)&&
                     (candidate.Project is null||catalog.ConfigPages.Any(dictionary=>dictionary.ConfigTableId==candidate.Parent.Id&&
-                        GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,dictionary,allowListPage:candidate.Source.ControlKind=="List"))))
+                        (GlobalCrossTableTarget.DeclaresExactSingle(candidate.Parent,dictionary)||
+                            GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,dictionary,allowListPage:candidate.Source.ControlKind=="List")))))
                 {
                     var single=GlobalSingleRelationTarget.Require(catalog,table,candidate.Source,candidate.Parent,page);
-                    if(candidate.Project is null||GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,single.Page,
-                        allowListPage:candidate.Source.ControlKind=="List"))
+                    if(candidate.Project is null||GlobalCrossTableTarget.DeclaresExactSingle(candidate.Parent,single.Page)||
+                        GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,single.Page,allowListPage:candidate.Source.ControlKind=="List"))
                     {
                         result.Add(CompilePublishedPhysicalParent(catalog,table,page,candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted,single));
                         continue;
@@ -203,7 +204,7 @@ internal static class FileReferenceScope
         {
             var exact=NonRedundantReads.CompileExactGlobalListParent(catalog,table.Id,sourcePage.Id,source.Id);
             if(exact?.PageId!=proof.Page.Id)throw Unsupported();
-            return new(source,parent,null,deleted,proof.Page.Id,PublishedExact:exact);
+            return new(source,parent,project,deleted,proof.Page.Id,PublishedExact:exact);
         }
         var scopedRead=proof.Parent is not null||proof.ScopedLogicalPage||control.Terms.Count>0;
         // 使用同一发布页，防止附件借同表另一页的较宽范围。

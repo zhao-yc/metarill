@@ -1583,16 +1583,22 @@ public sealed class FileCommandFactoryTests
     [InlineData(true,"string",false)]
     [InlineData(false,"string",true)]
     [InlineData(true,"int64",true)]
-    public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string projectType,bool selection)
+    [InlineData(false,"int64",false,true)]
+    [InlineData(true,"string",false,true)]
+    [InlineData(false,"string",true,true)]
+    [InlineData(true,"int64",true,true)]
+    public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string projectType,bool selection,bool exact=false)
     {
         const long id=9007199254740993;
-        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection)]);
+        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact)]);
         var catalog=Assert.Single(registry.Catalogs);
         var source=catalog.ConfigPages.Single(page=>page.Id=="501");
         var parent=Assert.Single(registry.PageScope(catalog,source).Parents);
         Assert.Equal("101",parent.PublishedPageId);
         Assert.Equal(projectType,parent.Project!.LogicalType);
+        Assert.Equal(exact,parent.PublishedExact is not null);
         var actor=new RuntimeActor(12,"测试",false,"1","900"){StoreId=29};
+        var allowed=new JoinedFileAuthorization(actor,false,"角色允许",pageId:"101");
         var provider=new Provider();
         using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
         var record=new Dictionary<string,object?>{{"scope_label","实际表单"}};
@@ -1613,35 +1619,64 @@ public sealed class FileCommandFactoryTests
             Assert.Contains("有效父字典",values);
             Assert.Contains(id,values);
             Assert.Equal(fileCheck&&!selection,values.Contains("实际表单"));
-            return rowProjectMatches&&rowVisible;
+            if(exact)Assert.Contains("`access_group`",sql);
+            return rowProjectMatches&&rowVisible&&(!exact||values.Contains("角色允许"));
         }
         provider.Scalar=command=>Matches(command)?id:null;
         provider.Read=command=>Matches(command)?PublishedParentRow(command.CommandText,id):new DataTable().CreateDataReader();
         await session.InTransactionAsync(async()=>
         {
-            Task<bool> Check()=>parent.ExistsAsync(session,id,actor,true,default,record);
-            Assert.True(await Check());
+            Task<bool> Check(IRuntimeAuthorization authorization)=>parent.ExistsAsync(session,id,actor,true,default,record,authorization);
+            if(exact)
+            {
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Check(new JoinedFileAuthorization(actor,true,pageId:"501")));
+                Assert.False(await Check(new JoinedFileAuthorization(actor,false,"其他角色",pageId:"101")));
+                Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMultiGlobalParent(catalog,"5","501"));
+            }
+            Assert.True(await Check(allowed));
             rowProjectMatches=false;
-            Assert.False(await Check());
+            Assert.False(await Check(allowed));
             rowProjectMatches=true;
             rowVisible=false;
-            Assert.False(await Check());
+            Assert.False(await Check(allowed));
             fileCheck=false;
             rowVisible=true;
-            var plan=NonRedundantReads.CompileMultiGlobalParent(catalog,"5","501");
-            Assert.Single(await new NonRedundantReader(session).KeyRowsAsync(plan.BindAccount(actor),[],[id],default,actor.ProjectId,currentRead:true));
+            if(exact)Assert.True(await parent.PublishedExact!.ExistsAsync(session,id,actor,allowed,true,default));
+            else
+            {
+                var plan=NonRedundantReads.CompileMultiGlobalParent(catalog,"5","501");
+                Assert.Single(await new NonRedundantReader(session).KeyRowsAsync(plan.BindAccount(actor),[],[id],default,actor.ProjectId,currentRead:true));
+            }
             return true;
         });
     }
 
+    /// <summary>有项目列的精确字典省略发布项目条件时，附件范围不能退回只检查行项目。</summary>
+    [Fact]
+    public void Published_global_physical_file_parent_requires_explicit_exact_project_scope()
+    {
+        var catalog=ProjectFileParentCatalog(stored:false,projectType:"string",selection:true,exact:true);
+        catalog.ConfigPages.Single(page=>page.Id=="101").WhereSql="store_id=@current_store_id";
+        Assert.Null(NonRedundantReads.CompileExactGlobalListParent(catalog,"5","501"));
+        var source=catalog.ConfigTables.Single(table=>table.Id=="5");
+        var page=catalog.ConfigPages.Single(page=>page.Id=="501");
+        Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,source,page));
+    }
+
     /// <summary>发布页显式使用字典的物理项目列，保留实际门店和固定数据条件。</summary>
-    private static MetadataCatalog ProjectFileParentCatalog(bool stored,string projectType,bool selection)
+    private static MetadataCatalog ProjectFileParentCatalog(bool stored,string projectType,bool selection,bool exact=false)
     {
         var catalog=RecordBoundFileParentCatalog("stored",false);
         catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=stored?1:0;
         catalog.ConfigColumns.Add(new(){Id="95",ConfigTableId="1",YzProjectId="1",ColumnName="yz_project_id",LogicalType=projectType});
         var target=catalog.ConfigPages.Single(page=>page.Id=="101");
         target.WhereSql="yz_project_id=@current_yz_project_id AND store_id=@current_store_id AND name='有效父字典'";
+        if(exact)
+        {
+            catalog.ConfigColumns.Add(new(){Id="96",ConfigTableId="1",YzProjectId="1",ColumnName="access_group",LogicalType="string"});
+            target.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("access_group");
+            catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("real_name");
+        }
         if(selection)
         {
             target.Extra["type"]=System.Text.Json.JsonSerializer.SerializeToElement(1);

@@ -313,9 +313,11 @@ public static partial class MySqlNonRedundantReadCompiler
             catalog.ConfigTables.SingleOrDefault(table=>table.Id==singleColumn.LinkConfigTableId) is not {} target||
             !catalog.ConfigPages.Any(candidate=>candidate.ConfigTableId==target.Id&&GlobalCrossTableTarget.DeclaresExactSingle(target,candidate)))return null;
         var parent=MultiTargetParentScope.Compile(catalog,source,syntax);
-        if(parent is not {Global:true}||!IsIndependentGlobalSingleParent(catalog,source,parent,singleColumn.Id))return null;
+        if(parent is not {Global:true}||!IsIndependentGlobalSingleParent(catalog,source,parent,singleColumn.Id,allowRowProject:true))return null;
         var proof=GlobalSingleRelationTarget.Require(catalog,source,singleColumn,target,page);
         if(!GlobalCrossTableTarget.DeclaresExactSingle(target,proof.Page))return null;
+        if(!IsIndependentGlobalSingleParent(catalog,source,parent,singleColumn.Id,
+            allowRowProject:GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,proof.Page)))return null;
         RequireMatchingSelectPage(catalog,page,singleColumn,proof.Page);
         if(proof.Parent is not null and not {Global:true,Logical:false})return null;
         if(catalog.DatabaseProvider!="mysql"||parent.LogicalAlternateKey(catalog,source) is not null)

@@ -17,6 +17,17 @@ public static class GlobalCrossTableTarget
         Declared(table)&&page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1"&&
         HasExactMatch(page);
 
+    /// <summary>精确字典须显式按认证项目过滤真实归属列，精确字段和其余条件仍由目标发布证明核对。</summary>
+    public static bool HasExactSingleProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    {
+        if(!DeclaresExactSingle(table,page)||page.ConfigTableId!=table.Id)return false;
+        var storage=MetadataStoragePolicy.ForTable(catalog,table);
+        var project=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
+        return project is {LogicalType:"int64" or "string"}&&GlobalPhysicalRelationValue.IsScalar(storage,table,project)&&
+            FixedConditionPlan.Compile(page.WhereSql,ConditionColumns(catalog,table,allowLogical:true).Select(column=>column.ColumnName))
+                .Terms.Any(GlobalMultipleRelationTarget.IsProjectScope);
+    }
+
     /// <summary>多选页的发布资格单独识别，单值关系不能借用多选目标页。</summary>
     public static bool DeclaresExactMulti(TableMetadata table,PageMetadata page)=>
         Declared(table)&&page.Extra.GetValueOrDefault("type").ToString()=="2"&&HasExactMatch(page);
