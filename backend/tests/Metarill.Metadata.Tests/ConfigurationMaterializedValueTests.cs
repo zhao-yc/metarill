@@ -1223,6 +1223,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("""{"pageId":"34"}""","目标页面")]
     [InlineData("""{"nameField":"missing"}""","显示字段")]
     [InlineData("""{"orderBy":"name sideways"}""","排序")]
+    [InlineData("""{"orderBy":"id ASC, `missing` DESC"}""","排序字段")]
     public async Task Page_list_override_rejects_invalid_destination_and_preserves_saved_value(string detail,string reason)
     {
         using var f=new Fixture();
@@ -1291,6 +1292,59 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("32",detail.RootElement.GetProperty("pageId").ToString());
         Assert.Equal("11",detail.RootElement.GetProperty("tableId").GetString());
         Assert.Equal("",detail.RootElement.GetProperty("orderBy").GetString());
+    }
+
+    /// <summary>原表字段保存和批量预检均绑定目标排序列，合法驼峰别名及复合顺序继续可用。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task List_sort_configuration_rejects_unbound_columns_and_keeps_valid_order(bool batch)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "sort_no"), ("logical_type", "int32")));
+        var before = f.Snapshot();
+        const string invalidOrder = "id ASC, missing DESC";
+        const string validOrder = "`sortNo` DESC, id ASC";
+        string Detail(string orderBy) => JsonSerializer.Serialize(new { tableId = "11", pageId = "32", nameField = "name", orderBy });
+
+        if (batch)
+        {
+            var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+            JsonElement Request(string orderBy) => JsonSerializer.SerializeToElement(new { config_table_id = "10", content =
+                JsonSerializer.Serialize(new[] { new { name = "部门", columnName = "department_id", columnType = "bigint",
+                    controlKind = "List", controlDetail = JsonSerializer.Deserialize<JsonElement>(Detail(orderBy)) } }) });
+            var invalid = Request(invalidOrder);
+            var preview = await workbench.PreviewBatchColumnsAsync(invalid);
+            Assert.False(preview.Valid);
+            Assert.Contains("排序字段", Assert.Single(preview.Rows[0].Errors).Message);
+            await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(invalid));
+            Assert.Equal(before, f.Snapshot());
+
+            var valid = Request(validOrder);
+            Assert.True((await workbench.PreviewBatchColumnsAsync(valid)).Valid);
+            await workbench.SaveBatchColumnsAsync(valid);
+            var saved = Assert.Single(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == "department_id");
+            using var detail = JsonDocument.Parse(SqlRowStore.Text(saved, "control_detail"));
+            Assert.Equal(validOrder, detail.RootElement.GetProperty("orderBy").GetString());
+        }
+        else
+        {
+            Task<bool> Save(string orderBy) => f.Session.InTransactionAsync(async () =>
+            {
+                var patch = new Dictionary<string, object?> { ["control_kind"] = "List", ["control_detail"] = Detail(orderBy) };
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+                await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+                return true;
+            });
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(invalidOrder));
+            Assert.Contains("排序字段", error.Message);
+            Assert.Equal(before, f.Snapshot());
+
+            Assert.True(await Save(validOrder));
+            Assert.Equal(Detail(validOrder), SqlRowStore.Text(f.Get("config_column", 20), "control_detail"));
+        }
     }
 
     [Fact]

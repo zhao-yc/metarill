@@ -82,8 +82,22 @@ internal static class ConfigurationListRules
         if (pageTable is not null && pageTable != targetId)
             throw new BusinessRuleException("下拉列表目标页面不属于已声明的目标数据表。");
 
-        await ConfigurationSelectionRules.RequireDisplayFieldAsync(store, project, target, targetId, nameField, "下拉列表", token);
+        var (_, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target, targetId, nameField, "下拉列表", token);
+        RequireOrderFields(target, columns, order);
         return new(target, nameField);
+    }
+
+    /// <summary>排序格式已经校验。每段排序须在同一目标表解析为唯一的生成字段。</summary>
+    private static void RequireOrderFields(TableMetadata target, ColumnMetadata[] columns, string order)
+    {
+        if (string.IsNullOrWhiteSpace(order)) return;
+        var declared = RelationStorageColumns.Expand(target, columns).Where(column => column.IsVirtualColumn == 0).ToArray();
+        foreach (var term in order.Split(','))
+        {
+            var field = term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0].Trim('`');
+            if (declared.Count(column => column.ColumnName == field || MetadataNames.Camel(column.ColumnName) == field) != 1)
+                throw new BusinessRuleException("下拉列表排序字段在目标表中不存在或无法唯一确定：" + field);
+        }
     }
 
     /// <summary>版本目录须使用平台版本字段的固定声明，不按普通关系查库。</summary>
