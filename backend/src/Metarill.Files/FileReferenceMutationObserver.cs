@@ -211,7 +211,7 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
         foreach(var parent in parents.DistinctBy(parent=>(parent.Scope.Parent.Id,parent.Id,parent.Scope.PublishedPageId))
             .OrderBy(parent=>parent.Scope.Parent.TableName,StringComparer.Ordinal).ThenBy(parent=>parent.Id))
         {
-            if(!await parent.Scope.ExistsAsync(store.Session,parent.Id,actor,true,token))
+            if(!await parent.Scope.ExistsAsync(store.Session,parent.Id,actor,true,token,record))
                 throw new UnauthorizedAccessException("父记录不存在、已删除或不属于当前项目。");
         }
         return ids;

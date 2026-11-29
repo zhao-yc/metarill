@@ -126,7 +126,7 @@ public sealed class FileMetadataContext
             foreach(var file in physical.Where(item=>item.ControlKind=="FileLibrary"))
             {
                 var names=new[]{file.ColumnName,"id"}.Concat(physical.Any(item=>item.ColumnName=="yz_project_id")?new[]{"yz_project_id"}:Array.Empty<string>())
-                    .Concat(scope.Parents.Select(parent=>parent.Source.ColumnName)).Concat(scope.GlobalParents.Select(parent=>parent.ColumnName))
+                    .Concat(scope.StoredParentFields).Concat(scope.GlobalParents.Select(parent=>parent.ColumnName))
                     .Concat(raw).Distinct(StringComparer.Ordinal).ToArray();
                 // 逻辑权限走同一条件；后续父链检查仍消费实际稀疏存储位。
                 var plan=publishedJoin?

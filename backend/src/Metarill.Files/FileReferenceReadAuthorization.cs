@@ -69,7 +69,7 @@ internal static class FileReferenceReadAuthorization
                     var valid=true;
                     foreach(var parent in parents)
                     {
-                        if(!await parent.Scope.ExistsAsync(store.Session, parent.Id, actor, currentRead, token)){valid=false;break;}
+                        if(!await parent.Scope.ExistsAsync(store.Session, parent.Id, actor, currentRead, token,record)){valid=false;break;}
                     }
                     if(valid)return true;
                 }
@@ -134,7 +134,6 @@ internal static class FileReferenceReadAuthorization
     /// <summary>只投影必要列；观察者内复用真实事务以读取本批刚写的记录，独立请求才创建自有连接。</summary>
     private static async Task<Dictionary<string,object?>?> ReadRecordAsync(SqlRowStore store,TableMetadata table,IReadOnlyList<ColumnMetadata> columns,ColumnMetadata field,FilePageScope scope,ExactFileScope? exact,NonRedundantReadPlan? derivedPlan,long record,long project,FixedConditionSqlPlan? condition,CancellationToken token,bool currentRead=false)
     {
-        var scopes=scope.Parents;
         if(exact is not null&&exact.Values.Count==0)return null;
         var id=columns.SingleOrDefault(column=>column.ColumnName=="id");if(id is null)return null;
         var owner=columns.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
@@ -151,7 +150,7 @@ internal static class FileReferenceReadAuthorization
                 await logicalReader.RowsAsync(derivedPlan,filters,[],1,token,projectId,condition);
             return rows.Count==0?null:rows[0].ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal);
         }
-        var names=new[]{field.ColumnName,"id"}.Concat(owner is null?Array.Empty<string>():[owner.ColumnName]).Concat(scopes.Select(scope=>scope.Source.ColumnName)).Concat(scope.GlobalParents.Select(parent=>parent.ColumnName)).Concat(scope.Crosses.SelectMany(cross=>cross.StorageNames)).Distinct(StringComparer.Ordinal).ToArray();
+        var names=new[]{field.ColumnName,"id"}.Concat(owner is null?Array.Empty<string>():[owner.ColumnName]).Concat(scope.StoredParentFields).Concat(scope.GlobalParents.Select(parent=>parent.ColumnName)).Concat(scope.Crosses.SelectMany(cross=>cross.StorageNames)).Distinct(StringComparer.Ordinal).ToArray();
         var provider=store.Session.Provider;var transaction=store.Session.CurrentTransaction;
         await using var ownedConnection=transaction is null?provider.CreateConnection(store.Session.Options):null;
         var connection=transaction?.Connection??ownedConnection??throw new InvalidOperationException("文件读取事务连接不可用。");

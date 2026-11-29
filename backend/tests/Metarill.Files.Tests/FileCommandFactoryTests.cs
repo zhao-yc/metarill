@@ -1365,6 +1365,156 @@ public sealed class FileCommandFactoryTests
         Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,child,page));
     }
 
+    /// <summary>受保护下载和引用写入只绑定已存业务值，拒绝不匹配的实际值和伪造的提交值。</summary>
+    [Theory]
+    [InlineData("stored",false)]
+    [InlineData("cross",true)]
+    [InlineData("tree",false)]
+    [InlineData("joined",true)]
+    public async Task Published_global_physical_file_parent_uses_stored_form_values(string mode,bool nested)
+    {
+        const long id=9007199254740993,recordId=71,fileId=81;
+        var catalog=RecordBoundFileParentCatalog(mode,nested);
+        var registry=new FileMetadataContext([catalog]);
+        var frozen=Assert.Single(registry.Catalogs);
+        var page=frozen.ConfigPages.Single(item=>item.Id=="501");
+        var parent=Assert.Single(registry.PageScope(frozen,page).Parents);
+        Assert.Equal(new[]{"scope_label"},parent.PublishedRecord!.SourceFields);
+
+        var infrastructure=System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
+            File.ReadAllText(Path.Combine(Path.GetDirectoryName(SourcePath())!,"../../metadata/files.json")),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        var actor=new RuntimeActor(12,"测试",false,"1","900"){StoreId=29};
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
+        var authorization=new JoinedFileAuthorization(actor,true,pageId:"501");
+        var observer=new FileReferenceMutationObserver(store,registry,authorization,new SnowflakeIdGenerator(29));
+        string? stored="可绑定";
+        var syncing=false;
+        var parentReads=0;
+        var writes=0;
+        provider.Scalar=command=>
+        {
+            Assert.True(syncing);
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.Contains("FROM `yz_file_ref`",command.CommandText);
+            Assert.Equal(fileId,command.Parameters["history_file"].Value);
+            return null;
+        };
+        provider.Read=command=>
+        {
+            Assert.NotNull(command.Transaction);
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            var sql=command.CommandText;
+            if(sql.Contains("FROM `yz_file_ref`",StringComparison.Ordinal))
+                return syncing?new DataTable().CreateDataReader():Row(("record_id",recordId),("field_name","attachments"));
+            if(sql.Contains("FROM `yz_file_library`",StringComparison.Ordinal))
+            {
+                Assert.True(syncing);
+                return Row(("id",fileId),("yz_project_id",1L),("status","ready"),("name","sample.txt"),
+                    ("size",3L),("access_mode","PROTECTED"),("owner_id",12L));
+            }
+            if(sql.Contains("FROM `file_derived_parent_child`",StringComparison.Ordinal))
+            {
+                Assert.Contains("`scope_label`",sql);
+                Assert.Equal(syncing,sql.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
+                if(!syncing)Assert.DoesNotContain("`hidden_value`",sql);
+                return Row(("id",recordId),("yz_project_id",1L),("owner_id",id.ToString()),
+                    ("attachments","[\"81\"]"),("scope_label",stored));
+            }
+            Assert.Contains("FROM `file_derived_parent_source`",sql);
+            Assert.Equal(syncing,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
+            Assert.Contains("`delete_no` IS NULL",sql);
+            if(mode=="joined")Assert.Contains(".`enabled`",sql);
+            var parameters=command.Parameters.Cast<DbParameter>().ToArray();
+            Assert.Contains(parameters,parameter=>Equals(parameter.Value,id));
+            Assert.Contains(parameters,parameter=>Equals(parameter.Value,29L));
+            Assert.Contains(parameters,parameter=>Equals(parameter.Value,12L));
+            parentReads++;
+            if(stored is null)
+                Assert.Contains("=NULL",sql);
+            else
+                Assert.Contains(parameters,parameter=>parameter.ParameterName.Contains("page_condition",StringComparison.Ordinal)&&
+                    Equals(parameter.Value,stored));
+            if(stored!="可绑定")return new DataTable().CreateDataReader();
+            var fields=new List<(string Name,object? Value)>{("id",id)};
+            var hasInput=false;
+            foreach(System.Text.RegularExpressions.Match alias in System.Text.RegularExpressions.Regex.Matches(sql,
+                " AS `(metarill_cross_(?:input|valid)_[0-9]+)`"))
+            {
+                var name=alias.Groups[1].Value;
+                if(name.StartsWith("metarill_cross_valid_",StringComparison.Ordinal))
+                    fields.Add((name,1L));
+                else
+                {
+                    fields.Add((name,hasInput?null:10L));
+                    hasInput=true;
+                }
+            }
+            return Row(fields.ToArray());
+        };
+        provider.Write=command=>
+        {
+            Assert.True(syncing);
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.Contains("INSERT INTO `yz_file_ref`",command.CommandText);
+            writes++;
+            return 1;
+        };
+        Task<bool> Download()=>FileReferenceReadAuthorization.CanReadAsync(store,registry,authorization,fileId,actor,default);
+        Task<bool> Synchronize()=>session.InTransactionAsync(async()=>
+        {
+            await observer.BeforeCommitAsync(new("501","file_derived_parent_child",recordId,"1",
+                new Dictionary<string,object?>{{"attachments","[\"81\"]"},{"scope_label","可绑定"}},
+                false,session.CurrentTransaction!));
+            return true;
+        });
+        Assert.True(await Download());
+        stored="拒绝";
+        Assert.False(await Download());
+        stored=null;
+        Assert.False(await Download());
+        syncing=true;
+        stored="拒绝";
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Synchronize());
+        Assert.Equal(0,writes);
+        Assert.Equal(1,provider.Last!.Rollbacks);
+        stored="可绑定";
+        Assert.True(await Synchronize());
+        Assert.Equal(1,writes);
+        Assert.Equal(5,parentReads);
+
+        static DbDataReader Row(params (string Name,object? Value)[] fields)
+        {
+            var data=new DataTable();
+            foreach(var field in fields)data.Columns.Add(field.Name,field.Value?.GetType()??typeof(string));
+            data.Rows.Add(fields.Select(field=>field.Value??DBNull.Value).ToArray());
+            return data.CreateDataReader();
+        }
+    }
+
+    /// <summary>用实际页配置覆盖字段条件，保持来源物理字段与目标已发布路径的类型一致。</summary>
+    private static MetadataCatalog RecordBoundFileParentCatalog(string mode,bool nested)
+    {
+        var catalog=DerivedFileParentCatalog(mode=="tree",mode=="joined"?"joined":null,mode=="stored"?"physical-r1":null);
+        var parent=catalog.ConfigPages.Single(page=>page.Id=="101");
+        parent.WhereSql="store_id=@current_store_id";
+        catalog.ConfigColumns.AddRange([
+            new(){Id="55",ConfigTableId="5",YzProjectId="1",ColumnName="scope_label",LogicalType="string"},
+            new(){Id="56",ConfigTableId="5",YzProjectId="1",ColumnName="hidden_value",LogicalType="string"}
+        ]);
+        catalog.ConfigPageColumns.Add(new(){Id="50155",ConfigPageId="501",YzProjectId="1",ConfigColumnId="55",IsShow=1,IsEdit=1});
+        if(mode!="stored")catalog.ConfigColumns.Add(new(){Id="91",ConfigTableId="1",YzProjectId="1",ColumnName="manager_id",LogicalType="int64"});
+        var term=mode switch{"tree"=>"tree_name","cross"=>"country_name","joined"=>"region_name",_=>"scope_label"};
+        var variable=nested?"formParameters.fileDerivedParentChild.scopeLabel":"formParameters.scopeLabel";
+        var condition=term+"=@"+variable+" AND manager_id=@current_yz_manager_id";
+        catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(
+            System.Text.Json.JsonSerializer.Serialize(new{whereSql=condition}));
+        catalog.ConfigColumns.Single(column=>column.Id=="54").ControlDetail="""{"accessMode":"PROTECTED","extensions":[".txt"]}""";
+        return catalog;
+    }
+
     /// <summary>联接终点使用独立全局 List 字典页，既校验显示值，也校验字典自己的固定条件。</summary>
     private static void AddPublishedParentJoin(MetadataCatalog catalog,PageMetadata target,bool joinedOnly)
     {
@@ -1570,12 +1720,12 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>固定测试身份只获一张来源页的精确数据范围，其他页拒绝。</summary>
-    private sealed class JoinedFileAuthorization(RuntimeActor actor,bool unrestricted,string permittedValue="分组甲"):IRuntimeAuthorization
+    private sealed class JoinedFileAuthorization(RuntimeActor actor,bool unrestricted,string permittedValue="分组甲",string pageId="102"):IRuntimeAuthorization
     {
         public RuntimeActor RequireActor()=>actor;
-        public void RequirePagePermission(string pageId,string operation)
+        public void RequirePagePermission(string requestedPageId,string operation)
         {
-            if(pageId!="102")throw new UnauthorizedAccessException();
+            if(requestedPageId!=pageId)throw new UnauthorizedAccessException();
         }
         public ExactDataManageValues ResolveExactDataManage(string pageId,string operation,string managerField)
         {

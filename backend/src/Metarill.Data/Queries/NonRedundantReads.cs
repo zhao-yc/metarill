@@ -23,6 +23,47 @@ public sealed class NonRedundantReadPlan
     public void RequireScalarLabelOrigin(string field)=>MySql.RequireScalarLabelOrigin(field);
 }
 
+/// <summary>全局物理父页的窄记录计划，仅从真实来源记录提取已经发布的表单依赖。</summary>
+public sealed class GlobalListParentRecordPlan
+{
+    private readonly NonRedundantReadPlan read;
+    private readonly FixedConditionSqlPlan condition;
+    private readonly IReadOnlyDictionary<string,(string ColumnName,string LogicalType)> forms;
+
+    internal GlobalListParentRecordPlan(NonRedundantReadPlan read,FixedConditionSqlPlan condition,
+        IReadOnlyDictionary<string,ColumnMetadata> forms)
+    {
+        this.read=read;
+        this.condition=condition;
+        this.forms=forms.ToDictionary(pair=>pair.Key,pair=>(pair.Value.ColumnName,pair.Value.LogicalType),StringComparer.Ordinal);
+        SourceFields=Array.AsReadOnly(this.forms.Values.Select(field=>field.ColumnName).Distinct(StringComparer.Ordinal).ToArray());
+    }
+
+    public IReadOnlyList<string> SourceFields { get; }
+
+    /// <summary>先按来源列类型绑定，再执行同一发布父页；缺列与真实空值保持不同。</summary>
+    public async Task<bool> ExistsAsync(DatabaseSession session,long id,RuntimeActor actor,
+        IReadOnlyDictionary<string,object?> record,bool currentRead,CancellationToken token)
+    {
+        var variables=new Dictionary<string,object?>(StringComparer.Ordinal);
+        foreach(var variable in condition.Variables)
+        {
+            if(AccountConditionVariables.IsSupported(variable))
+            {
+                variables.Add(variable,AccountConditionVariables.Require(actor,variable));
+                continue;
+            }
+            var field=forms[variable];
+            if(!record.TryGetValue(field.ColumnName,out var value))
+                throw new UnauthorizedAccessException("实际来源记录缺少已发布的下拉依赖字段。");
+            variables.Add(variable,FixedConditionSqlPlan.BindScalar(value,field.LogicalType));
+        }
+        var rows=await new NonRedundantReader(session).KeyRowsAsync(read.BindAccount(actor),[],[id],
+            token,actor.ProjectId,condition.BindVariables(variables),currentRead);
+        return rows.Count==1;
+    }
+}
+
 /// <summary>业务页发布时固定的单值目标页和可选来源父键，不接受请求指定。</summary>
 public sealed record NonRedundantSingleTargetScope(string ColumnId,string PageId,string? SourceParentId=null)
 {
@@ -402,6 +443,10 @@ public static class NonRedundantReads
     /// <summary>附件按 List 实际来源字段要求完整附加条件，无法绑定时拒绝发布。</summary>
     public static NonRedundantReadPlan CompileMultiGlobalParent(MetadataCatalog metadata,string tableId,string pageId,string requiredListColumnId)=>
         new(MySqlNonRedundantReadCompiler.CompileMultiGlobalParent(metadata,tableId,pageId,requiredListColumnId));
+
+    /// <summary>已有来源记录按当前页发布的物理下拉字段及真实表单列校验父范围。</summary>
+    public static GlobalListParentRecordPlan CompileRecordGlobalListParent(MetadataCatalog metadata,string tableId,string pageId,string columnId)=>
+        MySqlNonRedundantReadCompiler.CompileRecordGlobalListParent(metadata,tableId,pageId,columnId);
 
     /// <summary>控件独有的全局父字段不改变实际字典页的查询条件。</summary>
     public static NonRedundantReadPlan CompileControlGlobalParent(MetadataCatalog metadata,string tableId,string pageId,

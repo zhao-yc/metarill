@@ -88,13 +88,23 @@ internal static class ForeignValidationRenderer
             }
             if(column.Source.ControlKind=="CascadeTree"){result.Append(CascadeTreeWriteRenderer.Validation(model,table,page,column));continue;}
             if(crossFields.Contains(column.Source.Id))continue;
+            var constantRelation = constantRelations.GetValueOrDefault(column.Source.Id);
             if(page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==column.Source.Id)&&
                 (ShortCheckboxParent(column)||MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null))
             {
-                // 按写入前的真实物理键复核，手写规则修改实体也不能绕过父页条件。
-                var key=column.Type=="string?"?$"entity.{column.Property}":$"entity.{column.Property}?.ToString(CultureInfo.InvariantCulture)";
-                result.AppendLine($"        if(creating||submitted.Contains({Literal(column.Source.ColumnName)})) await ValidateParents{page.Source.Id}Async({key},actor,cancellationToken);");
-                continue;
+                var rowCondition=column.Source.ControlKind=="List"&&table.Source.IsRongyu==0&&!table.IsGlobal&&
+                    constantRelation is {Target.IsGlobal:true,Conditions.Forms.Count:>0}&&
+                    page.Scopes.Count(scope=>scope.Source=="parent")==1&&
+                    !constantRelation.Target.Columns.Any(field=>field.Source.ColumnName=="yz_project_id");
+                if(!rowCondition)
+                {
+                    // 按写入前的真实物理键复核，手写规则修改实体也不能绕过父页条件。
+                    var key=column.Type=="string?"?$"entity.{column.Property}":$"entity.{column.Property}?.ToString(CultureInfo.InvariantCulture)";
+                    result.AppendLine($"        if(creating||submitted.Contains({Literal(column.Source.ColumnName)})) await ValidateParents{page.Source.Id}Async({key},actor,cancellationToken);");
+                    continue;
+                }
+                // 有来源依赖的父下拉继续使用原关联写前校验，依赖字段改动也会触发。
+                _=Metarill.Data.Queries.NonRedundantReads.CompileRecordGlobalListParent(model.Catalog,table.Source.Id,page.Source.Id,column.Source.Id);
             }
             if(column.Source.ControlKind is not("List" or "SelectPage")&&
                 MultiGlobalParentCompilation.FunctionListParentBinding(model,table,page,column) is {} functionList)
@@ -170,7 +180,6 @@ internal static class ForeignValidationRenderer
                 result.Append(NonRedundantSelectionRenderer.Validate(model,table,page,column));continue;
             }
             var target = Target(model, column);
-            var constantRelation = constantRelations.GetValueOrDefault(column.Source.Id);
             var knownRelation = column.Source.ControlKind is "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" || !string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId);
             if (target is null && !knownRelation) continue;
             number++;
