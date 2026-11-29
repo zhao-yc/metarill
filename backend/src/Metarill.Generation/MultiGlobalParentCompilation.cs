@@ -96,7 +96,7 @@ internal static class MultiGlobalParentCompilation
     {
         var parents=page.Scopes.Where(scope=>scope.Source=="parent").ToArray();
         var globalProjectSingle=parents.Length==1&&parents[0].Column.Source.ControlKind is ("List" or "SelectPage")&&
-            GlobalCachedRelationSource.HasIndependentProjectParentPage(model.Catalog,table.Source,page.Source);
+            GlobalSingleRelationTarget.HasIndependentProjectParentPage(model.Catalog,table.Source,page.Source);
         if(table.Source.IsView!=0||table.Source.IsFunctionTable!=0||
             table.IsGlobal&&!globalProjectSingle&&!SelectionPageRenderer.Enabled(page)&&
             !NonRedundantReads.IsScopedMultiTarget(model.Catalog,table.Source,page.Source.Id))return null;

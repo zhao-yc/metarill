@@ -1605,6 +1605,10 @@ public sealed class FileCommandFactoryTests
     [InlineData(true,"string",true,true,"string",true)]
     [InlineData(false,"string",true,true,"string",true,true)]
     [InlineData(true,"int64",false,true,"int64",true,true)]
+    [InlineData(false,null,false,false,null,false,true)]
+    [InlineData(true,"int64",true,false,"int64",false,true)]
+    [InlineData(false,"string",false,true,"string",false,true)]
+    [InlineData(true,"int64",true,true,"int64",false,true)]
     public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string? projectType,bool selection,bool exact=false,
         string? upperType=null,bool storedSource=false,bool globalSource=false)
     {
@@ -1769,7 +1773,7 @@ public sealed class FileCommandFactoryTests
         if(globalSource)
         {
             catalog.ConfigTables.Single(table=>table.Id=="5").Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
-            if(!selection)
+            if(storedSource&&!selection)
             {
                 // 全局名称副本的固定字典由表字段统一发布。
                 var source=catalog.ConfigPages.Single(page=>page.Id=="501");

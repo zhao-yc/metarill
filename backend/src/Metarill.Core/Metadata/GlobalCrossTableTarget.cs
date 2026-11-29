@@ -266,6 +266,16 @@ public static class GlobalCrossTableTarget
         CanPublishProjectSinglePage(table,page,allowListPage)&&GlobalMultipleRelationTarget.UsesSingleProjectVariables(
             FixedConditionPlan.Compile(page.WhereSql,ConditionColumns(catalog,table,allowLogical:true).Select(column=>column.ColumnName)));
 
+    /// <summary>物理父字典的项目范围可与真实上级同时发布，仍须通过原单值父级证明。</summary>
+    public static bool IsProjectPhysicalSinglePage(MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool allowListPage=false)
+    {
+        if(!CanPublishProjectSinglePage(table,page,allowListPage))return false;
+        var condition=FixedConditionPlan.Compile(page.WhereSql,ConditionColumns(catalog,table,allowLogical:true)
+            .Select(column=>column.ColumnName));
+        return GlobalMultipleRelationTarget.UsesSingleProjectVariables(condition)||
+            GlobalMultipleRelationTarget.UsesProjectAndParent(condition)&&PublishedListPhysicalParent(catalog,table,page) is not null;
+    }
+
     private static bool CanPublishProjectSinglePage(TableMetadata table,PageMetadata page,bool allowListPage)=>
         Declared(table)&&page.ConfigTableId==table.Id&&!HasExactMatch(page)&&
         (page.Extra.GetValueOrDefault("type").ToString()=="1"||

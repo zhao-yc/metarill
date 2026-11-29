@@ -93,14 +93,14 @@ internal static class ForeignValidationRenderer
                 (ShortCheckboxParent(column)||MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null))
             {
                 var rowCondition=column.Source.ControlKind is ("List" or "SelectPage")&&table.Source.IsRongyu is 0 or 1&&
-                    (!table.IsGlobal||GlobalCachedRelationSource.HasIndependentProjectParentPage(model.Catalog,table.Source,page.Source))&&
+                    (!table.IsGlobal||GlobalSingleRelationTarget.HasIndependentProjectParentPage(model.Catalog,table.Source,page.Source))&&
                     constantRelation is {Target.IsGlobal:true}&&
                     (constantRelation.Conditions?.Forms.Count>0||constantRelation.ControlParentPageId is not null||
                         constantRelation.FixedParent is {Global:true,Logical:false}&&
                         constantRelation.TargetPage.Scopes.Any(scope=>scope.Source=="parent"))&&
                     page.Scopes.Count(scope=>scope.Source=="parent")==1&&
                     (!constantRelation.Target.Columns.Any(field=>field.Source.ColumnName=="yz_project_id")||
-                        GlobalCrossTableTarget.IsProjectSinglePage(model.Catalog,constantRelation.Target.Source,
+                        GlobalCrossTableTarget.IsProjectPhysicalSinglePage(model.Catalog,constantRelation.Target.Source,
                             constantRelation.TargetPage.Source,allowListPage:column.Source.ControlKind=="List")||
                         GlobalCrossTableTarget.HasExactSingleProjectScope(model.Catalog,constantRelation.Target.Source,constantRelation.TargetPage.Source));
                 if(!rowCondition)

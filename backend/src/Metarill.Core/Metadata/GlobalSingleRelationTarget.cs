@@ -52,6 +52,26 @@ public sealed record GlobalSingleRelationPlan(PageMetadata Page,ColumnMetadata N
 /// <summary>普通单值全局关系的静态证明，目标和页面必须来自同一明确发布目录。</summary>
 public static class GlobalSingleRelationTarget
 {
+    /// <summary>独立父级只接入明确按当前项目过滤真实行归属、且以单个物理外键绑定已发布全局字典的业务页。</summary>
+    public static bool HasIndependentProjectParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page)
+    {
+        if(source is not {IsRongyu:0 or 1,IsView:0,IsFunctionTable:0}||!GlobalCrossTableTarget.Declared(source)||
+            page.ConfigTableId!=source.Id||source.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId)
+            return false;
+        var storage=MetadataStoragePolicy.ForTable(catalog,source);
+        var project=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
+        if(project is not {LogicalType:"int64" or "string"}||!GlobalPhysicalRelationValue.IsScalar(storage,source,project))return false;
+        var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id));
+        var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
+        var parents=condition.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
+            MultiTargetParentScope.IsParameter(value.Text))).ToArray();
+        if(parents is not [{Comparison:FixedConditionComparison.Equal,Values:[_]}]||!condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope))return false;
+        var key=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName==parents[0].Field);
+        return key is ({ControlKind:"List",LogicalType:"int64" or "string"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
+            !CrossTableStorageColumns.DeclaresStoredTextKey(catalog,source,key)&&
+            catalog.ConfigTables.Any(target=>target.Id==key.LinkConfigTableId&&GlobalCrossTableTarget.Declared(target));
+    }
+
     /// <summary>只允许普通R0来源的物理单值外键；缺项目列不能自动变成全局许可。</summary>
     public static GlobalSingleRelationPlan Require(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target)=>RequireSource(catalog,owner,foreign,target,false);
     /// <summary>从已发布的实际中间页核对原下拉条件，并继续证明全局名称路径。</summary>

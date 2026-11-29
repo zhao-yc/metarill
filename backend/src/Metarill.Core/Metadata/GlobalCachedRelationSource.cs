@@ -22,24 +22,9 @@ public static class GlobalCachedRelationSource
     public static void RequireCacheMaintenance(MetadataCatalog catalog,TableMetadata source)=>
         Require(catalog,source,allowsRowProject:true,allowsExactListParent:true);
 
-    /// <summary>独立父级只接入显式按当前项目过滤真实行归属的全局冗余业务页。</summary>
-    public static bool HasIndependentProjectParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page)
-    {
-        if(source is not {IsRongyu:1,IsView:0,IsFunctionTable:0}||!GlobalCrossTableTarget.Declared(source)||
-            page.ConfigTableId!=source.Id||source.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId)
-            return false;
-        var storage=MetadataStoragePolicy.ForTable(catalog,source);
-        var project=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
-        if(project is not {LogicalType:"int64" or "string"}||!GlobalPhysicalRelationValue.IsScalar(storage,source,project))return false;
-        var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id));
-        var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
-        var parents=condition.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
-            MultiTargetParentScope.IsParameter(value.Text))).ToArray();
-        if(parents is not [{Comparison:FixedConditionComparison.Equal,Values:[_]}]||!condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope))return false;
-        var key=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName==parents[0].Field);
-        return key is ({ControlKind:"List",LogicalType:"int64" or "string"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
-            !CrossTableStorageColumns.DeclaresStoredTextKey(catalog,source,key)&&catalog.ConfigTables.Any(target=>target.Id==key.LinkConfigTableId&&GlobalCrossTableTarget.Declared(target));
-    }
+    /// <summary>冗余缓存入口复用物理单值父键及来源行项目证明。</summary>
+    public static bool HasIndependentProjectParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page)=>
+        source.IsRongyu==1&&GlobalSingleRelationTarget.HasIndependentProjectParentPage(catalog,source,page);
 
     /// <summary>全局发布身份与行归属分别验证，项目列只能使用原物理标量和两种 ID 类型。</summary>
     private static void Require(MetadataCatalog catalog,TableMetadata source,bool allowsRowProject,bool allowsExactListParent=false)

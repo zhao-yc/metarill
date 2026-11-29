@@ -165,15 +165,15 @@ internal static class FileReferenceScope
                 // 独立物理父键按实际发布的单值页验证，逻辑父级已有的范围仍按原路径复核。
                 if(crosses.Count==0&&
                     candidate.Source is ({ControlKind:"List"} or {ControlKind:"SelectPage",LogicalType:"int64"})&&
-                    (!GlobalCrossTableTarget.Declared(table)||GlobalCachedRelationSource.HasIndependentProjectParentPage(catalog,table,page))&&
+                    (!GlobalCrossTableTarget.Declared(table)||GlobalSingleRelationTarget.HasIndependentProjectParentPage(catalog,table,page))&&
                     (candidate.Project is null||catalog.ConfigPages.Any(dictionary=>dictionary.ConfigTableId==candidate.Parent.Id&&
                         (GlobalCrossTableTarget.DeclaresExactSingle(candidate.Parent,dictionary)||
-                            GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,dictionary,allowListPage:candidate.Source.ControlKind=="List")))))
+                            GlobalCrossTableTarget.IsProjectPhysicalSinglePage(catalog,candidate.Parent,dictionary,allowListPage:candidate.Source.ControlKind=="List")))))
                 {
                     var single=table.IsRongyu==0?GlobalSingleRelationTarget.Require(catalog,table,candidate.Source,candidate.Parent,page):
                         GlobalSingleRelationTarget.RequireCached(catalog,table,candidate.Source,candidate.Parent);
                     if(candidate.Project is null||GlobalCrossTableTarget.DeclaresExactSingle(candidate.Parent,single.Page)||
-                        GlobalCrossTableTarget.IsProjectSinglePage(catalog,candidate.Parent,single.Page,allowListPage:candidate.Source.ControlKind=="List"))
+                        GlobalCrossTableTarget.IsProjectPhysicalSinglePage(catalog,candidate.Parent,single.Page,allowListPage:candidate.Source.ControlKind=="List"))
                     {
                         result.Add(CompilePublishedPhysicalParent(catalog,table,page,candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted,single));
                         continue;
