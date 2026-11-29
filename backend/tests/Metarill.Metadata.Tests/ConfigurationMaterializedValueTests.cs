@@ -1608,6 +1608,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("page_condition", false)]
     [InlineData("list_condition", false)]
     [InlineData("list_override_condition", false)]
+    [InlineData("selection_where", false)]
+    [InlineData("selection_order", false)]
     public async Task Configuration_reference_guards_target_column_changes(string shape, bool display)
     {
         using var f = new Fixture();
@@ -1622,7 +1624,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         target["control_kind"] = "Text";
         target["is_virtual_column"] = 0;
         target["is_join_column"] = 0;
-        var member = display ? """ "nameField":"display_label" """ : shape is ("list_condition" or "list_override_condition")
+        var member = display ? """ "nameField":"display_label" """ : shape is ("list_condition" or "list_override_condition" or "selection_where")
             ? """ "whereSql":"sort_no>=1" """ : """ "orderBy":"`sortNo` DESC" """;
         var source = f.Get("config_column", 20);
         source["control_kind"] = "List";
@@ -1645,6 +1647,14 @@ public sealed partial class ConfigurationMaterializedValueTests
         {
             source["control_kind"] = "Text";
             f.Get("config_page", 32)["where_sql"] = "sort_no>=1";
+        }
+        if (shape is "selection_where" or "selection_order")
+        {
+            var where = shape == "selection_where";
+            f.Get("config_page", 32)["type"] = where ? 1 : 2;
+            source["control_kind"] = where ? "SelectPage" : "MultiSelectPage";
+            source["control_detail"] = where ? """{"pageId":"32"}""" : """{"pageId":"32",""" + member + "}";
+            if (where) f.Get("config_page_column", 40)["control_detail"] = "{" + member + "}";
         }
 
         var metadata = new MetadataRepository(f.Store, f.Registry);
@@ -1680,10 +1690,12 @@ public sealed partial class ConfigurationMaterializedValueTests
                 "page_order" => $"页面 32 的默认排序正在使用字段 {targetName}",
                 "page_condition" => $"页面 32 的数据条件正在使用字段 {targetName}",
                 "list_condition" or "list_override_condition" => $"下拉附加条件字段 {targetName}",
+                "selection_where" => $"选择页的附加条件字段 {targetName}",
+                "selection_order" => $"选择页的排序字段 {targetName}",
                 _ => $"下拉{(display ? "显示" : "排序")}字段 {targetName}"
             };
             Assert.Contains(expected, failure.Message);
-            Assert.Contains(shape is "override" or "list_override_condition" ? "页面 30 的字段覆盖" : "字段", failure.Message);
+            Assert.Contains(shape is "override" or "list_override_condition" or "selection_where" ? "页面 30 的字段覆盖" : "字段", failure.Message);
             Assert.Equal(before, f.Snapshot());
         }
 
@@ -1701,6 +1713,10 @@ public sealed partial class ConfigurationMaterializedValueTests
             f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","whereSql":"name='sort_no'"}""";
         else if (shape == "list_override_condition")
             f.Get("config_page_column", 40)["control_detail"] = """{"whereSql":"name='sort_no'"}""";
+        else if (shape == "selection_where")
+            f.Get("config_page_column", 40)["control_detail"] = """{"whereSql":"name='sort_no'"}""";
+        else if (shape == "selection_order")
+            f.Get("config_column", 20)["control_detail"] = """{"pageId":"32","orderBy":"name"}""";
         else if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":""}""";
         else f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","nameField":"id","orderBy":"id"}""";
         f.Add("config_table", Row(("id", 91L), ("yz_project_id", 1L), ("table_name", "other_dictionary")));
@@ -1855,6 +1871,71 @@ public sealed partial class ConfigurationMaterializedValueTests
             await Assert.ThrowsAsync<BusinessRuleException>(() => Save());
             Assert.Equal(before, f.Snapshot());
         }
+    }
+
+    /// <summary>单选和多选的表字段、页面覆盖及批量配置都须使用实际目标表的条件和排序字段。</summary>
+    [Theory]
+    [InlineData("SelectPage", 1)]
+    [InlineData("MultiSelectPage", 2)]
+    public async Task Selection_query_configuration_validates_effective_target_fields(string kind, int pageType)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = pageType;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "rank_no"), ("logical_type", "int32")));
+        var multi = pageType == 2;
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = kind;
+        source["control_detail"] = """{"pageId":"32","whereSql":"rank_no>=1"}""";
+        source["column_name"] = multi ? "department_ids" : "department_id";
+        source["column_type"] = multi ? "nvarchar" : "bigint";
+        source["logical_type"] = multi ? "string" : "int64";
+        var before = f.Snapshot();
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        string Detail(string whereSql, string orderBy) => JsonSerializer.Serialize(new { pageId = "32", whereSql, orderBy });
+        JsonElement Request(string whereSql, string orderBy) => JsonSerializer.SerializeToElement(new
+        {
+            config_table_id = "10",
+            content = JsonSerializer.Serialize(new[] { new { name = "部门", columnName = multi ? "chosen_department_ids" : "chosen_department_id",
+                columnType = multi ? "nvarchar" : "bigint", columnLength = multi ? "500" : "",
+                controlKind = kind, controlDetail = JsonSerializer.Deserialize<JsonElement>(Detail(whereSql, orderBy)) } })
+        });
+        Task<bool> Save(string table, long id, string whereSql, string orderBy) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = Detail(whereSql, orderBy) };
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+            return true;
+        });
+        foreach (var (where, order, diagnostic) in new[]
+        {
+            ("missing=1", "", "附加条件"), ("rank_no=1.5", "", "附加条件"),
+            ("rank_no=@unknown", "", "附加条件"), ("", "missing DESC", "排序字段")
+        })
+        {
+            var request = Request(where, order);
+            var preview = await workbench.PreviewBatchColumnsAsync(request);
+            Assert.False(preview.Valid);
+            Assert.Contains(diagnostic, Assert.Single(preview.Rows[0].Errors).Message);
+            await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(request));
+            foreach (var (table, id) in new[] { ("config_column", 20L), ("config_page_column", 40L) })
+            {
+                var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(table, id, where, order));
+                Assert.Contains(diagnostic, error.Message);
+            }
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        const string condition = "rank_no>=1 AND rank_no=@formParameters.rankNo";
+        await workbench.SaveBatchColumnsAsync(Request(condition, "`rankNo` DESC"));
+        await Save("config_column", 20, condition, "`rankNo` DESC");
+        await Save("config_page_column", 40, "", "");
+        var original = SqlRowStore.Text(f.Get("config_column", 20), "control_detail");
+        var overlay = SqlRowStore.Text(f.Get("config_page_column", 40), "control_detail");
+        var effective = Metarill.Core.Metadata.SelectionControlDetail.Resolve(original, overlay);
+        Assert.Equal(condition, effective.WhereSql);
+        Assert.Equal("`rankNo` DESC", effective.OrderBy);
     }
 
     [Fact]

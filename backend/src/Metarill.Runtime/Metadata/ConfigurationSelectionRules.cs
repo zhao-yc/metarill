@@ -6,7 +6,7 @@ using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
 
-/// <summary>保存原单选及多选配置时核对目标元数据，固定查询的条件和权限仍在生成阶段证明。</summary>
+/// <summary>保存原单选及多选配置时核对实际目标、显示、附加条件和排序，发布权限仍由生成器核验。</summary>
 internal static class ConfigurationSelectionRules
 {
     internal static bool Applies(string kind) => SelectionControlDetail.TargetPageType(kind) is not null;
@@ -56,42 +56,66 @@ internal static class ConfigurationSelectionRules
         await ConfigurationListRules.RequireUnusedPageDisplayAsync(store, project, pageId, tableId, name, token);
     }
 
-    /// <summary>按修改前的所属表核对发布页。删除字段时，仅忽略会随字段移除的来源控件。</summary>
-    internal static async Task RequireUnusedDisplayColumnAsync(SqlRowStore store, long project, long tableId,
+    /// <summary>检查实际选择页的显示及查询字段，条件和排序可以引用未显示的目标字段。</summary>
+    internal static async Task RequireUnusedColumnAsync(SqlRowStore store, long project, long tableId,
         long columnId, string name, bool deletingColumn, CancellationToken token)
     {
         var primary = name == "id";
-        var pageIds = new HashSet<long>();
+        var filter = new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project };
+        var pages = (await store.ReadForUpdateAsync("config_page", filter, token))
+            .Where(page => MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")) is 1 or 2).ToArray();
+        if (pages.Length == 0) return;
+
+        var displayPages = new HashSet<string>(StringComparer.Ordinal);
+        string[] queryFields = [];
         if (!primary)
         {
             var mappings = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>
                 { ["config_column_id"] = columnId, ["yz_project_id"] = project }, token);
-            pageIds.UnionWith(mappings.Where(mapping => PublishesDisplay(mapping)).Select(mapping => SqlRowStore.Id(mapping, "config_page_id")));
-            if (pageIds.Count == 0) return;
+            displayPages.UnionWith(mappings.Where(mapping => PublishesDisplay(mapping))
+                .Select(mapping => SqlRowStore.Text(mapping, "config_page_id")));
+            var owner = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+                { ["id"] = tableId, ["yz_project_id"] = project }, token)).SingleOrDefault();
+            if (owner is not null)
+                queryFields = ConfigurationPageQueryRules.QueryableColumns(MetadataRepository.DecodeRow<TableMetadata>(owner),
+                    (await store.ReadForUpdateAsync("config_column", filter, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>))
+                    .Select(column => column.ColumnName).ToArray();
         }
 
-        var pages = await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
-            { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
-        foreach (var group in pages.Where(page => primary || pageIds.Contains(SqlRowStore.Id(page)))
-                     .GroupBy(page => MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type"))))
+        foreach (var group in pages.GroupBy(page => MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type"))))
         {
-            if (group.Key is not (1 or 2)) continue;
             await RequireUnreferencedPagesAsync(store, project, group.Select(page => SqlRowStore.Id(page)).ToArray(),
                 [group.Key == 1 ? "SelectPage" : "MultiSelectPage"], deleting: false, deletedTable: null,
-                displayName: primary ? null : name, token, deletedColumn: deletingColumn ? columnId : null);
+                displayName: primary ? null : name, token, deletedColumn: deletingColumn ? columnId : null,
+                displayPages: displayPages, queryReference: QueryReference);
+        }
+
+        string? QueryReference(SelectionControlDetail definition)
+        {
+            if (MetadataValidation.IsSortExpression(definition.OrderBy) &&
+                ConfigurationSortRules.Fields(definition.OrderBy).Any(field => ConfigurationSortRules.MatchesColumnName(name, field)))
+                return $"该选择页的排序字段 {name}";
+            return ConfigurationRelationConditions.ReferencesField(definition.WhereSql, queryFields, name)
+                ? $"该选择页的附加条件字段 {name}" : null;
         }
     }
 
     /// <summary>使用项目事务锁下的活动引用。按控件类型及字段 ID 查询，避免加载无关页面明细。</summary>
     private static async Task RequireUnreferencedPagesAsync(SqlRowStore store, long project, long[] pageIds,
-        string[] kinds, bool deleting, long? deletedTable, string? displayName, CancellationToken token, long? deletedColumn = null)
+        string[] kinds, bool deleting, long? deletedTable, string? displayName, CancellationToken token, long? deletedColumn = null,
+        IReadOnlySet<string>? displayPages = null, Func<SelectionControlDetail, string?>? queryReference = null)
     {
         if (pageIds.Length == 0) return;
         var targets = pageIds.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
-        var subject = displayName is null ? "该选择页" : $"该选择页的显示字段 {displayName}";
-        bool Matches(IReadOnlyDictionary<string, object?> column, string? overlay) =>
-            SelectionDefinition(column, overlay) is { } definition && targets.Contains(definition.PageId) &&
-            (displayName is null || definition.NameField == displayName || definition.NameField == MetadataNames.Camel(displayName));
+        string? Subject(IReadOnlyDictionary<string, object?> column, string? overlay)
+        {
+            if (SelectionDefinition(column, overlay) is not { } definition || !targets.Contains(definition.PageId)) return null;
+            if (displayName is null) return "该选择页";
+            if (displayPages?.Contains(definition.PageId) != false &&
+                (definition.NameField == displayName || definition.NameField == MetadataNames.Camel(displayName)))
+                return $"该选择页的显示字段 {displayName}";
+            return queryReference?.Invoke(definition);
+        }
         var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
         foreach (var kind in kinds)
         {
@@ -101,7 +125,7 @@ internal static class ConfigurationSelectionRules
                     (deletedColumn is null || SqlRowStore.Id(column) != deletedColumn))
                 .ToDictionary(column => SqlRowStore.Id(column));
             foreach (var column in controls.Values)
-                if (Matches(column, null))
+                if (Subject(column, null) is { } subject)
                     throw new BusinessRuleException($"字段 {SqlRowStore.Text(column, "column_name")} 正在使用{subject}，请先调整引用。");
 
             foreach (var batch in controls.Keys.Order().Chunk(1000))
@@ -113,7 +137,7 @@ internal static class ConfigurationSelectionRules
                     if (deleting && targets.Contains(fromPage)) continue;
                     var overlay = SqlRowStore.Text(field, "control_detail");
                     if (!string.IsNullOrWhiteSpace(overlay) &&
-                        Matches(controls[SqlRowStore.Id(field, "config_column_id")], overlay))
+                        Subject(controls[SqlRowStore.Id(field, "config_column_id")], overlay) is { } subject)
                         throw new BusinessRuleException($"页面 {fromPage} 的字段覆盖正在使用{subject}，请先调整引用。");
                 }
             }
@@ -179,6 +203,12 @@ internal static class ConfigurationSelectionRules
             throw new BusinessRuleException("功能表没有可选择的记录。");
         var (display, columns) = await ReadDisplayFieldAsync(store, project, target, tableId, detail.NameField, "选择页", token);
         await RequireProjectedDisplayFieldAsync(store, project, target, pageId, display, columns, token);
+        if (detail.WhereSql.Length > 0 || detail.OrderBy.Length > 0)
+        {
+            var queryable = ConfigurationPageQueryRules.QueryableColumns(target, columns);
+            ConfigurationSortRules.RequireFields(queryable, detail.OrderBy, "选择页");
+            ConfigurationRelationConditions.RequireValid(target, queryable, source.ColumnName, "选择页", detail.WhereSql);
+        }
         return target;
 
         async Task<Dictionary<string, object?>> ReadPageAsync(long id) =>

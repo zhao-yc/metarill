@@ -143,7 +143,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                     MetadataWorkbenchRules.StoredFlag(original["is_join_column"]) == 1))
                 return;
         }
-        await ConfigurationSelectionRules.RequireUnusedDisplayColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
+        await ConfigurationSelectionRules.RequireUnusedColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
         await ConfigurationListRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
         await ConfigurationPageQueryRules.RequireUnusedColumnAsync(store, project, tableId, name, token);
     }
