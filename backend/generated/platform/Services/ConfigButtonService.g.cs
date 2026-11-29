@@ -262,8 +262,21 @@ break; }
         await NotifyConfigButtonAsync("1870796062470516738", entity, actor, submitted, false, false, cancellationToken);
         return ConfigButtonPage1870796062470516738Vo.FromEntity(entity);
     }, cancellationToken);
-    /// <summary>先校验数据范围，再在同一事务内删除。</summary>
-    public Task<bool> Delete1870796062470516738Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
+    /// <summary>在事务处理零行失败后返回原删除结果。</summary>
+    public async Task<bool> Delete1870796062470516738Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Delete1870796062470516738InTransactionAsync(id, parentId, actor, cancellationToken);
+        }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Delete)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>校验数据范围，删除和成功通知共用事务。</summary>
+    private Task<bool> Delete1870796062470516738InTransactionAsync(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
     {
         var mutationScopeValues = new Dictionary<string, object?>(StringComparer.Ordinal);
         mutationScopeValues["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
@@ -273,9 +286,9 @@ break; }
         BeforeDelete(entity, actor);
         await ValidateMutationAsync("1870796062470516738", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
-        var deleted = await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken) == 1;
-        if (deleted) await NotifyConfigButtonAsync("1870796062470516738", entity, actor, new HashSet<string>(), true, true, cancellationToken);
-        return deleted;
+        RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
+        await NotifyConfigButtonAsync("1870796062470516738", entity, actor, new HashSet<string>(), true, true, cancellationToken);
+        return true;
     }, cancellationToken);
     /// <summary>复制受限记录，创建规则和文件引用仍处于同一事务。</summary>
     public Task<ConfigButtonPage1870796062470516738Vo> Copy1870796062470516738Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
@@ -547,8 +560,21 @@ break; }
         await NotifyConfigButtonAsync("7097193256583168", entity, actor, submitted, false, false, cancellationToken);
         return ConfigButtonPage7097193256583168Vo.FromEntity(entity);
     }, cancellationToken);
-    /// <summary>先校验数据范围，再在同一事务内删除。</summary>
-    public Task<bool> Delete7097193256583168Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
+    /// <summary>在事务处理零行失败后返回原删除结果。</summary>
+    public async Task<bool> Delete7097193256583168Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Delete7097193256583168InTransactionAsync(id, parentId, actor, cancellationToken);
+        }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Delete)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>校验数据范围，删除和成功通知共用事务。</summary>
+    private Task<bool> Delete7097193256583168InTransactionAsync(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
     {
         var mutationScopeValues = new Dictionary<string, object?>(StringComparer.Ordinal);
         if (parentId is not null) mutationScopeValues["config_page_id"] = long.Parse(parentId, CultureInfo.InvariantCulture);
@@ -558,9 +584,9 @@ break; }
         BeforeDelete(entity, actor);
         await ValidateMutationAsync("7097193256583168", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
-        var deleted = await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken) == 1;
-        if (deleted) await NotifyConfigButtonAsync("7097193256583168", entity, actor, new HashSet<string>(), true, true, cancellationToken);
-        return deleted;
+        RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
+        await NotifyConfigButtonAsync("7097193256583168", entity, actor, new HashSet<string>(), true, true, cancellationToken);
+        return true;
     }, cancellationToken);
     /// <summary>复制受限记录，创建规则和文件引用仍处于同一事务。</summary>
     public Task<ConfigButtonPage7097193256583168Vo> Copy7097193256583168Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>

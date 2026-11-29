@@ -680,8 +680,23 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         }
         if (page.Source.IsDelete == 1)
         {
-            result.AppendLine("    /// <summary>先校验数据范围，再在同一事务内删除。</summary>")
-                .AppendLine($"    public Task<bool> Delete{suffix}Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>")
+            result.AppendLine($$"""
+    /// <summary>在事务处理零行失败后返回原删除结果。</summary>
+    public async Task<bool> Delete{{suffix}}Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Delete{{suffix}}InTransactionAsync(id, parentId, actor, cancellationToken);
+        }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Delete)
+        {
+            return false;
+        }
+    }
+
+""")
+                .AppendLine("    /// <summary>校验数据范围，删除和成功通知共用事务。</summary>")
+                .AppendLine($"    private Task<bool> Delete{suffix}InTransactionAsync(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>")
                 .AppendLine("    {").Append(PrepareCall(model, table, page, "Delete", "id", null))
                 .Append(checkedParent?$"        await ValidateParents{suffix}Async(parentId,actor,cancellationToken);\n":"")
                 .AppendLine($"        var entity = await Scope{suffix}(actor, parentId{ExactDataManageCompilation.Argument(page,"\"delete\"")}{NonRedundantCrossParentCompilation.LockArgument(model,table,page)}).Where(row => row.Id == id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException(\"数据不存在或无权限\");")
@@ -692,13 +707,16 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .Append(BoundRelationValidationRenderer.Call(model, table, page, true, false))
                 .Append(KeepManagedGlobalProject(table)).Append(WriteCall(page, "Delete", "originalScopeValues", "new HashSet<string>(StringComparer.Ordinal)" )).Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page));
             if (table.Columns.Any(x => x.Source.ColumnName == "delete_no"))
-                result.AppendLine("        entity.DeleteNo = BusinessCalendar.Now;").AppendLine("        var deleted = await mapper.UpdateAsync(entity, [\"delete_no\"], cancellationToken) == 1;");
+                result.AppendLine("        entity.DeleteNo = BusinessCalendar.Now;")
+                    .AppendLine("        RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, [\"delete_no\"], cancellationToken), RecordMutationOperation.Delete);");
             else
             {
                 if(HasPhysicalFileColumns(model,table))result.AppendLine($"        var deletionContext=new RecordMutationContext({Literal(page.Source.Id)},{Literal(table.Source.TableName)},entity.Id,{ProjectExpression(table)},new Dictionary<string,object?>(),true,session.CurrentTransaction!);")
                     .AppendLine("        foreach(var observer in observers)await observer.BeforePhysicalDeleteAsync(deletionContext,cancellationToken);");
-                result.AppendLine("        var deleted = await mapper.DeleteAsync(id, cancellationToken) == 1;");
-            } result.AppendLine($"        if (deleted) await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, new HashSet<string>(), true, true, cancellationToken{PreviousRelationKeysArgument(model,table)});").AppendLine("        return deleted;");
+                result.AppendLine("        RecordWriteRejectedException.RequireOne(await mapper.DeleteAsync(id, cancellationToken), RecordMutationOperation.Delete);");
+            }
+            result.AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, new HashSet<string>(), true, true, cancellationToken{PreviousRelationKeysArgument(model,table)});")
+                .AppendLine("        return true;");
             result.AppendLine("    }, cancellationToken);");
         }
         return result.ToString();

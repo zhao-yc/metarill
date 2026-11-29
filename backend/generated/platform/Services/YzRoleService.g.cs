@@ -270,8 +270,21 @@ public partial class YzRoleService
         await NotifyYzRoleAsync("1692532858529329154", entity, actor, submitted, false, false, cancellationToken);
         return (await ProjectRoleAdminNames1692532858529329154Async([entity], actor, "update", cancellationToken))[0];
     }, cancellationToken);
-    /// <summary>先校验数据范围，再在同一事务内删除。</summary>
-    public Task<bool> Delete1692532858529329154Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
+    /// <summary>在事务处理零行失败后返回原删除结果。</summary>
+    public async Task<bool> Delete1692532858529329154Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Delete1692532858529329154InTransactionAsync(id, parentId, actor, cancellationToken);
+        }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Delete)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>校验数据范围，删除和成功通知共用事务。</summary>
+    private Task<bool> Delete1692532858529329154InTransactionAsync(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
     {
         var mutationScopeValues = new Dictionary<string, object?>(StringComparer.Ordinal);
         await PrepareMutationAsync("1692532858529329154", RecordMutationOperation.Delete, actor, cancellationToken, id, mutationScopeValues);
@@ -280,9 +293,9 @@ public partial class YzRoleService
         BeforeDelete(entity, actor);
         await ValidateMutationAsync("1692532858529329154", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
-        var deleted = await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken) == 1;
-        if (deleted) await NotifyYzRoleAsync("1692532858529329154", entity, actor, new HashSet<string>(), true, true, cancellationToken);
-        return deleted;
+        RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
+        await NotifyYzRoleAsync("1692532858529329154", entity, actor, new HashSet<string>(), true, true, cancellationToken);
+        return true;
     }, cancellationToken);
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.YzRole entity) => guards.Any()

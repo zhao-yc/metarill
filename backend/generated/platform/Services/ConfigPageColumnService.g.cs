@@ -358,8 +358,21 @@ public partial class ConfigPageColumnService
         await NotifyConfigPageColumnAsync("6218036784398336", entity, actor, submitted, false, false, cancellationToken);
         return ConfigPageColumnPage6218036784398336Vo.FromEntity(entity);
     }, cancellationToken);
-    /// <summary>先校验数据范围，再在同一事务内删除。</summary>
-    public Task<bool> Delete6218036784398336Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
+    /// <summary>在事务处理零行失败后返回原删除结果。</summary>
+    public async Task<bool> Delete6218036784398336Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Delete6218036784398336InTransactionAsync(id, parentId, actor, cancellationToken);
+        }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Delete)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>校验数据范围，删除和成功通知共用事务。</summary>
+    private Task<bool> Delete6218036784398336InTransactionAsync(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
     {
         var mutationScopeValues = new Dictionary<string, object?>(StringComparer.Ordinal);
         if (parentId is not null) mutationScopeValues["config_page_id"] = long.Parse(parentId, CultureInfo.InvariantCulture);
@@ -373,9 +386,9 @@ public partial class ConfigPageColumnService
             await ValidateBound6218036784398336_1676901024774926338Async(entity, actor, cancellationToken);
         await ValidateMutationAsync("6218036784398336", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
-        var deleted = await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken) == 1;
-        if (deleted) await NotifyConfigPageColumnAsync("6218036784398336", entity, actor, new HashSet<string>(), true, true, cancellationToken);
-        return deleted;
+        RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
+        await NotifyConfigPageColumnAsync("6218036784398336", entity, actor, new HashSet<string>(), true, true, cancellationToken);
+        return true;
     }, cancellationToken);
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.ConfigPageColumn entity) => guards.Any()

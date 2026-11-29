@@ -374,6 +374,118 @@ public partial class CustomerService
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>逻辑和物理删除零行都应回滚，包括业务层已开启的外层事务。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Actual_generated_delete_rolls_back_zero_rows_and_preserves_original_reply(bool softDelete)
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-record-write-errors");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        const string ns = "Example.RecordDeleteReplies";
+        const long id = 9007199254740993L;
+        try
+        {
+            var catalog = GeneratorTests.Catalog();
+            catalog.ConfigPages[0].IsDelete = 1;
+            if (!softDelete) catalog.ConfigColumns.RemoveAll(column => column.ColumnName == "delete_no");
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var probe = new OfflineOrm { FoundRecord = true, AffectedRows = 0 };
+            using var session = new DatabaseSession(new(), probe.Orm, probe);
+            var mapper = Activator.CreateInstance(assembly.GetType(ns + ".Generated.Mappers.CustomerMapper", true)!, session);
+            var serviceType = assembly.GetType(ns + ".Generated.Services.CustomerService", true)!;
+            var effects = new DeletionEffects(session, probe);
+            var service = Activator.CreateInstance(serviceType, session, mapper, new SnowflakeIdGenerator(866),
+                new IRecordMutationObserver[] { effects }, new IRecordMutationGuard[] { effects })!;
+            var actor = new RuntimeActor(1, "离线删除", true, catalog.YzProjectId, "1");
+            var authorization = new PageAuthorization(actor);
+            var controllerType = assembly.GetType(ns + ".Generated.Controllers.CustomerPage101Controller", true)!;
+            var controller = (ControllerBase)Activator.CreateInstance(controllerType, service, authorization)!;
+            using var services = new ServiceCollection().AddOptions().BuildServiceProvider();
+            controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = services } };
+            using var request = JsonDocument.Parse("""{"id":"9007199254740993"}""");
+            var deleteEndpoint = controllerType.GetMethod("Delete")!;
+            Task<R<string>> DeletePageAsync() => (Task<R<string>>)deleteEndpoint
+                .Invoke(controller, [request.RootElement, null, CancellationToken.None])!;
+
+            var rejected = await DeletePageAsync();
+            Assert.Equal(500, rejected.Code);
+            Assert.Equal("删除失败", rejected.Msg);
+            Assert.Null(rejected.Data);
+            Assert.Empty(rejected.Map);
+            Assert.Equal(new[] { "delete" }, authorization.Operations);
+            Assert.Equal(1, probe.Rollbacks);
+            Assert.Equal(0, probe.Commits);
+            Assert.Equal(1, effects.RolledBackPreparations);
+            Assert.Equal(0, effects.Notifications);
+            Assert.Equal(softDelete ? 1 : 0, probe.Updates);
+            Assert.Equal(softDelete ? 0 : 1, probe.Deletes);
+
+            var innerReturnedFalse = false;
+            var outerError = await Assert.ThrowsAsync<InvalidOperationException>(() => session.InTransactionAsync(async () =>
+            {
+                var deleteService = (Task<bool>)serviceType.GetMethod("Delete101Async")!
+                    .Invoke(service, [id, null, actor, CancellationToken.None])!;
+                innerReturnedFalse = !await deleteService;
+                return true;
+            }));
+            Assert.True(innerReturnedFalse);
+            Assert.Contains("仅回滚", outerError.Message);
+            Assert.Equal(2, probe.Rollbacks);
+            Assert.Equal(0, probe.Commits);
+            Assert.Equal(2, effects.RolledBackPreparations);
+            Assert.Equal(0, effects.Notifications);
+
+            probe.AffectedRows = 2;
+            var invalidCount = await Assert.ThrowsAsync<InvalidOperationException>(DeletePageAsync);
+            Assert.Contains("实际影响行数为 2", invalidCount.Message);
+            probe.WriteFailure = new IOException("离线驱动故障");
+            Assert.Same(probe.WriteFailure, await Assert.ThrowsAsync<IOException>(DeletePageAsync));
+            Assert.Equal(4, probe.Rollbacks);
+            Assert.Equal(0, probe.Commits);
+            Assert.Equal(4, effects.RolledBackPreparations);
+            Assert.Equal(0, effects.Notifications);
+
+            probe.WriteFailure = null;
+            probe.AffectedRows = 1;
+            var deleted = await DeletePageAsync();
+            Assert.Equal(200, deleted.Code);
+            Assert.Equal("删除成功", deleted.Data);
+            Assert.Equal(1, effects.Notifications);
+            Assert.Equal(1, probe.Commits);
+            Assert.Equal(4, probe.Rollbacks);
+            Assert.Equal(4, effects.RolledBackPreparations);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>通过真实会话的事务回调观察删除准备和成功通知。</summary>
+    private sealed class DeletionEffects(DatabaseSession session, OfflineOrm probe) : IRecordMutationObserver, IRecordMutationGuard
+    {
+        internal int Notifications, RolledBackPreparations;
+
+        public Task BeforeMutationAsync(RecordMutationPreparation preparation, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(RecordMutationOperation.Delete, preparation.Operation);
+            Assert.Same(session.CurrentTransaction, preparation.Transaction);
+            session.AfterConfirmedRollback(() =>
+            {
+                RolledBackPreparations++;
+                return Task.CompletedTask;
+            });
+            return Task.CompletedTask;
+        }
+
+        public Task BeforeCommitAsync(RecordMutationContext context, CancellationToken cancellationToken = default)
+        {
+            Assert.Same(session.CurrentTransaction, context.Transaction);
+            Assert.Equal(0, probe.Commits);
+            Notifications++;
+            return Task.CompletedTask;
+        }
+    }
+
     /// <summary>固定元数据不包含数据库、任意SQL或客户端可选择目标；长数字按原字符串协议解析。</summary>
     internal static MetadataCatalog Catalog()
     {
@@ -390,15 +502,16 @@ public partial class CustomerService
     /// <summary>只返回固定写入计数，不执行SQL；事务/命令计数明确区分模拟与真实数据库行为。</summary>
     private sealed class OfflineOrm : IDatabaseProvider
     {
-        internal int Inserts, Updates, Commits, Rollbacks, Commands, Matches, LockedReads;
+        internal int Inserts, Updates, Deletes, Commits, Rollbacks, Commands, Matches, LockedReads;
         internal int AffectedRows = 1;
         internal bool FoundRecord;
         internal Exception? ReadFailure, WriteFailure;
         internal Queue<int> InsertAffectedRows { get; } = new();
         internal IFreeSql Orm => ProxyFor<IFreeSql>((method, _) => method.Name switch
         {
-            "Insert" => Write(method.ReturnType, true),
-            "Update" => Write(method.ReturnType, false),
+            "Insert" => Write(method.ReturnType, RecordMutationOperation.Create),
+            "Update" => Write(method.ReturnType, RecordMutationOperation.Update),
+            "Delete" => Write(method.ReturnType, RecordMutationOperation.Delete),
             "Select" => Select(method.ReturnType, method.GetGenericArguments()[0]),
             _ => throw new NotSupportedException("离线ORM未开放" + method.Name)
         });
@@ -441,16 +554,20 @@ public partial class CustomerService
             });
             return query;
         }
-        private object Write(Type type, bool inserting)
+        private object Write(Type type, RecordMutationOperation operation)
         {
             object? command = null;
             command = ProxyFor(type, (method, _) =>
             {
                 if (method.Name != "ExecuteAffrowsAsync") return command;
-                if (inserting) Inserts++;
-                else Updates++;
+                switch (operation)
+                {
+                    case RecordMutationOperation.Create: Inserts++; break;
+                    case RecordMutationOperation.Update: Updates++; break;
+                    case RecordMutationOperation.Delete: Deletes++; break;
+                }
                 if (WriteFailure is not null) throw WriteFailure;
-                return Task.FromResult(inserting && InsertAffectedRows.TryDequeue(out var rows) ? rows : AffectedRows);
+                return Task.FromResult(operation == RecordMutationOperation.Create && InsertAffectedRows.TryDequeue(out var rows) ? rows : AffectedRows);
             });
             return command;
         }
