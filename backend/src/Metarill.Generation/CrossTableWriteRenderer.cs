@@ -18,6 +18,60 @@ internal static class CrossTableWriteRenderer
     internal static string Trigger(TableModel table,CrossTableWriteModel plan)=>Trigger(plan)+(Merged(table,plan.Read)?string.Concat(Dependencies(table,plan).Select(field=>"||submitted.Contains("+Literal(field)+")")):"");
     /// <summary>每个计划共享读取工厂，私有导入动作决定目标list动作，不由请求选择。</summary>
     internal static string Validation(GenerationModel model,TableModel table,PageModel page,CrossTableWriteModel plan)=>$"        if({Trigger(table,plan)})await NormalizeCross{page.Source.Id}_{plan.Read.Source.Source.Id}Async(entity,actor,submitted,cancellationToken{(CascadeTreeExcelRenderer.OperationAware(model,table,page)?",cascadeOperation != RecordMutationOperation.Import":"")}{(Merged(table,plan.Read)?",creating:creating":"")});\n";
+    /// <summary>仅已发布的独立根下拉可从详情直接编辑；共享组仍由原协调器处理。</summary>
+    internal static bool HasEditableRootList(PageModel page, CrossTableWriteModel plan) =>
+        plan.Levels[0].Id.Source.ControlKind == "List" &&
+        page.DeclaredWritable.Any(column => column.Source.Id == plan.Levels[0].Id.Source.Id);
+
+    /// <summary>使用已经锁定且完成稀疏还原的行值判断用户是否真正修改了下级。</summary>
+    internal static string CaptureRootLists(GenerationModel model, TableModel table, PageModel page) =>
+        string.Concat(EditableRootLists(model,table,page).SelectMany(plan => plan.Levels.Select(level =>
+            $"        var {OriginalRootSlot(plan,level)} = entity.{level.Id.Property};\n")));
+
+    /// <summary>独立下拉显式切换根节点时移除旧下级；本次真正选了新下级时继续按实际路径归一化。</summary>
+    internal static string ApplyRootListChanges(GenerationModel model, TableModel table, PageModel page,
+        bool operationAware)
+    {
+        var output=new StringBuilder();
+        foreach(var plan in EditableRootLists(model,table,page))
+        {
+            var root=plan.Levels[0];
+            var children=plan.Levels.Skip(1).ToArray();
+            var imports=operationAware?"authorizationOperation != RecordMutationOperation.Import && ":"";
+            output.AppendLine("        // 根下拉独立于级联控件。仍是已存节点的下级不能覆盖本次选择。")
+                .AppendLine($"        if ({imports}request.{root.Id.Property}.IsSpecified && {Changed(root)})")
+                .AppendLine("        {")
+                .AppendLine("            var changedDepth = 0;");
+            foreach(var (child,index) in children.Select((level,index)=>(level,index+1)))
+            {
+                var id="entity."+child.Id.Property;
+                output.AppendLine($"            if ({HasNode(child.Id,id)} && {Changed(child)}) changedDepth = {index};");
+            }
+            foreach(var (child,index) in children.Select((level,index)=>(level,index+1)))
+            {
+                var id="entity."+child.Id.Property;
+                output.AppendLine($"            if (changedDepth < {index}) {id} = {(child.Id.Type=="string?"?$"{id} is null ? null : string.Empty":"null")};");
+            }
+            output.AppendLine("        }");
+
+            string Changed(CrossTableWriteLevel level) => level.Id.Type=="string?"
+                ?$"!string.Equals(entity.{level.Id.Property} ?? string.Empty, {OriginalRootSlot(plan,level)} ?? string.Empty, StringComparison.Ordinal)"
+                :$"entity.{level.Id.Property} != {OriginalRootSlot(plan,level)}";
+        }
+        return output.ToString();
+    }
+
+    /// <summary>新路径和稀疏原值按生成列类型比较，空文本和未选节点均不保护旧下级。</summary>
+    internal static string HasNode(ColumnModel column,string expression) =>
+        column.Type=="string?"?$"!string.IsNullOrWhiteSpace({expression})":$"{expression} is not null";
+
+    private static IEnumerable<CrossTableWriteModel> EditableRootLists(GenerationModel model, TableModel table, PageModel page) =>
+        CrossTableWriteCompilation.ForService(model,table,page).Where(plan => HasEditableRootList(page,plan) &&
+            SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null);
+
+    private static string OriginalRootSlot(CrossTableWriteModel plan,CrossTableWriteLevel level) =>
+        $"originalRootList{plan.Read.Source.Source.Id}_{level.Id.Property}";
+
     /// <summary>先反查完整当前路径，再统一重写ID及名称，拒绝链后段错误而不产生半成品。</summary>
     internal static string Service(GenerationModel model,TableModel table,PageModel page)
     {

@@ -1348,6 +1348,14 @@ internal sealed class SharedExcelReadTransport:IDisposable
         requestType.GetProperty("ParentId")!.SetValue(request,parentId);
         return await (Task<string>)method.Invoke(service,[request,actor,CancellationToken.None])!;
     }
+    /// <summary>通过原生成更新入口及实际 DTO JSON 字段存在性提交，不直接调用归一化函数。</summary>
+    internal async Task Update(string json)
+    {
+        var method=serviceType.GetMethod("Update"+pageId+"Async")!;
+        var request=JsonSerializer.Deserialize(json,method.GetParameters()[0].ParameterType,new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        await (Task)method.Invoke(service,[request,null,actor,CancellationToken.None])!;
+    }
+
     /// <summary>读取实际生成的精确过滤器，不复制权限筛选逻辑。</summary>
     internal IReadOnlyList<FixedReadFilter> ReadFilters(PageRequest request,string operation)=>
         (IReadOnlyList<FixedReadFilter>)serviceType.GetMethod("ReadFilters"+pageId,BindingFlags.Instance|BindingFlags.NonPublic)!

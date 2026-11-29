@@ -800,6 +800,104 @@ public sealed class CrossTableExcelPublicationTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>原 DTO 整页或局部保存时，根下拉的变更不能被未改动的旧下级覆盖。</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task Cross_independent_root_list_updates_keep_only_current_selections(int redundant)
+    {
+        const string prefix="aux_edit",ns="Example.CrossRootListEdit";
+        var catalog=RedundantMultiNameCacheTests.Published(CrossTableExcelImportColumnsTests.Catalog(prefix,"int64"));
+        catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=redundant;
+        var page=catalog.ConfigPages.Single(candidate=>candidate.Id=="201");
+        page.IsImport=page.IsExport=0;
+        page.IsSave=1;
+        page.WhereSql="yz_project_id=@current_yz_project_id";
+        page.Extra.Remove("type");
+        page.Extra.Remove("importMethod");
+        page.Extra.Remove("isSum");
+        var root=new ColumnMetadata{Id="281",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="country_id",
+            LogicalType="int64",Name="国家",ControlKind="List",LinkConfigTableId="3",
+            ControlDetail=JsonSerializer.Serialize(new { tableId="3",table=prefix+"_country",nameField="name" })};
+        root.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("301");
+        catalog.ConfigColumns.Add(root);
+        catalog.ConfigPageColumns.Add(new(){Id="201281",ConfigPageId="201",ConfigColumnId="281",IsEdit=1});
+        var model=GenerationModel.Create(catalog,ns);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-root-list-edit");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            await File.WriteAllTextAsync(Path.Combine(directory,"ObserveRootList.cs"),"""
+                using System.Collections.Generic;
+                using Metarill.Core.Security;
+                namespace Example.CrossRootListEdit.Generated.Services;
+                public sealed partial class AuxEditSourceService
+                {
+                    public static object? Observed { get; private set; }
+                    partial void BeforeSave(Entities.AuxEditSource entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
+                        => Observed=entity;
+                }
+                """);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            await Check("""{"id":"51","countryId":"12"}""",12,null,null);
+            await Check("""{"id":"51","countryId":"12","areaId":"21","placeId":"31"}""",12,null,null);
+            await Check("""{"id":"51","countryId":null,"areaId":"21","placeId":"31"}""",null,null,null);
+            await Check("""{"id":"51","countryId":"11","areaId":"21","placeId":"31"}""",11,21,31);
+            await Check("""{"id":"51","countryId":"12","areaId":"22","placeId":"31"}""",12,22,null);
+            await Check("""{"id":"51","countryId":"12","areaId":"22","placeId":"32"}""",12,22,32);
+            await Check("""{"id":"51","countryId":null,"areaId":null,"placeId":null}""",null,null,null);
+            await Check("""{"id":"51","name":"只改标题"}""",11,21,31,touchesCascade:false);
+            if(redundant==0)
+                await Check("""{"id":"51","countryId":"12","areaId":"21","placeId":"32"}""",12,22,32,storedAreaOnly:true);
+
+            async Task Check(string request,long? country,long? area,long? place,bool touchesCascade=true,bool storedAreaOnly=false)
+            {
+                var actor=new RuntimeActor(901,"根下拉保存",false,catalog.YzProjectId,"5");
+                var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
+                using var runtime=new SharedExcelReadTransport(assembly,ns,"AuxEditSource",actor:actor,guard:guard,
+                    authorization:new RootListEditAuthorization(actor),mysqlDialect:true);
+                Seed("Country",11,"国甲");Seed("Country",12,"国乙");
+                if(!storedAreaOnly)Seed("Area",21,"区甲","AuxEditCountryId",11);
+                Seed("Area",22,"区乙","AuxEditCountryId",12);
+                Seed("Place",31,"城甲","AuxEditAreaId",21);Seed("Place",32,"城乙","AuxEditAreaId",22);
+                runtime.Add("AuxEditSource",new Dictionary<string,object?>{["Id"]=51L,["Name"]="旧行",
+                    ["YzProjectId"]=catalog.YzProjectId,["CountryId"]=redundant==0?null:11L,
+                    ["AreaId"]=storedAreaOnly||redundant==1?21L:null,["PlaceId"]=storedAreaOnly?null:31L});
+                Assert.Same(guard.Stop,await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update(request)));
+                Assert.Equal(RecordMutationOperation.Update,guard.Validation!.Operation);
+                Assert.Equal(touchesCascade,guard.Validation.SubmittedFields.Contains("place_id"));
+                var service=assembly.GetType(ns+".Generated.Services.AuxEditSourceService",true)!;
+                var entity=service.GetProperty("Observed")!.GetValue(null)!;
+                Assert.Equal(redundant==0&&(area is not null||place is not null)?null:country,Id("CountryId"));
+                Assert.Equal(redundant==0&&place is not null?null:area,Id("AreaId"));
+                Assert.Equal(place,Id("PlaceId"));
+                if(redundant==1&&touchesCascade)
+                    Assert.Equal(country==11?"国甲":country==12?"国乙":null,entity.GetType().GetProperty("CountryName")!.GetValue(entity));
+
+                long? Id(string property)=>(long?)entity.GetType().GetProperty(property)!.GetValue(entity);
+                void Seed(string target,long id,string name,string? parent=null,long parentId=0)
+                {
+                    var row=new Dictionary<string,object?>{["Id"]=id,["Name"]=name,["YzProjectId"]=catalog.YzProjectId,["Status"]=1};
+                    if(parent is not null)row[parent]=parentId;
+                    runtime.Add("AuxEdit"+target,row);
+                }
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>测试运行真实路径校验并保留各字典页面的 list 权限。</summary>
+    private sealed class RootListEditAuthorization(RuntimeActor actor) : IRuntimeAuthorization
+    {
+        public RuntimeActor RequireActor()=>actor;
+        public void RequirePagePermission(string pageId,string operation)=>
+            Assert.True((pageId,operation) is ("201","update") or ("301","list") or ("401","list") or ("501","list"),
+                $"未发布的测试权限 {pageId}/{operation}");
+    }
+
     /// <summary>导出上级列只能使用工作簿和固定范围中的上下文，还原同一已授权节点。</summary>
     [Theory]
     [InlineData("list",1,false,false,false,true)]

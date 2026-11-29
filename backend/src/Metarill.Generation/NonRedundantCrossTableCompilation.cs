@@ -67,15 +67,31 @@ internal static class NonRedundantCrossTableCompilation
     internal static string PackCall(GenerationModel model,TableModel table,PageModel page)=>table.Source.IsRongyu!=0?"":string.Concat(CrossTableWriteCompilation.ForService(model,table,page).Where(plan=>SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null).Select(plan=>$"        PackCross{page.Source.Id}_{plan.Read.Source.Source.Id}(entity,submitted);\n"))+SharedCrossTableSparseRenderer.PackCall(model,table,page);
     /// <summary>复制只接受可唯一恢复的旧存储，不能把多位非空历史数据静默选成最深位。</summary>
     internal static string ValidateCopy(GenerationModel model,TableModel table,PageModel page)=>table.Source.IsRongyu!=0?"":string.Concat(CrossTableWriteCompilation.ForService(model,table,page).Where(plan=>SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null).Select(plan=>$"        _=CrossStorage{page.Source.Id}_{plan.Read.Source.Source.Id}.ReadStored{(plan.Read.HasTextKeys?"Key":"")}(new Dictionary<string,object?>{{{string.Join(",",plan.Levels.Select(level=>"["+Literal(level.Id.Source.ColumnName)+"]=source."+level.Id.Property))}}});\n"))+SharedCrossTableSparseRenderer.CopyValidation(model,table,page);
-    /// <summary>仅局部提交ID时恢复原逻辑值再合并请求，显式null可退到原祖先，全部清空不依赖旧目标。</summary>
-    internal static string HydrateCall(GenerationModel model,TableModel table,PageModel page)
+    /// <summary>局部更新先恢复原逻辑值。根下拉整页更新若携带原下级，也用旧路径判断是否实际改根。</summary>
+    internal static string HydrateCall(GenerationModel model,TableModel table,PageModel page,bool operationAware)
     {
         if(table.Source.IsRongyu!=0)return "";var result=new StringBuilder();
         foreach(var plan in CrossTableWriteCompilation.ForService(model,table,page).Where(plan=>SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null))
         {
             var available=plan.Levels.Where(level=>page.Writable.Any(column=>column.Source.Id==level.Id.Source.Id)).ToArray();if(available.Length==0)continue;
             var any=string.Join("||",available.Select(level=>"request."+level.Id.Property+".IsSpecified"));var all=available.Length==plan.Levels.Count?string.Join("&&",available.Select(level=>"request."+level.Id.Property+".IsSpecified")):"false";
-            result.AppendLine($"        if(({any})&&!({all}))await HydrateStoredCross{page.Source.Id}_{plan.Read.Source.Source.Id}Async(entity,actor,cancellationToken);");
+            // 全量详情保存也可能只改独立下拉；当请求重发实际存储的下级时，先还原其逻辑根。
+            var context="";
+            if(CrossTableWriteRenderer.HasEditableRootList(page,plan))
+            {
+                var children=available.Where(level=>level!=plan.Levels[0]).ToArray();
+                var retained=children.Select((level,index)=>
+                {
+                    var replacement=children.Skip(index+1).Select(child =>
+                        $"(request.{child.Id.Property}.IsSpecified && {CrossTableWriteRenderer.HasNode(child.Id,"request."+child.Id.Property+".Value")})").ToArray();
+                    var noReplacement=replacement.Length==0?"":$" && !({string.Join(" || ",replacement)})";
+                    return $"({CrossTableWriteRenderer.HasNode(level.Id,"entity."+level.Id.Property)} && request.{level.Id.Property}.IsSpecified && entity.{level.Id.Property} == request.{level.Id.Property}.Value{noReplacement})";
+                }).ToArray();
+                var imports=operationAware?"authorizationOperation != RecordMutationOperation.Import && ":"";
+                if(retained.Length>0)
+                    context=$" || ({imports}request.{plan.Levels[0].Id.Property}.IsSpecified && ({string.Join(" || ",retained)}))";
+            }
+            result.AppendLine($"        if(({any})&&!({all}){context})await HydrateStoredCross{page.Source.Id}_{plan.Read.Source.Source.Id}Async(entity,actor,cancellationToken);");
         }
         return result.Append(SharedCrossTableSparseRenderer.HydrateCall(model,table,page)).ToString();
     }
