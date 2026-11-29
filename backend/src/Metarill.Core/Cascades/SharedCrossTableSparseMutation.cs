@@ -39,22 +39,29 @@ public sealed class SharedCrossTableSparseMutation
             if(restoreForDependencies){logical??=await ReadLogicalAsync(raw,readOriginal,token);expected=Canonical(logical);packed=IdValues(raw);hydrated=true;}normalized=true;return new(restoreForDependencies?logical!:Freeze(current),FrozenSet<string>.Empty);
         }
         var merged=current.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal);var original=raw;
-        if(!creating&&!ReplacesEntireSelection(current,submitted))
+        if(!creating&&!ReplacesEntireSelection(selection.Slots.Where(slot=>submitted.Contains(slot.ColumnName))
+            .ToDictionary(slot=>slot.ColumnName,slot=>current[slot.ColumnName],StringComparer.Ordinal)))
         {
             logical??=await ReadLogicalAsync(raw,readOriginal,token);original=logical;foreach(var field in fields)if(!submitted.Contains(field)&&Equals(current[field],baseline[field]))merged[field]=logical[field];
         }
         var result=await coordinator.NormalizeAsync(merged,original,submitted,creating,readCurrent,token);expected=Canonical(result.Values);writesSelection=true;normalized=true;return result;
     }
-    /// <summary>显式更新所有槽且换掉每个旧选择位时，既有原值只需核对稀疏结构，无需读取旧字典行。</summary>
-    private bool ReplacesEntireSelection(IReadOnlyDictionary<string,object?> current,IReadOnlySet<string> submitted)
+    /// <summary>根据锁定的稀疏位判断请求是否已有完整的新选择。省略的祖先由新末端推导，局部清空仍需恢复原祖先。</summary>
+    public bool ReplacesEntireSelection(IReadOnlyDictionary<string,object?> submittedIds)
     {
-        if(!selection.Slots.All(slot=>submitted.Contains(slot.ColumnName)))return false;
+        ArgumentNullException.ThrowIfNull(submittedIds);
+        if(submittedIds.Count==0)return false;
+        var allSlots=selection.Slots.All(slot=>submittedIds.ContainsKey(slot.ColumnName));
         // 整组清空沿原规则允许处理历史无效槽位。其它完整替换先证明原始物理结构。
-        if(selection.Slots.All(slot=>Empty(current[slot.ColumnName])))return true;
-        return selection.ReadStoredKeys(OriginalStoredIds).All(node=>
+        if(allSlots&&selection.Slots.All(slot=>Empty(submittedIds[slot.ColumnName])))return true;
+        var original=selection.ReadStoredKeys(OriginalStoredIds);
+        // 局部请求只提交原有选择位时，省略的逻辑层可由新路径重建。额外提交的上级仍需比较旧路径。
+        if(!allSlots&&submittedIds.Count!=original.Count)return false;
+        return original.All(node=>
         {
+            if(!submittedIds.TryGetValue(node.ColumnName,out var value)||!allSlots&&Empty(value))return false;
             var slot=selection.Slots.Single(candidate=>candidate.ColumnName==node.ColumnName);
-            return selection.ParseStoredKey(slot,current[node.ColumnName])!=node.Id;
+            return selection.ParseStoredKey(slot,value)!=node.Id;
         });
     }
 

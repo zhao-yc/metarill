@@ -18,10 +18,30 @@ internal static class SharedCrossTableSparseRenderer
     {
         if(!Enabled(model,table,page))return "";var groups=SharedCrossTableCompilation.ForPage(model,table,page).Groups;return "    /// <summary>同笔事务共享快照与写入预期，禁止跨请求复用。</summary>\n"+$"    private static IReadOnlyDictionary<string,Metarill.Core.Cascades.SharedCrossTableSparseMutation> CreateSharedCrossMutations{page.Source.Id}({table.EntityType} entity)=>new Dictionary<string,Metarill.Core.Cascades.SharedCrossTableSparseMutation>{{{string.Join(",",groups.Select(g=>"["+L(g.Key)+"]=new(SharedCrossStorage"+page.Source.Id+"_"+g.Key+",SharedCross"+page.Source.Id+"_"+g.Key+","+D(g.Columns,"entity")+")"))}}};\n";
     }
-    /// <summary>部分更新先恢复原逻辑值；整组省略和明确全字段清空不提前读取旧目标。</summary>
+    /// <summary>仅在局部更新仍依赖原路径时提前恢复，为手写钩子保留实际原值。</summary>
     internal static string HydrateCall(GenerationModel model,TableModel table,PageModel page)
     {
-        if(!Enabled(model,table,page))return "";var b=new StringBuilder();foreach(var g in SharedCrossTableCompilation.ForPage(model,table,page).Groups){var ids=g.Plans.SelectMany(p=>p.Levels).Select(l=>l.Id).DistinctBy(c=>c.Source.Id).ToArray();var available=ids.Where(c=>page.Writable.Any(w=>w.Source.Id==c.Source.Id)).ToArray();if(available.Length==0)continue;var any=string.Join("||",available.Select(c=>"request."+c.Property+".IsSpecified"));var all=available.Length==ids.Length?string.Join("&&",available.Select(c=>"request."+c.Property+".IsSpecified")):"false";b.AppendLine($"        if(({any})&&!({all}))await HydrateSharedCross{page.Source.Id}_{g.Key}Async(entity,actor,sharedCrossMutations[{L(g.Key)}],cancellationToken);");}return b.ToString();
+        if(!Enabled(model,table,page))return "";
+        var output=new StringBuilder();
+        foreach(var group in SharedCrossTableCompilation.ForPage(model,table,page).Groups)
+        {
+            var ids=group.Plans.SelectMany(plan=>plan.Levels).Select(level=>level.Id).DistinctBy(column=>column.Source.Id).ToArray();
+            var available=ids.Where(column=>page.Writable.Any(writable=>writable.Source.Id==column.Source.Id)).ToArray();
+            if(available.Length==0)continue;
+            var specified=available.Select(column=>"request."+column.Property+".IsSpecified").ToArray();
+            var any=string.Join("||",specified);
+            var all=available.Length==ids.Length?string.Join("&&",specified):"false";
+            output.AppendLine($"        if(({any})&&!({all}))")
+                .AppendLine("        {")
+                .AppendLine("            var requestedIds=new Dictionary<string,object?>(StringComparer.Ordinal);");
+            foreach(var column in available)
+                output.AppendLine($"            if(request.{column.Property}.IsSpecified)requestedIds.Add({L(column.Source.ColumnName)},request.{column.Property}.Value);");
+            output.AppendLine($"            var sharedMutation=sharedCrossMutations[{L(group.Key)}];")
+                .AppendLine("            if(!sharedMutation.ReplacesEntireSelection(requestedIds))")
+                .AppendLine($"                await HydrateSharedCross{page.Source.Id}_{group.Key}Async(entity,actor,sharedMutation,cancellationToken);")
+                .AppendLine("        }");
+        }
+        return output.ToString();
     }
     /// <summary>每组只编码一次，不能调用成员旧PackCross相互覆盖。</summary>
     internal static string PackCall(GenerationModel model,TableModel table,PageModel page)=>!Enabled(model,table,page)?"":string.Concat(SharedCrossTableCompilation.ForPage(model,table,page).Groups.Select(g=>$"        PackSharedCross{page.Source.Id}_{g.Key}(entity,submitted,sharedCrossMutations[{L(g.Key)}]);\n"));

@@ -28,7 +28,7 @@ public sealed class SharedCrossTableSparseGenerationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Generated_shared_R0_replaces_missing_frontiers_only_for_complete_updates(bool shorter)
+    public async Task Generated_shared_R0_replaces_missing_frontiers_when_no_old_selection_is_kept(bool shorter)
     {
         const string prefix="shared_replace",ns="Example.SharedSparseReplace";
         var catalog=Catalog("int64","int64",shorter,prefix:prefix);
@@ -53,10 +53,14 @@ public sealed class SharedCrossTableSparseGenerationTests
             var complete=new Dictionary<string,object?>{["id"]="51",["countryId"]="12",["areaId"]="22",["warehouseId"]="42"};
             if(!shorter)complete["placeId"]="32";
 
-            var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
-            using(var runtime=Runtime(guard))
+            var terminalOnly=new Dictionary<string,object?>(complete);
+            terminalOnly.Remove("countryId");
+            terminalOnly.Remove("areaId");
+            foreach(var submitted in new[]{complete,terminalOnly})
             {
-                Assert.Same(guard.Stop,await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update(JsonSerializer.Serialize(complete))));
+                var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
+                using var runtime=Runtime(guard);
+                Assert.Same(guard.Stop,await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update(JsonSerializer.Serialize(submitted))));
                 Assert.Equal(RecordMutationOperation.Update,guard.Validation!.Operation);
                 var service=assembly.GetType(ns+".Generated.Services.SharedReplaceSourceService",true)!;
                 var entity=service.GetProperty("Observed")!.GetValue(null)!;
@@ -75,7 +79,7 @@ public sealed class SharedCrossTableSparseGenerationTests
             using(var runtime=Runtime())
             {
                 var partial=new Dictionary<string,object?>(complete);
-                partial.Remove("countryId");
+                partial.Remove("warehouseId");
                 var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>runtime.Update(JsonSerializer.Serialize(partial)));
                 Assert.Contains("节点不存在",error.Message);
             }

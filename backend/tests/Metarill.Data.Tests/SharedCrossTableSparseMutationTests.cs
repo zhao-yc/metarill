@@ -139,6 +139,45 @@ public sealed class SharedCrossTableSparseMutationTests
         await fixture.State.VerifyStoredAsync(packed,Reader(type));
     }
 
+    /// <summary>两条末端都替换时可从新选择推导祖先，省略祖先不会读取已经失效的旧节点。</summary>
+    [Theory]
+    [InlineData("string")]
+    [InlineData("int64")]
+    public async Task Replacing_every_frontier_can_omit_derived_ancestors(string type)
+    {
+        var fixture=Fixture(type);
+        var current=fixture.Raw.ToDictionary();
+        current["place_id"]=Value(type,11);
+        current["warehouse_id"]=Value(type,21);
+        var result=await fixture.State.NormalizeAsync(current,Set("place_id","warehouse_id"),false,Reader(type),
+            (_,_,_)=>throw new InvalidOperationException("旧路径已失效"));
+        Assert.Equal(Value(type,3),result.Values["country_id"]);
+        Assert.Equal(Value(type,4),result.Values["area_id"]);
+        var packed=fixture.State.Pack()!;
+        Assert.Null(packed["country_id"]);
+        Assert.Null(packed["area_id"]);
+        Assert.Equal(current["place_id"],packed["place_id"]);
+        Assert.Equal(current["warehouse_id"],packed["warehouse_id"]);
+        await fixture.State.VerifyStoredAsync(packed,Reader(type));
+    }
+
+    /// <summary>只清空两个末端仍可能保留原地区，必须先恢复原祖先。</summary>
+    [Fact]
+    public async Task Clearing_only_frontiers_preserves_the_original_common_ancestor()
+    {
+        var fixture=Fixture("int64");
+        var current=fixture.Raw.ToDictionary();
+        current["place_id"]=null;
+        current["warehouse_id"]=null;
+        var reads=new List<string>();
+        await fixture.State.NormalizeAsync(current,Set("place_id","warehouse_id"),false,Reader("int64"),Reader("int64",reads));
+        Assert.Equal(2,reads.Count);
+        var packed=fixture.State.Pack()!;
+        Assert.Single(packed,pair=>pair.Value is not null);
+        Assert.Equal(2L,packed["area_id"]);
+        await fixture.State.VerifyStoredAsync(packed,Reader("int64"));
+    }
+
     /// <summary>仍提交同一旧末端就必须读回其真实路径。完整替换也不能放过新分支的祖先冲突。</summary>
     [Fact]
     public async Task Retained_or_conflicting_frontiers_do_not_bypass_validation()
