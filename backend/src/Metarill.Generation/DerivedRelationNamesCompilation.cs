@@ -216,7 +216,7 @@ internal static class DerivedRelationNamesCompilation
         // 项目内和全局单选均从实际候选页证明下游字典，保留各段的固定条件。
         var outputs=new[]{name.Source.ColumnName};
         var exact=ExactDataManageCompilation.Resolve(model,target,page);
-        var targets=NonRedundantReadCompilation.ProjectPathTargets(model,target,page,outputs);
+        var targets=SelectionNameTargets(model,target,page,name);
         var plan=globalExact
             ?NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,target.Source.Id,page.Source.Id,
                 outputs,[exact!.Column.Source.ColumnName],
@@ -357,8 +357,9 @@ internal static class DerivedRelationNamesCompilation
     internal static IReadOnlyList<NonRedundantSingleTargetScope> ProjectCandidateTargets(GenerationModel model,
         RelationModel relation, ExactDataManageModel? exact = null, bool forImport = false)
     {
-        var nameTargets = NonRedundantReadCompilation.ProjectPathTargets(model, relation.Target, relation.TargetPage,
-            [relation.NameColumn.Source.ColumnName]);
+        var nameTargets = relation.SourceColumn.Source.ControlKind=="SelectPage"
+            ?SelectionNameTargets(model,relation.Target,relation.TargetPage,relation.NameColumn)
+            :NonRedundantReadCompilation.ProjectPathTargets(model,relation.Target,relation.TargetPage,[relation.NameColumn.Source.ColumnName]);
         var fields=UsesExactSingle(relation)&&(forImport||!UsesSeparateExactImportPlan(relation))
             ?relation.ImportCondition?.Syntax.Fields??[]:[];
         var conditionTargets=NonRedundantReadCompilation.ProjectPathTargets(model,relation.Target,relation.TargetPage,
@@ -366,6 +367,11 @@ internal static class DerivedRelationNamesCompilation
                 .Concat(relation.TargetPage.Condition?.JoinedFields??Enumerable.Empty<string>()));
         return NonRedundantReadCompilation.MergeProjectTargets(nameTargets.Concat(conditionTargets).Concat(exact?.SingleTargets??[]));
     }
+
+    /// <summary>单选显示和 Excel 名称反查共用实际页，冗余末端的已发布条件也必须进入联接。</summary>
+    internal static IReadOnlyList<NonRedundantSingleTargetScope> SelectionNameTargets(GenerationModel model,TableModel target,
+        PageModel page,ColumnModel name)=>NonRedundantReadCompilation.ProjectPathTargets(model,target,page,
+            [name.Source.ColumnName],includeStoredNameScope:true);
 
     /// <summary>普通R0保持原合同；R1只为明确发布、有真实主键／项目的物理消费者开放同一固定候选。</summary>
     private static bool SupportedOwner(GenerationModel model,TableModel owner)

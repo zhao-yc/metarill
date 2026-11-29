@@ -317,7 +317,9 @@ internal static partial class NonRedundantReadCompilation
             .Where(relation=>!table.IsGlobal||relation.Target.IsGlobal)
             .Select(relation=>PageTarget(model,table,page,relation))
             .OfType<NonRedundantSingleTargetScope>();
-        return MergeProjectTargets(direct.Concat(ProjectPathTargets(model,table,page,fields)));
+        // 原单选弹层直接读取目标业务页，该页的名称联接也应按实际冗余字典发布。
+        var selectionPage=page.Source.Extra.GetValueOrDefault("type").ToString()=="1";
+        return MergeProjectTargets(direct.Concat(ProjectPathTargets(model,table,page,fields,includeStoredNameScope:selectionPage)));
     }
 
     /// <summary>页级名称沿用相同的物理外键和原候选条件。纯名称变化不引入额外范围。</summary>
@@ -331,7 +333,7 @@ internal static partial class NonRedundantReadCompilation
             // 页级简称可能经过另一条联接。沿实际字典页保留它自己的下游范围。
             var name=relation.NameColumn;
             var nested=derived
-                ?ProjectPathTargets(model,relation.Target,relation.TargetPage,[name.Source.ColumnName]):[];
+                ?DerivedRelationNamesCompilation.SelectionNameTargets(model,relation.Target,relation.TargetPage,name):[];
             return ProjectTarget(model,table,page,relation) with
                 {ApplyPageCondition=scoped,DisplayNameColumnId=display is null?null:name.Source.Id,NestedTargets=nested};
         }

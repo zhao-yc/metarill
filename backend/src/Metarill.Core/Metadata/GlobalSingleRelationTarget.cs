@@ -132,7 +132,7 @@ public static class GlobalSingleRelationTarget
         return plan with{Name=alternate};
     }
 
-    /// <summary>多值名称路径沿实际中间页使用全局冗余字典的固定页条件及 List 覆盖。</summary>
+    /// <summary>名称路径沿实际中间页使用全局冗余字典的固定页条件及 List 覆盖。</summary>
     public static (PageMetadata Page,FixedConditionPlan Control)? StoredMultiName(MetadataCatalog catalog,
         TableMetadata owner,PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target)
     {

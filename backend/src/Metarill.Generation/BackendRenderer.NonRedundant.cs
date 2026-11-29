@@ -145,6 +145,9 @@ internal static partial class BackendRenderer
                 .SelectMany(plan=>plan.Levels).Where(level=>level.DerivedOrder).SelectMany(level=>NamePages(
                     CascadeTargetOrderCompilation.OrderTargets(model,level.Target,level.Page,level.Name,level.Order,level.DerivedOrder))))
             .Concat(checkboxOrders.SelectMany(NamePages))
+            .Concat(model.Tables.SelectMany(table=>table.Pages.Where(page=>page.Source.Extra.GetValueOrDefault("type").ToString()=="1")
+                .SelectMany(page=>NamePages(NonRedundantReadCompilation.ProjectPathTargets(model,table,page,
+                    page.Readable.Concat(page.Searchable).Select(column=>column.Source.ColumnName),includeStoredNameScope:true)))))
             .Concat(fixedSingleImports.Where(DerivedRelationNamesCompilation.UsesSeparateExactImportPlan)
                 .SelectMany(relation=>NamePages(DerivedRelationNamesCompilation.ProjectCandidateTargets(model,relation,forImport:true))))
             .Concat(relations.Where(relation => relation.IndependentOrder.Count > 0)

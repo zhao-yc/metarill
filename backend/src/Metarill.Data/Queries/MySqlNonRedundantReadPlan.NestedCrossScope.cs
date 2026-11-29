@@ -1171,14 +1171,14 @@ public static partial class MySqlNonRedundantReadCompiler
                 return ProjectStoredListCondition(owner,ownerAlias,relation,target,alias,storedSource,stored,binding.SourceParentId,storedControl,
                     pageScopeApplied:storedProof is {FixedSelectionPage:true,PhysicalParent:not null});
             }
-            // 全局多值候选的编译入口也会传入名称路径。按来源页重新证明内层字典的物理条件。
+            // 名称路径按实际来源页重新证明内层全局冗余字典的物理条件。
             if(global&&target.IsRongyu==1&&binding is
                 {SourcePageId:not null, SourceParentId:null, ControlSourcePageId:null, ApplyPageCondition:true, NestedTargets.Count:0})
             {
                 var nameSource=catalog.ConfigPages.Single(page=>page.Id==binding.SourcePageId&&page.ConfigTableId==owner.Id);
                 var stored=GlobalSingleRelationTarget.StoredMultiName(catalog,owner,nameSource,relation,target);
                 if(stored is not {} fixedName||fixedName.Page.Id!=binding.PageId)
-                    throw new InvalidOperationException("多值名称联接必须使用已发布的冗余字典页。");
+                    throw new InvalidOperationException("名称联接必须使用已发布的冗余字典页。");
                 cascadeLabelPages.Add(nameSource.Id);
                 cascadeLabelPages.Add(fixedName.Page.Id);
                 return ProjectStoredListCondition(owner,ownerAlias,relation,target,alias,nameSource,fixedName.Page,

@@ -29,8 +29,10 @@ internal static class SingleSelectionExcelRenderer
         {
             var target=relation.Target;var targetPage=relation.TargetPage;var field=relation.NameColumn.Source.ColumnName;
             var importFields=condition?.Syntax.Fields??[];
-            var targets=NonRedundantReadCompilation.ProjectPathTargets(model,target,targetPage,
-                importFields.Append(field).Concat(targetPage.Condition?.JoinedFields??Enumerable.Empty<string>()));
+            var targets=NonRedundantReadCompilation.MergeProjectTargets(
+                DerivedRelationNamesCompilation.SelectionNameTargets(model,target,targetPage,relation.NameColumn)
+                    .Concat(NonRedundantReadCompilation.ProjectPathTargets(model,target,targetPage,
+                        importFields.Concat(targetPage.Condition?.JoinedFields??Enumerable.Empty<string>()))));
             _=NonRedundantReads.CompileSingleImportLabel(model.Catalog,target.Source.Id,targetPage.Source.Id,field,importFields,targets);
             var fields="new string[]{"+string.Join(",",importFields.Select(Literal))+"}";
             var args=string.Join(",",new[]{target.Source.Id,targetPage.Source.Id,field}.Select(Literal));
