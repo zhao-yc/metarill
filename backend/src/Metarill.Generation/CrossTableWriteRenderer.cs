@@ -93,9 +93,10 @@ internal static class CrossTableWriteRenderer
         {
             var suffix=page.Source.Id+"_"+plan.Read.Source.Source.Id;var merged=Merged(table,plan.Read);
             var shared=SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is not null;
+            var canReadMissingOriginal=shared&&table.Source.IsRongyu==0;
             var overrideParameter=merged&&shared?$",{table.EntityType}? sourceOverride=null":"";
             output.AppendLine("    /// <summary>最深非空ID决定路径；用户祖先ID与名称不作为可信值，部分选择清空后段。</summary>")
-                .AppendLine($"    private async Task NormalizeCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,ISet<string> submitted,CancellationToken cancellationToken,bool requireTargetList=true{(merged?",bool creating=false":"")}{overrideParameter})")
+                .AppendLine($"    private async Task{(canReadMissingOriginal?"<bool>":"")} NormalizeCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,ISet<string> submitted,CancellationToken cancellationToken,bool requireTargetList=true{(merged?",bool creating=false":"")}{overrideParameter}{(canReadMissingOriginal?",bool allowMissingOriginal=false":"")})")
                 .AppendLine("    {").AppendLine("        if(session.CurrentTransaction is null)throw new InvalidOperationException(\"跨表保存必须加入原事务。\");ValidateActor(actor);if(relationAuthorization is null||relationAuthorization.RequireActor()!=actor)throw new UnauthorizedAccessException(\"跨表保存要求当前真实身份。\");var deepest=-1;"+(plan.Read.HasTextKeys?"string?":"long?")+" selected=null;");
             // 共享协调器已决定何时读取分支。独立链仍按字段存在性决定是否刷新。
             if(merged&&!shared)output.AppendLine($"        if(!({Trigger(plan)}))return;");
@@ -105,12 +106,22 @@ internal static class CrossTableWriteRenderer
                 output.AppendLine(Selection(plan,level,index,"entity","text","ArgumentException","跨表级联ID须为规范正整数。"));
             }
             var sourceArgument=!merged?"":shared?",sourceOverride,creating":",entity,creating";
-            output.AppendLine($"        var path=deepest<0?null:await CrossReader{suffix}(actor,true,requireTargetList{sourceArgument}).Path{(plan.Read.HasTextKeys?"ByKey":"")}Async(deepest,selected,cancellationToken);");
+            var reader=$"CrossReader{suffix}(actor,true,requireTargetList{sourceArgument})";
+            var requirePath=$"await {reader}.Path{(plan.Read.HasTextKeys?"ByKey":"")}Async(deepest,selected,cancellationToken)";
+            var readPath=requirePath;
+            if(canReadMissingOriginal)
+            {
+                var key=plan.Read.HasTextKeys?"selected!":"selected!.Value.ToString(CultureInfo.InvariantCulture)";
+                readPath=$"allowMissingOriginal?await {reader}.TryExistingPathByKeyAsync(deepest,{key},cancellationToken):{requirePath}";
+            }
+            output.AppendLine($"        var path=deepest<0?null:{readPath};");
+            if(canReadMissingOriginal)output.AppendLine("        if(deepest>=0&&path is null)return false;");
             for(var index=0;index<plan.Levels.Count;index++)
             {
                 var level=plan.Levels[index];var id=level.Id;var name=level.Name;var clear=id.Type=="string?"?$"entity.{id.Property} is null?null:\"\"":"null";var value=id.Type=="string?"?$"path!.Path[{index}].Id":$"long.Parse(path!.Path[{index}].Id,CultureInfo.InvariantCulture)";
                 output.AppendLine($"        if(deepest>={index}){{entity.{id.Property}={value};entity.{name.Property}=path!.Path[{index}].Name;}}else{{entity.{id.Property}={clear};entity.{name.Property}={(id.Type=="string?"?$"entity.{id.Property} is null?null:\"\"":"null")};}}submitted.Add({Literal(id.Source.ColumnName)});submitted.Add({Literal(name.Source.ColumnName)});");
             }
+            if(canReadMissingOriginal)output.AppendLine("        return true;");
             output.AppendLine("    }");
             if(table.Source.IsRongyu==0&&shared&&!merged)continue;
             if(!shared||table.Source.IsRongyu!=0)output.Append(NonRedundantCrossTableCompilation.PackService(model,table,page,plan));

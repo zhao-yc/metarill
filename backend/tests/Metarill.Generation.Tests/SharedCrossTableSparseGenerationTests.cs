@@ -44,8 +44,14 @@ public sealed class SharedCrossTableSparseGenerationTests
                 public sealed partial class SharedReplaceSourceService
                 {
                     public static object? Observed { get; private set; }
+                    public static long? AreaBeforeSave { get; private set; }
+                    public static bool CancelReplacement { get; set; }
                     partial void BeforeSave(Entities.SharedReplaceSource entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
-                        => Observed=entity;
+                    {
+                        Observed=entity;
+                        AreaBeforeSave=entity.AreaId;
+                        if(CancelReplacement)entity.WarehouseId=default;
+                    }
                 }
                 """);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
@@ -56,19 +62,54 @@ public sealed class SharedCrossTableSparseGenerationTests
             var terminalOnly=new Dictionary<string,object?>(complete);
             terminalOnly.Remove("countryId");
             terminalOnly.Remove("areaId");
+            var service=assembly.GetType(ns+".Generated.Services.SharedReplaceSourceService",true)!;
+            object? ObservedArea()=>service.GetProperty("AreaBeforeSave")!.GetValue(null);
+            object? Stored(string field)
+            {
+                var row=service.GetProperty("Observed")!.GetValue(null)!;
+                return row.GetType().GetProperty(field)!.GetValue(row);
+            }
+            var healthyGuard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
+            using(var runtime=Runtime(healthyGuard,oldWarehouse:true,oldPlace:true))
+            {
+                Assert.Same(healthyGuard.Stop,await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update(JsonSerializer.Serialize(terminalOnly))));
+                Assert.True(Equals(21L,ObservedArea()),$"钩子读取到 {ObservedArea()}，目标读取：{string.Join(", ",runtime.ReadCalls)}");
+                Assert.Null(Stored("AreaId"));
+                Assert.Equal(42L,Stored("WarehouseId"));
+            }
+
             foreach(var submitted in new[]{complete,terminalOnly})
             {
                 var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
                 using var runtime=Runtime(guard);
                 Assert.Same(guard.Stop,await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update(JsonSerializer.Serialize(submitted))));
                 Assert.Equal(RecordMutationOperation.Update,guard.Validation!.Operation);
-                var service=assembly.GetType(ns+".Generated.Services.SharedReplaceSourceService",true)!;
                 var entity=service.GetProperty("Observed")!.GetValue(null)!;
                 Assert.Null(entity.GetType().GetProperty("CountryId")!.GetValue(entity));
                 Assert.Null(entity.GetType().GetProperty("AreaId")!.GetValue(entity));
                 Assert.Equal(42L,entity.GetType().GetProperty("WarehouseId")!.GetValue(entity));
                 if(!shorter)Assert.Equal(32L,entity.GetType().GetProperty("PlaceId")!.GetValue(entity));
             }
+
+            if(!shorter)
+            {
+                var mixedGuard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
+                using var runtime=Runtime(mixedGuard,oldPlace:true);
+                Assert.Same(mixedGuard.Stop,await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update(JsonSerializer.Serialize(terminalOnly))));
+                Assert.Null(ObservedArea());
+                Assert.Equal(42L,Stored("WarehouseId"));
+            }
+
+            service.GetProperty("CancelReplacement")!.SetValue(null,true);
+            try
+            {
+                var staleGuard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
+                using var runtime=Runtime(staleGuard);
+                var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>runtime.Update(JsonSerializer.Serialize(terminalOnly)));
+                Assert.Contains("节点不存在",error.Message);
+                Assert.Null(staleGuard.Validation);
+            }
+            finally{service.GetProperty("CancelReplacement")!.SetValue(null,false);}
 
             using(var runtime=Runtime())
             {
@@ -90,7 +131,8 @@ public sealed class SharedCrossTableSparseGenerationTests
                 Assert.Contains("节点不存在",error.Message);
             }
 
-            SharedExcelReadTransport Runtime(CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite? writeGuard=null)
+            SharedExcelReadTransport Runtime(CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite? writeGuard=null,
+                bool oldWarehouse=false,bool oldPlace=false)
             {
                 var runtime=new SharedExcelReadTransport(assembly,ns,"SharedReplaceSource",actor:actor,
                     authorization:new ReplacementAuthorization(actor),guard:writeGuard,mysqlDialect:true);
@@ -98,6 +140,13 @@ public sealed class SharedCrossTableSparseGenerationTests
                 Add("Area",22,"区乙","SharedReplaceCountryId",12);
                 Add("Warehouse",42,"仓乙","SharedReplaceAreaId",22);
                 if(!shorter)Add("Place",32,"城乙","SharedReplaceAreaId",22);
+                if(oldWarehouse||oldPlace)
+                {
+                    Add("Country",11,"国甲");
+                    Add("Area",21,"区甲","SharedReplaceCountryId",11);
+                }
+                if(oldWarehouse)Add("Warehouse",41,"仓甲","SharedReplaceAreaId",21);
+                if(!shorter&&oldPlace)Add("Place",31,"城甲","SharedReplaceAreaId",21);
                 var original=new Dictionary<string,object?>{["Id"]=51L,["Name"]="原记录",["YzProjectId"]=catalog.YzProjectId,["WarehouseId"]=41L};
                 if(!shorter)original["PlaceId"]=31L;
                 runtime.Add("SharedReplaceSource",original);

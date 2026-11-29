@@ -18,8 +18,8 @@ internal static class SharedCrossTableSparseRenderer
     {
         if(!Enabled(model,table,page))return "";var groups=SharedCrossTableCompilation.ForPage(model,table,page).Groups;return "    /// <summary>同笔事务共享快照与写入预期，禁止跨请求复用。</summary>\n"+$"    private static IReadOnlyDictionary<string,Metarill.Core.Cascades.SharedCrossTableSparseMutation> CreateSharedCrossMutations{page.Source.Id}({table.EntityType} entity)=>new Dictionary<string,Metarill.Core.Cascades.SharedCrossTableSparseMutation>{{{string.Join(",",groups.Select(g=>"["+L(g.Key)+"]=new(SharedCrossStorage"+page.Source.Id+"_"+g.Key+",SharedCross"+page.Source.Id+"_"+g.Key+","+D(g.Columns,"entity")+")"))}}};\n";
     }
-    /// <summary>仅在局部更新仍依赖原路径时提前恢复，为手写钩子保留实际原值。</summary>
-    internal static string HydrateCall(GenerationModel model,TableModel table,PageModel page)
+    /// <summary>局部更新为手写钩子恢复旧值；只有普通保存已提交整组新选择时可容许旧节点缺失。</summary>
+    internal static string HydrateCall(GenerationModel model,TableModel table,PageModel page,bool operationAware)
     {
         if(!Enabled(model,table,page))return "";
         var output=new StringBuilder();
@@ -37,8 +37,11 @@ internal static class SharedCrossTableSparseRenderer
             foreach(var column in available)
                 output.AppendLine($"            if(request.{column.Property}.IsSpecified)requestedIds.Add({L(column.Source.ColumnName)},request.{column.Property}.Value);");
             output.AppendLine($"            var sharedMutation=sharedCrossMutations[{L(group.Key)}];")
-                .AppendLine("            if(!sharedMutation.ReplacesEntireSelection(requestedIds))")
-                .AppendLine($"                await HydrateSharedCross{page.Source.Id}_{group.Key}Async(entity,actor,sharedMutation,cancellationToken);")
+                .AppendLine("            var replacesSelection=sharedMutation.ReplacesEntireSelection(requestedIds);");
+            if(operationAware)
+                output.AppendLine("            if(authorizationOperation != RecordMutationOperation.Import || !replacesSelection)");
+            var indent=operationAware?"                ":"            ";
+            output.AppendLine($"{indent}await HydrateSharedCross{page.Source.Id}_{group.Key}Async(entity,actor,sharedMutation,replacesSelection,cancellationToken);")
                 .AppendLine("        }");
         }
         return output.ToString();
@@ -56,6 +59,7 @@ internal static class SharedCrossTableSparseRenderer
         var suffix=page.Source.Id+"_"+group.Key;var b=new StringBuilder();var ids=group.Plans.SelectMany(p=>p.Levels).Select(l=>l.Id).DistinctBy(c=>c.Source.Id).ToArray();var names=group.Plans.SelectMany(p=>p.Levels).Select(l=>l.Name).DistinctBy(c=>c.Source.Id).ToArray();
         var merged=group.Plans.Any(plan=>CrossTableWriteRenderer.Merged(table,plan.Read));
         var sourceParameter=merged?$",{table.EntityType}? sourceOverride=null,bool creating=false":"";
+        var sourcePassThrough=merged?",sourceOverride,creating":"";
         var currentSource=merged?",entity,creating":"";
         var lateNames=group.Plans.SelectMany(plan=>plan.Levels)
             .Where(level=>level.Read.Target.Source.Id==table.Source.Id&&level.Read.DerivedName)
@@ -72,12 +76,18 @@ internal static class SharedCrossTableSparseRenderer
         b.AppendLine($"    private static readonly Metarill.Core.Metadata.SharedCrossTableSparseSelection SharedCrossStorage{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileSharedSelection({L(table.Source.Id)},{L(group.Key)}){textBinding};")
             .AppendLine("    /// <summary>固定分支委托只返回真实路径的本组字段，不接收请求目录或SQL。</summary>")
             .AppendLine($"    private async Task<IReadOnlyDictionary<string,object?>> ReadSharedCross{suffix}PathAsync(string control,IReadOnlyDictionary<string,object?> input,RuntimeActor actor,CancellationToken token,bool requireTargetList{sourceParameter})")
+            .AppendLine($"        => await ReadSharedCross{suffix}PathOrNullAsync(control,input,actor,token,requireTargetList,false{sourcePassThrough})??throw new InvalidOperationException(\"共享路径节点不存在。\");")
+            .AppendLine("    /// <summary>只有普通保存换掉全部已存选择时，读取旧字典可接受缺失节点。</summary>")
+            .AppendLine($"    private async Task<IReadOnlyDictionary<string,object?>?> ReadSharedCross{suffix}PathOrNullAsync(string control,IReadOnlyDictionary<string,object?> input,RuntimeActor actor,CancellationToken token,bool requireTargetList,bool allowMissingOriginal{sourceParameter})")
             .AppendLine("    {").AppendLine("        switch(control)").AppendLine("        {");
-        foreach(var plan in group.Plans){var sourceArgument=CrossTableWriteRenderer.Merged(table,plan.Read)?",creating,sourceOverride":"";var columns=plan.Levels.SelectMany(l=>new[]{l.Id,l.Name}).ToArray();b.AppendLine($"            case {L(plan.Read.Source.Source.Id)}:").AppendLine("            {").AppendLine($"                var copy=new {table.EntityType}{{{string.Join(",",columns.Select(c=>c.Property+"=("+c.Type+")input["+L(c.Source.ColumnName)+"]"))}}};var local=new HashSet<string>(StringComparer.Ordinal);").AppendLine($"                await NormalizeCross{page.Source.Id}_{plan.Read.Source.Source.Id}Async(copy,actor,local,token,requireTargetList{sourceArgument});return {D(columns,"copy")};").AppendLine("            }");}
+        foreach(var plan in group.Plans){var sourceArgument=CrossTableWriteRenderer.Merged(table,plan.Read)?",creating,sourceOverride":"";var columns=plan.Levels.SelectMany(l=>new[]{l.Id,l.Name}).ToArray();b.AppendLine($"            case {L(plan.Read.Source.Source.Id)}:").AppendLine("            {").AppendLine($"                var copy=new {table.EntityType}{{{string.Join(",",columns.Select(c=>c.Property+"=("+c.Type+")input["+L(c.Source.ColumnName)+"]"))}}};var local=new HashSet<string>(StringComparer.Ordinal);").AppendLine($"                if(!await NormalizeCross{page.Source.Id}_{plan.Read.Source.Source.Id}Async(copy,actor,local,token,requireTargetList{sourceArgument},allowMissingOriginal:allowMissingOriginal))return null;").AppendLine($"                return {D(columns,"copy")};").AppendLine("            }");}
         b.AppendLine("            default:throw new InvalidOperationException(\"未知共享R0控件。\");").AppendLine("        }").AppendLine("    }")
             .AppendLine("    /// <summary>部分合并前只读取实际末端并恢复共同祖先，同请求原值缓存不重复读。</summary>")
-            .AppendLine($"    private async Task HydrateSharedCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,Metarill.Core.Cascades.SharedCrossTableSparseMutation state,CancellationToken token)").AppendLine("    {")
-            .AppendLine($"        var values=await state.HydrateAsync((control,input,ct)=>ReadSharedCross{suffix}PathAsync(control,input,actor,ct,false),token);");
+            .AppendLine($"    private async Task HydrateSharedCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,Metarill.Core.Cascades.SharedCrossTableSparseMutation state,bool allowMissingOriginal,CancellationToken token)").AppendLine("    {")
+            .AppendLine("        var values=allowMissingOriginal")
+            .AppendLine($"            ?await state.TryHydrateAsync((control,input,ct)=>ReadSharedCross{suffix}PathOrNullAsync(control,input,actor,ct,false,true),token)")
+            .AppendLine($"            :await state.HydrateAsync((control,input,ct)=>ReadSharedCross{suffix}PathAsync(control,input,actor,ct,false),token);")
+            .AppendLine("        if(values is null)return;");
         foreach(var c in group.Columns)b.AppendLine($"        entity.{c.Property}=({c.Type})values[{L(c.Source.ColumnName)}];");b.AppendLine("    }")
             .AppendLine("    /// <summary>DTO／钩子之后按原逻辑值协调，省略与null不混淆，冲突主动路径整笔拒绝。</summary>")
             .AppendLine($"    private async Task NormalizeSharedCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,ISet<string> submitted,bool creating,Metarill.Core.Cascades.SharedCrossTableSparseMutation state,CancellationToken token,bool requireTargetList=true)").AppendLine("    {")

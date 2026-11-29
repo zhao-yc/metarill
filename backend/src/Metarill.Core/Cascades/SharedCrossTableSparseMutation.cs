@@ -27,6 +27,16 @@ public sealed class SharedCrossTableSparseMutation
     {
         token.ThrowIfCancellationRequested();if(normalized)throw new InvalidOperationException("共享变更已经归一化，不能再次恢复原值。");logical??=await ReadLogicalAsync(raw,readOriginal,token);hydrated=true;return logical;
     }
+    /// <summary>完整换选可尝试恢复旧值给手写钩子。任一旧节点缺失时不应用已恢复的其它分支。</summary>
+    public async Task<IReadOnlyDictionary<string,object?>?> TryHydrateAsync(
+        Func<string,IReadOnlyDictionary<string,object?>,CancellationToken,Task<IReadOnlyDictionary<string,object?>?>> readOriginal,CancellationToken token=default)
+    {
+        token.ThrowIfCancellationRequested();
+        if(normalized)throw new InvalidOperationException("共享变更已经归一化，不能再次恢复原值。");
+        logical??=await ReadLogicalOrNullAsync(raw,readOriginal,token);
+        hydrated=logical is not null;
+        return logical;
+    }
     /// <summary>钩子后的真实变化在原逻辑路径上合并。显式完整替换只验证本次选择，省略或保留的旧路径仍按原规则恢复。</summary>
     public async Task<SharedCrossTableResult> NormalizeAsync(IReadOnlyDictionary<string,object?> current,IReadOnlySet<string> submitted,bool creating,
         Func<string,IReadOnlyDictionary<string,object?>,CancellationToken,Task<IReadOnlyDictionary<string,object?>>> readCurrent,
@@ -38,7 +48,7 @@ public sealed class SharedCrossTableSparseMutation
             // 其它选择器校验依赖逻辑祖先时只恢复和固定预期，不把省略的原始关系重新编码。
             if(restoreForDependencies){logical??=await ReadLogicalAsync(raw,readOriginal,token);expected=Canonical(logical);packed=IdValues(raw);hydrated=true;}normalized=true;return new(restoreForDependencies?logical!:Freeze(current),FrozenSet<string>.Empty);
         }
-        var merged=current.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal);var original=raw;
+        var merged=current.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal);var original=baseline;
         if(!creating&&!ReplacesEntireSelection(selection.Slots.Where(slot=>submitted.Contains(slot.ColumnName))
             .ToDictionary(slot=>slot.ColumnName,slot=>current[slot.ColumnName],StringComparer.Ordinal)))
         {
@@ -105,10 +115,21 @@ public sealed class SharedCrossTableSparseMutation
     private async Task<IReadOnlyDictionary<string,object?>> ReadLogicalAsync(IReadOnlyDictionary<string,object?> source,
         Func<string,IReadOnlyDictionary<string,object?>,CancellationToken,Task<IReadOnlyDictionary<string,object?>>> read,CancellationToken token)
     {
+        ArgumentNullException.ThrowIfNull(read);
+        return await ReadLogicalOrNullAsync(source,async(control,input,ct)=>await read(control,input,ct),token)??
+            throw new InvalidOperationException("共享旧路径节点不存在。");
+    }
+
+    /// <summary>只在可选旧路径读取中允许缺失；全部路径完整且一致后才交出快照。</summary>
+    private async Task<IReadOnlyDictionary<string,object?>?> ReadLogicalOrNullAsync(IReadOnlyDictionary<string,object?> source,
+        Func<string,IReadOnlyDictionary<string,object?>,CancellationToken,Task<IReadOnlyDictionary<string,object?>?>> read,CancellationToken token)
+    {
         ArgumentNullException.ThrowIfNull(read);var selected=selection.ReadBranchKeys(IdValues(source));var visited=new HashSet<string>(StringComparer.Ordinal);var result=fields.ToDictionary(f=>f,_=>(object?)null,StringComparer.Ordinal);
         foreach(var branch in selection.Branches)
         {
-            token.ThrowIfCancellationRequested();if(selected[branch.SourceColumnId] is not{} node||!visited.Add(branch.Slots[node.Level].ColumnName))continue;var names=branch.Slots.SelectMany(s=>new[]{s.ColumnName,s.ColumnName[..^3]+"_name"}).ToArray();var input=names.ToDictionary(f=>f,f=>source.TryGetValue(f,out var value)?value:null,StringComparer.Ordinal);var values=await read(branch.SourceColumnId,new ReadOnlyDictionary<string,object?>(input),token);if(values.Count!=names.Length||names.Any(f=>!values.ContainsKey(f)))throw new InvalidOperationException("共享路径回调返回未知或缺失字段。");
+            token.ThrowIfCancellationRequested();if(selected[branch.SourceColumnId] is not{} node||!visited.Add(branch.Slots[node.Level].ColumnName))continue;var names=branch.Slots.SelectMany(s=>new[]{s.ColumnName,s.ColumnName[..^3]+"_name"}).ToArray();var input=names.ToDictionary(f=>f,f=>source.TryGetValue(f,out var value)?value:null,StringComparer.Ordinal);var values=await read(branch.SourceColumnId,new ReadOnlyDictionary<string,object?>(input),token);
+            if(values is null)return null;
+            if(values.Count!=names.Length||names.Any(f=>!values.ContainsKey(f)))throw new InvalidOperationException("共享路径回调返回未知或缺失字段。");
             for(var i=0;i<branch.Slots.Count;i++)
             {
                 var slot=branch.Slots[i];var id=selection.ParseStoredKey(slot,values[slot.ColumnName]);var name=slot.ColumnName[..^3]+"_name";if(values[name] is not(null or string)||i<=node.Level&&id is null||i>node.Level&&id is not null||i==node.Level&&id!=node.Id)throw new InvalidOperationException("共享路径回调没有保持完整的实际选择层位。");if(id is null)continue;if(result[slot.ColumnName] is not null&&(!Equals(result[slot.ColumnName],values[slot.ColumnName])||!Equals(result[name],values[name])))throw new InvalidOperationException("共享已存独立末端的实际祖先路径冲突。");result[slot.ColumnName]=values[slot.ColumnName];result[name]=values[name];

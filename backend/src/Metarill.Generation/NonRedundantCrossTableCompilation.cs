@@ -114,7 +114,7 @@ internal static class NonRedundantCrossTableCompilation
                 .AppendLine($"            else await HydrateStoredCross{suffix}Async(entity,actor,cancellationToken);")
                 .AppendLine("        }");
         }
-        return result.Append(SharedCrossTableSparseRenderer.HydrateCall(model,table,page)).ToString();
+        return result.Append(SharedCrossTableSparseRenderer.HydrateCall(model,table,page,operationAware)).ToString();
     }
 
     /// <summary>钩子或上级规则撤销新值后，已失效的旧路径不能降级成清空或保留。</summary>
