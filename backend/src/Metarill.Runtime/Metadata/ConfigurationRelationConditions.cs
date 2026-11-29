@@ -15,23 +15,46 @@ internal static class ConfigurationRelationConditions
         try
         {
             var columns = fields.ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
-            var syntax = FixedConditionPlan.Compile(definition, columns.Keys);
-            foreach (var term in syntax.Terms)
-            {
-                var column = columns[term.Field];
-                if (ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind) ||
-                    table.Id == PlatformRoleCheckboxBinding.ManagerTable && table.TableName == "yz_manager" &&
-                    column.ColumnName is ("password" or "salt" or "old_password"))
-                    throw InvalidCondition();
-                foreach (var value in term.Values.Where(value => value.Kind == FixedConditionValueKind.Variable))
-                    RequireVariable(term, column, value.Text);
-            }
-            _ = FixedConditionSqlPlan.Compile(syntax, syntax.Fields.ToDictionary(field => field, field => columns[field].LogicalType, StringComparer.Ordinal));
+            RequireTypedTerms(table, FixedConditionPlan.Compile(definition, columns.Keys), columns);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
         {
             throw new BusinessRuleException($"字段 {sourceName} 的{control}附加条件无效，请核对目标字段、比较值和变量。");
         }
+    }
+
+    /// <summary>只重新编译此次改型的目标字段。未关联字段和不可解析的历史条件维持原维护入口。</summary>
+    internal static bool HasIncompatibleTargetField(TableMetadata table, IReadOnlyDictionary<string, ColumnMetadata> columns,
+        string definition, string name)
+    {
+        if (string.IsNullOrWhiteSpace(definition)) return false;
+        FixedConditionPlan syntax;
+        try { syntax = FixedConditionPlan.Compile(definition, columns.Keys); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
+        if (!syntax.Fields.Contains(name, StringComparer.Ordinal)) return false;
+        try
+        {
+            var affected = syntax.Terms.Where(term => term.Field == name).Select(term => term.ToDefinition());
+            RequireTypedTerms(table, FixedConditionPlan.Compile(string.Join(" AND ", affected), [name]), columns);
+            return false;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException) { return true; }
+    }
+
+    /// <summary>按解析后的条件校验变量种类、字段可用性和常量类型。</summary>
+    private static void RequireTypedTerms(TableMetadata table, FixedConditionPlan syntax, IReadOnlyDictionary<string, ColumnMetadata> columns)
+    {
+        foreach (var term in syntax.Terms)
+        {
+            var column = columns[term.Field];
+            if (ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind) ||
+                table.Id == PlatformRoleCheckboxBinding.ManagerTable && table.TableName == "yz_manager" &&
+                column.ColumnName is ("password" or "salt" or "old_password"))
+                throw InvalidCondition();
+            foreach (var value in term.Values.Where(value => value.Kind == FixedConditionValueKind.Variable))
+                RequireVariable(term, column, value.Text);
+        }
+        _ = FixedConditionSqlPlan.Compile(syntax, syntax.Fields.ToDictionary(field => field, field => columns[field].LogicalType, StringComparer.Ordinal));
     }
 
     /// <summary>表单路径沿原单字段或表名槽；认证、项目及父范围只允许原等值变量。</summary>
@@ -48,8 +71,8 @@ internal static class ConfigurationRelationConditions
             throw InvalidCondition();
         var valid = variable.ToLowerInvariant() switch
         {
-            "current_yz_project_id" => column.ColumnName == "yz_project_id",
-            "parent_id" or "parentid" => column.ColumnName != "yz_project_id",
+            "current_yz_project_id" => column.ColumnName == "yz_project_id" && ConfigurationPageQueryRules.HasIdentityType(column),
+            "parent_id" or "parentid" => column.ColumnName != "yz_project_id" && ConfigurationPageQueryRules.HasIdentityType(column),
             _ => AccountConditionVariables.IsSupported(variable) && ConfigurationPageQueryRules.IsAccountColumn(column)
         };
         if (!valid) throw InvalidCondition();

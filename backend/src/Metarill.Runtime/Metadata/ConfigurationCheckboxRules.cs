@@ -86,6 +86,19 @@ internal static class ConfigurationCheckboxRules
         }, token, deletedColumn: deletedColumn);
     }
 
+    /// <summary>普通复选按有效覆盖及真实目标表校验改型列，固定角色仍走专用流程。</summary>
+    internal static Task RequireCompatibleColumnAsync(SqlRowStore store, long project, TableMetadata table,
+        IReadOnlyDictionary<string, ColumnMetadata> columns, string name, CancellationToken token) =>
+        RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
+        {
+            if (string.IsNullOrWhiteSpace(effective.WhereSql)) return null;
+            var current = TargetReferences(effective, source);
+            if (current.TableIds.Length > 0 && !current.TableIds.Contains(table.Id, StringComparer.Ordinal)) return null;
+            var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
+            return target.Id == table.Id && ConfigurationRelationConditions.HasIncompatibleTargetField(table, columns, effective.WhereSql, name)
+                ? $"数据库复选附加条件字段 {name}，改型后类型不兼容" : null;
+        }, token);
+
     /// <summary>共享活动控件扫描，固定账号角色的配置仍由专用流程处理。</summary>
     private static Task RequireUnreferencedAsync(SqlRowStore store, long project,
         Func<ColumnMetadata, DatabaseCheckboxDefinition, DatabaseCheckboxDefinition, Task<string?>> evaluate, CancellationToken token,

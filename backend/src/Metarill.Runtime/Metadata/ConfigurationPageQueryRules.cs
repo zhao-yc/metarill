@@ -87,16 +87,12 @@ internal static class ConfigurationPageQueryRules
 
     /// <summary>按变更后在当前事务中的列定义复核已用的条件，仅检查此次变更所涉及的比较项。</summary>
     internal static async Task RequireValidAfterColumnShapeChangeAsync(SqlRowStore store, long project, long tableId,
-        TableMetadata table, string name, CancellationToken token)
+        IReadOnlyDictionary<string, ColumnMetadata> columns, string name, CancellationToken token)
     {
-        if (table.IsFunctionTable == 1) return;
         var pages = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
             { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token))
             .Where(page => !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "where_sql"))).ToArray();
         if (pages.Length == 0) return;
-        var columns = (await ReadColumnsAsync(store, project, tableId, table, token))
-            .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
-        if (!columns.ContainsKey(name)) return;
         foreach (var page in pages)
         {
             FixedConditionPlan syntax;
@@ -153,7 +149,7 @@ internal static class ConfigurationPageQueryRules
     }
 
     /// <summary>沿同表元数据派生逻辑列，排除生成模型不可查询的虚拟及纯布局字段。</summary>
-    private static async Task<ColumnMetadata[]> ReadColumnsAsync(SqlRowStore store, long project, long tableId,
+    internal static async Task<ColumnMetadata[]> ReadColumnsAsync(SqlRowStore store, long project, long tableId,
         TableMetadata table, CancellationToken token)
     {
         var rows = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
@@ -174,7 +170,7 @@ internal static class ConfigurationPageQueryRules
         HasIdentityType(column);
 
     /// <summary>页面身份条件绑定整数或文本 ID，类型沿生成查询的范围参数。</summary>
-    private static bool HasIdentityType(ColumnMetadata column) =>
+    internal static bool HasIdentityType(ColumnMetadata column) =>
         column.LogicalType.ToLowerInvariant() is ("id" or "long" or "bigint" or "int64" or "integer" or "int" or "int32" or "string" or "text" or "varchar");
 
     private static BusinessRuleException InvalidCondition() => new("页面数据条件无效，请核对字段、比较值及账号或父级变量。");

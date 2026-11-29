@@ -83,6 +83,20 @@ internal static class ConfigurationListRules
         }, token, deletedColumn: deletedColumn);
     }
 
+    /// <summary>按普通或固定候选的目标和覆写规则复核改型字段。</summary>
+    internal static Task RequireCompatibleColumnAsync(SqlRowStore store, long project, TableMetadata table,
+        IReadOnlyDictionary<string, ColumnMetadata> columns, string name, CancellationToken token) =>
+        RequireUnreferencedAsync(store, project, async (source, definition) =>
+        {
+            if (definition.Where.Length == 0 && definition.FixedWhere.Length == 0 ||
+                definition.TableId.Length > 0 && definition.TableId != table.Id) return null;
+            var target = await ResolveTargetAsync(store, project, source, definition, token);
+            if (target.Id != table.Id) return null;
+            var condition = await EffectiveWhereAsync(store, project, target, definition, token);
+            return ConfigurationRelationConditions.HasIncompatibleTargetField(table, columns, condition, name)
+                ? $"下拉附加条件字段 {name}，改型后类型不兼容" : null;
+        }, token);
+
     /// <summary>保护显式发布到实际目标页的下拉显示字段，同表其他页可以独立调整。</summary>
     internal static Task RequireUnusedPageDisplayAsync(SqlRowStore store, long project, long pageId, long tableId,
         string columnName, CancellationToken token)

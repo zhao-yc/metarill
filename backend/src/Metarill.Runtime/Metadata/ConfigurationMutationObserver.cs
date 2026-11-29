@@ -187,9 +187,22 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             throw new InvalidOperationException("同步字段类型与精度失败。");
         if (!context.IsCreate && context.SubmittedFields.Keys.Any(key =>
             key is "logical_type" or "column_type" or "control_kind" or "is_join_column"))
-            await ConfigurationPageQueryRules.RequireValidAfterColumnShapeChangeAsync(store, project, tableId,
+            await RequireIncomingConditionTypesAsync(project, tableId,
                 MetadataRepository.DecodeRow<TableMetadata>(tables[0]), column, token);
         await SynchronizeColumnValuesAsync(row,references,context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal),token);
+    }
+
+    /// <summary>字段归一化后，所有引用入口共用当前事务中同一份实际目标字段。</summary>
+    private async Task RequireIncomingConditionTypesAsync(long project, long tableId, TableMetadata table, string name, CancellationToken token)
+    {
+        if (table.IsFunctionTable == 1) return;
+        var columns = (await ConfigurationPageQueryRules.ReadColumnsAsync(store, project, tableId, table, token))
+            .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
+        if (!columns.ContainsKey(name)) return;
+        await ConfigurationPageQueryRules.RequireValidAfterColumnShapeChangeAsync(store, project, tableId, columns, name, token);
+        await ConfigurationListRules.RequireCompatibleColumnAsync(store, project, table, columns, name, token);
+        await ConfigurationSelectionRules.RequireCompatibleColumnAsync(store, project, tableId, table, columns, name, token);
+        await ConfigurationCheckboxRules.RequireCompatibleColumnAsync(store, project, table, columns, name, token);
     }
 
     /// <summary>验证变更后的表级配置和同事务锁定的活动覆盖，保留每页原始明细。</summary>

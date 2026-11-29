@@ -1699,6 +1699,54 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(where, f.Get("config_page", 32)["where_sql"]);
     }
 
+    /// <summary>改型后按实际目标与继承结果复核附加条件，保留边界内的字段修改。</summary>
+    [Theory]
+    [InlineData("List", 0, false, "int64", "bigint", "score>=2147483648", "column_type", "int", "int32")]
+    [InlineData("SelectPage", 1, true, "int64", "bigint", "score=1", "logical_type", "string", "string")]
+    [InlineData("MultiSelectPage", 2, false, "int64", "bigint", "score=@current_store_id", "logical_type", "bool", "bool")]
+    [InlineData("MultiCheckBoxDatabase", 0, true, "string", "nvarchar", "score='甲'", "control_kind", "FileLibrary", "string")]
+    public async Task Relation_condition_rejects_incompatible_target_column_shape(string kind, int pageType, bool overlay,
+        string logical, string physical, string where, string field, string replacement, string expectedType)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Get("config_page", 32)["type"] = pageType;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "score"), ("logical_type", logical), ("column_type", physical), ("control_kind", "Text")));
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = kind;
+        var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        source["column_name"] = multiple ? "department_ids" : "department_id";
+        source["logical_type"] = multiple ? "string" : "int64";
+        source["column_type"] = multiple ? "nvarchar" : "bigint";
+        string Detail(string condition) => JsonSerializer.Serialize(new { pageId = "32", whereSql = condition });
+        source["control_detail"] = Detail(overlay ? "" : where);
+        if (overlay) f.Get("config_page_column", 40)["control_detail"] = Detail(where);
+
+        var before = f.Snapshot();
+        Task<bool> Save() => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { [field] = replacement };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 63, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 63, patch));
+            return true;
+        });
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save());
+        Assert.Contains("附加条件", error.Message);
+        Assert.Contains("score", error.Message);
+        Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 department", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 可兼容的比较和字符串中的同名文字均可保留。
+        var compatible = field == "column_type" ? "score>=1 AND name=@old_legacy_variable" : "name='score'";
+        var control = overlay ? f.Get("config_page_column", 40) : f.Get("config_column", 20);
+        control["control_detail"] = Detail(compatible);
+        await Save();
+        Assert.Equal(expectedType, f.Get("config_column", 63)["logical_type"]);
+        Assert.Equal(Detail(compatible), control["control_detail"]);
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

@@ -62,8 +62,7 @@ internal static class ConfigurationSelectionRules
     {
         var primary = name == "id";
         var filter = new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project };
-        var pages = (await store.ReadForUpdateAsync("config_page", filter, token))
-            .Where(page => MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")) is 1 or 2).ToArray();
+        var pages = await ReadSelectionPagesAsync(store, filter, token);
         if (pages.Length == 0) return;
 
         var displayPages = new HashSet<string>(StringComparer.Ordinal);
@@ -87,7 +86,7 @@ internal static class ConfigurationSelectionRules
             await RequireUnreferencedPagesAsync(store, project, group.Select(page => SqlRowStore.Id(page)).ToArray(),
                 [group.Key == 1 ? "SelectPage" : "MultiSelectPage"], deleting: false, deletedTable: null,
                 displayName: primary ? null : name, token, deletedColumn: deletingColumn ? columnId : null,
-                displayPages: displayPages, queryReference: QueryReference);
+                displayPages: displayPages, queryReference: primary ? null : QueryReference);
         }
 
         string? QueryReference(SelectionControlDetail definition)
@@ -100,6 +99,26 @@ internal static class ConfigurationSelectionRules
         }
     }
 
+    /// <summary>单选和多选的条件沿实际发布的目标页检查改型列。</summary>
+    internal static async Task RequireCompatibleColumnAsync(SqlRowStore store, long project, long tableId,
+        TableMetadata table, IReadOnlyDictionary<string, ColumnMetadata> columns, string name, CancellationToken token)
+    {
+        var pages = await ReadSelectionPagesAsync(store,
+            new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
+        foreach (var group in pages.GroupBy(page => MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type"))))
+            await RequireUnreferencedPagesAsync(store, project, group.Select(page => SqlRowStore.Id(page)).ToArray(),
+                [group.Key == 1 ? "SelectPage" : "MultiSelectPage"], deleting: false, deletedTable: null,
+                displayName: null, token, queryReference: definition =>
+                    ConfigurationRelationConditions.HasIncompatibleTargetField(table, columns, definition.WhereSql, name)
+                        ? $"该选择页的附加条件字段 {name}，改型后类型不兼容" : null);
+    }
+
+    /// <summary>只读取实际发布单选或多选的活动目标页。</summary>
+    private static async Task<Dictionary<string, object?>[]> ReadSelectionPagesAsync(SqlRowStore store,
+        Dictionary<string, object?> filter, CancellationToken token) =>
+        (await store.ReadForUpdateAsync("config_page", filter, token))
+            .Where(page => MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")) is 1 or 2).ToArray();
+
     /// <summary>使用项目事务锁下的活动引用。按控件类型及字段 ID 查询，避免加载无关页面明细。</summary>
     private static async Task RequireUnreferencedPagesAsync(SqlRowStore store, long project, long[] pageIds,
         string[] kinds, bool deleting, long? deletedTable, string? displayName, CancellationToken token, long? deletedColumn = null,
@@ -110,7 +129,7 @@ internal static class ConfigurationSelectionRules
         string? Subject(IReadOnlyDictionary<string, object?> column, string? overlay)
         {
             if (SelectionDefinition(column, overlay) is not { } definition || !targets.Contains(definition.PageId)) return null;
-            if (displayName is null) return "该选择页";
+            if (displayName is null) return queryReference is null ? "该选择页" : queryReference(definition);
             if (displayPages?.Contains(definition.PageId) != false &&
                 (definition.NameField == displayName || definition.NameField == MetadataNames.Camel(displayName)))
                 return $"该选择页的显示字段 {displayName}";
