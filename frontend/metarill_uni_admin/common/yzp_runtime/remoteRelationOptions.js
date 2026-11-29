@@ -1,6 +1,8 @@
 /** ID 全程按文本比较，零/无效值保留显示但不作为数据库标识发送。 */
 const keyOf = value => value === null || value === undefined || value === '' ? '' : String(value)
 const validId = id => typeof id === 'string' && /^[0-9]{1,19}$/.test(id) && id !== '0' && (id.length < 19 || id <= '9223372036854775807')
+// 文本业务键仅用空白检查确认有值，保留原始字符供服务端精确匹配。
+const validParent = (value, text) => text ? typeof value === 'string' && value.trim() !== '' : validId(value)
 const fixedEndpoint = /^\/admin\/auto\/[A-Za-z0-9_]+\/[A-Za-z0-9_]+\/findNameId[A-Za-z0-9_]+$/
 /** 候选状态不拥有实体，读取失败绝不清空选择。 */
 export function createRemoteRelationOptions({ request, getContext, onChange = () => {}, pageSize = 50, delay = 300, schedule = setTimeout, cancel = clearTimeout }) {
@@ -14,7 +16,8 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
  /** 身份及已声明表单快照只隔离响应，父键、条件和权限仍由固定端点验证。 */
  function context() {
   const c = getContext() || {}
-  // 仅生成定义可以选择文本目标父键，普通记录 ID 继续复用原检查。
+  // 仅生成定义可以声明文本父键，数字输入不能冒充文本业务键。
+  const parentId = c.textParent && typeof c.parentId !== 'string' ? null : keyOf(c.parentId) || null
   const parent = c.targetParentId
   const targetParentId = parent == null ? null : c.textTargetParent && typeof parent !== 'string' ? '' : keyOf(parent)
   return {
@@ -22,10 +25,11 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
    endpoint: c.endpoint || '',
    identity: c.identity || '',
    authenticated: c.authenticated !== false,
-   parentId: keyOf(c.parentId) || null,
+   parentId,
    targetParentId,
    requireParent: !!c.requireParent,
    requireTargetParent: !!c.requireTargetParent,
+   textParent: !!c.textParent,
    textTargetParent: !!c.textTargetParent,
    sameParent: !!c.sameParent,
    readonly: !!c.readonly
@@ -36,11 +40,10 @@ export function createRemoteRelationOptions({ request, getContext, onChange = ()
   const c = context()
   if (!fixedEndpoint.test(c.endpoint)) return { c, error: '关系候选尚未编译，保留原值。' }
   if (!c.authenticated) return { c, error: '请先登录后读取关联名称。' }
-  if (c.requireParent && !validId(c.parentId)) return { c, error: '请先保存或选择来源父记录，当前关联保留原值。' }
+  if (c.requireParent && !validParent(c.parentId, c.textParent)) return { c, error: '请先保存或选择来源父记录，当前关联保留原值。' }
   if (c.requireTargetParent) {
    if (c.targetParentId === null && c.sameParent) c.targetParentId = c.parentId
-   const validParent = c.textTargetParent ? !!c.targetParentId?.trim() : validId(c.targetParentId)
-   if (!validParent) return { c, error: '缺少明确的目标父记录，当前关联只读并保留原值。' }
+   if (!validParent(c.targetParentId, c.textTargetParent)) return { c, error: '缺少明确的目标父记录，当前关联只读并保留原值。' }
   }
   return { c, error: '' }
  }

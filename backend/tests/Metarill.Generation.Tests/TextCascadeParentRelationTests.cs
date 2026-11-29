@@ -8,6 +8,51 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class TextCascadeParentRelationTests
 {
+    /// <summary>原远程下拉按实际发布的键读取候选和已选项，来源与目标父范围分别传递。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,false)]
+    [InlineData(0,true)]
+    [InlineData(1,true)]
+    public async Task Original_remote_dropdown_uses_published_text_parent(int storage,bool shared)
+    {
+        var catalog=Catalog(storage,"OnlyNew","list");
+        if(shared)
+        {
+            ScopeTarget(catalog,"81");
+            catalog.ConfigTables.Single(table=>table.Id=="81").IsRongyu=storage;
+            catalog.ConfigColumns.Single(column=>column.Id=="700").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("810");
+        }
+        var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="700");
+        settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        settings.Extra["queryDefaultValue"]=JsonSerializer.SerializeToElement("9007199254740993");
+        const string ns="Example.TextRemoteDropdown";
+        var model=GenerationModel.Create(catalog,ns);
+        var table=model.Tables.Single(item=>item.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        Assert.NotNull(CrossTableReadCompilation.TextSourceParent(model,table,page));
+        var relation=Assert.Single(RelationCompilation.ForPage(model,page),item=>item.SourceColumn.Source.Id=="700");
+        Assert.Equal(shared,relation.SharedTextParent is not null);
+        Assert.Equal(shared,ControlRenderer.RelationContext(page,relation,true).SameParent);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-remote-text-parent");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.True(new ApplicationPackager().Create(catalog,directory,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);
+            var controller=await File.ReadAllTextAsync(Path.Combine(directory,"backend/generated/Controllers/TextrelSourcePage201Controller.g.cs"));
+            Assert.Contains($"[HttpPost(\"{relation.LegacyEndpoint}/page\")]",controller);
+            Assert.Contains($"[HttpPost(\"{relation.LegacyEndpoint}/selected\")]",controller);
+            var probe=NonRedundantApplicationFixture.Start("node",directory);
+            probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"TextParentRemoteDropdownProbe.mjs"));
+            probe.ArgumentList.Add(Path.Combine(directory,"frontend"));
+            probe.ArgumentList.Add(relation.LegacyEndpoint);
+            probe.ArgumentList.Add(shared?"shared":"independent");
+            await NonRedundantApplicationFixture.RunAsync(probe);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+    }
+
     /// <summary>独立字典的原筛选按来源发布的文本父键加载，不把它当作目标字典的父参数。</summary>
     [Theory]
     [InlineData(0,true,false)]

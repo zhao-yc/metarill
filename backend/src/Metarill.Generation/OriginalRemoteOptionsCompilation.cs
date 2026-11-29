@@ -21,7 +21,11 @@ internal static class OriginalRemoteOptionsCompilation
             ["requireParent"]=relation.SourceParents.Count>0,["requireTargetParent"]=relation.TargetParents.Count>0&&!context.ServerDerivedTargetParent,
             ["sameParent"]=context.SameParent,["targetParentField"]=context.TargetParentField,["readonlyField"]=filter?null:column.JsonName+"ReadOnly"
         };
-        if (relation.UsesFunctionTextParent) definition["textTargetParent"] = true;
+        // 来源与目标分别取已发布键；独立字典无需接收来源的文本业务键作为自己的父参数。
+        if (relation.SourceParents.Count > 0 && CrossTableReadCompilation.TextSourceParent(model,source,page) is not null)
+            definition["textParent"] = true;
+        if (relation.UsesFunctionTextParent || context.SameParent && relation.SharedTextParent is not null)
+            definition["textTargetParent"] = true;
         if (RelationConditionsCompilation.HasForms(relation))
         {
             var forms = relation.Conditions!.Forms;
