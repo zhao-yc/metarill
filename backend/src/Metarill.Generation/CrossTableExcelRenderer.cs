@@ -51,11 +51,10 @@ internal static class CrossTableExcelRenderer
     internal static IReadOnlyList<CrossTableExcelAuxiliary> Auxiliaries(TableModel table,IReadOnlyList<CrossTableWriteModel> plans,
         IReadOnlyList<ColumnModel> columns)
     {
-        var imported=columns.Where(column=>CrossTableStorageColumns.IsPlainAuxiliary(column.Source))
-            .Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
+        var imported=columns.Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
         return plans.SelectMany(plan=>plan.Levels.Take(plan.Levels.Count-1).Select((level,index)=>
                 new CrossTableExcelAuxiliary(plan,index,table.Source.IsRongyu==1||MetadataStoragePolicy.IsRelationColumn(level.Id.Source))))
-            .Where(auxiliary=>imported.Contains(auxiliary.Column.Source.Id))
+            .Where(auxiliary=>imported.Contains(auxiliary.Column.Source.Id)&&CrossTableStorageColumns.IsScalarAuxiliary(auxiliary.Column.Source,auxiliary.Index==0))
             .DistinctBy(auxiliary=>auxiliary.Column.Source.Id).ToArray();
     }
 
@@ -247,7 +246,8 @@ internal static class CrossTableExcelRenderer
     }
     /// <summary>复用导入的解析顺序与固定父范围，确认已输出的上级列能还原到同一节点。</summary>
     internal static string VerifyAuxiliaryExports(GenerationModel model,TableModel table,PageModel page,
-        IReadOnlyList<ColumnModel> columns,IReadOnlyDictionary<string,ColumnModel> labels)
+        IReadOnlyList<ColumnModel> columns,IReadOnlyDictionary<string,ColumnModel> labels,
+        IReadOnlyDictionary<string,string> relationCells)
     {
         var auxiliaries=ExportedAuxiliaries(model,table,page,columns).ToDictionary(auxiliary=>auxiliary.Column.Source.Id);
         if(auxiliaries.Count==0)return "";
@@ -287,7 +287,9 @@ internal static class CrossTableExcelRenderer
             }
             if(!auxiliaries.TryGetValue(column.Source.Id,out var auxiliary))continue;
             var id=column.Source.Id;var key=L(column.JsonName);
-            var label=labels.TryGetValue(id,out var display)?$"entity.{display.Property}":$"Convert.ToString(entity.{column.Property},CultureInfo.InvariantCulture)";
+            // 显式下拉按当前授权读取原导出名称，往返校验使用实际写入工作簿的同一值。
+            var label=relationCells.GetValueOrDefault(id)??(labels.TryGetValue(id,out var display)
+                ?$"entity.{display.Property}":$"Convert.ToString(entity.{column.Property},CultureInfo.InvariantCulture)");
             var parent=auxiliary.Index==0?"null":$"context.TryGetValue({L(auxiliary.Plan.Levels[auxiliary.Index-1].Id.JsonName)},out var ancestor)&&ancestor.ValueKind!=JsonValueKind.Null?ancestor.ToString():null";
             result.AppendLine("                {")
                 .AppendLine($"                    var cell={label};var context=inputs.Merge(declared);")

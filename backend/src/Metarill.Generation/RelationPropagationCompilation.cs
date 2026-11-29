@@ -38,9 +38,7 @@ internal static class RelationPropagationCompilation
                         {ScopedSinglePageId=binding.Page.Source.Id}));
                 continue;
             }
-            result.AddRange(ScopedSingleBindings(model,table));
-
-
+            var crossRootLists=new HashSet<string>(StringComparer.Ordinal);
             // 完整写入链定义各级ID／名称归属；不按字段后缀猜目标，也不接受页间冲突定义。
             foreach(var page in table.Pages)foreach(var plan in CrossTableWriteCompilation.ForService(model,table,page))
             {
@@ -48,6 +46,7 @@ internal static class RelationPropagationCompilation
                     (level.Target.Source.IsRongyu==0||FixedPageConditionCompilation.HasAccountVariables(level.Page)))||SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is not null?GlobalPages(plan):null;
                 foreach(var level in plan.Levels)
                 {
+                    if(level.Read.Parent is null&&level.Id.Source.ControlKind=="List")crossRootLists.Add(level.Id.Source.Id);
                     var recursive=FixedPageConditionCompilation.HasLogicalFields(level.Read.Page);
                     result.Add(new(table,level.Id,level.Read.Target,level.Read.Name,level.Name,false,plan.Read.Source.Source.Id,level.Read.Key,level.Read.Target.IsGlobal?level.Read.Page.Source.Id:null)
                     {
@@ -58,6 +57,8 @@ internal static class RelationPropagationCompilation
                     });
                 }
             }
+            // 同一上级下拉已由固定级联计划维护，避免为同一物理名称副本登记第二份关系。
+            result.AddRange(ScopedSingleBindings(model,table,crossRootLists));
         }
         foreach(var group in result.GroupBy(binding=>(binding.Source.Source.Id,binding.Cache.Source.Id)))
             if(group.Select(binding=>(binding.Foreign.Source.Id,binding.Target.Source.Id,binding.Value.Source.Id,binding.Multiple,binding.CrossTableColumnId,binding.CrossTableLevelKey,binding.CrossTablePageId,binding.SelfTreePageId,binding.CrossTableAccountPageId,binding.CrossTableRecursivePageId,binding.ScopedSinglePageId,binding.CheckboxTargetPageId,binding.CheckboxSourceParentId,binding.TargetKey,PagesIdentity(binding.CrossTableGlobalPages))).Distinct().Count()!=1&&!group.All(binding=>SharedCrossTableCompilation.Equivalent(model,group.First(),binding)))throw new InvalidOperationException("同一名称缓存存在相互冲突的页面关系定义，未发布传播计划。");
@@ -65,9 +66,9 @@ internal static class RelationPropagationCompilation
         var physical=bindings.Where(binding=>!Derived(model,binding)).ToArray();var derived=bindings.Where(binding=>Derived(model,binding)).ToArray();if(physical.Length>0)_=RelationMutationPlan.Compile(model.Catalog,Definitions(physical));if(derived.Length>0)DerivedCrossTableCaches.Validate(model.Catalog,Definitions(derived),Definitions(physical));return bindings;
     }
     /// <summary>从原单值外键登记名称副本，由实际固定目标页决定逻辑路径和账号归属。</summary>
-    private static IEnumerable<RelationPropagationBinding> ScopedSingleBindings(GenerationModel model,TableModel table)
+    private static IEnumerable<RelationPropagationBinding> ScopedSingleBindings(GenerationModel model,TableModel table,IReadOnlySet<string> crossRootLists)
     {
-        foreach(var foreign in table.Columns.Where(column=>!column.IsSystem&&column.Source.ControlKind is "List" or "SelectPage"))
+        foreach(var foreign in table.Columns.Where(column=>!column.IsSystem&&!crossRootLists.Contains(column.Source.Id)&&column.Source.ControlKind is "List" or "SelectPage"))
         {
             var target=ForeignValidationRenderer.Target(model,foreign);
             if(target is null)continue;
@@ -168,13 +169,27 @@ internal static class RelationPropagationCompilation
         }
         return pages;
     }
-    /// <summary>冻结多值名称回填所需的备用字段、来源配置及详情开放的物理父字段。</summary>
-    internal static IReadOnlySet<(string Page,string Column)> PublishedMultiCacheProofFields(GenerationModel model,
-        IEnumerable<RelationCacheDefinition> definitions)
+    /// <summary>冻结名称回填所需的备用字段、来源覆盖与候选页可见性。</summary>
+    internal static IReadOnlySet<(string Page,string Column)> PublishedCacheProofFields(GenerationModel model,
+        IEnumerable<RelationCacheDefinition> definitions,out IReadOnlySet<string> rootListPages)
     {
         var fields=new HashSet<(string,string)>();
+        var listPages=new HashSet<string>(StringComparer.Ordinal);
+        rootListPages=listPages;
         foreach(var definition in definitions)
         {
+            if(definition.CrossTableColumnId is not null&&model.Catalog.ConfigColumns.Any(column=>
+                column.Id==definition.ForeignColumnId&&column.ControlKind=="List"))
+            {
+                // 重启后须核对所有来源覆盖、目标页资格和名称可见性，才能重新证明同一根下拉。
+                foreach(var page in model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.SourceTableId))
+                    fields.Add((page.Id,definition.ForeignColumnId));
+                foreach(var page in model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.TargetTableId))
+                {
+                    listPages.Add(page.Id);
+                    fields.Add((page.Id,definition.ValueColumnId));
+                }
+            }
             if(!definition.Multiple)continue;
             var source=model.Tables.Single(table=>table.Source.Id==definition.SourceTableId);
             var relation=source.Columns.Single(column=>column.Source.Id==definition.ForeignColumnId);
@@ -268,9 +283,10 @@ internal static class RelationPropagationCompilation
         scopedTables.UnionWith(definitions.Where(definition=>definition.CheckboxSourceParentId is not null)
             .Select(definition=>definition.SourceTableId));
         var pages=PublishedCascadePages(model,definitions,out var staticMultiPages);
+        var proofFields=PublishedCacheProofFields(model,definitions,out var rootListPages);
         return GenerationMetadataPublisher.ForRelations(model.Catalog,pages,
-            selfTreeNamePages:treePages,nestedTables:scopedTables,multiCacheProofFields:PublishedMultiCacheProofFields(model,definitions),
-            staticMultiPages:staticMultiPages);
+            selfTreeNamePages:treePages,nestedTables:scopedTables,cacheProofFields:proofFields,
+            staticMultiPages:staticMultiPages,rootListPages:rootListPages);
     }
 
     /// <summary>映射按稳定键比较，不把字典引用或插入顺序当作不同权限范围。</summary>

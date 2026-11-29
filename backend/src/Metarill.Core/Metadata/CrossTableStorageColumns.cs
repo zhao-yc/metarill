@@ -11,6 +11,62 @@ public static class CrossTableStorageColumns
     /// <summary>默认输入、文本框和多行输入均只编辑标量ID，不引入独立候选或写入规则。</summary>
     public static bool IsPlainAuxiliary(ColumnMetadata column)=>string.IsNullOrWhiteSpace(column.ControlKind)||
         column.ControlKind is "Text" or "TextArea";
+    /// <summary>根下拉与文本输入可占同一标量存储位，实际目标仍由生成器及回填计划证明。</summary>
+    public static bool IsScalarAuxiliary(ColumnMetadata column,bool root)=>
+        IsPlainAuxiliary(column)||root&&column.ControlKind=="List"&&!string.IsNullOrWhiteSpace(column.LinkConfigTableId);
+
+    /// <summary>只共用明确指向同一项目根字典的下拉。任何额外候选条件或不同页面均保留独立校验。</summary>
+    public static bool MatchesRootList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata column,
+        TableMetadata target,PageMetadata targetPage,ColumnMetadata name)
+    {
+        if(column.ControlKind!="List"||column.LinkConfigTableId!=target.Id||column.ConfigTableId!=source.Id||
+            source.YzProjectId!=catalog.YzProjectId||target.YzProjectId!=catalog.YzProjectId||
+            targetPage.YzProjectId!=catalog.YzProjectId||targetPage.ConfigTableId!=target.Id||
+            GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)||
+            target.IsFunctionTable!=0||target.IsView!=0||name.LogicalType!="string"||
+            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn"))return false;
+        if(!string.IsNullOrWhiteSpace(column.Extra.GetValueOrDefault("joinTable").ToString())||
+            Enabled(column,"isAutoPostBackQuery")||column.Extra.GetValueOrDefault("linkConfigPageId").ToString() is {Length:>0} declared&&declared!=targetPage.Id)return false;
+
+        var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id).ToArray();
+        if(sourcePages.Length==0||!Matches(column.ControlDetail,requireName:true))return false;
+        var uniquePage=catalog.ConfigPages.Count(page=>page.ConfigTableId==target.Id)==1;
+        return sourcePages.All(page=>
+        {
+            var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id)
+                ?.Extra.GetValueOrDefault("controlDetail").ToString();
+            if(!Matches(overlay,requireName:false))return false;
+            var linked=ProjectScopedSingleRelationTarget.ListPageId(catalog,page,column);
+            return linked==targetPage.Id||string.IsNullOrWhiteSpace(linked)&&uniquePage;
+        });
+
+        // 目标和名称按实际声明核对。常量排序可以独立设置，其它候选约束不能借级联绕开。
+        bool Matches(string? detail,bool requireName)
+        {
+            if(string.IsNullOrWhiteSpace(detail))return !requireName||name.ColumnName=="name";
+            using var json=JsonDocument.Parse(detail);
+            if(json.RootElement.ValueKind!=JsonValueKind.Object)return false;
+            var seen=new HashSet<string>(StringComparer.Ordinal);var explicitName=false;
+            foreach(var item in json.RootElement.EnumerateObject())
+            {
+                if(!seen.Add(item.Name)||item.Value.ValueKind is not(JsonValueKind.String or JsonValueKind.Null))return false;
+                var value=item.Value.GetString()??"";
+                if(item.Name=="nameField"&&value.Length>0)explicitName=true;
+                if(item.Name switch
+                {
+                    "tableId"=>value.Length>0&&value!=target.Id,
+                    "table"=>value.Length>0&&value!=target.TableName,
+                    "pageId"=>value.Length>0&&value!=targetPage.Id,
+                    "nameField"=>value.Length>0&&value!=name.ColumnName,
+                    "whereSql"=>!string.IsNullOrWhiteSpace(value),
+                    "orderBy"=>false,
+                    _=>true
+                })return false;
+            }
+            return !requireName||explicitName||name.ColumnName=="name";
+        }
+    }
+
     /// <summary>页面可配置显示和候选顺序，实际节点与父字段仍使用表级固定定义。</summary>
     public static bool KeepsDefinition(string tableDetail, string? pageDetail)
     {

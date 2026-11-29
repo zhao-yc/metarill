@@ -61,7 +61,7 @@ internal static class SharedCrossTableCompilation
                         var id=table.Columns.SingleOrDefault(c=>c.Source.ColumnName==level.Prefix+"_id");var name=table.Columns.SingleOrDefault(c=>c.Source.ColumnName==level.Prefix+"_name");
                         if(id is null||name is null||id.IsSystem||name.IsSystem||id.Type is not("string?" or "long?")||name.Type!="string?"||id.IsJsonArray||name.IsJsonArray||id.Source.IsVirtualColumn!=0||name.Source.IsVirtualColumn!=0||!storage.IsPhysical(id.Source)||(table.Source.IsRongyu==1?!storage.IsPhysical(name.Source):storage.Kind(name.Source)!=MetadataFieldStorage.RelationDisplay)||GenerationModel.Enabled(id.Source.Extra,"isJoinColumn"))throw new InvalidOperationException("共享级联要求明确的物理标量ID和缓存。");
                         if(level.TextKey&&id.Type!="string?")throw new InvalidOperationException("共享文本业务键需要真实文本来源字段。");
-                        if(id.Source.Id!=control.Source.Id&&!CrossTableStorageColumns.IsPlainAuxiliary(id.Source)&&!(id.Source.ControlKind=="CascadeTree"&&ids.Contains(id.Source.Id)))throw new InvalidOperationException("共享辅助ID有其它独立控件规则。");
+                        if(id.Source.Id!=control.Source.Id&&!CrossTableWriteCompilation.SupportsAuxiliary(model,table,level,id)&&!(id.Source.ControlKind=="CascadeTree"&&ids.Contains(id.Source.Id)))throw new InvalidOperationException("共享辅助ID有其它独立控件规则。");
                         if(id.Source.LinkConfigTableId.Length>0&&id.Source.LinkConfigTableId!=level.Target.Source.Id)throw new InvalidOperationException("共享辅助ID关联表不一致。");
                         if(level.DerivedName&&level.Target.Source.Id!=table.Source.Id)
                         {

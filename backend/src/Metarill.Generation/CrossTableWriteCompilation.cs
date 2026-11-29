@@ -7,6 +7,12 @@ internal sealed record CrossTableWriteResult(CrossTableWriteModel? Definition,st
 /// <summary>以同一读取链证明各级物理列归属，生成ID输入及只读名称，不增加页面布局字段。</summary>
 internal static class CrossTableWriteCompilation
 {
+    /// <summary>根下拉和级联共用同一主键与候选页，附加候选范围不能被跳过。</summary>
+    internal static bool SupportsAuxiliary(GenerationModel model,TableModel owner,CrossTableLevelModel level,ColumnModel column)=>
+        CrossTableStorageColumns.IsPlainAuxiliary(column.Source)||
+        level.Parent is null&&level.AlternateKey is null&&CrossTableStorageColumns.MatchesRootList(
+            model.Catalog,owner.Source,column.Source,level.Target.Source,level.Page.Source,level.Name.Source);
+
     /// <summary>隐藏控件也在默认值、复制和钩子更新后执行，不能靠页面隐藏绕过规则。</summary>
     internal static IReadOnlyList<CrossTableWriteModel> ForService(GenerationModel model,TableModel table,PageModel page)=>table.Columns.Where(column=>column.Source.ControlKind=="CascadeTree").Select(column=>Resolve(model,table,page,column).Definition).OfType<CrossTableWriteModel>().ToArray();
     /// <summary>来源目标重叠由写后图状态协调；冲突列、系统字段及共享辅助列保留写门禁。</summary>
@@ -22,7 +28,7 @@ internal static class CrossTableWriteCompilation
             var id=table.Columns.SingleOrDefault(column=>column.Source.ColumnName==level.Prefix+"_id");var name=table.Columns.SingleOrDefault(column=>column.Source.ColumnName==level.Prefix+"_name");
             if(id is null||name is null||id.IsSystem||name.IsSystem||id.Type is not("string?" or "long?")||name.Type!="string?"||id.IsJsonArray||name.IsJsonArray||!physical.IsPhysical(id.Source)||(table.Source.IsRongyu==1?!physical.IsPhysical(name.Source):physical.IsPhysical(name.Source))||GenerationModel.Enabled(id.Source.Extra,"isJoinColumn"))return Gap("各级ID/名称必须有可证明的非系统物理标量，显式冲突不能覆盖。");
             if(level.TextKey&&id.Type!="string?")return Gap("文本业务键需要同层文本来源字段。");
-            if(id.Source.Id!=source.Source.Id&&!CrossTableStorageColumns.IsPlainAuxiliary(id.Source))return Gap("辅助ID的独立控件规则需要协调。");
+            if(id.Source.Id!=source.Source.Id&&!SupportsAuxiliary(model,table,level,id))return Gap("辅助ID的独立控件规则需要协调。");
             if(!string.IsNullOrWhiteSpace(id.Source.LinkConfigTableId)&&id.Source.LinkConfigTableId!=level.Target.Source.Id)return Gap("来源辅助ID关联表不一致。");result.Add(new(level,id,name));
         }
         var fields=result.SelectMany(level=>new[]{level.Id.Source.ColumnName,level.Name.Source.ColumnName}).ToHashSet(StringComparer.Ordinal);

@@ -47,10 +47,11 @@ public sealed partial class {{page.Name}}ImportRequest
         if (!Enabled(page)) return "";
         if (Mode(page) == "custom") throw new InvalidOperationException("定制导入需要手写 Business 入口，不能自动生成普通导入。");
         var columns = Columns(page);
-        var relations = RelationCompilation.ForPage(model, page, forExcel: true)
-            .Where(relation => columns.Contains(relation.SourceColumn)).ToDictionary(relation => relation.SourceColumn);
         var plans=CrossTableWriteCompilation.ForService(model,table,page);
         var auxiliaries=CrossTableExcelRenderer.Auxiliaries(table,plans,columns).ToDictionary(auxiliary=>auxiliary.Column.Source.Id);
+        var relations = RelationCompilation.ForPage(model, page, forExcel: true)
+            .Where(relation=>columns.Contains(relation.SourceColumn)&&!auxiliaries.ContainsKey(relation.SourceColumn.Source.Id))
+            .ToDictionary(relation=>relation.SourceColumn);
         var crosses=CrossImportPlans(table,plans,columns);
         var hasCross=crosses.Count>0;
         var hiddenSlots=CrossTableExcelRenderer.HiddenImportSlots(model,table,page);

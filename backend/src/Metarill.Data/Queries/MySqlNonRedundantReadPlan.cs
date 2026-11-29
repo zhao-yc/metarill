@@ -674,7 +674,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     var joinedName=target.IsRongyu==0&&storage[target.Id].Kind(value)==MetadataFieldStorage.Join;
                     var joinedCross=joinedName&&refresh.CrossTableColumnId is not null;
                     var joinedTree=joinedName&&refresh.SelfTreePageId is not null&&!GlobalCrossTableTarget.Declared(target);
-                    if(crossGlobal||joinedCross)_=CrossTableCacheProof.Require(catalog,table,foreign,target,value,column!,refresh,refreshMultiples);
+                    var crossRootList=refresh.CrossTableColumnId is not null&&foreign.ControlKind=="List";
+                    if(crossGlobal||joinedCross||crossRootList)_=CrossTableCacheProof.Require(catalog,table,foreign,target,value,column!,refresh,refreshMultiples);
                     var pageId=refresh.SelfTreePageId??(crossGlobal&&(target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType))&&
                         refresh.CrossTableAccountPageId is null?refresh.CrossTablePageId:null);
                     var publishedPage=pageId is null?null:catalog.ConfigPages.Single(page=>page.Id==pageId);
@@ -686,12 +687,13 @@ public static partial class MySqlNonRedundantReadCompiler
                     var joinPage=joinedTree?null:publishedPage;
                     var treeKey=foreign.ControlKind=="CascadeTree"&&IsSelfTreeLabel(foreign,name)?SelfTreeCache.AlternateKey(catalog,target,foreign):null;
                     var crossKey=CrossTableCacheProof.AlternateKey(catalog,target,refresh);
-                    // 业务键传播和整表回填沿同一候选页，普通全局字符串名称也要执行固定条件。
-                    if(crossKey is not null&&account is null)
+                    // 业务键和根下拉的名称回填沿同一候选页，执行原字典的固定条件。
+                    if((crossKey is not null||crossRootList)&&account is null)
                         joinPage=crossGlobal
                             ?catalog.ConfigPages.Single(page=>page.Id==refresh.CrossTablePageId&&page.ConfigTableId==target.Id)
                             :CrossTableCacheProof.NamePage(catalog,target,value,refresh).Page;
-                    var targetAlias=Join(alias,foreign,target,id.Sql,id.Type,crossGlobal||joinPage is not null,cachePage:joinPage,account:account,targetKey:treeKey?.ColumnName??crossKey?.ColumnName,reverseAlternate:crossKey is not null);
+                    var targetAlias=Join(alias,foreign,target,id.Sql,id.Type,crossGlobal||joinPage is not null,cachePage:joinPage,account:account,
+                        scopedCacheLink:crossRootList,targetKey:treeKey?.ColumnName??crossKey?.ColumnName,reverseAlternate:crossKey is not null);
                     CascadeCacheOwner? nameOwner=null;
                     // 旧项目内纯物理联接定义可以没有目标页，仍沿原项目及物理终点校验。
                     if((joinedCross||joinedTree)&&(crossGlobal||catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id)))
@@ -985,7 +987,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var globalSourceParent=!global&&refreshFields is not null&&ownerAlias==rootAlias&&
                 GlobalCachedRelationSource.RowProjectSelfTreeParentPages(catalog,root,relation).Count>0;
             if(globalSourceParent)publishedPage=GlobalSingleRelationTarget.RequireProjectParent(catalog,root,relation,target).Page;
-            var projectParent=globalSourceParent||!global&&targetKey is not null&&publishedPage is not null;
+            var projectParent=globalSourceParent||!global&&(targetKey is not null||scopedCacheLink)&&publishedPage is not null;
             if(global&&!validatedCrossGlobal)
             {
                 var owner=tables[relation.ConfigTableId];
