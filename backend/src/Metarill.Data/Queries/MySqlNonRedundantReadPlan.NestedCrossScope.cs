@@ -1569,11 +1569,14 @@ public static partial class MySqlNonRedundantReadCompiler
             return string.Join(" AND ",predicates);
         }
 
+        private int singlePhysicalParentScopeCount;
+
         /// <summary>项目内和全局父均要求来源和目标实际父键相同；全局父再执行唯一发布页范围。</summary>
         private string SinglePhysicalParentCondition(TableMetadata source,string owner,string targetAlias,
             MultiTargetParentScope parent,ColumnMetadata binding,CascadeCacheOwner? cacheOwner=null,string? sourceParent=null,string? sourceFrom=null)
         {
-            var parentAlias=aliasPrefix+"single_parent_"+targetAlias;
+            // 同一联接可能分别参与显示和筛选，每条父范围须有独立的 SQL 参数名。
+            var parentAlias=aliasPrefix+"single_parent_"+targetAlias+"_"+singlePhysicalParentScopeCount++;
             var sourceKey=sourceParent??owner+"."+Q(binding.ColumnName);
             var targetKey=targetAlias+"."+Q(parent.Target.ColumnName);
             var primary=parentAlias+".`id`";

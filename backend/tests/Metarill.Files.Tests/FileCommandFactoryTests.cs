@@ -4,6 +4,7 @@ using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Files;
 using Metarill.Runtime.Persistence;
 using MySqlConnector;
@@ -1386,6 +1387,20 @@ public sealed class FileCommandFactoryTests
         Assert.Throws<NotSupportedException>(()=>FileReferenceScope.CompilePage(catalog,child,page));
     }
 
+    /// <summary>组合投影编译两处父范围时各自绑定实际发布页的 SQL 参数。</summary>
+    [Fact]
+    public void Published_global_physical_file_parent_compiles_combined_dictionary_projection()
+    {
+        var catalog=RecordBoundFileParentCatalog("stored",false,"string",true);
+        catalog.ConfigPages.Single(page=>page.Id=="101").Extra["type"]=System.Text.Json.JsonSerializer.SerializeToElement(1);
+        var plan=NonRedundantReads.CompileProjectPage(catalog,"5",
+            ["attachments","division_id","owner_id","scope_label","id","division_name","owner_name"],
+            ["yz_project_id","owner_id","id"],[],
+            [new("57","701"){SourcePageId="501",ControlSourcePageId="501"},
+                new("53","101","57"){SourcePageId="501",ControlSourcePageId="501"}]);
+        Assert.Equal("string",plan.OutputTypes["owner_name"]);
+    }
+
     /// <summary>受保护下载和引用写入只绑定已存业务值，拒绝不匹配的实际值和伪造的提交值。</summary>
     [Theory]
     [InlineData("stored",false)]
@@ -1398,11 +1413,17 @@ public sealed class FileCommandFactoryTests
     [InlineData("joined",true,"int64",true)]
     [InlineData("tree",false,"string",true)]
     [InlineData("cross",true,"int64",true)]
+    [InlineData("stored",false,"string",true,true)]
+    [InlineData("joined",true,"int64",true,true)]
+    [InlineData("tree",false,"string",true,true)]
+    [InlineData("cross",true,"int64",true,true)]
     public async Task Published_global_physical_file_parent_uses_stored_form_values(string mode,bool nested,string? upperType=null,
-        bool pageUpper=false)
+        bool pageUpper=false,bool selectionPage=false)
     {
         const long id=9007199254740993,upperId=9007199254740995,recordId=71,fileId=81;
         var catalog=RecordBoundFileParentCatalog(mode,nested,upperType,pageUpper);
+        if(selectionPage)
+            catalog.ConfigPages.Single(item=>item.Id=="101").Extra["type"]=System.Text.Json.JsonSerializer.SerializeToElement(1);
         var registry=new FileMetadataContext([catalog]);
         var frozen=Assert.Single(registry.Catalogs);
         var page=frozen.ConfigPages.Single(item=>item.Id=="501");
