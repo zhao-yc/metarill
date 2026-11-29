@@ -4,6 +4,7 @@ using Metarill.Core.Contracts;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Data.Queries;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -508,6 +509,130 @@ public sealed class SelectionNameFilterCompilationTests
 
     /// <summary>只渲染生成查询，不执行命令。</summary>
     private static string FilterSql<T>(object query) where T:class => ((FreeSql.ISelect<T>)query).ToSql("1");
+
+    /// <summary>仅作为原列表筛选发布的关系，使用真实名称路径，无需把关联ID或名称加入记录。</summary>
+    [Theory]
+    [InlineData(false,0)]
+    [InlineData(false,1)]
+    [InlineData(true,0)]
+    [InlineData(true,1)]
+    public async Task Filter_only_selection_uses_proven_name_without_record_projection(bool multiple,int storage)
+    {
+        const string ns="Example.SelectionOnlyFilter";
+        var catalog=RedundantMultiNameCacheTests.Published(multiple?GeneratedMultiSelectContractTests.Catalog():RelationOptionsContractTests.Catalog());
+        var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        var sourceTable=catalog.ConfigTables.Single(table=>table.Id=="2");
+        sourceTable.IsRongyu=storage;
+        if(!multiple)
+        {
+            source.ControlKind="SelectPage";
+            source.ControlDetail="""{"pageId":"301","nameField":"name"}""";
+            catalog.ConfigPages.Single(page=>page.Id=="301").Extra["type"]=JsonSerializer.SerializeToElement(1);
+            if(storage==1)
+                catalog.ConfigColumns.Add(new() {Id="27",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="target_name",LogicalType="string",
+                    Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("target.name")}});
+        }
+        if(multiple&&storage==0)
+        {
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="27");
+            catalog.ConfigColumns.RemoveAll(column=>column.Id=="27");
+        }
+        var sourceField=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="25");
+        sourceField.IsShow=sourceField.IsEdit=0;
+        sourceField.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        foreach(var display in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="27"))
+            display.IsShow=display.IsEdit=0;
+        var model=GenerationModel.Create(catalog,ns);
+        var table=model.Tables.Single(item=>item.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        var key=multiple?"targetNames":"targetName";
+        var plan=SelectionNameFilterCompilation.ForPage(model,table,page);
+        Assert.Empty(plan.Gaps);
+        var binding=Assert.Single(plan.Bindings);
+        Assert.Equal(key,binding.FilterKey);
+        Assert.Equal((multiple,storage) switch
+        {
+            (false,0)=>SelectionNameFilterKind.JoinedScalarLike,
+            (false,1)=>SelectionNameFilterKind.ScalarLike,
+            (true,0)=>SelectionNameFilterKind.JoinedJsonArrayAnyLike,
+            _=>SelectionNameFilterKind.JsonArrayAnyLike
+        },binding.Kind);
+        var list=OriginalUniappListRenderer.Render(model,table,page);
+        Assert.Contains($"v-model='filters.{key}'",list);
+        var files=BackendRenderer.Render(model).ToDictionary(file=>file.Path,file=>file.Content);
+        var dto=files[$"DTOs/{page.Name}Requests.g.cs"];
+        var vo=files[$"VOs/{page.Name}Vo.g.cs"];
+        Assert.DoesNotContain($" {binding.Source.Property} {{",dto);
+        Assert.DoesNotContain($" {binding.Source.Property} {{",vo);
+        Assert.DoesNotContain($" {binding.StorageColumn.Property} {{",vo);
+        Assert.Contains($"case \"{key}\":",files[$"Services/{table.Name}Service.g.cs"]);
+        Assert.DoesNotContain(GenerationCapabilityAudit.Collect(model),gap=>gap.Usage=="filter"&&gap.Column==source.ColumnName);
+        var columnName=binding.StorageColumn.Source.ColumnName;
+        if(storage==0)
+        {
+            var read=NonRedundantReadCompilation.ForPage(model,table,page);
+            Assert.Contains(columnName,read.Dependencies);
+            Assert.DoesNotContain(columnName,read.ReadOutputs);
+        }
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-filter-only-selection");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var serviceType=assembly.GetType($"{ns}.Generated.Services.{table.Name}Service",true)!;
+            var actor=new RuntimeActor(8,"离线名称筛选",false,catalog.YzProjectId,"5");
+            const string searchText="筛选_'%";
+            var request=new PageRequest{ParentId="71",Filters=new(){[key]=JsonSerializer.SerializeToElement(searchText)}};
+            if(storage==0)
+            {
+                var filters=Assert.IsType<List<FixedReadFilter>>(serviceType.GetMethod("ReadFilters201",BindingFlags.Static|BindingFlags.NonPublic)!
+                    .Invoke(null,[request,actor]));
+                var filter=Assert.Single(filters,item=>item.Field==columnName);
+                Assert.Equal(multiple?FixedReadComparison.JsonArrayAnyContains:FixedReadComparison.Contains,filter.Comparison);
+                Assert.Equal(searchText,filter.Value);
+            }
+            else
+            {
+                using var orm=new FreeSql.FreeSqlBuilder().UseConnectionFactory(FreeSql.DataType.MySql,
+                    ()=>throw new InvalidOperationException("离线名称筛选不连接数据库。")).UseAutoSyncStructure(false).Build();
+                using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Database=offline;User ID=unused;"},orm);
+                var mapper=Activator.CreateInstance(assembly.GetType($"{ns}.Generated.Mappers.{table.Name}Mapper",true)!,session)!;
+                var arguments=new object?[serviceType.GetConstructors().Single().GetParameters().Length];
+                arguments[0]=session;arguments[1]=mapper;arguments[2]=new SnowflakeIdGenerator(845);arguments[3]=Array.Empty<IRecordMutationObserver>();
+                var service=Activator.CreateInstance(serviceType,arguments)!;
+                var query=serviceType.GetMethod("Query201",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(service,[request,actor])!;
+                var entity=assembly.GetType($"{ns}.Generated.Entities.{table.Name}",true)!;
+                var sql=(string)typeof(SelectionNameFilterCompilationTests).GetMethod(nameof(FilterSql),BindingFlags.Static|BindingFlags.NonPublic)!
+                    .MakeGenericMethod(entity).Invoke(null,[query])!;
+                Assert.Contains($"`{columnName}`",sql);
+                Assert.Contains(multiple?"JSON_SEARCH":"LIKE",sql,StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("筛选_",sql);
+            }
+        }
+        finally
+        {
+            if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);
+        }
+
+        if(storage==1&&!multiple)
+        {
+            // 同名普通列不具备已发布关系的维护证明，不能作为隐藏名称开放。
+            catalog.ConfigColumns.Single(column=>column.Id=="27").Extra.Clear();
+            var unmanagedModel=GenerationModel.Create(catalog,ns);
+            var unmanagedTable=unmanagedModel.Tables.Single(item=>item.Source.Id=="2");
+            var unmanaged=SelectionNameFilterCompilation.ForPage(unmanagedModel,unmanagedTable,Assert.Single(unmanagedTable.Pages));
+            Assert.Empty(unmanaged.Bindings);
+            Assert.Single(unmanaged.Gaps);
+        }
+
+        // 去掉显式筛选授权后，辅助名称不能单独进入查询。
+        sourceField.Extra.Remove("isSearch");
+        model=GenerationModel.Create(catalog,ns);
+        table=model.Tables.Single(item=>item.Source.Id=="2");
+        Assert.Empty(SelectionNameFilterCompilation.ForPage(model,table,Assert.Single(table.Pages)).Bindings);
+    }
 
     /// <summary>多选按已证明Names列给出JSON数组绑定，没有方言不得退成序列化文本LIKE。</summary>
     [Fact]

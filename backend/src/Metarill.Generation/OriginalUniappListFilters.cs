@@ -19,6 +19,9 @@ internal static partial class OriginalUniappListRenderer
         // 只下发本页实际生成的远程候选数组，退出清理不猜测实体属性。
         var optionFields = new List<string>();var remoteOptions = new List<string>();
         var checkboxOptions = new List<CheckboxOptionScope>();
+        // 原名称输入框与查询使用同一个已编译的键，包括未进入列表投影的自动名称。
+        var nameFilters = SelectionNameFilterCompilation.ForPage(model, table, page).Bindings
+            .ToDictionary(binding => binding.Source.Source.Id, binding => binding.FilterKey, StringComparer.Ordinal);
         foreach (var column in page.Searchable)
         {
             var field = Field(model, page, column); var key = column.JsonName;
@@ -59,7 +62,9 @@ internal static partial class OriginalUniappListRenderer
                 defaults.Append(CheckboxDefault(table,column,kind,value,standardBoolean,kind=="MultiCheckBoxDatabase"&&scope is not null));
                 continue;
             }
-            var inputKey = kind is "SelectPage" or "MultiSelectPage" ? RelationName(model, page, table, column) : key;
+            var inputKey = kind is "SelectPage" or "MultiSelectPage"
+                ? nameFilters.TryGetValue(column.Source.Id, out var nameKey) ? nameKey : RelationName(model, page, table, column)
+                : key;
             var color = Html(model.Catalog.PrimaryColor);
             switch (kind)
             {

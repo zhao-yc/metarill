@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
 
 namespace Metarill.Generation;
 
@@ -33,11 +34,12 @@ internal static class SelectionNameFilterCompilation
                 var definition=SelectionControlDefinition.Resolve(source,settings);var baseline=SelectionControlDefinition.Resolve(source,null);
                 var changedName=definition.NameField!=baseline.NameField;
                 var multiple=source.Source.ControlKind=="MultiSelectPage";
+                var filterOnly=!page.Readable.Any(column=>column.Source.Id==source.Source.Id);
                 if(changedName&&table.Source.IsRongyu!=0&&!multiple)
                 {Gap("页级nameField改变了稳定辅助列取值，尚未建立同页读取计划。");continue;}
                 if(multiple)
                 {
-                    var resolved=MultiSelectCompilation.Resolve(model,table,page,source);
+                    var resolved=MultiSelectCompilation.Resolve(model,table,page,source,forService:filterOnly);
                     if(resolved.Definition is not {} multi)
                     {Gap(resolved.Reason??"多选名称未绑定同一关系。");continue;}
                     // 冗余多页可以有各自已证明的缓存列；名称筛选复用原列表的实际显示属性。
@@ -73,8 +75,15 @@ internal static class SelectionNameFilterCompilation
                     NonRedundantSelectionCompilation.IsDisplay(source,storage,name)&&
                     NonRedundantReadCompilation.Physical(model,table,storage)&&
                     HasPublishedCacheTarget(model,table,source,target,targetPage,name);
-                if(storage.Type!="string?"&&!typedStorage||storage.Source.IsVirtualColumn!=0||!readable||joinedCache&&!scopedCache)
-                {Gap("辅助名称必须为本页可读的已证明名称列。");continue;}
+                // 仅筛选时，只允许参与固定联接或已有维护证明的名称；名称不进入记录投影。
+                var provenFilterOnly=filterOnly&&(table.Source.IsRongyu==0||multiple||scopedCache||typedStorage);
+                if(filterOnly&&(ExactDataManageValues.IsSensitiveField(name.Source.ColumnName)||
+                    ExactDataManageValues.IsSensitiveField(storage.Source.ColumnName)||
+                    ManagerCredentialCompilation.IsCredential(target,name)||ManagerCredentialCompilation.IsCredential(table,storage)))
+                {Gap("名称筛选不可引用敏感字段。");continue;}
+                if(storage.Type!="string?"&&!typedStorage||storage.Source.IsVirtualColumn!=0||
+                    (!readable&&!provenFilterOnly)||joinedCache&&!scopedCache)
+                {Gap("辅助名称必须在本页开放读取，或由仅筛选的关系证明。");continue;}
                 SelectionNameFilterKind kind;
                 if(table.Source.IsRongyu==0)
                 {
