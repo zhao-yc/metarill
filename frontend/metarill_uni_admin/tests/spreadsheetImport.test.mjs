@@ -5,19 +5,22 @@ import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import * as XLSX from 'xlsx'
 import * as relationRuntime from '../common/yzp_runtime/relationReadValues.js'
+import { spreadsheetDecimalCells } from '../common/yzp_runtime/spreadsheetDecimalImport.js'
 
 const source = await readFile(new URL('../common/yzp_runtime/yzp-runtime.js', import.meta.url), 'utf8')
+const rules = await readFile(new URL('../common/yzp_runtime/buttonVisibleRule.js', import.meta.url), 'utf8')
+const decimalFormValue = new Function(rules.replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '') + ';return decimalFormValue')()
 
 /** 使用升级后的真实 SheetJS，模拟浏览器选文件/读取事件并执行原共享导入方法。 */
-function chooseImportFile(binary, extension) {
+function chooseImportFile(binary, extension, decimalHeaders = []) {
  const selections = [], errors = [], choices = []
- const context = { ...relationRuntime, XLSX, Blob, console: { error: (...args) => errors.push(args) },
+ const context = { ...relationRuntime, spreadsheetDecimalCells, decimalFormValue, XLSX, Blob, console: { error: (...args) => errors.push(args) },
   FileReader: class {
    readAsBinaryString(blob) { assert.ok(blob instanceof Blob); this.onload({ target: { result: binary } }) }
   },
   uni: { chooseFile: options => { choices.push(options); options.success({ tempFiles: [{ path: '模拟浏览器文件', name: '导入.' + extension }] }) } } }
  vm.runInNewContext(source.slice(source.indexOf('const TAB_BAR_PAGES')).replace('export default yzp;', 'globalThis.runtime = yzp;'), context)
- context.runtime.chooseImportFile(rows => selections.push(rows))
+ context.runtime.chooseImportFile(rows => selections.push(rows), [], decimalHeaders)
  return { selections, errors, choices }
 }
 
@@ -40,7 +43,7 @@ function workbook() {
 
 for (const [bookType, extension] of [['xlsx', 'xlsx'], ['biff8', 'xls']]) {
  test(`实际${extension}导入保留中文、数值、布尔、日期、省略空单元格和首表选择`, () => {
-  const f = chooseImportFile(XLSX.write(workbook(), { bookType, type: 'binary' }), extension)
+  const f = chooseImportFile(XLSX.write(workbook(), { bookType, type: 'binary' }), extension, extension === 'xls' ? ['金额'] : [])
   assert.deepEqual(f.errors, []); assert.equal(f.selections.length, 1); const rows = f.selections[0]
   assert.equal(rows.length, 2); assert.equal(rows[0].姓名, '客户甲'); assert.equal(rows[0].金额, 12.5); assert.equal(rows[0].启用, true); assert.equal(Object.hasOwn(rows[0], '备注'), false)
   assert.equal(rows[1].金额, 0); assert.equal(rows[1].启用, false); assert.equal(rows[1].备注, '保留备注')
@@ -54,6 +57,19 @@ test('实际UTF8 CSV导入保留中文、零值、引号内逗号与原选择回
  const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['姓名', '金额', '备注'], ['客户甲', 0, '包含,逗号'], ['客户乙', 12.5, '中文备注']]), '数据')
  const f = chooseImportFile(XLSX.write(book, { bookType: 'csv', type: 'binary' }), 'csv')
  assert.deepEqual(f.errors, []); assert.equal(f.selections.length, 1); assert.deepEqual(f.selections[0], [{ 姓名: '客户甲', 金额: 0, 备注: '包含,逗号' }, { 姓名: '客户乙', 金额: 12.5, 备注: '中文备注' }])
+})
+
+test('标准 CSV 小数保留高精度和下溢输入，普通数值和未授权列沿用原类型', () => {
+ const text = '\ufeff姓名,金额,测量值,备注\r\n甲,"12345678901234567890.12345678",12.5,"包含,逗号"\r\n乙,1e-29,0,\r\n丙,12.5,7,普通金额\r\n丁,,2,空值\r\n戊,1e-400,3,浏览器下溢\r\n'
+ const f = chooseImportFile(Buffer.from(text, 'utf8').toString('binary'), 'csv', ['金额'])
+ assert.deepEqual(f.errors, [])
+ assert.deepEqual(f.selections[0], [
+  { 姓名: '甲', 金额: '12345678901234567890.12345678', 测量值: 12.5, 备注: '包含,逗号' },
+  { 姓名: '乙', 金额: '1e-29', 测量值: 0 },
+  { 姓名: '丙', 金额: 12.5, 测量值: 7, 备注: '普通金额' },
+  { 姓名: '丁', 测量值: 2, 备注: '空值' },
+  { 姓名: '戊', 金额: '1e-400', 测量值: 3, 备注: '浏览器下溢' }
+ ])
 })
 
 test('损坏的实际Excel文件不调用导入回调，错误沿用原处理流程', () => {

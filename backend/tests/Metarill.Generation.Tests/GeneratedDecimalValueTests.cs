@@ -22,6 +22,8 @@ public sealed class GeneratedDecimalValueTests
         try
         {
             new CSharpGenerator().Generate(catalog, Path.Combine(root, "generated"), Namespace);
+            var list = await File.ReadAllTextAsync(Path.Combine(root, "generated/frontend/pages/yzp/customer-list-101.vue"));
+            Assert.Contains("},[]," + JsonSerializer.Serialize(new[] { "金额" }) + ");}", list);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
             using var run = new GeneratedMutationGuardRun(assembly);
             var service = run.Service([]);
@@ -48,11 +50,40 @@ public sealed class GeneratedDecimalValueTests
             Assert.Contains("金额", failure.Message);
             Assert.DoesNotContain("write:Insert", run.Trace);
             Assert.Contains("rollback", run.Trace);
+
+            var rows = await ReadOriginalCsv(root);
+            var parse = service.GetType().GetMethod("ParseImport101Async", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var parsed = (Task)parse.Invoke(service, [rows[0], null, run.Actor, CancellationToken.None])!;
+            await parsed;
+            var values = Assert.IsAssignableFrom<IReadOnlyDictionary<string, JsonElement>>(parsed.GetType().GetProperty("Result")!.GetValue(parsed));
+            Assert.Equal(12345678901234567890.12345678m, values["amount"].Deserialize<decimal>(JsonDefaults.Options));
+            var outOfRange = JsonSerializer.Deserialize(JsonSerializer.Serialize(new { requestJson = new[] { rows[1] } }), dto, JsonDefaults.Options)!;
+            var underflow = await Assert.ThrowsAsync<PageImportException>(async () =>
+                await (Task)import.Invoke(service, [outOfRange, run.Actor, CancellationToken.None])!);
+            Assert.Contains("金额", underflow.Message);
+            Assert.DoesNotContain("write:Insert", run.Trace);
         }
         finally
         {
             if (Directory.Exists(root)) await TestDirectoryCleanup.DeleteAsync(root, boundary);
         }
+    }
+
+    /// <summary>原文件选择回调生成实际请求行，避免夹具提前把数值转换成 JavaScript Number。</summary>
+    private static async Task<JsonElement> ReadOriginalCsv(string output)
+    {
+        var csv = Path.Combine(output, "decimal.csv");
+        await File.WriteAllTextAsync(csv, "名称,金额\r\n精确,12345678901234567890.12345678\r\n下溢,1e-29\r\n", new System.Text.UTF8Encoding(true));
+        var expected = Path.Combine(output, "expected.json");
+        await File.WriteAllTextAsync(expected, """[{"名称":"精确","金额":"12345678901234567890.12345678"},{"名称":"下溢","金额":"1e-29"}]""");
+        var actual = Path.Combine(output, "callback.json");
+        var source = NonRedundantApplicationFixture.Root();
+        var start = NonRedundantApplicationFixture.Start(Environment.GetEnvironmentVariable("NODE_HOST_PATH") ?? "node", source);
+        start.Environment["METARILL_EXCEL_DECIMAL_HEADERS"] = """["金额"]""";
+        foreach (var argument in new[] { Path.Combine(source, "backend/tests/Metarill.Generation.Tests/OriginalExcelImportProbe.mjs"), source, csv, expected, actual })
+            start.ArgumentList.Add(argument);
+        await NonRedundantApplicationFixture.RunAsync(start);
+        return JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(actual));
     }
 
     [Fact]

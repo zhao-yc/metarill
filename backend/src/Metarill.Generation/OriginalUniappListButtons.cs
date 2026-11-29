@@ -26,13 +26,14 @@ internal static partial class OriginalUniappListRenderer
         if (ImportRenderer.Enabled(page))
         {
             markup.Append("<button size='mini' @click='initImport'>导入</button>");
-            // 只向标准导入传递后端的 TIME 白名单，手写导入和无 TIME 的页面继续用原调用参数。
-            var timeHeaders = ImportRenderer.Mode(page) == "custom"
-                ? []
-                : ImportRenderer.Columns(page).Where(column => column.Type == "TimeSpan?").Select(ImportRenderer.Header).ToArray();
+            // 精度处理只用标准导入实际声明的列。保留无精度列页面的既有调用参数。
+            var columns = ImportRenderer.Mode(page) == "custom" ? [] : ImportRenderer.Columns(page);
+            var timeHeaders = columns.Where(column => column.Type == "TimeSpan?").Select(ImportRenderer.Header).ToArray();
+            var decimalHeaders = columns.Where(column => column.Type == "decimal?").Select(ImportRenderer.Header).ToArray();
             methods.Append("initImport(){var that=this;yzp.chooseImportFile(function(importData){yzp.request({url:").Append(J(endpoint+"/importDatas"+page.Source.Id))
                 .Append(",data:{parentId:that.parent_id,requestJson:importData},method:'POST',sendSessionId:true,success(res){if(res.code==200)that.notifyMenuMutation();yzp.importSuccessAction(res,that);}});}")
-                .Append(timeHeaders.Length == 0 ? "" : "," + J(timeHeaders)).Append(");},");
+                .Append(timeHeaders.Length == 0 && decimalHeaders.Length == 0 ? "" : "," + J(timeHeaders))
+                .Append(decimalHeaders.Length == 0 ? "" : "," + J(decimalHeaders)).Append(");},");
         }
         foreach (var button in grid)
         {

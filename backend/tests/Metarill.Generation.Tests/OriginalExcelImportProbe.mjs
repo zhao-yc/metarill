@@ -15,6 +15,12 @@ assert.ok(end > start, '原Excel方法边界丢失');
 const method = source.slice(start, end).trim().replace(/,$/, '');
 assert.ok(method.includes('XLSX.utils.sheet_to_json'), '必须执行原SheetJS分支');
 const xlsx = await import(pathToFileURL(path.join(root, 'frontend/metarill_uni_admin/node_modules/xlsx/xlsx.mjs')).href);
+const decimalHeaders = JSON.parse(process.env.METARILL_EXCEL_DECIMAL_HEADERS ?? '[]');
+const precision = decimalHeaders.length === 0 ? {} : {
+  ...await import(pathToFileURL(path.join(root, 'frontend/metarill_uni_admin/common/yzp_runtime/spreadsheetDecimalImport.js')).href),
+  decimalFormValue: new Function(fs.readFileSync(path.join(root, 'frontend/metarill_uni_admin/common/yzp_runtime/buttonVisibleRule.js'), 'utf8')
+    .replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '') + ';return decimalFormValue')()
+};
 const bytes = fs.readFileSync(workbook);
 const filename = path.basename(workbook);
 let result, reads = 0, conversions = 0, choices = 0;
@@ -23,8 +29,8 @@ const XLSX = {
   read(...args) {
     reads++;
     if (reads === 2) {
-      assert.notEqual(path.extname(filename).toLowerCase(), '.csv');
-      assert.equal(args[1].cellDates, false);
+      if (path.extname(filename).toLowerCase() === '.csv') assert.equal(args[1].raw, true);
+      else assert.equal(args[1].cellDates, false);
       assert.equal(args[1].sheets, 0);
     }
     return xlsx.read(...args);
@@ -33,6 +39,7 @@ const XLSX = {
 };
 const handlers = vm.runInNewContext('({' + method + '})', {
   XLSX,
+  ...precision,
   // 只模拟本机文件选择和二进制传递；不创建浏览器、不发送HTTP、不替换SheetJS。
   uni: {chooseFile(options) { choices++; assert.equal(options.count, 1); assert.ok(options.extension.includes(path.extname(filename).toLowerCase())); options.success({tempFiles: [{path: workbook, name: filename}]}); }},
   Blob: class {},
@@ -40,7 +47,7 @@ const handlers = vm.runInNewContext('({' + method + '})', {
   console: {error(...args) { throw new Error(args.map(String).join(' ')); }},
 });
 const timeHeaders = JSON.parse(process.env.METARILL_EXCEL_TIME_HEADERS ?? '[]');
-handlers.chooseImportFile(rows => { result = rows; }, timeHeaders);
+handlers.chooseImportFile(rows => { result = rows; }, timeHeaders, decimalHeaders);
 assert.equal(choices, 1); assert.ok(reads === 1 || reads === 2); assert.equal(conversions, 1);
 assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(fs.readFileSync(expectedPath, 'utf8')));
 // 可选输出仍来自原回调，仅交给外部实际HTTP用例；本脚本不自行发送请求。

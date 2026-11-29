@@ -7,6 +7,7 @@ import {
 } from "./imageUploadCropper";
 import * as XLSX from 'xlsx'; //官网https://docs.sheetjs.com/docs/api/parse-options
 import { relationArray, relationDisplayText, selectedRelationRows, refreshSelectedRelationRows, relationWriteEntity } from './relationReadValues';
+import { spreadsheetDecimalCells } from './spreadsheetDecimalImport';
 
 import pageWriteSchema from './page-write-schema.generated.json';
 import { createPageWriteFilter } from './pageWritePayload';
@@ -251,7 +252,7 @@ var yzp = {
 			})
 		}
 	},
-	chooseImportFile(onSelect, timeHeaders = []) {
+	chooseImportFile(onSelect, timeHeaders = [], decimalHeaders = []) {
 		uni.chooseFile({
 			count: 1, //默认100
 			extension: ['.xls', '.xlsx', '.csv'],
@@ -264,11 +265,12 @@ var yzp = {
 				fileReader.onload = ev => {
 					try {
 						const data = ev.target.result;
-						const workbook = XLSX.read(data, { type: "binary", cellDates: true });
+						const isCsv = /\.csv$/i.test(file.name);
+						const bookFiles = decimalHeaders.length > 0 && /\.xlsx$/i.test(file.name);
+						const workbook = XLSX.read(data, { type: "binary", cellDates: true, ...(bookFiles ? { bookFiles } : {}) });
 						const firstSheetName = workbook.SheetNames[0];
 						const worksheet = workbook.Sheets[firstSheetName];
 						const dateCells = Object.entries(worksheet ?? {}).filter(([, cell]) => cell?.t === 'd');
-						const isCsv = /\.csv$/i.test(file.name);
 						// 读取首表原始数字以恢复日历毫秒，含 TIME 的生成页还需原始数值格式来区分时长和日期。
 						const rawSheet = !isCsv && (dateCells.length > 0 || timeHeaders.length > 0)
 							? XLSX.read(data, { type: "binary", cellDates: false, cellNF: timeHeaders.length > 0, sheets: 0 }).Sheets[firstSheetName]
@@ -296,9 +298,9 @@ var yzp = {
 							}
 						}
 
-						// TIME 只按生成页已开放的导入标题处理。沿用 SheetJS 从首行取标题并给重复标题编号的规则。
-						const timeColumns = new Map();
-						if (timeHeaders.length > 0 && rawSheet?.['!ref']) {
+						// 两种精度处理只看生成页已开放的标题，沿用 SheetJS 对重复标题的编号。
+						const importColumns = new Map();
+						if ((rawSheet && timeHeaders.length > 0 || decimalHeaders.length > 0) && worksheet?.['!ref']) {
 							const { s: first, e: last } = XLSX.utils.decode_range(worksheet['!ref']);
 							const used = new Set();
 							for (let column = first.c; column <= last.c; column++) {
@@ -307,16 +309,27 @@ var yzp = {
 								let header = base;
 								for (let suffix = 1; used.has(header); suffix++) header = base + '_' + suffix;
 								used.add(header);
-								if (timeHeaders.includes(header)) timeColumns.set(header, column);
+								if (timeHeaders.includes(header) || decimalHeaders.includes(header)) importColumns.set(header, column);
 							}
 						}
+						const decimalColumns = new Set(decimalHeaders.filter(header => importColumns.has(header)).map(header => importColumns.get(header)));
+						const decimalAt = decimalColumns.size > 0 ? spreadsheetDecimalCells(XLSX, workbook, data, isCsv, decimalColumns) : null;
 
 						// Excel 日期是无时区的本地日历值，移除时区标记后再交给原导入协议。
 						const rows = XLSX.utils.sheet_to_json(worksheet, { UTC: true });
 						for (const row of rows) {
 							for (const [column, value] of Object.entries(row)) {
-								const columnIndex = timeColumns.get(column);
-								const raw = columnIndex === undefined ? undefined : rawSheet[XLSX.utils.encode_cell({ r: row.__rowNum__, c: columnIndex })];
+								const columnIndex = importColumns.get(column);
+								const address = columnIndex === undefined ? null : XLSX.utils.encode_cell({ r: row.__rowNum__, c: columnIndex });
+								if (address && decimalAt && decimalColumns.has(columnIndex) && typeof value === 'number') {
+									const original = decimalAt(address);
+									const exact = typeof original === 'string' ? original.trim() : '';
+									if (exact && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(exact)) {
+										row[column] = decimalFormValue(exact);
+										continue;
+									}
+								}
+								const raw = address && timeHeaders.includes(column) ? rawSheet?.[address] : undefined;
 								// 忽略格式中的常量、颜色、条件和区域标记，保留经过时间标记 [h]、[m]、[s]。
 								const tokens = raw?.z?.replace(/"[^"]*"|\\.|[_*].|\[(?![hms]+\])[^\]]*\]/gi, '').replace(/AM\/PM|A\/P/gi, '');
 								if (raw?.t === 'n' && tokens && !/[dyeg]/i.test(tokens) && /[hs]|\[m+\]/i.test(tokens)) {
