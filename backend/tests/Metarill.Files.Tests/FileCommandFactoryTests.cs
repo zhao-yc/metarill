@@ -1587,10 +1587,14 @@ public sealed class FileCommandFactoryTests
     [InlineData(true,"string",false,true)]
     [InlineData(false,"string",true,true)]
     [InlineData(true,"int64",true,true)]
-    public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string projectType,bool selection,bool exact=false)
+    [InlineData(false,"int64",false,true,"int64")]
+    [InlineData(true,"string",false,true,"string")]
+    [InlineData(false,"string",true,true,"string")]
+    [InlineData(true,"int64",true,true,"int64")]
+    public async Task Published_global_physical_file_parent_uses_row_project_page(bool stored,string projectType,bool selection,bool exact=false,string? upperType=null)
     {
-        const long id=9007199254740993;
-        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact)]);
+        const long id=9007199254740993,upper=9007199254740995;
+        var registry=new FileMetadataContext([ProjectFileParentCatalog(stored,projectType,selection,exact,upperType)]);
         var catalog=Assert.Single(registry.Catalogs);
         var source=catalog.ConfigPages.Single(page=>page.Id=="501");
         var parent=Assert.Single(registry.PageScope(catalog,source).Parents);
@@ -1601,29 +1605,44 @@ public sealed class FileCommandFactoryTests
         var allowed=new JoinedFileAuthorization(actor,false,"角色允许",pageId:"101");
         var provider=new Provider();
         using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
-        var record=new Dictionary<string,object?>{{"scope_label","实际表单"}};
+        var record=new Dictionary<string,object?>{{"scope_label","实际表单"},{"division_id",upper.ToString()}};
         var rowProjectMatches=true;
         var rowVisible=true;
         var fileCheck=true;
+        var upperVisible=true;
         object expectedProject=projectType=="string"?"1":1L;
         bool Matches(DbCommand command)
         {
             Assert.Same(session.CurrentTransaction,command.Transaction);
             var sql=command.CommandText;
-            Assert.Contains("`yz_project_id`",sql);
             Assert.Contains("`delete_no` IS NULL",sql);
             Assert.Contains("`store_id`",sql);
             var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
-            Assert.Contains(expectedProject,values);
             Assert.Contains(29L,values);
+            if(sql.Split(" FROM ",2)[1].StartsWith("`file_derived_parent_division`",StringComparison.Ordinal))
+            {
+                Assert.Contains(upper,values);
+                Assert.EndsWith(" FOR SHARE",sql,StringComparison.Ordinal);
+                return upperVisible;
+            }
+            Assert.Contains("`yz_project_id`",sql);
+            Assert.Contains(expectedProject,values);
             Assert.Contains("有效父字典",values);
             Assert.Contains(id,values);
             Assert.Equal(fileCheck&&!selection,values.Contains("实际表单"));
+            if(upperType is not null)
+            {
+                Assert.Contains("EXISTS (SELECT 1 FROM `file_derived_parent_division`",sql);
+                Assert.Contains(" FOR SHARE)",sql);
+                var upperValue=upperType=="string"?(object)upper.ToString():upper;
+                Assert.Equal(fileCheck,values.Contains(upperValue));
+            }
             if(exact)Assert.Contains("`access_group`",sql);
             return rowProjectMatches&&rowVisible&&(!exact||values.Contains("角色允许"));
         }
         provider.Scalar=command=>Matches(command)?id:null;
-        provider.Read=command=>Matches(command)?PublishedParentRow(command.CommandText,id):new DataTable().CreateDataReader();
+        provider.Read=command=>Matches(command)?PublishedParentRow(command.CommandText,
+            command.CommandText.Split(" FROM ",2)[1].StartsWith("`file_derived_parent_division`",StringComparison.Ordinal)?upper:id):new DataTable().CreateDataReader();
         await session.InTransactionAsync(async()=>
         {
             Task<bool> Check(IRuntimeAuthorization authorization)=>parent.ExistsAsync(session,id,actor,true,default,record,authorization);
@@ -1634,6 +1653,12 @@ public sealed class FileCommandFactoryTests
                 Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMultiGlobalParent(catalog,"5","501"));
             }
             Assert.True(await Check(allowed));
+            if(upperType is not null)
+            {
+                upperVisible=false;
+                Assert.False(await Check(allowed));
+                upperVisible=true;
+            }
             rowProjectMatches=false;
             Assert.False(await Check(allowed));
             rowProjectMatches=true;
@@ -1664,13 +1689,14 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>发布页显式使用字典的物理项目列，保留实际门店和固定数据条件。</summary>
-    private static MetadataCatalog ProjectFileParentCatalog(bool stored,string projectType,bool selection,bool exact=false)
+    private static MetadataCatalog ProjectFileParentCatalog(bool stored,string projectType,bool selection,bool exact=false,string? upperType=null)
     {
-        var catalog=RecordBoundFileParentCatalog("stored",false);
+        var catalog=RecordBoundFileParentCatalog("stored",false,upperType,pageUpper:upperType is not null);
         catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=stored?1:0;
         catalog.ConfigColumns.Add(new(){Id="95",ConfigTableId="1",YzProjectId="1",ColumnName="yz_project_id",LogicalType=projectType});
         var target=catalog.ConfigPages.Single(page=>page.Id=="101");
         target.WhereSql="yz_project_id=@current_yz_project_id AND store_id=@current_store_id AND name='有效父字典'";
+        if(upperType is not null)target.WhereSql+=" AND division_id=@parentId";
         if(exact)
         {
             catalog.ConfigColumns.Add(new(){Id="96",ConfigTableId="1",YzProjectId="1",ColumnName="access_group",LogicalType="string"});

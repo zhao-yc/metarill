@@ -41,7 +41,8 @@ public static class GlobalCachedRelationSource
         if(pages.Length==0||pages.Any(page=>page.YzProjectId!=catalog.YzProjectId||
             !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
             page.Extra.TryGetValue("exactDataManageMatchField",out var exact)&&!string.IsNullOrWhiteSpace(exact.ToString())&&
-            !(allowsExactListParent&&rowProject is null&&HasExactPhysicalListParent(catalog,source,page))))throw Invalid();
+            !(allowsExactListParent&&(rowProject is null||GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,source,page))&&
+                HasExactPhysicalListParent(catalog,source,page))))throw Invalid();
     }
 
     /// <summary>允许的精确页必须显式绑定全局物理上级，固定缓存继续按自己的实际目标证明。</summary>
