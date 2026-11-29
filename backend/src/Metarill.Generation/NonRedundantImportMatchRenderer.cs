@@ -15,7 +15,7 @@ internal static class NonRedundantImportMatchRenderer
         if(table.Source.IsRongyu!=0||ImportRenderer.Mode(page)!="OverWriteByFirstColumn")return null;
         var crosses=CrossTableWriteCompilation.ForService(model,table,page);if(crosses.Count==0)return null;
         var columns=ImportRenderer.Columns(page);if(columns.Count==0)return null;
-        var key=table.Columns.First(columns.Contains);var context=dependency.ContextValues.ToArray();
+        var key=table.Columns.First(columns.Contains);var context=dependency.ExistingValues.ToArray();
         // 普通物理首列及物理上下文仍走原单次查询；只为需要逻辑恢复的键或解析依赖建立新计划。
         var logicalIds=crosses.SelectMany(plan=>plan.Levels).Select(level=>level.Id.Source.Id).ToHashSet(StringComparer.Ordinal);
         if(!logicalIds.Contains(key.Source.Id)&&!context.Any(column=>logicalIds.Contains(column.Source.Id)||!NonRedundantReadCompilation.Physical(model,table,column)))return null;

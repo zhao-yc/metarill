@@ -49,7 +49,11 @@ public sealed class NonRedundantImportMatchTests
         var catalog=Catalog("string");if(kind=="redundant")catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=1;
         if(kind=="append")catalog.ConfigPages.Single(page=>page.Id=="201").Extra["importMethod"]=JsonSerializer.SerializeToElement("OnlyNew");
         if(kind=="plain")catalog.ConfigColumns.Single(column=>column.Id=="25").ControlKind="";
-        if(kind=="physical-key")catalog.ConfigColumns.Single(column=>column.Id=="22").SortNo=-1000;
+        if(kind=="physical-key")
+        {
+            catalog.ConfigColumns.Single(column=>column.Id=="22").SortNo=-1000;
+            catalog.ConfigPageColumns.Single(field=>field.Id=="20160").IsEdit=0;
+        }
         var model=GenerationModel.Create(catalog,"Example.UnchangedImport");var table=model.Tables.Single(table=>table.Source.Id=="2");var page=table.Pages.Single();
         Assert.Null(NonRedundantImportMatchRenderer.Resolve(model,table,page,ImportDependencyCompilation.ForPage(model,table,page)));
     }
@@ -73,7 +77,10 @@ public sealed class NonRedundantImportMatchTests
     [Fact]
     public async Task Ordinary_physical_key_keeps_original_generated_query_path()
     {
-        var catalog=Catalog("string");catalog.ConfigColumns.Single(column=>column.Id=="22").SortNo=-1000;var model=GenerationModel.Create(catalog,"Example.PhysicalImport");var table=model.Tables.Single(table=>table.Source.Id=="2");var page=table.Pages.Single();Assert.Null(NonRedundantImportMatchRenderer.Resolve(model,table,page,ImportDependencyCompilation.ForPage(model,table,page)));
+        var catalog=Catalog("string");catalog.ConfigColumns.Single(column=>column.Id=="22").SortNo=-1000;
+        // 没有导入辅助上级，才不需要锁读非冗余前缀。
+        catalog.ConfigPageColumns.Single(field=>field.Id=="20160").IsEdit=0;
+        var model=GenerationModel.Create(catalog,"Example.PhysicalImport");var table=model.Tables.Single(table=>table.Source.Id=="2");var page=table.Pages.Single();Assert.Null(NonRedundantImportMatchRenderer.Resolve(model,table,page,ImportDependencyCompilation.ForPage(model,table,page)));
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-physical-import-match");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try{new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);var service=assembly.GetType(model.Namespace+".Generated.Services.LogicalOverwriteSourceService",true)!;Assert.Null(service.GetField("ImportMatchPlan201",BindingFlags.NonPublic|BindingFlags.Static));Assert.NotNull(service.GetMethod("Import201Async"));}
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}

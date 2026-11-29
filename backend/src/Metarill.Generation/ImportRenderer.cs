@@ -190,6 +190,13 @@ public sealed partial class {{page.Name}}ImportRequest
             var textArgument=textKeys.Length==0?"":"new HashSet<string>(StringComparer.Ordinal){"+string.Join(",",textKeys.Select(Literal))+"}";
             result.AppendLine($"        var crossInputs=new Metarill.Core.Cascades.CrossTableExcelRow({textArgument});");
             result.Append(CrossScopeInputs(model,table,page,crosses,"parentId","values","        "));
+            if(overwrite&&auxiliaries.Count>0)
+            {
+                // 初次解析只为匹配首列。匹配后才读取已锁定记录的旧祖先，固定范围复用请求上下文。
+                result.AppendLine("        var previousCross=existing is null?null:new Dictionary<string,JsonElement>(values,StringComparer.Ordinal);");
+                foreach(var column in dependency.CrossOverwriteValues)
+                    result.AppendLine($"        if(existing is not null)previousCross![{Literal(column.JsonName)}]=JsonSerializer.SerializeToElement(existing.{column.Property},JsonOptions);");
+            }
         }
         if (contextual)
         {
@@ -239,7 +246,7 @@ public sealed partial class {{page.Name}}ImportRequest
                         .AppendLine("                        foreach(var pair in fixedPath)if(!context.TryGetValue(pair.Key,out var current)||current.ValueKind==JsonValueKind.Null)context[pair.Key]=pair.Value;");
                 result.AppendLine($"                        var prefix=await ImportCrossAuxiliary{page.Source.Id}_{column.Source.Id}Async(cell.Value,context,actor,cancellationToken);")
                     .AppendLine($"                        var clear=prefix[{Literal(column.JsonName)}].ValueKind==JsonValueKind.Null;")
-                    .AppendLine($"                        crossInputs.AddAuxiliary({Literal(Header(column))},prefix,clear,{(hasFixedCross?"fixedPath":"null")},[{string.Join(",",tail.Select(Literal))}]);")
+                    .AppendLine($"                        crossInputs.AddAuxiliary({Literal(Header(column))},prefix,clear,{(hasFixedCross?"fixedPath":"null")},[{string.Join(",",tail.Select(Literal))}]{(overwrite?",previousCross":"")});")
                     .AppendLine("                    }")
                     .AppendLine("                    catch(PageImportException error) when(error.IsInputError)")
                     .AppendLine("                    {")
@@ -446,7 +453,7 @@ public sealed partial class {{page.Name}}ImportRequest
     private static string OverwriteMatchProjection(TableModel table, PageModel page, ImportDependencyPlan dependency)
     {
         var columns = table.Columns.Where(column => column.IsId)
-            .Concat(dependency.ContextValues.Where(column => column.Source.ColumnName != "yz_project_id"
+            .Concat(dependency.ExistingValues.Where(column => column.Source.ColumnName != "yz_project_id"
                 && !page.Scopes.Any(scope => scope.Source == "parent" && scope.Column.Source.Id == column.Source.Id)))
             .DistinctBy(column => column.Source.Id);
         return $"entity => new {table.EntityType} {{ {string.Join(", ", columns.Select(column => $"{column.Property} = entity.{column.Property}"))} }}";

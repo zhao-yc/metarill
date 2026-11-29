@@ -9,6 +9,10 @@ internal sealed record ImportDependencyPlan(IReadOnlyList<ColumnModel> Order,
 {
     internal bool Contextual=>Dependencies.Count!=0||OrderedCrossCells;
     internal IEnumerable<ColumnModel> ContextValues=>Dependencies.Values.SelectMany(fields=>fields).DistinctBy(column=>column.Source.Id);
+    /// <summary>只供覆盖比较使用的逻辑祖先，不能作为普通表单候选的默认值。</summary>
+    internal IReadOnlyList<ColumnModel> CrossOverwriteValues { get; init; }=[];
+    /// <summary>覆盖匹配在同一次锁读中取齐表单依赖和需要比较的祖先。</summary>
+    internal IEnumerable<ColumnModel> ExistingValues=>ContextValues.Concat(CrossOverwriteValues).DistinctBy(column=>column.Source.Id);
 }
 
 /// <summary>导入只在生成时编译整行依赖，运行时按固定顺序解析，不信任JSON属性排列。</summary>
@@ -84,7 +88,11 @@ internal static class ImportDependencyCompilation
         var available=columns.ToDictionary(column=>column.Source.Id,StringComparer.Ordinal);var order=new List<ColumnModel>();var state=new Dictionary<string,int>(StringComparer.Ordinal);
         foreach(var column in columns)Visit(column);
         var match=new HashSet<string>(StringComparer.Ordinal);if(columns.Count>0)Closure(table.Columns.First(column=>columns.Contains(column)));
-        return new(order,parents,match,dependencies,auxiliaries.Count!=0);
+        var crossOverwrite=ImportRenderer.Mode(page)=="OverWriteByFirstColumn"
+            ?auxiliaries.SelectMany(auxiliary=>auxiliary.Plan.Levels.Take(auxiliary.Index+1).Select(level=>level.Id))
+                .Where(column=>!page.Scopes.Any(scope=>scope.Column.Source.Id==column.Source.Id)).DistinctBy(column=>column.Source.Id).ToArray()
+            :[];
+        return new(order,parents,match,dependencies,auxiliaries.Count!=0){CrossOverwriteValues=crossOverwrite};
 
         /// <summary>稳定拓扑仅改变解析顺序，非导入依赖仍从默认/原实体取值，不改变Excel列。</summary>
         void Visit(ColumnModel column)

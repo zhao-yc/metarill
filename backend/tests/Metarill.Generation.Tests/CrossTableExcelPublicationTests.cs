@@ -609,8 +609,11 @@ public sealed class CrossTableExcelPublicationTests
                 var reached=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Import([new(){["国家"]=upper}]));
                 Assert.Same(guard.Stop,reached);
                 Assert.Equal(mode=="OnlyNew"?RecordMutationOperation.Create:RecordMutationOperation.Update,guard.Validation!.Operation);
-                Assert.Contains("place_id",guard.Validation.SubmittedFields);
-                if(shared)Assert.Contains("warehouse_id",guard.Validation.SubmittedFields);
+                if(mode=="OnlyNew")
+                {
+                    Assert.Contains("place_id",guard.Validation.SubmittedFields);
+                    if(shared)Assert.Contains("warehouse_id",guard.Validation.SubmittedFields);
+                }
             }
 
             void Seed(string target,long id,string label,string? parent=null,object? parentId=null)
@@ -622,6 +625,128 @@ public sealed class CrossTableExcelPublicationTests
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+    }
+
+    /// <summary>覆盖匹配原记录后，上级未变则保留未提交下级，上级变化或明确清空则清掉受影响分支。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(0,true)]
+    [InlineData(1,false)]
+    [InlineData(1,true)]
+    public async Task Cross_ancestor_overwrite_preserves_only_unchanged_descendants(int redundant,bool shared)
+    {
+        const string prefix="aux_keep",ns="Example.CrossAuxiliaryOverwrite";
+        var catalog=shared?SharedCrossTableGenerationTests.Catalog(prefix,"int64","int64"):
+            RedundantMultiNameCacheTests.Published(CrossTableExcelImportColumnsTests.Catalog(prefix,"int64"));
+        catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=redundant;
+        var source=catalog.ConfigPages.Single(page=>page.Id=="201");
+        source.IsImport=source.IsNew=source.IsSave=1;
+        source.WhereSql="yz_project_id=@current_yz_project_id";
+        source.Extra.Remove("type");
+        source.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId=="201"))
+        {
+            field.IsEdit=field.ConfigColumnId=="22"?1:0;
+            field.IsShow=0;
+        }
+        var nameColumn=catalog.ConfigColumns.Single(column=>column.Id=="22");
+        nameColumn.Name="记录";nameColumn.SortNo=-10;
+        catalog.ConfigColumns.Add(new(){Id="281",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+            ColumnName="country_id",LogicalType="int64",Name="国家",LinkConfigTableId="3",SortNo=1});
+        catalog.ConfigPageColumns.Add(new(){Id="201281",ConfigPageId="201",ConfigColumnId="281",IsEdit=1,SortNo=1});
+        var model=GenerationModel.Create(catalog,ns);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var table=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        if(redundant==0)
+        {
+            var match=NonRedundantImportMatchRenderer.Resolve(model,table,page,ImportDependencyCompilation.ForPage(model,table,page));
+            Assert.Equal("name",match?.Key.Source.ColumnName);
+            Assert.Equal("country_id",Assert.Single(match!.Context).Source.ColumnName);
+        }
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-aux-preserve");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            await File.WriteAllTextAsync(Path.Combine(directory,"ObserveOverwrite.cs"),"""
+                using System.Collections.Generic;
+                using Metarill.Core.Security;
+                namespace Example.CrossAuxiliaryOverwrite.Generated.Services;
+                public sealed partial class AuxKeepSourceService
+                {
+                    public static object? Observed { get; private set; }
+                    // 在手写钩子保留实体引用，写前守卫中断后可核对同一对象的最终存储值。
+                    partial void BeforeSave(Entities.AuxKeepSource entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
+                        => Observed=entity;
+                }
+                """);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service=assembly.GetType(ns+".Generated.Services.AuxKeepSourceService",true)!;
+            await Check("国甲",expectedPlace:31L,expectedWarehouse:shared?41L:null,expectedRoot:redundant==0?null:11L);
+            await Check(null,expectedPlace:31L,expectedWarehouse:shared?41L:null,expectedRoot:redundant==0?null:11L,includeCountry:false);
+            await Check("国乙",expectedPlace:null,expectedWarehouse:null,expectedRoot:12L);
+            await Check(null,expectedPlace:null,expectedWarehouse:null,expectedRoot:null);
+
+            async Task Check(string? country,long? expectedPlace,long? expectedWarehouse,long? expectedRoot,bool includeCountry=true)
+            {
+                var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
+                using var runtime=new SharedExcelReadTransport(assembly,ns,"AuxKeepSource",guard:guard,mysqlDialect:true);
+                Seed("Country",11,"国甲");Seed("Country",12,"国乙");
+                Seed("Area",21,"区甲","AuxKeepCountryId",11);
+                Seed("Place",31,"城甲","AuxKeepAreaId",21);
+                if(shared)Seed("Warehouse",41,"库甲","AuxKeepAreaId",21);
+                var stored=new Dictionary<string,object?>{["Id"]=51L,["Name"]="旧行",["YzProjectId"]=catalog.YzProjectId,
+                    ["CountryId"]=redundant==0?null:11L,["AreaId"]=redundant==0?null:21L,["PlaceId"]=31L};
+                if(shared)stored["WarehouseId"]=41L;
+                runtime.Add("AuxKeepSource",stored);
+                var matchReads=0;
+                if(redundant==0)
+                    runtime.Transport.QueryRows=(sql,parameters)=>
+                    {
+                        var query=sql.Replace(((char)96).ToString(),"",StringComparison.Ordinal);
+                        if(!query.Contains("FROM aux_keep_source",StringComparison.Ordinal))return null;
+                        matchReads++;
+                        Assert.Contains("FOR UPDATE",query,StringComparison.OrdinalIgnoreCase);
+                        Assert.Contains(" AS country_id",query,StringComparison.Ordinal);
+                        Assert.Contains("place_id",query,StringComparison.Ordinal);
+                        Assert.Contains(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>parameter.Value?.ToString()=="旧行");
+                        var projection=query[..query.IndexOf(" FROM ",StringComparison.Ordinal)];
+                        var rows=new DataTable();
+                        var values=new List<object?>();
+                        Column("id",51L);Column("name","旧行");Column("country_id",11L);
+                        foreach(Match input in Regex.Matches(projection,@"b\.(\w+) AS (metarill_cross_input_\d+)"))
+                            Column(input.Groups[2].Value,input.Groups[1].Value switch{"place_id"=>31L,"warehouse_id"=>41L,_=>null});
+                        foreach(Match valid in Regex.Matches(projection,@" AS (metarill_cross_valid_\d+)"))
+                            Column(valid.Groups[1].Value,1);
+                        rows.Rows.Add(values.ToArray());
+                        return rows;
+
+                        void Column(string key,object? value){rows.Columns.Add(key,typeof(object));values.Add(value??DBNull.Value);}
+                    };
+
+                var row=new Dictionary<string,object?>{["记录"]="旧行"};
+                if(includeCountry)row["国家"]=country;
+                var stopped=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Import([row]));
+                Assert.Same(guard.Stop,stopped);
+                Assert.Equal(51L,guard.Validation!.RecordId);
+                if(redundant==0)Assert.Equal(1,matchReads);
+                var observed=service.GetProperty("Observed")!.GetValue(null)!;
+                Assert.Equal(expectedRoot,ReadId("CountryId"));
+                Assert.Equal(expectedPlace,ReadId("PlaceId"));
+                if(shared)Assert.Equal(expectedWarehouse,ReadId("WarehouseId"));
+
+                long? ReadId(string property)=>(long?)observed.GetType().GetProperty(property)!.GetValue(observed);
+                void Seed(string target,long id,string label,string? parent=null,long parentId=0)
+                {
+                    var row=new Dictionary<string,object?>{["Id"]=id,["Name"]=label,["YzProjectId"]=catalog.YzProjectId,["Status"]=1};
+                    if(parent is not null)row[parent]=parentId;
+                    runtime.Add("AuxKeep"+target,row);
+                }
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
     /// <summary>导出上级列只能使用工作簿和固定范围中的上下文，还原同一已授权节点。</summary>

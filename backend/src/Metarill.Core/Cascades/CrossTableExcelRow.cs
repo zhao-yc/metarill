@@ -34,10 +34,19 @@ public sealed class CrossTableExcelRow(IReadOnlySet<string>? textKeys)
     }
     /// <summary>显式辅助列可表示部分路径，尾部空槽只补没有其它单元格声明的位置。</summary>
     public void AddAuxiliary(string header,IReadOnlyDictionary<string,JsonElement> values,bool clear,
-        IReadOnlyDictionary<string,JsonElement>? fixedPath,IReadOnlyList<string> tail)
+        IReadOnlyDictionary<string,JsonElement>? fixedPath,IReadOnlyList<string> tail) =>
+        AddAuxiliary(header,values,clear,fixedPath,tail,null);
+
+    /// <summary>覆盖已有记录时，只为明确清空或发生变化的前缀补空下级。</summary>
+    public void AddAuxiliary(string header,IReadOnlyDictionary<string,JsonElement> values,bool clear,
+        IReadOnlyDictionary<string,JsonElement>? fixedPath,IReadOnlyList<string> tail,
+        IReadOnlyDictionary<string,JsonElement>? previous)
     {
         Add(header,values,clear,fixedPath);
-        auxiliaryTail.UnionWith(tail);
+        // 新路径已校验。遗留非规范旧值视为变化，允许本次合法替换。
+        if(clear||previous is null||values.Any(pair=>!previous.TryGetValue(pair.Key,out var old)||
+            !string.Equals(old.ToString(),pair.Value.ToString(),StringComparison.Ordinal)))
+            auxiliaryTail.UnionWith(tail);
     }
 
     /// <summary>非空路径必须彼此及显式ID一致；空单元格仅填未声明的槽，保持旧清空合同。</summary>
