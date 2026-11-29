@@ -1,0 +1,140 @@
+using System.Text.Json;
+using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
+using Metarill.Core.Security;
+using Metarill.Data.Queries;
+using Metarill.Runtime.Persistence;
+
+namespace Metarill.Runtime.Metadata;
+
+/// <summary>在原页面保存及字段事务中核对固定查询的配置；复杂关系路径仍由生成器证明。</summary>
+internal static class ConfigurationPageQueryRules
+{
+    /// <summary>保存同页的排序及数据条件，沿同一批锁定字段校验；空值沿原清空规则。</summary>
+    internal static async Task RequireValidAsync(SqlRowStore store, long project, long tableId, TableMetadata table,
+        string order, string definition, bool fromTable, CancellationToken token)
+    {
+        var hasOrder = !string.IsNullOrWhiteSpace(order);
+        var hasCondition = !string.IsNullOrWhiteSpace(definition);
+        if (table.IsFunctionTable == 1)
+        {
+            if (hasOrder) throw new BusinessRuleException("功能表没有记录列表，不能设置页面默认排序。");
+            if (hasCondition && definition.Trim() != ConfigurationPageDefaults.ProjectCondition)
+                throw new BusinessRuleException("功能表没有记录列表，不能设置页面数据条件。");
+            return;
+        }
+        if (!hasOrder && !hasCondition) return;
+        if (!MetadataValidation.IsSortExpression(order))
+            throw new BusinessRuleException("页面默认排序只能填写字段名及可选的 ASC 或 DESC。");
+        var columns = await ReadColumnsAsync(store, project, tableId, table, token);
+        if (hasOrder) ConfigurationSortRules.RequireFields(columns, order, "页面默认");
+        if (!hasCondition) return;
+        // 原反查建页先留项目范围草稿。有项目字段时照常校验，缺失时由原编辑入口明确调整后才能生成。
+        if (fromTable && table.IsView == 0 && definition == ConfigurationPageDefaults.ProjectCondition &&
+            columns.All(column => column.ColumnName != "yz_project_id")) return;
+        RequireCondition(definition, columns);
+    }
+
+    /// <summary>页面条件共用生成器的固定语法及类型转换，不执行原表达式。</summary>
+    private static void RequireCondition(string definition, ColumnMetadata[] fieldsByName)
+    {
+        var columns = fieldsByName.ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
+        try
+        {
+            var syntax = FixedConditionPlan.Compile(definition, columns.Keys);
+            var conditions = new List<FixedConditionTerm>();
+            foreach (var term in syntax.Terms)
+            {
+                var column = columns[term.Field];
+                if (IsIdentityScope(term, column)) continue;
+                if (column.LogicalType.Equals("json", StringComparison.OrdinalIgnoreCase) ||
+                    ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind))
+                    throw InvalidCondition();
+                conditions.Add(term);
+            }
+            var fields = conditions.Select(term => term.Field).Distinct(StringComparer.Ordinal)
+                .ToDictionary(field => field, field => columns[field].LogicalType, StringComparer.Ordinal);
+            var fixedTerms = FixedConditionPlan.Compile(string.Join(" AND ", conditions.Select(term => term.ToDefinition())), fields.Keys);
+            _ = FixedConditionSqlPlan.Compile(fixedTerms, fields);
+        }
+        catch (Exception error) when (error is not BusinessRuleException && error is (ArgumentException or InvalidOperationException or NotSupportedException))
+        {
+            throw InvalidCondition();
+        }
+    }
+
+    /// <summary>身份范围变量只允许等值且绑定原指定字段，账号值仍从生成应用的认证上下文获取。</summary>
+    private static bool IsIdentityScope(FixedConditionTerm term, ColumnMetadata column)
+    {
+        if (!term.Values.Any(value => value.Kind == FixedConditionValueKind.Variable)) return false;
+        if (term.Comparison != FixedConditionComparison.Equal || term.Values.Count != 1)
+            throw InvalidCondition();
+        var variable = term.Values[0].Text.ToLowerInvariant();
+        if (variable is "current_yz_project_id" or "parent_id" or "parentid")
+        {
+            if ((column.ColumnName == "yz_project_id") != (variable == "current_yz_project_id"))
+                throw InvalidCondition();
+            return true;
+        }
+        if (!AccountConditionVariables.IsPageField(variable, column.ColumnName) ||
+            column.ColumnName == "yz_project_id" || IsJoined(column) ||
+            ExactDataManageValues.IsSensitiveField(column.ColumnName) ||
+            column.ControlKind is ("FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList") ||
+            column.LogicalType.ToLowerInvariant() is not ("id" or "long" or "bigint" or "int64" or "integer" or "int" or "int32" or "string" or "text" or "varchar"))
+            throw InvalidCondition();
+        return false;
+    }
+
+    /// <summary>排序和数据条件共用活动页面的锁定快照，只将实际字段引用视为占用。</summary>
+    internal static async Task RequireUnusedColumnAsync(SqlRowStore store, long project, long tableId,
+        string columnName, CancellationToken token)
+    {
+        var filter = new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project };
+        var pages = await store.ReadForUpdateAsync("config_page", filter, token);
+        foreach (var page in pages)
+        {
+            var order = SqlRowStore.Text(page, "order_by");
+            if (MetadataValidation.IsSortExpression(order) &&
+                ConfigurationSortRules.Fields(order).Any(field => ConfigurationSortRules.MatchesColumnName(columnName, field)))
+                throw InUse(page, "默认排序");
+        }
+        var conditionalPages = pages.Where(page => !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "where_sql"))).ToArray();
+        if (conditionalPages.Length == 0) return;
+        var row = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+            { ["id"] = tableId, ["yz_project_id"] = project }, token)).SingleOrDefault();
+        if (row is null) return;
+        var table = MetadataRepository.DecodeRow<TableMetadata>(row);
+        if (table.IsFunctionTable == 1) return;
+        var fields = (await ReadColumnsAsync(store, project, tableId, table, token)).Select(column => column.ColumnName).ToArray();
+        foreach (var page in conditionalPages)
+        {
+            FixedConditionPlan plan;
+            try { plan = FixedConditionPlan.Compile(SqlRowStore.Text(page, "where_sql"), fields); }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                // 不以无法编译的历史配置阻碍无关字段维护。
+                continue;
+            }
+            if (plan.Fields.Contains(columnName, StringComparer.Ordinal)) throw InUse(page, "数据条件");
+        }
+
+        BusinessRuleException InUse(IReadOnlyDictionary<string, object?> page, string usage) =>
+            new($"页面 {SqlRowStore.Text(page, "id")} 的{usage}正在使用字段 {columnName}，请先调整引用。");
+    }
+
+    /// <summary>沿同表元数据派生逻辑列，排除生成模型不可查询的虚拟及纯布局字段。</summary>
+    private static async Task<ColumnMetadata[]> ReadColumnsAsync(SqlRowStore store, long project, long tableId,
+        TableMetadata table, CancellationToken token)
+    {
+        var rows = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+            { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
+        return RelationStorageColumns.Expand(table, rows.Select(MetadataRepository.DecodeRow<ColumnMetadata>))
+            .Where(column => column.IsVirtualColumn == 0 && !MetadataStoragePolicy.IsLayoutField(table, column.ControlKind, IsJoined(column)))
+            .ToArray();
+    }
+
+    private static BusinessRuleException InvalidCondition() => new("页面数据条件无效，请核对字段、比较值及账号或父级变量。");
+
+    private static bool IsJoined(ColumnMetadata column) => column.Extra.TryGetValue("isJoinColumn", out var join) &&
+        (join.ValueKind == JsonValueKind.True || join.ToString() == "1");
+}

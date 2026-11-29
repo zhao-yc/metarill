@@ -5,6 +5,8 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>从表新建默认页与原手动建页共用相同的表类型默认值。</summary>
 internal static class ConfigurationPageDefaults
 {
+    internal const string ProjectCondition = "yz_project_id=@current_yz_project_id";
+
     internal static bool IsFunctionTable(IReadOnlyDictionary<string, object?> table) => Flag(table, "is_function_table");
     internal static bool IsView(IReadOnlyDictionary<string, object?> table) => Flag(table, "is_view");
 
@@ -30,7 +32,7 @@ internal static class ConfigurationPageDefaults
 
         var scoped = entity || view && columns?.Any(column =>
             SqlRowStore.Text(column, "column_name") == "yz_project_id" && SqlRowStore.Id(column, "is_virtual_column") == 0) == true;
-        values["where_sql"] = scoped ? "yz_project_id=@current_yz_project_id" : "";
+        values["where_sql"] = scoped ? ProjectCondition : "";
     }
 
     private static bool Flag(IReadOnlyDictionary<string, object?> row, string name) =>

@@ -206,8 +206,13 @@ public sealed class ConfigurationActionsBusiness(SqlRowStore store, MetadataRegi
     /// <summary>所有新页先复用对象校验；只有显式从表建页初始化全字段，复制页保持精确副本。</summary>
     private async Task PageCreated(long id,Dictionary<string,object?> values,RuntimeActor actor,CancellationToken cancellationToken,bool initializeFields=false)
     {
-        await observer.BeforeCommitAsync(new RecordMutationContext("6191175925956608","config_page",id,actor.ProjectId,values,false,store.Session.CurrentTransaction!,true),cancellationToken);
-        if(!initializeFields)return;
+        var mutation = new RecordMutationContext("6191175925956608","config_page",id,actor.ProjectId,values,false,store.Session.CurrentTransaction!,true);
+        if (!initializeFields)
+        {
+            await observer.BeforeCommitAsync(mutation, cancellationToken);
+            return;
+        }
+        await observer.BeforePageCreatedFromTableAsync(mutation, cancellationToken);
         var created=await observer.InitializePageFieldsAsync(id,Parse(actor.ProjectId),cancellationToken);
         foreach(var fieldId in created)
         {

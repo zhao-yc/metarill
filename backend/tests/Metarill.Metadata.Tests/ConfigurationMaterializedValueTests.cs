@@ -1543,7 +1543,57 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("", SqlRowStore.Text(f.Get("config_page", 32), "order_by"));
     }
 
-    /// <summary>目标字段失效前保护活动下拉和页面默认排序，取消引用后可继续编辑。</summary>
+    /// <summary>页面条件的语法、列和取值在保存事务中与生成规则一致。</summary>
+    [Theory]
+    [InlineData("missing=1", false)]
+    [InlineData("score=1 OR id=1", false)]
+    [InlineData("score=1.5", false)]
+    [InlineData("score=@current_store_id", false)]
+    [InlineData("store_id>@current_store_id", false)]
+    [InlineData("yz_project_id=@parent_id", false)]
+    [InlineData("score=@formParameters.score", false)]
+    [InlineData("virtual_key=1", false)]
+    [InlineData("score=1", true)]
+    public async Task Page_data_condition_rejects_invalid_configuration_during_save(string definition, bool functionTable)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var table = f.Get("config_table", 11);
+        table["is_rongyu"] = functionTable ? 1 : 0;
+        table["is_function_table"] = functionTable ? 1 : 0;
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        foreach (var (id, name, type) in new[]
+        {
+            (63L, "score", "int32"), (64L, "store_id", "int64"), (65L, "yz_project_id", "int64"),
+            (66L, "parent_id", "int64"), (67L, "virtual_key", "int64"), (68L, "linked_name", "string")
+        })
+            f.Add("config_column", Row(("id", id), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", name), ("logical_type", type), ("is_virtual_column", name == "virtual_key" ? 1 : 0),
+                ("is_join_column", name == "linked_name" ? 1 : 0)));
+        Task<bool> Save(string condition) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["where_sql"] = condition };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", 32, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page", 32, patch));
+            return true;
+        });
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(definition));
+        Assert.Contains("页面数据条件", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        if (functionTable)
+            await Save("yz_project_id=@current_yz_project_id");
+        else
+        {
+            const string condition = "yz_project_id=@current_yz_project_id AND parent_id=@parentId AND store_id=@current_store_id AND score IN (1,2) AND linked_name='A AND B'";
+            await Save(condition);
+            Assert.Equal(condition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+        }
+        await Save("");
+        Assert.Equal("", SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+    }
+
+    /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]
     [InlineData("page", false)]
@@ -1555,6 +1605,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("override", true)]
     [InlineData("default", true)]
     [InlineData("page_order", false)]
+    [InlineData("page_condition", false)]
     public async Task Configuration_reference_guards_target_column_changes(string shape, bool display)
     {
         using var f = new Fixture();
@@ -1587,6 +1638,11 @@ public sealed partial class ConfigurationMaterializedValueTests
             source["control_kind"] = "Text";
             f.Get("config_page", 32)["order_by"] = "id, `sortNo` DESC";
         }
+        if (shape == "page_condition")
+        {
+            source["control_kind"] = "Text";
+            f.Get("config_page", 32)["where_sql"] = "sort_no>=1";
+        }
 
         var metadata = new MetadataRepository(f.Store, f.Registry);
         var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
@@ -1616,8 +1672,13 @@ public sealed partial class ConfigurationMaterializedValueTests
         })
         {
             var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Write(operation, patch));
-            Assert.Contains(shape == "page_order" ? $"页面 32 的默认排序正在使用字段 {targetName}" :
-                $"下拉{(display ? "显示" : "排序")}字段 {targetName}", failure.Message);
+            var expected = shape switch
+            {
+                "page_order" => $"页面 32 的默认排序正在使用字段 {targetName}",
+                "page_condition" => $"页面 32 的数据条件正在使用字段 {targetName}",
+                _ => $"下拉{(display ? "显示" : "排序")}字段 {targetName}"
+            };
+            Assert.Contains(expected, failure.Message);
             Assert.Contains(shape == "override" ? "页面 30 的字段覆盖" : "字段", failure.Message);
             Assert.Equal(before, f.Snapshot());
         }
@@ -1626,6 +1687,11 @@ public sealed partial class ConfigurationMaterializedValueTests
         {
             f.Get("config_page", 32)["order_by"] = "";
             f.Get("config_page", 30)["order_by"] = "sort_no";
+        }
+        else if (shape == "page_condition")
+        {
+            f.Get("config_page", 32)["where_sql"] = "name='sort_no'";
+            f.Get("config_page", 30)["where_sql"] = "sort_no>=1";
         }
         else if (shape == "override") f.Get("config_page_column", 40)["control_detail"] = """{"orderBy":""}""";
         else f.Get("config_column", 20)["control_detail"] = """{"tableId":"11","nameField":"id","orderBy":"id"}""";
@@ -2361,6 +2427,17 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Null(fields.Single(field=>SqlRowStore.Id(field,"config_column_id")==21)["config_column_sort_no"]);
         Assert.Equal(before,JsonSerializer.Serialize(f.Provider.Rows["config_page_column"].Where(field=>SqlRowStore.Id(field,"config_page_id")==30)));
         Assert.Equal("yz_project_id=@current_yz_project_id",f.Get("config_page",pageId)["where_sql"]);
+        // 无项目列的反查页可以先建草稿；同一值若由用户提交，仍须通过字段校验。
+        Task<bool> SaveCondition(string condition) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["where_sql"] = condition };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", pageId, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page", pageId, patch));
+            return true;
+        });
+        await Assert.ThrowsAsync<BusinessRuleException>(() => SaveCondition("yz_project_id=@current_yz_project_id"));
+        await SaveCondition("id>0");
+        Assert.Equal("id>0", f.Get("config_page", pageId)["where_sql"]);
     }
 
     /// <summary>复制只认活动源映射，既没有配置的列和软删字段都不能在新页复活；原覆盖配置保留。</summary>

@@ -10,7 +10,14 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>元数据对象固有联动：创建表补默认字段/页面，新增字段补各页字段，沿原事务执行。</summary>
 public sealed partial class ConfigurationMutationObserver(SqlRowStore store,MetadataRegistry registry,IIdGenerator ids):IRecordMutationObserver
 {
-    public async Task BeforeCommitAsync(RecordMutationContext context,CancellationToken cancellationToken=default)
+    public Task BeforeCommitAsync(RecordMutationContext context,CancellationToken cancellationToken=default) =>
+        BeforeCommitAsync(context, false, cancellationToken);
+
+    /// <summary>从反查表建页时允许保留服务端生成的原项目范围草稿，配置者仍须在生成前明确调整。</summary>
+    internal Task BeforePageCreatedFromTableAsync(RecordMutationContext context, CancellationToken cancellationToken) =>
+        BeforeCommitAsync(context, true, cancellationToken);
+
+    private async Task BeforeCommitAsync(RecordMutationContext context, bool fromTable, CancellationToken cancellationToken)
     {
         if(context.IsDelete){await DeleteOwnedMetadata(context,cancellationToken);return;}
         // 保留自定义页路径校验，将其与新增归属检查一起置于原事务及项目锁内。
@@ -34,7 +41,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             await ValidatePageColumnAsync(context,project,cancellationToken);
             return;
         }
-        await ValidateAndNormalize(context,project,cancellationToken);
+        await ValidateAndNormalize(context,project,cancellationToken,fromTable);
         if(context.TableName=="config_table")
         {
             var table=(await store.ReadAsync("config_table",new Dictionary<string,object?>{{"id",context.RecordId}},cancellationToken)).Single();
@@ -87,7 +94,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         }
     }
     /// <summary>对象规则在生成写入的同一事务里校验；失败回滚刚写入的记录。</summary>
-    private async Task ValidateAndNormalize(RecordMutationContext context,long project,CancellationToken token)
+    private async Task ValidateAndNormalize(RecordMutationContext context,long project,CancellationToken token,bool fromTable=false)
     {
         var row=await OwnedRowAsync(context.TableName,context.RecordId,project,token);
         if(context.TableName=="config_table")
@@ -105,9 +112,15 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             if(context.IsCreate||context.SubmittedFields.ContainsKey("config_table_id"))
                 ConfigurationMaterializedValues.RequirePage(row,tables[0]);
             await ValidateAdminTypeAsync(row,project,true,token);
-            if (context.IsCreate || context.SubmittedFields.Keys.Any(key => key is "order_by" or "config_table_id"))
-                await ConfigurationSortRules.RequirePageOrderAsync(store, project, tableId,
-                    MetadataRepository.DecodeRow<TableMetadata>(tables[0]), SqlRowStore.Text(row, "order_by"), token);
+            var changedTable = context.IsCreate || context.SubmittedFields.ContainsKey("config_table_id");
+            var changedOrder = changedTable || context.SubmittedFields.ContainsKey("order_by");
+            var changedCondition = changedTable || context.SubmittedFields.ContainsKey("where_sql");
+            if (changedOrder || changedCondition)
+                await ConfigurationPageQueryRules.RequireValidAsync(store, project, tableId,
+                    MetadataRepository.DecodeRow<TableMetadata>(tables[0]),
+                    changedOrder ? SqlRowStore.Text(row, "order_by") : "",
+                    changedCondition ? SqlRowStore.Text(row, "where_sql") : "",
+                    fromTable && context.IsCreate, token);
             var layout=await ValidatePageFieldsAsync(row,project,token);
             // 只归一明确写入的布局；普通改名不重写历史配置，失败仍由原事务整笔回滚。
             if(context.IsCreate||context.SubmittedFields.ContainsKey("detail_layout"))
