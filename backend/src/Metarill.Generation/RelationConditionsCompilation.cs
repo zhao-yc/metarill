@@ -231,7 +231,9 @@ internal static class RelationConditionsCompilation
         var fixedTargets=RelationCompilation.ForPage(model,page,true)
             .Where(relation=>RelationCompilation.HasProjectTargetScope(relation.Target,relation.TargetPage)||
                 RelationCompilation.HasFixedListIdParent(relation)||relation.CompoundProjectSource||
-                relation.ControlParentPageId is not null);
+                relation.ControlParentPageId is not null||
+                relation.Target.IsGlobal&&relation.FixedParent is {Global:true,Logical:false}&&
+                relation.TargetPage.Scopes.Any(scope=>scope.Source=="parent"));
         foreach(var relation in RelationCompilation.ForPage(model,page).Where(relation=>relation.Conditions is not null)
             .Concat(fixedTargets).DistinctBy(relation=>relation.SourceColumn.Source.Id))
         {

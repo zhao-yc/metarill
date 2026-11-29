@@ -94,7 +94,9 @@ internal static class ForeignValidationRenderer
             {
                 var rowCondition=column.Source.ControlKind=="List"&&table.Source.IsRongyu==0&&!table.IsGlobal&&
                     constantRelation is {Target.IsGlobal:true}&&
-                    (constantRelation.Conditions?.Forms.Count>0||constantRelation.ControlParentPageId is not null)&&
+                    (constantRelation.Conditions?.Forms.Count>0||constantRelation.ControlParentPageId is not null||
+                        constantRelation.FixedParent is {Global:true,Logical:false}&&
+                        constantRelation.TargetPage.Scopes.Any(scope=>scope.Source=="parent"))&&
                     page.Scopes.Count(scope=>scope.Source=="parent")==1&&
                     !constantRelation.Target.Columns.Any(field=>field.Source.ColumnName=="yz_project_id");
                 if(!rowCondition)

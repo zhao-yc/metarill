@@ -1394,10 +1394,13 @@ public sealed class FileCommandFactoryTests
     [InlineData("joined",true)]
     [InlineData("stored",false,"string")]
     [InlineData("joined",true,"int64")]
-    public async Task Published_global_physical_file_parent_uses_stored_form_values(string mode,bool nested,string? upperType=null)
+    [InlineData("stored",false,"string",true)]
+    [InlineData("joined",true,"int64",true)]
+    public async Task Published_global_physical_file_parent_uses_stored_form_values(string mode,bool nested,string? upperType=null,
+        bool pageUpper=false)
     {
         const long id=9007199254740993,upperId=9007199254740995,recordId=71,fileId=81;
-        var catalog=RecordBoundFileParentCatalog(mode,nested,upperType);
+        var catalog=RecordBoundFileParentCatalog(mode,nested,upperType,pageUpper);
         var registry=new FileMetadataContext([catalog]);
         var frozen=Assert.Single(registry.Catalogs);
         var page=frozen.ConfigPages.Single(item=>item.Id=="501");
@@ -1419,6 +1422,8 @@ public sealed class FileCommandFactoryTests
         var upperReads=0;
         var upperVisible=true;
         var upperValue=upperId.ToString();
+        var prechecking=false;
+        var parentUpperMatches=true;
         var writes=0;
         provider.Scalar=command=>
         {
@@ -1455,7 +1460,7 @@ public sealed class FileCommandFactoryTests
                 }
                 return Row(values.ToArray());
             }
-            if(sql.Contains("FROM `file_derived_parent_division`",StringComparison.Ordinal))
+            if(sql.Split(" FROM ",2)[1].StartsWith("`file_derived_parent_division`",StringComparison.Ordinal))
             {
                 Assert.Equal(syncing,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
                 Assert.Contains("`enabled`",sql);
@@ -1468,6 +1473,18 @@ public sealed class FileCommandFactoryTests
             Assert.Contains("FROM `file_derived_parent_source`",sql);
             Assert.Equal(syncing,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
             Assert.Contains("`delete_no` IS NULL",sql);
+            Assert.Equal(pageUpper,sql.Contains("FROM `file_derived_parent_division`",StringComparison.Ordinal));
+            if(pageUpper)
+            {
+                Assert.Contains("EXISTS (SELECT 1 FROM `file_derived_parent_division`",sql);
+                Assert.Contains(".`enabled`",sql);
+                Assert.Equal(syncing,sql.Contains(" FOR SHARE)",StringComparison.Ordinal));
+            }
+            if(prechecking)
+            {
+                Assert.DoesNotContain(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,upperId));
+                return Row(("id",id));
+            }
             if(mode=="joined")Assert.Contains(".`enabled`",sql);
             var parameters=command.Parameters.Cast<DbParameter>().ToArray();
             if(upperType is not null)
@@ -1485,7 +1502,7 @@ public sealed class FileCommandFactoryTests
             else
                 Assert.Contains(parameters,parameter=>parameter.ParameterName.Contains("page_condition",StringComparison.Ordinal)&&
                     Equals(parameter.Value,stored));
-            if(stored!="可绑定")return new DataTable().CreateDataReader();
+            if(stored!="可绑定"||!parentUpperMatches)return new DataTable().CreateDataReader();
             var fields=new List<(string Name,object? Value)>{("id",id)};
             var hasInput=false;
             foreach(System.Text.RegularExpressions.Match alias in System.Text.RegularExpressions.Regex.Matches(sql,
@@ -1545,6 +1562,21 @@ public sealed class FileCommandFactoryTests
             Assert.Equal(5,parentReads);
             Assert.Equal(1,writes);
         }
+        if(pageUpper)
+        {
+            upperVisible=true;
+            upperValue=upperId.ToString();
+            parentUpperMatches=false;
+            Assert.False(await Download());
+            Assert.Equal(8,upperReads);
+            Assert.Equal(6,parentReads);
+            // 业务列表的直接父 ID 预检没有来源记录，此时从父记录的已存外键核对实际发布上级。
+            prechecking=true;
+            var plan=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(catalog,"5","501");
+            var found=await session.InReadSnapshotAsync(()=>new Metarill.Data.Queries.NonRedundantReader(session)
+                .KeyRowsAsync(plan.BindAccount(actor),[],[id],default,actor.ProjectId));
+            Assert.Single(found);
+        }
 
         static DbDataReader Row(params (string Name,object? Value)[] fields)
         {
@@ -1556,7 +1588,7 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>用实际页配置覆盖字段条件，保持来源物理字段与目标已发布路径的类型一致。</summary>
-    private static MetadataCatalog RecordBoundFileParentCatalog(string mode,bool nested,string? upperType=null)
+    private static MetadataCatalog RecordBoundFileParentCatalog(string mode,bool nested,string? upperType=null,bool pageUpper=false)
     {
         var catalog=DerivedFileParentCatalog(mode=="tree",mode=="joined"?"joined":null,mode=="stored"?"physical-r1":null);
         var parent=catalog.ConfigPages.Single(page=>page.Id=="101");
@@ -1573,7 +1605,10 @@ public sealed class FileCommandFactoryTests
         if(upperType is not null)
         {
             AddPublishedUpperDivision(catalog,upperType);
-            condition+=" AND division_id=@parentId";
+            if(pageUpper)
+                parent.WhereSql+=" AND division_id=@parentId";
+            else
+                condition+=" AND division_id=@parentId";
         }
         catalog.ConfigPageColumns.Single(field=>field.Id=="50153").Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(
             System.Text.Json.JsonSerializer.Serialize(new{whereSql=condition}));

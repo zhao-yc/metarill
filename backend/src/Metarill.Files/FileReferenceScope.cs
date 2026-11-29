@@ -188,14 +188,14 @@ internal static class FileReferenceScope
     {
         var proof=GlobalSingleRelationTarget.Require(catalog,table,source,parent,sourcePage);
         var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,source,parent,sourcePage);
-        if(proof.Parent is not null||GlobalCrossTableTarget.DeclaresExactPage(parent,proof.Page))
+        if(GlobalCrossTableTarget.DeclaresExactPage(parent,proof.Page))
             throw Unsupported();
-        if(proof.ScopedLogicalPage||control.Terms.Count>0)
+        if(proof.Parent is not null||proof.ScopedLogicalPage||control.Terms.Count>0)
         {
             // 业务入口必须证明同一发布页，防止借用同表另一页的较宽范围。
             if(NonRedundantReads.MultiGlobalParentPageId(catalog,table.Id,sourcePage.Id)!=proof.Page.Id)
                 throw Unsupported();
-            if(control.Variables.Any(variable=>!AccountConditionVariables.IsSupported(variable)))
+            if(proof.Parent is not null||control.Variables.Any(variable=>!AccountConditionVariables.IsSupported(variable)))
                 return new(source,parent,null,deleted,proof.Page.Id,PublishedRecord:
                     NonRedundantReads.CompileRecordGlobalListParent(catalog,table.Id,sourcePage.Id,source.Id));
             var read=control.Terms.Count==0

@@ -32,7 +32,7 @@ public static partial class MySqlNonRedundantReadCompiler
         bool projectSingle=false,string? accountParentPageType=null,
         IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleParent=false,
         bool exactCheckboxParent=false,string? projectSingleControlKind=null,bool globalExactSingle=false,
-        bool lockPublishedJoinScopes=false,HashSet<string>? activeSinglePages=null)
+        bool lockPublishedJoinScopes=false,HashSet<string>? activeSinglePages=null,bool useStoredGlobalParent=false)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(outputs);
@@ -170,7 +170,8 @@ public static partial class MySqlNonRedundantReadCompiler
             crossTables:bindings,rootAlias:rootAlias,aliasPrefix:aliasPrefix,scopedPhysicalCandidate:storedExactParent is not null)
         {
             CrossCandidateCondition=condition,
-            LockPublishedJoinScopes=lockPublishedJoinScopes||singleTargets is {Count:>0}||pageJoins.Count>0||listJoins.Count>0,
+            LockPublishedJoinScopes=useStoredGlobalParent||lockPublishedJoinScopes||singleTargets is {Count:>0}||pageJoins.Count>0||listJoins.Count>0,
+            UseStoredGlobalParent=useStoredGlobalParent,
             ControlConditionJoins=listJoins.Concat(pageJoins).ToFrozenSet(StringComparer.OrdinalIgnoreCase),
             SelfTreeCandidateFields=projectionTrees,
             ActiveSelfTreeScopes=activeSelfTreeScopes??new(),
@@ -261,12 +262,18 @@ public static partial class MySqlNonRedundantReadCompiler
         if(key is null&&IsIndependentGlobalListParent(catalog,target,parent,requiredListColumnId))
         {
             var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,target,parent.Target,parent.Parent,page);
+            var pageUpper=PublishedListPageUpper(catalog,parent.Parent,published);
             // 表单和上级参数必须由原控件绑定，独立父 ID 校验没有该上下文。
             if(list.Terms.Count>0&&list.Variables.All(AccountConditionVariables.IsSupported))
             {
                 RequireGlobalListParentPage(catalog,target,page,parent,published);
-                var (read,condition)=CompileListScopedGlobalParent(catalog,parent.Parent,published,list);
+                var (read,condition)=CompileListScopedGlobalParent(catalog,parent.Parent,published,list,pageUpper:pageUpper);
                 return read.WithPublishedListCondition(condition);
+            }
+            if(pageUpper is not null&&requiredListColumnId is null)
+            {
+                RequireGlobalListParentPage(catalog,target,page,parent,published);
+                return CompileMultiParentPage(catalog,parent.Parent,published,"b","r",null,false,useStoredGlobalParent:true);
             }
         }
         if(requiredListColumnId is not null)
@@ -287,9 +294,15 @@ public static partial class MySqlNonRedundantReadCompiler
         MultiTargetParentScope parent,PageMetadata published)
     {
         var proof=GlobalSingleRelationTarget.Require(catalog,source,parent.Target,parent.Parent,page);
-        if(proof.Page.Id!=published.Id||proof.Parent is not null||GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,published))
-            throw new NotSupportedException("原下拉附加条件必须绑定同一个独立发布父页。");
+        if(proof.Page.Id!=published.Id||proof.Parent is not null&&PublishedListPageUpper(catalog,parent.Parent,published) is null||
+            GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,published))
+            throw new NotSupportedException("原下拉附加条件必须绑定同一个已发布父页。");
     }
+
+    /// <summary>只使用原业务字典已经发布的全局物理上级关系。</summary>
+    private static MultiTargetParentScope? PublishedListPageUpper(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        GlobalCrossTableTarget.IsListParentPage(catalog,table,page)&&
+        GlobalCrossTableTarget.PhysicalSingleParent(catalog,table,page) is {Global:true} parent?parent:null;
 
     /// <summary>记录入口从当前已存行读取已发布表单依赖，不允许用请求值补足父范围。</summary>
     internal static GlobalListParentRecordPlan CompileRecordGlobalListParent(MetadataCatalog catalog,string tableId,
@@ -305,12 +318,13 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new NotSupportedException("文件父范围必须应用实际下拉字段的附加条件。");
         RequireGlobalListParentPage(catalog,source,page,parent,published);
         var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,source,parent.Target,parent.Parent,page);
-        var upper=RecordGlobalListUpper(catalog,source,page,parent,published,list);
+        var pageUpper=PublishedListPageUpper(catalog,parent.Parent,published);
+        var upper=RecordGlobalListUpper(catalog,source,page,parent,published,list,pageUpper);
         var local=upper is null?list:FixedConditionPlan.Compile(string.Join(" AND ",list.Terms
             .Where(term=>!UsesListParentParameter(term)).Select(term=>term.ToDefinition())),list.Fields);
         var forms=RecordGlobalListForms(catalog,source,page,local,requireForm:upper is null);
         var (read,condition)=CompileListScopedGlobalParent(catalog,parent.Parent,published,local,forms,
-            upper?.Targets.Select(field=>field.Name));
+            upper?.Targets.Select(field=>field.Name),pageUpper);
         return new(new NonRedundantReadPlan(read),condition,forms,upper);
     }
 
@@ -319,14 +333,16 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>额外父参数必须从来源唯一公开的物理外键取得，并复核实际发布的全局上级页。</summary>
     private static GlobalListUpperScope? RecordGlobalListUpper(MetadataCatalog catalog,TableMetadata source,
-        PageMetadata page,MultiTargetParentScope parent,PageMetadata published,FixedConditionPlan list)
+        PageMetadata page,MultiTargetParentScope parent,PageMetadata published,FixedConditionPlan list,MultiTargetParentScope? pageUpper)
     {
         var terms=list.Terms.Where(UsesListParentParameter).ToArray();
-        if(terms.Length==0)return null;
+        if(terms.Length==0&&pageUpper is null)return null;
         if(terms.Any(term=>term is not {Comparison:FixedConditionComparison.Equal,Values.Count:1}))
             throw new NotSupportedException("下拉的上级条件须为已发布外键等值。");
         var fields=terms.Select(term=>catalog.ConfigColumns.Single(column=>
-            column.ConfigTableId==parent.Parent.Id&&column.ColumnName==term.Field).Id).ToArray();
+            column.ConfigTableId==parent.Parent.Id&&column.ColumnName==term.Field).Id)
+            .Concat(pageUpper is null?[]:pageUpper.AdditionalTargets.Prepend(pageUpper).Select(scope=>scope.Target.Id))
+            .Distinct(StringComparer.Ordinal).ToArray();
         var (upper,upperPage)=ResolveControlGlobalParent(catalog,parent.Parent.Id,published.Id,fields);
         var binding=upper.SingleSource(catalog,source,parent.Target,page);
         if(binding.Column.Id==parent.Target.Id||binding.LogicalPages.Count!=0||binding.AdditionalColumns.Count!=0||
@@ -373,7 +389,8 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>控件附加条件复用已发布的物理列和逻辑路径，账号与表单按各自类型约束。</summary>
     private static (MySqlNonRedundantReadPlan Read,FixedConditionSqlPlan Condition) CompileListScopedGlobalParent(
         MetadataCatalog catalog,TableMetadata parent,PageMetadata published,FixedConditionPlan list,
-        IReadOnlyDictionary<string,ColumnMetadata>? forms=null,IEnumerable<string>? additionalFields=null)
+        IReadOnlyDictionary<string,ColumnMetadata>? forms=null,IEnumerable<string>? additionalFields=null,
+        MultiTargetParentScope? pageUpper=null)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,parent);
         var columns=RelationStorageColumns.Expand(parent,catalog.ConfigColumns.Where(column=>column.ConfigTableId==parent.Id));
@@ -401,9 +418,11 @@ public static partial class MySqlNonRedundantReadCompiler
         }
         var dependencies=(additionalFields??[]).ToArray();
         var plan=derived
-            ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],dependencies,listFields:list.Fields)
+            ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],dependencies,listFields:list.Fields,
+                useStoredGlobalParent:pageUpper is not null)
             :CompileMultiParentPage(catalog,parent,published,"b","r",null,false,
-                conditionFields:list.Fields.Concat(dependencies).Distinct(StringComparer.Ordinal).ToArray());
+                conditionFields:list.Fields.Concat(dependencies).Distinct(StringComparer.Ordinal).ToArray(),
+                useStoredGlobalParent:pageUpper is not null);
         return (plan,FixedConditionSqlPlan.Compile(list,types));
 
         static string FormKind(string type)=>FixedConditionSqlPlan.Type(type) switch
@@ -453,12 +472,15 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>同一父页供请求点查和关联范围使用，维护从实际来源行读取账号归属。</summary>
     private static MySqlNonRedundantReadPlan CompileMultiParentPage(MetadataCatalog catalog,TableMetadata parent,
         PageMetadata published,string alias,string prefix,CascadeCacheOwner? owner,bool trackReverse,string? businessKey=null,
-        IReadOnlyList<string>? conditionFields=null)
+        IReadOnlyList<string>? conditionFields=null,bool useStoredGlobalParent=false)
     {
         var columns=RelationStorageColumns.Expand(parent,catalog.ConfigColumns.Where(column=>column.ConfigTableId==parent.Id));
         var syntax=FixedConditionPlan.Compile(published.WhereSql,columns.Select(column=>column.ColumnName));
         // 业务键仅用于过滤，父页查询仍只输出原记录 ID。
         var dependencies=conditionFields??(businessKey is null?[]:[businessKey]);
+        if(useStoredGlobalParent&&parent.IsRongyu==0)
+            return CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],dependencies,rootAlias:alias,
+                aliasPrefix:prefix,useStoredGlobalParent:true);
         var joined=GlobalCrossTableTarget.PageJoinedConditionFields(catalog,parent,published).Count>0;
         var derived=joined||syntax.Fields.Any(member=>CrossTableStorageColumns.IsLogicalPathField(parent,columns,member)||
             CascadeTreeStorageColumns.IsLogicalNameField(parent,columns,member));
@@ -471,7 +493,8 @@ public static partial class MySqlNonRedundantReadCompiler
             }.Compile(["id"],dependencies)
             :new Builder(catalog,parent.Id,rootAlias:alias,aliasPrefix:prefix,trackReverse:trackReverse,candidatePage:published,
                 cascadeCacheOwner:owner,accountPhysicalCandidate:true,
-                globalCandidate:parent.IsRongyu==0&&GlobalCrossTableTarget.Declared(parent)).Compile(["id"],dependencies);
+                globalCandidate:parent.IsRongyu==0&&GlobalCrossTableTarget.Declared(parent))
+                {UseStoredGlobalParent=useStoredGlobalParent}.Compile(["id"],dependencies);
     }
 
     /// <summary>多个目标页可共享同一个实际全局父页面，独立来源父校验只绑定该发布页。</summary>
@@ -503,7 +526,9 @@ public static partial class MySqlNonRedundantReadCompiler
             storedLevels.Select(level=>level?.KeyColumn).Distinct(StringComparer.Ordinal).Count()!=1)
             throw new InvalidOperationException("全局物理父范围必须使用同一个已发布文本业务键。");
         var pages=scopes.Select((scope,index)=>scope.Logical?PublishedLogicalMultiParent(catalog,table,page,scope):
-            PublishedPhysicalMultiParent(catalog,scope,storedLevels[index]?.PageId)).DistinctBy(item=>item.Id).ToArray();
+            PublishedPhysicalMultiParent(catalog,scope,storedLevels[index]?.PageId,
+                allowStoredUpper:scopes.Length==1&&storedLevels[index] is null&&IsIndependentGlobalListParent(catalog,table,scope,null)))
+            .DistinctBy(item=>item.Id).ToArray();
         if(pages.Length!=1)
             throw new InvalidOperationException("同一全局父记录的各物理外键和级联层位必须绑定同一个实际发布父页。");
         return(parent,pages[0]);
@@ -593,7 +618,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>物理外键必须直接绑定父表，控件与附加页面声明冲突时拒绝发布。</summary>
     private static PageMetadata PublishedPhysicalMultiParent(MetadataCatalog catalog,MultiTargetParentScope parent,
-        string? cascadePageId=null)
+        string? cascadePageId=null,bool allowStoredUpper=false)
     {
         var definition=Definition(parent.Target);
         var explicitPage=MultiPageId(definition);
@@ -610,7 +635,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==parent.Parent.Id&&
             (pageId.Length==0||page.Id==pageId)).Take(2).ToArray();
         if(pages.Length!=1)throw new InvalidOperationException("全局物理父键必须绑定唯一发布页。");
-        RequireFixedGlobalParent(catalog,parent.Parent,pages[0]);
+        if(!allowStoredUpper||PublishedListPageUpper(catalog,parent.Parent,pages[0]) is null)
+            RequireFixedGlobalParent(catalog,parent.Parent,pages[0]);
         return pages[0];
     }
 
@@ -627,6 +653,8 @@ public static partial class MySqlNonRedundantReadCompiler
 
     private sealed partial class Builder
     {
+        /// <summary>父 ID 预检从父行的物理外键还原上级，记录级入口可同时验证来源外键。</summary>
+        internal bool UseStoredGlobalParent{get;init;}
         internal FixedConditionSqlPlan? CrossCandidateCondition{get;init;}
         internal IReadOnlySet<string> ControlConditionJoins{get;init;}=FrozenSet<string>.Empty;
         internal IReadOnlySet<string> StoredConditionCaches{get;init;}=FrozenSet<string>.Empty;
