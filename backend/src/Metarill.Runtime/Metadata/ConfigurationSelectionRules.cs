@@ -99,18 +99,51 @@ internal static class ConfigurationSelectionRules
         }
     }
 
-    /// <summary>单选和多选的条件沿实际发布的目标页检查改型列。</summary>
-    internal static async Task RequireCompatibleColumnAsync(SqlRowStore store, long project, long tableId,
-        TableMetadata table, IReadOnlyDictionary<string, ColumnMetadata> columns, string name, CancellationToken token)
+    /// <summary>单选和多选的条件沿实际发布的目标页和原表单归属检查改型列。</summary>
+    internal static async Task RequireCompatibleColumnAsync(SqlRowStore store, long project,
+        ConfigurationRelationConditionChange change, CancellationToken token)
     {
         var pages = await ReadSelectionPagesAsync(store,
-            new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
-        foreach (var group in pages.GroupBy(page => MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type"))))
-            await RequireUnreferencedPagesAsync(store, project, group.Select(page => SqlRowStore.Id(page)).ToArray(),
-                [group.Key == 1 ? "SelectPage" : "MultiSelectPage"], deleting: false, deletedTable: null,
-                displayName: null, token, queryReference: definition =>
-                    ConfigurationRelationConditions.HasIncompatibleTargetField(table, columns, definition.WhereSql, name)
-                        ? $"该选择页的附加条件字段 {name}，改型后类型不兼容" : null);
+            new Dictionary<string, object?> { ["config_table_id"] = long.Parse(change.TableId, CultureInfo.InvariantCulture), ["yz_project_id"] = project }, token);
+        var targetPages = pages.ToDictionary(page => SqlRowStore.Text(page, "id"), page => (Dictionary<string, object?>?)page,
+            StringComparer.Ordinal);
+        foreach (var kind in new[] { "SelectPage", "MultiSelectPage" })
+            await ConfigurationControlReferences.RequireUnusedAsync(store, project, kind, FindConflictAsync, token);
+
+        async Task<string?> FindConflictAsync(ColumnMetadata source, string? overlay)
+        {
+            SelectionControlDetail baseline, effective;
+            try
+            {
+                var linked = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+                baseline = SelectionControlDetail.Resolve(source.ControlDetail, null, linked);
+                effective = string.IsNullOrWhiteSpace(overlay) ? baseline : SelectionControlDetail.Resolve(source.ControlDetail, overlay, linked);
+            }
+            catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
+            if (effective.WhereSql.Length == 0) return null;
+            if (!targetPages.TryGetValue(effective.PageId, out var page))
+            {
+                if (!change.MayUseSource(source, effective.WhereSql)) return null;
+                page = await ReadTargetPageAsync(effective.PageId);
+            }
+            if (page is null || MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")) != SelectionControlDetail.TargetPageType(source.ControlKind))
+                return null;
+            var target = await change.ReadTableAsync(SqlRowStore.Text(page, "config_table_id"));
+            if (target is null || !baseline.MatchesTarget(source, effective, target)) return null;
+            if (baseline.PageId.Length > 0 && baseline.PageId != effective.PageId &&
+                (await ReadTargetPageAsync(baseline.PageId) is not { } original ||
+                    SqlRowStore.Text(original, "config_table_id") != target.Id)) return null;
+            return await change.FindConflictAsync(source, target, effective.WhereSql, "该选择页的");
+        }
+
+        async Task<Dictionary<string, object?>?> ReadTargetPageAsync(string id)
+        {
+            if (targetPages.TryGetValue(id, out var found)) return found;
+            found = (await store.ReadForUpdateAsync("config_page",
+                new Dictionary<string, object?> { ["id"] = PageId(id), ["yz_project_id"] = project }, token)).SingleOrDefault();
+            targetPages.Add(id, found);
+            return found;
+        }
     }
 
     /// <summary>只读取实际发布单选或多选的活动目标页。</summary>

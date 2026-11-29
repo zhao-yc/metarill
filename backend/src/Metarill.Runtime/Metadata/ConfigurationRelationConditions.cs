@@ -60,10 +60,9 @@ internal static class ConfigurationRelationConditions
     /// <summary>表单路径沿原单字段或表名槽；认证、项目及父范围只允许原等值变量。</summary>
     private static void RequireVariable(FixedConditionTerm term, ColumnMetadata column, string variable)
     {
-        const string formPrefix = "formParameters.";
-        if (variable.StartsWith(formPrefix, StringComparison.Ordinal))
+        if (variable.StartsWith(RelationConditionForm.Prefix, StringComparison.Ordinal))
         {
-            var path = variable[formPrefix.Length..].Split('.');
+            var path = variable[RelationConditionForm.Prefix.Length..].Split('.');
             if (path.Length <= 2 && path.All(MetadataValidation.IsIdentifier)) return;
             throw InvalidCondition();
         }

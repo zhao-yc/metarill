@@ -45,14 +45,14 @@ internal static class RelationConditionsCompilation
         foreach(var value in term.Values.Where(value=>value.Kind==FixedConditionValueKind.Variable))
         {
             var variable=value.Text;
-            if(variable.StartsWith("formParameters.",StringComparison.Ordinal))
+            if(variable.StartsWith(RelationConditionForm.Prefix,StringComparison.Ordinal))
             {
-                var path=variable["formParameters.".Length..].Split('.');
-                if(path.Length!=1&&(path.Length!=2||path[0]!=GenerationModel.Camel(owner.Source.TableName)))throw new InvalidOperationException("表单变量必须绑定本对象的明确物理属性或原表名槽。");
+                var path=variable[RelationConditionForm.Prefix.Length..].Split('.');
+                if(!RelationConditionForm.MatchesOwner(path,owner.Source.TableName))throw new InvalidOperationException("表单变量必须绑定本对象的明确物理属性或原表名槽。");
                 var column=owner.Columns.SingleOrDefault(column=>column.JsonName==path[^1]);
                 if(column is null||!page.Readable.Concat(page.Writable).Any(field=>field.Source.Id==column.Source.Id)||(!storage.IsPhysical(column.Source)&&owner.Source.IsFunctionTable==0)||column.IsJsonArray||(column.IsSystem&&column.Source.ColumnName!="yz_project_id")||ManagerCredentialCompilation.IsCredential(owner,column))throw new InvalidOperationException("表单依赖必须为当前页开放的非凭据标量。");
                 var targetColumn=target.Columns.Single(column=>column.Source.ColumnName==term.Field);
-                if(Kind(column.Source.LogicalType)!=Kind(targetColumn.Source.LogicalType))throw new InvalidOperationException("表单依赖与候选字段逻辑类型不一致。");
+                if(!RelationConditionForm.TypesMatch(column.Source.LogicalType,targetColumn.Source.LogicalType))throw new InvalidOperationException("表单依赖与候选字段逻辑类型不一致。");
                 forms.TryAdd(variable,new(variable,column,Array.AsReadOnly(path),Array.AsReadOnly(path.Length==1?new[]{GenerationModel.Camel(owner.Source.TableName),path[0]}:new[]{path[^1]})));continue;
             }
             if(Logical(term.Field)&&!(allowLogicalSelectionImport&&crossFields.Contains(term.Field)&&MultiTargetParentScope.IsParameter(variable)))
@@ -212,9 +212,6 @@ internal static class RelationConditionsCompilation
         column.Type == "TimeSpan?"
             ? $"Metarill.Data.Queries.FixedConditionSqlPlan.BindTimeFormValue({json}, {(TimeFieldCompilation.IsClock(column) ? "true" : "false")})"
             : $"Metarill.Data.Queries.FixedConditionSqlPlan.BindScalar({json}{separator}{JsonSerializer.Serialize(column.Source.LogicalType)})";
-    /// <summary>逻辑类型兼容只在生成时判定，实际数值范围仍由参数计划严格核验。</summary>
-    private static string Kind(string type)=>type.ToLowerInvariant() switch
-    {"id" or "long" or "int64" or "bigint" or "integer" or "int" or "int32"=>"integer","string" or "text" or "varchar"=>"string","decimal" or "money" or "number"=>"decimal","double"=>"double","date" or "datetime" or "timestamp"=>"date","time"=>"time","bool" or "boolean"=>"bool",_=>throw new InvalidOperationException("表单条件依赖类型尚未证明。")};
     /// <summary>仅保留候选外键、依赖及目标父的窄原值，不缓存整个实体或账号。</summary>
     internal static string CaptureMutation(GenerationModel model,TableModel table,PageModel page)
     {

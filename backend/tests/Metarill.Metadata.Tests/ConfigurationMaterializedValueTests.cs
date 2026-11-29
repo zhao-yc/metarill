@@ -1747,6 +1747,62 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(Detail(compatible), control["control_detail"]);
     }
 
+    /// <summary>候选的表单变量改动任一端都要重新核对类型，避免保存后才发现无法生成。</summary>
+    [Theory]
+    [InlineData("List", 0, false, false)]
+    [InlineData("List", 0, true, true)]
+    [InlineData("SelectPage", 1, true, false)]
+    [InlineData("SelectPage", 1, false, true)]
+    [InlineData("MultiSelectPage", 2, false, false)]
+    [InlineData("MultiSelectPage", 2, true, true)]
+    [InlineData("MultiCheckBoxDatabase", 0, true, false)]
+    [InlineData("MultiCheckBoxDatabase", 0, false, true)]
+    public async Task Relation_form_condition_protects_either_operand_type(string kind, int pageType, bool overlay, bool changeSource)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Get("config_page", 32)["type"] = pageType;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "score"), ("logical_type", "int64"), ("column_type", "bigint"), ("control_kind", "Text")));
+        f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "store_rank"), ("logical_type", "int64"), ("column_type", "bigint"), ("control_kind", "Text")));
+        f.Add("config_page_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_column_id", 64L),
+            ("config_page_id", 30L), ("is_in_edit", 1)));
+        var source = f.Get("config_column", 20);
+        var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        source["column_name"] = multiple ? "department_ids" : "department_id";
+        source["control_kind"] = kind;
+        source["logical_type"] = multiple ? "string" : "int64";
+        source["column_type"] = multiple ? "nvarchar" : "bigint";
+        var path = overlay ? "actualTable.storeRank" : "storeRank";
+        var condition = $"score=@formParameters.{path} AND name='store_rank'";
+        string Detail(string whereSql) => JsonSerializer.Serialize(new { pageId = "32", whereSql });
+        source["control_detail"] = Detail(overlay ? "" : condition);
+        var binding = overlay ? f.Get("config_page_column", 40) : source;
+        if (overlay) binding["control_detail"] = Detail(condition);
+        var changed = changeSource ? 64L : 63L;
+
+        Task<bool> Save(string type) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["logical_type"] = type };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", changed, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", changed, patch));
+            return true;
+        });
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("string"));
+        Assert.Contains("表单", error.Message);
+        Assert.Contains(changeSource ? "store_rank" : "score", error.Message);
+        Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 department", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 两种整数仍使用同类表单参数，原明细不需要重写。
+        await Save("int32");
+        Assert.Equal("int32", f.Get("config_column", changed)["logical_type"]);
+        Assert.Equal(Detail(condition), binding["control_detail"]);
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]
