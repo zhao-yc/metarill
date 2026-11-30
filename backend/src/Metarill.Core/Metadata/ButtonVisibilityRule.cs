@@ -10,12 +10,15 @@ public sealed partial class ButtonVisibilityRule
 {
     private readonly Group root;
     private readonly IReadOnlyDictionary<string,bool>? calendarFields;
+    private readonly IReadOnlyDictionary<string,bool>? timeFields;
     private static readonly JsonSerializerOptions CompactJson=new(){Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
-    private ButtonVisibilityRule(Group root,IEnumerable<string> fields,IReadOnlyDictionary<string,bool>? calendars=null)
+    private ButtonVisibilityRule(Group root,IEnumerable<string> fields,IReadOnlyDictionary<string,bool>? calendars=null,
+        IReadOnlyDictionary<string,bool>? times=null)
     {
         this.root=root;
         Fields=Array.AsReadOnly(fields.Distinct(StringComparer.Ordinal).ToArray());
         calendarFields=calendars is null ? null : new Dictionary<string,bool>(calendars,StringComparer.Ordinal);
+        timeFields=times is null ? null : new Dictionary<string,bool>(times,StringComparer.Ordinal);
     }
     public IReadOnlyList<string> Fields {get;}
 
@@ -25,7 +28,12 @@ public sealed partial class ButtonVisibilityRule
     public static ButtonVisibilityRule Compile(string? definition) => Compile(definition,null);
 
     /// <summary>详情表单可发布有类型的日历字段，值为 true 时按日期部分比较。</summary>
-    public static ButtonVisibilityRule Compile(string? definition,IReadOnlyDictionary<string,bool>? calendars)
+    public static ButtonVisibilityRule Compile(string? definition,IReadOnlyDictionary<string,bool>? calendars) =>
+        Compile(definition,calendars,null);
+
+    /// <summary>按已发布类型解释 TIME，true 表示日内时刻，false 表示带符号总小时。</summary>
+    public static ButtonVisibilityRule Compile(string? definition,IReadOnlyDictionary<string,bool>? calendars,
+        IReadOnlyDictionary<string,bool>? times)
     {
         if(definition is null||BlankText(definition))return new(new(false,[]),[]);
         if(definition.Length>65536)throw Invalid();
@@ -33,7 +41,7 @@ public sealed partial class ButtonVisibilityRule
         {
             using var json=JsonDocument.Parse(definition,new JsonDocumentOptions{MaxDepth=40});
             if(json.RootElement.ValueKind==JsonValueKind.Null)return new(new(false,[]),[]);
-            var fields=new List<string>();var budget=1024;var group=ParseGroup(json.RootElement,fields,ref budget,0);return new(group,fields,calendars);
+            var fields=new List<string>();var budget=1024;var group=ParseGroup(json.RootElement,fields,ref budget,0);return new(group,fields,calendars,times);
         }
         catch(JsonException){throw Invalid();}
     }
@@ -45,11 +53,16 @@ public sealed partial class ButtonVisibilityRule
         root.Matches(path =>
         {
             var value=Read(record,path,jsonObjectFields);
-            return value is DateTime date && calendarFields?.TryGetValue(path,out var dateOnly)==true
-                ? new CalendarOperand(date,dateOnly) : value;
+            if(value is DateTime date&&calendarFields?.TryGetValue(path,out var dateOnly)==true)
+                return new CalendarOperand(date,dateOnly);
+            if(value is (TimeSpan or string or JsonElement{ValueKind:JsonValueKind.String})&&
+                timeFields?.TryGetValue(path,out var clock)==true&&!Blank(value))
+                return new TimeOperand(value,clock);
+            return value;
         });
 
     private sealed record CalendarOperand(DateTime Value,bool DateOnly);
+    private sealed record TimeOperand(object Value,bool Clock);
 
     /// <summary>验证可供生成页和执行端共同使用的 JSON 对象路径。</summary>
     public static string? JsonPathRoot(string path)
@@ -153,9 +166,23 @@ public sealed partial class ButtonVisibilityRule
                 return calendar.DateOnly ? calendar.Value.Date.CompareTo(target.Date) : calendar.Value.CompareTo(target);
             actual=calendar.Value;
         }
+        if(actual is TimeOperand time)
+        {
+            // 时间值精确到纳秒比较，非法格式沿原文本分支，空值在包装前已经处理。
+            if(TimeNanoseconds(TrimJava(Text(time.Value)),time.Clock) is {} actualTime&&
+                TimeNanoseconds(right,time.Clock) is {} expectedTime)
+                return actualTime.CompareTo(expectedTime);
+            actual=time.Value;
+        }
         var left=TrimJava(Text(actual));
         if(JavaDecimalNumber.Try(left,out var a)&&JavaDecimalNumber.Try(right,out var b))return a.CompareTo(b);
         return string.CompareOrdinal(left,right);
+    }
+    /// <summary>复用 DTO 的合法时间格式，不引入区域、时区或浮点转换。</summary>
+    private static long? TimeNanoseconds(string value,bool clock)
+    {
+        try{return clock?ClockTimeValue.ParseNanoseconds(value):SqlTimeValue.ParseNanoseconds(value);}
+        catch(JsonException){return null;}
     }
     /// <summary>空白及空集合沿原后端语义；false、0、空对象不是空值。</summary>
     private static bool BlankText(string? value)=>value is null||value.All(character=>character is >= '\u001c' and <= '\u001f'||char.IsWhiteSpace(character)&&character is not('\u0085' or '\u00a0' or '\u2007' or '\u202f'));

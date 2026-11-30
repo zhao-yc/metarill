@@ -372,6 +372,8 @@ public sealed class PageConditionalRequiredTests
     [Theory]
     [InlineData(true, "12:34:56.120000", "12:34:56.12")]
     [InlineData(false, "-30:01:02.123456", "-30:01:02.123456")]
+    [InlineData(true, "12:34", "12:34:00.000000")]
+    [InlineData(false, "-30:01", "-000030:01:00.000000")]
     public async Task Time_rules_require_visible_fields_before_generated_create(bool clock, string input, string wire)
     {
         var catalog = GeneratorTests.Catalog();

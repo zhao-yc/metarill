@@ -416,6 +416,33 @@ namespace Metarill.Agent.Tests
                 "action:fixture.preview",context,Encoding.UTF8.GetBytes("{\"recordKey\":7}"));
         }
 
+        /// <summary>按钮判断使用已存时刻或有符号 TIME，合法格式和相邻微秒在 Web 与 Agent 上一致。</summary>
+        [Theory]
+        [InlineData(true,"eq","12:34","12:34:00","12:34:00.000001")]
+        [InlineData(true,"eq","2027-02-01 12:34:56.120000","12:34:56.12","12:34:56.120001")]
+        [InlineData(false,"lt","-30:01:02.123455","-30:01:02.123456","-30:01:02.123454")]
+        [InlineData(false,"in","000030:01","30:01:00","30:01:00.000001")]
+        public async Task Normal_button_matches_the_saved_clock_or_duration(bool clock,string operation,string expected,string matching,string other)
+        {
+            var rule=JsonSerializer.Serialize(new{conditions=new[]{new{field="opens_at",@operator=operation,value=expected}}});
+            using var fixture=new Fixture(rule:rule,timeIsClock:clock);
+            var context=fixture.Context("Preview");
+            var handler=new WebHandler();
+            var executor=new OriginalBusinessButtonExecutor(fixture.Resources,fixture.Authorization,fixture.Services,
+                fixture.Services.GetRequiredService<IActionDescriptorCollectionProvider>(),[handler],fixture.Guard);
+            var request=new OriginalBusinessButtonRequest("31","7",JsonSerializer.SerializeToElement(new{id="7",opensAt=matching}));
+            fixture.Reader.Row.OpensAt=SqlTimeValue.ParseText(other);
+            await Assert.ThrowsAsync<BusinessRuleException>(CheckAgent);
+            await Assert.ThrowsAsync<BusinessRuleException>(()=>executor.ExecuteAsync(request,context));
+            fixture.Reader.Row.OpensAt=SqlTimeValue.ParseText(matching);
+            await CheckAgent();
+            await executor.ExecuteAsync(request,context);
+            Assert.Equal(1,handler.Calls);
+
+            Task CheckAgent()=>fixture.Catalog.ValidateActionInvocationAsync(
+                "action:fixture.preview",context,Encoding.UTF8.GetBytes("{\"recordKey\":7}"));
+        }
+
         [Fact]
         public async Task Unloaded_derived_field_cannot_masquerade_as_an_actual_null_value()
         {
@@ -448,7 +475,7 @@ namespace Metarill.Agent.Tests
             internal readonly AgentCapabilityCatalog Catalog;
             private readonly IActionDescriptorCollectionProvider actions;
             internal Fixture(string variant = "", AgentTaskStore? tasks = null,string? rule=null,string? readOnly=null,bool? constantVisible=null,
-                string calendarLogicalType="date",string calendarControl="month")
+                string calendarLogicalType="date",string calendarControl="month",bool? timeIsClock=null)
             {
                 Metadata = new() { YzProjectId = "100", ConfigTables = [new() { Id = "11", TableName = "action_fixture", IsFunctionTable = variant == "function" ? 1 : 0, YzProjectId = variant == "table-foreign" ? "200" : "100" }],
                     ConfigPages = [new() { Id = "21", Name = "合同", ConfigTableId = "11", YzProjectId = variant == "page-foreign" ? "200" : "100", WhereSql = variant == "parent" ? "parent_id=@parentId" : "" }] };
@@ -460,6 +487,12 @@ namespace Metarill.Agent.Tests
                 Metadata.ConfigColumns.Add(new(){Id="40",ConfigTableId="11",ColumnName="gallery_images",LogicalType="string",ControlKind="MultiImage",YzProjectId="100"});
                 Metadata.ConfigColumns.Add(new(){Id="41",ConfigTableId="11",ColumnName="selected_ids",LogicalType="string",ControlKind="MultiCheckBoxDatabase",YzProjectId="100"});
                 Metadata.ConfigColumns.Add(new(){Id="42",ConfigTableId="11",ColumnName="billing_month",LogicalType=calendarLogicalType,ControlKind=calendarControl,YzProjectId="100"});
+                if(timeIsClock is {} clock)
+                {
+                    Metadata.ConfigColumns.Add(new(){Id="45",ConfigTableId="11",ColumnName="opens_at",LogicalType="time",
+                        ControlKind=clock?"time":"",YzProjectId="100"});
+                    Metadata.ConfigPageColumns.Add(new(){Id="2145",ConfigPageId="21",ConfigColumnId="45",IsShow=1,YzProjectId="100"});
+                }
                 if(constantVisible is {} visible)
                 {
                     Metadata.ConfigColumns.Add(new(){Id="43",ConfigTableId="11",ColumnName="status",LogicalType="int64",
@@ -531,6 +564,7 @@ namespace Metarill.Agent.Tests
         [JsonPropertyName("computedName")][FreeSql.DataAnnotations.Column(Name="computed_name",IsIgnore=true)]public string? ComputedName{get;set;}
         [JsonPropertyName("hTTPStatus")][FreeSql.DataAnnotations.Column(Name="HTTP_status")]public string? HTTPStatus{get=>RealName;set=>RealName=value;}
         [JsonPropertyName("billingMonth")][FreeSql.DataAnnotations.Column(Name="billing_month")]public DateTime? BillingMonth{get;set;}
+        [JsonPropertyName("opensAt")][FreeSql.DataAnnotations.Column(Name="opens_at")]public TimeSpan? OpensAt{get;set;}
         [JsonPropertyName("status")]public long? Status{get;set;}
         [JsonPropertyName("statusShow")][FreeSql.DataAnnotations.Column(Name="status_show")]public string StatusShowStorage=>"允许";
         internal bool HasDisplayMapping { get; set; } = true;

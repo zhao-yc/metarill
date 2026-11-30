@@ -56,7 +56,9 @@ internal static partial class BackendRenderer
         {
             var calendar=OriginalVisibilityCompilation.CalendarDateOnly(column) is { } dateOnly
                 ?",CalendarType="+Literal(dateOnly?"date":"datetime"):"";
-            result.AppendLine($"[assembly:global::Metarill.Core.Contracts.GeneratedRuleAliasAttribute({Literal(model.Catalog.YzProjectId)},{Literal(table.Source.Id)},{Literal(page.Source.Id)},{Literal(alias)},{Literal(column.Source.ColumnName)},{(column.IsJsonArray?"true":"false")},{(table.Source.IsRongyu==0?"true":"false")}{calendar})]");
+            var time=OriginalVisibilityCompilation.TimeIsClock(column) is { } clock
+                ?",TimeType="+Literal(clock?"clock":"duration"):"";
+            result.AppendLine($"[assembly:global::Metarill.Core.Contracts.GeneratedRuleAliasAttribute({Literal(model.Catalog.YzProjectId)},{Literal(table.Source.Id)},{Literal(page.Source.Id)},{Literal(alias)},{Literal(column.Source.ColumnName)},{(column.IsJsonArray?"true":"false")},{(table.Source.IsRongyu==0?"true":"false")}{calendar}{time})]");
         }
         return result.ToString();
     }

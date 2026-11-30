@@ -608,12 +608,12 @@ var yzp = {
 			}
 		}
 		return evaluateButtonVisibleRuleCore(currentConfig.visibleRuleJson, entity || {}, currentConfig.jsonObjectFields,
-			currentConfig.booleanOptionFields, currentConfig.fieldAliases, currentConfig.calendarFields);
+			currentConfig.booleanOptionFields, currentConfig.fieldAliases, currentConfig.calendarFields, undefined, currentConfig.timeFields);
 	},
 	isColumnVisible(config, entity) {
 		const currentConfig = config || {};
 		return evaluateButtonVisibleRuleCore(currentConfig.visibleCondition, entity || {}, currentConfig.jsonObjectFields,
-			currentConfig.booleanOptionFields, currentConfig.fieldAliases, currentConfig.calendarFields, currentConfig.constantDisplayFields);
+			currentConfig.booleanOptionFields, currentConfig.fieldAliases, currentConfig.calendarFields, currentConfig.constantDisplayFields, currentConfig.timeFields);
 	},
 	showUploadSuccess: function () {
 		uni.hideLoading();

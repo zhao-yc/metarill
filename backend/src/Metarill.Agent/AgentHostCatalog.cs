@@ -35,6 +35,7 @@ public sealed record AgentPublishedPage(string ProjectId, string Id, string Name
     internal IReadOnlySet<string> UnpublishedRelationAliases { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlySet<string> ButtonJsonColumns { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlyDictionary<string,bool> ButtonCalendarFields { get; init; } = FrozenDictionary<string,bool>.Empty;
+    internal IReadOnlyDictionary<string,bool> ButtonTimeFields { get; init; } = FrozenDictionary<string,bool>.Empty;
 
     /// <summary>显示名是页级可读的标量，原实体属性继续通过既有绑定解析。</summary>
     internal bool BindsReadOnlyField(string field)
@@ -120,7 +121,12 @@ public sealed class AgentHostCatalog
                 RecordConstantDisplays = constantDisplays,
                 RecordRelationAliases = pageAliases,
                 UnpublishedRelationAliases = unavailableAliases,
-                ButtonCalendarFields = CompileButtonCalendarFields(visibleColumns,recordNames,pageAliases),
+                ButtonCalendarFields = CompileButtonFieldModes(visibleColumns,recordNames,pageAliases,
+                    column=>CalendarColumnDefault.RuleDateOnly(column.LogicalType,column.ControlKind),
+                    relation=>relation.CalendarType switch{"date"=>true,"datetime"=>false,_=>null}),
+                ButtonTimeFields = CompileButtonFieldModes(visibleColumns,recordNames,pageAliases,
+                    column=>ClockTimeValue.RuleIsClock(column.LogicalType,column.ControlKind),
+                    relation=>relation.TimeType switch{"clock"=>true,"duration"=>false,_=>null}),
                 ButtonJsonColumns = jsonColumns.Where(column => visibleFieldIds.Contains(column.Id) && column.IsVirtualColumn == 0 &&
                         column.ControlKind is not ("Image" or "MultiImage" or "Upload" or "Video"))
                     .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
@@ -169,7 +175,7 @@ public sealed class AgentHostCatalog
         ButtonVisibilityRule rule;ReadOnlyConditionRule? readOnly=null;
         try
         {
-            rule=ButtonVisibilityRule.Compile(Text(button,"visibleRuleJson"),page.ButtonCalendarFields);
+            rule=ButtonVisibilityRule.Compile(Text(button,"visibleRuleJson"),page.ButtonCalendarFields,page.ButtonTimeFields);
             if(visibility=="VisibleWhenWritable"&&!page.IsFunctionTable)readOnly=ReadOnlyConditionRule.Compile(page.ReadOnlyCondition);
         }
         catch(ArgumentException){return null;}
@@ -196,18 +202,19 @@ public sealed class AgentHostCatalog
             JsonRuleFields=jsonFields.ToFrozenSet(StringComparer.Ordinal)
         };
     }
-    /// <summary>仅给当前页可读的日历字段和经过生成证明的关系名称登记规则类型。</summary>
-    private static IReadOnlyDictionary<string,bool> CompileButtonCalendarFields(IReadOnlyList<ColumnMetadata> visible,
-        IReadOnlyDictionary<string,string>? names,IReadOnlyDictionary<string,GeneratedRuleAliasAttribute> relations)
+    /// <summary>日期和 TIME 仅使用当前页可读列或经过生成证明的关系名称绑定。</summary>
+    private static IReadOnlyDictionary<string,bool> CompileButtonFieldModes(IReadOnlyList<ColumnMetadata> visible,
+        IReadOnlyDictionary<string,string>? names,IReadOnlyDictionary<string,GeneratedRuleAliasAttribute> relations,
+        Func<ColumnMetadata,bool?> columnMode,Func<GeneratedRuleAliasAttribute,bool?> relationMode)
     {
-        var columns=visible.Select(column=>(column.ColumnName,DateOnly:CalendarColumnDefault.RuleDateOnly(column.LogicalType,column.ControlKind)))
-            .Where(column=>column.DateOnly.HasValue).ToDictionary(column=>column.ColumnName,column=>column.DateOnly!.Value,StringComparer.Ordinal);
+        var columns=visible.Select(column=>(column.ColumnName,Mode:columnMode(column)))
+            .Where(column=>column.Mode.HasValue).ToDictionary(column=>column.ColumnName,column=>column.Mode!.Value,StringComparer.Ordinal);
         var fields=new Dictionary<string,bool>(StringComparer.Ordinal);
         if(names is not null)
             foreach(var (alias,column) in names)
-                if(columns.TryGetValue(column,out var dateOnly))fields.Add(alias,dateOnly);
+                if(columns.TryGetValue(column,out var mode))fields.Add(alias,mode);
         foreach(var (alias,relation) in relations)
-            if(relation.CalendarType is "date" or "datetime")fields[alias]=relation.CalendarType=="date";
+            if(relationMode(relation) is {} mode)fields[alias]=mode;
         return fields.ToFrozenDictionary(StringComparer.Ordinal);
     }
 

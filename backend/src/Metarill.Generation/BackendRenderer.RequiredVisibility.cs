@@ -168,18 +168,23 @@ internal static partial class BackendRenderer
                     : rule.ObjectRoots.Contains(pair.Key) ? $"RequiredFieldValue.VisibilityObject({access})" : access;
                 return $"[{Literal(pair.Key)}] = {value}";
             }));
-            var calendars=rule.Bindings
-                .Where(pair=>!rule.ObjectRoots.Contains(pair.Key)&&!rule.ConstantDisplays.Contains(pair.Key))
-                .Select(pair=>(pair.Key,DateOnly:OriginalVisibilityCompilation.CalendarDateOnly(pair.Value)))
-                .Where(pair=>pair.DateOnly.HasValue)
-                .Select(pair=>$"[{Literal(pair.Key)}] = {(pair.DateOnly==true ? "true" : "false")}")
-                .ToArray();
-            var calendarArgument=calendars.Length==0 ? "" :
-                ", new Dictionary<string,bool>(StringComparer.Ordinal) { " + string.Join(", ",calendars) + " }";
+            // 同一绑定表给日期与 TIME 提供类型，仍跳过 JSON 对象根和普通常量标签。
+            var typedBindings=rule.Bindings.Where(pair=>!rule.ObjectRoots.Contains(pair.Key)&&
+                !rule.ConstantDisplays.Contains(pair.Key)).ToArray();
+            string Modes(Func<ColumnModel,bool?> type)
+            {
+                var entries=typedBindings.Select(pair=>(pair.Key,Mode:type(pair.Value)))
+                    .Where(pair=>pair.Mode.HasValue)
+                    .Select(pair=>$"[{Literal(pair.Key)}] = {(pair.Mode==true?"true":"false")}").ToArray();
+                return entries.Length==0?"":", new Dictionary<string,bool>(StringComparer.Ordinal) { "+string.Join(", ",entries)+" }";
+            }
+            var calendarArgument=Modes(OriginalVisibilityCompilation.CalendarDateOnly);
+            var timeArgument=Modes(OriginalVisibilityCompilation.TimeIsClock);
+            if(timeArgument.Length>0&&calendarArgument.Length==0)calendarArgument=", null";
             var valueParameters=rule.PreparedFields.Count==0 ? "" :
                 ", IReadOnlyDictionary<string,object?>? original=null, ISet<string>? submitted=null";
             var valueType=rule.UsesReceipt ? $"{page.Name}Vo" : table.EntityType;
-            result.AppendLine($"    private static readonly global::Metarill.Core.Metadata.ButtonVisibilityRule {rule.Name}Rule=global::Metarill.Core.Metadata.ButtonVisibilityRule.Compile({Literal(rule.Definition)}{calendarArgument});");
+            result.AppendLine($"    private static readonly global::Metarill.Core.Metadata.ButtonVisibilityRule {rule.Name}Rule=global::Metarill.Core.Metadata.ButtonVisibilityRule.Compile({Literal(rule.Definition)}{calendarArgument}{timeArgument});");
             result.AppendLine($"    private static bool {rule.Name}({valueType} entity{valueParameters})=>{rule.Name}Rule.Matches(new Dictionary<string,object?>{{ {values} }});");
         }
         return result.ToString();

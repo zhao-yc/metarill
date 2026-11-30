@@ -67,6 +67,32 @@ public sealed class OriginalVisibilityGenerationTests
         await Probe(catalog, "calendar");
     }
 
+    /// <summary>原时刻和可跨日的 TIME 在详情规则与两个按钮显示入口上使用相同的类型。</summary>
+    [Fact]
+    public Task Original_field_group_and_buttons_compare_clock_and_duration()
+    {
+        var catalog=GeneratorTests.Catalog();
+        var page=catalog.ConfigPages.Single();
+        catalog.ConfigColumns.Add(new(){Id="16",ConfigTableId="1",ColumnName="opens_at",LogicalType="time",ControlKind="time"});
+        catalog.ConfigColumns.Add(new(){Id="17",ConfigTableId="1",ColumnName="elapsed",LogicalType="time"});
+        foreach(var id in new[]{"16","17"})
+            catalog.ConfigPageColumns.Add(new(){Id="1"+id,ConfigPageId=page.Id,ConfigColumnId=id,IsEdit=1,IsShow=1});
+        const string condition="""
+            {"conditions":[{"field":"opens_at","operator":"in","valueList":["12:34"]},
+            {"field":"elapsed","operator":"lt","value":"-30:01:02.123455"}]}
+            """;
+        catalog.ConfigColumns.Single(column=>column.ColumnName=="remark").Extra["visibleCondition"]=JsonSerializer.SerializeToElement(condition);
+        catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId=="13").Extra["detailGroupKey"]=JsonSerializer.SerializeToElement("review");
+        page.Extra["detailLayout"]=JsonSerializer.SerializeToElement(
+            """{"version":1,"mode":"tabs","groups":[{"key":"review","name":"审批备注"}]}""");
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id="900",name="核对时间",configPageId=page.Id,place="EditAndGrid",visibleScheme="Normal",
+            visibleRuleJson=condition,actionType=1,saveOption="NotSave"
+        }));
+        return Probe(catalog,"typed-time");
+    }
+
     [Theory]
     [InlineData("CheckBox")]
     [InlineData("ConstList")]

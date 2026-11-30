@@ -166,6 +166,27 @@ if (process.argv[3] === 'calendar') {
   }
   process.exit(0)
 }
+if (process.argv[3] === 'typed-time') {
+  try {
+    await detail.flush()
+    detail.respond(detail.requests.find(item => item.options.url.includes('/detail/7')),
+      { id: '7', name: '记录', opensAt: '12:34:00', elapsed: '-30:01:02.123456' })
+    await new Promise(resolve => setTimeout(resolve, 320))
+    await detail.flush()
+    for (const [elapsed, visible] of [['-30:01:02.123456', true], ['-30:01:02.123454', false]]) {
+      detail.state.entity.elapsed = elapsed
+      await detail.flush()
+      assert.equal(hasRemark(detail.tree), visible)
+      assert.deepEqual(detail.state.visibleDetailGroups.map(group => group.key), visible ? ['review'] : [])
+      assert.equal(detail.state.customerButtonShow900, visible)
+      assert.equal(list.state.customerButtonShow900({ ...detail.state.entity }), visible)
+    }
+  } finally {
+    detail.app.unmount()
+    list.app.unmount()
+  }
+  process.exit(0)
+}
 if (['numeric', 'json-numeric', 'java-numeric', 'java-json-numeric'].includes(process.argv[3])) {
   const jsonMember = process.argv[3].endsWith('json-numeric')
   const javaName = process.argv[3].startsWith('java-')

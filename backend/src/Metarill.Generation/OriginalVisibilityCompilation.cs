@@ -48,7 +48,11 @@ internal static class OriginalVisibilityCompilation
     internal static bool? CalendarDateOnly(ColumnModel column) =>
         column.Type!="DateTime?"?null:CalendarColumnDefault.RuleDateOnly(column.Source.LogicalType,column.Source.ControlKind);
 
-    /// <summary>只发布规则实际引用的别名、布尔控件、日历及已声明 JSON 对象。</summary>
+    /// <summary>以实际输出类型认定 TIME，日期、普通文字和名称数组不进入时间比较。</summary>
+    internal static bool? TimeIsClock(ColumnModel column) =>
+        column.Type!="TimeSpan?"?null:ClockTimeValue.RuleIsClock(column.Source.LogicalType,column.Source.ControlKind);
+
+    /// <summary>只发布规则实际引用的别名、布尔控件、日期时间及已声明 JSON 对象。</summary>
     private static Dictionary<string, object> Options(PageModel page, string rule, bool forDetail = false,
         Func<string,ColumnModel?>? implicitName = null)
     {
@@ -62,6 +66,7 @@ internal static class OriginalVisibilityCompilation
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         var booleanOptions = new Dictionary<string, string>(StringComparer.Ordinal);
         var calendars = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var times = new Dictionary<string, string>(StringComparer.Ordinal);
         var constantDisplays = new Dictionary<string, object>(StringComparer.Ordinal);
         var jsonFields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var path in compiled.Fields)
@@ -84,6 +89,8 @@ internal static class OriginalVisibilityCompilation
             if (nested) jsonFields.Add(column.JsonName);
             if (!nested && CalendarDateOnly(column) is { } dateOnly)
                 calendars.TryAdd(names[0],dateOnly);
+            if (!nested && TimeIsClock(column) is { } clock)
+                times.TryAdd(names[0],clock?"clock":"duration");
             if (!nested && BackendRenderer.UsesBooleanOptionWireFormat(column))
                 booleanOptions.TryAdd(names[0], column.JsonName);
             else if (names[0] != column.JsonName)
@@ -93,6 +100,7 @@ internal static class OriginalVisibilityCompilation
         if (booleanOptions.Count > 0) options.Add("booleanOptionFields", booleanOptions);
         if (aliases.Count > 0) options.Add("fieldAliases", aliases);
         if (calendars.Count > 0) options.Add("calendarFields", calendars);
+        if (times.Count > 0) options.Add("timeFields", times);
         if (constantDisplays.Count > 0) options.Add("constantDisplayFields", constantDisplays);
         return options;
     }

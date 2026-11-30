@@ -201,7 +201,7 @@ function serializeEditorCondition({ field, operator, value, saved }) {
 
 const invalidBooleanOption = Symbol('invalidBooleanOption')
 
-function evaluateRule(ruleLike, entity, jsonObjectFields = [], booleanOptionFields = {}, fieldAliases = {}, calendarFields = {}, constantDisplayFields) {
+function evaluateRule(ruleLike, entity, jsonObjectFields = [], booleanOptionFields = {}, fieldAliases = {}, calendarFields = {}, constantDisplayFields, timeFields) {
 	const rule = normalizeRule(ruleLike)
 	if (!rule.conditions.length && !(rule.groups && rule.groups.length)) {
 		return true
@@ -213,7 +213,8 @@ function evaluateRule(ruleLike, entity, jsonObjectFields = [], booleanOptionFiel
 			.map(([name, definition]) => [name, constantDisplayValue(record, definition)]))
 		record = { ...record, ...labels }
 	}
-	return evaluateGroup(rule, record, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields)
+	const temporalFields = timeFields ? { ...calendarFields, ...timeFields } : calendarFields
+	return evaluateGroup(rule, record, jsonObjectFields, booleanOptionFields, fieldAliases, temporalFields)
 }
 
 /** 常量标签按发布的值类型匹配，长整数和十进制保持精确。 */
@@ -244,13 +245,13 @@ function readBooleanOption(entity, value) {
 	return invalidBooleanOption
 }
 
-function evaluateGroup(group, entity, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields) {
+function evaluateGroup(group, entity, jsonObjectFields, booleanOptionFields, fieldAliases, temporalFields) {
 	const results = []
 	;(group.conditions || []).forEach((condition) => {
-		results.push(evaluateCondition(condition, entity, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields))
+		results.push(evaluateCondition(condition, entity, jsonObjectFields, booleanOptionFields, fieldAliases, temporalFields))
 	})
 	;(group.groups || []).forEach((childGroup) => {
-		results.push(evaluateGroup(childGroup, entity, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields))
+		results.push(evaluateGroup(childGroup, entity, jsonObjectFields, booleanOptionFields, fieldAliases, temporalFields))
 	})
 	if (!results.length) {
 		return true
@@ -261,11 +262,11 @@ function evaluateGroup(group, entity, jsonObjectFields, booleanOptionFields, fie
 	return results.every(Boolean)
 }
 
-function evaluateCondition(condition, entity, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields) {
+function evaluateCondition(condition, entity, jsonObjectFields, booleanOptionFields, fieldAliases, temporalFields) {
 	const operator = condition.operator || 'eq'
 	const actualValue = readFieldValue(entity, condition.field, jsonObjectFields, booleanOptionFields, fieldAliases)
 	if (actualValue === invalidBooleanOption) return false
-	const compare = expected => compareValues(actualValue, expected, calendarFields?.[condition.field])
+	const compare = expected => compareValues(actualValue, expected, temporalFields?.[condition.field])
 	switch (operator) {
 		case 'eq':
 			return compare(condition.value) === 0
@@ -338,7 +339,7 @@ function readObjectMember(value, path) {
 	return value
 }
 
-function compareValues(actualValue, expectedValue, dateOnly) {
+function compareValues(actualValue, expectedValue, temporalType) {
 	if (isBlankValue(actualValue) && isBlankValue(expectedValue)) {
 		return 0
 	}
@@ -350,10 +351,20 @@ function compareValues(actualValue, expectedValue, dateOnly) {
 	}
 	const left = trimRuleText(String(actualValue))
 	const right = trimRuleText(String(expectedValue))
-	if (typeof dateOnly === 'boolean') {
-		const actual = calendarKey(left, dateOnly)
-		const expected = calendarKey(right, dateOnly)
+	if (typeof temporalType === 'boolean') {
+		const actual = calendarKey(left, temporalType)
+		const expected = calendarKey(right, temporalType)
 		if (actual && expected) return actual < expected ? -1 : actual > expected ? 1 : 0
+	}
+	if (temporalType === 'clock' || temporalType === 'duration') {
+		const clock = temporalType === 'clock'
+		const actual = timeKey(left, clock)
+		const expected = timeKey(right, clock)
+		if (actual && expected) {
+			if (actual.negative !== expected.negative) return actual.negative ? -1 : 1
+			const order = actual.magnitude < expected.magnitude ? -1 : actual.magnitude > expected.magnitude ? 1 : 0
+			return actual.negative ? -order : order
+		}
 	}
 	const actual = readRuleDecimal(left)
 	const expected = readRuleDecimal(right)
@@ -372,6 +383,20 @@ function calendarKey(text, dateOnly) {
 	if (+year === 0 || !days || +day === 0 || +day > days || +hour > 23 || +minute > 59 || +second > 59) return null
 	const date = year + '-' + month + '-' + day
 	return dateOnly ? date : date + 'T' + hour + ':' + minute + ':' + second + '.' + fraction.padEnd(6, '0')
+}
+
+/** 按原时间输入语法生成定宽比较键，保留有符号总小时和九位小数。 */
+function timeKey(text, clock) {
+	if (clock && text.length >= 19 && (text[10] === 'T' || text[10] === ' ')) {
+		if (!calendarKey(text.slice(0, 10), true)) return null
+		text = text.slice(11)
+	}
+	const match = /^(-?)([0-9]{2,6}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?$/.exec(text)
+	if (!match) return null
+	const [, sign, hours, minute, second = '00', fraction = ''] = match
+	if (clock && (sign || hours.length !== 2 || +hours > 23) || +minute > 59 || +second > 59) return null
+	const magnitude = hours.padStart(6, '0') + minute + second + fraction.padEnd(9, '0')
+	return { negative: sign === '-' && /[1-9]/.test(magnitude), magnitude }
 }
 
 function trimRuleText(text) {

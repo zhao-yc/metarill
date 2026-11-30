@@ -29,4 +29,6 @@ public sealed class GeneratedRuleAliasAttribute(string projectId,string tableId,
     public bool Snapshot {get;}=snapshot;
     /// <summary>仅由已发布的自动关系输出声明日历类型，旧生成程序集沿用无类型默认值。</summary>
     public string? CalendarType {get;set;}
+    /// <summary>自动关系回显的 TIME 类型来自实际生成的目标字段。</summary>
+    public string? TimeType {get;set;}
 }

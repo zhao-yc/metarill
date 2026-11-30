@@ -6,6 +6,10 @@ namespace Metarill.Core.Contracts;
 public static class ClockTimeValue
 {
     private const long NanosecondsPerSecond=1_000_000_000;
+    /// <summary>只有逻辑 TIME 参与时间规则，原 time 控件限制为日内时刻。</summary>
+    public static bool? RuleIsClock(string logicalType,string controlKind) =>
+        logicalType.Equals("time",StringComparison.OrdinalIgnoreCase)?controlKind=="time":null;
+
     /// <summary>只接受时分、时分秒及1至9位小数；原完整无偏移日期时间提取时刻，空串/null明确清空。</summary>
     public static long? ParseNanoseconds(string? value)
     {
