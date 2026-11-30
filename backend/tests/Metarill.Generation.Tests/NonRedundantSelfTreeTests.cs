@@ -46,7 +46,10 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(true,true,true,"int64")]
     [InlineData(true,true,true,"string",true)]
     [InlineData(true,true,true,"int64",true)]
-    public async Task Explicit_global_self_tree_publishes_with_original_fixed_scope(bool keepsProjectColumn,bool redundantSource,bool globalSource=false,string? sourceProjectType=null,bool projectTarget=false)
+    [InlineData(false,true,true,null,false,true)]
+    [InlineData(true,true,true,"int64",false,true)]
+    [InlineData(true,true,true,"string",true,true)]
+    public async Task Explicit_global_self_tree_publishes_with_original_fixed_scope(bool keepsProjectColumn,bool redundantSource,bool globalSource=false,string? sourceProjectType=null,bool projectTarget=false,bool exact=false)
     {
         var catalog = RedundantMultiNameCacheTests.Published(Catalog("nr_tree", automatic: true));
         var target = catalog.ConfigTables.Single(table => table.Id == "3");
@@ -76,6 +79,7 @@ public sealed class NonRedundantSelfTreeTests
             // 未声明显式项目条件时，生成的来源范围也必须使用真实行项目。
             catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql="";
         }
+        var authorization=exact?PublishSourceExactScope(catalog):null;
         var model = GenerationModel.Create(catalog, "Example.GlobalTree");
         var source = model.Tables.Single(table => table.Source.Id == "2");
         var page = Assert.Single(source.Pages);
@@ -110,7 +114,8 @@ public sealed class NonRedundantSelfTreeTests
             }
             Assert.NotNull(service.GetMethod("Import201Async"));
             Assert.NotNull(service.GetMethod("Export201Async"));
-            using var runtime = new SharedExcelReadTransport(assembly, model.Namespace, "NrTreeSource");
+            using var runtime = new SharedExcelReadTransport(assembly, model.Namespace, "NrTreeSource",
+                actor:authorization?.RequireActor(),authorization:authorization);
             AddNode(11, "上级");
             AddNode(12, "启用子项", 11);
             AddNode(13, "禁用子项", 11, 0);
@@ -132,11 +137,56 @@ public sealed class NonRedundantSelfTreeTests
                 var code=File.ReadAllText(Path.Combine(directory,"generated/Services/NrTreeSourceService.g.cs"));
                 Assert.Equal(4,code.Split("不能修改来源记录项目归属。",StringSplitOptions.None).Length-1);
                 Assert.Contains("entity.YzProjectId = long.Parse(actor.ProjectId",code);
-                runtime.Add("NrTreeSource",new Dictionary<string,object?>{["Id"]=100L,["Name"]="本项目",["YzProjectId"]=catalog.YzProjectId,["TreeId"]="12"});
-                runtime.Add("NrTreeSource",new Dictionary<string,object?>{["Id"]=101L,["Name"]="其他项目",["YzProjectId"]="2",["TreeId"]="12"});
+                AddSource(100L,"本项目",catalog.YzProjectId,"许可范围");
+                AddSource(101L,"其他项目","2","许可范围");
+                if(exact)AddSource(102L,"其他权限范围",catalog.YzProjectId,"其他范围");
                 var row=Assert.Single((await runtime.Export()).Rows);
                 Assert.Contains("本项目",row);
                 Assert.Contains("上级/启用子项",row);
+            }
+            else if(exact)
+            {
+                AddSource(100L,"共享许可行",null,"许可范围");
+                AddSource(102L,"其他权限范围",null,"其他范围");
+                Assert.Contains("共享许可行",Assert.Single((await runtime.Export()).Rows));
+            }
+            if(exact)
+            {
+                Assert.Equal("export",authorization!.LastScopeOperation);
+                Assert.DoesNotContain("scope_key",ImportRenderer.Columns(page).Select(column=>column.Source.ColumnName));
+                var vo=assembly.GetType(model.Namespace+".Generated.VOs."+page.Name+"Vo",true)!;
+                Assert.Null(vo.GetProperty("ScopeKey"));
+                var denial=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update("""{"id":"102","name":"越出范围"}"""));
+                Assert.Contains("数据不存在或无权限",denial.Message);
+                Assert.Equal("update",authorization.LastScopeOperation);
+                if(sourceProjectType is null)
+                {
+                    // 根目录的发布校验不能把自动叶名或联接缓存当成来源行的权限字段。
+                    var metadata=catalog.ConfigPages.Single(item=>item.Id=="201");
+                    var savedMatch=metadata.Extra["exactDataManageMatchField"];
+                    var column=catalog.ConfigColumns.Single(item=>item.ColumnName=="scope_key");
+                    try
+                    {
+                        metadata.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("tree_name");
+                        Assert.Throws<NotSupportedException>(()=>GlobalCachedRelationSource.RequireSelfTree(catalog,source.Source));
+                        metadata.Extra["exactDataManageMatchField"]=savedMatch;
+                        column.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+                        Assert.Throws<NotSupportedException>(()=>GlobalCachedRelationSource.RequireSelfTree(catalog,source.Source));
+                    }
+                    finally
+                    {
+                        metadata.Extra["exactDataManageMatchField"]=savedMatch;
+                        column.Extra.Remove("isJoinColumn");
+                    }
+                }
+            }
+
+            void AddSource(long id,string name,string? project,string scope)
+            {
+                var values=new Dictionary<string,object?>{["Id"]=id,["Name"]=name,["TreeId"]="12"};
+                if(project is not null)values["YzProjectId"]=project;
+                if(exact)values["ScopeKey"]=scope;
+                runtime.Add("NrTreeSource",values);
             }
 
             // 全局候选允许不同归属的节点；项目内候选使用同一启用条件并要求真实行项目。
@@ -401,7 +451,11 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData("int64", "OverWriteByFirstColumn", "string")]
     [InlineData("string", "OnlyNew", "int64", true)]
     [InlineData("int64", "OverWriteByFirstColumn", "string", true)]
-    public async Task Global_cached_self_tree_honors_independent_published_parent(string foreignType, string importMode, string? projectType=null, bool projectParent=false)
+    [InlineData("string", "OnlyNew", null, false, true)]
+    [InlineData("int64", "OverWriteByFirstColumn", "string", false, true)]
+    [InlineData("string", "OnlyNew", "int64", true, true)]
+    [InlineData("int64", "OverWriteByFirstColumn", "string", true, true)]
+    public async Task Global_cached_self_tree_honors_independent_published_parent(string foreignType, string importMode, string? projectType=null, bool projectParent=false,bool exact=false)
     {
         const string ns = "Example.GlobalTreeParent";
         var catalog = Catalog("parent_tree", automatic: true);
@@ -445,6 +499,7 @@ public sealed class NonRedundantSelfTreeTests
         catalog.ConfigPages.Add(new() { Id = "401", ConfigTableId = "4", WhereSql = projectParent?"yz_project_id=@current_yz_project_id AND status=1":"status=1" });
         catalog.ConfigPageColumns.Add(new() { Id = "4001", ConfigPageId = "401", ConfigColumnId = "42" });
         RedundantMultiNameCacheTests.Published(catalog);
+        var authorization=exact?PublishSourceExactScope(catalog):null;
 
         var model = GenerationModel.Create(catalog, ns);
         var source = model.Tables.Single(table => table.Source.Id == "2");
@@ -473,13 +528,15 @@ public sealed class NonRedundantSelfTreeTests
             new CSharpGenerator().Generate(catalog, output, ns);
             var code = File.ReadAllText(Path.Combine(output, "Services/ParentTreeSourceService.g.cs"));
             Assert.Contains("GlobalTreeParentCondition201_271", code);
+            if(exact)Assert.Contains("await ValidateGlobalCachedParent201_271Async(parentId,actor,locking,cancellationToken);",code);
             Assert.Contains("await ValidateParents201Async(request.ParentId, actor, cancellationToken", code);
             Assert.Contains("await ValidateParents201Async(parentId,actor,cancellationToken);", code);
             var parentValue = "long.Parse(parentId!, CultureInfo.InvariantCulture)" + (foreignType == "string" ? ".ToString(CultureInfo.InvariantCulture)" : "");
             Assert.Equal(2, code.Split($"if(entity.FamilyId!={parentValue})", StringSplitOptions.None).Length - 1);
 
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            using var runtime = new SharedExcelReadTransport(assembly, ns, "ParentTreeSource");
+            using var runtime = new SharedExcelReadTransport(assembly, ns, "ParentTreeSource",
+                actor:authorization?.RequireActor(),authorization:authorization,mysqlDialect:true);
             const string accepted = "9007199254741991";
             const string disabled = "9007199254741992";
             const string removed = "9007199254741993";
@@ -501,11 +558,14 @@ public sealed class NonRedundantSelfTreeTests
             AddSource(2L,"其他父行",secondParent,catalog.YzProjectId);
             if(projectType is not null)AddSource(3L,"其他项目行",accepted,"2");
             if(projectParent)AddSource(4L,"引用了其他项目的父记录",foreignProjectParent,catalog.YzProjectId);
+            if(exact)AddSource(5L,"其他权限范围",accepted,catalog.YzProjectId,"其他范围");
+            if(foreignType=="string")AddSource(6L,"补零的父键","0"+accepted,catalog.YzProjectId);
 
-            void AddSource(long id,string name,string family,string project)
+            void AddSource(long id,string name,string family,string project,string scope="许可范围")
             {
                 var values=new Dictionary<string,object?>{["Id"]=id,["Name"]=name,["FamilyId"]=family};
                 if(projectType is not null)values["YzProjectId"]=project;
+                if(exact)values["ScopeKey"]=scope;
                 runtime.Add("ParentTreeSource",values);
             }
 
@@ -521,6 +581,38 @@ public sealed class NonRedundantSelfTreeTests
             await Assert.ThrowsAsync<ArgumentException>(() => runtime.Export(new PageRequest { ParentId = "0" + accepted }));
             Assert.Equal("导入成功0条数据", await runtime.Import([], accepted));
             Assert.Contains("lock:ParentTreeFamily", runtime.Reads);
+            if(exact)
+            {
+                var denial=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Update("""{"id":"5","name":"越出范围"}""",accepted));
+                Assert.Contains("数据不存在或无权限",denial.Message);
+                Assert.Equal("update",authorization!.LastScopeOperation);
+                if(importMode=="OverWriteByFirstColumn")
+                {
+                    // 同一父记录下加入同名但无权限的行，只观察真实覆盖查找，先于数据库写入停止。
+                    AddSource(7L,"允许行",accepted,catalog.YzProjectId,"其他范围");
+                    var title=ImportRenderer.Header(source.Columns.Single(column=>column.Source.ColumnName=="name"));
+                    runtime.AfterRead=(entity,limit)=>
+                    {
+                        if(entity=="ParentTreeSource"&&limit==2)throw new InvalidOperationException("已核对原覆盖范围");
+                    };
+                    try
+                    {
+                        await Assert.ThrowsAsync<PageImportException>(()=>runtime.Import([new(){[title]="允许行"}],accepted));
+                    }
+                    finally { runtime.AfterRead=null; }
+                    var match=runtime.ReadCalls.Last(call=>call.Entity=="ParentTreeSource"&&call.Method=="ToListAsync");
+                    Assert.Equal(1,match.Count);
+                    Assert.Equal("import",authorization.LastScopeOperation);
+                }
+                if(projectParent&&importMode=="OverWriteByFirstColumn")
+                {
+                    var app=Path.Combine(directory,"full-package");
+                    Assert.True(new ApplicationPackager().Create(catalog,app,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);
+                    await FunctionTableGenerationTests.BuildFullAsync(app);
+                    var vue=File.ReadAllText(Path.Combine(app,"frontend/pages/yzp/parent_tree_source-detail-201.vue"));
+                    Assert.Contains("yzp-cascade-tree",vue);
+                }
+            }
 
             catalog.ConfigPages.Single(item => item.Id == "401").WhereSql = "status=@parent_id";
             var rejected = Assert.Throws<NotSupportedException>(() => new FrontendPackager().Validate(catalog));
@@ -1111,6 +1203,36 @@ public sealed class NonRedundantSelfTreeTests
         Assert.Contains("@scope_tree_condition_", sql);
         Assert.DoesNotContain("b.`tree_name`", sql);
         Assert.DoesNotContain("可见%", sql);
+    }
+
+    /// <summary>使用已发布来源页的隐藏物理字段，账号匹配值来自原授权接口。</summary>
+    private static SourceExactAuthorization PublishSourceExactScope(MetadataCatalog catalog)
+    {
+        catalog.ConfigColumns.Add(new()
+        {
+            Id="29991",ConfigTableId="2",ColumnName="scope_key",LogicalType="string",YzProjectId=catalog.YzProjectId,DefaultValue="许可范围"
+        });
+        catalog.ConfigPages.Single(page=>page.Id=="201").Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("scope_key");
+        var admin=Assert.Single(catalog.YzAdminTypes);
+        admin.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("realName");
+        return new(new RuntimeActor(901,"全局自树精确范围",false,catalog.YzProjectId,admin.Id));
+    }
+
+    private sealed class SourceExactAuthorization(RuntimeActor actor):IRuntimeAuthorization
+    {
+        internal string LastScopeOperation{get;private set;}="";
+        public RuntimeActor RequireActor()=>actor;
+        public void RequirePagePermission(string pageId,string operation)
+        {
+            Assert.True(pageId=="201"||pageId=="301"&&operation=="list");
+        }
+        public ExactDataManageValues ResolveExactDataManage(string pageId,string operation,string managerField)
+        {
+            Assert.Equal("201",pageId);
+            Assert.Equal("real_name",managerField);
+            LastScopeOperation=operation;
+            return new(true,JsonSerializer.SerializeToElement(new[]{"许可范围"}));
+        }
     }
 
     /// <summary>元数据仍是唯一来源，自动叶子名只在逻辑模型展开，不新建配置行。</summary>

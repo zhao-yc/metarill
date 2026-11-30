@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Security;
 namespace Metarill.Core.Metadata;
 
 public sealed record GlobalCachedRelationBinding(ColumnMetadata Foreign,TableMetadata Target,PageMetadata Page,ColumnMetadata Name,ColumnMetadata Cache)
@@ -16,18 +17,20 @@ public static class GlobalCachedRelationSource
     public static void Require(MetadataCatalog catalog,TableMetadata source)=>Require(catalog,source,allowsRowProject:false);
 
     /// <summary>自树缓存另允许真实的行项目列，普通全局 List 的发布范围沿用原约束。</summary>
-    public static void RequireSelfTree(MetadataCatalog catalog,TableMetadata source)=>Require(catalog,source,allowsRowProject:true);
+    public static void RequireSelfTree(MetadataCatalog catalog,TableMetadata source)=>
+        Require(catalog,source,allowsRowProject:true,allowsExactSelfTree:true);
 
     /// <summary>按真实行维护固定名称副本；已发布精确 List 父页仍由业务入口逐次授权。</summary>
     public static void RequireCacheMaintenance(MetadataCatalog catalog,TableMetadata source)=>
-        Require(catalog,source,allowsRowProject:true,allowsExactListParent:true);
+        Require(catalog,source,allowsRowProject:true,allowsExactListParent:true,allowsExactSelfTree:true);
 
     /// <summary>冗余缓存入口复用物理单值父键及来源行项目证明。</summary>
     public static bool HasIndependentProjectParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page)=>
         source.IsRongyu==1&&GlobalSingleRelationTarget.HasIndependentProjectParentPage(catalog,source,page);
 
     /// <summary>全局发布身份与行归属分别验证，项目列只能使用原物理标量和两种 ID 类型。</summary>
-    private static void Require(MetadataCatalog catalog,TableMetadata source,bool allowsRowProject,bool allowsExactListParent=false)
+    private static void Require(MetadataCatalog catalog,TableMetadata source,bool allowsRowProject,
+        bool allowsExactListParent=false,bool allowsExactSelfTree=false)
     {
         if(!long.TryParse(catalog.YzProjectId,NumberStyles.None,CultureInfo.InvariantCulture,out var project)||project<=0||catalog.YzProjectId!=project.ToString(CultureInfo.InvariantCulture))throw Invalid();
         if(!GlobalCrossTableTarget.Declared(source)||source.IsRongyu!=1||source.IsView!=0||source.IsFunctionTable!=0||source.YzProjectId!=catalog.YzProjectId||!ReferenceEquals(catalog.ConfigTables.SingleOrDefault(table=>table.Id==source.Id),source))throw Invalid();
@@ -45,8 +48,24 @@ public static class GlobalCachedRelationSource
         if(pages.Length==0||pages.Any(page=>page.YzProjectId!=catalog.YzProjectId||
             !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
             page.Extra.TryGetValue("exactDataManageMatchField",out var exact)&&!string.IsNullOrWhiteSpace(exact.ToString())&&
+            !(allowsExactSelfTree&&HasPhysicalSelfTreeExactScope(source,storage,columns,page))&&
             !(allowsExactListParent&&(rowProject is null||GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,source,page))&&
                 HasExactPhysicalListParent(catalog,source,page))))throw Invalid();
+    }
+
+    /// <summary>全局自树来源的精确数据权限限于真实物理标量。树叶名称和联接缓存仍不能充当授权字段。</summary>
+    private static bool HasPhysicalSelfTreeExactScope(TableMetadata source,MetadataStoragePlan storage,
+        IReadOnlyList<ColumnMetadata> columns,PageMetadata page)
+    {
+        if(!GlobalCrossTableTarget.DeclaresExactPage(source,page)||
+            !columns.Any(column=>CascadeTreeStorageColumns.IsPhysicalSelfTreeKey(column)||
+                CascadeTreeStorageColumns.DeclaresAlternateNodeKey(column)))return false;
+        var configured=page.Extra["exactDataManageMatchField"];
+        if(configured.ValueKind!=JsonValueKind.String)return false;
+        var field=ExactDataManageValues.Field(configured.GetString());
+        var column=columns.SingleOrDefault(item=>item.ColumnName==field);
+        return column is not null&&GlobalPhysicalRelationValue.IsScalar(storage,source,column)&&
+            !CascadeTreeStorageColumns.IsSelfTreeNameField(source,columns,field);
     }
 
     /// <summary>允许的精确页必须显式绑定全局物理上级，固定缓存继续按自己的实际目标证明。</summary>
@@ -78,7 +97,8 @@ public static class GlobalCachedRelationSource
     /// <summary>新增路径只接本表物理List单值键；R0、多值、级联及猜测目标继续使用既有门槛。</summary>
     public static void RequireSingle(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign)
     {
-        Require(catalog,source,allowsRowProject:RowProjectSelfTreeParentPages(catalog,source,foreign).Count>0);
+        var selfTreeParent=RowProjectSelfTreeParentPages(catalog,source,foreign).Count>0;
+        Require(catalog,source,allowsRowProject:selfTreeParent,allowsExactSelfTree:selfTreeParent);
         if(foreign.ControlKind!="List")throw Invalid();
         RequirePhysicalForeign(catalog,source,foreign);
     }
@@ -86,7 +106,7 @@ public static class GlobalCachedRelationSource
     /// <summary>共同验证下拉和单选的物理来源。允许项目列的具体用途由实际目标页或自树父级继续证明。</summary>
     internal static void RequireCachedSingleSource(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign)
     {
-        Require(catalog,source,allowsRowProject:true,allowsExactListParent:true);
+        Require(catalog,source,allowsRowProject:true,allowsExactListParent:true,allowsExactSelfTree:true);
         if(foreign.ControlKind!="List"&&(foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"))throw Invalid();
         RequirePhysicalForeign(catalog,source,foreign);
     }

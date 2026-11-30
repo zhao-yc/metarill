@@ -66,6 +66,9 @@ internal static class MultiGlobalParentCompilation
     {
         var parentCount=page.Scopes.Count(scope=>scope.Source=="parent");
         if(parentCount==0)return null;
+        // 精确条件约束当前业务行。自树原来的独立父页校验仍使用已发布的物理 List 父角色。
+        if(GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source)&&
+            GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null)return null;
         if(NonRedundantReadCompilation.HasGlobalRowProject(table)&&
             !NonRedundantReadCompilation.GlobalSelectionPage(table,page)&&page.Scopes.Any(scope=>scope.Source=="project"))
             return null;
