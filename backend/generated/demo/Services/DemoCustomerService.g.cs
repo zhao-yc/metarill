@@ -199,7 +199,7 @@ public partial class DemoCustomerService
             return JsonSerializer.Deserialize<T>(rowBuffer.WrittenSpan, JsonOptions)!;
         }
     }, cancellationToken);
-    /// <summary>仅按当前页已开放的中文标题读取单元格，未知、系统和父键列均拒绝。</summary>
+    /// <summary>按当前页已开放的标题读取导入列，工作簿中的纯显示列跳过，父键继续由页面绑定。</summary>
     private async Task<Dictionary<string, JsonElement>> ParseImport2200000000000100020Async(JsonElement row, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
     {
         await Task.CompletedTask;
@@ -283,6 +283,7 @@ public partial class DemoCustomerService
                     }
                     break;
                 }
+                case "\u9879\u76EE": break;
                 default: throw PageImportException.Input(PageImportError.UnknownHeader);
             }
         }

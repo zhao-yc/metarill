@@ -178,6 +178,15 @@ public sealed class ImportDependencyTests
         const string ns = "Example.ImportDependency";
         var catalog = Fixture();
         catalog.ConfigColumns.Single(column => column.ConfigTableId == "1" && column.ColumnName == "name").SortNo = -20;
+        catalog.ConfigPages.Single(page => page.Id == "105").IsExport = 1;
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "131", ConfigTableId = "1", ColumnName = "export_note", Name = "导出摘要", LogicalType = "text"
+        });
+        catalog.ConfigPageColumns.Add(new()
+        {
+            Id = "105131", ConfigPageId = "105", ConfigColumnId = "131", IsShow = 1, IsEdit = 0
+        });
         catalog.ConfigColumns.AddRange([
             new() { Id = "130", ConfigTableId = "1", ColumnName = "scope_code", LogicalType = "int32" },
             new() { Id = "230", ConfigTableId = "2", ColumnName = "scope_code", LogicalType = "int32" }
@@ -212,7 +221,10 @@ public sealed class ImportDependencyTests
             var actor = new RuntimeActor(1, "覆盖导入", true, "54", "5") { StoreId = 2147483648L };
             var existing = Activator.CreateInstance(assembly.GetType(ns + ".Generated.Entities.MtImportDepOrder", true)!)!;
             existing.GetType().GetProperty("ScopeCode")!.SetValue(existing, 17);
-            var row = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["记录名"] = "匹配名称" });
+            var row = JsonSerializer.SerializeToElement(new Dictionary<string, string>
+            {
+                ["记录名"] = "匹配名称", ["导出摘要"] = "只供展示"
+            });
             Task<Dictionary<string, JsonElement>> Parse(object? stored, bool keyOnly) =>
                 (Task<Dictionary<string, JsonElement>>)parse.Invoke(service, [row, null, actor, stored, keyOnly, CancellationToken.None])!;
             Assert.Equal("匹配名称", (await Parse(null, true))["name"].GetString());

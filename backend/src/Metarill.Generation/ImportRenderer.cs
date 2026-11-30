@@ -103,7 +103,14 @@ public sealed partial class {{page.Name}}ImportRequest
         var dependency = ImportDependencyCompilation.ForPage(model, table, page);
         var contextual = dependency.Contextual;
         var fileImport = BackendRenderer.HasPhysicalFileColumns(model, table)||ExactDataManageCompilation.Declared(page)||ImportRenderer.RelationOperationAware(model,table,page);
-        if (columns.Select(Header).Distinct(StringComparer.Ordinal).Count() != columns.Count) throw new InvalidOperationException("导入列中文标题重复，无法明确解析。");
+        var importHeaders = columns.Select(Header).ToArray();
+        if (importHeaders.Distinct(StringComparer.Ordinal).Count() != columns.Count) throw new InvalidOperationException("导入列中文标题重复，无法明确解析。");
+        // 允许原工作簿直接回导。纯显示列只识别标题，不进入匹配、上下文和提交。
+        var parentHeaders = page.Scopes.Where(scope => scope.Source == "parent").Select(scope => Header(scope.Column));
+        var displayHeaders = ExportRenderer.Enabled(page)
+            ? ExportRenderer.Columns(page).Select(Header).Except(importHeaders, StringComparer.Ordinal)
+                .Except(parentHeaders, StringComparer.Ordinal).ToArray()
+            : [];
         var overwrite = Mode(page) == "OverWriteByFirstColumn";
         // 校验与下方实际选中的表级首列一致，避免页面排序不同漏过数组匹配门禁。
         if (overwrite && columns.Count == 0) throw new InvalidOperationException("覆盖导入至少需要一个可导入字段。");
@@ -217,7 +224,9 @@ public sealed partial class {{page.Name}}ImportRequest
             .AppendLine("            return JsonSerializer.Deserialize<T>(rowBuffer.WrittenSpan, JsonOptions)!;")
             .AppendLine("        }")
             .AppendLine("    }, cancellationToken);")
-            .AppendLine("    /// <summary>仅按当前页已开放的中文标题读取单元格，未知、系统和父键列均拒绝。</summary>")
+            .AppendLine(displayHeaders.Length == 0
+                ? "    /// <summary>仅按当前页已开放的中文标题读取单元格，未知、系统和父键列均拒绝。</summary>"
+                : "    /// <summary>按当前页已开放的标题读取导入列，工作簿中的纯显示列跳过，父键继续由页面绑定。</summary>")
             .AppendLine($"    private async Task<Dictionary<string, JsonElement>> ParseImport{page.Source.Id}Async(JsonElement row, string? parentId, RuntimeActor actor{(contextual?", "+(logicalContext?"ImportExistingContext"+page.Source.Id:table.EntityType)+"? existing, bool keyOnly":"")}{(hasFixedCross?", Func<Task<IReadOnlyDictionary<string,JsonElement>>> readFixedCrossParent":"")}, CancellationToken cancellationToken)")
             .AppendLine("    {").AppendLine("        await Task.CompletedTask;")
             .AppendLine("        if (row.ValueKind != JsonValueKind.Object) throw PageImportException.Input(PageImportError.RowObject);")
@@ -260,7 +269,7 @@ public sealed partial class {{page.Name}}ImportRequest
                 .AppendLine("        foreach (var header in row.EnumerateObject())")
                 .AppendLine("        {")
                 .AppendLine("            if (!seen.Add(header.Name)) throw PageImportException.Input(PageImportError.DuplicateHeader);")
-                .AppendLine("            if (header.Name is not ("+string.Join(" or ",columns.Select(column=>Literal(Header(column))))+")) throw PageImportException.Input(PageImportError.UnknownHeader);")
+                .AppendLine("            if (header.Name is not ("+string.Join(" or ",importHeaders.Concat(displayHeaders).Select(Literal))+")) throw PageImportException.Input(PageImportError.UnknownHeader);")
                 .AppendLine("        }");
             var order=string.Join(", ",dependency.Order.Select((column,index)=>Literal(Header(column))+" => "+index));
             result.AppendLine("        foreach (var cell in row.EnumerateObject().OrderBy(cell => cell.Name switch { "+order+", _ => int.MaxValue }))").AppendLine("        {");
@@ -373,6 +382,8 @@ public sealed partial class {{page.Name}}ImportRequest
                 result.AppendLine($"                    {(BackendRenderer.PageInitialValue(model,table,page,column) is null?"":"if(existing is not null) ")}relationContext[{Literal(column.JsonName)}] = values[{Literal(column.JsonName)}];");
             result.AppendLine("                    break;").AppendLine("                }");
         }
+        foreach (var title in displayHeaders)
+            result.AppendLine($"                case {Literal(title)}: break;");
         result.AppendLine("                default: throw PageImportException.Input(PageImportError.UnknownHeader);")
             .AppendLine("            }").AppendLine("        }").AppendLine(hasCross?"        return crossInputs.Merge(values);":"        return values;").AppendLine("    }");
         foreach(var auxiliary in auxiliaries.Values)result.Append(CrossTableExcelRenderer.ImportAuxiliary(page,auxiliary));

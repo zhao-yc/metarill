@@ -28,13 +28,22 @@ public sealed class LegacyMediaExcelWorkbookTests
         // 页面把名称显示在媒体字段之后，工作簿首列仍按表级顺序匹配。
         catalog.ConfigPageColumns.Single(column => column.ConfigColumnId == "12").SortNo = 90;
         catalog.ConfigPageColumns.Single(column => column.ConfigColumnId == "13").IsEdit = 0;
+        var project = catalog.ConfigColumns.Single(column => column.ColumnName == "yz_project_id");
+        project.Name = "项目";
+        project.SortNo = 10;
+        catalog.ConfigPageColumns.Add(new()
+        {
+            Id = "115", ConfigPageId = page.Id, ConfigColumnId = project.Id, IsEdit = 0, IsShow = 1,
+            Extra = new() { ["isInEdit"] = JsonSerializer.SerializeToElement(1) }
+        });
         catalog.ConfigColumns.Add(new()
         {
             Id = "22", ConfigTableId = "1", ColumnName = "detail_note", Name = "详情补充", LogicalType = "text", SortNo = -7
         });
         catalog.ConfigPageColumns.Add(new()
         {
-            Id = "122", ConfigPageId = page.Id, ConfigColumnId = "22", IsEdit = 1, IsShow = 0, SortNo = -15
+            Id = "122", ConfigPageId = page.Id, ConfigColumnId = "22", IsEdit = 1, IsShow = 0, SortNo = -15,
+            Extra = new() { ["isReadOnly"] = JsonSerializer.SerializeToElement(1) }
         });
         page.IsExport = page.IsImport = 1;
         page.Extra["exportMethod"] = JsonSerializer.SerializeToElement(exportMode);
@@ -74,6 +83,8 @@ public sealed class LegacyMediaExcelWorkbookTests
                 var type = entity.GetType();
                 type.GetProperty("Id")!.SetValue(entity, 1L);
                 type.GetProperty("Name")!.SetValue(entity, "附件样本");
+                type.GetProperty("YzProjectId")!.SetValue(entity, 100L);
+                type.GetProperty("Remark")!.SetValue(entity, "仅限列表");
                 type.GetProperty("DetailNote")!.SetValue(entity, "仅限详情");
                 type.GetProperty("Photo")!.SetValue(entity, Media(Photo));
                 type.GetProperty("Attachment")!.SetValue(entity, Media(Document));
@@ -93,8 +104,8 @@ public sealed class LegacyMediaExcelWorkbookTests
             using var workbook = new XLWorkbook(stream);
             var sheet = workbook.Worksheet(1);
             string[] expectedHeaders = exportMode == "list"
-                ? ["名称", "图片", "上传", "空图片", "原图片文本", "多图", "历史空附件", "备注"]
-                : ["名称", "详情补充", "图片", "上传", "空图片", "原图片文本", "多图", "历史空附件"];
+                ? ["名称", "图片", "上传", "空图片", "原图片文本", "多图", "历史空附件", "备注", "项目"]
+                : ["名称", "详情补充", "图片", "上传", "空图片", "原图片文本", "多图", "历史空附件", "项目"];
             Assert.Equal(expectedHeaders, export.Headers);
             Assert.Equal(expectedHeaders, sheet.Row(1).CellsUsed().Select(cell => cell.GetString()).ToArray());
             Assert.Equal("附件样本", sheet.Cell(2, 1).GetString());
@@ -109,20 +120,57 @@ public sealed class LegacyMediaExcelWorkbookTests
             Assert.False(Cell("原图片文本").HasFormula);
             Assert.False(Cell("图片").HasHyperlink);
 
-            var request = run.Request(RecordMutationOperation.Import, JsonSerializer.Serialize(new
+            var display = exportMode == "list" ? "备注" : "详情补充";
+            var row = new Dictionary<string, string>
             {
-                requestJson = new[] { new Dictionary<string, string>
-                {
-                    ["名称"] = Cell("名称").GetString(), ["图片"] = Cell("图片").GetString(),
-                    ["上传"] = Cell("上传").GetString(), ["多图"] = Cell("多图").GetString()
-                } }
-            }));
-            await run.Invoke(service, RecordMutationOperation.Import, request);
+                ["名称"] = Cell("名称").GetString(), ["图片"] = Cell("图片").GetString(),
+                ["上传"] = Cell("上传").GetString(), ["多图"] = Cell("多图").GetString(),
+                [display] = Cell(display).GetString(), ["项目"] = Cell("项目").GetString()
+            };
+            Assert.Equal("100", row["项目"]);
+            Task ImportRow() => run.Invoke(service, RecordMutationOperation.Import,
+                run.Request(RecordMutationOperation.Import, JsonSerializer.Serialize(new { requestJson = new[] { row } })));
+            await ImportRow();
             var saved = Assert.Single(observer.Written);
             Assert.Equal(importMode == "OnlyNew", saved.IsCreate);
             AssertMedia(saved.SubmittedFields["photo"], Photo, "cover.png", "png");
             AssertMedia(saved.SubmittedFields["attachment"], Document, "specification.pdf", "pdf");
             Assert.Equal(gallery, saved.SubmittedFields["gallery"]);
+            var readOnlyField = exportMode == "list" ? "remark" : "detail_note";
+            AssertDisplayDoesNotWrite(saved);
+
+            observer.Written.Clear();
+            row["项目"] = "9007199254740993";
+            await ImportRow();
+            AssertDisplayDoesNotWrite(Assert.Single(observer.Written));
+
+            // 新增观察者收到整个已保存实体，更新观察者只收到实际提交的字段。
+            void AssertDisplayDoesNotWrite(RecordMutationContext mutation)
+            {
+                Assert.Equal(run.Actor.ProjectId, mutation.ProjectId);
+                if (mutation.IsCreate)
+                {
+                    Assert.Null(mutation.SubmittedFields[readOnlyField]);
+                    Assert.Equal(100L, mutation.SubmittedFields["yz_project_id"]);
+                }
+                else
+                {
+                    Assert.DoesNotContain(readOnlyField, mutation.SubmittedFields.Keys);
+                    Assert.DoesNotContain("yz_project_id", mutation.SubmittedFields.Keys);
+                }
+            }
+
+            observer.Written.Clear();
+            row[exportMode == "list" ? "详情补充" : "备注"] = "另一用途的标题";
+            var unknown = await Assert.ThrowsAsync<PageImportException>(ImportRow);
+            Assert.Equal(PageImportError.UnknownHeader, unknown.Code);
+            Assert.Empty(observer.Written);
+
+            var duplicate = run.Request(RecordMutationOperation.Import,
+                """{"requestJson":[{"名称":"附件样本","项目":"100","项目":"200"}]}""");
+            var repeated = await Assert.ThrowsAsync<PageImportException>(() => run.Invoke(service, RecordMutationOperation.Import, duplicate));
+            Assert.Equal(PageImportError.DuplicateHeader, repeated.Code);
+            Assert.Empty(observer.Written);
 
             if (importMode == "OverWriteByFirstColumn")
             {

@@ -13,7 +13,7 @@ internal static class ExportRenderer
     /// <summary>未指定时使用列表列，编辑导出明确使用详情列。</summary>
     internal static string Mode(PageModel page) => PageExcelPolicy.ExportMethod(page.Source);
     /// <summary>定制组件没有通用 Excel 表示，不能自动导出内部配置。</summary>
-    private static IReadOnlyList<ColumnModel> Columns(PageModel page) => (Mode(page) == "edit" ? page.DetailColumns : page.ListColumns).Where(column => column.Source.ControlKind != "CustomControl" && !ManagerCredentialCompilation.IsObsolete(column) && !(column.Source.ConfigTableId==ManagerCredentialCompilation.TableId&&column.Source.Id==ManagerCredentialCompilation.PasswordId)).ToArray();
+    internal static IReadOnlyList<ColumnModel> Columns(PageModel page) => (Mode(page) == "edit" ? page.DetailColumns : page.ListColumns).Where(column => column.Source.ControlKind != "CustomControl" && !ManagerCredentialCompilation.IsObsolete(column) && !(column.Source.ConfigTableId==ManagerCredentialCompilation.TableId&&column.Source.Id==ManagerCredentialCompilation.PasswordId)).ToArray();
     /// <summary>能力门禁复用真实导出开启和列选择规则，未导出该列不产生该用途缺口。</summary>
     internal static bool IncludesColumn(PageModel page, ColumnModel column) => Enabled(page) && Columns(page).Any(candidate => candidate.Source.Id == column.Source.Id);
     /// <summary>关系导出使用与控件相同的固定目标，不按客户端参数选择授权对象。</summary>
