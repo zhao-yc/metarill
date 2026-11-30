@@ -2399,6 +2399,145 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(2,scopeReads);
     }
 
+    /// <summary>全局业务记录的受保护下载和原引用同步共用项目内实时叶名、真实父记录和事务。</summary>
+    [Theory]
+    [InlineData("string","allowed")]
+    [InlineData("int64","leaf-denied")]
+    [InlineData("string","parent-deleted")]
+    public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario)
+    {
+        const long recordId=71;
+        const long fileId=81;
+        const long parentId=9007199254740993;
+        const string allowedLeaf="当前叶名";
+        var catalog=FileCrossParentScopeTests.Catalog("file_exact_leaf",type,"int64");
+        var source=catalog.ConfigTables.Single(item=>item.Id=="1");
+        source.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="101");
+        page.WhereSql="owner_id=@parentId AND yz_project_id=@current_yz_project_id";
+        page.YzAdminTypeId="900";
+        page.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("treeName");
+        var admin=new AdminTypeMetadata{Id="900",YzProjectId="1"};
+        admin.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("realName");
+        catalog.YzAdminTypes.Add(admin);
+        foreach(var item in catalog.ConfigPages)item.YzAdminTypeId=admin.Id;
+        catalog.ConfigColumns.Single(item=>item.Id=="13").LogicalType=type;
+        var control=catalog.ConfigColumns.Single(item=>item.Id=="15");
+        control.ColumnName="tree_id";
+        control.LinkConfigTableId="2";
+        control.ControlDetail="""{"sourceMode":"selfTree","selfTree":{"table":"file_exact_leaf_country","idField":"id","nameField":"name","parentField":"parent_file_exact_leaf_country_id","rootMode":"blank"}}""";
+        var field=catalog.ConfigColumns.Single(item=>item.Id=="17");
+        field.ControlDetail="""{"accessMode":"PROTECTED","maxCount":2,"extensions":[".txt"]}""";
+        catalog.ConfigColumns.AddRange([
+            new(){Id="18",ConfigTableId="1",ColumnName="owner_id",LogicalType=type,LinkConfigTableId="3",YzProjectId="1"},
+            new(){Id="27",ConfigTableId="2",ColumnName="parent_file_exact_leaf_country_id",LogicalType="int64",LinkConfigTableId="2",YzProjectId="1"}
+        ]);
+        catalog.ConfigPageColumns.Add(new(){Id="20127",ConfigPageId="201",ConfigColumnId="27",IsShow=1,YzProjectId="1"});
+
+        var registry=new FileMetadataContext([catalog]);
+        var frozen=Assert.Single(registry.Catalogs);
+        var projection=Assert.IsType<NonRedundantReadPlan>(registry.DerivedExactPlan(frozen,
+            frozen.ConfigPages.Single(item=>item.Id==page.Id),frozen.ConfigColumns.Single(item=>item.Id==field.Id)));
+        Assert.Equal(new[]{"attachments","id","owner_id","yz_project_id"},projection.OutputTypes.Keys.Order());
+        var actor=new RuntimeActor(12,"附件权限",false,"1","900");
+        var authorization=new JoinedFileAuthorization(actor,false,scenario=="leaf-denied"?"过期叶名":allowedLeaf,page.Id);
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var infrastructure=System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
+            File.ReadAllText(Path.Combine(Path.GetDirectoryName(SourcePath())!,"../../metadata/files.json")),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
+        var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
+        var syncing=false;
+        var scopeReads=0;
+        var parents=0;
+        var writes=0;
+        provider.Scalar=command=>
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            if(command.CommandText.Contains("FROM `yz_file_ref`",StringComparison.Ordinal))
+            {
+                Assert.True(syncing);
+                Assert.Equal(fileId,command.Parameters["history_file"].Value);
+                return null;
+            }
+            parents++;
+            Assert.Contains("FROM `file_exact_leaf_area`",command.CommandText);
+            Assert.Contains("`delete_no` IS NULL",command.CommandText);
+            Assert.Equal(parentId,command.Parameters["parent_id"].Value);
+            Assert.Equal("1",command.Parameters["parent_project"].Value);
+            Assert.Equal(syncing,command.CommandText.EndsWith("FOR UPDATE",StringComparison.Ordinal));
+            return scenario=="parent-deleted"?null:parentId;
+        };
+        provider.Read=command=>
+        {
+            Assert.NotNull(command.Transaction);
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            var data=new DataTable();
+            var sql=command.CommandText;
+            if(sql.Contains("FROM `file_exact_leaf_source`",StringComparison.Ordinal))
+            {
+                var exact=sql.Contains("WITH RECURSIVE",StringComparison.Ordinal);
+                var includeRow=true;
+                if(exact)
+                {
+                    scopeReads++;
+                    Assert.Contains("`file_exact_leaf_country`",sql);
+                    Assert.Contains("b.`yz_project_id`=@",sql);
+                    Assert.Contains(".`yz_project_id`=@project_scope_number",sql);
+                    Assert.Contains(".`delete_no` IS NULL",sql);
+                    Assert.DoesNotContain("AS `tree_name`",sql);
+                    Assert.DoesNotContain(allowedLeaf,sql);
+                    var selected=command.Parameters["@filter_1_0"].Value;
+                    Assert.Equal(syncing,sql.EndsWith("FOR SHARE",StringComparison.Ordinal));
+                    if(syncing)Assert.True(sql.Split("FOR SHARE",StringSplitOptions.None).Length>2);
+                    includeRow=Equals(selected,allowedLeaf);
+                }
+                else Assert.True(syncing);
+                var identityType=type=="string"?typeof(string):typeof(long);
+                data.Columns.Add("id",typeof(long));
+                data.Columns.Add("yz_project_id",identityType);
+                data.Columns.Add("owner_id",identityType);
+                data.Columns.Add("attachments",typeof(string));
+                if(includeRow)data.Rows.Add(recordId,type=="string"?"1":(object)1L,
+                    type=="string"?parentId.ToString(System.Globalization.CultureInfo.InvariantCulture):(object)parentId,"[\"81\"]");
+            }
+            else if(sql.Contains("FROM `yz_file_library`",StringComparison.Ordinal))
+            {
+                Assert.True(syncing);
+                foreach(var name in new[]{"id","yz_project_id","status","name","size","access_mode","owner_id"})data.Columns.Add(name,typeof(object));
+                data.Rows.Add(fileId,1L,"ready","sample.txt",3L,"PROTECTED",actor.AccountId);
+            }
+            else
+            {
+                Assert.Contains("FROM `yz_file_ref`",sql);
+                data.Columns.Add("record_id",typeof(long));
+                data.Columns.Add("field_name",typeof(string));
+                if(!syncing)data.Rows.Add(recordId,"attachments");
+            }
+            return data.CreateDataReader();
+        };
+        provider.Write=command=>
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.Contains("INSERT INTO `yz_file_ref`",command.CommandText);
+            writes++;
+            return 1;
+        };
+
+        var allowed=scenario=="allowed";
+        Assert.Equal(allowed,await FileReferenceReadAuthorization.CanReadAsync(store,registry,authorization,fileId,actor,default));
+        syncing=true;
+        var request=new FileReferenceSyncRequest(page.Id,source.Id,field.Id,source.TableName,recordId.ToString(),
+            parentId.ToString(System.Globalization.CultureInfo.InvariantCulture),field.ColumnName,["81"]);
+        if(allowed)await service.SynchronizeReferencesAsync(request);
+        else await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request));
+        Assert.Equal(scenario=="parent-deleted"?1:2,scopeReads);
+        Assert.Equal(scenario=="leaf-denied"?1:2,parents);
+        Assert.Equal(allowed?1:0,writes);
+        Assert.Equal(allowed?0:1,provider.Last!.Rollbacks);
+    }
+
     /// <summary>原附件更新校验对物理和联接TIME字段使用原写事务及有类型的微秒参数。</summary>
     [Theory]
     [InlineData(false,true)]

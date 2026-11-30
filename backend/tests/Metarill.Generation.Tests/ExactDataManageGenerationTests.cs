@@ -104,8 +104,14 @@ public sealed class ExactDataManageGenerationTests
     public Task Global_nonredundant_business_exact_scope_uses_project_tree_leaf(bool parented,string type,string sourceScope) =>
         RunPhysicalSelfTreeScope(parented,type,nonRedundant:true,sourceScope,projectTree:true,leafMatch:true);
 
+    /// <summary>带真实父级的叶名精确业务页生成原附件控件及其后端。</summary>
+    [Fact]
+    public Task Global_nonredundant_exact_tree_leaf_with_attachments_builds_full_package() =>
+        RunPhysicalSelfTreeScope(true,"int64",nonRedundant:true,"string",projectTree:true,leafMatch:true,attachments:true);
+
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
-    private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,bool projectTree=false,bool leafMatch=false)
+    private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
+        bool projectTree=false,bool leafMatch=false,bool attachments=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -142,6 +148,15 @@ public sealed class ExactDataManageGenerationTests
             if(sourceScope=="shared")catalog.ConfigColumns.Remove(project);
             else project.LogicalType=sourceScope;
         }
+        if(attachments)
+        {
+            catalog.ConfigColumns.Add(new(){Id="291",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+                ColumnName="attachments",Name="附件",LogicalType="string",ColumnLength="max",ControlKind="FileLibrary",SortNo=10,
+                ControlDetail="""{"accessMode":"PROTECTED","maxCount":2,"extensions":[".txt"]}"""});
+            foreach(var page in sourcePages)
+                catalog.ConfigPageColumns.Add(new(){Id=page.Id+"291",ConfigPageId=page.Id,ConfigColumnId="291",
+                    YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
+        }
         catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("realName");
         var model = GenerationModel.Create(catalog,"Example.RedundantExactTree");
         var table = model.Tables.Single(candidate=>candidate.Source.Id=="2");
@@ -163,7 +178,14 @@ public sealed class ExactDataManageGenerationTests
             Assert.Contains("ImportCascade202_25Async",code);
             Assert.Contains("ExcelCascadeTreeId(entity)",code);
             Assert.Contains("relationAuthorization.RequirePagePermission(\"301\",\"list\")",code);
-            Assert.Contains("yzp-cascade-tree",await File.ReadAllTextAsync(Path.Combine(app,"frontend","pages","yzp",prefix+"_source-detail-201.vue")));
+            var view=await File.ReadAllTextAsync(Path.Combine(app,"frontend","pages","yzp",prefix+"_source-detail-201.vue"));
+            Assert.Contains("yzp-cascade-tree",view);
+            if(attachments)
+            {
+                Assert.Contains("<yzp-file-library v-model='entity.attachments'",view);
+                Assert.Contains("attachments",code);
+                return;
+            }
 
             // 用真实 ORM 翻译生成范围。误开数据库连接必须立刻失败。
             var offline=Path.Combine(directory,"offline");

@@ -1476,7 +1476,10 @@ public static partial class MySqlNonRedundantReadCompiler
             // 文件列只随已发布的来源业务记录投影，候选与维护仍禁止借关联读取附件。
             if(column is {ControlKind:"FileLibrary",LogicalType:"string",IsVirtualColumn:0}&&
                 rootStorage.IsPhysical(column)&&!ExactDataManageValues.IsSensitiveField(column.ColumnName)&&
-                (IsGlobalOwnedBusinessRead()||candidatePage is null&&SelectedMultiPage is null&&!GlobalCrossCandidate&&
+                (IsGlobalOwnedBusinessRead()||
+                    ExactProjectBusinessRows&&MultiCandidatePage is { } businessPage&&
+                        catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==businessPage.Id&&field.ConfigColumnId==column.Id)||
+                    candidatePage is null&&SelectedMultiPage is null&&!GlobalCrossCandidate&&
                     !matching&&!trackReverse&&refreshFields is null&&catalog.ConfigPages.Any(page=>page.ConfigTableId==root.Id&&
                         catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id)&&
                         GlobalSingleRelationTarget.HasIndependentGlobalParentPage(catalog,root,page))))

@@ -117,7 +117,11 @@ public sealed class FileMetadataContext
                 MetadataStoragePolicy.ForTable(catalog,table).Kind(column)==MetadataFieldStorage.Join;
             var raw=scope.Crosses.SelectMany(parent=>parent.StorageNames).Distinct(StringComparer.Ordinal).ToArray();
             var bindings=ExactReadBindings(catalog,table,page,scope,group,independent);
+            // 带真实行项目的全局业务页沿生成入口证明叶名；普通项目继续使用原叶名计划。
+            var globalBusinessTree=selfTree&&GlobalCrossTableTarget.DeclaresExactSingle(table,page)&&
+                (page.Extra.GetValueOrDefault("type").ToString() is "" or "0")&&physical.Any(item=>item.ColumnName=="yz_project_id");
             var match=cross?NonRedundantReads.CompileCrossExactMatch(catalog,table.Id,column.ColumnName,bindings):
+                globalBusinessTree?NonRedundantReads.CompileGlobalExactSingleMatch(catalog,table.Id,page.Id,column.ColumnName):
                 selfTree?NonRedundantReads.CompileSelfTreeExactMatch(catalog,table.Id,page.Id):
                     NonRedundantReads.CompileMatch(catalog,table.Id,column.ColumnName);
             if(match.OutputTypes[column.ColumnName]!=column.LogicalType)throw new NotSupportedException("文件来源派生匹配类型不一致。");
