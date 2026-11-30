@@ -11,6 +11,7 @@ public sealed record GlobalMultipleRelationPlan(PageMetadata Page,ColumnMetadata
     public bool UsesStoredExactCheckboxPage { get; init; }
     public bool UsesStoredAccountPage { get; init; }
     public bool UsesNonRedundantPhysicalParentPage { get; init; }
+    public bool UsesExactLogicalProjectParentPage { get; init; }
     public bool UsesStoredPhysicalParentPage { get; init; }
     public bool UsesPhysicalParentPage=>UsesNonRedundantPhysicalParentPage||UsesStoredPhysicalParentPage;
 }
@@ -256,6 +257,7 @@ public static class GlobalMultipleRelationTarget
             IsNonRedundantAccountPage(target,page,condition,checkbox,allowExact:cachedNonRedundantExact);
         var exactPage=checkbox?GlobalCrossTableTarget.DeclaresExactPage(target,page):
             GlobalCrossTableTarget.DeclaresExactMulti(target,page);
+        var exactParent=exactPage?GlobalCrossTableTarget.ExactPageParent(catalog,target,page):null;
         // 实时多值关系的字典权限由实际发布页证明，来源仍须具有物理行项目列。
         var exactRealtime=exactPage&&!cached&&(target.IsRongyu==0||!checkbox&&target.IsRongyu==1);
         // 普通与全局业务来源共用真实同父证明；固定字典可以只声明父范围和字面条件。
@@ -289,32 +291,42 @@ public static class GlobalMultipleRelationTarget
             // 多个来源物理键须经同一发布父页校验，原单父字段继续沿用已证明的持久键。
             physicalParentPage=sourceParent.LogicalPages.Count==0&&(sourceParent.AdditionalColumns.Count==0||parent.Global);
         }
+        // 精确字典的父键可由目标级联求值。全局名称副本的父键必须能从实际来源记录重算。
+        var logicalProjectParentPage=false;
+        if(cachedNonRedundantExact&&GlobalCrossTableTarget.Declared(owner)&&projectParentPage&&exactParent is {Logical:true}&&
+            GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,page))
+        {
+            var binding=sourcePage is null?exactParent.Source(catalog,owner,foreign):
+                exactParent.Source(catalog,owner,foreign,sourcePage);
+            logicalProjectParentPage=binding.LogicalPages.Count==0;
+        }
         if(GlobalCrossTableTarget.Declared(owner))
         {
             // 业务来源仍按行项目隔离。物理副本只能使用维护时也能重现的固定字典范围。
             if(!storedAccount&&!storedStatic&&!projectPage&&!nonRedundantAccountPage&&!physicalParentPage&&
-                storedParent is null&&!exactRealtime)
+                storedParent is null&&!exactRealtime&&!logicalProjectParentPage)
                 throw new NotSupportedException("全局多值来源必须绑定受支持的已发布字典页。");
             GlobalDerivedRelationSource.RequireTable(catalog,owner);
         }
         if(cached&&checkbox&&(projectPage||physicalParentPage&&exactPage||storedParent is not null||storedExact&&(storedStatic||storedAccount)||
-            cachedNonRedundantExact&&(storedStatic||nonRedundantAccountPage)||
+            cachedNonRedundantExact&&(storedStatic||nonRedundantAccountPage||logicalProjectParentPage)||
             GlobalCrossTableTarget.Declared(owner)&&(storedStatic||nonRedundantAccountPage))&&
             !checkboxDefinition!.IsCoveredByStaticPage(condition,expanded.Select(column=>column.ColumnName)))
             throw new NotSupportedException("全局复选的冗余名称要求控件条件由实际发布字典页覆盖。");
-        if(exactPage)
-            _=GlobalCrossTableTarget.ExactPageParent(catalog,target,page);
-        else if(selfTreeScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,target,page,allowMultiParent:true,checkbox:checkbox);
-        else if(projectPage)
-            GlobalCrossTableTarget.RequireProjectMultiCandidate(catalog,target,page,checkbox);
-        else if(storedAccount)
-            GlobalCrossTableTarget.RequireStoredMultiAccountCandidate(catalog,target,page);
-        else if(storedParent is null)
+        if(!exactPage)
         {
-            // 冗余父范围已在实际发布目录中校验，其它用途继续走各自的证明。
-            if(physicalParentPage||scoped||joinedFields.Count>0||target.IsRongyu==0&&condition.Variables.Any(AccountConditionVariables.IsSupported))
-                GlobalCrossTableTarget.RequireMultiCandidate(catalog,target,page,checkbox);
-            else GlobalCrossTableTarget.RequireMultiple(catalog,target,page);
+            if(selfTreeScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,target,page,allowMultiParent:true,checkbox:checkbox);
+            else if(projectPage)
+                GlobalCrossTableTarget.RequireProjectMultiCandidate(catalog,target,page,checkbox);
+            else if(storedAccount)
+                GlobalCrossTableTarget.RequireStoredMultiAccountCandidate(catalog,target,page);
+            else if(storedParent is null)
+            {
+                // 冗余父范围已在实际发布目录中校验，其它用途继续走各自的证明。
+                if(physicalParentPage||scoped||joinedFields.Count>0||target.IsRongyu==0&&condition.Variables.Any(AccountConditionVariables.IsSupported))
+                    GlobalCrossTableTarget.RequireMultiCandidate(catalog,target,page,checkbox);
+                else GlobalCrossTableTarget.RequireMultiple(catalog,target,page);
+            }
         }
         if(target.IsRongyu==0&&foreign.ControlKind=="MultiSelectPage"&&page.Extra.GetValueOrDefault("type").ToString()!="2")
             throw new NotSupportedException("全局R0多选要求原type=2页面；复选继续使用独立候选入口。");
@@ -345,10 +357,10 @@ public static class GlobalMultipleRelationTarget
             throw new NotSupportedException("全局多值目标页条件必须为非凭据物理标量。");
         return new(page,name){UsesStoredStaticPage=storedStatic,UsesProjectPage=projectPage,UsesNonRedundantAccountPage=nonRedundantAccountPage,
             UsesNonRedundantExactCheckboxPage=checkbox&&(exactRealtime||
-                cachedNonRedundantExact&&(storedStatic||projectPage||nonRedundantAccountPage||physicalParentPage)),
+                cachedNonRedundantExact&&(storedStatic||projectPage||nonRedundantAccountPage||physicalParentPage||logicalProjectParentPage)),
             UsesStoredExactCheckboxPage=checkbox&&storedExact&&(storedStatic||storedAccount||projectPage),
             UsesStoredAccountPage=storedAccount,UsesNonRedundantPhysicalParentPage=physicalParentPage,
-            UsesStoredPhysicalParentPage=storedParent is not null};
+            UsesStoredPhysicalParentPage=storedParent is not null,UsesExactLogicalProjectParentPage=logicalProjectParentPage};
     }
 
     /// <summary>按原表格和详情配置读取字段发布标记，保留旧数值字段的回退。</summary>

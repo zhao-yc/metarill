@@ -729,6 +729,17 @@ public sealed class CascadeMultiLabelGenerationTests
         CompileCascadeLabel(kind,mode,selfTree:false,indirect:false,selectedPage:true,parent:true,logicalParent:true,
             globalRowProject:true,exact:true,projectLogicalParent:true,targetPageType:pageType);
 
+    /// <summary>全局业务来源也按实际持久记录复用字典的项目与级联父级。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage",0,2)]
+    [InlineData("MultiSelectPage",1,2)]
+    [InlineData("MultiCheckBoxDatabase",0,0)]
+    [InlineData("MultiCheckBoxDatabase",1,0)]
+    public Task Global_business_source_uses_exact_dictionary_project_and_logical_parent(string kind,int mode,int pageType)=>
+        CompileCascadeLabel(kind,mode,selfTree:false,indirect:false,selectedPage:true,parent:true,logicalParent:true,
+            physical:true,globalRowProject:true,exact:true,projectLogicalParent:true,targetPageType:pageType,
+            globalBusinessSource:true);
+
     /// <summary>原复选对级联角色匹配沿实际范围绑定名称、缓存与父级。</summary>
     [Theory]
     [InlineData(0,false,true,null)]
@@ -2441,6 +2452,26 @@ public sealed class CascadeMultiLabelGenerationTests
             var propagation=MixedRelationPropagationCompilation.ForModel(model);
             Assert.Contains("label_cross_country",propagation.MixedTargets);
             Assert.Contains("label_cross_area",propagation.MixedTargets);
+            if(owner.IsGlobal)
+            {
+                // 全局缓存必须同时证明实际字典项目和来源持久父表，两个条件都不可缺少。
+                var changed=JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
+                var source=changed.ConfigTables.Single(table=>table.Id=="9");
+                var target=changed.ConfigTables.Single(table=>table.Id=="2");
+                var relation=changed.ConfigColumns.Single(column=>column.Id=="95");
+                var dictionary=changed.ConfigPages.Single(item=>item.Id=="201");
+                Assert.True(GlobalMultipleRelationTarget.RequireCached(changed,source,relation,target).UsesExactLogicalProjectParentPage);
+                var condition=dictionary.WhereSql;
+                dictionary.WhereSql=condition.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal);
+                var unscoped=Assert.Throws<NotSupportedException>(()=>
+                    GlobalMultipleRelationTarget.RequireCached(changed,source,relation,target));
+                Assert.Contains("全局多值来源必须绑定受支持的已发布字典页",unscoped.Message);
+                dictionary.WhereSql=condition;
+                changed.ConfigColumns.Single(column=>column.Id=="914").LinkConfigTableId="5";
+                var wrongParent=Assert.Throws<InvalidOperationException>(()=>
+                    GlobalMultipleRelationTarget.RequireCached(changed,source,relation,target));
+                Assert.Contains("同一真实父表",wrongParent.Message);
+            }
         }
         var full=Path.Combine(directory,"full-project-logical-parent");
         Assert.True(new ApplicationPackager().Create(catalog,full,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);

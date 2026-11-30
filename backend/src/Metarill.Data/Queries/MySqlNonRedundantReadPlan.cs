@@ -338,7 +338,8 @@ public static partial class MySqlNonRedundantReadCompiler
             GlobalCrossTableTarget.Declared(source)&&GlobalCrossTableTarget.Declared(target)&&
             GlobalMultipleRelationTarget.RequireCached(catalog,source,relation,target) is {Page.Id:var publishedId} proof&&
             publishedId==namePage.Id&&
-            (proof.UsesNonRedundantAccountPage||target.IsRongyu==0&&(proof.UsesStoredStaticPage||proof.UsesProjectPage)||proof.UsesPhysicalParentPage);
+            (proof.UsesNonRedundantAccountPage||target.IsRongyu==0&&(proof.UsesStoredStaticPage||proof.UsesProjectPage)||
+                proof.UsesPhysicalParentPage||proof.UsesExactLogicalProjectParentPage);
         return CompileMultiLabel(catalog,target.Id,field,[field],[],new(source,"cache_owner",GlobalSingleSource:globalDictionarySource),
             selectedPage,relation,sharedCheckbox:sharedCheckbox);
     }

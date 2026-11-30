@@ -47,7 +47,7 @@ internal static class MultiSelectCompilation
                     UsesStaticGlobalDictionary(definition)||
                     definition.Target.IsGlobal&&
                     GlobalMultipleRelationTarget.RequireCached(model.Catalog,table.Source,definition.Source.Source,definition.Target.Source) is {} range&&
-                    (range.UsesPhysicalParentPage||definition.UsesGlobalExactRead&&
+                    (range.UsesPhysicalParentPage||range.UsesExactLogicalProjectParentPage||definition.UsesGlobalExactRead&&
                         (range.UsesStoredStaticPage||range.UsesProjectPage||range.UsesNonRedundantAccountPage)));
             ColumnModel Fix(ColumnModel column) => names.Contains(column.Source.Id) ? column with { IsManagedMultiNames = true } : column;
             IReadOnlyList<ColumnModel> FixAll(IReadOnlyList<ColumnModel> columns) => columns.Select(Fix).ToArray();
