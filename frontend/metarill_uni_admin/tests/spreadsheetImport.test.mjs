@@ -12,20 +12,55 @@ const rules = await readFile(new URL('../common/yzp_runtime/buttonVisibleRule.js
 const decimalFormValue = new Function(rules.replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '') + ';return decimalFormValue')()
 
 /** 使用升级后的真实 SheetJS，模拟浏览器选文件/读取事件并执行原共享导入方法。 */
-function chooseImportFile(binary, extension, decimalHeaders = [], integerHeaders = [], preserveAllNumbers = false) {
- const selections = [], bodies = [], errors = [], choices = []
+function chooseImportFile(binary, extension, decimalHeaders = [], integerHeaders = [], preserveAllNumbers = false, rejectDuplicateHeaders = false) {
+ const selections = [], bodies = [], errors = [], choices = [], modals = []
  const context = { ...relationRuntime, ...precision, decimalFormValue, XLSX, Blob, console: { error: (...args) => errors.push(args) },
   FileReader: class {
    readAsBinaryString(blob) { assert.ok(blob instanceof Blob); this.onload({ target: { result: binary } }) }
   },
-  uni: { chooseFile: options => { choices.push(options); options.success({ tempFiles: [{ path: '模拟浏览器文件', name: '导入.' + extension }] }) } } }
+  uni: {
+   chooseFile: options => { choices.push(options); options.success({ tempFiles: [{ path: '模拟浏览器文件', name: '导入.' + extension }] }) },
+   showModal: options => modals.push(options)
+  } }
  vm.runInNewContext(source.slice(source.indexOf('const TAB_BAR_PAGES')).replace('export default yzp;', 'globalThis.runtime = yzp;'), context)
  context.runtime.chooseImportFile((rows, serialize) => {
   selections.push(rows)
   bodies.push(serialize?.('9007199254741000'))
- }, [], decimalHeaders, integerHeaders, preserveAllNumbers)
- return { selections, bodies, errors, choices }
+ }, [], decimalHeaders, integerHeaders, preserveAllNumbers, rejectDuplicateHeaders)
+ return { selections, bodies, errors, choices, modals }
 }
+
+for (const [bookType, extension] of [['xlsx', 'xlsx'], ['biff8', 'xls'], ['csv', 'csv']]) {
+ test(`标准${extension}导入拒绝原文件的重复标题，第二列为空也不提交`, () => {
+  const book = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['姓名', '姓名'], ['客户甲', null]]), '首表')
+  const binary = XLSX.write(book, { bookType, type: 'binary' })
+  const result = chooseImportFile(binary, extension, [], [], false, true)
+  assert.equal(result.selections.length, 0)
+  assert.deepEqual(result.errors, [])
+  assert.equal(result.modals.length, 1)
+  assert.equal(result.modals[0].content, '导入标题重复，请核对模板。')
+  assert.equal(result.modals[0].showCancel, false)
+ })
+}
+
+test('标准导入接受显式带后缀的不同标题，两个空标题不构成重复', () => {
+ const book = XLSX.utils.book_new()
+ XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['姓名', null, null, '姓名_1'], ['客户甲', null, null, '客户乙']]), '首表')
+ const binary = XLSX.write(book, { bookType: 'xlsx', type: 'binary' })
+ const result = chooseImportFile(binary, 'xlsx', [], [], false, true)
+ assert.deepEqual(result.errors, [])
+ assert.deepEqual(result.modals, [])
+ assert.deepEqual(JSON.parse(JSON.stringify(result.selections[0])), [{ 姓名: '客户甲', 姓名_1: '客户乙' }])
+})
+
+test('定制导入继续把重复标题的数据按原映射交给手写业务', () => {
+ const binary = Buffer.from('\ufeff编号,编号\r\n1,2\r\n', 'utf8').toString('binary')
+ const result = chooseImportFile(binary, 'csv', [], [], true)
+ assert.deepEqual(result.errors, [])
+ assert.deepEqual(result.modals, [])
+ assert.equal(result.bodies[0], '{"parentId":"9007199254741000","requestJson":[{"编号":1,"编号_1":2}]}')
+})
 
 /** 同时写入第二张工作表，验证旧协议始终只读取首张而不合并其他表。 */
 function workbook() {

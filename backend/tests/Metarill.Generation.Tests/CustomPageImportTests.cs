@@ -25,6 +25,7 @@ public sealed class CustomPageImportTests
             var list = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-list-101.vue"));
             var detail = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-101.vue"));
             Assert.Contains("$yzp.hasPagePermission(page_sn, 'is_import')", list);
+            Assert.Contains(",false,true);},", list);
             Assert.Contains("yzp.hasPagePermission(this.page_sn,'is_copy')", detail);
             Assert.Equal(1, detail.Split("copyEntity() {", StringSplitOptions.None).Length - 1);
             Assert.Contains("确定要复制吗？", detail);

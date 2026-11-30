@@ -252,7 +252,7 @@ var yzp = {
 			})
 		}
 	},
-	chooseImportFile(onSelect, timeHeaders = [], decimalHeaders = [], integerHeaders = [], preserveAllNumbers = false) {
+	chooseImportFile(onSelect, timeHeaders = [], decimalHeaders = [], integerHeaders = [], preserveAllNumbers = false, rejectDuplicateHeaders = false) {
 		uni.chooseFile({
 			count: 1, //默认100
 			extension: ['.xls', '.xlsx', '.csv'],
@@ -301,12 +301,22 @@ var yzp = {
 
 						// 标准导入只处理已声明的字段。定制导入交给手写业务判别列含义，保留所有数值词元。
 						const importColumns = new Map();
-						if ((preserveAllNumbers || rawSheet && timeHeaders.length > 0 || numericHeaders.size > 0) && worksheet?.['!ref']) {
+						const physicalHeaders = rejectDuplicateHeaders ? new Set() : null;
+						const rowOptions = { UTC: true };
+						if ((physicalHeaders || preserveAllNumbers || rawSheet && timeHeaders.length > 0 || numericHeaders.size > 0) && worksheet?.['!ref']) {
 							const { s: first, e: last } = XLSX.utils.decode_range(worksheet['!ref']);
 							const used = new Set();
 							for (let column = first.c; column <= last.c; column++) {
 								const headerCell = worksheet[XLSX.utils.encode_cell({ r: first.r, c: column })];
-								const base = headerCell ? XLSX.utils.format_cell(headerCell) : '__EMPTY';
+								const base = headerCell ? XLSX.utils.format_cell(headerCell, null, rowOptions) : '__EMPTY';
+								// SheetJS 会重命名同名列，也会省略空数据格。标准导入在转换前按原表头拒绝重复。
+								if (physicalHeaders && headerCell && base !== '') {
+									if (physicalHeaders.has(base)) {
+										uni.showModal({ showCancel: false, content: '导入标题重复，请核对模板。' });
+										return;
+									}
+									physicalHeaders.add(base);
+								}
 								let header = base;
 								for (let suffix = 1; used.has(header); suffix++) header = base + '_' + suffix;
 								used.add(header);
@@ -321,7 +331,7 @@ var yzp = {
 						const exactNumbers = new Map();
 
 						// Excel 日期是无时区的本地日历值，移除时区标记后再交给原导入协议。
-						const rows = XLSX.utils.sheet_to_json(worksheet, { UTC: true });
+						const rows = XLSX.utils.sheet_to_json(worksheet, rowOptions);
 						for (const row of rows) {
 							for (const [column, value] of Object.entries(row)) {
 								const columnIndex = importColumns.get(column);
