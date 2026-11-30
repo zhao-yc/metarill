@@ -210,12 +210,13 @@ internal static class RelationCompilation
                     scopes.Any(scope=>scope.Source=="parent"))
                     fixedParent=FunctionTableSelectionCompilation.ProjectListParent(model,target,targetPage,scopes);
             }
-            else if(source.Source.ControlKind=="List"&&fixedParent is null&&target.IsGlobal&&!owner.IsGlobal&&
+            else if(source.Source.ControlKind=="List"&&fixedParent is null&&target.IsGlobal&&
+                (!owner.IsGlobal||NonRedundantReadCompilation.GlobalExactProjectBusinessPage(owner,page))&&
                 owner.Source.IsRongyu==0&&page.Scopes.Where(scope=>scope.Source=="parent").ToArray() is [var sourceScope]&&
                 sourceScope.Column==source&&!target.Columns.Any(field=>field.Source.ColumnName=="yz_project_id")&&
                 scopes.Any(scope=>scope.Source=="parent"&&ForeignValidationRenderer.Target(model,scope.Column)?.IsGlobal==true))
             {
-                // 业务页的独立全局父下拉也可声明上级范围，上级页由实际物理外键证明。
+                // 项目内业务页及绑定实际项目的全局精确业务页均沿物理外键证明原下拉上级。
                 var fields=scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column.Source.Id).ToArray();
                 var controlParent=NonRedundantReads.ResolveControlGlobalParent(model.Catalog,target.Source.Id,targetPage.Source.Id,fields);
                 fixedParent=controlParent.Scope;

@@ -443,7 +443,8 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>额外父参数必须从来源唯一公开的物理外键取得，并复核实际发布的全局上级页。</summary>
     private static GlobalListUpperScope? RecordGlobalListUpper(MetadataCatalog catalog,TableMetadata source,
-        PageMetadata page,MultiTargetParentScope parent,PageMetadata published,FixedConditionPlan list,MultiTargetParentScope? pageUpper)
+        PageMetadata page,MultiTargetParentScope parent,PageMetadata published,FixedConditionPlan list,MultiTargetParentScope? pageUpper,
+        string rootAlias="b",string aliasPrefix="r")
     {
         var terms=list.Terms.Where(UsesListParentParameter).ToArray();
         if(terms.Length==0&&pageUpper is null)return null;
@@ -460,8 +461,8 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new NotSupportedException("下拉的上级必须来自当前页已开放的独立业务外键。");
         var targets=upper.AdditionalTargets.Prepend(upper).Select(scope=>
             (scope.Target.ColumnName,scope.Target.LogicalType=="string")).ToArray();
-        var read=CompileMultiParentPage(catalog,upper.Parent,upperPage,"b","r",null,false);
-        return new GlobalListUpperScope(new NonRedundantReadPlan(read),binding.Column.ColumnName,Array.AsReadOnly(targets));
+        var read=CompileMultiParentPage(catalog,upper.Parent,upperPage,rootAlias,aliasPrefix,null,false);
+        return new GlobalListUpperScope(new NonRedundantReadPlan(read),upperPage.Id,binding.Column.ColumnName,Array.AsReadOnly(targets));
     }
 
     /// <summary>按原页面的显式显示和编辑标志认领来源记录字段。</summary>
@@ -927,18 +928,18 @@ public static partial class MySqlNonRedundantReadCompiler
                     allowRowProject:IsPublishedProjectSingleParent(catalog,table,published)))
             {
                 var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,root,parent.Target,table,targetPage);
-                if(!control.Terms.Any(UsesListParentParameter))
+                pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,published);
+                if(control.Terms.Count>0||pageUpper is not null)
                 {
-                    pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,published);
-                    if(control.Terms.Count>0||pageUpper is not null)
-                        RequireGlobalListParentPage(catalog,root,targetPage,parent,published);
-                    if(control.Terms.Count>0)
+                    RequireGlobalListParentPage(catalog,root,targetPage,parent,published);
+                    var upperAlias=alias+"_upper";
+                    upper=RecordGlobalListUpper(catalog,root,targetPage,parent,published,control,pageUpper,upperAlias,upperAlias+"_");
+                    var local=WithoutListParentParameter(control,upper);
+                    if(local.Terms.Count>0)
                     {
-                        list=control;
-                        forms=RecordGlobalListForms(catalog,root,targetPage,control,requireForm:false);
+                        list=local;
+                        forms=RecordGlobalListForms(catalog,root,targetPage,local,requireForm:false);
                     }
-                    if(pageUpper is not null)
-                        upper=RecordGlobalListUpper(catalog,root,targetPage,parent,published,control,pageUpper);
                 }
             }
             var upperFields=upper?.Targets.Select(field=>field.Name).ToArray();
@@ -953,7 +954,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 plan=read.WithPublishedListCondition(condition,ConditionParameterPrefix("mt_parent_list_"+alias),
                     forms is {Count:>0}?ProjectForm:null);
             }
-            TrackPhysicalGlobalParentPage(plan,published);
+            TrackPhysicalGlobalParentPage(plan,published.Id);
             Use(root,parent.Target);Touch(rootAlias,parent.Target.ColumnName);
             var key=alias+".`id`";
             var same=parent.Target.LogicalType=="string"?"BINARY CAST("+key+" AS CHAR)=BINARY ("+target+")":key+"="+target;
@@ -963,21 +964,32 @@ public static partial class MySqlNonRedundantReadCompiler
                 Use(root,Column(root,upper.SourceField));Touch(rootAlias,upper.SourceField);
                 var source=rootAlias+"."+Q(upper.SourceField);
                 same+=string.Concat(upper.Targets.Select(field=>" AND "+SameSingleParent(plan.Expression(field.Name),source)));
+                // 父页已有物理上级时，内部读取已验证同一发布页。仅控件声明时补齐等价存在性校验。
+                if(pageUpper is null)
+                {
+                    var scopedUpper=upper.Read.MySql;
+                    var upperKey=scopedUpper.Expression("id");
+                    TrackPhysicalGlobalParentPage(scopedUpper,upper.PageId);
+                    same+=" AND "+Exists(scopedUpper,upperKey,SameSingleParent(upperKey,source));
+                }
             }
             TrackGlobalParentDependencies(plan," FROM "+Q(root.TableName)+" "+rootAlias,same);
-            return "EXISTS (SELECT 1"+plan.From+" WHERE "+same+" AND "+key+">0"+
-                (plan.Scope.Length==0?"":" AND "+plan.Scope)+string.Concat(formValidity.Select(predicate=>" AND "+predicate))+PublishedJoinLock+")";
+            return Exists(plan,key,same+string.Concat(formValidity.Select(predicate=>" AND "+predicate)));
+
+            string Exists(MySqlNonRedundantReadPlan read,string id,string predicate)=>
+                "EXISTS (SELECT 1"+read.From+" WHERE "+predicate+" AND "+id+">0"+
+                (read.Scope.Length==0?"":" AND "+read.Scope)+PublishedJoinLock+")";
 
             string? ProjectForm(string variable,string type)=>forms?.GetValueOrDefault(variable) is {} field
                 ?ProjectControlFormColumn(root,rootAlias,formValidity,field,type):null;
         }
 
         /// <summary>单值和多值共用全局父页编译，保留条件参数、物理字段及实际归属依赖。</summary>
-        private void TrackPhysicalGlobalParentPage(MySqlNonRedundantReadPlan plan,PageMetadata page)
+        private void TrackPhysicalGlobalParentPage(MySqlNonRedundantReadPlan plan,string pageId)
         {
             scopedGlobalCrossTarget=true;
             plan.CopyParametersTo(crossConstants);
-            cascadeLabelPages.Add(page.Id);
+            cascadeLabelPages.Add(pageId);
             cascadeLabelPages.UnionWith(plan.CascadeLabelPages);
             cascadeCacheOwnerFields.UnionWith(plan.CascadeCacheOwnerFields);
             foreach(var reference in plan.PhysicalReferences)references.TryAdd((reference.Table,reference.Column.Name),reference);
@@ -1846,7 +1858,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var page=PublishedPhysicalMultiParent(catalog,parent);
                 var plan=CompileMultiParentPage(catalog,parent.Parent,page,parentAlias,parentAlias+"_",cacheOwner,trackReverse);
-                TrackPhysicalGlobalParentPage(plan,page);
+                TrackPhysicalGlobalParentPage(plan,page.Id);
                 parentFrom=plan.From;
                 parentScope=plan.Scope;
                 dependencies=plan.PhysicalReferences.Where(reference=>reference.Table==parent.Parent.TableName)

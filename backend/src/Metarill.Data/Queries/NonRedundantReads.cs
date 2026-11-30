@@ -24,7 +24,7 @@ public sealed class NonRedundantReadPlan
 }
 
 /// <summary>下拉附加父范围保留实际引用的全局上级页以及对应的物理外键。</summary>
-internal sealed record GlobalListUpperScope(NonRedundantReadPlan Read,string SourceField,
+internal sealed record GlobalListUpperScope(NonRedundantReadPlan Read,string PageId,string SourceField,
     IReadOnlyList<(string Name,bool Text)> Targets);
 
 /// <summary>全局物理父页的窄记录计划，仅从真实来源记录提取已经发布的表单依赖。</summary>

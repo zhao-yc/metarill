@@ -117,15 +117,18 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(false,true,true)]
     [InlineData(true,true,false,"flat")]
     [InlineData(false,true,true,"nested")]
+    [InlineData(true,true,false,"flat",true)]
+    [InlineData(false,true,true,"nested",true)]
     public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject,
-        bool parentControl=false,bool parentUpper=false,string? formSlot=null) =>
+        bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false) =>
         RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,
-            globalParent:true,implicitProject:implicitProject,parentControl:parentControl,parentUpper:parentUpper,formSlot:formSlot);
+            globalParent:true,implicitProject:implicitProject,parentControl:parentControl,parentUpper:parentUpper,formSlot:formSlot,
+            controlUpper:controlUpper);
 
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
         bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,
-        bool parentControl=false,bool parentUpper=false,string? formSlot=null)
+        bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -178,7 +181,7 @@ public sealed class ExactDataManageGenerationTests
                 catalog.ConfigPageColumns.Add(new(){Id=id+"42",ConfigPageId=id,ConfigColumnId="42",
                     YzProjectId=catalog.YzProjectId,IsShow=1});
             }
-            if(parentUpper)AddPublishedDivision(catalog,prefix,sourcePages);
+            if(parentUpper||controlUpper)AddPublishedDivision(catalog,prefix,sourcePages,parentUpper);
             var listWhere=parentControl?"manager_id=@current_yz_manager_id AND name <> '下拉排除'":"";
             if(formSlot is not null)
             {
@@ -188,6 +191,7 @@ public sealed class ExactDataManageGenerationTests
                 ]);
                 listWhere+=" AND scope_label=@formParameters."+(formSlot=="nested"?MetadataNames.Camel(prefix+"_source")+".":"")+"scopeLabel";
             }
+            if(controlUpper)listWhere+=" AND division_id=@parentId";
             foreach(var sourcePage in sourcePages)
             {
                 if(!implicitProject)sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
@@ -243,6 +247,7 @@ public sealed class ExactDataManageGenerationTests
                     Assert.Contains("ExportReadPlan201.BindAccount(actor)",code);
                     Assert.Contains("ExportReadPlan202.BindAccount(actor)",code);
                 }
+                if(controlUpper&&!parentUpper)Assert.Contains("CompileControlGlobalParent(\"4\",\"402\",[\"46\"])",code);
                 return;
             }
 
@@ -345,7 +350,7 @@ public sealed class ExactDataManageGenerationTests
     }
 
     /// <summary>用原页面字段发布独立上级，来源与父页分别使用整数和文本外键。</summary>
-    private static void AddPublishedDivision(MetadataCatalog catalog,string prefix,IReadOnlyList<PageMetadata> sourcePages)
+    private static void AddPublishedDivision(MetadataCatalog catalog,string prefix,IReadOnlyList<PageMetadata> sourcePages,bool pageUpper)
     {
         const string control="""{"tableId":"5","pageId":"501","nameField":"name"}""";
         catalog.ConfigTables.Add(new(){Id="5",TableName=prefix+"_division",IsRongyu=1,YzProjectId=catalog.YzProjectId,
@@ -367,7 +372,7 @@ public sealed class ExactDataManageGenerationTests
             WhereSql="store_id=@current_store_id"});
         // 冗余名称维护从父字典行取得门店归属，两个实际页面须声明同一个物理字段。
         foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId=="4"))page.WhereSql+=" AND store_id=@current_store_id";
-        catalog.ConfigPages.Single(page=>page.Id=="402").WhereSql+=" AND division_id=@parentId";
+        if(pageUpper)catalog.ConfigPages.Single(page=>page.Id=="402").WhereSql+=" AND division_id=@parentId";
         catalog.ConfigPageColumns.AddRange([
             new(){Id="50152",ConfigPageId="501",ConfigColumnId="52",YzProjectId=catalog.YzProjectId,IsShow=1},
             new(){Id="40246",ConfigPageId="402",ConfigColumnId="46",YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1}
