@@ -18,15 +18,18 @@ internal static class ConfigurationRelationTargetRename
         var target = targetId.ToString(CultureInfo.InvariantCulture);
         var projectScope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var controls = (await store.ReadForUpdateAsync("config_column", projectScope, token))
-            .Where(row => SqlRowStore.Text(row, "control_kind") is ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase"))
+            .Where(row => SqlRowStore.Text(row, "control_kind") is ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree"))
             .ToDictionary(row => SqlRowStore.Id(row), MetadataRepository.DecodeRow<ColumnMetadata>);
         if (controls.Count == 0) return;
+        // 级联以实际表名从项目目录解析目标，需唯一命中本次锁定的旧表。
+        var cascadeTarget = controls.Values.Any(source => source.ControlKind == "CascadeTree") &&
+            await IsUniqueCascadeTargetAsync();
         var changes = new List<(string Table, long Id, Dictionary<string, object?> Patch)>();
         foreach (var (id, source) in controls)
         {
-            var detail = RewriteDetail(source.ControlDetail, source.ControlKind, oldName, newName);
+            var detail = RewriteSourceDetail(source, source.ControlDetail);
             var join = source.Extra.GetValueOrDefault("joinTable").ToString();
-            var updateJoin = join == oldName || UsesImplicitName(source, oldName);
+            var updateJoin = source.ControlKind != "CascadeTree" && (join == oldName || UsesImplicitName(source, oldName));
             if ((!updateJoin && detail == source.ControlDetail) || !await ResolvesTargetAsync(source, null)) continue;
             var patch = new Dictionary<string, object?>();
             if (updateJoin) patch["join_table"] = newName;
@@ -44,7 +47,7 @@ internal static class ConfigurationRelationTargetRename
                 var source = controls[SqlRowStore.Id(row, "config_column_id")];
                 if (pages.GetValueOrDefault(SqlRowStore.Id(row, "config_page_id")) != source.ConfigTableId) continue;
                 var original = SqlRowStore.Text(row, "control_detail");
-                var detail = RewriteDetail(original, source.ControlKind, oldName, newName);
+                var detail = RewriteSourceDetail(source, original);
                 if (detail != original && await ResolvesTargetAsync(source, original))
                     changes.Add(("config_page_column", SqlRowStore.Id(row), new() { ["control_detail"] = detail }));
             }
@@ -55,8 +58,23 @@ internal static class ConfigurationRelationTargetRename
             if (await store.UpdateAsync(table, id, patch, token) != 1)
                 throw new InvalidOperationException("同步候选目标表名失败。");
 
+        async Task<bool> IsUniqueCascadeTargetAsync()
+        {
+            var matches = await store.ReadForUpdateAsync("config_table",
+                new Dictionary<string, object?>(projectScope) { ["table_name"] = oldName }, token);
+            return matches.Count == 1 && SqlRowStore.Id(matches[0]) == targetId &&
+                SqlRowStore.Text(matches[0], "table_name") == oldName;
+        }
+
+        string RewriteSourceDetail(ColumnMetadata source, string detail) =>
+            source.ControlKind == "CascadeTree"
+                ? cascadeTarget ? ConfigurationCascadeRules.RenameTarget(detail, source, oldName, newName) : detail
+                : RewriteDetail(detail, source.ControlKind, oldName, newName);
+
         async Task<bool> ResolvesTargetAsync(ColumnMetadata source, string? overlay)
         {
+            // 级联的层级目标已由原定义和项目内的唯一旧表确认。
+            if (source.ControlKind == "CascadeTree") return cascadeTarget;
             try
             {
                 var resolved = source.ControlKind switch

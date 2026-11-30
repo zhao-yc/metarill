@@ -2115,6 +2115,132 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>级联保持原层标识和来源列，字典改名只同步实际目标表。</summary>
+    [Theory]
+    [InlineData("self")]
+    [InlineData("root")]
+    [InlineData("middle")]
+    [InlineData("leaf")]
+    [InlineData("repeat")]
+    public async Task Cascade_dictionary_rename_keeps_original_level_keys_and_slots(string placement)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        const string oldName = "department";
+        const string newName = "division";
+        var root = placement == "root" ? oldName : "country";
+        var middle = placement == "middle" ? oldName : "area";
+        var leaf = placement == "leaf" ? oldName : "office";
+        var keyNames = placement == "repeat" ? new[] { "dept_root", "dept_child", "office" } : new[] { root, middle, leaf };
+        var tables = placement == "repeat" ? new[] { oldName, oldName, leaf } : new[] { root, middle, leaf };
+        var columnName = placement == "self" ? "chosen_node_id" : keyNames[^1] + "_id";
+        string Detail(string separator)
+        {
+            if (placement == "self")
+                return JsonSerializer.Serialize(new { sourceMode = "selfTree", displayJoiner = separator,
+                    selfTree = new { table = oldName, idField = "node_code", nameField = "caption", parentField = "parent_code" } });
+            return JsonSerializer.Serialize(new
+            {
+                displayJoiner = separator, labels = new Dictionary<string,string> { [oldName] = "旧字典标题" },
+                levels = tables.Select((table, index) => new
+                {
+                    table,
+                    key = placement == "repeat" ? keyNames[index] : "",
+                    columnPrefix = placement == "repeat" ? keyNames[index] : "",
+                    parentField = index == 0 ? "" : keyNames[index - 1] + "_id"
+                })
+            });
+        }
+        var tableDetail = Detail("/");
+        var pageDetail = Detail(" > ");
+        var source = f.Get("config_column", 20);
+        source["column_name"] = columnName;
+        source["logical_type"] = "string";
+        source["column_type"] = "nvarchar";
+        source["control_kind"] = "CascadeTree";
+        source["control_detail"] = tableDetail;
+        f.Get("config_page_column", 40)["control_detail"] = pageDetail;
+        f.Add("config_page_column", Row(("id", 41L), ("yz_project_id", 1L), ("config_column_id", 20L),
+            ("config_page_id", 30L), ("control_detail", pageDetail), ("delete_no", DateTime.UtcNow)));
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("delete_no", DateTime.UtcNow)));
+        f.Add("config_page_column", Row(("id", 44L), ("yz_project_id", 1L), ("config_column_id", 20L),
+            ("config_page_id", 36L), ("control_detail", pageDetail)));
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var configPage = f.Registry.Platform.ConfigPages.First(candidate => candidate.ConfigTableId == "6191080026669056").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        Task<bool> Rename(bool failAtEnd = false) => f.Session.InTransactionAsync(async () =>
+        {
+            var original = new Dictionary<string, object?> { ["table_name"] = oldName, ["is_rongyu"] = 1 };
+            var current = new Dictionary<string, object?>(original) { ["table_name"] = newName };
+            var patch = new Dictionary<string, object?> { ["table_name"] = newName };
+            await guard.BeforeWriteAsync(new(configPage, "config_table", RecordMutationOperation.Update, 11L, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_table", 11L, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_table", 11L, patch));
+            if (failAtEnd) throw new InvalidOperationException("模拟级联字典改名末段失败");
+            return true;
+        });
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Rename(failAtEnd: true));
+        Assert.Equal("模拟级联字典改名末段失败", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.True(await Rename());
+
+        var savedTable = SqlRowStore.Text(f.Get("config_column", 20), "control_detail");
+        var savedPage = SqlRowStore.Text(f.Get("config_page_column", 40), "control_detail");
+        CheckDetail(savedTable, "/");
+        CheckDetail(savedPage, " > ");
+        Assert.Equal(columnName, f.Get("config_column", 20)["column_name"]);
+        Assert.Equal(pageDetail, f.Get("config_page_column", 41)["control_detail"]);
+        Assert.Equal(pageDetail, f.Get("config_page_column", 44)["control_detail"]);
+        Assert.Equal(newName, f.Get("config_page", 32)["config_table_table_name"]);
+        if (placement != "self")
+            Assert.True(Metarill.Core.Metadata.CrossTableStorageColumns.KeepsDefinition(savedTable, savedPage));
+        // 已验证孤立映射没有被改写。正式重存只使用仍有活动页面的原配置。
+        f.Get("config_page_column", 44)["delete_no"] = DateTime.UtcNow;
+        await f.Session.InTransactionAsync(async () =>
+        {
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20L, new() { ["control_detail"] = savedTable }));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40L, new() { ["control_detail"] = savedPage }));
+            return true;
+        });
+
+        void CheckDetail(string detail, string separator)
+        {
+            using var json = JsonDocument.Parse(detail);
+            Assert.Equal(separator, json.RootElement.GetProperty("displayJoiner").GetString());
+            if (placement == "self")
+            {
+                var tree = json.RootElement.GetProperty("selfTree");
+                Assert.Equal(newName, tree.GetProperty("table").GetString());
+                Assert.Equal("node_code", tree.GetProperty("idField").GetString());
+                Assert.Equal("parent_code", tree.GetProperty("parentField").GetString());
+                return;
+            }
+            Assert.Equal("旧字典标题", json.RootElement.GetProperty("labels").GetProperty(oldName).GetString());
+            foreach (var (node, index) in json.RootElement.GetProperty("levels").EnumerateArray().Select((node,index) => (node,index)))
+            {
+                Assert.Equal(tables[index] == oldName ? newName : tables[index], node.GetProperty("table").GetString());
+                var stableKey = node.GetProperty("key").GetString();
+                var stablePrefix = node.GetProperty("columnPrefix").GetString();
+                Assert.Equal(keyNames[index], string.IsNullOrEmpty(stableKey) ? tables[index] : stableKey);
+                Assert.Equal(keyNames[index], string.IsNullOrEmpty(stablePrefix) ? tables[index] : stablePrefix);
+                if (tables[index] == oldName)
+                {
+                    Assert.Equal(keyNames[index], stableKey);
+                    Assert.Equal(keyNames[index], stablePrefix);
+                }
+                Assert.Equal(index == 0 ? "" : keyNames[index - 1] + "_id", node.GetProperty("parentField").GetString());
+            }
+        }
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

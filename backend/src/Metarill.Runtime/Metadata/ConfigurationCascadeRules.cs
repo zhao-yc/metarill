@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Runtime.Persistence;
@@ -15,6 +16,49 @@ internal static class ConfigurationCascadeRules
     internal static void ValidatePageOverride(string detail, string columnName, string logicalType)
     {
         if (!string.IsNullOrWhiteSpace(detail)) ValidateDefinition(detail, columnName, logicalType);
+    }
+
+    /// <summary>只替换自树或跨表层的真实目标名，并保留按旧表名默认的层标识和存储前缀。</summary>
+    internal static string RenameTarget(string detail, ColumnMetadata source, string oldName, string newName)
+    {
+        if (string.IsNullOrWhiteSpace(detail)) return detail;
+        JsonObject definition;
+        JsonObject[] targets;
+        bool crossTable;
+        try
+        {
+            if (JsonNode.Parse(detail) is not JsonObject original) return detail;
+            definition = original;
+            var mode = StringValue(definition, "sourceMode");
+            crossTable = string.IsNullOrWhiteSpace(mode) || mode == "crossTable";
+            IEnumerable<JsonObject> dictionaries = crossTable && definition["levels"] is JsonArray levels
+                ? levels.OfType<JsonObject>()
+                : mode == "selfTree" && definition["selfTree"] is JsonObject tree ? [tree] : [];
+            targets = dictionaries.Where(node => StringValue(node, "table") == oldName).ToArray();
+            if (targets.Length == 0) return detail;
+            ValidateDefinition(detail, source.ColumnName, source.LogicalType);
+        }
+        catch (Exception error) when (error is JsonException or BusinessRuleException or ArgumentException)
+        {
+            // 旧定义无法证明实际绑定时保留原明细，仍由保存和生成报告。
+            return detail;
+        }
+
+        foreach (var target in targets)
+        {
+            if (crossTable)
+            {
+                if (string.IsNullOrWhiteSpace(StringValue(target, "key"))) target["key"] = oldName;
+                if (string.IsNullOrWhiteSpace(StringValue(target, "columnPrefix"))) target["columnPrefix"] = oldName;
+            }
+            target["table"] = newName;
+        }
+        var updated = definition.ToJsonString();
+        ValidateDefinition(updated, source.ColumnName, source.LogicalType);
+        return updated;
+
+        static string? StringValue(JsonObject node, string name) =>
+            node[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }
 
     /// <summary>表字段必须有实际定义。显式辅助字段可沿用，系统字段及不兼容的已有列不能被接管。</summary>
