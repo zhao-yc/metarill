@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 
 namespace Metarill.Generation;
@@ -145,12 +146,13 @@ public sealed partial class {{page.Name}}ImportRequest
             var blankKey = requireExplicitKey && first.Type == "string?"
                 ? " || matchValue.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(matchValue.GetString())"
                 : "";
-            var missingError = requireExplicitKey
-                ? $"PageImportException.Input(PageImportError.MissingOverwriteKey, columnName: {Literal(Header(first))})"
-                : "new ArgumentException(\"覆盖匹配字段不能为空。\")";
-            result.AppendLine($"                if ({missingKey}!{parsed}.TryGetValue({Literal(first.JsonName)}, out var matchValue) || matchValue.ValueKind == JsonValueKind.Null{blankKey}) throw {missingError};")
+            // 缺失或歧义属于可修正的首列输入错误，驱动故障仍交给原事务与异常处理。
+            var title = Literal(Header(first));
+            var ambiguity = crossOverwrite && table.Source.IsRongyu == 0 && page.Scopes.Any(scope => scope.Source == "parent")
+                ? PageImportError.AmbiguousOverwrite : PageImportError.AmbiguousPageOverwrite;
+            result.AppendLine($"                if ({missingKey}!{parsed}.TryGetValue({Literal(first.JsonName)}, out var matchValue) || matchValue.ValueKind == JsonValueKind.Null{blankKey}) throw PageImportException.Input(PageImportError.MissingOverwriteKey, columnName: {title});")
                 .AppendLine($"                var key = matchValue.Deserialize<{first.BoundaryType}>(JsonOptions);");
-            if(logicalMatch is not null)result.Append(NonRedundantImportMatchRenderer.Match(model,table,page,logicalMatch));
+            if(logicalMatch is not null)result.Append(NonRedundantImportMatchRenderer.Match(model,table,page,logicalMatch,ambiguity));
             else
             {
                 var query=$"Scope{page.Source.Id}(actor, request.ParentId{ExactDataManageCompilation.Argument(page,"\"import\"")}{NonRedundantCrossParentCompilation.LockArgument(model,table,page)})";
@@ -160,11 +162,7 @@ public sealed partial class {{page.Name}}ImportRequest
                     ?$"global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent({query},session,{Literal(first.Source.ColumnName)},key!,businessKey:true)"
                     :$"{query}.Where(entity => entity.{first.Property} == key)";
                 result.AppendLine($"                var existing = await {query}.ForUpdate().Limit(2).ToListAsync({OverwriteMatchProjection(table,page,dependency)}, cancellationToken);")
-                .AppendLine(crossOverwrite&&table.Source.IsRongyu==0&&page.Scopes.Any(scope=>scope.Source=="parent")
-                    ?$"                if (existing.Count > 1) throw PageImportException.Input(PageImportError.AmbiguousOverwrite, columnName: {Literal(Header(first))});"
-                    :crossOverwrite
-                        ?$"                if (existing.Count > 1) throw PageImportException.Input(PageImportError.AmbiguousPageOverwrite, columnName: {Literal(Header(first))});"
-                        :"                if (existing.Count > 1) throw new InvalidOperationException(\"覆盖匹配字段重名，不能确定目标记录。\");");
+                    .AppendLine($"                if (existing.Count > 1) throw PageImportException.Input(PageImportError.{ambiguity}, columnName: {title});");
             }
             if(contextual)
             {

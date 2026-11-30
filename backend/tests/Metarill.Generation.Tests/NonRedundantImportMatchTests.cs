@@ -31,6 +31,9 @@ public sealed class NonRedundantImportMatchTests
         {
             var generated=Path.Combine(directory,"generated");new CSharpGenerator().Generate(catalog,generated,model.Namespace);
             var hand=Path.Combine(generated,"Services/LogicalOverwriteSourceService.cs");await File.AppendAllTextAsync(hand,"\n// 覆盖匹配再生成保留手写业务。\n");var handBytes=await File.ReadAllBytesAsync(hand);new CSharpGenerator().Generate(catalog,generated,model.Namespace);Assert.Equal(handBytes,await File.ReadAllBytesAsync(hand));
+            var serviceSource=await File.ReadAllTextAsync(Path.Combine(generated,"Services/LogicalOverwriteSourceService.g.cs"));
+            var columnTitle=JsonSerializer.Serialize("国家ID");
+            Assert.Contains($"if(importMatches.Count>1)throw PageImportException.Input(PageImportError.AmbiguousPageOverwrite, columnName: {columnTitle});",serviceSource);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);var service=assembly.GetType(model.Namespace+".Generated.Services.LogicalOverwriteSourceService",true)!;
             var plan=(NonRedundantReadPlan)service.GetField("ImportMatchPlan201",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null)!;
             Assert.Equal(type,plan.OutputTypes["country_id"]);Assert.Equal(new[]{"country_id","id"},plan.OutputTypes.Keys.Order());

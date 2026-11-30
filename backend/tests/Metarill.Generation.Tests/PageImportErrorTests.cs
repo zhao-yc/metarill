@@ -165,6 +165,80 @@ public partial class CustomerService
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>普通页的首列无法唯一匹配时，返还可修正的行列提示并回滚整份工作簿。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Actual_overwrite_import_reports_missing_and_ambiguous_match_columns(int storageMode)
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "mtoe");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        const string ns = "Example.OverwriteImportErrors";
+        try
+        {
+            var catalog = GeneratorTests.Catalog();
+            catalog.ConfigTables[0].IsRongyu = storageMode;
+            foreach (var column in catalog.ConfigColumns.Where(column => column.LogicalType == "id"))
+                column.LogicalType = "int64";
+            catalog.ConfigColumns.Single(column => column.ColumnName == "name").SortNo = -10;
+            catalog.ConfigPages[0].IsImport = 1;
+            catalog.ConfigPages[0].Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+
+            var probe = new OfflineOrm();
+            using var session = new DatabaseSession(new(), probe.Orm, probe);
+            var mapper = Activator.CreateInstance(assembly.GetType(ns + ".Generated.Mappers.CustomerMapper", true)!, session);
+            var type = assembly.GetType(ns + ".Generated.Services.CustomerService", true)!;
+            var service = Activator.CreateInstance(type, session, mapper, new SnowflakeIdGenerator(866),
+                Array.Empty<IRecordMutationObserver>(), Array.Empty<IRecordMutationGuard>())!;
+            var authorization = new PageAuthorization(new RuntimeActor(1, "离线覆盖导入", true, catalog.YzProjectId, "1"));
+            var controllerType = assembly.GetType(ns + ".Generated.Controllers.CustomerPage101Controller", true)!;
+            var controller = Activator.CreateInstance(controllerType, service, authorization)!;
+            var method = controllerType.GetMethod("Import")!;
+            var requestType = method.GetParameters()[0].ParameterType;
+            var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+            Task Import(string row) => (Task)method.Invoke(controller,
+                [JsonSerializer.Deserialize("{\"requestJson\":[{\"名称\":\"合法首行\"}," + row + "]}", requestType, jsonOptions), CancellationToken.None])!;
+
+            foreach (var (row, matches, code) in new[]
+            {
+                ("""{"备注":"未提供首列"}""", 0, PageImportError.MissingOverwriteKey),
+                ("""{"名称":null}""", 0, PageImportError.MissingOverwriteKey),
+                ("""{"名称":"重名样本"}""", 2, PageImportError.AmbiguousPageOverwrite)
+            })
+            {
+                var writes = probe.Inserts;
+                var rollbacks = probe.Rollbacks;
+                probe.QueuedMatchCounts.Enqueue(0);
+                if (matches == 2) probe.QueuedMatchCounts.Enqueue(matches);
+                var error = await Assert.ThrowsAsync<PageImportException>(() => Import(row));
+                Assert.True(error.IsInputError);
+                Assert.Equal((code, (int?)2, "名称"), (error.Code, error.RowNumber, error.ColumnName));
+                Assert.StartsWith("第2行，列「名称」：", error.Message);
+                Assert.DoesNotContain("重名样本", error.Message);
+                Assert.Equal(writes + 1, probe.Inserts);
+                Assert.Equal(rollbacks + 1, probe.Rollbacks);
+                Assert.Empty(probe.QueuedMatchCounts);
+                Assert.Equal(0, probe.Commits);
+                Assert.Equal(0, probe.Updates);
+            }
+
+            // 同一匹配读取的驱动失败仍走内部错误；响应不披露存储异常正文。
+            var driverFailure = new IOException("SYNTHETIC-MATCH-DRIVER-DETAIL");
+            probe.ReadFailure = driverFailure;
+            var execution = await Assert.ThrowsAsync<PageImportException>(() => Import("""{"名称":"次行"}"""));
+            Assert.False(execution.IsInputError);
+            Assert.Equal(1, execution.RowNumber);
+            Assert.Same(driverFailure, execution.InnerException);
+            Assert.DoesNotContain("SYNTHETIC", execution.Message);
+            Assert.Equal(4, probe.Rollbacks);
+            Assert.Equal(new[] { "import", "import", "import", "import" }, authorization.Operations);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>用真实生成的页面动作核对原响应和事务，并让内部失败继续交给宿主。</summary>
     [Fact]
     public async Task Actual_generated_page_write_actions_preserve_original_zero_row_replies()
@@ -507,6 +581,7 @@ public partial class CustomerService
         internal bool FoundRecord;
         internal Exception? ReadFailure, WriteFailure;
         internal Queue<int> InsertAffectedRows { get; } = new();
+        internal Queue<int> QueuedMatchCounts { get; } = new();
         internal IFreeSql Orm => ProxyFor<IFreeSql>((method, _) => method.Name switch
         {
             "Insert" => Write(method.ReturnType, RecordMutationOperation.Create),
@@ -542,7 +617,8 @@ public partial class CustomerService
                     var projection = arguments?.OfType<LambdaExpression>().SingleOrDefault()?.Compile();
                     var listType = method.ReturnType.GenericTypeArguments.Single();
                     var list = (System.Collections.IList)Activator.CreateInstance(listType)!;
-                    for (var index = 0; index < Matches; index++)
+                    var matches = QueuedMatchCounts.TryDequeue(out var queued) ? queued : Matches;
+                    for (var index = 0; index < matches; index++)
                     {
                         var row = Activator.CreateInstance(entity)!;
                         entity.GetProperty("Id")!.SetValue(row, (long)index + 1);

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Data.Queries;
 
 namespace Metarill.Generation;
@@ -38,7 +39,7 @@ internal static class NonRedundantImportMatchRenderer
         $"    private sealed record ImportExistingContext{page.Source.Id}("+string.Join(",",plan.Context.Select(column=>$"{column.Type} {column.Property}"))+");\n"+
         $"    private static ImportExistingContext{page.Source.Id} ImportContext{page.Source.Id}(IReadOnlyDictionary<string,object?> row)=>new("+string.Join(",",plan.Context.Select(column=>$"NonRedundantReads.Value<{column.Type}>(row,{L(column.Source.ColumnName)})"))+");\n");
     /// <summary>逻辑当前读负责歧义判断，再按主键锁定并核验物理范围。标准更新负责完整读写。</summary>
-    internal static string Match(GenerationModel model,TableModel table,PageModel page,NonRedundantImportMatchPlan plan)
+    internal static string Match(GenerationModel model,TableModel table,PageModel page,NonRedundantImportMatchPlan plan,PageImportError ambiguity)
     {
         var field=L(plan.Key.Source.ColumnName);
         var text=CrossTableWriteCompilation.ForService(model,table,page).SelectMany(path=>path.Levels)
@@ -48,7 +49,7 @@ internal static class NonRedundantImportMatchRenderer
                 var importFilters=ReadFilters{{page.Source.Id}}(new PageRequest{ParentId=request.ParentId},actor{{ExactDataManageCompilation.Argument(page,"\"import\"")}});
                 importFilters.Add({{filter}});
                 var importMatches=await new NonRedundantReader(session).ImportMatchesAsync({{NonRedundantCrossTableCompilation.BoundPlan(model,table,page,"ImportMatchPlan"+page.Source.Id)}},importFilters,cancellationToken,projectId:actor.ProjectId{{FixedPageConditionCompilation.ReadArgument(page,true)}});
-                if(importMatches.Count>1)throw new InvalidOperationException("覆盖匹配字段重名，不能确定目标记录。");
+                if(importMatches.Count>1)throw PageImportException.Input(PageImportError.{{ambiguity}}, columnName: {{L(ImportRenderer.Header(plan.Key))}});
                 var existing=new List<{{table.EntityType}}>();
                 if(importMatches.Count==1){
                     var matchedId=NonRedundantReads.Value<long>(importMatches[0],"id");
