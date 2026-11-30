@@ -233,10 +233,10 @@ public static partial class MySqlNonRedundantReadCompiler
         table.IsRongyu==0&&page.Extra.GetValueOrDefault("type").ToString() is "" or "0"&&
         columns.Any(column=>column.ColumnName=="yz_project_id");
 
-    /// <summary>全局单选仅凭本页声明的真实项目等值使用项目内树，不借用业务页的隐式归属。</summary>
+    /// <summary>全局选择页按本页声明的真实项目等值使用项目内树。</summary>
     private static bool HasExactProjectSelectionIdentity(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
-        table.IsRongyu==0&&page.Extra.GetValueOrDefault("type").ToString()=="1"&&
-        GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,table,page);
+        table.IsRongyu==0&&page.Extra.GetValueOrDefault("type").ToString() is "1" or "2"&&
+        GlobalCrossTableTarget.HasExactPageProjectScope(catalog,table,page);
 
     /// <summary>写入锁只读取匹配字段的实际联接或级联，目标根的父级和页面条件由外层查询校验。</summary>
     internal static MySqlNonRedundantReadPlan CompileGlobalExactSingleMatch(MetadataCatalog catalog,string tableId,
@@ -1134,7 +1134,7 @@ public static partial class MySqlNonRedundantReadCompiler
         }
         internal bool GlobalCrossCandidate{get;init;}
         internal bool ExactProjectBusinessRows{get;init;}
-        internal bool ExactProjectSelectionRows{get;init;}
+        internal bool ExactProjectSelectionRows{get;set;}
         internal IReadOnlySet<string> ScopedRootControls{get;init;}=new HashSet<string>(StringComparer.Ordinal);
 
         /// <summary>固定候选页过滤实际可见的整条路径，查询及计数无法省略范围。</summary>

@@ -124,7 +124,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 return false;
             var proof=SelfTreeLabel(catalog,control);
             // 业务行读取已在根查询内固定项目，可以复用该项目的树。共享候选只能使用显式全局树。
-            if((!HasGlobalRowProject(root)||GlobalCrossCandidate&&!ExactProjectBusinessRows&&!ExactProjectSelectionRows)&&
+            if((!HasGlobalRowProject(root)||GlobalCrossCandidate&&!ExactProjectBusinessRows&&
+                    !(ExactProjectSelectionRows&&MultiCandidateProjectScoped))&&
                 !GlobalCrossTableTarget.Declared(proof.Target))
                 throw new NotSupportedException("全局共享候选要求显式全局的内部目标树。");
             ValidateTarget(proof.Target);

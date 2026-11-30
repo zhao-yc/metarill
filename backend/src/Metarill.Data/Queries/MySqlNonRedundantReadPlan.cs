@@ -520,10 +520,14 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>主键作为稳定排序依赖；根及每个目标分别保留软删和项目范围。</summary>
         internal MySqlNonRedundantReadPlan Compile(IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies)
         {
-            if(SelectedMultiPage is not null)
+            if(SelectedMultiPage is {} publishedMultiPage)
             {
-                MultiCandidateParent??=MultiParent(catalog,SelectedMultiPage,AllowsStoredExactCheckbox);
+                MultiCandidateParent??=MultiParent(catalog,publishedMultiPage,AllowsStoredExactCheckbox);
                 MultiCandidateProjectScoped=HasScopedMultiProject();
+                // 实时名称、反查和回填均从多值计划已验证的同一物理项目列启用内部树。
+                ExactProjectSelectionRows=MultiCandidateProjectScoped&&root.IsRongyu==0&&
+                    UsesExactMultiSelection(publishedMultiPage,rootAlias)&&
+                    GlobalCrossTableTarget.HasExactPageProjectScope(catalog,root,publishedMultiPage);
             }
             if(UseStoredGlobalParent&&MultiCandidateParent is not {Global:true,Logical:false})
                 throw new NotSupportedException("父行预检必须能够还原已发布的全局物理上级。");

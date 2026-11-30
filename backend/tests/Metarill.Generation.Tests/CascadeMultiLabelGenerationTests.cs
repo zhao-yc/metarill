@@ -1,7 +1,11 @@
 using System.Runtime.CompilerServices;
+using System.Reflection;
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Metarill.Core.Security;
+using Metarill.Data;
 using Metarill.Data.Queries;
 using Xunit;
 
@@ -11,12 +15,13 @@ namespace Metarill.Generation.Tests;
 public sealed class CascadeMultiLabelGenerationTests
 {
     /// <summary>只为本机 SQL 生成提供固定角色值，并核对原候选实际传入的动作。</summary>
-    private sealed class FixedDictionaryAuthorization(RuntimeActor actor):IRuntimeAuthorization
+    private sealed class FixedDictionaryAuthorization(RuntimeActor actor,bool allowSource=false):IRuntimeAuthorization
     {
         internal int Resolutions { get; private set; }
         public RuntimeActor RequireActor()=>actor;
         public void RequirePagePermission(string pageId,string operation)
         {
+            if(allowSource&&pageId=="901"&&operation is "list" or "import")return;
             Assert.Equal("201",pageId);
             Assert.Equal("list",operation);
         }
@@ -694,6 +699,16 @@ public sealed class CascadeMultiLabelGenerationTests
             physical:logicalParent,parent:logicalParent,logicalParent:logicalParent,importLogical:logicalParent,
             globalRowProject:rowProject,exact:true,exactLeaf:selfTree);
 
+    /// <summary>带明确项目范围的全局字典按实际项目读取叶名，覆盖实时名称和冗余副本。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage",0)]
+    [InlineData("MultiSelectPage",1)]
+    [InlineData("MultiCheckBoxDatabase",0)]
+    [InlineData("MultiCheckBoxDatabase",1)]
+    public Task Global_multivalue_exact_dictionary_uses_its_project_tree(string kind,int mode)=>
+        CompileCascadeLabel(kind,mode,selfTree:true,indirect:false,selectedPage:true,
+            globalRowProject:true,exact:true,exactLeaf:true,projectLocalTree:true,importLogical:kind=="MultiSelectPage");
+
     /// <summary>原复选对级联角色匹配沿实际范围绑定名称、缓存与父级。</summary>
     [Theory]
     [InlineData(0,false,true,null)]
@@ -817,7 +832,7 @@ public sealed class CascadeMultiLabelGenerationTests
         bool projectParentScope=false,bool ordinaryBusinessSource=false,bool textDictionaryProject=false,
         string? customCheckboxParentType=null,bool customCheckboxTypeTwo=false,string? repeatDictionaryWhere=null,bool storedDictionary=false,
         bool alternateCheckboxName=false,bool alternateMultiName=false,bool businessParent=false,bool textBusinessParent=false,
-        bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false)
+        bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false)
     {
         const string ns="Example.CascadeLabels";
         var exactGlobalPhysicalDictionary=exact&&globalRowProject is not null&&physical&&parent&&!storedDictionary&&!logicalParent;
@@ -911,7 +926,7 @@ public sealed class CascadeMultiLabelGenerationTests
                 catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
                 scopePage.WhereSql=scopePage.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal);
                 if(onlyParent)scopePage.WhereSql=literalParent?"name <> '排除目标页名称'":"";
-                if(projectParentScope)
+                if(projectParentScope||projectLocalTree)
                     scopePage.WhereSql="yz_project_id=@current_yz_project_id"+(scopePage.WhereSql.Length==0?"":" AND "+scopePage.WhereSql);
                 if(textDictionaryProject)
                 {
@@ -919,7 +934,9 @@ public sealed class CascadeMultiLabelGenerationTests
                     project.LogicalType="string";
                     project.ColumnLength="24";
                 }
-                if(selfTree)
+                if(projectLocalTree)
+                    catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql+=" AND name <> '关闭节点'";
+                else if(selfTree)
                 {
                     catalog.ConfigTables.Single(table=>table.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
                     var treePage=catalog.ConfigPages.Single(page=>page.Id=="301");
@@ -2023,6 +2040,8 @@ public sealed class CascadeMultiLabelGenerationTests
             }
             var targetService=assembly.GetType(ns+".Generated.Services.LabelCrossSourceService",true)!;
             RuntimeHelpers.RunClassConstructor(targetService.TypeHandle);
+            if(projectLocalTree)
+                await VerifyProjectTreeEndpoints(catalog,directory,ns,assembly,consumer,targetService,kind,mode);
             if(customCheckboxParentType is not null)
             {
                 const System.Reflection.BindingFlags planFlags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static;
@@ -2321,6 +2340,108 @@ public sealed class CascadeMultiLabelGenerationTests
         Assert.Contains("BINARY CAST(b.`other_country_id`",expression);
         Assert.Contains("multi_value.`target_scope_id`",expression);
         Assert.Contains("multi_value.`other_country_id`",expression);
+    }
+
+    /// <summary>执行真实生成的候选、回读和 Excel 解析，核对项目范围与原事务。</summary>
+    private static async Task VerifyProjectTreeEndpoints(MetadataCatalog catalog,string directory,string ns,Assembly assembly,
+        Type consumerType,Type targetType,string kind,int mode)
+    {
+        const BindingFlags staticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
+        const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+        const long id=9007199254740995L;
+        var checkbox=kind=="MultiCheckBoxDatabase";
+        var plan=Assert.IsType<NonRedundantReadPlan>((checkbox?consumerType.GetField("DerivedCheckboxPlan901_95",staticPrivate):
+            targetType.GetField("CandidateReadPlan201",staticPrivate))!.GetValue(null));
+        var actor=new RuntimeActor(7,"项目树多值验收",false,catalog.YzProjectId,"5"){StoreId=9007199254741987L};
+        var authorization=new FixedDictionaryAuthorization(actor,allowSource:true);
+        var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes){ProjectId=catalog.YzProjectId,CountResult=1};
+        transport.RowValue=(field,_)=>field switch{"id"=>id,"tree_name"=>"指定项目叶","name"=>"目标名称",
+            "yz_project_id"=>catalog.YzProjectId,_=>null};
+        using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+            ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+        var consumer=Create(consumerType);
+        await session.InReadSnapshotAsync(async()=>
+        {
+            if(checkbox)
+            {
+                var read=consumerType.GetMethod("CheckboxOptions901_95Async")!;
+                await (Task)read.Invoke(consumer,[new DatabaseCheckboxOptionsRequest(null,null,null),actor,CancellationToken.None])!;
+                await (Task)read.Invoke(consumer,[new DatabaseCheckboxOptionsRequest(null,null,[id]),actor,CancellationToken.None])!;
+            }
+            else
+            {
+                var target=Create(targetType);
+                await (Task)targetType.GetMethod("Page201Async")!.Invoke(target,[new PageRequest{PageNo=1,PageSize=20},actor,CancellationToken.None])!;
+                var selected=new SelectionRowsRequest{SelectedIds=["9007199254740995"]};
+                await (Task)targetType.GetMethod("SelectionSelected201Async")!.Invoke(target,[selected,actor,CancellationToken.None])!;
+            }
+            return true;
+        });
+        // 复选的原候选和已选均使用带计数的固定读取，多选的已选入口只读取主键集合。
+        Assert.Equal(checkbox?4:3,transport.Commands.Count);
+        Assert.Contains(id,transport.Commands[^1].Values);
+        CheckCommands(current:false);
+        transport.Commands.Clear();
+        await session.InTransactionAsync(async()=>
+        {
+            var import=consumerType.GetMethod(checkbox?"ImportCheckbox901_95Async":"ImportMulti901_95Async",hidden)!;
+            var cell=JsonSerializer.SerializeToElement(new[]{checkbox&&mode==1?"9007199254740995":"指定项目叶"});
+            var ids=await (Task<JsonElement>)import.Invoke(consumer,[cell,null,actor,CancellationToken.None])!;
+            Assert.Equal("9007199254740995",Assert.Single(ids.EnumerateArray()).GetString());
+            if(checkbox&&mode==1)
+            {
+                // 冗余复选的工作簿保存原 ID，写事务内的最终字段校验负责重新读取范围。
+                var entity=Activator.CreateInstance(assembly.GetType(ns+".Generated.Entities.LabelConsumer",true)!)!;
+                entity.GetType().GetProperty("SelectedIds")!.SetValue(entity,ids.GetRawText());
+                var validate=consumerType.GetMethod("ValidateCheckbox901_95Async",hidden)!;
+                await (Task)validate.Invoke(consumer,[entity,actor,new HashSet<string>{"selected_ids"},CancellationToken.None,RecordMutationOperation.Import])!;
+            }
+            Assert.All(transport.Commands,command=>Assert.Same(session.CurrentTransaction,command.Transaction));
+            CheckCommands(current:true);
+            return true;
+        });
+
+        if(mode==1)
+        {
+            var model=GenerationModel.Create(catalog,ns);
+            var propagation=MixedRelationPropagationCompilation.ForModel(model);
+            Assert.Contains("label_cross_tree",propagation.MixedTargets);
+            Assert.Contains("label_cross_source",propagation.MixedTargets);
+        }
+        if(mode==0&&!checkbox)
+        {
+            var shared=JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
+            var page=shared.ConfigPages.Single(item=>item.Id=="201");
+            page.WhereSql=page.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal);
+            var rejected=Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileExactMultiLabel(
+                shared,"2","201","tree_name",["id","tree_name"],[]));
+            Assert.Contains("全局共享候选要求显式全局的内部目标树",rejected.Message);
+        }
+        var full=Path.Combine(directory,"full-project-tree");
+        Assert.True(new ApplicationPackager().Create(catalog,full,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);
+        foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(full,operation);
+
+        object Create(Type serviceType)
+        {
+            var mapperType=assembly.GetType(ns+".Generated.Mappers."+serviceType.Name[..^"Service".Length]+"Mapper",true)!;
+            var mapper=Activator.CreateInstance(mapperType,session)!;
+            return Activator.CreateInstance(serviceType,[session,mapper,new SnowflakeIdGenerator(947),
+                Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),authorization])!;
+        }
+
+        void CheckCommands(bool current)
+        {
+            Assert.NotEmpty(transport.Commands);
+            foreach(var command in transport.Commands)
+            {
+                Assert.Contains("`label_cross_tree`",command.Sql);
+                Assert.Contains("b.`yz_project_id`=@project_scope_number",command.Sql);
+                Assert.Contains(actor.StoreId,command.Values);
+                foreach(var expected in new[]{"排除目标页名称","关闭节点","只允许甲"})Assert.Contains(expected,command.Values);
+                Assert.Equal(current&&!checkbox,command.Values.Contains("指定%"));
+                Assert.Equal(current,command.Sql.Contains("FOR SHARE",StringComparison.OrdinalIgnoreCase));
+            }
+        }
     }
 
     /// <summary>外层国家的候选条件取自内层区域名称，内层仍按当前项目及原固定名称筛选。</summary>

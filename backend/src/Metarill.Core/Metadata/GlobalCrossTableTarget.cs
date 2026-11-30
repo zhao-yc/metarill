@@ -18,9 +18,13 @@ public static class GlobalCrossTableTarget
         HasExactMatch(page);
 
     /// <summary>精确字典须显式按认证项目过滤真实归属列，精确字段和其余条件仍由目标发布证明核对。</summary>
-    public static bool HasExactSingleProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    public static bool HasExactSingleProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        DeclaresExactSingle(table,page)&&HasExactPageProjectScope(catalog,table,page);
+
+    /// <summary>业务页和选择页均从自己的发布条件证明物理项目归属。</summary>
+    public static bool HasExactPageProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
     {
-        if(!DeclaresExactSingle(table,page)||page.ConfigTableId!=table.Id)return false;
+        if(!DeclaresExactPage(table,page)||page.ConfigTableId!=table.Id)return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var project=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
         return project is {LogicalType:"int64" or "string"}&&GlobalPhysicalRelationValue.IsScalar(storage,table,project)&&
