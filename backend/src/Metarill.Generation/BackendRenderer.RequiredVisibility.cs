@@ -13,8 +13,17 @@ internal static partial class BackendRenderer
     /// <summary>只有保存校验已经计算或清空的物理关联值才可用于条件必填。</summary>
     private static bool IsPreparedRequiredValue(GenerationModel model,TableModel table,PageModel page,ColumnModel field)
     {
-        if(table.Source.IsRongyu!=1||field.IsJsonArray)return false;
+        if(table.Source.IsRongyu!=1)return false;
         var fieldId=field.Source.Id;
+        if(field.IsJsonArray)
+        {
+            // 只认可当前页实际生成的保存校验及其缓存绑定，不能凭数组类型或相似名称识别。
+            if(!field.IsManagedMultiNames)return false;
+            return MultiSelectCompilation.ForService(model,table,page).Any(definition=>
+                    MultiNameWriteCompilation.ForSource(model,table,definition).Any(binding=>binding.Cache.Source.Id==fieldId))||
+                DatabaseCheckboxCompilation.Caches(model,table).Any(binding=>binding.Cache.Source.Id==fieldId&&
+                    DatabaseCheckboxCompilation.ForService(model,table,page).Any(definition=>definition.Source.Source.Id==binding.Source.Source.Id));
+        }
         return MaterializedDerivedWriteCompilation.ForTable(model,table).Any(binding=>binding.Storage.Source.Id==fieldId)||
             field.IsManagedCascadeName&&(CascadeTreeWriteCompilation.ForService(model,table,page).Any(plan=>plan.Name.Source.Id==fieldId)||
                 CrossTableWriteCompilation.ForService(model,table,page).Any(plan=>plan.Levels.Any(level=>level.Name.Source.Id==fieldId)));
@@ -65,14 +74,14 @@ internal static partial class BackendRenderer
             if(field is null||field.Source.IsVirtualColumn!=0||
                 ManagerCredentialCompilation.IsCredential(table,field)||ExactDataManageValues.IsSensitiveField(field.Source.ColumnName))
                 throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
-            if(implicitName||UsesRequiredCrossReceipt(model,table,page,field))usesReceipt=true;
+            if((implicitName&&table.Source.IsRongyu==0)||UsesRequiredCrossReceipt(model,table,page,field))usesReceipt=true;
             else if(!NonRedundantReadCompilation.Physical(model,table,field))
             {
                 if(!HasRequiredProjection(model,table,page,field))
                     throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
                 usesReceipt=true;
             }
-            else if(field.IsManagedCascadeName||GenerationModel.Enabled(field.Source.Extra,"isJoinColumn"))
+            else if(field.IsManagedCascadeName||field.IsManagedMultiNames||GenerationModel.Enabled(field.Source.Extra,"isJoinColumn"))
             {
                 if(!IsPreparedRequiredValue(model,table,page,field))
                     throw new InvalidOperationException("必填显示条件缺少可验证的关联值："+root);
@@ -117,7 +126,12 @@ internal static partial class BackendRenderer
                 if(rule.PreparedFields.Contains(pair.Value.Source.Id))
                 {
                     var field=Literal(pair.Value.Source.ColumnName);
-                    return $"[{Literal(pair.Key)}] = original is not null && submitted is not null && !submitted.Contains({field}) ? original[{field}] : (object?){access}";
+                    var retained=$"original is not null && submitted is not null && !submitted.Contains({field})";
+                    // 先选真实缓存再解码，显式改选可以替换旧的不合法缓存。
+                    var actual=pair.Value.IsJsonArray
+                        ? $"RequiredFieldValue.VisibilityArray({retained} ? (string?)original[{field}] : {access})"
+                        : $"{retained} ? original[{field}] : (object?){access}";
+                    return $"[{Literal(pair.Key)}] = {actual}";
                 }
                 // 原附件坏文本沿回显按空处理，其他数组继续使用原必填数组的类型校验。
                 var value = rule.UsesReceipt&&pair.Value.IsJsonArray ? access

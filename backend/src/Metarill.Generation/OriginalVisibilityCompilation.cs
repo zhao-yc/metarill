@@ -17,6 +17,8 @@ internal static class OriginalVisibilityCompilation
     /// <summary>只允许原详情已发布的自动关系名称参与条件，不从隐藏配置或请求猜测别名。</summary>
     internal static ColumnModel? ImplicitDetailName(GenerationModel model,TableModel table,PageModel page,string name)
     {
+        if(table.Source.IsRongyu==1&&!NonRedundantReadCompilation.Requires(model,table))
+            return MultiNameStorageCompilation.ImplicitNames(model,table,page).SingleOrDefault(column=>MatchesField(column,name));
         if(table.Source.IsRongyu!=0||!NonRedundantReadCompilation.Requires(model,table))return null;
         var candidate=CascadeTreeViewRenderer.ImplicitNames(model,table,page)
             .Concat(page.Readable.Select(column=>SelectionDisplayFieldCompilation.AutomaticSingle(model,table,page,column)).OfType<ColumnModel>())

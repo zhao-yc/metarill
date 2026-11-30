@@ -3,12 +3,119 @@ using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
+using Metarill.Core.Security;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
 
 public sealed class PageConditionalRequiredTests
 {
+    /// <summary>冗余名称按锁定旧值或本次重算值判断，分别验证显式与自动名称缓存。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public async Task Stored_multivalue_names_use_the_retained_or_refreshed_array(bool checkbox,bool automatic)
+    {
+        const string ns="Example.RequiredStoredName";
+        var catalog=RedundantMultiNameCacheTests.Catalog(checkbox,"storedname");
+        if(automatic)RedundantMultiNameCacheTests.RemoveCache(catalog);
+        var name=catalog.ConfigColumns.Single(column=>column.Id=="22");
+        name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
+        {
+            conditions=new[]{new {field="target_names",@operator="isNotBlank"}}
+        });
+        var configured=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==name.Id);
+        configured.IsEdit=configured.IsRequired=1;
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-stored-name-required");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(root,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var model=GenerationModel.Create(catalog,ns);
+            var source=model.Tables.Single(table=>table.Source.Id=="2");
+            var vue=OriginalUniappDetailRenderer.Render(model,source,Assert.Single(source.Pages),[]);
+            Assert.Contains("fieldAliases: {\"target_names\":\"targetNames\"}",System.Net.WebUtility.HtmlDecode(vue));
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var actor=new RuntimeActor(901,"冗余名称必填",false,catalog.YzProjectId,"5");
+            using var fixture=new SharedExcelReadTransport(assembly,ns,"StorednameSource",actor:actor,
+                authorization:new StoredNameAuthorization(actor),guard:new StoredNameWriteCapture(),mysqlDialect:true);
+            fixture.Add("StorednameParent",new Dictionary<string,object?>{["Id"]=71L,["YzProjectId"]=catalog.YzProjectId});
+            fixture.Add("StorednameTarget",new Dictionary<string,object?>{["Id"]=202L,["YzProjectId"]=catalog.YzProjectId,
+                ["ParentId"]=71L,["Name"]="新选择"});
+            fixture.Transport.QueryRows=(sql,parameters)=>
+            {
+                Assert.False(checkbox);
+                Assert.Contains("FROM `storedname_target`",sql);
+                Assert.EndsWith(" FOR SHARE",sql);
+                var values=parameters.Cast<System.Data.Common.DbParameter>().Select(parameter=>parameter.Value).ToArray();
+                Assert.Contains(values,value=>Equals(202L,value));
+                Assert.Contains(values,value=>Equals(71L,value));
+                var rows=new System.Data.DataTable();
+                rows.Columns.Add("id",typeof(long));
+                rows.Columns.Add("name",typeof(string));
+                rows.Rows.Add(202L,"新选择");
+                return rows;
+            };
+            void Add(long id,string? ids,string names)=>fixture.Add("StorednameSource",new Dictionary<string,object?>
+                { ["Id"]=id,["YzProjectId"]=catalog.YzProjectId,["ParentId"]=71L,["TargetIds"]=ids,["TargetNames"]=names });
+            // 旧目标没有在测试中种入，省略关系字段必须只使用锁定缓存。
+            Add(21,"[\"101\"]","[\"旧名称\"]");
+            Add(22,null,"[]");
+            Add(23,null,"[]");
+            Add(24,"[\"101\"]","[\"旧名称\"]");
+            Add(25,"[\"101\"]","{旧坏缓存}");
+            async Task RequireName(string body)
+            {
+                var error=await Record.ExceptionAsync(()=>fixture.Update(body,"71"));
+                Assert.True(error is BusinessRuleException {RequiredFieldName:"name"},error?.ToString());
+            }
+            await RequireName("""{"id":"21"}""");
+            await fixture.Update("""{"id":"22"}""","71");
+            Assert.Equal(1,fixture.Transport.Commits);
+            await RequireName("""{"id":"23","targetIds":["202"]}""");
+            // 通过必填后由守卫截停实际DML，证明两种清空都已重算缓存并通过页面规则。
+            await Assert.ThrowsAsync<StoredNameWriteReady>(()=>fixture.Update("""{"id":"24","targetIds":[]}""","71"));
+            await Assert.ThrowsAsync<StoredNameWriteReady>(()=>fixture.Update("""{"id":"25","targetIds":null}""","71"));
+            Assert.Equal(4,fixture.Transport.Rollbacks);
+            Assert.Equal(1,fixture.Transport.Commits);
+        }
+        finally
+        {
+            if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);
+        }
+    }
+
+    /// <summary>离线样本只开放已种入的固定目标页列表。</summary>
+    private sealed class StoredNameAuthorization(RuntimeActor actor):IRuntimeAuthorization
+    {
+        public RuntimeActor RequireActor()=>actor;
+        public void RequirePagePermission(string page,string operation)
+        {
+            Assert.Equal("301",page);
+            Assert.Equal("list",operation);
+        }
+    }
+
+    private sealed class StoredNameWriteReady:Exception;
+
+    /// <summary>在缓存进入 DML 之前拦截测试写入，保留真实规则及声明字段。</summary>
+    private sealed class StoredNameWriteCapture:IRecordMutationGuard
+    {
+        public Task BeforeMutationAsync(RecordMutationPreparation preparation,CancellationToken cancellationToken=default)=>Task.CompletedTask;
+        public Task BeforeWriteAsync(RecordMutationValidation validation,CancellationToken cancellationToken=default)
+        {
+            if(validation.SubmittedFields.Contains("target_ids"))
+            {
+                Assert.Contains("target_names",validation.SubmittedFields);
+                throw new StoredNameWriteReady();
+            }
+            return Task.CompletedTask;
+        }
+    }
+
     /// <summary>条件只消费原详情已回显的自动名称，测试真实生成的保存及名称批读。</summary>
     [Theory]
     [InlineData("List","target_name","targetName")]
