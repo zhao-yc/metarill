@@ -732,8 +732,9 @@ public static partial class MySqlNonRedundantReadCompiler
         if(candidates.Length!=1)throw new NotSupportedException("级联多值名称要求每级唯一且无父参数的可读页面。");
         var (chosen,syntax)=candidates[0];
         var treeNames=allowSelfTree?SelfTreeConditionFields(catalog,target,chosen,columns,syntax.Fields):null;
-        var joined=PublishedCascadeJoinedFields(catalog,target,chosen);
-        return(chosen,CascadeScopeCondition(target,storage,columns,syntax,selfTreeFields:treeNames,joinedFields:joined));
+        var scopedFields=target.IsRongyu==1?ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,target,chosen):
+            PublishedCascadeJoinedFields(catalog,target,chosen);
+        return(chosen,CascadeScopeCondition(target,storage,columns,syntax,selfTreeFields:treeNames,joinedFields:scopedFields));
     }
 
     /// <summary>固定页条件保留实际类型与原账号等值，只有已声明逻辑路径可以引用非物理层位。</summary>
@@ -787,7 +788,8 @@ public static partial class MySqlNonRedundantReadCompiler
             prefix=ConditionParameterPrefix(prefix);
             if((cacheOwner??cascadeCacheOwner) is {} owner&&condition.Variables.Count>0)
             {
-                var proof=AccountScopedCrossCache.Compile(catalog,owner.Table,target,page,owner.GlobalTreeSource,globalSingleSource:owner.GlobalSingleSource);
+                var proof=AccountScopedCrossCache.Compile(catalog,owner.Table,target,page,owner.GlobalTreeSource,
+                    globalSingleSource:owner.GlobalSingleSource,allowStoredPageCaches:target.IsRongyu==1);
                 cascadeCacheOwnerFields.UnionWith(proof.Ownership.Select(binding=>binding.Source.ColumnName));
                 return AccountCacheScope(proof,target,alias,owner.Alias,render:true,owner.Table,prefix);
             }

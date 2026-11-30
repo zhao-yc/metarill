@@ -246,6 +246,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var types=new Dictionary<string,string>(physical,StringComparer.OrdinalIgnoreCase);
             foreach(var field in logical)types[field]=Column(table,field).LogicalType;
             foreach(var field in joinedFields??Enumerable.Empty<string>())types[field]=Column(table,field).LogicalType;
+            foreach(var field in ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,table,page))
+                types[field]=Column(table,field).LogicalType;
             binding?.RequirePhysicalTypes(types);
             var conditions=new List<FixedConditionTerm>();
             foreach(var term in syntax.Terms)

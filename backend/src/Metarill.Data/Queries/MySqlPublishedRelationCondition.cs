@@ -134,12 +134,15 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
 
     /// <summary>只从真实目标表解析类型；调用方已证明页面和目标同属发布目录。</summary>
     internal static MySqlPublishedRelationCondition? Compile(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
-        bool allowAccount=false,bool projectParent=false,bool storedProject=false)
+        bool allowAccount=false,bool projectParent=false,bool storedProject=false,bool allowStoredConditionCaches=false)
     {
         if(string.IsNullOrWhiteSpace(page.WhereSql))return null;
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var physical=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id&&GlobalPhysicalRelationValue.IsScalar(storage,table,column))
             .ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.OrdinalIgnoreCase);
+        if(allowStoredConditionCaches)
+            foreach(var field in ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,table,page))
+                physical.Add(field,storage.PhysicalColumns.Single(column=>column.ColumnName==field).LogicalType);
         // 普通父的项目已绑定在联接范围中，固定条件只登记需独立重算的真实业务字段。
         var definition=projectParent?GlobalSingleRelationTarget.ProjectParentConstants(page,physical.Keys):page.WhereSql;
         if(definition.Length==0)return null;

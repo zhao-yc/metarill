@@ -55,6 +55,18 @@ internal static class CrossTableCacheProof
         return MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,name.ColumnName,parent,allowSelfTree:true);
     }
 
+    /// <summary>只冻结所选层自己的已发布页面。旧物理缓存目录仍允许不含业务页。</summary>
+    internal static PageMetadata? StoredConditionPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,
+        RelationCacheDefinition definition)
+    {
+        if(definition.CrossTableColumnId is null||target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target)||
+            !catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id&&
+                ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,target,page).Count>0))
+            return null;
+        var published=NamePage(catalog,target,value,definition).Page;
+        return ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,target,published).Count>0?published:null;
+    }
+
     /// <summary>完整检查固定链，返回所选层是否为物理字符串名称缓存；不读取业务库或接受SQL。</summary>
     internal static bool Require(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign,TableMetadata target,ColumnMetadata value,ColumnMetadata cache,RelationCacheDefinition definition,IReadOnlyList<RelationCacheDefinition> definitions)
     {

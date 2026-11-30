@@ -46,13 +46,16 @@ public static class CrossTableParentCondition
             selfTreeFields?.Contains(column.ColumnName)!=true)
             .ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.Ordinal);
         var types=new Dictionary<string,string>(physical,StringComparer.Ordinal);
+        var stored=ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,table,page);
+        foreach(var column in storage.PhysicalColumns.Where(column=>stored.Contains(column.ColumnName)))
+            types.TryAdd(column.ColumnName,column.LogicalType);
         if(allowLogical&&table.IsRongyu==0)
             foreach(var column in RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id))
                 .Where(column=>CrossTableStorageColumns.IsLogicalPathField(table,catalog.ConfigColumns,column.ColumnName)||
                     selfTreeFields?.Contains(column.ColumnName)==true||joinedFields?.Contains(column.ColumnName)==true))
                 types.TryAdd(column.ColumnName,column.LogicalType);
         var syntax=FixedConditionPlan.Compile(page.WhereSql,types.Keys);
-        var logical=syntax.Fields.Any(field=>!physical.ContainsKey(field));
+        var logical=syntax.Fields.Any(field=>!physical.ContainsKey(field)&&!stored.Contains(field));
         var conditions=new List<FixedConditionTerm>();
         foreach(var term in syntax.Terms)
         {

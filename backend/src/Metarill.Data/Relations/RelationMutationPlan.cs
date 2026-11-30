@@ -56,12 +56,31 @@ internal sealed record RelationCache(RelationTable Source,string Foreign,string 
     /// <summary>文本业务键与规范整数键使用不同的值绑定与集合比较。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool TextTargetKey{get;init;}
+
+    /// <summary>名称、实际业务键和筛选副本都可能改变下游结果，须同时进入循环校验。</summary>
+    internal IEnumerable<string> DependencyFields()
+    {
+        yield return Value;
+        if(TargetKey is not null)yield return TargetKey;
+        if(PublishedCondition is not null)
+            foreach(var field in PublishedCondition.Fields)yield return field;
+    }
 }
 
 /// <summary>编译后只保留不可变标识符／类型与依赖，不再保存外部可变元数据。</summary>
 public sealed class RelationMutationPlan
 {
     internal IReadOnlyList<RelationCache> Bindings{get;}
+
+    /// <summary>返回传播目录必须保留的项目内级联条件页，由原层位重新核对。</summary>
+    public static string? PublishedStoredCrossPageId(MetadataCatalog catalog,RelationCacheDefinition definition)
+    {
+        if(definition.CrossTableColumnId is null)return null;
+        var target=catalog.ConfigTables.Single(table=>table.Id==definition.TargetTableId);
+        var value=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
+            .SingleOrDefault(column=>column.Id==definition.ValueColumnId);
+        return value is null?null:CrossTableCacheProof.StoredConditionPage(catalog,target,value,definition)?.Id;
+    }
     public string Fingerprint{get;}
     private RelationMutationPlan(string project,RelationCache[] bindings){Bindings=Array.AsReadOnly(bindings);Fingerprint=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{schemaVersion=1,project,provider="mysql",bindings}))));}
     /// <summary>同项目物理ID、项目归属、非虚拟缓存及准确路径必须在执行前完整证明。</summary>
@@ -167,7 +186,10 @@ public sealed class RelationMutationPlan
             var targetKey=selfTree?SelfTreeCache.AlternateKey(catalog,target,foreign):cross?CrossTableCacheProof.AlternateKey(catalog,target,definition):null;
             if(!global&&targetKey is not null&&definition.SelfTreePageId is {} treePage)
                 publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,catalog.ConfigPages.Single(page=>page.Id==treePage),projectParent:true);
-            if(cross&&(targetKey is not null||foreign.ControlKind=="List"))
+            if(cross&&CrossTableCacheProof.StoredConditionPage(catalog,target,value,definition) is {} storedPage)
+                publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,storedPage,projectParent:true,
+                    allowStoredConditionCaches:true);
+            else if(cross&&(targetKey is not null||foreign.ControlKind=="List"))
             {
                 // 共用根下拉时，目标常量条件变化也会影响名称副本资格。
                 var page=CrossTableCacheProof.NamePage(catalog,target,value,definition).Page;
@@ -178,7 +200,19 @@ public sealed class RelationMutationPlan
         var sorted=result.Distinct().OrderBy(binding=>binding.Source.Name,StringComparer.Ordinal).ThenBy(binding=>binding.Cache,StringComparer.Ordinal).ToArray();if(sorted.GroupBy(binding=>(binding.Source.Name,binding.Foreign)).Any(group=>group.Select(binding=>(binding.Target,binding.TargetKey,binding.PublishedCondition?.Definition)).Distinct().Count()!=1))throw new InvalidOperationException("同一外键不能绑定不同传播目标。");if(sorted.GroupBy(binding=>(binding.Source.Name,binding.Cache)).Any(group=>group.Count()!=1))throw new InvalidOperationException("同一缓存存在多个传播定义。");
         // 拒绝字段级循环；普通自关联的物理名称不是派生列，不属于此循环。
         var byCache=sorted.ToDictionary(binding=>binding.Source.Name+"."+binding.Cache,StringComparer.Ordinal);var active=new HashSet<string>(StringComparer.Ordinal);var visited=new HashSet<string>(StringComparer.Ordinal);
-        void Visit(string key){if(visited.Contains(key))return;if(!active.Add(key))throw new InvalidOperationException("传播派生字段存在循环依赖。");var binding=byCache[key];var dependency=binding.Target.Name+"."+binding.Value;if(byCache.ContainsKey(dependency))Visit(dependency);active.Remove(key);visited.Add(key);}
+        void Visit(string key)
+        {
+            if(visited.Contains(key))return;
+            if(!active.Add(key))throw new InvalidOperationException("传播派生字段存在循环依赖。");
+            var binding=byCache[key];
+            foreach(var field in binding.DependencyFields())
+            {
+                var dependency=binding.Target.Name+"."+field;
+                if(byCache.ContainsKey(dependency))Visit(dependency);
+            }
+            active.Remove(key);
+            visited.Add(key);
+        }
         foreach(var key in byCache.Keys)Visit(key);return new(catalog.YzProjectId,sorted);
     }
 

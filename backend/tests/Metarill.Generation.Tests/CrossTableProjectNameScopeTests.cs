@@ -48,6 +48,126 @@ public sealed class CrossTableProjectNameScopeTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>冗余目标按真实存储副本筛选，业务、附件及维护共用物理项目和已发布的页面条件。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    public async Task Cross_target_materialized_conditions_survive_publication(bool redundant,bool account)
+    {
+        const string package="Example.StoredCrossCondition";
+        var catalog=StoredConditionCatalog(redundant,account);
+        var model=GenerationModel.Create(catalog,package);
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=source.Pages.Single(candidate=>candidate.Source.Id=="201");
+        var control=source.Columns.Single(column=>column.Source.Id=="25");
+        var proof=CrossTableWriteCompilation.Resolve(model,source,page,control);
+        Assert.True(proof.Definition is not null,proof.Reason);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var registry=new Metarill.Runtime.Files.FileMetadataContext([catalog]);
+        var frozen=registry.Catalogs.Single();
+        Assert.NotNull(registry.GetType().GetMethod("PageScope",BindingFlags.Instance|BindingFlags.NonPublic)!
+            .Invoke(registry,[frozen,frozen.ConfigPages.Single(item=>item.Id=="202")]));
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-stored-cross-condition");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,output,package);
+            var code=await File.ReadAllTextAsync(Path.Combine(output,"Services/NrCrossFullSourceService.g.cs"));
+            Assert.Contains("CrossCondition201_25_0",code);
+            Assert.Contains("company_name",code);
+            Assert.Contains("CrossExcelFind201_25Async",code);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service=assembly.GetType(package+".Generated.Services.NrCrossFullSourceService",true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+            if(redundant)
+            {
+                var type=assembly.GetType(package+".Generated.GeneratedRelationMaintenance",true)!;
+                var published=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(type.GetProperty("Catalog")!.GetValue(null));
+                if(account)
+                {
+                    var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(published.GetType().GetProperty("Plans",hidden)!.GetValue(published));
+                    var plan=plans["2"]!;
+                    Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                    var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+                    var sql=Assert.IsType<string>(read.GetType().GetProperty("From",hidden)!.GetValue(read));
+                    Assert.Contains(".`company_name`",sql);
+                    Assert.Contains("b.`store_id`",sql);
+                }
+                else
+                {
+                    var propagation=published.GetType().GetProperty("Propagation",hidden)!.GetValue(published)!;
+                    var bindings=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                        propagation.GetType().GetProperty("Bindings",hidden|BindingFlags.Public)!.GetValue(propagation));
+                    var binding=Assert.Single(bindings.Cast<object>(),item=>
+                        item.GetType().GetProperty("Cache")!.GetValue(item) is "country_name");
+                    var condition=binding.GetType().GetProperty("PublishedCondition")!.GetValue(binding);
+                    Assert.NotNull(condition);
+                    Assert.Contains("company_name",Assert.IsAssignableFrom<IReadOnlyList<string>>(condition.GetType().GetProperty("Fields")!.GetValue(condition)));
+                    var mutation=assembly.GetType(package+".Generated.GeneratedRelationMutation",true)!;
+                    Assert.NotNull(mutation.GetField("Plan",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+                    // 固定条件完整包在独立目录编译，验证生成器与数据运行时版本一致。
+                    var app=Path.Combine(directory,"package");
+                    new ApplicationPackager().Create(catalog,app,package,NonRedundantApplicationFixture.Root());
+                    foreach(var operation in new[]{"restore","build"})
+                        await NonRedundantApplicationFixture.BuildAsync(app,operation);
+                }
+            }
+            else
+            {
+                var read=Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan201",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+                var mysql=Assert.IsType<MySqlNonRedundantReadPlan>(typeof(NonRedundantReadPlan).GetProperty("MySql",hidden)!.GetValue(read));
+                var sql=Assert.IsType<string>(mysql.GetType().GetProperty("From",hidden)!.GetValue(mysql));
+                Assert.Contains(".`company_name`",sql);
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>字典先维护目标自己的持久名称，外层级联再读取该字段。</summary>
+    private static MetadataCatalog StoredConditionCatalog(bool redundant,bool account)
+    {
+        var catalog=NonRedundantCrossFullTests.Catalog("string","int64",true);
+        var source=catalog.ConfigTables.Single(table=>table.Id=="2");
+        var target=catalog.ConfigTables.Single(table=>table.Id=="3");
+        var targetPage=catalog.ConfigPages.Single(page=>page.Id=="301");
+        source.IsRongyu=redundant?1:0;
+        target.IsRongyu=1;
+        catalog.ConfigPages.RemoveAll(page=>page.ConfigTableId==source.Id&&page.Id is not ("201" or "202"));
+        catalog.ConfigPageColumns.RemoveAll(field=>!catalog.ConfigPages.Any(page=>page.Id==field.ConfigPageId));
+        var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="201");
+        sourcePage.IsImport=1;
+        sourcePage.IsExport=1;
+        targetPage.WhereSql+=" AND company_name='可见字典'";
+        if(account)
+        {
+            catalog.ConfigColumns.AddRange([
+                new(){Id="9907",ConfigTableId=source.Id,YzProjectId=catalog.YzProjectId,ColumnName="store_id",LogicalType="int64"},
+                new(){Id="9908",ConfigTableId=target.Id,YzProjectId=catalog.YzProjectId,ColumnName="store_id",LogicalType="int64"}
+            ]);
+            foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id||page.Id==targetPage.Id))
+                page.WhereSql+=" AND store_id=@current_store_id";
+        }
+        catalog.ConfigTables.Add(new(){Id="99",TableName="stored_cross_company",IsRongyu=1,YzProjectId=catalog.YzProjectId});
+        catalog.ConfigPages.Add(new(){Id="990",ConfigTableId="99",YzProjectId=catalog.YzProjectId,YzAdminTypeId="5",
+            WhereSql="yz_project_id=@current_yz_project_id AND active=1",IsSave=1});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="9901",ConfigTableId="99",YzProjectId=catalog.YzProjectId,ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="9902",ConfigTableId="99",YzProjectId=catalog.YzProjectId,ColumnName="yz_project_id",LogicalType="int64"},
+            new(){Id="9903",ConfigTableId="99",YzProjectId=catalog.YzProjectId,ColumnName="name",LogicalType="string"},
+            new(){Id="9904",ConfigTableId="99",YzProjectId=catalog.YzProjectId,ColumnName="active",LogicalType="int32"},
+            new(){Id="9905",ConfigTableId=target.Id,YzProjectId=catalog.YzProjectId,ColumnName="company_id",LogicalType="int64",
+                ControlKind="List",LinkConfigTableId="99",ControlDetail="""{"pageId":"990","tableId":"99","nameField":"name"}"""},
+            new(){Id="9906",ConfigTableId=target.Id,YzProjectId=catalog.YzProjectId,ColumnName="company_name",LogicalType="string",
+                Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("company.name")}}
+        ]);
+        catalog.ConfigPageColumns.Add(new(){Id="9909903",ConfigPageId="990",ConfigColumnId="9903",YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
+        return catalog;
+    }
+
     /// <summary>实际 SQL 使用账号与控件附加谓词。</summary>
     private static void Verify(NonRedundantReadPlan plan,RuntimeActor actor)
     {

@@ -133,6 +133,8 @@ internal static class RelationPropagationCompilation
                 model.Catalog.ConfigTables.Any(table=>table.Id==definition.SourceTableId&&GlobalCrossTableTarget.Declared(table));
             if(projectBoundCross)
                 pages.UnionWith(model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.SourceTableId).Select(page=>page.Id));
+            if(RelationMutationPlan.PublishedStoredCrossPageId(model.Catalog,definition) is {} storedCrossPage)
+                pages.Add(storedCrossPage);
             if(definition.CheckboxTargetPageId is {} checkboxPage)pages.Add(checkboxPage);
             if(definition.Multiple&&model.Catalog.ConfigColumns.Single(column=>column.Id==definition.ForeignColumnId) is
                 {ControlKind:"MultiCheckBoxDatabase" or "MultiSelectPage"} multi&&
@@ -189,6 +191,10 @@ internal static class RelationPropagationCompilation
         rootListPages=listPages;
         foreach(var definition in definitions)
         {
+            // 冗余条件页的名称和父键可见性也属于精简目录的发布证明。
+            if(RelationMutationPlan.PublishedStoredCrossPageId(model.Catalog,definition) is {} storedCrossPage)
+                fields.UnionWith(model.Catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==storedCrossPage)
+                    .Select(field=>(field.ConfigPageId,field.ConfigColumnId)));
             if(definition.CrossTableColumnId is not null&&model.Catalog.ConfigColumns.Any(column=>
                 column.Id==definition.ForeignColumnId&&column.ControlKind=="List"))
             {
