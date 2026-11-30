@@ -40,7 +40,7 @@ internal static class RedundantCrossTableSubset
             var exportedSlots=slots.Where(column=>ExportRenderer.IncludesColumn(page,column)).ToArray();
             var importedSlots=slots.Where(column=>imports.Any(field=>field.Source.Id==column.Source.Id)).ToArray();
             // 固定末级从工作簿排除，但导入仍绑定并验证该跨表路径。
-            var importsFixedPath=ImportRenderer.Enabled(page)&&CrossTableExcelRenderer.HasFixedPath(page);
+            var importsFixedPath=ImportRenderer.IsStandard(page)&&CrossTableExcelRenderer.HasFixedPath(page);
             if(exportedSlots.Length==0&&importedSlots.Length==0&&!importsFixedPath)return null;
             // 已逐个验证自树同伴的写入、名称缓存和传播。Excel 路径列分别复用各自的解析与导出。
             var supported=model.Catalog.DatabaseProvider=="mysql";

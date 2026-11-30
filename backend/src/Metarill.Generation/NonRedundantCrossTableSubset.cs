@@ -36,7 +36,7 @@ internal static class NonRedundantCrossTableSubset
             var importColumns=ImportRenderer.Enabled(page)?ImportRenderer.Columns(page):[];
             var imports=importColumns.Any(column=>trees.Any(tree=>tree.Source.Id==column.Source.Id))||
                 CrossTableExcelRenderer.Auxiliaries(table,plans,importColumns).Count>0;
-            var importsFixedPath=ImportRenderer.Enabled(page)&&CrossTableExcelRenderer.HasFixedPath(page);
+            var importsFixedPath=ImportRenderer.IsStandard(page)&&CrossTableExcelRenderer.HasFixedPath(page);
             var exports=plans.SelectMany(plan=>plan.Levels).Any(level=>ExportRenderer.IncludesColumn(page,level.Id)||ExportRenderer.IncludesColumn(page,level.Name));
             // 来源物理归属与路径内逻辑父各自用正式计划校验。额外的物理等值仍取交集。
             var parentColumns=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray();

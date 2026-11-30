@@ -570,14 +570,14 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var result = new StringBuilder();
         var hiddenImportSlots=CrossTableExcelRenderer.HiddenImportSlots(model,table,page);
         var hiddenImportParameter=hiddenImportSlots.Count==0?"":", IReadOnlyDictionary<string,JsonElement>? crossImportValues=null";
-        var importFiles = ImportRenderer.Enabled(page) && HasPhysicalFileColumns(model, table);
-        var operationAwareImport = ImportRenderer.Enabled(page) && (HasPhysicalFileColumns(model,table)||ExactDataManageCompilation.Declared(page)||ImportRenderer.RelationOperationAware(model,table,page));
+        var importFiles = ImportRenderer.IsStandard(page) && HasPhysicalFileColumns(model, table);
+        var operationAwareImport = ImportRenderer.IsStandard(page) && (HasPhysicalFileColumns(model,table)||ExactDataManageCompilation.Declared(page)||ImportRenderer.RelationOperationAware(model,table,page));
         var mergeParent=GlobalCachedParentCompilation.ForAppendRecheck(model,table,page);
         var checkedParent=MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null||
             GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null;
         var batchInsert=mergeParent is not null&&GlobalCachedParentCompilation.CanBatchAppendInsert(model,table,page);
         var deferParent=batchInsert&&GlobalCachedParentCompilation.CanDeferAppendCandidate(model,table,page);
-        if (page.Source.IsNew == 1 || ImportRenderer.Enabled(page))
+        if (page.Source.IsNew == 1 || ImportRenderer.IsStandard(page))
         {
             if(mergeParent is not null)
                 result.AppendLine($"    // 未实现的可选 partial 在编译时消失；存在手写规则时保持两次原校验。")

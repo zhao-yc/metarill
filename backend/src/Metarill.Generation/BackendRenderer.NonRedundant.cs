@@ -78,7 +78,7 @@ internal static partial class BackendRenderer
         scopedPages=scopedPages.Concat(model.Tables.SelectMany(table=>table.Pages.Where(page=>multiPageIds.Contains(page.Source.Id))
             .Select(page=>(table,page))));
         // Excel 单独声明的逻辑条件也需要保留实际目标页和自树候选页。
-        var logicalMultiImports=model.Tables.SelectMany(table=>table.Pages.Where(ImportRenderer.Enabled)
+        var logicalMultiImports=model.Tables.SelectMany(table=>table.Pages.Where(ImportRenderer.IsStandard)
             .SelectMany(page=>MultiSelectCompilation.ForPage(model,table,page))
             .Where(multi=>multi.ImportCondition?.HasLogicalFields==true)).DistinctBy(multi=>
                 (multi.TargetPage.Source.Id,multi.Source.Source.Id,multi.ImportCondition!.Definition)).ToArray();

@@ -6,19 +6,22 @@ namespace Metarill.Generation;
 /// <summary>兼容客户端解析 Excel 后的中文标题 JSON 行，写入复用同一 Service 规则。</summary>
 internal static class ImportRenderer
 {
-    /// <summary>普通导入由页面开关启用，定制导入必须另行实现明确业务入口。</summary>
+    /// <summary>页面开关和原导入方式决定是否生成入口。</summary>
     public static bool Enabled(PageModel page) => page.Source.IsImport == 1 || !string.IsNullOrWhiteSpace(Mode(page));
+    internal static bool IsCustom(PageModel page) => Mode(page) == "custom";
+    internal static bool IsStandard(PageModel page) => Enabled(page) && !IsCustom(page);
     /// <summary>只有私有生成导入调用携带真实动作，客户端不能绕过多选或级联的目标权限。</summary>
     internal static bool RelationOperationAware(GenerationModel model,TableModel table,PageModel page)=>
-        Enabled(page)&&DatabaseCheckboxCompilation.ForService(model,table,page).Count>0||
-        CascadeTreeExcelRenderer.OperationAware(model,table,page)||
-        Enabled(page)&&MultiSelectCompilation.ForService(model,table,page).Any(multi=>
-            table.Source.IsRongyu==0||multi.ImportCondition is not null&&Columns(page).Contains(multi.Source));
+        IsStandard(page) && (DatabaseCheckboxCompilation.ForService(model,table,page).Count>0 ||
+            CascadeTreeExcelRenderer.OperationAware(model,table,page) ||
+            MultiSelectCompilation.ForService(model,table,page).Any(multi=>
+                table.Source.IsRongyu==0||multi.ImportCondition is not null&&Columns(page).Contains(multi.Source)));
     /// <summary>读取已声明导入策略，默认追加。</summary>
     public static string Mode(PageModel page) => page.Source.Extra.TryGetValue("importMethod", out var value) ? value.ToString() : "";
     /// <summary>Excel只取原显式编辑列；父键由页面上下文绑定，不接受覆盖。</summary>
     public static IReadOnlyList<ColumnModel> Columns(PageModel page)
     {
+        if (IsCustom(page)) return [];
         // 普通表单Writable含隐式级联ID，不能因此向用户模板追加未配置字段。
         var declared=page.DeclaredWritable.Select(column=>column.Source.Id).ToHashSet(StringComparer.Ordinal);
         return page.Writable.Where(column=>declared.Contains(column.Source.Id)&&!ManagerCredentialCompilation.IsObsolete(column)&&!page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column==column)).ToArray();
@@ -34,18 +37,54 @@ public sealed partial class {{page.Name}}ImportRequest
 
 """;
     /// <summary>生成原 V8 精确导入路由，权限不能继承普通新增权限。</summary>
-    public static string Controller(PageModel page) => !Enabled(page) ? "" : $$"""
+    public static string Controller(PageModel page) => !Enabled(page) ? "" : IsCustom(page) ? $$"""
+    /// <summary>定制导入沿用原路由和独立导入页权，直接返回业务响应。</summary>
+    [HttpPost("importDatas{{page.Source.Id}}")]
+    public Task<R<object?>> Import([FromBody] {{page.Name}}ImportRequest request, CancellationToken cancellationToken) =>
+        service.Import{{page.Source.Id}}Async(request, Actor("import"), cancellationToken);
+
+""" : $$"""
     /// <summary>沿用 Excel 前端提交的中文标题 JSON 批次协议。</summary>
     [HttpPost("importDatas{{page.Source.Id}}")]
     public async Task<R<string>> Import([FromBody] {{page.Name}}ImportRequest request, CancellationToken cancellationToken) =>
         R<string>.Success(await service.Import{{page.Source.Id}}Async(request, Actor("import"), cancellationToken));
 
 """;
+    /// <summary>生成层负责身份、父归属和事务，原工作簿由手写业务解释。</summary>
+    private static string CustomService(GenerationModel model, TableModel table, PageModel page)
+    {
+        var id = page.Source.Id;
+        var request = page.Name + "ImportRequest";
+        var prepare = BackendRenderer.PrepareCall(model, table, page, "Import", "null", null, "request.ParentId");
+        return $$"""
+    /// <summary>使用当前认证身份及已验证父范围执行本页的定制导入。</summary>
+    public Task<R<object?>> Import{{id}}Async({{request}} request, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateActor(actor);
+        if (request.RequestJson.ValueKind != JsonValueKind.Array) throw PageImportException.Input(PageImportError.RowsArray);
+        Func<{{request}}, RuntimeActor, CancellationToken, Task<R<object?>>>? handler = null;
+        ResolveCustomImport{{id}}(ref handler);
+        if (handler is null) return Task.FromResult(R<object?>.Error("本页尚未接入定制导入。"));
+        return global::Metarill.Data.CustomPageImport.RunAsync(session, async () =>
+        {
+{{prepare.TrimEnd()}}
+            await ValidateParents{{id}}Async(request.ParentId, actor, cancellationToken);
+            return await handler(request, actor, cancellationToken);
+        }, cancellationToken);
+    }
+
+    /// <summary>手写 partial 绑定本页业务处理器，项目再次生成时保留其实现。</summary>
+    partial void ResolveCustomImport{{id}}(ref Func<{{request}}, RuntimeActor, CancellationToken, Task<R<object?>>>? handler);
+
+""";
+    }
+
     /// <summary>所有行共享真实事务，覆盖匹配严格限定当前页面范围。</summary>
     public static string Service(GenerationModel model, TableModel table, PageModel page)
     {
         if (!Enabled(page)) return "";
-        if (Mode(page) == "custom") throw new InvalidOperationException("定制导入需要手写 Business 入口，不能自动生成普通导入。");
+        if (IsCustom(page)) return CustomService(model, table, page);
         var columns = Columns(page);
         var plans=CrossTableWriteCompilation.ForService(model,table,page);
         var auxiliaries=CrossTableExcelRenderer.Auxiliaries(table,plans,columns).ToDictionary(auxiliary=>auxiliary.Column.Source.Id);

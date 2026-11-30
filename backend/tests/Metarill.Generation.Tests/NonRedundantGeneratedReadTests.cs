@@ -2121,10 +2121,10 @@ public sealed class NonRedundantGeneratedReadTests
 
     /// <summary>未接线原功能不能以静默退化方式生成；公开完整包仍保留能力门槛。</summary>
     [Theory]
-    [InlineData("customImport")][InlineData("global")][InlineData("select")][InlineData("derivedJsonFilter")][InlineData("conflictingTarget")][InlineData("effectiveOverride")]
+    [InlineData("global")][InlineData("select")][InlineData("derivedJsonFilter")][InlineData("conflictingTarget")][InlineData("effectiveOverride")]
     public void Unsupported_usages_still_reject_before_files(string usage)
     {
-        var catalog=NonRedundantGeneratedFixture.Catalog("mt_nrg_offline");var page=catalog.ConfigPages[0];if(usage=="customImport"){page.IsImport=1;page.Extra["importMethod"]=JsonSerializer.SerializeToElement("custom");}else if(usage=="global")catalog.ConfigTables[0].Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");else if(usage=="select")catalog.ConfigColumns.Single(column=>column.ColumnName=="customer_id").ControlKind="SelectPage";else if(usage=="derivedJsonFilter")
+        var catalog=NonRedundantGeneratedFixture.Catalog("mt_nrg_offline");if(usage=="global")catalog.ConfigTables[0].Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");else if(usage=="select")catalog.ConfigColumns.Single(column=>column.ColumnName=="customer_id").ControlKind="SelectPage";else if(usage=="derivedJsonFilter")
         {
             // B394 支持物理 JSON。派生 JSON 仍须由编译器拒绝。
             var filter=catalog.ConfigColumns.Single(column=>column.Id=="14");
