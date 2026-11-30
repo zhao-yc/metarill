@@ -1639,6 +1639,41 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("", SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
     }
 
+    /// <summary>时间初始值沿原页面字段事务校验，小数秒和日期不能在发布后才发现会被舍入。</summary>
+    [Theory]
+    [InlineData("date", "date", "", "2024-02-29 12:34:56", "2024-02-29")]
+    [InlineData("datetime", "datetime(3)", "", "2024-02-29 12:34:56.123456", "2024-02-29 12:34:56.123")]
+    [InlineData("datetime", "datetime(6)", "", "2024-02-29 12:34:56.1234567", "2024-02-29T12:34:56.123456")]
+    [InlineData("time", "time(3)", "time", "12:34:56.123456", "12:34:56.123")]
+    [InlineData("time", "time(6)", "", "today", "-30:12:56.123456")]
+    public async Task Temporal_initializers_are_validated_when_saving_original_page_fields(
+        string logical, string physical, string control, string invalid, string valid)
+    {
+        using var f = new Fixture();
+        var column = f.Get("config_column", 20);
+        column["logical_type"] = logical;
+        column["column_type"] = physical;
+        column["control_kind"] = control;
+        f.Get("config_page_column", 40)["init_value"] = valid;
+
+        Task<bool> Save(string? value) => f.Session.InTransactionAsync(async () =>
+        {
+            var values = new Dictionary<string, object?> { ["init_value"] = value };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, values));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, values));
+            return true;
+        });
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(invalid));
+        Assert.Contains("初始值", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.True(await Save(null));
+        Assert.Null(f.Get("config_page_column", 40)["init_value"]);
+        Assert.True(await Save(valid));
+        Assert.Equal(valid, f.Get("config_page_column", 40)["init_value"]);
+    }
+
     /// <summary>字段变更提交前用归一后的类型复核页面仍在使用的比较，失败保留原字段。</summary>
     [Theory]
     [InlineData("int64", "bigint", "score>=2147483648", "column_type", "int", "int32")]

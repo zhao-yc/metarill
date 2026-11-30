@@ -17,6 +17,8 @@ public sealed class PageInitializationTests
         Add("17","store_id","int64","current_store_id");
         Add("18","booked_at","date","today");
         Add("19","flag","bool","0");
+        Add("20","scheduled_at","datetime","2024-02-29 12:34:56.123","datetime(3)");
+        Add("21","elapsed_time","time","-30:12:56.123456","time(6)");
         var model=GenerationModel.Create(catalog,"Example.FormInitializers");
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-page-init");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
@@ -29,15 +31,17 @@ public sealed class PageInitializationTests
             Assert.Contains("entity.StoreId = long.Parse(global::Metarill.Core.Security.AccountConditionVariables.Require(actor, \"current_store_id\")",code);
             Assert.Contains("entity.BookedAt = BusinessCalendar.Now.Date;",code);
             Assert.Contains("entity.Flag = false;",code);
+            Assert.Contains($"entity.ScheduledAt = new DateTime({new DateTime(2024,2,29,12,34,56,123).Ticks}L, DateTimeKind.Unspecified);",code);
+            Assert.Contains("entity.ElapsedTime = global::Metarill.Core.Contracts.SqlTimeValue.ParseText(\"-30:12:56.123456\");",code);
             Assert.Equal(1,code.Split("entity.BookedAt = BusinessCalendar.Now.Date;",StringSplitOptions.None).Length-1);
             Assert.True(code.IndexOf("entity.BookedAt = BusinessCalendar.Now.Date;",StringComparison.Ordinal)<code.IndexOf("BeforeSave(entity, actor, true, submitted);",StringComparison.Ordinal));
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             Assert.NotNull(assembly.GetType(model.Namespace+".Generated.Services.CustomerService",true));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
-        void Add(string id,string name,string type,string definition)
+        void Add(string id,string name,string type,string definition,string physical="")
         {
-            catalog.ConfigColumns.Add(new(){Id=id,ConfigTableId="1",ColumnName=name,LogicalType=type});
+            catalog.ConfigColumns.Add(new(){Id=id,ConfigTableId="1",ColumnName=name,LogicalType=type,ColumnType=physical});
             catalog.ConfigPageColumns.Add(new(){Id="1"+id,ConfigPageId="101",ConfigColumnId=id,IsEdit=1,Extra=new(){["initValue"]=JsonSerializer.SerializeToElement(definition)}});
         }
     }
@@ -172,5 +176,29 @@ public sealed class PageInitializationTests
         var target=Path.Combine(Path.GetTempPath(),"metarill-bad-page-init",Guid.NewGuid().ToString("N"));
         Assert.Throws<InvalidOperationException>(()=>new CSharpGenerator().Generate(catalog,target,"Example.InvalidInitializers"));
         Assert.False(Directory.Exists(target));
+    }
+
+    /// <summary>原新建初始值不得在保存到物理字段时丢失日期或小数秒。</summary>
+    [Theory]
+    [InlineData("date", "date", "", "2024-02-29 12:34:56")]
+    [InlineData("datetime", "datetime(3)", "", "2024-02-29 12:34:56.123456")]
+    [InlineData("datetime", "datetime", "", "2024-02-29 12:34:56.1234567")]
+    [InlineData("time", "time(3)", "time", "12:34:56.123456")]
+    public async Task Temporal_initializers_reject_unrepresentable_literals_before_generation(
+        string logical, string physical, string control, string value)
+    {
+        var catalog=GeneratorTests.Catalog();
+        catalog.ConfigColumns.Add(new(){Id="16",ConfigTableId="1",ColumnName="scheduled_at",
+            LogicalType=logical,ColumnType=physical,ControlKind=control});
+        catalog.ConfigPageColumns.Add(new(){Id="116",ConfigPageId="101",ConfigColumnId="16",IsEdit=1,
+            Extra=new(){["initValue"]=JsonSerializer.SerializeToElement(value)}});
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-bad-temporal-init");
+        var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.Throws<InvalidOperationException>(()=>new CSharpGenerator().Generate(catalog,output,"Example.TemporalInitializers"));
+            Assert.False(Directory.Exists(output));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(output,boundary); }
     }
 }

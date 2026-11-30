@@ -928,7 +928,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         {
             if(column.Type=="TimeSpan?")
             {
-                var clock=TimeFieldCompilation.IsClock(column)?global::Metarill.Core.Contracts.ClockTimeValue.DefaultText(raw,global::Metarill.Core.Metadata.MetadataColumnTypePolicy.TemporalPrecision(column.Source)):global::Metarill.Core.Contracts.SqlTimeValue.DefaultText(raw,global::Metarill.Core.Metadata.MetadataColumnTypePolicy.TemporalPrecision(column.Source));
+                var clock=MetadataTemporalLiteral.Time(column.Source,raw);
                 return $"{TimeFieldCompilation.Value(column)}.ParseText({Literal(clock)})";
             }
             if(column.Type=="double?")
