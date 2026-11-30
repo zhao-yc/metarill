@@ -1,3 +1,4 @@
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 
 namespace Metarill.Generation;
@@ -45,7 +46,7 @@ internal static class OriginalVisibilityCompilation
 
     /// <summary>日期及月份取日期部分，其他明确日历类型保留时分秒。普通文本继续按原文字规则。</summary>
     internal static bool? CalendarDateOnly(ColumnModel column) =>
-        column.Type != "DateTime?" ? null : column.IsMonthDate || column.Source.LogicalType.Equals("date",StringComparison.OrdinalIgnoreCase);
+        column.Type!="DateTime?"?null:CalendarColumnDefault.RuleDateOnly(column.Source.LogicalType,column.Source.ControlKind);
 
     /// <summary>只发布规则实际引用的别名、布尔控件、日历及已声明 JSON 对象。</summary>
     private static Dictionary<string, object> Options(PageModel page, string rule, bool forDetail = false,
@@ -81,7 +82,7 @@ internal static class OriginalVisibilityCompilation
             if (column is null && !nested) column = implicitName?.Invoke(names[0]);
             if (column is null) continue;
             if (nested) jsonFields.Add(column.JsonName);
-            if (!nested && forDetail && CalendarDateOnly(column) is { } dateOnly)
+            if (!nested && CalendarDateOnly(column) is { } dateOnly)
                 calendars.TryAdd(names[0],dateOnly);
             if (!nested && BackendRenderer.UsesBooleanOptionWireFormat(column))
                 booleanOptions.TryAdd(names[0], column.JsonName);

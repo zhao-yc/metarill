@@ -386,6 +386,36 @@ namespace Metarill.Agent.Tests
                 "action:fixture.preview",context,Encoding.UTF8.GetBytes("{\"recordKey\":7}"));
         }
 
+        /// <summary>普通按钮按页面日期类型比较实际记录，客户端日期和格式不能替换持久值。</summary>
+        [Theory]
+        [InlineData("date","date","billing_month","2027-02-01T19:00:00")]
+        [InlineData("datetime","month","billingMonth","2027-02-01")]
+        [InlineData("datetime","date_time","billingMonth","2027-02-01T08:09:10.123456")]
+        [InlineData("timestamp","","billing_month","2027-02-01T08:09:10.123456")]
+        public async Task Normal_button_matches_the_saved_calendar_value(string logical, string control, string field, string expected)
+        {
+            var rule=JsonSerializer.Serialize(new{conditions=new[]{new{field,@operator="in",valueList=new[]{expected}}}});
+            using var fixture=new Fixture(rule:rule,calendarLogicalType:logical,calendarControl:control);
+            var context=fixture.Context("Preview");
+            var handler=new WebHandler();
+            var executor=new OriginalBusinessButtonExecutor(fixture.Resources,fixture.Authorization,fixture.Services,
+                fixture.Services.GetRequiredService<IActionDescriptorCollectionProvider>(),[handler],fixture.Guard);
+            var request=new OriginalBusinessButtonRequest("31","7",
+                JsonSerializer.SerializeToElement(new{id="7",billingMonth=expected}),"AlwaysVisible","{}");
+            var matching=new DateTime(2027,2,1,8,9,10).AddTicks(1234560);
+            fixture.Reader.Row.BillingMonth=logical=="date"||control=="month"?matching.AddDays(1):matching.AddTicks(-10);
+            await Assert.ThrowsAsync<BusinessRuleException>(CheckAgent);
+            await Assert.ThrowsAsync<BusinessRuleException>(()=>executor.ExecuteAsync(request,context));
+            Assert.Equal(0,handler.Calls);
+            fixture.Reader.Row.BillingMonth=matching;
+            await CheckAgent();
+            await executor.ExecuteAsync(request,context);
+            Assert.Equal(1,handler.Calls);
+
+            Task CheckAgent()=>fixture.Catalog.ValidateActionInvocationAsync(
+                "action:fixture.preview",context,Encoding.UTF8.GetBytes("{\"recordKey\":7}"));
+        }
+
         [Fact]
         public async Task Unloaded_derived_field_cannot_masquerade_as_an_actual_null_value()
         {
@@ -417,7 +447,8 @@ namespace Metarill.Agent.Tests
             internal readonly ServiceProvider Services;
             internal readonly AgentCapabilityCatalog Catalog;
             private readonly IActionDescriptorCollectionProvider actions;
-            internal Fixture(string variant = "", AgentTaskStore? tasks = null,string? rule=null,string? readOnly=null,bool? constantVisible=null)
+            internal Fixture(string variant = "", AgentTaskStore? tasks = null,string? rule=null,string? readOnly=null,bool? constantVisible=null,
+                string calendarLogicalType="date",string calendarControl="month")
             {
                 Metadata = new() { YzProjectId = "100", ConfigTables = [new() { Id = "11", TableName = "action_fixture", IsFunctionTable = variant == "function" ? 1 : 0, YzProjectId = variant == "table-foreign" ? "200" : "100" }],
                     ConfigPages = [new() { Id = "21", Name = "合同", ConfigTableId = "11", YzProjectId = variant == "page-foreign" ? "200" : "100", WhereSql = variant == "parent" ? "parent_id=@parentId" : "" }] };
@@ -428,7 +459,7 @@ namespace Metarill.Agent.Tests
                 Metadata.ConfigColumns.Add(new(){Id="16",ConfigTableId="11",ColumnName="rule_payload",LogicalType="json",YzProjectId="100"});
                 Metadata.ConfigColumns.Add(new(){Id="40",ConfigTableId="11",ColumnName="gallery_images",LogicalType="string",ControlKind="MultiImage",YzProjectId="100"});
                 Metadata.ConfigColumns.Add(new(){Id="41",ConfigTableId="11",ColumnName="selected_ids",LogicalType="string",ControlKind="MultiCheckBoxDatabase",YzProjectId="100"});
-                Metadata.ConfigColumns.Add(new(){Id="42",ConfigTableId="11",ColumnName="billing_month",LogicalType="date",ControlKind="month",YzProjectId="100"});
+                Metadata.ConfigColumns.Add(new(){Id="42",ConfigTableId="11",ColumnName="billing_month",LogicalType=calendarLogicalType,ControlKind=calendarControl,YzProjectId="100"});
                 if(constantVisible is {} visible)
                 {
                     Metadata.ConfigColumns.Add(new(){Id="43",ConfigTableId="11",ColumnName="status",LogicalType="int64",

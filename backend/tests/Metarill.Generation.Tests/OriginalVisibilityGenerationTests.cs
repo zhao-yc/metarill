@@ -49,12 +49,18 @@ public sealed class OriginalVisibilityGenerationTests
                 ColumnType = logical, ControlKind = control });
             catalog.ConfigPageColumns.Add(new() { Id = "1" + id, ConfigPageId = page.Id, ConfigColumnId = id, IsEdit = 1 });
         }
-        catalog.ConfigColumns.Single(column => column.ColumnName == "remark").Extra["visibleCondition"] =
-            JsonSerializer.SerializeToElement("""
+        const string condition = """
                 {"conditions":[{"field":"opens_day","operator":"in","valueList":["2026-11-24"]},
-                {"field":"opensAt","operator":"gte","value":"2026-11-24 09:12:13.123456"},
+                {"field":"opensAt","operator":"eq","value":"2026-11-24 09:12:13.123456"},
                 {"field":"reportMonth","operator":"eq","value":"2026-11-01"}]}
-                """);
+                """;
+        catalog.ConfigColumns.Single(column => column.ColumnName == "remark").Extra["visibleCondition"] =
+            JsonSerializer.SerializeToElement(condition);
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "900", name = "审批日期", configPageId = page.Id, place = "EditAndGrid",
+            visibleScheme = "Normal", visibleRuleJson = condition, actionType = 1, saveOption = "NotSave"
+        }));
         catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "13").Extra["detailGroupKey"] = JsonSerializer.SerializeToElement("review");
         page.Extra["detailLayout"] = JsonSerializer.SerializeToElement(
             """{"version":1,"mode":"tabs","groups":[{"key":"review","name":"审批备注"}]}""");

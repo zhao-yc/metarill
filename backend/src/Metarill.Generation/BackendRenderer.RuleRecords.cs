@@ -53,7 +53,11 @@ internal static partial class BackendRenderer
         foreach(var table in model.Tables.Where(table=>table.Source.IsFunctionTable==0))
         foreach(var page in table.Pages)
         foreach(var (alias,column) in ImplicitRuleRecordFields(model,table,page,RuleRecordRoots(model,table,page)).OrderBy(binding=>binding.Alias,StringComparer.Ordinal))
-            result.AppendLine($"[assembly:global::Metarill.Core.Contracts.GeneratedRuleAliasAttribute({Literal(model.Catalog.YzProjectId)},{Literal(table.Source.Id)},{Literal(page.Source.Id)},{Literal(alias)},{Literal(column.Source.ColumnName)},{(column.IsJsonArray?"true":"false")},{(table.Source.IsRongyu==0?"true":"false")})]");
+        {
+            var calendar=OriginalVisibilityCompilation.CalendarDateOnly(column) is { } dateOnly
+                ?",CalendarType="+Literal(dateOnly?"date":"datetime"):"";
+            result.AppendLine($"[assembly:global::Metarill.Core.Contracts.GeneratedRuleAliasAttribute({Literal(model.Catalog.YzProjectId)},{Literal(table.Source.Id)},{Literal(page.Source.Id)},{Literal(alias)},{Literal(column.Source.ColumnName)},{(column.IsJsonArray?"true":"false")},{(table.Source.IsRongyu==0?"true":"false")}{calendar})]");
+        }
         return result.ToString();
     }
 

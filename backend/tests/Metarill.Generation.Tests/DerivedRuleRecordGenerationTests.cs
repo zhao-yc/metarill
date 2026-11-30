@@ -223,7 +223,9 @@ public sealed partial class DerivedRuleRecordGenerationTests
     [InlineData("MultiSelectPage",true)][InlineData("MultiCheckBoxDatabase",true)]
     [InlineData("CascadeTree",false)][InlineData("CascadeTree",true)]
     [InlineData("CascadeTree",false,true)][InlineData("CascadeTree",true,true)]
-    public async Task Published_automatic_names_control_original_readonly_and_buttons(string control,bool cached,bool declaredTreeName=false)
+    [InlineData("SelectPage",false,false,"date")][InlineData("SelectPage",false,false,"datetime")]
+    public async Task Published_automatic_names_control_original_readonly_and_buttons(string control,bool cached,bool declaredTreeName=false,
+        string? calendarType=null)
     {
         const string example="Example.DerivedRule";
         var array=control is "MultiSelectPage" or "MultiCheckBoxDatabase";
@@ -248,12 +250,20 @@ public sealed partial class DerivedRuleRecordGenerationTests
         if(!tree)
             foreach(var target in catalog.ConfigPages.Where(item=>item.Id is "201" or "301"))
                 target.WhereSql="yz_project_id=@current_yz_project_id";
-        page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement(array
-            ?storage+".length > 0":storage+" === '锁定'");
+        if(calendarType is null)
+            page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement(array
+                ?storage+".length > 0":storage+" === '锁定'");
+        else
+            catalog.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="name").LogicalType=calendarType;
         const string showRule="""{"conditions":[{"field":"STORAGE","operator":"isBlank"}]}""";
+        const string exactDate="2027-02-01T19:00:00";
+        const string exactTime="2027-02-01T08:09:10.123456";
+        var calendarExpected=calendarType=="date"?exactDate:exactTime;
+        var ruleForButton=calendarType is null?showRule.Replace("STORAGE",storage,StringComparison.Ordinal):
+            JsonSerializer.Serialize(new{conditions=new[]{new{field=storage,@operator="eq",value=calendarExpected}}});
         catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new {id="86000",configPageId="201",actionType=1,
-            place="EditAndGrid",sql="/admin/custom/derived-rule/probe",name="核对名称",visibleScheme="VisibleWhenWritable",
-            visibleRuleJson=showRule.Replace("STORAGE",storage,StringComparison.Ordinal)}));
+            place="EditAndGrid",sql="/admin/custom/derived-rule/probe",name="核对名称",
+            visibleScheme=calendarType is null?"VisibleWhenWritable":"Normal",visibleRuleJson=ruleForButton}));
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-rule-automatic-names");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
@@ -273,13 +283,14 @@ public sealed partial class DerivedRuleRecordGenerationTests
                         Assert.Single(projection.OutputFields,item=>item.JsonName==alias).Kind);
                 }
             }
-            await GeneratedReadOnlyConditionTests.Probe(output,tree?"automatic-tree":array?"automatic-array":"automatic-single");
+            if(calendarType is null)
+                await GeneratedReadOnlyConditionTests.Probe(output,tree?"automatic-tree":array?"automatic-array":"automatic-single");
             await File.WriteAllTextAsync(Path.Combine(directory,"RuleProbeController.cs"),RuleProbeControllerSource);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory,includeAgent:true);
             var published=Assert.Single(assembly.GetCustomAttributes<GeneratedRuleAliasAttribute>());
             Assert.Equal(("2","201",storage,storage,array,!cached),
                 (published.TableId,published.PageId,published.Alias,published.Storage,published.IsArray,published.Snapshot));
-            Assert.Null(AgentHostCatalog.ForApplication(catalog).FindButton("86000"));
+            if(calendarType is null)Assert.Null(AgentHostCatalog.ForApplication(catalog).FindButton("86000"));
             var hiddenPage=JsonSerializer.Deserialize<Metarill.Core.Metadata.MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
             hiddenPage.ConfigPages.Add(new(){Id="299",ConfigTableId="2",YzProjectId=catalog.YzProjectId,YzAdminTypeId=page.YzAdminTypeId});
             hiddenPage.ConfigButtons.Add(JsonSerializer.SerializeToElement(new {id="86001",configPageId="299",actionType=1,
@@ -296,10 +307,13 @@ public sealed partial class DerivedRuleRecordGenerationTests
             Assert.Equal(!cached,plan is not null);
             var transport=plan is null?null:new Transport(plan.OutputTypes){ProjectId=catalog.YzProjectId,TargetIds="[101]"};
             var locked=true;
+            var matchingCalendar=new DateTime(2027,2,1,8,9,10).AddTicks(1234560);
+            var otherCalendar=calendarType=="date"?matchingCalendar.AddDays(1):matchingCalendar.AddTicks(-10);
             if(transport is not null)
                 transport.RowValue=(field,_)=>field switch
                 {
                     "id"=>Transport.Id,"yz_project_id"=>catalog.YzProjectId,"target_id"=>101L,"name"=>"记录",
+                    "target_name" when calendarType is not null=>locked?otherCalendar:matchingCalendar,
                     "target_name" or "tree_name"=>locked?"锁定":null,"target_ids"=>locked?"[101]":"[]",
                     "tree_id"=>101L,
                     _ when field.StartsWith("metarill_multi_input_",StringComparison.Ordinal)=>locked?"[101]":"[]",_=>null
@@ -352,8 +366,8 @@ public sealed partial class DerivedRuleRecordGenerationTests
             Task CheckWrite()=>agent.ValidateRecordWriteInvocationAsync("page:201:update",update,Body());
             Task CheckAction()=>agent.ValidateActionInvocationAsync("action:derived-rule-probe",button,Body());
             Task<IActionResult> RunWeb()=>web.ExecuteAsync(new("86000",record.ToString(),JsonSerializer.SerializeToElement(
-                new Dictionary<string,object?>{["id"]=record.ToString(),[alias]=array?Array.Empty<object>():null})),update);
-            await Assert.ThrowsAsync<AgentTaskException>(CheckWrite);
+                new Dictionary<string,object?>{["id"]=record.ToString(),[alias]=calendarType is not null?calendarExpected:array?Array.Empty<object>():null})),update);
+            if(calendarType is null)await Assert.ThrowsAsync<AgentTaskException>(CheckWrite);
             await Assert.ThrowsAsync<BusinessRuleException>(CheckAction);
             await Assert.ThrowsAsync<BusinessRuleException>(RunWeb);
             Assert.Equal(0,handler.Calls);

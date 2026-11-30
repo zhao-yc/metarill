@@ -607,7 +607,8 @@ var yzp = {
 				return false;
 			}
 		}
-		return evaluateButtonVisibleRuleCore(currentConfig.visibleRuleJson, entity || {}, currentConfig.jsonObjectFields, currentConfig.booleanOptionFields, currentConfig.fieldAliases);
+		return evaluateButtonVisibleRuleCore(currentConfig.visibleRuleJson, entity || {}, currentConfig.jsonObjectFields,
+			currentConfig.booleanOptionFields, currentConfig.fieldAliases, currentConfig.calendarFields);
 	},
 	isColumnVisible(config, entity) {
 		const currentConfig = config || {};

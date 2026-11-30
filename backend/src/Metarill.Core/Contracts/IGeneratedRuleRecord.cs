@@ -27,4 +27,6 @@ public sealed class GeneratedRuleAliasAttribute(string projectId,string tableId,
     public string Storage {get;}=storage;
     public bool IsArray {get;}=isArray;
     public bool Snapshot {get;}=snapshot;
+    /// <summary>仅由已发布的自动关系输出声明日历类型，旧生成程序集沿用无类型默认值。</summary>
+    public string? CalendarType {get;set;}
 }

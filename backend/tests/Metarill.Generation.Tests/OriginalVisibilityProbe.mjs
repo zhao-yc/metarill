@@ -148,10 +148,14 @@ if (process.argv[3] === 'calendar') {
     assert.equal(detail.state.loadEntitySuccess, true)
     assert.equal(hasRemark(detail.tree), true, '混合日期响应仍满足同一可见条件')
     assert.deepEqual(detail.state.visibleDetailGroups.map(group => group.key), ['review'])
+    assert.equal(detail.state.customerButtonShow900, true, '详情按钮按已声明的日历类型比较')
+    assert.equal(list.state.customerButtonShow900({ ...detail.state.entity }), true, '列表按钮沿同一日历规则')
     detail.state.entity.opensAt = '2026-11-24 09:12:13.123455'
     await detail.flush()
     assert.equal(hasRemark(detail.tree), false, '少一微秒时隐藏')
     assert.equal(detail.state.visibleDetailGroups.length, 0)
+    assert.equal(detail.state.customerButtonShow900, false)
+    assert.equal(list.state.customerButtonShow900({ ...detail.state.entity }), false)
     detail.state.entity.opensAt = '2026-11-24 09:12:13.123456'
     detail.state.entity.opensDay = '2026-11-24'
     await detail.flush()

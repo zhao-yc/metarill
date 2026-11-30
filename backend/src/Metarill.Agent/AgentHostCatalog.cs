@@ -34,6 +34,7 @@ public sealed record AgentPublishedPage(string ProjectId, string Id, string Name
         FrozenDictionary<string,GeneratedRuleAliasAttribute>.Empty;
     internal IReadOnlySet<string> UnpublishedRelationAliases { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlySet<string> ButtonJsonColumns { get; init; } = FrozenSet<string>.Empty;
+    internal IReadOnlyDictionary<string,bool> ButtonCalendarFields { get; init; } = FrozenDictionary<string,bool>.Empty;
 
     /// <summary>显示名是页级可读的标量，原实体属性继续通过既有绑定解析。</summary>
     internal bool BindsReadOnlyField(string field)
@@ -119,6 +120,7 @@ public sealed class AgentHostCatalog
                 RecordConstantDisplays = constantDisplays,
                 RecordRelationAliases = pageAliases,
                 UnpublishedRelationAliases = unavailableAliases,
+                ButtonCalendarFields = CompileButtonCalendarFields(visibleColumns,recordNames,pageAliases),
                 ButtonJsonColumns = jsonColumns.Where(column => visibleFieldIds.Contains(column.Id) && column.IsVirtualColumn == 0 &&
                         column.ControlKind is not ("Image" or "MultiImage" or "Upload" or "Video"))
                     .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
@@ -167,7 +169,7 @@ public sealed class AgentHostCatalog
         ButtonVisibilityRule rule;ReadOnlyConditionRule? readOnly=null;
         try
         {
-            rule=ButtonVisibilityRule.Compile(Text(button,"visibleRuleJson"));
+            rule=ButtonVisibilityRule.Compile(Text(button,"visibleRuleJson"),page.ButtonCalendarFields);
             if(visibility=="VisibleWhenWritable"&&!page.IsFunctionTable)readOnly=ReadOnlyConditionRule.Compile(page.ReadOnlyCondition);
         }
         catch(ArgumentException){return null;}
@@ -194,6 +196,21 @@ public sealed class AgentHostCatalog
             JsonRuleFields=jsonFields.ToFrozenSet(StringComparer.Ordinal)
         };
     }
+    /// <summary>仅给当前页可读的日历字段和经过生成证明的关系名称登记规则类型。</summary>
+    private static IReadOnlyDictionary<string,bool> CompileButtonCalendarFields(IReadOnlyList<ColumnMetadata> visible,
+        IReadOnlyDictionary<string,string>? names,IReadOnlyDictionary<string,GeneratedRuleAliasAttribute> relations)
+    {
+        var columns=visible.Select(column=>(column.ColumnName,DateOnly:CalendarColumnDefault.RuleDateOnly(column.LogicalType,column.ControlKind)))
+            .Where(column=>column.DateOnly.HasValue).ToDictionary(column=>column.ColumnName,column=>column.DateOnly!.Value,StringComparer.Ordinal);
+        var fields=new Dictionary<string,bool>(StringComparer.Ordinal);
+        if(names is not null)
+            foreach(var (alias,column) in names)
+                if(columns.TryGetValue(column,out var dateOnly))fields.Add(alias,dateOnly);
+        foreach(var (alias,relation) in relations)
+            if(relation.CalendarType is "date" or "datetime")fields[alias]=relation.CalendarType=="date";
+        return fields.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
     /// <summary>使用发布条件的变量节点识别父范围，文字和 LIKE 模式中的拼写保持字面值。</summary>
     private static bool RequiresParent(string whereSql,TableMetadata table,MetadataCatalog catalog)
     {
