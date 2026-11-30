@@ -871,6 +871,57 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.False(Directory.Exists(output));
     }
 
+    /// <summary>功能表从旧快照打包时，与管理端一样核对声明表和备用页归属。</summary>
+    [Theory]
+    [InlineData("table-id")]
+    [InlineData("overlay-table")]
+    [InlineData("different-default-page")]
+    public void Function_single_selection_rejects_conflicting_published_target(string mismatch)
+    {
+        var catalog=WithSingleSelection(Catalog(),"physical");
+        var column=catalog.ConfigColumns.Single(field=>field.Id=="39");
+        var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId==column.Id);
+        var other=catalog.ConfigPages.First(page=>page.ConfigTableId is not ("1" or "2"));
+        switch(mismatch)
+        {
+            case "table-id":
+                column.ControlDetail=$$"""{"pageId":"103","nameField":"name","tableId":"{{other.ConfigTableId}}"}""";
+                break;
+            case "overlay-table":
+                settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"table":"summary_form"}""");
+                break;
+            case "different-default-page":
+                column.ControlDetail=$$"""{"pageId":"{{other.Id}}","nameField":"name"}""";
+                settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"103"}""");
+                break;
+        }
+
+        var error=Assert.Throws<InvalidOperationException>(()=>new ApplicationPackager().Create(catalog,output,"Example.FunctionForm",SourceRoot()));
+        Assert.Contains("选择页目标与声明关联表不一致",error.Message);
+        Assert.False(Directory.Exists(output));
+    }
+
+    /// <summary>同一业务表的有效备用单选页仍可发布，原弹层使用实际覆盖页。</summary>
+    [Fact]
+    public void Function_single_selection_keeps_valid_same_table_override()
+    {
+        var catalog=WithSingleSelection(Catalog(),"physical");
+        var defaultPage=new PageMetadata {Id="104",ConfigTableId="1",YzProjectId="100",YzAdminTypeId="70",Name="默认单选"};
+        defaultPage.Extra["type"]=JsonSerializer.SerializeToElement(1);
+        catalog.ConfigPages.Add(defaultPage);
+        catalog.ConfigPageColumns.Add(new(){Id="10412",ConfigPageId="104",ConfigColumnId="12",IsEdit=0,IsShow=1});
+        var column=catalog.ConfigColumns.Single(field=>field.Id=="39");
+        column.ControlDetail="""{"pageId":"104","tableId":"1","table":"customer","nameField":"name"}""";
+        catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId==column.Id).Extra["controlDetail"]=
+            JsonSerializer.SerializeToElement("""{"pageId":"103","buttonText":"选择审核客户"}""");
+
+        new ApplicationPackager().Create(catalog,output,"Example.FunctionForm",SourceRoot());
+        var detail=File.ReadAllText(Path.Combine(output,"frontend/pages/yzp/summary_form-detail-102.vue"));
+        Assert.Contains("customer-list-103.vue",detail);
+        Assert.DoesNotContain("customer-list-104.vue",detail);
+        Assert.Contains("选择审核客户",detail);
+    }
+
     /// <summary>覆盖原单选的物理／逻辑独立父、页面覆盖、派生名称及全局候选。</summary>
     private static MetadataCatalog WithSingleSelection(MetadataCatalog catalog,string scenario)
     {

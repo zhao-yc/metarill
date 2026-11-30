@@ -15,20 +15,13 @@ internal static class FunctionTableSelectionCompilation
         if(source.Source.ConfigTableId!=owner.Source.Id||source.Type is not ("long?" or "string?")||!source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal))
             throw new InvalidOperationException("功能表单选字段须为已声明的单值ID。");
         var field=model.Catalog.ConfigPageColumns.SingleOrDefault(item=>item.ConfigPageId==page.Source.Id&&item.ConfigColumnId==source.Source.Id);
-        var definition=SelectionControlDefinition.Resolve(source,field);
-        var target=model.Tables.SingleOrDefault(table=>table.Pages.Any(candidate=>candidate.Source.Id==definition.PageId));
-        if(target is null||target.Source.IsFunctionTable!=0)
+        // 与普通详情和完整包共用有效目标校验，再补功能表专用的范围及表单父值证明。
+        var (definition,target,targetPage,name)=SelectionControlDefinition.ResolveTarget(model,source,field);
+        if(target.Source.IsFunctionTable!=0)
             throw new InvalidOperationException("功能表单选需要已发布的实际业务目标页。");
-        if(source.Source.LinkConfigTableId.Length>0&&source.Source.LinkConfigTableId!=target.Source.Id||
-            ForeignValidationRenderer.Target(model,source) is {} declared&&declared.Source.Id!=target.Source.Id)
-            throw new InvalidOperationException("功能表单选目标页与声明关联表不一致。");
         if(!target.IsGlobal&&!target.Columns.Any(column=>column.Source.ColumnName=="yz_project_id"))
             throw new InvalidOperationException("功能表单选目标须声明项目范围或全局范围。");
-        var targetPage=target.Pages.Single(candidate=>candidate.Source.Id==definition.PageId);
-        if(targetPage.Source.Extra.GetValueOrDefault("type").ToString()!="1")
-            throw new InvalidOperationException("功能表单选须使用原type=1单选页。");
-        var name=targetPage.Readable.SingleOrDefault(column=>column.Source.ColumnName==definition.NameField||column.JsonName==definition.NameField);
-        if(name is null||name.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,name)||
+        if(name.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,name)||
             !name.IsId&&name.Type!="string?"&&!DerivedRelationNamesCompilation.IsTypedLabel(name))
             throw new InvalidOperationException("功能表单选名称须为目标页开放的非凭据标量。");
         if(!FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(target,targetPage),definition,out var reason))

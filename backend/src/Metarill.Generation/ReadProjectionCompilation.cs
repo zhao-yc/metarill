@@ -466,15 +466,14 @@ internal static class ReadProjectionCompilation
             Add(parent, "独立目标父上下文：" + source.JsonName, false);
         }
 
-        /// <summary>选择控件复用稳定配置及Multi证明，不按猜测生成名称或联接。</summary>
+        /// <summary>先与实际详情弹层共用目标校验，再证明该用途的名称和父范围。</summary>
         private void Selection(ColumnModel source)
         {
             try
             {
-                var definition = SelectionControlDefinition.Resolve(source, model.Catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigPageId == page.Source.Id && field.ConfigColumnId == source.Source.Id));
-                var target = model.Tables.SingleOrDefault(candidate => candidate.Pages.Any(targetPage => targetPage.Source.Id == definition.PageId));
-                var targetPage = target?.Pages.Single(targetPage => targetPage.Source.Id == definition.PageId);
-                var name = target?.Columns.SingleOrDefault(candidate => candidate.Source.ColumnName == definition.NameField || candidate.JsonName == definition.NameField);
+                var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field =>
+                    field.ConfigPageId == page.Source.Id && field.ConfigColumnId == source.Source.Id);
+                var (definition, target, targetPage, name) = SelectionControlDefinition.ResolveTarget(model, source, settings);
                 if(table.Source.IsRongyu==0&&source.Source.ControlKind=="SelectPage"&&
                     definition.NameField!=SelectionControlDefinition.Resolve(source,null).NameField)
                 {
@@ -484,24 +483,20 @@ internal static class ReadProjectionCompilation
                     Auxiliary(source,selection.DisplayOverride!);
                     return;
                 }
-                if(source.Source.ControlKind=="SelectPage"&&target is {Source.IsRongyu:0}&&targetPage is not null&&FixedPageConditionCompilation.HasLogicalFields(targetPage))
+                if(source.Source.ControlKind=="SelectPage"&&target.Source.IsRongyu==0&&FixedPageConditionCompilation.HasLogicalFields(targetPage))
                 {
                     // 原确认页由固定R0计划返回名称；冗余消费者只提交外键并读取其原显示缓存。
                     _=NonRedundantSelectionCompilation.Resolve(model,table,page,source);
                     Auxiliary(source,SelectionDisplayFieldCompilation.Resolve(table,source));
                     return;
                 }
-                if (target is null || targetPage is null || name is null || !targetPage.Readable.Any(candidate => candidate.Source.Id == name.Source.Id) || name.IsJsonArray || GenerationModel.Enabled(name.Source.Extra, "isJoinColumn"))
+                if (name.IsJsonArray || GenerationModel.Enabled(name.Source.Extra, "isJoinColumn"))
                 { Gap(source.Source.Id, "选择目标名称不在精确目标页可读投影内。"); return; }
                 if (!target.IsGlobal && !target.Columns.Any(candidate => candidate.Source.ColumnName == "yz_project_id"))
                 { Gap(source.Source.Id, "选择目标没有声明项目归属。"); return; }
-                if (!string.IsNullOrWhiteSpace(source.Source.LinkConfigTableId) && source.Source.LinkConfigTableId != target.Source.Id)
-                { Gap(source.Source.Id, "选择目标页与声明关联表不一致。"); return; }
                 if (target.Source.IsRongyu != 1 || name.Type != "string?" && !name.IsId)
                 { Gap(source.Source.Id, "选择目标名称类型或非冗余读取计划尚未证明。"); return; }
-                if (source.Source.ControlKind == "MultiSelectPage" && !SelectionPageRenderer.Enabled(targetPage))
-                { Gap(source.Source.Id, "多选来源与目标type=2确认合同不一致。"); return; }
-                if (SelectionPageRenderer.Enabled(targetPage))
+                if (source.Source.ControlKind == "MultiSelectPage")
                 {
                     var multi = MultiSelectCompilation.Resolve(model, table, page, source);
                     if (multi.Definition is not {} known) { Gap(source.Source.Id, multi.Reason ?? "多选读取合同尚未证明。"); return; }
@@ -540,34 +535,33 @@ internal static class ReadProjectionCompilation
             // 只有原详情实际生成的选择按钮会发起确认；列表页级覆盖只显示/筛选名称文本。
             foreach (var source in sourcePage.DetailColumns.Where(column => column.Source.ControlKind is "SelectPage" or "MultiSelectPage"))
             {
-                SelectionControlDefinition definition;
-                try { definition = SelectionControlDefinition.Resolve(source, model.Catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigPageId == sourcePage.Source.Id && field.ConfigColumnId == source.Source.Id)); }
+                var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field =>
+                    field.ConfigPageId == sourcePage.Source.Id && field.ConfigColumnId == source.Source.Id);
+                try
+                {
+                    if (SelectionControlDefinition.Resolve(source, settings).PageId != page.Source.Id) continue;
+                }
                 catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException) { continue; /* 无法确定目标的配置由来源用途计划报告，不猜其目标。 */ }
-                if (definition.PageId != page.Source.Id) continue;
-                var name = table.Columns.SingleOrDefault(column => column.Source.ColumnName == definition.NameField || column.JsonName == definition.NameField);
-                if (name is null || !page.Readable.Any(column => column.Source.Id == name.Source.Id) || name.IsJsonArray || name.Type != "string?" && !name.IsId)
-                { Gap(source.Source.Id, "固定入站名称未在当前目标页开放：" + sourcePage.Source.Id + "/" + source.JsonName); continue; }
-                if (!string.IsNullOrWhiteSpace(source.Source.LinkConfigTableId) && source.Source.LinkConfigTableId != table.Source.Id)
-                { Gap(source.Source.Id, "固定入站选择页与声明关联表不一致。"); continue; }
-                if (table.Source.IsRongyu != 1 || !table.IsGlobal && !table.Columns.Any(column => column.Source.ColumnName == "yz_project_id"))
-                { Gap(source.Source.Id, "固定入站选择目标的项目或读取计划尚未证明。"); continue; }
-                if (source.Source.ControlKind == "MultiSelectPage" && !SelectionPageRenderer.Enabled(page))
-                { Gap(source.Source.Id, "固定入站多选来源与目标type=2确认合同不一致。"); continue; }
-                if (SelectionPageRenderer.Enabled(page))
+                try
                 {
-                    var multi = MultiSelectCompilation.Resolve(model, sourceTable, sourcePage, source);
-                    if (multi.Definition is null) { Gap(source.Source.Id, multi.Reason ?? "固定入站多选合同尚未证明。"); continue; }
-                }
-                else
-                {
-                    try
+                    var (definition, _, _, name) = SelectionControlDefinition.ResolveTarget(model, source, settings);
+                    if (name.IsJsonArray || name.Type != "string?" && !name.IsId)
+                    { Gap(source.Source.Id, "固定入站名称未在当前目标页开放：" + sourcePage.Source.Id + "/" + source.JsonName); continue; }
+                    if (table.Source.IsRongyu != 1 || !table.IsGlobal && !table.Columns.Any(column => column.Source.ColumnName == "yz_project_id"))
+                    { Gap(source.Source.Id, "固定入站选择目标的项目或读取计划尚未证明。"); continue; }
+                    if (source.Source.ControlKind == "MultiSelectPage")
                     {
-                        if (!FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(table, page), definition, out var reason))
-                        { Gap(source.Source.Id, reason!); continue; }
+                        var multi = MultiSelectCompilation.Resolve(model, sourceTable, sourcePage, source);
+                        if (multi.Definition is null) { Gap(source.Source.Id, multi.Reason ?? "固定入站多选合同尚未证明。"); continue; }
                     }
-                    catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException) { Gap(source.Source.Id, "固定入站选择依赖无法编译：" + error.Message); continue; }
+                    else if (!FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(table, page), definition, out var reason))
+                    { Gap(source.Source.Id, reason!); continue; }
+                    Add(name, "固定入站选择确认名称：" + sourcePage.Source.Id + "/" + source.Source.Id, false);
                 }
-                Add(name, "固定入站选择确认名称：" + sourcePage.Source.Id + "/" + source.Source.Id, false);
+                catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException)
+                {
+                    Gap(source.Source.Id, "固定入站选择的当前目标页无法编译：" + error.Message);
+                }
             }
         }
 

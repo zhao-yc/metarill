@@ -124,7 +124,6 @@ public sealed class ReadProjectionCompilationTests
     [InlineData(false, "SelectPage", "MultiSelectPage")]
     [InlineData(true, "", "MultiSelectPage")]
     [InlineData(true, "MultiSelectPage", "TextArea")]
-    [InlineData(true, "SelectPage", "MultiSelectPage")]
     [InlineData(true, "MultiSelectPage", "SelectPage")]
     public void Effective_control_matrix_matches_actual_original_views(bool multi, string sourceKind, string pageKind)
     {
@@ -209,15 +208,27 @@ public sealed class ReadProjectionCompilationTests
         Assert.True(plan.List.CanCompile); Assert.False(plan.Detail.CanCompile);
     }
 
-    /// <summary>来源Multi但目标不是type2没有完整合同，不能退成单选可编译计划。</summary>
-    [Fact]
-    public void Multi_source_with_single_target_is_an_explicit_confirmation_gap()
+    /// <summary>实际详情和入站诊断共用回执类型校验，只供列表显示的配置不产生确认名称。</summary>
+    [Theory]
+    [InlineData(true, 1, "多选控件的目标页面必须是多选页")]
+    [InlineData(false, 2, "单选控件的目标页面必须是单选页")]
+    [InlineData(false, 0, "单选控件的目标页面必须是单选页")]
+    public void Incompatible_selection_mode_does_not_publish_confirmation_fields(bool multi, int type, string reason)
     {
-        var catalog = SelectionCatalog(true); catalog.ConfigPages.Single(page => page.Id == "301").Extra["type"] = JsonSerializer.SerializeToElement(1);
+        var catalog = SelectionCatalog(multi);
+        catalog.ConfigPages.Single(page => page.Id == "301").Extra["type"] = JsonSerializer.SerializeToElement(type);
+        var name = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "301" && field.ConfigColumnId == "32");
+        name.IsShow = 0; name.IsEdit = 1;
         var (model, table, page) = Model(catalog, "2", "201"); var plan = ReadProjectionCompilation.ForPage(model, table, page);
-        Assert.False(plan.Detail.CanCompile); Assert.Contains(plan.Detail.Gaps, gap => gap.Reason.Contains("type=2", StringComparison.Ordinal));
+        Assert.True(plan.List.CanCompile, string.Join("；", plan.List.Gaps.Select(gap => gap.Reason)));
+        var rendering = Assert.Throws<InvalidOperationException>(() => OriginalUniappDetailRenderer.Render(model, table, page, []));
+        Assert.Contains(reason, rendering.Message);
+        Assert.False(plan.Detail.CanCompile); Assert.Contains(plan.Detail.Gaps, gap => gap.Reason.Contains(reason, StringComparison.Ordinal));
         var target = model.Tables.Single(table => table.Source.Id == "3");
-        Assert.False(ReadProjectionCompilation.ForPage(model, target, target.Pages.Single(page => page.Source.Id == "301")).Selection.CanCompile);
+        var selection = ReadProjectionCompilation.ForPage(model, target, target.Pages.Single(page => page.Source.Id == "301")).Selection;
+        Assert.False(selection.CanCompile);
+        Assert.Contains(selection.Gaps, gap => gap.Reason.Contains(reason, StringComparison.Ordinal));
+        Assert.DoesNotContain(selection.OutputFields, output => output.JsonName == "name");
     }
 
     /// <summary>按钮嵌套条件由原runtime实际求值，常量中出现字段名不会成为读取依赖。</summary>
