@@ -1738,6 +1738,58 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(invalid, f.Get("config_page_column", 42)["init_value"]);
     }
 
+    /// <summary>原页面字段保存和表字段长度变更均保护活动初始值，多字节字符按字符计数。</summary>
+    [Fact]
+    public async Task Text_initializers_follow_new_and_existing_column_lengths()
+    {
+        using var f = new Fixture();
+        var column = f.Get("config_column", 20);
+        column["logical_type"] = "string";
+        column["column_type"] = "varchar";
+        column["column_length"] = "2";
+        column["is_virtual_column"] = 0;
+        column["control_kind"] = "Text";
+        column["is_join_column"] = 0;
+        f.Get("config_page_column", 40)["init_value"] = "甲😀";
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var actor = f.Authorization.RequireAdministrator();
+        var page = f.Registry.Platform.ConfigPages.First(p => p.ConfigTableId == "6217714881724416").Id;
+
+        Task<bool> SaveValue(string value) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["init_value"] = value };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, patch));
+            return true;
+        });
+
+        Task<bool> SaveLength(string length) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["column_length"] = length };
+            var original = f.Get("config_column", 20);
+            var current = new Dictionary<string, object?>(original) { ["column_length"] = length };
+            await guard.BeforeWriteAsync(new(page, "config_column", RecordMutationOperation.Update, 20, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+            return true;
+        });
+
+        var before = f.Snapshot();
+        var saveError = await Assert.ThrowsAsync<BusinessRuleException>(() => SaveValue("甲😀乙"));
+        Assert.Contains("初始值", saveError.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.True(await SaveValue("甲😀"));
+        var lengthError = await Assert.ThrowsAsync<BusinessRuleException>(() => SaveLength("1"));
+        Assert.Contains("页面 30", lengthError.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.True(await SaveValue("😀"));
+        Assert.True(await SaveLength("1"));
+        Assert.Equal("1", f.Get("config_column", 20)["column_length"]);
+    }
+
     /// <summary>小数初始值在配置事务中按实际整数位和小数位验证，负数、零及末尾零保留。</summary>
     [Theory]
     [InlineData(4, 2, "-123.45", "-99.9900")]

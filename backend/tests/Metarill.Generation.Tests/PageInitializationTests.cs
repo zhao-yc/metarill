@@ -6,6 +6,48 @@ namespace Metarill.Generation.Tests;
 
 public sealed class PageInitializationTests
 {
+    /// <summary>发布以 VARCHAR 的字符数和 TEXT 的编码字节数校验文本初始值。</summary>
+    [Theory]
+    [InlineData("2", "甲😀乙", "甲😀")]
+    [InlineData("", "a", "b")]
+    [InlineData("text", "汉", "甲")]
+    public async Task Text_initializers_require_the_physical_column_capacity(string length, string invalid, string valid)
+    {
+        if (length == "")
+        {
+            invalid = new string(invalid[0], 256);
+            valid = new string(valid[0], 255);
+        }
+        if (length == "text")
+        {
+            invalid = new string(invalid[0], 21846);
+            valid = new string(valid[0], 21845);
+        }
+        var catalog = GeneratorTests.Catalog();
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "16", ConfigTableId = "1", ColumnName = "caption", LogicalType = "string",
+            ColumnType = "varchar", ColumnLength = length
+        });
+        var field = new PageColumnMetadata { Id = "116", ConfigPageId = "101", ConfigColumnId = "16", IsEdit = 1 };
+        catalog.ConfigPageColumns.Add(field);
+        var boundary = Path.Combine(Path.GetTempPath(), "mtxt");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            field.Extra["initValue"] = JsonSerializer.SerializeToElement(invalid);
+            var error = Record.Exception(() => new CSharpGenerator().Generate(catalog, output, "Example.TextInitializers"));
+            Assert.True(error is InvalidOperationException, error?.ToString() ?? "超长文本初始值被生成器接受。");
+            Assert.False(Directory.Exists(output));
+
+            field.Extra["initValue"] = JsonSerializer.SerializeToElement(valid);
+            new CSharpGenerator().Generate(catalog, output, "Example.TextInitializers");
+            var source = await File.ReadAllTextAsync(Path.Combine(output, "Services/CustomerService.g.cs"));
+            Assert.Contains($"entity.Caption = {JsonSerializer.Serialize(valid)};", source);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
+    }
+
     /// <summary>发布拒绝数据库会舍入或溢出的 DECIMAL 初始值，合法小数仍生成精确常量。</summary>
     [Theory]
     [InlineData(4, 2, "123.45", "-99.9900")]

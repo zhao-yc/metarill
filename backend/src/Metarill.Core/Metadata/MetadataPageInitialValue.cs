@@ -40,7 +40,8 @@ public static class MetadataPageInitialValue
                 "double" when ExactNumericValue.TryDouble(value, out var number) => number,
                 "date" or "datetime" or "timestamp" => MetadataTemporalLiteral.Calendar(column, value),
                 "time" => new TimeValue(MetadataTemporalLiteral.Time(column, value)),
-                "string" or "text" or "json" or "varchar" => value,
+                "string" or "text" or "varchar" when StringColumnShape.FromLength(column.ColumnLength).CanStore(value) => value,
+                "json" => value,
                 _ => throw new InvalidOperationException(invalid)
             };
         }

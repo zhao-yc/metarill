@@ -53,7 +53,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return ValidateReferencedProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
-                validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "control_kind" or "is_join_column" or "column_type" or "logical_type" or "precision" or "scale")) &&
+                validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "control_kind" or "is_join_column" or "column_type" or "logical_type" or "precision" or "scale" or "column_length")) &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
             return ValidateReferencedColumnAsync(validation, cancellationToken);
         if (validation.Operation == RecordMutationOperation.Delete && (validation.TableName is "config_page" or "config_table") &&
@@ -201,7 +201,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             deletedControl: deleting ? validation.RecordId : null);
     }
 
-    /// <summary>类型、时间控件或小数精度变化时复核已有初始值。沿用同事务的归一后类型快照。</summary>
+    /// <summary>类型、时间控件、精度或文本宽度变化时，按同事务的归一后快照复核已有初始值。</summary>
     private Task ValidateInitializersAsync(RecordMutationValidation validation, long project, long tableId, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
@@ -211,7 +211,9 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var logicalSubmitted = validation.SubmittedFields.Contains("logical_type");
         var physicalSubmitted = validation.SubmittedFields.Contains("column_type");
         var decimalShapeSubmitted = validation.SubmittedFields.Contains("precision") || validation.SubmittedFields.Contains("scale");
-        if (!logicalSubmitted && !physicalSubmitted && !clockChanged && !decimalShapeSubmitted) return Task.CompletedTask;
+        var length = SqlRowStore.Text(current, "column_length");
+        var lengthChanged = validation.SubmittedFields.Contains("column_length") && length != SqlRowStore.Text(original, "column_length");
+        if (!logicalSubmitted && !physicalSubmitted && !clockChanged && !decimalShapeSubmitted && !lengthChanged) return Task.CompletedTask;
         if (!original.ContainsKey("logical_type") || !current.ContainsKey("logical_type") ||
             !original.ContainsKey("column_type") || !current.ContainsKey("column_type"))
             throw new InvalidOperationException("缺少同事务的字段类型快照，请重新生成平台服务。");
@@ -221,10 +223,10 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var physical = SqlRowStore.Text(current, "column_type");
         var sameType = !clockChanged && logical == SqlRowStore.Text(original, "logical_type") &&
             physical == SqlRowStore.Text(original, "column_type");
-        if (sameType && (!decimalShapeSubmitted || logical != "decimal")) return Task.CompletedTask;
+        if (sameType && !(decimalShapeSubmitted && logical == "decimal") && !(lengthChanged && logical == "string")) return Task.CompletedTask;
         var resolved = MetadataColumnTypePolicy.Resolve(name, logical, physical, false, logicalSubmitted,
             physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree");
-        var column = new ColumnMetadata { ColumnName = name, LogicalType = resolved, ColumnType = physical, ControlKind = kind };
+        var column = new ColumnMetadata { ColumnName = name, LogicalType = resolved, ColumnType = physical, ControlKind = kind, ColumnLength = length };
         if (resolved == "decimal")
         {
             if (!original.ContainsKey("precision") || !current.ContainsKey("precision") ||

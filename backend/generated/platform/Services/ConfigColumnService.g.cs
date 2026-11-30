@@ -404,6 +404,7 @@ public partial class ConfigColumnService
         {
             ["is_join_column"] = entity.IsJoinColumn,
             ["column_type"] = entity.ColumnType,
+            ["column_length"] = entity.ColumnLength,
             ["column_name"] = entity.ColumnName,
             ["config_table_id"] = entity.ConfigTableId,
             ["control_kind"] = entity.ControlKind,

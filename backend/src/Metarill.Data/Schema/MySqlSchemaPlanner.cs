@@ -11,7 +11,7 @@ namespace Metarill.Data.Schema;
 public static class MySqlSchemaPlanner
 {
     /// <summary>首版受管 MySQL 表单个可变长度列的编译上限。</summary>
-    public const int MaximumVariableColumnLength = 16000;
+    public const int MaximumVariableColumnLength = StringColumnShape.MaximumVariableLength;
 
     public static DatabaseSchema Compile(MetadataCatalog catalog, string database)
     {
@@ -190,10 +190,9 @@ public static class MySqlSchemaPlanner
 
     private static string StringType(string length)
     {
-        if (length.Equals("text", StringComparison.OrdinalIgnoreCase)) return "text";
-        if (length.Equals("longtext", StringComparison.OrdinalIgnoreCase) || length.Equals("max", StringComparison.OrdinalIgnoreCase)) return "longtext";
-        var size = Length(length, 255, MaximumVariableColumnLength);
-        return $"varchar({size})";
+        var shape = StringColumnShape.FromLength(length);
+        if (shape.CharacterLimit is int size) return $"varchar({size})";
+        return shape.ByteLimit.HasValue ? "text" : "longtext";
     }
     private static string BinaryType(string length) => string.IsNullOrEmpty(length) ? "longblob" : $"varbinary({Length(length, 255, MaximumVariableColumnLength)})";
     private static int Length(string value, int fallback, int max)

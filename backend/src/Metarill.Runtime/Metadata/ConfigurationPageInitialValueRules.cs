@@ -18,7 +18,7 @@ internal static class ConfigurationPageInitialValueRules
         catch (Exception error) when (error is ArgumentException or InvalidOperationException)
         {
             var page = pageId is null ? "" : $"页面 {pageId} 的";
-            throw new BusinessRuleException($"{page}字段 {column.ColumnName} 的初始值与字段类型或精度不一致。");
+            throw new BusinessRuleException($"{page}字段 {column.ColumnName} 的初始值与字段类型、长度或精度不一致。");
         }
     }
 
