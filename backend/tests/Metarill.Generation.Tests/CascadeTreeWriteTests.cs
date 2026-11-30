@@ -7,6 +7,85 @@ namespace Metarill.Generation.Tests;
 /// <summary>验证托管名称的严格DTO、原输入外观及实际生成编译，不以此代替实库事务。</summary>
 public sealed class CascadeTreeWriteTests
 {
+    /// <summary>跨表祖先以详情投影参与规则。只保存末级时，应按逻辑祖先键判断，并保留大整数与文本键。</summary>
+    [Theory]
+    [InlineData(false,"country_id","9007199254740993","9007199254740992")]
+    [InlineData(true,"countryId","CN-001","CN-002")]
+    public async Task Conditional_required_uses_cross_table_ancestor_keys(bool text,string field,string matching,string other)
+    {
+        const string ns="Example.RequiredCrossSlot";
+        var catalog=CrossTableReadTests.Catalog("requiredslot",text?"string":"int64");
+        catalog.ConfigTables.Single(item=>item.Id=="2").IsRongyu=0;
+        var relation=catalog.ConfigColumns.Single(item=>item.Id=="25");
+        relation.LogicalType=text?"string":"int64";
+        if(text)
+        {
+            CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,relation,primaryLevel:1);
+            foreach(var key in catalog.ConfigColumns.Where(item=>item.ColumnName=="business_key"))
+            {
+                key.LogicalType="string";
+                key.ColumnLength="50";
+            }
+        }
+        var name=catalog.ConfigColumns.Single(item=>item.Id=="22");
+        name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
+        {
+            conditions=new[] { new { field, @operator="eq", value=matching } }
+        });
+        var config=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId=="201"&&item.ConfigColumnId==name.Id);
+        config.IsEdit=config.IsRequired=1;
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-required-cross-slot");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(root,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var service=assembly.GetType(ns+".Generated.Services.RequiredslotSourceService",true)!;
+            var plan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(service.GetField("ReadPlan201",
+                System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic)!.GetValue(null));
+            using var fixture=new SharedExcelReadTransport(assembly,ns,"RequiredslotSource",mysqlDialect:true);
+            object Key(string value)=>text?value:long.Parse(value,System.Globalization.CultureInfo.InvariantCulture);
+            var leaf=Key(text?"Place-A":"402");
+            fixture.Add("RequiredslotSource",new Dictionary<string,object?>
+            {
+                ["Id"]=21L,["YzProjectId"]=catalog.YzProjectId,["PlaceId"]=leaf
+            });
+            var ancestor=Key(matching);
+            fixture.Transport.QueryRows=(sql,parameters)=>
+            {
+                Assert.Contains("FROM `requiredslot_source`",sql);
+                Assert.EndsWith(" FOR SHARE",sql);
+                Assert.DoesNotContain("b.`country_id` AS `country_id`",sql);
+                Assert.Contains(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>Equals(21L,parameter.Value));
+                var row=new Dictionary<string,object?>(StringComparer.Ordinal);
+                foreach(var output in plan.OutputTypes.Keys)
+                    row.Add(output,output switch{"id"=>21L,"country_id"=>ancestor,"area_id"=>text?"307":307L,"place_id"=>leaf,_=>null});
+                foreach(System.Text.RegularExpressions.Match validity in System.Text.RegularExpressions.Regex.Matches(sql,@" AS `(?<alias>metarill_cross_valid_\d+)`"))
+                    row.Add(validity.Groups["alias"].Value,1L);
+                // 仅末级有物理值，祖先由实际详情 SQL 投影；检测把原始空槽误当成祖先的回归。
+                foreach(System.Text.RegularExpressions.Match slot in System.Text.RegularExpressions.Regex.Matches(sql,@"b\.`(?<slot>\w+)` AS `(?<alias>metarill_cross_input_\d+)`"))
+                    row.Add(slot.Groups["alias"].Value,slot.Groups["slot"].Value=="place_id"?leaf:null);
+                var projection=new System.Data.DataTable();
+                foreach(var column in row.Keys)projection.Columns.Add(column,typeof(object));
+                projection.Rows.Add(row.Values.Select(value=>value??DBNull.Value).ToArray());
+                return projection;
+            };
+            var failure=await Record.ExceptionAsync(()=>fixture.Update("""{"id":"21"}"""));
+            if(failure is not Metarill.Core.Contracts.BusinessRuleException required)Assert.Fail($"实际保存结果不符：{failure}");
+            else Assert.Equal("name",required.RequiredFieldName);
+            Assert.Equal(1,fixture.Transport.Rollbacks);
+            Assert.Equal(0,fixture.Transport.Commits);
+            ancestor=Key(other);
+            await fixture.Update("""{"id":"21"}""");
+            Assert.Equal(1,fixture.Transport.Commits);
+        }
+        finally
+        {
+            if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);
+        }
+    }
+
     /// <summary>非冗余名称使用写后投影。自树用公开更新入口读实际候选名，缺失必填值时回滚。</summary>
     [Theory]
     [InlineData(false,"tree_name","TreeName")]

@@ -46,13 +46,15 @@ internal static partial class BackendRenderer
             var root=segments[0];
             var field=OriginalVisibilityCompilation.ResolveField(page,root);
             if(field is null||field.Source.IsVirtualColumn!=0||
-                ManagerCredentialCompilation.IsCredential(table,field)||ExactDataManageValues.IsSensitiveField(field.Source.ColumnName)||
-                NonRedundantCrossParentCompilation.IsSlot(model,table,field))
+                ManagerCredentialCompilation.IsCredential(table,field)||ExactDataManageValues.IsSensitiveField(field.Source.ColumnName))
                 throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
-            if(!NonRedundantReadCompilation.Physical(model,table,field))
+            var crossSlot=NonRedundantCrossParentCompilation.IsSlot(model,table,field);
+            if(crossSlot||!NonRedundantReadCompilation.Physical(model,table,field))
             {
-                // 稀疏存储的名称由固定投影恢复，实体上可能没有实际值。
+                // 稀疏祖先 ID 虽有物理列，选择末级时前面的原始槽为空。规则只能使用本页已证明的实际路径。
                 if(table.Source.IsRongyu!=0||!NonRedundantReadCompilation.Requires(model,table)||
+                    crossSlot&&!CrossTableWriteCompilation.ForService(model,table,page)
+                        .Any(plan=>plan.Levels.Any(level=>level.Id.Source.Id==field.Source.Id))||
                     !NonRedundantReadCompilation.ForPage(model,table,page).Outputs.Any(output=>output.Storage==field.Source.ColumnName))
                     throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
                 usesReceipt=true;
