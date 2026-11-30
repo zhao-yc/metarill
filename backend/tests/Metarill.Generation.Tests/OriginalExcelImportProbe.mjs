@@ -48,7 +48,7 @@ const handlers = vm.runInNewContext('({' + method + '})', {
   console: {error(...args) { throw new Error(args.map(String).join(' ')); }},
 });
 const timeHeaders = JSON.parse(process.env.METARILL_EXCEL_TIME_HEADERS ?? '[]');
-handlers.chooseImportFile((rows, writeBody) => { result = rows; body = writeBody?.(); }, timeHeaders, decimalHeaders, integerHeaders);
+handlers.chooseImportFile((rows, writeBody) => { result = rows; body = writeBody?.(); }, timeHeaders, decimalHeaders, integerHeaders, false, true);
 assert.equal(choices, 1); assert.ok(reads === 1 || reads === 2); assert.equal(conversions, 1);
 assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(fs.readFileSync(expectedPath, 'utf8')));
 // 可选输出仍来自原回调，仅交给外部实际HTTP用例；本脚本不自行发送请求。

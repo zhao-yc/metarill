@@ -26,7 +26,12 @@ public sealed partial class ReadOnlyConditionRule
     public string ToJavaScript(Func<string,string> bindField) => ToJavaScript(bindField,_=>false,(_,_,_)=>throw Invalid());
 
     /// <summary>已知底层为整数的字段在 Web 上可能是字符串；这类比较保留字面量精度并交给生成的比较器。</summary>
-    public string ToJavaScript(Func<string,string> bindField,Func<string,bool> isIntegerField,Func<string,string,string,string> renderIntegerComparison)
+    public string ToJavaScript(Func<string,string> bindField,Func<string,bool> isIntegerField,Func<string,string,string,string> renderIntegerComparison) =>
+        ToJavaScript(bindField,isIntegerField,_=>false,bindField,renderIntegerComparison);
+
+    /// <summary>高精度数值和普通数值字段相比较时，使用原十进制字面量和明确的字段绑定。</summary>
+    public string ToJavaScript(Func<string,string> bindField,Func<string,bool> isExactField,Func<string,bool> isNativeNumberField,
+        Func<string,string> bindNumberField,Func<string,string,string,string> renderNumberComparison)
     {
         ArgumentNullException.ThrowIfNull(bindField);
         return Render(root);
@@ -37,15 +42,21 @@ public sealed partial class ReadOnlyConditionRule
             Field field=>bindField(field.Name),
             Not not=>"(!"+Render(not.Value)+")",
             Binary binary when binary.Operation is not("&&" or "||")&&
-                (IntegerField(binary.Left)&&NumericOperand(binary.Right)||IntegerField(binary.Right)&&NumericOperand(binary.Left))
-                =>renderIntegerComparison(binary.Operation,ExactOperand(binary.Left),ExactOperand(binary.Right)),
+                (ExactField(binary.Left)&&NumericOperand(binary.Right)||ExactField(binary.Right)&&NumericOperand(binary.Left))
+                =>renderNumberComparison(binary.Operation,ExactOperand(binary.Left),ExactOperand(binary.Right)),
             Binary binary=>"("+Render(binary.Left)+" "+binary.Operation+" "+Render(binary.Right)+")",
             _=>throw Invalid()
         };
 
-        bool IntegerField(Node node)=>node is Field field&&isIntegerField(field.Name);
-        bool NumericOperand(Node node)=>node is Literal {NumberText:not null}||IntegerField(node);
-        string ExactOperand(Node node)=>node is Literal {NumberText:{} number}?JsonSerializer.Serialize(JavaScriptNumber(number)):Render(node);
+        bool ExactField(Node node)=>node is Field field&&isExactField(field.Name);
+        bool NumericOperand(Node node)=>node is Literal {NumberText:not null}||
+            node is Field field&&(isExactField(field.Name)||isNativeNumberField(field.Name));
+        string ExactOperand(Node node)=>node switch
+        {
+            Literal {NumberText:{} number}=>JsonSerializer.Serialize(JavaScriptNumber(number)),
+            Field field=>bindNumberField(field.Name),
+            _=>throw Invalid()
+        };
     }
     /// <summary>普通十进制令牌归一为JS模块合法数字，去除旧式八进制前导零并映射Unicode十进制数字。</summary>
     private static string JavaScriptNumber(string source)

@@ -3,6 +3,36 @@ import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {mountGenerated} from './GeneratedOriginalVueHarness.mjs'
 const source=await readFile(join(process.argv[2],'frontend/pages/yzp/customer-detail-101.vue'),'utf8')
+if (process.argv[3] === 'decimal') {
+ const fixture = mountGenerated(source, {}, {id:'7'})
+ try {
+  await fixture.flush()
+  const detail = fixture.requests.find(request => request.options.url.includes('/detail/7'))
+  fixture.respondDecimalJson(detail,'{"code":200,"data":{"id":"7","name":"小数只读","amount":9007199254740992.123456789,"limitAmount":9007199254740992.123456789,"ownerId":"9007199254740993","roundLimit":1,"floatLimit":1e22}}')
+  await fixture.flush()
+  assert.equal(fixture.state.entity.amount,'9007199254740992.123456789')
+  assert.equal(fixture.state.readOnlyCondition,true,'原详情按小数值执行严格相等比较')
+  fixture.state.saveEntity()
+  await fixture.flush()
+  assert.equal(fixture.writes().length,0)
+  fixture.state.entity.amount = '9007199254740992.123456788'
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,false)
+  fixture.state.entity.limitAmount = '-0.5000000000000000000000000001'
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,true)
+  fixture.state.entity.amount = 0.125
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,true,'常规小数仍按普通数字回显')
+  fixture.state.entity.floatLimit = 0
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,false)
+  fixture.state.entity.ownerId = 9007199254740992
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,true,'舍入后的 int64 数字不能参与详情解锁')
+ } finally { fixture.app.unmount() }
+ process.exit(0)
+}
 if (process.argv[3] === 'boolean-choice') {
  const fixture=mountGenerated(source,{}, {id:'7'})
  try {

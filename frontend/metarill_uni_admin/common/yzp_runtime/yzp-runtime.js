@@ -1,7 +1,7 @@
 import { generationDownloadRequest, downloadGeneration } from './generationDownload';
 import { mergeListRowAfterSave as mergeSavedRow } from './listPageRuntime';
 import utils from "../utils";
-import { evaluateRule as evaluateButtonVisibleRuleCore, decimalFormValue, readDecimalResponse } from "./buttonVisibleRule";
+import { evaluateRule as evaluateButtonVisibleRuleCore, readOnlyInteger, compareReadOnlyNumbers, decimalFormValue, readDecimalResponse } from "./buttonVisibleRule";
 import {
 	cropImageFile
 } from "./imageUploadCropper";
@@ -134,6 +134,8 @@ function beginRequestLoading(path, showLoading) {
 var yzp = {
 	/** 原详情常量与回显共用等值匹配，避免选项在二进制转换后重合。 */
 	decimalFormValue(value) { return decimalFormValue(value); },
+	readOnlyInteger(value) { return readOnlyInteger(value); },
+	compareReadOnlyNumbers(operation, left, right) { return compareReadOnlyNumbers(operation, left, right); },
 	// 保留原平台列表的保存通知入口，复用生成列表的字段合并规则。
 	mergeListRowAfterSave(row, entity) { return mergeSavedRow(row, entity); },
 	/** 登录失效和主动退出复用同一清理入口，宿主可保留纯界面偏好。 */

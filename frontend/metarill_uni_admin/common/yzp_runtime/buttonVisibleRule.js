@@ -357,6 +357,35 @@ function compareRuleDecimals(left, right) {
 	return 0
 }
 
+/** 保留字符串 ID 的精度，拒绝已被 JavaScript 舍入的整数回显。 */
+function readOnlyInteger(value) {
+	if (value === null || typeof value === 'number' && Number.isSafeInteger(value) ||
+		typeof value === 'string' && (value === '' || /^-?[0-9]+(?:\.[0-9]+)?$/.test(value))) return value
+	throw new Error('只读条件的整数值无效')
+}
+
+/** 两侧已由生成器确认为数值时，比较精确十进制和原空值语义。 */
+function compareReadOnlyNumbers(operation, left, right) {
+	const read = value => {
+		if (value === null || value === '') return readRuleDecimal('0')
+		if (typeof value !== 'string' && typeof value !== 'number') throw new Error('只读条件的数字字段无效')
+		const parsed = readRuleDecimal(String(value))
+		if (!parsed) throw new Error('只读条件的数字字段无效')
+		return parsed
+	}
+	const comparison = compareRuleDecimals(read(left), read(right))
+	const equal = left === null || right === null ? left === right : comparison === 0
+	switch (operation) {
+		case '==': case '===': return equal
+		case '!=': case '!==': return !equal
+		case '>': return comparison > 0
+		case '>=': return comparison >= 0
+		case '<': return comparison < 0
+		case '<=': return comparison <= 0
+		default: throw new Error('只读比较未发布')
+	}
+}
+
 /** 普通值沿用数字绑定，JSON 数字往返会丢位时改用等值的标准小数文本。 */
 function decimalFormValue(value, asText = false) {
 	if (typeof value !== 'string') return value
@@ -430,6 +459,8 @@ export {
 	readEditorRule,
 	serializeEditorRule,
 	evaluateRule,
+	readOnlyInteger,
+	compareReadOnlyNumbers,
 	decimalFormValue,
 	readDecimalResponse
 }

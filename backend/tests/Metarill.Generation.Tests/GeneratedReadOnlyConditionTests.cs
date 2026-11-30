@@ -150,6 +150,41 @@ public sealed class GeneratedReadOnlyConditionTests
         finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
+    /// <summary>原详情拿到高精度的 JSON 小数后，与服务端按同一个数值比较。</summary>
+    [Fact]
+    public async Task Decimal_readonly_conditions_use_exact_values_in_original_detail()
+    {
+        var catalog = Catalog();
+        foreach (var (id, name, type) in new[] { ("18", "amount", "decimal"), ("19", "limit_amount", "decimal"),
+                     ("20", "owner_id", "int64"), ("21", "round_limit", "int32"), ("22", "float_limit", "double") })
+        {
+            catalog.ConfigColumns.Add(new() { Id = id, ConfigTableId = "1", ColumnName = name, LogicalType = type });
+            catalog.ConfigPageColumns.Add(new() { Id = "1" + id, ConfigPageId = "101", ConfigColumnId = id, IsEdit = 1 });
+        }
+        const string expression = "amount === 9007199254740992.123456789 || amount > limitAmount && amount < ownerId && limitAmount < roundLimit && amount < floatLimit";
+        catalog.ConfigPages[0].Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement(expression);
+        var rule = Metarill.Core.Metadata.ReadOnlyConditionRule.Compile(expression);
+        var values = new Dictionary<string, object?> { ["amount"] = 9007199254740992.123456789m, ["limitAmount"] = 9007199254740992.123456789m,
+            ["ownerId"] = 9007199254740993L, ["roundLimit"] = 1, ["floatLimit"] = 1e22 };
+        Assert.True(rule.IsReadOnly(values));
+        values["amount"] = 9007199254740992.123456788m;
+        Assert.False(rule.IsReadOnly(values));
+        values["limitAmount"] = -0.5000000000000000000000000001m;
+        Assert.True(rule.IsReadOnly(values));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-decimal-readonly");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, output, "Example.DecimalReadonly");
+            await Probe(output, "decimal");
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+    }
+
     /// <summary>原布尔控件回显 0／1，详情只读规则仍按其声明的布尔类型求值。</summary>
     [Theory]
     [InlineData("CheckBox")]

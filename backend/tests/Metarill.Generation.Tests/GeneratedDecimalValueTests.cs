@@ -25,7 +25,7 @@ public sealed class GeneratedDecimalValueTests
         {
             new CSharpGenerator().Generate(catalog, Path.Combine(root, "generated"), Namespace);
             var list = await File.ReadAllTextAsync(Path.Combine(root, "generated/frontend/pages/yzp/customer-list-101.vue"));
-            Assert.Contains("},[]," + JsonSerializer.Serialize(new[] { "金额" }) + ");}", list);
+            Assert.Contains("},[]," + JsonSerializer.Serialize(new[] { "金额" }) + ",[],false,true);}", list);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
             using var run = new GeneratedMutationGuardRun(assembly);
             var service = run.Service([]);
@@ -89,7 +89,7 @@ public sealed class GeneratedDecimalValueTests
             new CSharpGenerator().Generate(catalog, Path.Combine(root, "generated"), Namespace);
             var list = await File.ReadAllTextAsync(Path.Combine(root, "generated/frontend/pages/yzp/customer-list-101.vue"));
             Assert.Contains("data:writeBody ? writeBody(that.parent_id) : {parentId:that.parent_id,requestJson:importData}", list);
-            Assert.Contains("},[],[]," + JsonSerializer.Serialize(new[] { "编号" }) + ");}", list);
+            Assert.Contains("},[],[]," + JsonSerializer.Serialize(new[] { "编号" }) + ",false,true);}", list);
 
             var payload = await ReadOriginalCsv(root, "编号,名称\r\n9007199254740992,甲\r\n9007199254740993,乙\r\n9223372036854775808,溢出\r\n",
                 """[{"编号":9007199254740992,"名称":"甲"},{"编号":9007199254740993,"名称":"乙"},{"编号":9223372036854775808,"名称":"溢出"}]""", ["编号"]);

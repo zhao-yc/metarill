@@ -4,7 +4,7 @@ using Metarill.Core.Metadata;
 namespace Metarill.Generation;
 
 /// <summary>详情只读条件的静态表达式及最小字段依赖；不把原元数据文本直接插入Vue脚本。</summary>
-internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesIntegerComparisons,bool UsesBooleanOptions,bool UsesArrayLengths)
+internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesNumberComparisons,bool UsesBooleanOptions,bool UsesArrayLengths)
 {
     /// <summary>只绑定本页真实可读字段。JSON 对象路径与已声明数组的长度分别解析。</summary>
     internal static PageReadOnlyCompilation? Compile(PageModel page)
@@ -33,19 +33,24 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
         }).ToArray();
         var booleans = rule.Fields.Where(field => !field.Contains('.') && BackendRenderer.UsesBooleanOptionWireFormat(columns[field]))
             .Select((field, index) => (Field: field, Local: "booleanOption" + index)).ToArray();
-        var integers=false;
-        var javascript=rule.ToJavaScript(field=>
+        string BindField(string field)
         {
             if(field.Contains('.'))return paths.Single(path=>path.Field==field).Local;
             if (BackendRenderer.UsesBooleanOptionWireFormat(columns[field]))
                 return booleans.Single(option => option.Field == field).Local;
             return EntityAccess(columns[field].JsonName);
-        }, field => field.Contains('.')
+        }
+        bool IsInt64(string field) => !field.Contains('.') && columns[field].Type is ("long" or "long?");
+        bool IsExactField(string field) => field.Contains('.')
             ? paths.Any(path => path.Field == field && path.ArrayLength)
-            : columns[field].Type is ("long" or "long?"), (operation,left,right)=>
+            : columns[field].Type is ("long" or "long?" or "decimal?");
+        var numbers=false;
+        var javascript=rule.ToJavaScript(BindField, IsExactField,
+            field => !field.Contains('.') && columns[field].Type is ("int" or "int?" or "double?"),
+            field => IsInt64(field) ? "yzp.readOnlyInteger(" + BindField(field) + ")" : BindField(field), (operation,left,right)=>
         {
-            integers=true;
-            return "this.originalReadOnlyCompare("+JsonSerializer.Serialize(operation)+","+left+","+right+")";
+            numbers=true;
+            return "yzp.compareReadOnlyNumbers("+JsonSerializer.Serialize(operation)+","+left+","+right+")";
         });
         if(paths.Length>0)
         {
@@ -64,8 +69,8 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             var bindings = booleans.Select(option => "this.originalReadOnlyBoolean(" + EntityAccess(columns[option.Field].JsonName) + ")");
             javascript = "((" + parameters + ") => (" + javascript + "))(" + string.Join(",", bindings) + ")";
         }
-        if (integers || booleans.Length > 0) javascript = "this.originalCheckedReadOnly(() => (" + javascript + "))";
-        return new(javascript,Array.AsReadOnly(columns.Values.Distinct().ToArray()),paths.Any(path=>!path.ArrayLength),integers,booleans.Length>0,paths.Any(path=>path.ArrayLength));
+        if (numbers || booleans.Length > 0) javascript = "this.originalCheckedReadOnly(() => (" + javascript + "))";
+        return new(javascript,Array.AsReadOnly(columns.Values.Distinct().ToArray()),paths.Any(path=>!path.ArrayLength),numbers,booleans.Length>0,paths.Any(path=>path.ArrayLength));
     }
 
     private static string EntityAccess(string name) =>
