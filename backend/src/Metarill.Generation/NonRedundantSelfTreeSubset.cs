@@ -25,8 +25,8 @@ internal static class NonRedundantSelfTreeSubset
             {
                 // 原普通业务页的来源物理列可进入固定筛选和写前锁定；候选页仍须各自通过已有发布证明。
                 var ordinary=page.Source.Extra.GetValueOrDefault("type").ToString() is "" or "0";
-                if(table.IsGlobal || !ExactDataManageCompilation.IsDirectPhysicalSource(exact) ||
-                    !ordinary && (!SelectionPageRenderer.Enabled(page) ||
+                if(!ExactDataManageCompilation.IsDirectPhysicalSource(exact) ||
+                    !ordinary && (table.IsGlobal || !SelectionPageRenderer.Enabled(page) ||
                         !Metarill.Data.Queries.NonRedundantReads.IsScopedMultiSelectTarget(model.Catalog,table.Source,page.Source.Id)))
                     return false;
             }

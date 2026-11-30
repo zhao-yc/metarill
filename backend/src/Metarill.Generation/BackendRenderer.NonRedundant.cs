@@ -400,6 +400,8 @@ internal static class GeneratedNonRedundantReadCatalog
         var listPlan=globalCandidate?NonRedundantListReadPlan(model,table,page,plan):readPlan;
         var listCondition=globalCandidate?"":FixedPageConditionCompilation.ReadArgument(page);
         var globalExact=GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source);
+        // 全局字典按发布页候选范围读取；普通精确业务页即使共用候选计划，也要保留来源行项目。
+        var candidateOwnsProject=globalCandidate&&!(globalExact&&page.Source.Extra.GetValueOrDefault("type").ToString() is "" or "0");
         var globalSingleParent=NonRedundantReadCompilation.GlobalSingleParentPage(table,page);
         var detailUsesCandidate=globalExact||globalSingleParent||NonRedundantReadCompilation.GlobalJoinedMultiPage(table,page);
         var logicalCondition=FixedPageConditionCompilation.HasLogicalFields(page);
@@ -463,7 +465,7 @@ internal static class GeneratedNonRedundantReadCatalog
             else
             {
                 if(source=="parent")result.AppendLine("        if(string.IsNullOrWhiteSpace(request.ParentId))throw new ArgumentException(\"当前页面要求parentId。\");");
-                result.AppendLine($"        {(globalCandidate&&source=="project"?"if(!globalCandidate)":"")}result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.Equal,{ScopeValue(column,source=="project"?"actor.ProjectId":"request.ParentId!")}));");
+                result.AppendLine($"        {(candidateOwnsProject&&source=="project"?"if(!globalCandidate)":"")}result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.Equal,{ScopeValue(column,source=="project"?"actor.ProjectId":"request.ParentId!")}));");
             }
         }
         result.Append(ExactDataManageCompilation.ReadFilter(model,table,page));

@@ -166,7 +166,10 @@ public static partial class MySqlNonRedundantReadCompiler
         // 范围的绑定按发布页生成，其它绑定仅用于该独立选择页展示额外的路径。
         var bindings=scopes.Concat(displayBindings??[]).DistinctBy(path=>path.SourceColumnId,StringComparer.Ordinal).ToArray();
         var activePages=activeSinglePages??new HashSet<string>(StringComparer.Ordinal);
-        var builder=new Builder(catalog,tableId,deferCascadeNames:projectionTrees.Count>0||accountParentPage||physicalParent is not null,
+        // 精确范围可以只用物理列；自树键仍须证明实际发布目标，显示名称仍交给固定图投影。
+        var exactSelfTree=globalExactSingle&&columns.Any(column=>column.ControlKind=="CascadeTree"&&
+            Value(Definition(column),"sourceMode")=="selfTree");
+        var builder=new Builder(catalog,tableId,deferCascadeNames:projectionTrees.Count>0||accountParentPage||physicalParent is not null||exactSelfTree,
             crossTables:bindings,rootAlias:rootAlias,aliasPrefix:aliasPrefix,scopedPhysicalCandidate:storedExactParent is not null)
         {
             CrossCandidateCondition=condition,
