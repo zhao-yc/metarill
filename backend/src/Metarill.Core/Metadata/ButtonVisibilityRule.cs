@@ -169,20 +169,14 @@ public sealed partial class ButtonVisibilityRule
         if(actual is TimeOperand time)
         {
             // 时间值精确到纳秒比较，非法格式沿原文本分支，空值在包装前已经处理。
-            if(TimeNanoseconds(TrimJava(Text(time.Value)),time.Clock) is {} actualTime&&
-                TimeNanoseconds(right,time.Clock) is {} expectedTime)
+            if(ClockTimeValue.RuleNanoseconds(TrimJava(Text(time.Value)),time.Clock) is {} actualTime&&
+                ClockTimeValue.RuleNanoseconds(right,time.Clock) is {} expectedTime)
                 return actualTime.CompareTo(expectedTime);
             actual=time.Value;
         }
         var left=TrimJava(Text(actual));
         if(JavaDecimalNumber.Try(left,out var a)&&JavaDecimalNumber.Try(right,out var b))return a.CompareTo(b);
         return string.CompareOrdinal(left,right);
-    }
-    /// <summary>复用 DTO 的合法时间格式，不引入区域、时区或浮点转换。</summary>
-    private static long? TimeNanoseconds(string value,bool clock)
-    {
-        try{return clock?ClockTimeValue.ParseNanoseconds(value):SqlTimeValue.ParseNanoseconds(value);}
-        catch(JsonException){return null;}
     }
     /// <summary>空白及空集合沿原后端语义；false、0、空对象不是空值。</summary>
     private static bool BlankText(string? value)=>value is null||value.All(character=>character is >= '\u001c' and <= '\u001f'||char.IsWhiteSpace(character)&&character is not('\u0085' or '\u00a0' or '\u2007' or '\u202f'));

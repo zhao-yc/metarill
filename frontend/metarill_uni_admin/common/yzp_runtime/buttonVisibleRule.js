@@ -360,11 +360,7 @@ function compareValues(actualValue, expectedValue, temporalType) {
 		const clock = temporalType === 'clock'
 		const actual = timeKey(left, clock)
 		const expected = timeKey(right, clock)
-		if (actual && expected) {
-			if (actual.negative !== expected.negative) return actual.negative ? -1 : 1
-			const order = actual.magnitude < expected.magnitude ? -1 : actual.magnitude > expected.magnitude ? 1 : 0
-			return actual.negative ? -order : order
-		}
+		if (actual && expected) return compareTimeKeys(actual, expected)
 	}
 	const actual = readRuleDecimal(left)
 	const expected = readRuleDecimal(right)
@@ -397,6 +393,13 @@ function timeKey(text, clock) {
 	if (clock && (sign || hours.length !== 2 || +hours > 23) || +minute > 59 || +second > 59) return null
 	const magnitude = hours.padStart(6, '0') + minute + second + fraction.padEnd(9, '0')
 	return { negative: sign === '-' && /[1-9]/.test(magnitude), magnitude }
+}
+
+/** 负时长按实际有符号顺序比较，定宽键保留小数精度。 */
+function compareTimeKeys(left, right) {
+	if (left.negative !== right.negative) return left.negative ? -1 : 1
+	const order = left.magnitude < right.magnitude ? -1 : left.magnitude > right.magnitude ? 1 : 0
+	return left.negative ? -order : order
 }
 
 function trimRuleText(text) {
@@ -494,13 +497,43 @@ const readOnlyNumbers = {
 		const comparison = typeof left === 'string' && typeof right === 'string'
 			? (left === right ? 0 : left < right ? -1 : 1)
 			: compareNumbers()
-		switch (operation) {
-			case '>': return comparison > 0
-			case '>=': return comparison >= 0
-			case '<': return comparison < 0
-			case '<=': return comparison <= 0
-			default: throw new Error('只读比较未发布')
+		return readOnlyOrder(operation, comparison)
+	}
+}
+
+/** 将有序比较结果映射到受限只读表达式的运算符。 */
+function readOnlyOrder(operation, comparison) {
+	switch (operation) {
+		case '==': case '===': return comparison === 0
+		case '!=': case '!==': return comparison !== 0
+		case '>': return comparison > 0
+		case '>=': return comparison >= 0
+		case '<': return comparison < 0
+		case '<=': return comparison <= 0
+		default: throw new Error('只读比较未发布')
+	}
+}
+
+const typedReadOnlyTime = Symbol('typedReadOnlyTime')
+
+/** 只读条件按类型保留时间和精确数字，逻辑表达式仍返回实际选中的值。 */
+const readOnlyValues = {
+	...readOnlyNumbers,
+	time(value, clock) {
+		if (value === null || value === '') return value
+		const key = typeof value === 'string' ? timeKey(value, clock) : null
+		if (!key) throw new Error('只读条件的时间字段无效')
+		return { [typedReadOnlyTime]: { value, clock, key } }
+	},
+	compare(operation, left, right) {
+		const leftTime = left?.[typedReadOnlyTime]
+		const rightTime = right?.[typedReadOnlyTime]
+		if (leftTime || rightTime) {
+			const actual = leftTime?.key ?? (typeof left === 'string' ? timeKey(left, rightTime.clock) : null)
+			const expected = rightTime?.key ?? (typeof right === 'string' ? timeKey(right, leftTime.clock) : null)
+			if (actual && expected) return readOnlyOrder(operation, compareTimeKeys(actual, expected))
 		}
+		return readOnlyNumbers.compare(operation, leftTime?.value ?? left, rightTime?.value ?? right)
 	}
 }
 
@@ -585,6 +618,7 @@ export {
 	readOnlyInteger,
 	compareReadOnlyNumbers,
 	readOnlyNumbers,
+	readOnlyValues,
 	decimalFormValue,
 	readDecimalResponse
 }

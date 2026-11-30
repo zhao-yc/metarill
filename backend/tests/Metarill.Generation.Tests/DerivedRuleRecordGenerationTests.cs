@@ -225,8 +225,9 @@ public sealed partial class DerivedRuleRecordGenerationTests
     [InlineData("CascadeTree",false,true)][InlineData("CascadeTree",true,true)]
     [InlineData("SelectPage",false,false,"date")][InlineData("SelectPage",false,false,"datetime")]
     [InlineData("SelectPage",false,false,"time")]
+    [InlineData("SelectPage",false,false,"time",true)]
     public async Task Published_automatic_names_control_original_readonly_and_buttons(string control,bool cached,bool declaredTreeName=false,
-        string? labelType=null)
+        string? labelType=null,bool timeReadOnly=false)
     {
         const string example="Example.DerivedRule";
         var array=control is "MultiSelectPage" or "MultiCheckBoxDatabase";
@@ -256,15 +257,16 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 ?storage+".length > 0":storage+" === '锁定'");
         else
             catalog.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="name").LogicalType=labelType;
+        if(timeReadOnly)page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement(storage+" === '-30:01'");
         const string showRule="""{"conditions":[{"field":"STORAGE","operator":"isBlank"}]}""";
         const string exactDate="2027-02-01T19:00:00";
         const string exactTime="2027-02-01T08:09:10.123456";
         var expected=labelType switch{"date"=>exactDate,"time"=>"-30:01",_=>exactTime};
-        var ruleForButton=labelType is null?showRule.Replace("STORAGE",storage,StringComparison.Ordinal):
+        var ruleForButton=timeReadOnly?"":labelType is null?showRule.Replace("STORAGE",storage,StringComparison.Ordinal):
             JsonSerializer.Serialize(new{conditions=new[]{new{field=storage,@operator="eq",value=expected}}});
         catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new {id="86000",configPageId="201",actionType=1,
             place="EditAndGrid",sql="/admin/custom/derived-rule/probe",name="核对名称",
-            visibleScheme=labelType is null?"VisibleWhenWritable":"Normal",visibleRuleJson=ruleForButton}));
+            visibleScheme=labelType is null||timeReadOnly?"VisibleWhenWritable":"Normal",visibleRuleJson=ruleForButton}));
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-rule-automatic-names");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
@@ -291,7 +293,7 @@ public sealed partial class DerivedRuleRecordGenerationTests
             var published=Assert.Single(assembly.GetCustomAttributes<GeneratedRuleAliasAttribute>());
             Assert.Equal(("2","201",storage,storage,array,!cached),
                 (published.TableId,published.PageId,published.Alias,published.Storage,published.IsArray,published.Snapshot));
-            if(labelType is null)Assert.Null(AgentHostCatalog.ForApplication(catalog).FindButton("86000"));
+            if(labelType is null||timeReadOnly)Assert.Null(AgentHostCatalog.ForApplication(catalog).FindButton("86000"));
             var hiddenPage=JsonSerializer.Deserialize<Metarill.Core.Metadata.MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
             hiddenPage.ConfigPages.Add(new(){Id="299",ConfigTableId="2",YzProjectId=catalog.YzProjectId,YzAdminTypeId=page.YzAdminTypeId});
             hiddenPage.ConfigButtons.Add(JsonSerializer.SerializeToElement(new {id="86001",configPageId="299",actionType=1,
@@ -315,7 +317,7 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 transport.RowValue=(field,_)=>field switch
                 {
                     "id"=>Transport.Id,"yz_project_id"=>catalog.YzProjectId,"target_id"=>101L,"name"=>"记录",
-                    "target_name" when labelType=="time"=>locked?matchingTime.Add(TimeSpan.FromTicks(10)):matchingTime,
+                    "target_name" when labelType=="time"=>locked==timeReadOnly?matchingTime:matchingTime.Add(TimeSpan.FromTicks(10)),
                     "target_name" when labelType is not null=>locked?otherCalendar:matchingCalendar,
                     "target_name" or "tree_name"=>locked?"锁定":null,"target_ids"=>locked?"[101]":"[]",
                     "tree_id"=>101L,
@@ -370,7 +372,7 @@ public sealed partial class DerivedRuleRecordGenerationTests
             Task CheckAction()=>agent.ValidateActionInvocationAsync("action:derived-rule-probe",button,Body());
             Task<IActionResult> RunWeb()=>web.ExecuteAsync(new("86000",record.ToString(),JsonSerializer.SerializeToElement(
                 new Dictionary<string,object?>{["id"]=record.ToString(),[alias]=labelType is not null?expected:array?Array.Empty<object>():null})),update);
-            if(labelType is null)await Assert.ThrowsAsync<AgentTaskException>(CheckWrite);
+            if(labelType is null||timeReadOnly)await Assert.ThrowsAsync<AgentTaskException>(CheckWrite);
             await Assert.ThrowsAsync<BusinessRuleException>(CheckAction);
             await Assert.ThrowsAsync<BusinessRuleException>(RunWeb);
             Assert.Equal(0,handler.Calls);

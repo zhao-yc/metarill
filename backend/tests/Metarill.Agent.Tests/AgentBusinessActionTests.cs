@@ -443,6 +443,31 @@ namespace Metarill.Agent.Tests
                 "action:fixture.preview",context,Encoding.UTF8.GetBytes("{\"recordKey\":7}"));
         }
 
+        /// <summary>可写按钮从实际记录计算 TIME 只读条件，格式和相邻微秒一致。</summary>
+        [Theory]
+        [InlineData(true,"opensAt === '12:34'","12:34:00","12:34:00.000001")]
+        [InlineData(false,"opens_at < '-30:01:02.123455'","-30:01:02.123456","-30:01:02.123454")]
+        public async Task Writable_button_checks_the_saved_time_condition(bool clock,string condition,string locked,string open)
+        {
+            using var fixture=new Fixture(variant:"writable",readOnly:condition,timeIsClock:clock);
+            fixture.Authorization.AllowPage=true;
+            var context=fixture.Context("Preview");
+            var handler=new WebHandler();
+            var executor=new OriginalBusinessButtonExecutor(fixture.Resources,fixture.Authorization,fixture.Services,
+                fixture.Services.GetRequiredService<IActionDescriptorCollectionProvider>(),[handler],fixture.Guard);
+            var request=new OriginalBusinessButtonRequest("31","7",JsonSerializer.SerializeToElement(new{id="7",opensAt=open}));
+            fixture.Reader.Row.OpensAt=SqlTimeValue.ParseText(locked);
+            Assert.Contains("只读",(await Assert.ThrowsAsync<BusinessRuleException>(CheckAgent)).Message);
+            Assert.Contains("只读",(await Assert.ThrowsAsync<BusinessRuleException>(()=>executor.ExecuteAsync(request,context))).Message);
+            fixture.Reader.Row.OpensAt=SqlTimeValue.ParseText(open);
+            await CheckAgent();
+            await executor.ExecuteAsync(request,context);
+            Assert.Equal(1,handler.Calls);
+
+            Task CheckAgent()=>fixture.Catalog.ValidateActionInvocationAsync(
+                "action:fixture.preview",context,Encoding.UTF8.GetBytes("{\"recordKey\":7}"));
+        }
+
         [Fact]
         public async Task Unloaded_derived_field_cannot_masquerade_as_an_actual_null_value()
         {

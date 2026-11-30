@@ -125,10 +125,15 @@ namespace Metarill.Agent.Tests
         [InlineData("-30:01:02.123456", 403)]
         [InlineData("-30:01:02.123457", 200)]
         [InlineData(null, 200)]
-        public async Task Time_rules_check_the_original_record_before_agent_task(string? original, int status)
+        [InlineData("12:34:00", 403, "opensAt === '12:34'", true)]
+        [InlineData("-30:01:02.123456", 403, "opens_at < '-30:01:02.123455'")]
+        [InlineData("-30:01:02.123454", 200, "opens_at < '-30:01:02.123455'")]
+        [InlineData("-01:00", 403, "opensAt === '12:34'", true)]
+        public async Task Time_rules_check_the_original_record_before_agent_task(string? original, int status,
+            string condition="opensAt === '-30:01:02.123456'",bool clock=false)
         {
             using var memory = new PrincipalRealmFixture();
-            using var fixture = new Fixture(memory, condition: "opensAt === \"-30:01:02.123456\"");
+            using var fixture = new Fixture(memory, condition:condition, clock:clock);
             fixture.Reader.OpensAt = SqlTimeValue.ParseText(original);
             var context = fixture.Context("Update", "update", """{"id":"7"}""");
             await new AgentTaskMiddleware(current => current.Response.WriteAsJsonAsync(R<object>.Success(new { id = "7" }), JsonDefaults.Options)).InvokeAsync(context);
@@ -161,7 +166,7 @@ namespace Metarill.Agent.Tests
         private sealed class Fixture:IDisposable
         {
             internal readonly RecordWriteReader Reader=new();internal readonly RecordWriteAuthorization Authorization=new();internal readonly ServiceProvider Services;internal readonly AgentCapabilityCatalog Catalog;private readonly IActionDescriptorCollectionProvider actions;
-            internal Fixture(PrincipalRealmFixture memory,bool parentRequired=false,string condition="isLocked",bool standaloneCalendar=false)
+            internal Fixture(PrincipalRealmFixture memory,bool parentRequired=false,string condition="isLocked",bool standaloneCalendar=false,bool clock=false)
             {
                 Reader.RequireParent=parentRequired;var source=new MetadataCatalog{YzProjectId="100"};
                 source.ConfigTables.Add(new(){Id="41000",TableName="record_write_fixture",YzProjectId="100"});source.ConfigTables.Add(new(){Id="41100",TableName="old_record_fixture",YzProjectId="100"});
@@ -169,7 +174,8 @@ namespace Metarill.Agent.Tests
                 foreach(var(table,prefix)in new[]{("41000","42"),("41100","43")})
                 {source.ConfigColumns.Add(new(){Id=prefix+"01",ConfigTableId=table,ColumnName="id",LogicalType="int64"});source.ConfigColumns.Add(new(){Id=prefix+"02",ConfigTableId=table,ColumnName="name",LogicalType="string"});source.ConfigColumns.Add(new(){Id=prefix+"03",ConfigTableId=table,ColumnName="is_locked",LogicalType="bool"});}
                 source.ConfigColumns.Add(new(){Id="4204",ConfigTableId="41000",ColumnName="rule_payload",LogicalType="json"});
-                source.ConfigColumns.Add(new(){Id="4205",ConfigTableId="41000",ColumnName="opens_at",LogicalType="time"});
+                source.ConfigColumns.Add(new(){Id="4205",ConfigTableId="41000",ColumnName="opens_at",LogicalType="time",ControlKind=clock?"time":""});
+                source.ConfigPageColumns.Add(new(){Id="410014205",ConfigPageId="41001",ConfigColumnId="4205",IsShow=1});
                 source.ConfigColumns.Add(new(){Id="4206",ConfigTableId="41000",ColumnName="selected_ids",LogicalType="text",ControlKind="MultiCheckBoxDatabase"});
                 source.ConfigColumns.Add(new(){Id="4207",ConfigTableId="41000",ColumnName="expires_at",LogicalType="datetime",ControlKind="date_time"});
                 source.ConfigColumns.Add(new(){Id="4208",ConfigTableId="41000",ColumnName="billing_month",LogicalType="date",ControlKind="Month"});

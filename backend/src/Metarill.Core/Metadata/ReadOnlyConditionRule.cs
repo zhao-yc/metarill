@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using Metarill.Core.Contracts;
 
 namespace Metarill.Core.Metadata;
 
@@ -22,6 +23,22 @@ public sealed partial class ReadOnlyConditionRule
     }
     /// <summary>每次使用服务端原记录重新求值；字段缺失、对象转换及非有限值均拒绝，不默认成可写。</summary>
     public bool IsReadOnly(IReadOnlyDictionary<string,object?> record)=>Truth(root.Evaluate(record));
+
+    /// <summary>预先验证实际发布的时间字段。逻辑短路不能将缺失或无效的已存时间当成可写。</summary>
+    public bool IsReadOnly(IReadOnlyDictionary<string,object?> record,IReadOnlyDictionary<string,bool> timeFields)
+    {
+        Dictionary<string,object?>? typed=null;
+        foreach(var field in Fields)
+        {
+            if(!timeFields.TryGetValue(field,out var clock))continue;
+            if(!record.TryGetValue(field,out var value))throw Invalid();
+            var raw=Unwrap(value);
+            if(raw is null or "")continue;
+            if(raw is not string text||ClockTimeValue.RuleNanoseconds(text,clock) is not {} nanos)throw Invalid();
+            (typed??=new(record,StringComparer.Ordinal))[field]=new TimeOperand(text,clock,nanos);
+        }
+        return IsReadOnly(typed??record);
+    }
     /// <summary>只把已编译语法树输出为静态JS表达式；字段由生成器固定绑定，不重新执行或拼入原条件文本。</summary>
     public string ToJavaScript(Func<string,string> bindField) => ToJavaScript(bindField,_=>false,(_,_,_)=>throw Invalid());
 
@@ -59,7 +76,7 @@ public sealed partial class ReadOnlyConditionRule
         };
     }
 
-    /// <summary>为确切数值保留类型和精度，并让逻辑表达式返回其选中的实际操作数。</summary>
+    /// <summary>为精确数值和时间保留类型，并让逻辑表达式返回其选中的实际操作数。</summary>
     public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime)
     {
         var expression = Render(root);
@@ -118,6 +135,7 @@ public sealed partial class ReadOnlyConditionRule
     }
     private abstract record Node{internal abstract object? Evaluate(IReadOnlyDictionary<string,object?> row);}
     private sealed record Literal(object? Value,string? NumberText=null):Node{internal override object? Evaluate(IReadOnlyDictionary<string,object?> row)=>Value;}
+    private sealed record TimeOperand(string Text,bool Clock,long Nanoseconds);
     private sealed record Field(string Name):Node
     {
         internal override object? Evaluate(IReadOnlyDictionary<string,object?> row)
@@ -176,6 +194,9 @@ public sealed partial class ReadOnlyConditionRule
     /// <summary>严格比较不隐式转换字符串/布尔，宽松比较沿原Java标量数值转换，其他对象比较拒绝。</summary>
     private static bool Equal(object? left,object? right,bool strict)
     {
+        if(TimeComparison(left,right) is {} time)return time==0;
+        if(left is TimeOperand leftTime)left=leftTime.Text;
+        if(right is TimeOperand rightTime)right=rightTime.Text;
         if(left is null||right is null)return left is null&&right is null;
         if(IsNumber(left)&&IsNumber(right))return Numeric(left).CompareTo(Numeric(right))==0;
         if(left is string a&&right is string b)return a==b;
@@ -184,8 +205,26 @@ public sealed partial class ReadOnlyConditionRule
         if(left is bool||right is bool||IsNumber(left)||IsNumber(right))return Numeric(left).CompareTo(Numeric(right))==0;
         throw Invalid();
     }
-    /// <summary>两个字符串按UTF-16文字序比较，其余只走受限数值比较。</summary>
-    private static int Compare(object? left,object? right)=>left is string a&&right is string b?string.CompareOrdinal(a,b):Numeric(left).CompareTo(Numeric(right));
+    /// <summary>仅已发布时间触发时间值比较，两侧其余类型沿原比较语义。</summary>
+    private static int Compare(object? left,object? right)
+    {
+        if(TimeComparison(left,right) is {} time)return time;
+        if(left is TimeOperand leftTime)left=leftTime.Text;
+        if(right is TimeOperand rightTime)right=rightTime.Text;
+        return left is string a&&right is string b?string.CompareOrdinal(a,b):Numeric(left).CompareTo(Numeric(right));
+    }
+
+    /// <summary>两实际时间字段分别按各自声明类型比较，普通字符串操作数继承对应时间字段类型。</summary>
+    private static int? TimeComparison(object? left,object? right)
+    {
+        var a=left as TimeOperand;var b=right as TimeOperand;
+        if(a is not null&&b is not null)return a.Nanoseconds.CompareTo(b.Nanoseconds);
+        if(a is not null&&right is string text&&ClockTimeValue.RuleNanoseconds(text,a.Clock) is {} rightNanos)
+            return a.Nanoseconds.CompareTo(rightNanos);
+        if(b is not null&&left is string other&&ClockTimeValue.RuleNanoseconds(other,b.Clock) is {} leftNanos)
+            return leftNanos.CompareTo(b.Nanoseconds);
+        return null;
+    }
     /// <summary>Java trim仅去掉U+0020及以下字符；无效值拒绝，不能悄悄变成0。</summary>
     private static JavaDecimalNumber Numeric(object? value)
     {

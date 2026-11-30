@@ -10,6 +10,13 @@ public static class ClockTimeValue
     public static bool? RuleIsClock(string logicalType,string controlKind) =>
         logicalType.Equals("time",StringComparison.OrdinalIgnoreCase)?controlKind=="time":null;
 
+    /// <summary>两种规则使用同一时间输入语法，非时间文本由各规则按原合同处理。</summary>
+    internal static long? RuleNanoseconds(string value,bool clock)
+    {
+        try{return clock?ParseNanoseconds(value):SqlTimeValue.ParseNanoseconds(value);}
+        catch(JsonException){return null;}
+    }
+
     /// <summary>只接受时分、时分秒及1至9位小数；原完整无偏移日期时间提取时刻，空串/null明确清空。</summary>
     public static long? ParseNanoseconds(string? value)
     {

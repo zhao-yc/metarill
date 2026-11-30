@@ -4,7 +4,7 @@ using Metarill.Core.Metadata;
 namespace Metarill.Generation;
 
 /// <summary>详情只读条件的静态表达式及最小字段依赖；不把原元数据文本直接插入Vue脚本。</summary>
-internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesExactNumbers,bool UsesBooleanOptions,bool UsesArrayLengths,
+internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesExactNumbers,bool UsesBooleanOptions,bool UsesArrayLengths,bool UsesTimeFields,
     IReadOnlySet<string> ConstantDisplays,IReadOnlySet<string> ImplicitColumns)
 {
     /// <summary>只绑定本页真实可读字段。JSON 对象路径与已声明数组的长度分别解析。</summary>
@@ -47,6 +47,11 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
         }).ToArray();
         var booleans = rule.Fields.Where(field => !field.Contains('.') && !displays.Contains(field) && BackendRenderer.UsesBooleanOptionWireFormat(columns[field]))
             .Select((field, index) => (Field: field, Local: "booleanOption" + index)).ToArray();
+        var times=rule.Fields.Where(field=>!field.Contains('.')&&!displays.Contains(field))
+            .Select(field=>(Field:field,Clock:OriginalVisibilityCompilation.TimeIsClock(columns[field])))
+            .Where(field=>field.Clock.HasValue).Select((field,index)=>(field.Field,Clock:field.Clock!.Value,Local:"timeField"+index))
+            .ToArray();
+        var timeBindings=times.ToDictionary(field=>field.Field,field=>field.Local,StringComparer.Ordinal);
         string BindField(string field)
         {
             if(field.Contains('.'))return paths.Single(path=>path.Field==field).Local;
@@ -60,12 +65,11 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             ? paths.Any(path => path.Field == field && path.ArrayLength)
             : !displays.Contains(field) && columns[field].Type is ("long" or "long?" or "decimal?");
         var numbers = rule.Fields.Any(IsExactField);
-        const string numberRuntime = "yzp.readOnlyNumbers";
-        var javascript = numbers ? rule.ToJavaScript(BindField,
-            field => IsExactField(field)
-                ? $"{numberRuntime}.from({BindField(field)}{(IsInt64(field) ? ",true" : "")})"
-                : null,
-            numberRuntime) : rule.ToJavaScript(BindField);
+        var typedRuntime=times.Length>0?"yzp.readOnlyValues":"yzp.readOnlyNumbers";
+        var javascript = numbers||times.Length>0 ? rule.ToJavaScript(BindField,
+            field => timeBindings.TryGetValue(field,out var time) ? time : IsExactField(field)
+                ? $"{typedRuntime}.from({BindField(field)}{(IsInt64(field) ? ",true" : "")})" : null,
+            typedRuntime) : rule.ToJavaScript(BindField);
         if(paths.Length>0)
         {
             // 已保存记录缺少条件值时维持只读；新增仍能输入对象，显式 null 保留原比较语义。
@@ -83,14 +87,25 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             var bindings = booleans.Select(option => "this.originalReadOnlyBoolean(" + EntityAccess(columns[option.Field].JsonName) + ")");
             javascript = "((" + parameters + ") => (" + javascript + "))(" + string.Join(",", bindings) + ")";
         }
-        if (numbers || booleans.Length > 0) javascript = "this.originalCheckedReadOnly(() => (" + javascript + "))";
+        if(times.Length>0)
+        {
+            // 在条件求值前验证已保存记录的时间字段。新增页尚未填写的字段按空值参与判断。
+            var parameters=string.Join(",",times.Select(field=>field.Local));
+            var bindings=times.Select(field=>
+            {
+                var access=BindField(field.Field);
+                return $"{typedRuntime}.time(this.id ? {access} : ({access} ?? null),{(field.Clock?"true":"false")})";
+            });
+            javascript="(("+parameters+") => ("+javascript+"))("+string.Join(",",bindings)+")";
+        }
+        if (numbers || booleans.Length > 0 || times.Length>0) javascript = "this.originalCheckedReadOnly(() => (" + javascript + "))";
         if (displays.Count > 0 || implicitEchoes.Count > 0)
         {
             // 只读沿原详情回显；已保存记录缺失标签时失败关闭，明确 null 仍按表达式计算。
             var missing = string.Join(" || ", displays.Concat(implicitEchoes).Order(StringComparer.Ordinal).Select(field=>EntityAccess(field)+" === undefined"));
             javascript = "((Boolean(this.id) && ("+missing+")) || ("+javascript+"))";
         }
-        return new(javascript,Array.AsReadOnly(columns.Values.Distinct().ToArray()),paths.Any(path=>!path.ArrayLength),numbers,booleans.Length>0,paths.Any(path=>path.ArrayLength),displays,implicitColumns);
+        return new(javascript,Array.AsReadOnly(columns.Values.Distinct().ToArray()),paths.Any(path=>!path.ArrayLength),numbers,booleans.Length>0,paths.Any(path=>path.ArrayLength),times.Length>0,displays,implicitColumns);
     }
 
     private static string EntityAccess(string name) =>

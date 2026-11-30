@@ -35,7 +35,7 @@ public sealed record AgentPublishedPage(string ProjectId, string Id, string Name
     internal IReadOnlySet<string> UnpublishedRelationAliases { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlySet<string> ButtonJsonColumns { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlyDictionary<string,bool> ButtonCalendarFields { get; init; } = FrozenDictionary<string,bool>.Empty;
-    internal IReadOnlyDictionary<string,bool> ButtonTimeFields { get; init; } = FrozenDictionary<string,bool>.Empty;
+    internal IReadOnlyDictionary<string,bool> RecordTimeFields { get; init; } = FrozenDictionary<string,bool>.Empty;
 
     /// <summary>显示名是页级可读的标量，原实体属性继续通过既有绑定解析。</summary>
     internal bool BindsReadOnlyField(string field)
@@ -124,7 +124,7 @@ public sealed class AgentHostCatalog
                 ButtonCalendarFields = CompileButtonFieldModes(visibleColumns,recordNames,pageAliases,
                     column=>CalendarColumnDefault.RuleDateOnly(column.LogicalType,column.ControlKind),
                     relation=>relation.CalendarType switch{"date"=>true,"datetime"=>false,_=>null}),
-                ButtonTimeFields = CompileButtonFieldModes(visibleColumns,recordNames,pageAliases,
+                RecordTimeFields = CompileButtonFieldModes(visibleColumns,recordNames,pageAliases,
                     column=>ClockTimeValue.RuleIsClock(column.LogicalType,column.ControlKind),
                     relation=>relation.TimeType switch{"clock"=>true,"duration"=>false,_=>null}),
                 ButtonJsonColumns = jsonColumns.Where(column => visibleFieldIds.Contains(column.Id) && column.IsVirtualColumn == 0 &&
@@ -175,7 +175,7 @@ public sealed class AgentHostCatalog
         ButtonVisibilityRule rule;ReadOnlyConditionRule? readOnly=null;
         try
         {
-            rule=ButtonVisibilityRule.Compile(Text(button,"visibleRuleJson"),page.ButtonCalendarFields,page.ButtonTimeFields);
+            rule=ButtonVisibilityRule.Compile(Text(button,"visibleRuleJson"),page.ButtonCalendarFields,page.RecordTimeFields);
             if(visibility=="VisibleWhenWritable"&&!page.IsFunctionTable)readOnly=ReadOnlyConditionRule.Compile(page.ReadOnlyCondition);
         }
         catch(ArgumentException){return null;}

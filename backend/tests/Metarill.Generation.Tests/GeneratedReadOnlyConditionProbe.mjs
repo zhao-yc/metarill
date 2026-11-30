@@ -30,6 +30,36 @@ if (automatic) {
  } finally { fixture.app.unmount() }
  process.exit(0)
 }
+if (process.argv[3] === 'typed-time') {
+ const fixture = mountGenerated(source, {}, {id:'7'})
+ try {
+  await fixture.flush()
+  fixture.respond(fixture.requests.find(request=>request.options.url.includes('/detail/7')),
+    {id:'7',name:'记录',opensAt:'12:34:00',elapsed:'-30:01:02.123456',ownerId:'9007199254740993'})
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,true)
+  await fixture.state.saveEntity()
+  assert.equal(fixture.writes().length,0)
+  fixture.state.entity.elapsed='-30:01:02.123454'
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,false)
+  fixture.state.entity.elapsed='-30:01:02.123456'
+  fixture.state.entity.ownerId='9007199254740992'
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,false)
+  fixture.state.entity.ownerId='9007199254740993'
+  fixture.state.entity.opensAt=null
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,false)
+  delete fixture.state.entity.opensAt
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,true)
+  fixture.state.entity.opensAt='-01:00:00'
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,true)
+ } finally { fixture.app.unmount() }
+ process.exit(0)
+}
 if (process.argv[3] === 'numeric-value') {
  const { recordJson, expected } = JSON.parse(await readFile(join(process.argv[2], 'numeric-rule-probe.json'), 'utf8'))
  const fixture = mountGenerated(source, {}, {id:'7'})

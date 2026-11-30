@@ -57,6 +57,27 @@ public sealed class GeneratedReadOnlyConditionTests
         }
     }
 
+    /// <summary>原详情按时刻及有符号时长比较，同时保留逻辑选择和精确整数。</summary>
+    [Fact]
+    public async Task Original_detail_time_conditions_preserve_typed_operands_and_null()
+    {
+        var catalog=Catalog();
+        catalog.ConfigColumns.Add(new(){Id="18",ConfigTableId="1",ColumnName="opens_at",LogicalType="time",ControlKind="time"});
+        catalog.ConfigColumns.Add(new(){Id="19",ConfigTableId="1",ColumnName="elapsed",LogicalType="time"});
+        catalog.ConfigColumns.Add(new(){Id="20",ConfigTableId="1",ColumnName="owner_id",LogicalType="int64"});
+        foreach(var id in new[]{"18","19","20"})catalog.ConfigPageColumns.Add(new(){Id="1"+id,ConfigPageId="101",ConfigColumnId=id,IsEdit=1});
+        catalog.ConfigPages.Single().Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement(
+            "(opensAt || '00:00') === '12:34' && elapsed < '-30:01:02.123455' && owner_id === 9007199254740993");
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-time-readonly");
+        var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,output,"Example.TimeReadonly");
+            await Probe(output,"typed-time");
+        }
+        finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
+    }
+
     /// <summary>已有单字段生成文本保持不变，空条件不额外插入表达式；JSON路径只投影其根列。</summary>
     [Fact]
     public void Simple_field_and_declared_json_path_have_fixed_narrow_bindings()
