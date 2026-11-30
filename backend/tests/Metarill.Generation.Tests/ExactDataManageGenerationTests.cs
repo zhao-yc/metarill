@@ -97,18 +97,25 @@ public sealed class ExactDataManageGenerationTests
     public Task Global_nonredundant_business_exact_scope_keeps_project_tree(bool parented,string type,string sourceScope) =>
         RunPhysicalSelfTreeScope(parented,type,nonRedundant:true,sourceScope,projectTree:true);
 
+    /// <summary>同一项目自树实际叶名可作为精确权限字段，权限随完整可见祖先链读取。</summary>
+    [Theory]
+    [InlineData(false,"string","int64")]
+    [InlineData(true,"int64","string")]
+    public Task Global_nonredundant_business_exact_scope_uses_project_tree_leaf(bool parented,string type,string sourceScope) =>
+        RunPhysicalSelfTreeScope(parented,type,nonRedundant:true,sourceScope,projectTree:true,leafMatch:true);
+
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
-    private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,bool projectTree=false)
+    private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,bool projectTree=false,bool leafMatch=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
             ? CascadeTreeSourceParentTests.Catalog(prefix,type)
             : CascadeTreeExcelTests.Catalog(prefix,type,type));
-        var match = sourceScope is not null ? "scope_key" : nonRedundant ? "scope_code" : "name";
+        var match = leafMatch ? "tree_name" : sourceScope is not null ? "scope_key" : nonRedundant ? "scope_code" : "name";
         if (nonRedundant)
         {
             catalog.ConfigTables.Single(candidate=>candidate.Id=="2").IsRongyu=0;
-            catalog.ConfigColumns.Add(new ColumnMetadata
+            if(!leafMatch) catalog.ConfigColumns.Add(new ColumnMetadata
             {
                 Id="29",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
                 ColumnName=match,LogicalType="string",DefaultValue="只允许甲"
@@ -167,19 +174,37 @@ public sealed class ExactDataManageGenerationTests
             using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Database=offline;User ID=unused;"},orm);
             var actor=new RuntimeActor(1,"固定自树范围",false,catalog.YzProjectId,"5");
             var authorization=new Authorization(actor,"201");
+            if(leafMatch)authorization.Value="""["活动节点","只允许乙"]""";
             var serviceType=assembly.GetType(model.Namespace+".Generated.Services."+table.Name+"Service",true)!;
             var entity=assembly.GetType(model.Namespace+".Generated.Entities."+table.Name,true)!;
-            var mapper=Activator.CreateInstance(assembly.GetType(model.Namespace+".Generated.Mappers."+table.Name+"Mapper",true)!,session)!;
-            var service=Activator.CreateInstance(serviceType,[session,mapper,new SnowflakeIdGenerator(842),Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),authorization])!;
+            var mapperType=assembly.GetType(model.Namespace+".Generated.Mappers."+table.Name+"Mapper",true)!;
+            object CreateService(DatabaseSession current,Authorization auth)
+            {
+                var mapper=Activator.CreateInstance(mapperType,current)!;
+                return Activator.CreateInstance(serviceType,[current,mapper,new SnowflakeIdGenerator(842),
+                    Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),auth])!;
+            }
+            var service=CreateService(session,authorization);
             var scope=serviceType.GetMethod("Scope201",BindingFlags.Instance|BindingFlags.NonPublic)!;
             var render=typeof(ExactDataManageGenerationTests).GetMethod(nameof(TypedSql),BindingFlags.NonPublic|BindingFlags.Static)!.MakeGenericMethod(entity);
-            string Sql(string operation)=>(string)render.Invoke(null,[scope.Invoke(service,[actor,parented?"71":null,operation])!])!;
+            object?[] ScopeArguments(string operation,bool locking=false)=>leafMatch
+                ?[actor,parented?"71":null,operation,locking]:[actor,parented?"71":null,operation];
+            string Sql(string operation)=>(string)render.Invoke(null,[scope.Invoke(service,ScopeArguments(operation))!])!;
             foreach (var operation in new[]{"list","detail","export","update","delete","copy","import"})
             {
                 var sql=Sql(operation);
                 Assert.Equal(operation,authorization.LastOperation);
-                Assert.Contains("`"+match+"` IN",sql,StringComparison.OrdinalIgnoreCase);
+                if(leafMatch)
+                {
+                    Assert.Contains("WITH RECURSIVE",sql);
+                    Assert.Contains("b.`yz_project_id`=@",sql);
+                    Assert.Contains(".`delete_no` IS NULL",sql);
+                    Assert.DoesNotContain(".`tree_name`",sql);
+                    Assert.Contains("_value_0",sql);
+                }
+                else Assert.Contains("`"+match+"` IN",sql,StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain("只允许甲",sql);
+                if(leafMatch)Assert.DoesNotContain("活动节点",sql);
                 Assert.Equal(sourceScope!="shared",sql.Contains("`yz_project_id`",StringComparison.Ordinal));
                 if(parented) Assert.Contains("`"+prefix+"_owner_id`",sql);
             }
@@ -195,18 +220,42 @@ public sealed class ExactDataManageGenerationTests
                     Assert.Equal(operation,authorization.LastOperation);
                     var range=Assert.Single(filters,item=>item.Field==match);
                     Assert.Equal(FixedReadComparison.In,range.Comparison);
-                    Assert.Equal(new object?[]{"只允许甲","只允许乙"},Assert.IsAssignableFrom<IReadOnlyList<object?>>(range.Value));
+                    Assert.Equal(new object?[]{leafMatch?"活动节点":"只允许甲","只允许乙"},Assert.IsAssignableFrom<IReadOnlyList<object?>>(range.Value));
                     Assert.Equal(sourceScope is null,filters.Any(item=>item.Field=="yz_project_id"));
                     if(parented)Assert.Contains(filters,item=>item.Field==prefix+"_owner_id");
                 }
                 var vo=assembly.GetType(model.Namespace+".Generated.VOs."+table.Pages.Single(page=>page.Source.Id=="201").Name+"Vo",true)!;
-                Assert.Null(vo.GetProperty(GenerationModel.Pascal(match)));
+                if(!leafMatch)Assert.Null(vo.GetProperty(GenerationModel.Pascal(match)));
+            }
+            if(leafMatch)
+            {
+                var denied=Assert.Throws<TargetInvocationException>(()=>scope.Invoke(service,ScopeArguments("update",locking:true)));
+                Assert.IsType<InvalidOperationException>(denied.InnerException);
+                Assert.Contains("真实写事务",denied.InnerException!.Message);
+
+                // 用原会话事务生成实际写前 SQL。连接和事务由离线传输提供，不执行 SQL 或数据修改。
+                using var transport=new SharedExcelReadTransport(assembly,model.Namespace,table.Name,
+                    actor:actor,authorization:authorization,mysqlDialect:true);
+                using var current=new DatabaseSession(session.Options,orm,transport.Session.Provider);
+                foreach(var (id,operation) in new[]{("201","update"),("202","import")})
+                {
+                    var writeAuthorization=new Authorization(actor,id){Value=authorization.Value};
+                    var writeService=CreateService(current,writeAuthorization);
+                    var writeScope=serviceType.GetMethod("Scope"+id,BindingFlags.Instance|BindingFlags.NonPublic)!;
+                    var statement=await current.InTransactionAsync(()=>
+                        Task.FromResult((string)render.Invoke(null,[writeScope.Invoke(writeService,ScopeArguments(operation,locking:true))!])!));
+                    Assert.Equal(operation,writeAuthorization.LastOperation);
+                    Assert.Contains("FOR SHARE",statement);
+                    Assert.Contains("FOR UPDATE)",statement);
+                    Assert.Contains("b.`yz_project_id`=@",statement);
+                    Assert.DoesNotContain("活动节点",statement);
+                }
             }
             authorization.Value="[]";
             var empty=System.Text.RegularExpressions.Regex.Replace(Sql("update"),@"\s+","");
             Assert.True(empty.Contains("1=2")||empty.Contains("1=0")||empty.Contains("0=1"));
             if(sourceScope is not null)
-                await VerifyGlobalTreeEndpoints(assembly,model,table,actor,sourceScope,parented,projectTree);
+                await VerifyGlobalTreeEndpoints(assembly,model,table,actor,sourceScope,parented,projectTree,leafMatch);
         }
         finally
         {
@@ -216,7 +265,7 @@ public sealed class ExactDataManageGenerationTests
 
     /// <summary>让原详情、两种 Excel 导出和首列覆盖分别执行实际生成的入口，离线只替换数据传输。</summary>
     private static async Task VerifyGlobalTreeEndpoints(Assembly assembly,GenerationModel model,TableModel table,
-        RuntimeActor actor,string sourceScope,bool parented,bool projectTree)
+        RuntimeActor actor,string sourceScope,bool parented,bool projectTree,bool leafMatch)
     {
         const long nodeId=9007199254740995;
         var parent=parented?"71":null;
@@ -226,6 +275,7 @@ public sealed class ExactDataManageGenerationTests
         {
             var id=page.Source.Id;
             var authorization=new Authorization(actor,id);
+            if(leafMatch)authorization.Value="""["活动节点","只允许乙"]""";
             using var runtime=new SharedExcelReadTransport(assembly,model.Namespace,table.Name,pageId:id,
                 actor:actor,authorization:authorization,mysqlDialect:true);
             runtime.Add("R0ExactTreeTree",new Dictionary<string,object?>
@@ -238,11 +288,20 @@ public sealed class ExactDataManageGenerationTests
             var reads=0;
             runtime.Transport.QueryRows=(sql,parameters)=>
             {
-                Assert.Contains("FROM `"+table.Source.TableName+"` b",sql);
-                var where=sql[sql.IndexOf(" WHERE ",StringComparison.Ordinal)..];
-                Assert.Contains("b.`scope_key` IN",where);
-                Assert.DoesNotContain("只允许甲",sql);
-                Assert.Contains(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>Equals(parameter.Value,"只允许甲"));
+                var from=" FROM `"+table.Source.TableName+"` b";
+                Assert.Contains(from,sql);
+                var fromIndex=sql.IndexOf(from,StringComparison.Ordinal);
+                var where=sql[fromIndex..];
+                if(leafMatch)
+                {
+                    Assert.Contains("WITH RECURSIVE",where);
+                    Assert.Contains(".`delete_no` IS NULL",where);
+                    Assert.DoesNotContain("b.`tree_name`",where);
+                }
+                else Assert.Contains("b.`scope_key` IN",where);
+                var allowed=leafMatch?"活动节点":"只允许甲";
+                Assert.DoesNotContain(allowed,sql);
+                Assert.Contains(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>Equals(parameter.Value,allowed));
                 var projectParameter=sourceScope=="int64"?"project_scope_number":"project_scope_text";
                 Assert.Equal(sourceScope!="shared",where.Contains("b.`yz_project_id`=@"+projectParameter,StringComparison.Ordinal));
                 if(sourceScope!="shared")
@@ -252,11 +311,11 @@ public sealed class ExactDataManageGenerationTests
                     Assert.Contains("b.`"+parentField+"`=",where);
                     Assert.Contains("FROM `r0_exact_tree_owner`",where);
                 }
-                var statement=sql[..sql.IndexOf(" FROM ",StringComparison.Ordinal)];
+                var statement=sql[..fromIndex];
                 Assert.DoesNotContain("AS `scope_key`",statement);
                 var result=new System.Data.DataTable();
                 foreach(System.Text.RegularExpressions.Match field in System.Text.RegularExpressions.Regex.Matches(statement,@" AS `([a-z0-9_]+)`"))
-                    result.Columns.Add(field.Groups[1].Value,typeof(object));
+                    if(!result.Columns.Contains(field.Groups[1].Value))result.Columns.Add(field.Groups[1].Value,typeof(object));
                 var row=result.NewRow();
                 row["id"]=101L;
                 row["name"]="许可记录";
@@ -286,7 +345,7 @@ public sealed class ExactDataManageGenerationTests
                 Assert.Equal(nodeId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     (await runtime.Parse(new(){[ImportRenderer.Header(tree)]="活动节点"},parent))["treeId"].GetString());
             }
-            else
+            else if(!leafMatch)
             {
                 Assert.Equal(1,reads);
                 foreach(var (key,scope,project) in new[]{(101L,"只允许甲",actor.ProjectId),

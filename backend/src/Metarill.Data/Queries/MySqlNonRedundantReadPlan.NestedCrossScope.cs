@@ -52,8 +52,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
         if(projectBusinessRows)
         {
-            if(!globalExactSingle||table.IsRongyu!=0||pageType is not ("" or "0")||
-                !columns.Any(column=>column.ColumnName=="yz_project_id"))
+            if(!globalExactSingle||!HasExactProjectBusinessIdentity(table,page,columns))
                 throw new NotSupportedException("精确业务行项目范围要求实际发布的全局非冗余业务页及物理项目列。");
             GlobalDerivedRelationSource.RequireTable(catalog,table);
         }
@@ -227,7 +226,12 @@ public static partial class MySqlNonRedundantReadCompiler
         return plan;
     }
 
-    /// <summary>写入锁只读取匹配字段的实际联接或级联，目标根的父级和页面范围由外层查询校验。</summary>
+    /// <summary>仅实际发布且带物理行项目的全局非冗余业务页可以使用项目内树。</summary>
+    private static bool HasExactProjectBusinessIdentity(TableMetadata table,PageMetadata page,IReadOnlyList<ColumnMetadata> columns)=>
+        table.IsRongyu==0&&page.Extra.GetValueOrDefault("type").ToString() is "" or "0"&&
+        columns.Any(column=>column.ColumnName=="yz_project_id");
+
+    /// <summary>写入锁只读取匹配字段的实际联接或级联，目标根的父级和页面条件由外层查询校验。</summary>
     internal static MySqlNonRedundantReadPlan CompileGlobalExactSingleMatch(MetadataCatalog catalog,string tableId,
         string pageId,string field,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets)
     {
@@ -247,10 +251,16 @@ public static partial class MySqlNonRedundantReadCompiler
         var joined=!cross&&tree.Count==0&&MetadataStoragePolicy.ForTable(catalog,table).Kind(column)==MetadataFieldStorage.Join;
         if(!cross&&tree.Count==0&&!joined)
             throw new NotSupportedException("全局精确单选派生字段缺少已发布联接或级联。");
+        // 项目内叶名用于业务权限时，同一个项目参数同时限定来源行和真实祖先链。
+        var projectBusinessRows=tree.Count>0&&HasExactProjectBusinessIdentity(table,page,columns)&&
+            !GlobalCrossTableTarget.Declared(SelfTreeLabel(catalog,columns.Single(item=>item.ColumnName==match[..^5]+"_id")).Target);
+        if(projectBusinessRows)GlobalDerivedRelationSource.RequireTable(catalog,table);
         var paths=cross?CrossMembershipBindings(catalog,table,page,new HashSet<string>(StringComparer.Ordinal){match}):[];
         var plan=new Builder(catalog,tableId,matching:joined,deferCascadeNames:tree.Count>0,crossTables:paths)
         {
             GlobalCrossCandidate=true,
+            ExactProjectBusinessRows=projectBusinessRows,
+            MultiCandidateProjectScoped=projectBusinessRows,
             MultiNamePathPage=page,
             LockPublishedJoinScopes=joined,
             SelfTreeCandidateFields=tree,
