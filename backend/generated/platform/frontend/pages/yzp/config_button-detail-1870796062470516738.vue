@@ -71,7 +71,7 @@
     
     <yzp-popup ref="selectPageDialog1675765996607209473" type="center" @change="!$event.show && onPopClose1675765996607209473(false)"><view class="select-page-dialog-view"><OriginalSelection1675765996607209473 v-if="originalSelection1675765996607209473" ref='1675765996607209473' @onPopSelect="onPopSelect1675765996607209473" @onPopClose="onPopClose1675765996607209473" :selectedIds="entity.configPageId" :selectedNames="entity.configPageName" selected-name-field="name" :parent_id="''" :parentReadOnlyCondition="configPageIdReadOnly" /></view></yzp-popup>
 
-    <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="!readOnlyCondition && page_is_delete && $yzp.hasPagePermission(page_sn,'is_delete')" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="!readOnlyCondition && !page_is_function_table && (id ? page_is_save : page_is_new) && $yzp.hasPagePermission(page_sn,id ? 'is_update' : 'is_new')" @click='saveEntity()'>保存</button><button type='default' size="mini" @click="closeDetail()">关闭</button><button type='primary' size='mini' v-if="page_is_copy && !readOnlyCondition && $yzp.hasPagePermission(page_sn,'is_all')" @click='copyEntity()'>复制</button>
+    <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="!readOnlyCondition && page_is_delete && $yzp.hasPagePermission(page_sn,'is_delete')" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="!readOnlyCondition && !page_is_function_table && (id ? page_is_save : page_is_new) && $yzp.hasPagePermission(page_sn,id ? 'is_update' : 'is_new')" @click='saveEntity()'>保存</button><button type='default' size="mini" @click="closeDetail()">关闭</button><button type='primary' size='mini' v-if='canCopyOriginalRecord' @click='copyEntity()'>复制</button>
 </view></view>
   </view>
 </template>
@@ -137,6 +137,7 @@ yzProjectNameReadOnly() { return this.readOnlyCondition || this.entity_column_re
 typeReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.type; },
 isBatchSelectButtonReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isBatchSelectButton; },
 isAutoCloseAfterActionReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isAutoCloseAfterAction; },
+canCopyOriginalRecord() { this.permissionVersion; return this.permissionsReady && this.recordReady && Boolean(this.id) && this.page_is_copy && !this.saving && yzp.hasPagePermission(this.page_sn,'is_copy'); },
 hasVisibleCustomerButtons() { this.permissionVersion;return this.originalButtons.some(button=>this['customerButtonShow'+button.id]); },
 parentId() { return this.parent_id || ''; },
 originalChildrenReady() { return this.recordReady && this.permissionsReady && Boolean(this.id) && originalRecordId(this.entity.id)===this.id; },
@@ -287,7 +288,7 @@ change(field,value) {if(this.readOnlyCondition||!["name","actionType","sql","pla
 /** 原权限刷新始终完成回调；子页复用快照仍由readOnlyCondition核对自身操作。 */
 refreshCurrentPermissions(done) {const epoch=this._detailEpoch,identity=this.currentIdentity();const finish=()=>{if(this._alive&&epoch===this._detailEpoch&&identity===this.currentIdentity()){this.permissionVersion++;done?.();}};yzp.refreshCurrentPermissions(finish,finish);},
 /** 复制沿用POST和原onChange/关闭行为，确认窗口的迟到回调不会写其他记录。 */
-copyEntity() {if(this.readOnlyCondition||!this.page_is_copy||!this.id||!yzp.hasPagePermission(this.page_sn,'is_all'))return;const that=this,current=this.originalContext();uni.showModal({title:'确定要复制吗？',success(modal){if(!modal.confirm||!current()||that.readOnlyCondition)return;that.originalRequest({url:"/admin/auto/config_button/1870796062470516738"+'/copy/'+that.id+that.buildParentIdQuery(),method:'POST',sendSessionId:true,success(res){if(res.code===200){that.notifyMenuMutation();that.emitDetailChange('copy');that.closeDetail();}else uni.showModal({showCancel:false,content:res.msg});}});}});},
+copyEntity() {if(!this.canCopyOriginalRecord)return;const that=this,current=this.originalContext();uni.showModal({title:'确定要复制吗？',success(modal){if(!modal.confirm||!current()||!that.canCopyOriginalRecord)return;that.originalRequest({url:"/admin/auto/config_button/1870796062470516738"+'/copy/'+that.id+that.buildParentIdQuery(),method:'POST',sendSessionId:true,success(res){if(res.code===200){that.notifyMenuMutation();that.emitDetailChange('copy');that.closeDetail();}else uni.showModal({showCancel:false,content:res.msg});}});}});},
 /** 按原Save/NotSave、确认、固定接口或页面动作执行，不接受调用方改写动作。 */
 runOriginalButton(id) {
  const button=this.originalButtons.find(item=>item.id===id);if(!button||!this['customerButtonShow'+id])return;const current=this.originalContext(),that=this;

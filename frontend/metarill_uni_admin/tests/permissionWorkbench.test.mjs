@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 const source = await readFile(new URL('../common/yzp_runtime/permissionWorkbench.js', import.meta.url), 'utf8')
-const { copyPermissionGrants, permissionFingerprint, permissionMenuRows, changePermissionGrant,
+const { PERMISSION_ACTIONS, copyPermissionGrants, permissionFingerprint, permissionMenuRows, changePermissionGrant,
 	selectedPageActions, invalidPermissionGrants, createPermissionRequestLane, createPermissionWorkbench } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 
 /** 同一页面具有两个菜单入口，另一页面没有菜单，按钮授权仍单独存在。 */
@@ -54,6 +54,19 @@ test('草稿比较忽略勾选顺序，长 ID 不转换成数字', () => {
 	const second = { menuIds: ['1', '9000000000000000021'], pagePermissions: { p: ['is_query', 'is_new'] }, buttonIds: ['2'] }
 	assert.equal(permissionFingerprint(first), permissionFingerprint(second))
 	assert.ok(copyPermissionGrants(first).menuIds.includes('9000000000000000021'))
+})
+
+test('复制和导入沿原标签及独立授权草稿保存', () => {
+	const value = snapshot(), page = value.catalog.pages[0]
+	page.actions.push('is_copy', 'is_import')
+	assert.equal(PERMISSION_ACTIONS.is_copy, '复制')
+	assert.equal(PERMISSION_ACTIONS.is_import, '导入')
+	const copyOnly = changePermissionGrant(value.grants, 'page', page.id, ['is_copy'])
+	const importOnly = changePermissionGrant(copyOnly, 'page', page.id, ['is_import'])
+	assert.deepEqual(selectedPageActions(copyOnly, page), ['is_copy'])
+	assert.deepEqual(selectedPageActions(importOnly, page), ['is_import'])
+	assert.deepEqual(importOnly.menuIds, value.grants.menuIds)
+	assert.deepEqual(importOnly.buttonIds, value.grants.buttonIds)
 })
 
 test('失效菜单、页面、动作和按钮显式列出，读取不会静默清理', () => {

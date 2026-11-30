@@ -10,6 +10,31 @@ namespace Metarill.Generation.Tests;
 
 public sealed class CustomPageImportTests
 {
+    /// <summary>原导入和复制按钮使用各自权限，复制保留原确认、提交和列表回执。</summary>
+    [Fact]
+    public async Task Original_transfer_buttons_use_separate_actions_and_copy_posts()
+    {
+        var catalog = GeneratorTests.Catalog();
+        catalog.ConfigPages[0].IsCopy = 1;
+        catalog.ConfigPages[0].IsImport = 1;
+        var boundary = Path.Combine(Path.GetTempPath(), "mtb");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, directory, "Example.GuardContract");
+            var list = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-list-101.vue"));
+            var detail = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-101.vue"));
+            Assert.Contains("$yzp.hasPagePermission(page_sn, 'is_import')", list);
+            Assert.Contains("yzp.hasPagePermission(this.page_sn,'is_copy')", detail);
+            Assert.Equal(1, detail.Split("copyEntity() {", StringSplitOptions.None).Length - 1);
+            Assert.Contains("确定要复制吗？", detail);
+            Assert.Contains("/admin/auto/customer/101", detail);
+            Assert.Contains("'/copy/'+that.id+that.buildParentIdQuery(),method:'POST'", detail);
+            Assert.Contains("that.emitDetailChange('copy')", detail);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>实际生成控制器把原工作簿内容交给手写处理，覆盖授权、批次提交与失败回滚。</summary>
     [Theory]
     [InlineData(0)]

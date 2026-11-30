@@ -14,7 +14,11 @@ internal static class OriginalUniappDetailButtons
         var buttons=c.Model.Catalog.ConfigButtons.Where(value=>value.ValueKind==JsonValueKind.Object && Property(value,"configPageId")==c.Page.Source.Id && Property(value,"place") is "Edit" or "EditAndGrid" && Property(value,"visibleScheme","Normal") is "Normal" or "AlwaysVisible" or "VisibleWhenWritable" or "OnlyDeve")
             .OrderBy(value=>value.TryGetProperty("sortNo",out var order)?Integer(order,0):0).ThenBy(value=>Property(value,"id"),StringComparer.Ordinal).ToArray();
         var output=new StringBuilder(); var descriptors=new List<object>();
-        if(c.Table.Source.IsFunctionTable==0&&c.Page.Source.IsCopy==1)output.AppendLine("<button type='primary' size='mini' v-if=\"page_is_copy && !readOnlyCondition && $yzp.hasPagePermission(page_sn,'is_all')\" @click='copyEntity()'>复制</button>");
+        if(c.Table.Source.IsFunctionTable==0&&c.Page.Source.IsCopy==1)
+        {
+            output.AppendLine("<button type='primary' size='mini' v-if='canCopyOriginalRecord' @click='copyEntity()'>复制</button>");
+            c.Computed.AppendLine("canCopyOriginalRecord() { this.permissionVersion; return this.permissionsReady && this.recordReady && Boolean(this.id) && this.page_is_copy && !this.saving && yzp.hasPagePermission(this.page_sn,'is_copy'); },");
+        }
         foreach(var button in buttons)
         {
             var id=Property(button,"id"); if(!Regex.IsMatch(id,"^[A-Za-z0-9_]+$"))throw new InvalidOperationException("原详情按钮标识无效。");
@@ -34,6 +38,7 @@ internal static class OriginalUniappDetailButtons
         c.Methods.AppendLine("showCustomerButtons() { const current=this.originalContext(),actions=this.originalButtons.filter(button=>this['customerButtonShow'+button.id]);if(!actions.length){uni.showToast({title:'暂无可用操作',icon:'none'});return;}uni.showActionSheet({itemList:actions.map(button=>button.name),success:res=>{if(current()&&actions[res.tapIndex])this['customerButtonHandler'+actions[res.tapIndex].id]();}}); },");
         return output.ToString();
     }
+
     /// <summary>原表单卡片页脚/弹窗底栏/固定底栏布局，关闭入口始终存在。</summary>
     internal static string Container(string custom, bool beforeChildren, string visible="") => "<view"+(visible.Length>0?$" v-if=\"{visible}\"":"")+" class='bottom-buttons"+(beforeChildren?" is-before-child":"")+"' :class=\"{ 'is-embedded': is_props }\">"
         +"<button type='warn' size=\"mini\" v-if=\"!readOnlyCondition && page_is_delete && $yzp.hasPagePermission(page_sn,'is_delete')\" @click='deleteEntity()'>删除</button>"

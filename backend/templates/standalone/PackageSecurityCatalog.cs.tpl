@@ -68,9 +68,11 @@ internal sealed class VerifiedPackageSecurityCatalog
     {
         var pages=catalog.ConfigPages.Where(page=>page.YzProjectId==ProjectId&&(admin is null||page.YzAdminTypeId==admin)).ToArray();
         var ids=pages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        var recordTables=catalog.ConfigTables.Where(PageExcelPolicy.SupportsRecordTransfer).Select(table=>table.Id).ToHashSet(StringComparer.Ordinal);
         return new(ProjectId,Array.AsReadOnly(catalog.ConfigTables.Select(table=>new SecurityTableResource(table.Id,table.TableName)).ToArray()),
             Array.AsReadOnly(pages.Select(page=>new SecurityPageResource(page.Id,page.ConfigTableId,page.YzProjectId,page.YzAdminTypeId,page.IsNew==1,PageUpdatePolicy.CanUpdate(page),page.IsDelete==1,
-                page.IsExport==1||page.Extra.TryGetValue("exportMethod",out var export)&&export.ToString() is "list" or "edit",page.IsCopy==1,page.IsImport==1||page.Extra.TryGetValue("importMethod",out var import)&&!string.IsNullOrWhiteSpace(import.ToString()))).ToArray()),
+                PageExcelPolicy.CanExport(page),recordTables.Contains(page.ConfigTableId)&&page.IsCopy==1,
+                recordTables.Contains(page.ConfigTableId)&&PageExcelPolicy.CanImport(page))).ToArray()),
             Array.AsReadOnly(catalog.ConfigMenus.Where(menu=>menu.YzProjectId==ProjectId&&(admin is null||menu.YzAdminTypeId==admin)).Select(menu=>new SecurityMenuResource(menu.Id,menu.YzProjectId,menu.YzAdminTypeId)).ToArray()),
             Array.AsReadOnly(catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("id",out _)&&button.TryGetProperty("configPageId",out var page)&&ids.Contains(page.ToString()))
                 .Select(button=>new SecurityButtonResource(button.GetProperty("id").ToString(),button.GetProperty("configPageId").ToString())).ToArray()))

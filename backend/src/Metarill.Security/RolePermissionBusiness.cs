@@ -16,7 +16,6 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
 {
     // 完整目录适配是必要依赖；缺失不能退回发布快照或把未知存储当作空目录。
     private readonly IRolePermissionCatalog catalogs=resourceCatalog??throw new ArgumentNullException(nameof(resourceCatalog));
-    private static readonly HashSet<string> Actions=["is_query","is_new","is_update","is_delete","is_export","is_all"];
     public async Task<object> RolesAsync(CancellationToken token=default)
     {
         var principal=await Principal(token);
@@ -38,7 +37,7 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
         var pageGrants=new Dictionary<string,string[]>();
         foreach(var row in rows){var page=SqlRowStore.Text(row,"config_page_id");if(page.Length>0)pageGrants[page]=Values(SqlRowStore.Text(row,"permission_values"));}
         return new{supported=true,mode="RESOURCE",roleId,roleName=SqlRowStore.Text(role,"name"),revision=Revision(role,catalog,rows),isSuper=SqlRowStore.Text(role,"is_super")=="1",issues=Array.Empty<string>(),
-            catalog=new{issues=Array.Empty<string>(),menus=new{roots=Tree(null)},pages=catalog.ConfigPages.Select(p=>new{p.Id,p.Name,tableId=p.ConfigTableId,tableName=catalog.TableNames[p.ConfigTableId],actions=PageActions(p)}),
+            catalog=new{issues=Array.Empty<string>(),menus=new{roots=Tree(null)},pages=catalog.ConfigPages.Select(p=>new{p.Id,p.Name,tableId=p.ConfigTableId,tableName=catalog.TableNames[p.ConfigTableId],actions=PageActions(p,catalog.RecordTables.Contains(p.ConfigTableId))}),
                 buttons=catalog.ConfigButtons.Select(b=>new{id=b.GetProperty("id").ToString(),name=b.TryGetProperty("name",out var name)?name.ToString():"",pageId=b.TryGetProperty("configPageId",out var page)?page.ToString():""})},
             grants=new RolePermissionGrants(rows.Select(r=>SqlRowStore.Text(r,"config_menu_id")).Where(x=>x.Length>0).Distinct().ToArray(),pageGrants,rows.Select(r=>SqlRowStore.Text(r,"config_button_id")).Where(x=>x.Length>0).Distinct().ToArray())};
     }
@@ -62,8 +61,8 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             foreach(var(page,actions)in request.Grants.PagePermissions)
             {
                 var definition=catalog.ConfigPages.SingleOrDefault(p=>p.Id==page)??throw new ArgumentException("页面授权包含无效页面。");
-                var enabled=PageActions(definition);
-                if(actions.Any(a=>!Actions.Contains(a)||!enabled.Contains(a)))throw new ArgumentException("页面授权包含未开放动作。");
+                var enabled=PageActions(definition,catalog.RecordTables.Contains(definition.ConfigTableId));
+                if(actions.Any(a=>!enabled.Contains(a)))throw new ArgumentException("页面授权包含未开放动作。");
             }
             foreach(var button in request.Grants.ButtonIds)if(!catalog.ConfigButtons.Any(b=>b.GetProperty("id").ToString()==button))throw new ArgumentException("按钮授权包含无效按钮。");
             foreach(var old in existing)await store.UpdateAsync("yz_role_permission",SqlRowStore.Id(old),new Dictionary<string,object?>{{"delete_no",BusinessCalendar.Now}},token);
@@ -94,7 +93,10 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
         return locked?store.ReadForUpdateAsync("yz_role_permission",filters,token):store.ReadAsync("yz_role_permission",filters,token);
     }
     private sealed record PrincipalScope(RuntimeActor Actor,AuthenticatedIdentity Identity,string AdminTypeId,string ProjectId);
-    private sealed record RealmCatalog(IReadOnlyList<MenuMetadata> ConfigMenus,IReadOnlyList<PageMetadata> ConfigPages,IReadOnlyList<JsonElement> ConfigButtons,IReadOnlySet<string> RoleTableIds,IReadOnlyDictionary<string,string> TableNames);
+    private sealed record RealmCatalog(IReadOnlyList<MenuMetadata> ConfigMenus,IReadOnlyList<PageMetadata> ConfigPages,IReadOnlyList<JsonElement> ConfigButtons,IReadOnlySet<string> RoleTableIds,IReadOnlyDictionary<string,string> TableNames)
+    {
+        public IReadOnlySet<string> RecordTables { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+    }
 
     /// <summary>真实账号、后台、项目逐项核对；工作区选择不会切换身份或给跨后台角色授权。</summary>
     private async Task<PrincipalScope> Principal(CancellationToken token)
@@ -142,7 +144,8 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
         return new(catalog.ConfigMenus.Where(menu=>menu.YzAdminTypeId==principal.AdminTypeId&&menu.YzProjectId==principal.ProjectId).ToArray(),pages,
             catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("configPageId",out var page)&&pageIds.Contains(page.ToString())).ToArray(),
             catalog.ConfigTables.Where(table=>table.TableName=="yz_role").Select(table=>table.Id).ToHashSet(StringComparer.Ordinal),
-            catalog.ConfigTables.ToDictionary(table=>table.Id,table=>table.TableName,StringComparer.Ordinal));
+            catalog.ConfigTables.ToDictionary(table=>table.Id,table=>table.TableName,StringComparer.Ordinal))
+            { RecordTables=catalog.ConfigTables.Where(PageExcelPolicy.SupportsRecordTransfer).Select(table=>table.Id).ToHashSet(StringComparer.Ordinal) };
     }
 
     /// <summary>角色语义、同后台目录及全部源授权共同组成版本；摘要不输出目录原文或SQL。</summary>
@@ -157,9 +160,12 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(source,RolePermissionRevisionJson.Options)))).ToLowerInvariant();
     }
     private static string[] Values(string value){try{return JsonSerializer.Deserialize<string[]>(value)??[];}catch(JsonException){return [];}}
-    private static string[] PageActions(PageMetadata page)
+    private static string[] PageActions(PageMetadata page,bool recordTable=false)
     {
         var result=new List<string>{"is_query","is_all"};if(page.IsNew==1)result.Add("is_new");if(Metarill.Core.Metadata.PageUpdatePolicy.CanUpdate(page))result.Add("is_update");if(page.IsDelete==1)result.Add("is_delete");
-        if(page.IsExport==1||page.Extra.TryGetValue("exportMethod",out var method)&&method.GetString() is "list" or "edit")result.Add("is_export");return result.ToArray();
+        if(PageExcelPolicy.CanExport(page))result.Add("is_export");
+        if(recordTable&&page.IsCopy==1)result.Add("is_copy");
+        if(recordTable&&PageExcelPolicy.CanImport(page))result.Add("is_import");
+        return result.ToArray();
     }
 }

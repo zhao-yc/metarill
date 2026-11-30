@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Generation;
 
@@ -7,7 +8,7 @@ namespace Metarill.Generation;
 internal static class ImportRenderer
 {
     /// <summary>页面开关和原导入方式决定是否生成入口。</summary>
-    public static bool Enabled(PageModel page) => page.Source.IsImport == 1 || !string.IsNullOrWhiteSpace(Mode(page));
+    public static bool Enabled(PageModel page) => PageExcelPolicy.CanImport(page.Source);
     internal static bool IsCustom(PageModel page) => Mode(page) == "custom";
     internal static bool IsStandard(PageModel page) => Enabled(page) && !IsCustom(page);
     /// <summary>只有私有生成导入调用携带真实动作，客户端不能绕过多选或级联的目标权限。</summary>
@@ -17,7 +18,7 @@ internal static class ImportRenderer
             MultiSelectCompilation.ForService(model,table,page).Any(multi=>
                 table.Source.IsRongyu==0||multi.ImportCondition is not null&&Columns(page).Contains(multi.Source)));
     /// <summary>读取已声明导入策略，默认追加。</summary>
-    public static string Mode(PageModel page) => page.Source.Extra.TryGetValue("importMethod", out var value) ? value.ToString() : "";
+    public static string Mode(PageModel page) => PageExcelPolicy.ImportMethod(page.Source);
     /// <summary>Excel只取原显式编辑列；父键由页面上下文绑定，不接受覆盖。</summary>
     public static IReadOnlyList<ColumnModel> Columns(PageModel page)
     {

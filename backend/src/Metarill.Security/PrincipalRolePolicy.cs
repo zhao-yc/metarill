@@ -28,7 +28,7 @@ public sealed record PrincipalRoleRealm(string AdminTypeId, string ProjectId, bo
 /// <summary>Web认证与Agent复核共用同一身份后台策略，不把客户端工作区或账号兼容项目列当授权。</summary>
 public static partial class PrincipalRolePolicy
 {
-    private static readonly HashSet<string> Actions = ["is_query", "is_new", "is_update", "is_delete", "is_export", "is_all"];
+    private static readonly HashSet<string> Actions = ["is_query", "is_new", "is_update", "is_delete", "is_export", "is_copy", "is_import", "is_all"];
 
     /// <summary>每次请求读取真实后台链和本后台角色；授权目录仅使用宿主已发布的固定资源投影。</summary>
     public static async Task<PrincipalRoleRealm?> LoadAsync(SqlRowStore store, ISecurityResourceRegistry registry,
@@ -52,6 +52,8 @@ public static partial class PrincipalRolePolicy
         var result=new HashSet<string>(StringComparer.Ordinal){"is_query","is_all"};
         if(page.CanCreate)result.Add("is_new");if(page.CanUpdate)result.Add("is_update");if(page.CanDelete)result.Add("is_delete");
         if(page.CanExport)result.Add("is_export");
+        if(page.CanCopy)result.Add("is_copy");
+        if(page.CanImport)result.Add("is_import");
         return result;
     }
     /// <summary>损坏、对象、浮点或非规范角色ID整体按无角色处理，不能借字符串转换提权。</summary>

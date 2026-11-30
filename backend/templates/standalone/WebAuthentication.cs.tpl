@@ -204,8 +204,7 @@ internal sealed class ApplicationWebAuthorization:IRuntimeAuthorization,ISecurit
             "export"=>page.CanExport,"import"=>page.CanImport,_=>false
         };
         if(!enabled)throw new SecurityException();
-        var action=operation switch{"list" or "detail" or "count" or "options"=>"is_query","create"=>"is_new","update"=>"is_update","delete"=>"is_delete","export"=>"is_export","copy" or "import"=>"is_all",_=>""};
-        var permissions=fileSource?identity.FileQueryPermissions??identity.Permissions:identity.Permissions;
-        if(!permissions.Contains(pageId+":"+action)&&!permissions.Contains(pageId+":is_all")&&!(action=="is_all"&&!fileSource&&identity.InheritedAllPermissions.Contains(pageId+":is_all")))throw new SecurityException();
+        var action=PagePermissionAction.ForOperation(operation)??throw new SecurityException();
+        if(!PagePermissionAction.Has(identity,pageId,action,fileSource))throw new SecurityException();
     }
 }

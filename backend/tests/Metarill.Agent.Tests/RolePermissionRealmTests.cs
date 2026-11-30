@@ -11,6 +11,57 @@ namespace Metarill.Agent.Tests;
 /// <summary>真实工作台Business与SqlRowStore只接固定离线SQL传输，不建立网络或冒充MySQL锁验收。</summary>
 public sealed class RolePermissionRealmTests
 {
+    /// <summary>原角色工作台从实际页面目录提供复制、定制导入的独立保存入口。</summary>
+    [Fact]
+    public async Task Workbench_saves_copy_and_custom_import_without_all()
+    {
+        using var f = new PrincipalRealmFixture();
+        await Seed(f);
+        var page = f.Registry.Platform.ConfigPages[0];
+        var row = f.Provider.Rows["config_page"].Single(item => SqlRowStore.Text(item, "id") == page.Id);
+        row["is_copy"] = 1;
+        row["is_import"] = 0;
+        row["import_method"] = "custom";
+        var business = Business(f, await f.Identity());
+        var snapshot = Json(await business.SnapshotAsync("11"));
+        var actions = snapshot.GetProperty("catalog").GetProperty("pages").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == page.Id).GetProperty("actions").EnumerateArray()
+            .Select(item => item.GetString()).ToArray();
+        Assert.Contains("is_copy", actions);
+        Assert.Contains("is_import", actions);
+        var saved = Json(await business.SaveAsync(new("11", snapshot.GetProperty("revision").GetString()!,
+            new([], new() { [page.Id] = ["is_copy", "is_import"] }, []))));
+        var grants = saved.GetProperty("grants").GetProperty("pagePermissions").GetProperty(page.Id);
+        Assert.Equal(new[] { "is_copy", "is_import" }, grants.EnumerateArray().Select(item => item.GetString()));
+        row["import_method"] = "";
+        var closed = Json(await business.SnapshotAsync("11"));
+        var stored = JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]);
+        await Assert.ThrowsAsync<ArgumentException>(() => business.SaveAsync(new("11",
+            closed.GetProperty("revision").GetString()!, new([], new() { [page.Id] = ["is_import"] }, []))));
+        Assert.Equal(stored, JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]));
+    }
+
+    /// <summary>平台 HTTP 边界实际消费同后台持久授权，普通角色分别调用已开放的复制或导入。</summary>
+    [Theory]
+    [InlineData("copy", "import", "is_copy")]
+    [InlineData("import", "copy", "is_import")]
+    public async Task Platform_http_accepts_only_the_granted_transfer_operation(string granted, string denied, string action)
+    {
+        using var f = new PrincipalRealmFixture(business: true, super: false);
+        f.Add("yz_role_permission", ("id", 55L), ("yz_role_id", 10L), ("config_page_id", long.Parse(f.DemoPage)),
+            ("permission_values", JsonSerializer.Serialize(new[] { action })));
+        var http = new DefaultHttpContext();
+        http.Items[typeof(AuthenticatedIdentity)] = await f.Identity();
+        var authorization = new HttpRuntimeAuthorization(new HttpContextAccessor { HttpContext = http }, f.Registry);
+        authorization.RequirePagePermission(f.DemoPage, granted);
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(f.DemoPage, denied));
+        Assert.Throws<UnauthorizedAccessException>(() => authorization.RequirePagePermission(f.DemoPage, "update"));
+        f.Row("yz_role_permission", 55)["permission_values"] = "[\"is_all\"]";
+        http.Items[typeof(AuthenticatedIdentity)] = await f.Identity();
+        authorization.RequirePagePermission(f.DemoPage, granted);
+        authorization.RequirePagePermission(f.DemoPage, denied);
+    }
+
     /// <summary>选中业务工作区仍按身份后台列角色；兼容项目列不会引入别的后台。</summary>
     [Fact]
     public async Task Roles_follow_principal_admin_instead_of_selected_workspace_or_compatibility_project()

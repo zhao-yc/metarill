@@ -25,7 +25,7 @@ internal static partial class OriginalUniappListRenderer
         }
         if (ImportRenderer.Enabled(page))
         {
-            markup.Append("<button size='mini' @click='initImport'>导入</button>");
+            markup.Append("<button size='mini' v-if=\"permissionVersion >= 0 && $yzp.hasPagePermission(page_sn, 'is_import')\" @click='initImport'>导入</button>");
             // 精度处理只用标准导入实际声明的列。保留无精度列页面的既有调用参数。
             var columns = ImportRenderer.Mode(page) == "custom" ? [] : ImportRenderer.Columns(page);
             var timeHeaders = columns.Where(column => column.Type == "TimeSpan?").Select(ImportRenderer.Header).ToArray();

@@ -23,7 +23,7 @@ public static class ExactDataManageIdentity
     /// <summary>每个操作独立决策；匹配字段和已认证后台声明不符时拒绝，不能换用请求字段或任意账号值。</summary>
     public static ExactDataManageValues Resolve(AuthenticatedIdentity identity,string pageId,string operation,string managerField)
     {
-        var action=operation switch{"list" or "detail" or "count" or "options"=>"is_query","create"=>"is_new","update"=>"is_update","delete"=>"is_delete","export"=>"is_export","copy" or "import"=>"is_all",_=>throw new UnauthorizedAccessException("操作类型无效。")};
+        var action=PagePermissionAction.ForOperation(operation)??throw new UnauthorizedAccessException("操作类型无效。");
         return ResolveRequired(identity,identity.ExactDataManagePermissions.Contains(pageId+":"+action),managerField);
     }
     /// <summary>调用方先校验固定页面/按钮绑定，再读取该按钮自己的窄匹配值，不复用页面query决策。</summary>

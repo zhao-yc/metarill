@@ -11,7 +11,7 @@ internal sealed class DevelopmentNavigation(MetadataCatalog metadata)
     public object Permissions(IRuntimeAuthorization authorization)
     {
         var actor = authorization.RequireActor();
-        var pages = metadata.ConfigPages.ToDictionary(page => page.Id, page => new[] { ("list", "is_query"), ("create", "is_new"), ("update", "is_update"), ("delete", "is_delete"), ("copy", "is_all"), ("import", "is_all"), ("export", "is_export") }.Where(item => Allowed(authorization, page.Id, item.Item1)).Select(item => item.Item2).Distinct().ToArray());
+        var pages = metadata.ConfigPages.ToDictionary(page => page.Id, page => new[] { ("list", "is_query"), ("create", "is_new"), ("update", "is_update"), ("delete", "is_delete"), ("copy", "is_copy"), ("import", "is_import"), ("export", "is_export") }.Where(item => Allowed(authorization, page.Id, item.Item1)).Select(item => item.Item2).ToArray());
         return new { isSuper = actor.IsAdministrator, pagePermissions = pages, buttonPermissions = Array.Empty<string>() };
     }
 

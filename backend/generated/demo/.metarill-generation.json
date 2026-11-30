@@ -30,7 +30,7 @@
     },
     {
       "path": "Services/DemoCustomerService.g.cs",
-      "sha256": "2bdaf205344d95f57b4352b26679e7c0ea1a1bfef49cd5245a40da108e11963d"
+      "sha256": "3be720def18d5bd013dcf9ef0e3bd5f84fc7b8579f5c1f24b1fc56aa8f364d4d"
     },
     {
       "path": "VOs/DemoCustomerPage2200000000000100020Vo.g.cs",
@@ -50,11 +50,11 @@
     },
     {
       "path": "frontend/pages/yzp/demo_customer-detail-2200000000000100020.vue",
-      "sha256": "141ae8e86b8d3031151d79806638d0416f2ee0789c4aa132d38f9b8ddd9fcbaf"
+      "sha256": "27c48e2b5dde48dbda0811dda82fb97aa889daa8de7635fc8162a3c784c9b524"
     },
     {
       "path": "frontend/pages/yzp/demo_customer-list-2200000000000100020.vue",
-      "sha256": "d99cbc6ed0e103c79a5f60bbbc4d7bed09161c6540f6a7875dfe86f0289520be"
+      "sha256": "74759189a3a64f2ed2511427385321661e1742128b4986b93d269daf12ba00bf"
     },
     {
       "path": "generation-capabilities.json",

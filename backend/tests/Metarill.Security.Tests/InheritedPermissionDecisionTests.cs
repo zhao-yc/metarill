@@ -52,6 +52,39 @@ public sealed class InheritedPermissionDecisionTests
         var catalog=Catalog(new PagePermissionInheritanceLink("100","200",PagePermissionInheritanceKind.Child));catalog=catalog with{Pages=catalog.Pages.Select(page=>page.Id=="100"?page with{CanUpdate=false}:page).ToArray()};
         var realm=Evaluate(catalog,[Role(5,1)],[Grant(5,"100","is_all")]);Assert.Contains("200:is_query",realm.Permissions);Assert.DoesNotContain("200:is_update",realm.Permissions);Assert.DoesNotContain("200:is_all",realm.Permissions);Assert.Contains("200:is_all",realm.InheritedAllPermissions);Assert.Contains("200:is_all",realm.ExactDataManagePermissions);
     }
+
+    /// <summary>复制和导入按独立动作授予、计算范围，仅从真实父页保留历史全功能继承。</summary>
+    [Theory]
+    [InlineData("copy", "is_copy", "is_import")]
+    [InlineData("import", "is_import", "is_copy")]
+    public void Separate_write_grants_keep_direct_and_legacy_parent_semantics(string operation, string action, string other)
+    {
+        var child = Catalog(new PagePermissionInheritanceLink("100", "200", PagePermissionInheritanceKind.Child));
+        var direct = Evaluate(child, [Role(5, 1)], [Grant(5, "200", action)]);
+        Assert.Contains("200:" + action, direct.Permissions);
+        Assert.DoesNotContain("200:" + other, direct.Permissions);
+        Assert.DoesNotContain("200:is_all", direct.Permissions);
+        Assert.True(PagePermissionAction.Has(Identity(direct), "200", action));
+        Assert.False(PagePermissionAction.Has(Identity(direct), "200", other));
+        Assert.True(ExactDataManageIdentity.Resolve(Identity(direct), "200", operation, "realName").IsRequired);
+
+        var parentOnly = Evaluate(child, [Role(5, 1)], [Grant(5, "100", action)]);
+        Assert.Contains("100:" + action, parentOnly.Permissions);
+        Assert.DoesNotContain("200:" + action, parentOnly.Permissions);
+
+        var legacy = Evaluate(child, [Role(5, 1)], [Grant(5, "100", "is_all")]);
+        Assert.Contains("200:" + action, legacy.Permissions);
+        Assert.True(ExactDataManageIdentity.Resolve(Identity(legacy), "200", operation, "realName").IsRequired);
+
+        var mixed = Evaluate(child, [Role(5, 1), Role(6, 0)], [Grant(5, "100", "is_all"), Grant(6, "200", action)]);
+        Assert.False(ExactDataManageIdentity.Resolve(Identity(mixed), "200", operation, "realName").IsRequired);
+        Assert.Contains("200:" + other, mixed.ExactDataManagePermissions);
+
+        var selection = Catalog(new PagePermissionInheritanceLink("100", "200", PagePermissionInheritanceKind.Selection));
+        Assert.DoesNotContain("200:" + action, Evaluate(selection, [Role(5, 1)], [Grant(5, "100", "is_all")]).Permissions);
+        var disabled = child with { Pages = child.Pages.Select(page => page.Id == "200" ? page with { CanCopy = false, CanImport = false } : page).ToArray() };
+        Assert.DoesNotContain("200:" + action, Evaluate(child, [Role(5, 1)], [Grant(5, "200", action)], disabled).Permissions);
+    }
     /// <summary>当前目录只能收紧已发布的边/归属/开关；新增、重绑、跨后台均不能获得继承。</summary>
     [Theory]
     [InlineData("deleted")][InlineData("new")][InlineData("rebound")][InlineData("foreign")][InlineData("disabled")][InlineData("unpublished-action")]

@@ -12,8 +12,11 @@ internal sealed class DevelopmentNavigation(MetadataCatalog metadata,IHttpContex
     public object Permissions(IRuntimeAuthorization authorization)
     {
         var actor = authorization.RequireActor();
-        var pages = metadata.ConfigPages.ToDictionary(page => page.Id, page => new[] { ("list", "is_query"), ("create", "is_new"), ("update", "is_update"), ("delete", "is_delete"), ("copy", "is_all"), ("import", "is_all"), ("export", "is_export") }.Where(item => Allowed(authorization, page.Id, item.Item1)).Select(item => item.Item2).Distinct().ToArray());
         var identity=Identity();
+        var pages = metadata.ConfigPages.ToDictionary(page => page.Id, page =>
+            new[] { "list", "create", "update", "delete", "copy", "import", "export" }
+                .Where(operation => Allowed(authorization, page.Id, operation)).Select(operation => PagePermissionAction.ForOperation(operation)!)
+                .Concat(identity?.Permissions.Contains(page.Id + ":is_all") == true ? ["is_all"] : []).ToArray());
         return new { isSuper = identity?.IsRealmSuper ?? actor.IsAdministrator, pagePermissions = pages, buttonPermissions = identity?.ButtonIds.ToArray() ?? Array.Empty<string>() };
     }
 

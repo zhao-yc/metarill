@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Runtime.Metadata;
 using Microsoft.AspNetCore.Http;
@@ -82,9 +83,12 @@ public sealed class HttpRuntimeAuthorization : IRuntimeAuthorization, ISecurityI
         if(registry.Platform.ConfigPages.Any(p=>p.Id==pageId)&&!safety)throw new UnauthorizedAccessException("平台配置需要平台管理员权限。");
         if(table?.Extra.TryGetValue("scopeKind",out var scope)==true&&scope.GetString()=="global")throw new UnauthorizedAccessException("全局目录需要管理员权限。");
         if((!safety&&page.YzProjectId!=identity.Actor.ProjectId)||page.YzProjectId!=identity.PrincipalProjectId||page.YzAdminTypeId!=identity.PrincipalAdminTypeId)throw new UnauthorizedAccessException("无此页面访问权限。");
-        var action=operation switch{"list" or "detail" or "count" or "options"=>"is_query","create"=>"is_new","update"=>"is_update","delete"=>"is_delete","export"=>"is_export","copy" or "import"=>"is_all",_=>throw new UnauthorizedAccessException("操作类型无效。")};
-        var permissions=fileSource?identity.FileQueryPermissions??identity.Permissions:identity.Permissions;
-        if(!permissions.Contains(pageId+":"+action)&&!permissions.Contains(pageId+":is_all")&&!(action=="is_all"&&!fileSource&&identity.InheritedAllPermissions.Contains(pageId+":is_all")))throw new UnauthorizedAccessException("无此操作权限。");
+        var action=PagePermissionAction.ForOperation(operation)??throw new UnauthorizedAccessException("操作类型无效。");
+        if(PagePermissionAction.IsSeparateWrite(action) &&
+            (table is null || !PageExcelPolicy.SupportsRecordTransfer(table) ||
+                !(action=="is_copy" ? page.IsCopy==1 : PageExcelPolicy.CanImport(page))))
+            throw new UnauthorizedAccessException("当前页面未开放此操作。");
+        if(!PagePermissionAction.Has(identity,pageId,action,fileSource))throw new UnauthorizedAccessException("无此操作权限。");
     }
     public RuntimeActor RequireAdministrator()
     {

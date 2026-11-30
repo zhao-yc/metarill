@@ -1,5 +1,5 @@
 /** V8 独立授权的公共前端协议，不读取平台专用元数据或自行判断授权。 */
-export const PERMISSION_ACTIONS = { is_query: '查看', is_new: '新增', is_update: '修改', is_delete: '删除', is_export: '导出', is_all: '全功能（兼容）' }
+export const PERMISSION_ACTIONS = { is_query: '查看', is_new: '新增', is_update: '修改', is_delete: '删除', is_export: '导出', is_copy: '复制', is_import: '导入', is_all: '全功能（兼容）' }
 
 /** 去重并稳定排序，用字符串保留长标识，避免勾选顺序导致虚假的未保存状态。 */
 function ids(values) { return [...new Set((Array.isArray(values) ? values : []).map(String))].sort() }
@@ -44,7 +44,7 @@ export function changePermissionGrant(grants, type, id, value) {
 	return next
 }
 
-/** 全功能值展示该页所有普通动作，但复制/导入所需的 is_all 必须单独明确授权。 */
+/** 全功能展示该页所有已开放动作，单项勾选保持独立。 */
 export function selectedPageActions(grants, page) {
 	const values = grants.pagePermissions && grants.pagePermissions[String(page.id)] || []
 	return values.includes('is_all') ? (page.actions || []).filter(action => action !== 'is_all') : values
