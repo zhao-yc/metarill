@@ -11,10 +11,10 @@ internal static class AgentRecordValues
     private static readonly ConcurrentDictionary<Type,IReadOnlyDictionary<string,PropertyInfo>> Properties=new();
     /// <summary>别名来自冻结目录，属性必须来自已验证的实际生成实体。</summary>
     internal static IReadOnlyDictionary<string,object?> Read(object record,Type entityType,IReadOnlyDictionary<string,string> names,
-        IEnumerable<string> fields,IReadOnlyDictionary<string,bool> arrayColumns)
+        IEnumerable<string> fields,AgentPublishedPage page)
     {
         var needed=fields.Select(field=>field.Split('.')[0]).Distinct(StringComparer.Ordinal).ToArray();var values=new Dictionary<string,object?>(StringComparer.Ordinal);
-        if(!needed.Any(names.ContainsKey))return values;
+        if(!needed.Any(name=>names.ContainsKey(name)||page.RecordConstantDisplays.ContainsKey(name)))return values;
         var properties=Properties.GetOrAdd(entityType,static type=>
         {
             var result=new Dictionary<string,PropertyInfo>(StringComparer.Ordinal);
@@ -28,22 +28,37 @@ internal static class AgentRecordValues
             return result;
         });
         foreach(var name in needed)
-            if(names.TryGetValue(name,out var physical))
+        {
+            var display = page.RecordConstantDisplays.TryGetValue(name,out var physical);
+            if(!display&&!names.TryGetValue(name,out physical))continue;
+            if(!properties.TryGetValue(physical!,out var property))
+                throw new InvalidOperationException("规则字段缺少实际生成属性，请成套再生成。");
+            var stored=ReadStoredValue(record,property,physical!,page.RecordArrayColumns);
+            if(display)
             {
-                if(!properties.TryGetValue(physical,out var property))throw new InvalidOperationException("规则字段缺少实际生成属性，请成套再生成。");
-                if(record is IGeneratedRuleRecord loaded)
-                {
-                    if(loaded.TryGetLoadedRuleValue(physical,out var value)){values[name]=value;continue;}
-                    if(loaded.RequiresLoadedRuleValue(physical))throw new NotSupportedException("规则引用尚未装载的派生字段，未执行写入。");
-                }
-                if(property.GetCustomAttribute<FreeSql.DataAnnotations.ColumnAttribute>()?.IsIgnore==true)throw new NotSupportedException("规则引用尚未装载的派生字段，未执行写入。");
-                var stored = property.GetValue(record);
-                // 物理数组取和原页面相同的类型；已装载的派生规则值由生成读取计划提供。
-                values[name] = stored is string text && arrayColumns.TryGetValue(physical, out var legacyMedia)
-                    ? legacyMedia ? LegacyMediaValue.Project(text) : RequiredFieldValue.VisibilityArray(text)
-                    : stored;
+                if(record is not IGeneratedRuleDisplay labels || !labels.TryFormatRuleDisplay(physical!,stored,out var label))
+                    throw new NotSupportedException("记录缺少已发布的常量显示映射，请成套再生成。");
+                stored=label;
             }
+            values[name]=stored;
+        }
         return values;
+    }
+
+    /// <summary>派生选值必须来自同一记录快照，物理属性不能冒充逻辑值。</summary>
+    private static object? ReadStoredValue(object record,PropertyInfo property,string physical,IReadOnlyDictionary<string,bool> arrayColumns)
+    {
+        if(record is IGeneratedRuleRecord loaded)
+        {
+            if(loaded.TryGetLoadedRuleValue(physical,out var value))return value;
+            if(loaded.RequiresLoadedRuleValue(physical))throw new NotSupportedException("规则引用尚未装载的派生字段，未执行写入。");
+        }
+        if(property.GetCustomAttribute<FreeSql.DataAnnotations.ColumnAttribute>()?.IsIgnore==true)
+            throw new NotSupportedException("规则引用尚未装载的派生字段，未执行写入。");
+        var stored=property.GetValue(record);
+        return stored is string text && arrayColumns.TryGetValue(physical,out var legacyMedia)
+            ? legacyMedia ? LegacyMediaValue.Project(text) : RequiredFieldValue.VisibilityArray(text)
+            : stored;
     }
 
     /// <summary>只读按详情回显解释日期；点路径只解码已发布 JSON 列。普通按钮显示仍使用直接装载的值。</summary>
@@ -54,7 +69,8 @@ internal static class AgentRecordValues
         foreach (var group in fields.GroupBy(field => field.Split('.')[0],StringComparer.Ordinal))
         {
             var root = group.Key;
-            if (!names.TryGetValue(root,out var physical) || !values.TryGetValue(root,out var value)) continue;
+            if (page.RecordConstantDisplays.ContainsKey(root) ||
+                !names.TryGetValue(root,out var physical) || !values.TryGetValue(root,out var value)) continue;
 
             object? projected;
             if (value is DateTime calendar)

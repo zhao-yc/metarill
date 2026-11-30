@@ -59,9 +59,16 @@ internal static partial class BackendRenderer
     /// <summary>根据物理字段生成持久化实体。</summary>
     private static string Entity(GenerationModel model, TableModel table)
     {
+        var displays = RuleRecordDisplays(model, table);
+        var hasRuleRecord = RuleRecordEntity(model, table);
+        var contracts = new List<string>();
+        if (hasRuleRecord) contracts.Add("global::Metarill.Core.Contracts.IGeneratedRuleRecord");
+        if (displays.Length > 0) contracts.Add("global::Metarill.Core.Contracts.IGeneratedRuleDisplay");
+        var interfaces = contracts.Count == 0 ? "" : " : " + string.Join(", ", contracts);
         var result = new StringBuilder(CSharpGenerator.Header).AppendLine("using FreeSql.DataAnnotations;").AppendLine("using System.Text.Json.Serialization;")
+            .Append(displays.Length == 0 ? "" : "using System.Globalization;" + Environment.NewLine)
             .AppendLine($"namespace {model.Namespace}.Generated.Entities;").AppendLine($"[global::FreeSql.DataAnnotations.TableAttribute(Name = {Literal(table.Source.TableName)})]")
-            .AppendLine($"public partial class {table.Name}{(RuleRecordEntity(model,table)?" : global::Metarill.Core.Contracts.IGeneratedRuleRecord":"")}").AppendLine("{");
+            .AppendLine($"public partial class {table.Name}{interfaces}").AppendLine("{");
         foreach (var column in table.Columns)
         {
             if(NonRedundantReadCompilation.Requires(model,table)&&!NonRedundantReadCompilation.Physical(model,table,column))result.AppendLine($"    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = {Literal(column.Source.ColumnName)}, IsIgnore = true)]");
@@ -70,7 +77,8 @@ internal static partial class BackendRenderer
             result.AppendLine($"    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute({Literal(column.JsonName)})]")
                 .AppendLine($"    public {(column.Type is "DateTime?" or "TimeSpan?" ? "global::System."+column.Type : column.Type)} {column.Property} {{ get; set; }}");
         }
-        if(RuleRecordEntity(model,table))result.Append(RuleRecordEntityState(model,table));
+        if (hasRuleRecord) result.Append(RuleRecordEntityState(model,table));
+        if (displays.Length > 0) result.Append(RuleRecordDisplayConversion(displays));
         return result.AppendLine("}").ToString();
     }
     /// <summary>生成只接受页面可写字段的请求。</summary>

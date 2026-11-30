@@ -23,6 +23,7 @@ public sealed class OriginalVisibilityGenerationTests
         catalog.ConfigPageColumns.Add(status);
         catalog.ConfigColumns.Single(column => column.Id == "13").Extra["visibleCondition"] =
             JsonSerializer.SerializeToElement("""{"conditions":[{"field":"statusShow","operator":"in","valueList":["启用","7"]}]}""");
+        page.Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement("statusShow === '启用'");
         var remark = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "13");
         remark.IsRequired = 1;
         remark.Extra["detailGroupKey"] = JsonSerializer.SerializeToElement("review");

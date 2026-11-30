@@ -577,7 +577,8 @@ internal static class ReadProjectionCompilation
             try
             {
                 if (PageReadOnlyCompilation.Compile(page) is {} condition)
-                    foreach(var column in condition.Dependencies)Add(column,"页面及主子只读条件",false);
+                    foreach(var column in condition.Dependencies)
+                        Add(column,"页面及主子只读条件",condition.ConstantDisplays.Contains(column.JsonName+"Show"));
             }
             catch (InvalidOperationException error) { Gap("", error.Message); }
             foreach (var column in page.DetailColumns)

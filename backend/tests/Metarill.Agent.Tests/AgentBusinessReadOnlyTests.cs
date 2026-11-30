@@ -9,6 +9,43 @@ namespace Metarill.Agent.Tests;
 
 public sealed partial class AgentBusinessActionTests
 {
+    /// <summary>按钮发布标签以真实物理选值为准，缺旧映射不得被误作空值。</summary>
+    [Fact]
+    public async Task Published_constant_label_uses_the_real_physical_record()
+    {
+        const string rule = """{"conditions":[{"field":"statusShow","operator":"ne","value":"阻止"}]}""";
+        using var fixture = new Fixture("writable", rule: rule, readOnly: "statusShow === '锁定'", constantVisible: true);
+        fixture.Authorization.AllowPage = true;
+        var context = fixture.Context("Preview");
+        var handler = new WebHandler();
+        var executor = new OriginalBusinessButtonExecutor(fixture.Resources,fixture.Authorization,fixture.Services,
+            fixture.Services.GetRequiredService<IActionDescriptorCollectionProvider>(),[handler],fixture.Guard);
+        var request = new OriginalBusinessButtonRequest("31","7",JsonSerializer.SerializeToElement(new{id="7",statusShow="允许"}));
+        Task ValidateAgent()=>fixture.Catalog.ValidateActionInvocationAsync("action:fixture.preview",context,Encoding.UTF8.GetBytes("""{"recordKey":7}"""));
+        fixture.Reader.Row.Status = 9007199254740993L;
+        await Assert.ThrowsAsync<BusinessRuleException>(()=>executor.ExecuteAsync(request,context));
+        await Assert.ThrowsAsync<BusinessRuleException>(ValidateAgent);
+        Assert.Equal(0,handler.Calls);
+        Assert.Equal(0,fixture.Guard.Calls);
+
+        fixture.Reader.Row.Status = 9007199254740992L;
+        fixture.Reader.Row.HasDisplayMapping = false;
+        await Assert.ThrowsAsync<NotSupportedException>(ValidateAgent);
+        Assert.Equal(0,fixture.Guard.Calls);
+        fixture.Reader.Row.HasDisplayMapping = true;
+        await ValidateAgent();
+        await executor.ExecuteAsync(request,context);
+        Assert.Equal(1,handler.Calls);
+    }
+
+    /// <summary>关闭了页面发布的常量名称不能作为空值触发按钮。</summary>
+    [Fact]
+    public void Hidden_constant_label_does_not_publish_blank_business_rule()
+    {
+        using var fixture=new Fixture(rule:"""{"conditions":[{"field":"statusShow","operator":"isBlank"}]}""",constantVisible:false);
+        Assert.Null(fixture.Resources.AgentCatalog.FindButton("31"));
+    }
+
     /// <summary>原功能按钮必须从已授权的真实 Web 进入，不取得记录读取器，并拒绝伪造业务 ID。</summary>
     [Fact]
     public async Task Function_form_web_button_uses_the_registered_handler_without_loading_a_record()

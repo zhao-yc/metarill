@@ -108,6 +108,19 @@ if (process.argv[3] === 'constant-display') {
       assert.deepEqual(detail.state.visibleDetailGroups.map(group => group.key), visible ? ['review'] : [])
       assert.equal(detail.state.entity.statusShow, '停用', '规则不得修改回显字段')
     }
+    assert.equal(detail.state.readOnlyCondition, false)
+    detail.state.entity.statusShow = '启用'
+    await detail.flush()
+    assert.equal(detail.state.readOnlyCondition, true, '沿原详情回显执行只读表达式')
+    const beforeSave = detail.requests.length
+    await detail.state.saveEntity()
+    assert.equal(detail.requests.length, beforeSave)
+    delete detail.state.entity.statusShow
+    await detail.flush()
+    assert.equal(detail.state.readOnlyCondition, true, '现有记录缺少实际回显时保持只读')
+    detail.state.entity.statusShow = null
+    await detail.flush()
+    assert.equal(detail.state.readOnlyCondition, false, '明确空标签按规则处理')
     const matches = (type, value, choices, expected) => real.isColumnVisible({
       visibleCondition: { conditions: [{ field: 'statusShow', value: expected }] },
       constantDisplayFields: { statusShow: { field: 'status', type, choices } }

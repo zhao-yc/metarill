@@ -33,7 +33,7 @@ internal sealed record AgentRecordWriteBinding(AgentPublishedPage Page,string Op
         var reader=access.ServiceType.GetMethod(access.ReadMethod,BindingFlags.Instance|BindingFlags.Public,[typeof(long),typeof(string),typeof(string),typeof(RuntimeActor),typeof(IRuntimeAuthorization),typeof(CancellationToken)]);
         if(reader is null||reader.ReturnType!=typeof(Task<>).MakeGenericType(access.EntityType))return null;
         ReadOnlyConditionRule condition;try{condition=ReadOnlyConditionRule.Compile(page.ReadOnlyCondition);}catch(ArgumentException){return null;}
-        if(condition.Fields.Any(field=>!page.RecordNames.ContainsKey(field.Split('.')[0])))return null;
+        if(condition.Fields.Any(field=>!page.BindsReadOnlyField(field)))return null;
         var parameters=action.Parameters.OfType<ControllerParameterDescriptor>().Where(value=>value.ParameterType!=typeof(CancellationToken)&&value.BindingInfo?.BindingSource!=BindingSource.Services).ToArray();
         var parents=parameters.Where(value=>value.Name=="parentId").ToArray();
         if(parents.Length>1||parents.Any(value=>value.ParameterType!=typeof(string)||value.BindingInfo?.BindingSource!=BindingSource.Query))return null;
@@ -80,7 +80,7 @@ internal sealed record AgentRecordWriteBinding(AgentPublishedPage Page,string Op
         try
         {
             var names=Page.RecordNames!;
-            var values=AgentRecordValues.Read(record,Access.EntityType,names,Condition.Fields,Page.RecordArrayColumns);
+            var values=AgentRecordValues.Read(record,Access.EntityType,names,Condition.Fields,Page);
             if(Condition.IsReadOnly(AgentRecordValues.ForReadOnly(values,names,Condition.Fields,Page,options)))throw new AgentTaskException("YZP_CAPABILITY_DENIED","当前记录为只读，不能修改、删除或复制。",403,"not_applied","fix_request");
         }
         catch(Exception error)when(error is ArgumentException or NotSupportedException or InvalidOperationException)

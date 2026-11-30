@@ -417,7 +417,7 @@ namespace Metarill.Agent.Tests
             internal readonly ServiceProvider Services;
             internal readonly AgentCapabilityCatalog Catalog;
             private readonly IActionDescriptorCollectionProvider actions;
-            internal Fixture(string variant = "", AgentTaskStore? tasks = null,string? rule=null,string? readOnly=null)
+            internal Fixture(string variant = "", AgentTaskStore? tasks = null,string? rule=null,string? readOnly=null,bool? constantVisible=null)
             {
                 Metadata = new() { YzProjectId = "100", ConfigTables = [new() { Id = "11", TableName = "action_fixture", IsFunctionTable = variant == "function" ? 1 : 0, YzProjectId = variant == "table-foreign" ? "200" : "100" }],
                     ConfigPages = [new() { Id = "21", Name = "合同", ConfigTableId = "11", YzProjectId = variant == "page-foreign" ? "200" : "100", WhereSql = variant == "parent" ? "parent_id=@parentId" : "" }] };
@@ -429,6 +429,13 @@ namespace Metarill.Agent.Tests
                 Metadata.ConfigColumns.Add(new(){Id="40",ConfigTableId="11",ColumnName="gallery_images",LogicalType="string",ControlKind="MultiImage",YzProjectId="100"});
                 Metadata.ConfigColumns.Add(new(){Id="41",ConfigTableId="11",ColumnName="selected_ids",LogicalType="string",ControlKind="MultiCheckBoxDatabase",YzProjectId="100"});
                 Metadata.ConfigColumns.Add(new(){Id="42",ConfigTableId="11",ColumnName="billing_month",LogicalType="date",ControlKind="month",YzProjectId="100"});
+                if(constantVisible is {} visible)
+                {
+                    Metadata.ConfigColumns.Add(new(){Id="43",ConfigTableId="11",ColumnName="status",LogicalType="int64",
+                        ControlKind="ConstList",ControlDetail="锁定|9007199254740993,允许|9007199254740992",YzProjectId="100"});
+                    Metadata.ConfigPageColumns.Add(new(){Id="2143",ConfigPageId="21",ConfigColumnId="43",IsShow=visible?1:0,IsEdit=0,YzProjectId="100"});
+                    if(visible)Metadata.ConfigColumns.Add(new(){Id="44",ConfigTableId="11",ColumnName="status_show",YzProjectId="100"});
+                }
                 Metadata.ConfigPageColumns.Add(new(){Id="2142",ConfigPageId="21",ConfigColumnId="42",IsShow=1,YzProjectId="100"});
                 Metadata.ConfigPageColumns.Add(new(){Id="2140",ConfigPageId="21",ConfigColumnId="40",IsShow=1,YzProjectId="100"});
                 Metadata.ConfigPageColumns.Add(new(){Id="2141",ConfigPageId="21",ConfigColumnId="41",IsShow=1,YzProjectId="100"});
@@ -482,7 +489,7 @@ namespace Metarill.Agent.Tests
         public Task<ActionFixtureEntity?> ReadButtonRecord21Async(long id, string? parent, string button, RuntimeActor actor, CancellationToken cancellationToken)
         { Calls++; Id = id; Parent = parent; Button = button; Actor = actor; if (Deny) throw new SecurityException("真实记录拒绝"); return Task.FromResult(Visible ? Row : null); }
     }
-    public sealed class ActionFixtureEntity
+    public sealed class ActionFixtureEntity : IGeneratedRuleDisplay
     {
         [JsonPropertyName("id")]public long Id{get;set;}=7;
         [JsonPropertyName("realName")][FreeSql.DataAnnotations.Column(Name="real_name")]public string? RealName{get;set;}="允许";
@@ -493,6 +500,17 @@ namespace Metarill.Agent.Tests
         [JsonPropertyName("computedName")][FreeSql.DataAnnotations.Column(Name="computed_name",IsIgnore=true)]public string? ComputedName{get;set;}
         [JsonPropertyName("hTTPStatus")][FreeSql.DataAnnotations.Column(Name="HTTP_status")]public string? HTTPStatus{get=>RealName;set=>RealName=value;}
         [JsonPropertyName("billingMonth")][FreeSql.DataAnnotations.Column(Name="billing_month")]public DateTime? BillingMonth{get;set;}
+        [JsonPropertyName("status")]public long? Status{get;set;}
+        [JsonPropertyName("statusShow")][FreeSql.DataAnnotations.Column(Name="status_show")]public string StatusShowStorage=>"允许";
+        internal bool HasDisplayMapping { get; set; } = true;
+        bool IGeneratedRuleDisplay.TryFormatRuleDisplay(string physicalColumn, object? value, out string? display)
+        {
+            display = null;
+            if (!HasDisplayMapping || physicalColumn != "status") return false;
+            display = (long?)value switch { 9007199254740993L => "锁定", 9007199254740992L => "允许",
+                var number => number?.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            return true;
+        }
         public string Unpublished=>throw new InvalidOperationException("规则不得读取未发布属性。");
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

@@ -27,7 +27,15 @@ public sealed record AgentPublishedPage(string ProjectId, string Id, string Name
     internal IReadOnlySet<string> RecordJsonColumns { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlySet<string> RecordMonthColumns { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlyDictionary<string, bool> RecordArrayColumns { get; init; } = FrozenDictionary<string, bool>.Empty;
+    internal IReadOnlyDictionary<string,string> RecordConstantDisplays { get; init; } = FrozenDictionary<string,string>.Empty;
     internal IReadOnlySet<string> ButtonJsonColumns { get; init; } = FrozenSet<string>.Empty;
+
+    /// <summary>显示名是页级可读的标量，原实体属性继续通过既有绑定解析。</summary>
+    internal bool BindsReadOnlyField(string field)
+    {
+        var root=field.Split('.')[0];
+        return RecordConstantDisplays.ContainsKey(root) ? root==field : RecordNames?.ContainsKey(root)==true;
+    }
 }
 
 /// <summary>按钮路径、确认与可见规则来自发布快照，不能被调用方元数据或请求覆盖。</summary>
@@ -65,6 +73,13 @@ public sealed class AgentHostCatalog
             var visibleFieldIds = fields.Where(IsVisibleRecordField).Select(field => field.ConfigColumnId).ToHashSet(StringComparer.Ordinal);
             var tableColumns = catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id &&
                 !ExactDataManageValues.IsSensitiveField(column.ColumnName)).ToArray();
+            var visibleColumns=tableColumns.Where(column=>visibleFieldIds.Contains(column.Id)||column.ColumnName=="id").ToArray();
+            var visibleNames=visibleColumns.SelectMany(RecordFieldNames).ToHashSet(StringComparer.Ordinal);
+            var constantDisplays = visibleColumns.Where(column => table.IsFunctionTable != 1 && column.IsVirtualColumn == 0 &&
+                    (column.ControlKind is "ConstList" or "ConstDownList"))
+                .GroupBy(column=>GeneratedRecordJsonName(column.ColumnName)+"Show",StringComparer.Ordinal)
+                .Where(group=>!visibleNames.Contains(group.Key)&&group.Count()==1)
+                .ToFrozenDictionary(group=>group.Key,group=>group.Single().ColumnName,StringComparer.Ordinal);
             var arrayColumns = tableColumns.Where(column => column.IsVirtualColumn == 0 &&
                 ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind))
                 .ToFrozenDictionary(column => column.ColumnName, column => ArrayFieldControl.IsLegacyMedia(column.ControlKind), StringComparer.Ordinal);
@@ -84,6 +99,7 @@ public sealed class AgentHostCatalog
                 RecordMonthColumns = tableColumns.Where(column => column.ControlKind is "month" or "Month")
                     .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
                 RecordArrayColumns = arrayColumns,
+                RecordConstantDisplays = constantDisplays,
                 ButtonJsonColumns = jsonColumns.Where(column => visibleFieldIds.Contains(column.Id) && column.IsVirtualColumn == 0 &&
                         column.ControlKind is not ("Image" or "MultiImage" or "Upload" or "Video"))
                     .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
@@ -131,7 +147,13 @@ public sealed class AgentHostCatalog
         }
         catch(ArgumentException){return null;}
         var names=page.RecordNames;if(names is null)return null;
-        if(readOnly is not null&&readOnly.Fields.Any(field=>!names.ContainsKey(field.Split('.')[0])))return null;
+        if(readOnly is not null&&readOnly.Fields.Any(field=>!page.BindsReadOnlyField(field)))return null;
+        // 已知常量的隐藏标签不得被当成空值，从而意外命中按钮判空规则。
+        var unavailableDisplays = catalog.ConfigColumns.Where(column => column.ConfigTableId == page.TableId &&
+                column.ControlKind is "ConstList" or "ConstDownList")
+            .Select(column => GeneratedRecordJsonName(column.ColumnName)+"Show")
+            .Where(field => !names.ContainsKey(field) && !page.RecordConstantDisplays.ContainsKey(field)).ToHashSet(StringComparer.Ordinal);
+        if(rule.Fields.Any(unavailableDisplays.Contains))return null;
         // Web 和 Agent 使用同一发布绑定，只按实际页面开放的 JSON 列解释点路径。
         var jsonFields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in rule.Fields.Where(value => value.Contains('.')))
@@ -202,11 +224,13 @@ public sealed class AgentHostCatalog
         catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException){return null;}
         // 与生成实体使用同一隐式关系列展开；国家等逻辑祖先不能因未显式配置而从规则目录消失。
         foreach(var column in columns)
-            foreach(var name in new[]{column.ColumnName,JsonName(column.ColumnName),GeneratedRecordJsonName(column.ColumnName),
-                MetadataNames.OriginalRuleFieldName(column.ColumnName)})
+            foreach(var name in RecordFieldNames(column))
             {if(names.TryGetValue(name,out var previous)&&previous!=column.ColumnName)return null;names[name]=column.ColumnName;}
         return names.ToFrozenDictionary(StringComparer.Ordinal);
     }
+    /// <summary>常量显示别名不能覆盖本页已发布的实体字段名。</summary>
+    private static string[] RecordFieldNames(ColumnMetadata column) => [column.ColumnName, JsonName(column.ColumnName),
+        GeneratedRecordJsonName(column.ColumnName), MetadataNames.OriginalRuleFieldName(column.ColumnName)];
     /// <summary>按钮字段同时兼容原命名与生成器Pascal/Camel规则；最终属性按真实Column.Name绑定。</summary>
     private static string GeneratedRecordJsonName(string name)
     {

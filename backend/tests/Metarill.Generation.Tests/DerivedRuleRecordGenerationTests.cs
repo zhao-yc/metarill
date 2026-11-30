@@ -30,11 +30,18 @@ public sealed partial class DerivedRuleRecordGenerationTests
     [InlineData(true,false,true)][InlineData(true,true,true)]
 
     public async Task Actual_generated_rule_record_loads_derived_values_in_one_snapshot_and_preserves_scope(
-        bool derivedScope,bool webWithoutParent,bool scopeTarget,bool javaName=false,bool parentInLiteral=false)
+        bool derivedScope,bool webWithoutParent,bool scopeTarget,bool javaName=false,bool parentInLiteral=false,bool constantDisplay=false)
     {
         var catalog=ExactDataManageGenerationTests.Catalog(true);var page=catalog.ConfigPages.Single(page=>page.Id=="101");
         page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement("customerNotes == '禁止'");page.Extra["isUpdate"]=JsonSerializer.SerializeToElement(1);page.IsDelete=1;page.IsCopy=1;
         var ruleColumn=javaName?"customer_NOTES":"customer_notes";
+        if(constantDisplay)
+        {
+            var label=catalog.ConfigColumns.Single(column=>column.ConfigTableId=="1"&&column.ColumnName==ruleColumn);
+            label.ControlKind="ConstDownList";
+            label.ControlDetail="锁定|禁止,其它条件阻止|审计,允许|允许";
+            page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement("customerNotesShow === '锁定'");
+        }
         if(javaName)
         {
             catalog.ConfigColumns.Single(column=>column.ConfigTableId=="1"&&column.ColumnName=="customer_notes").ColumnName=ruleColumn;
@@ -60,7 +67,8 @@ public sealed partial class DerivedRuleRecordGenerationTests
         page.WhereSql+=(string.IsNullOrWhiteSpace(page.WhereSql)?"":" AND ")+"private_payload IS NOT NULL";
         if(parentInLiteral)
             page.WhereSql+=" AND name <> '提醒''@parentId'";
-        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="86000",configPageId=page.Id,yzProjectId=catalog.YzProjectId,actionType=1,name="规则记录",sql="/admin/custom/derived-rule/probe",visibleScheme="VisibleWhenWritable"}));
+        var buttonRule=constantDisplay ? """{"conditions":[{"field":"customerNotesShow","operator":"ne","value":"其它条件阻止"}]}""" : "";
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="86000",configPageId=page.Id,yzProjectId=catalog.YzProjectId,actionType=1,name="规则记录",sql="/admin/custom/derived-rule/probe",visibleScheme="VisibleWhenWritable",visibleRuleJson=buttonRule}));
         var model=GenerationModel.Create(catalog,"Example.DerivedRule");var table=model.Tables.Single(table=>table.Source.Id=="1");
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-derived-rule");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
@@ -115,7 +123,8 @@ public sealed partial class DerivedRuleRecordGenerationTests
             var definitions=new ServiceCollection();definitions.AddLogging();definitions.AddControllers().AddApplicationPart(assembly).AddJsonOptions(options=>JsonDefaults.CopyTo(options.JsonSerializerOptions));definitions.AddSingleton<IAgentHostResources>(new Resources(catalog));definitions.AddSingleton<IRuntimeAuthorization>(authorization);definitions.AddSingleton(serviceType,service);definitions.AddSingleton<GeneratedCapabilityIndex>();definitions.AddSingleton<AgentCapabilityCatalog>();var handler=new RuleHandler();var guard=new RuleExecutionGuard();definitions.AddSingleton<IOriginalBusinessButtonHandler>(handler);definitions.AddSingleton<Metarill.Core.Persistence.IBusinessButtonExecutionGuard>(guard);definitions.AddSingleton<Metarill.Runtime.Security.ISecurityIdentityAccessor>(new RuleIdentity(new(actor,new HashSet<string>(),20,null)));definitions.AddSingleton<OriginalBusinessButtonExecutor>();using var services=definitions.BuildServiceProvider();
             var update=services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items.OfType<ControllerActionDescriptor>().Single(action=>action.ControllerTypeInfo.Assembly==assembly&&action.AttributeRouteInfo?.Template?.EndsWith("/101/update",StringComparison.Ordinal)==true);
             var context=new DefaultHttpContext{RequestServices=services};context.Request.Method="POST";context.Request.ContentType="application/json";context.Request.Path="/"+update.AttributeRouteInfo!.Template;if(!parentInLiteral)context.Request.QueryString=new("?parentId=71");context.SetEndpoint(new Endpoint(_=>Task.CompletedTask,new EndpointMetadataCollection(update),"实际生成更新"));
-            authorization.Operation="update";var capabilities=services.GetRequiredService<AgentCapabilityCatalog>();var body=Encoding.UTF8.GetBytes("{\"id\":\"9007199254740993\",\"customerNotes\":\"允许\"}");
+            authorization.Operation="update";var capabilities=services.GetRequiredService<AgentCapabilityCatalog>();
+            var body=Encoding.UTF8.GetBytes("""{"id":"9007199254740993","customerNotes":"允许","customerNotesShow":"允许"}""");
             var denied=await Assert.ThrowsAsync<AgentTaskException>(()=>capabilities.ValidateRecordWriteInvocationAsync("page:101:update",context,body));Assert.Equal("YZP_CAPABILITY_DENIED",denied.Code);Assert.Equal("not_applied",denied.Outcome);
             var action=services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items.OfType<ControllerActionDescriptor>().Single(action=>action.MethodInfo.GetCustomAttribute<AgentActionAttribute>()?.Id=="derived-rule-probe");
             var actionContext=new DefaultHttpContext{RequestServices=services};actionContext.Request.Method="POST";actionContext.Request.Path="/"+action.AttributeRouteInfo!.Template;actionContext.Request.ContentType="application/json";if(!parentInLiteral)actionContext.Request.QueryString=new("?parentId=71");actionContext.SetEndpoint(new Endpoint(_=>Task.CompletedTask,new EndpointMetadataCollection(action),"真实显式动作"));
@@ -140,8 +149,19 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 finally { session.Orm.Aop.CurdBefore -= ParentQuery; }
             }
             Assert.Equal(0,guard.Calls);Assert.Equal(0,handler.Calls);
-            var original=new OriginalBusinessButtonRequest("86000",Transport.Id.ToString(),JsonSerializer.SerializeToElement(new{id=Transport.Id.ToString(),customerNotes="允许"}));var web=services.GetRequiredService<OriginalBusinessButtonExecutor>();
+            var original=new OriginalBusinessButtonRequest("86000",Transport.Id.ToString(),JsonSerializer.SerializeToElement(new{id=Transport.Id.ToString(),customerNotes="允许",customerNotesShow="允许"}));var web=services.GetRequiredService<OriginalBusinessButtonExecutor>();
             if(webWithoutParent)await Assert.ThrowsAsync<BusinessRuleException>(()=>web.ExecuteAsync(original,context));else await Assert.ThrowsAsync<NotSupportedException>(()=>web.ExecuteAsync(original,context));Assert.Equal(0,guard.Calls);Assert.Equal(0,handler.Calls);
+            if(constantDisplay)
+            {
+                transport.DerivedValue="审计";
+                await capabilities.ValidateRecordWriteInvocationAsync("page:101:update",context,body);
+                var webError=await Assert.ThrowsAsync<BusinessRuleException>(()=>web.ExecuteAsync(original,context));
+                var agentError=await Assert.ThrowsAsync<BusinessRuleException>(ValidateAction);
+                Assert.Equal(webError.Message,agentError.Message);
+                Assert.Contains("不允许执行该按钮",webError.Message);
+                Assert.Equal(0,guard.Calls);
+                Assert.Equal(0,handler.Calls);
+            }
             transport.DerivedValue=null;
             if(webWithoutParent) await ValidateAction();
             if(webWithoutParent){var allowed=Assert.IsType<OkObjectResult>(await web.ExecuteAsync(original,context));Assert.Equal(200,Assert.IsType<R<object>>(allowed.Value).Code);Assert.Equal(1,guard.Calls);Assert.Equal(1,handler.Calls);}
@@ -190,6 +210,11 @@ public sealed partial class DerivedRuleRecordGenerationTests
     [Fact]
     public Task Published_parent_text_does_not_block_buttons_or_agent_writes() =>
         Actual_generated_rule_record_loads_derived_values_in_one_snapshot_and_preserves_scope(false,true,true,parentInLiteral:true);
+
+    /// <summary>从实际生成的非冗余投影读取选值，原 Web 和 Agent 使用同一发布标签。</summary>
+    [Fact]
+    public Task Published_constant_display_controls_both_record_rule_entries() =>
+        Actual_generated_rule_record_loads_derived_values_in_one_snapshot_and_preserves_scope(false,true,false,constantDisplay:true);
 
     /// <summary>直接消费实际FreeSql查询对象的SQL，不复制ORM或权限算法。</summary>
     private static string QuerySql<T>(object query)where T:class=>((ISelect<T>)query).ToSql();

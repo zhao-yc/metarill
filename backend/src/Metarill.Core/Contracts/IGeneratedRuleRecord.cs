@@ -8,3 +8,10 @@ public interface IGeneratedRuleRecord
     /// <summary>仅返回固定数据库读取实际装载的派生值，不使用未装载属性的默认值。</summary>
     bool TryGetLoadedRuleValue(string physicalColumn,out object? value);
 }
+
+/// <summary>实际生成实体对记录规则公开的静态标签映射，不向 JSON 或 ORM 添加属性。</summary>
+public interface IGeneratedRuleDisplay
+{
+    /// <summary>把同一记录的可信原值按生成 VO 的选项转换为规则标签。旧产物没有声明时明确失败。</summary>
+    bool TryFormatRuleDisplay(string physicalColumn, object? value, out string? display);
+}

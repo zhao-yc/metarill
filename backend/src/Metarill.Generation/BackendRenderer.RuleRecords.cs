@@ -6,12 +6,11 @@ namespace Metarill.Generation;
 
 internal static partial class BackendRenderer
 {
-    /// <summary>只对实际记录规则引用的非物理字段接线；不为全部非冗余页扩大读取投影。</summary>
-    private static IReadOnlyList<ColumnModel> RuleRecordFields(GenerationModel model,TableModel table,PageModel page)
+    /// <summary>只收集会读取真实业务行的按钮与只读规则，不为只读显示额外扩大服务器投影。</summary>
+    private static IReadOnlySet<string> RuleRecordRoots(GenerationModel model,TableModel table,PageModel page)
     {
-        if(!NonRedundantReadCompilation.Requires(model,table))return [];
         var roots=new HashSet<string>(StringComparer.Ordinal);
-        void Add(IEnumerable<string> fields){foreach(var field in fields)roots.Add(field.Split('.')[0]);}
+        void Add(IEnumerable<string> fields){foreach(var field in fields)roots.Add(field);}
         var needsReadonly=AgentRecordOperations(page).Count>0;
         foreach(var button in model.Catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("configPageId",out var owner)&&owner.ToString()==page.Source.Id&&button.TryGetProperty("actionType",out var action)&&action.ToString()=="1"))
         {
@@ -20,7 +19,31 @@ internal static partial class BackendRenderer
             {try{Add(ButtonVisibilityRule.Compile(rule.ValueKind==JsonValueKind.Null?null:rule.ToString()).Fields);}catch(ArgumentException){/* 原发布目录会拒绝坏规则，不能因此放开记录写入。 */}}
         }
         if(needsReadonly&&page.Source.Extra.TryGetValue("readOnlyCondition",out var condition))Add(ReadOnlyConditionRule.Compile(condition.ValueKind==JsonValueKind.Null?null:condition.ToString()).Fields);
-        return table.Columns.Where(column=>roots.Any(root=>OriginalVisibilityCompilation.MatchesField(column,root))).Where(column=>!NonRedundantReadCompilation.Physical(model,table,column)||CrossTableWriteCompilation.ForService(model,table,page).Any(plan=>plan.Levels.Any(level=>level.Id.Source.Id==column.Source.Id))).ToArray();
+        return roots;
+    }
+
+    /// <summary>只生成实际已发布并被记录规则引用的常量映射。</summary>
+    private static IEnumerable<ColumnModel> RuleRecordDisplays(PageModel page,IEnumerable<string> fields) =>
+        fields.Where(field=>!field.Contains('.')&&OriginalVisibilityCompilation.ResolveField(page,field) is null)
+            .Select(field=>OriginalVisibilityCompilation.ResolveConstantDisplayField(page,field)).OfType<ColumnModel>();
+
+    /// <summary>同表多页引用同一发布标签时只生成一次转换。</summary>
+    private static ColumnModel[] RuleRecordDisplays(GenerationModel model,TableModel table) =>
+        table.Pages.Where(page=>page.Readable.Any(column=>column.Source.ControlKind is "ConstList" or "ConstDownList"))
+            .SelectMany(page=>RuleRecordDisplays(page,RuleRecordRoots(model,table,page)))
+            .DistinctBy(column=>column.Source.Id).OrderBy(column=>column.Source.ColumnName,StringComparer.Ordinal).ToArray();
+
+    /// <summary>标签的依赖是实际原值，非冗余派生选值同样由当前记录快照装载。</summary>
+    private static IReadOnlyList<ColumnModel> RuleRecordFields(GenerationModel model,TableModel table,PageModel page)
+    {
+        if(!NonRedundantReadCompilation.Requires(model,table))return [];
+        var fields=RuleRecordRoots(model,table,page);
+        var displays=RuleRecordDisplays(page,fields).ToDictionary(field=>field.JsonName+"Show",field=>field.Source.Id,StringComparer.Ordinal);
+        var roots=fields.Select(field=>field.Split('.')[0]).Where(root=>!displays.ContainsKey(root)).ToHashSet(StringComparer.Ordinal);
+        var displayIds=displays.Values.ToHashSet(StringComparer.Ordinal);
+        return table.Columns.Where(column=>displayIds.Contains(column.Source.Id)||roots.Any(root=>OriginalVisibilityCompilation.MatchesField(column,root)))
+            .Where(column=>!NonRedundantReadCompilation.Physical(model,table,column)||CrossTableWriteCompilation.ForService(model,table,page)
+                .Any(plan=>plan.Levels.Any(level=>level.Id.Source.Id==column.Source.Id))).ToArray();
     }
     /// <summary>仅将规则实际使用的逻辑叶名加入固定祖先路径读取。</summary>
     private static string[] RuleSelfTreeFields(TableModel table,IReadOnlyList<ColumnModel> derived)
@@ -30,8 +53,23 @@ internal static partial class BackendRenderer
             .Where(field=>CascadeTreeStorageColumns.IsLogicalNameField(table.Source,columns,field)).ToArray();
     }
 
-    /// <summary>实体只在需要时增加内部装载状态；显式接口没有可反序列化属性或HTTP字段。</summary>
+    /// <summary>同一强类型标签表达式服务于 VO、条件必填及读取真实记录的规则。</summary>
+    private static string RuleRecordDisplayConversion(IReadOnlyList<ColumnModel> displays)
+    {
+        var result=new StringBuilder().AppendLine("    /// <summary>可信写规则与 VO 使用同一已生成标签，不参与实体序列化。</summary>")
+            .AppendLine("    bool global::Metarill.Core.Contracts.IGeneratedRuleDisplay.TryFormatRuleDisplay(string physicalColumn,object? value,out string? display)")
+            .AppendLine("    {").AppendLine("        switch(physicalColumn)").AppendLine("        {");
+        foreach(var column in displays)
+            result.AppendLine($"            case {Literal(column.Source.ColumnName)}:")
+                .AppendLine($"                display={ConstantDisplayExpression(column,$"(({column.Type})value{(column.Type=="long"?"!":"")})")};")
+                .AppendLine("                return true;");
+        return result.AppendLine("            default: display=null;return false;")
+            .AppendLine("        }").AppendLine("    }").ToString();
+    }
+
+    /// <summary>实体只在确实加载逻辑值时增加内部快照状态。</summary>
     private static bool RuleRecordEntity(GenerationModel model,TableModel table)=>table.Pages.Any(page=>RuleRecordFields(model,table,page).Count>0);
+
     /// <summary>装载快照只初始化一次并复制字典/JSON值；未装载实例继续明确拒绝派生判定。</summary>
     private static string RuleRecordEntityState(GenerationModel model,TableModel table)=>"    /// <summary>逻辑规则字段缺装载时必须拒绝，物理存储空位不能冒充逻辑空值。</summary>\n    bool global::Metarill.Core.Contracts.IGeneratedRuleRecord.RequiresLoadedRuleValue(string physicalColumn)=>physicalColumn is "+string.Join(" or ",table.Pages.SelectMany(page=>RuleRecordFields(model,table,page)).Select(column=>column.Source.ColumnName).Distinct(global::System.StringComparer.Ordinal).Select(Literal))+";\n"+"""
     private global::System.Collections.Generic.IReadOnlyDictionary<string,object?>? generatedRuleValues;
