@@ -709,6 +709,16 @@ public sealed class CascadeMultiLabelGenerationTests
         CompileCascadeLabel(kind,mode,selfTree:true,indirect:false,selectedPage:true,
             globalRowProject:true,exact:true,exactLeaf:true,projectLocalTree:true,importLogical:kind=="MultiSelectPage");
 
+    /// <summary>原复选直接绑定普通业务页时，仍应沿该页的项目树和精确权限读取。</summary>
+    [Theory]
+    [InlineData(0,0)]
+    [InlineData(1,0)]
+    [InlineData(0,null)]
+    [InlineData(1,null)]
+    public Task Global_checkbox_uses_project_tree_from_exact_business_page(int mode,int? pageType)=>
+        CompileCascadeLabel("MultiCheckBoxDatabase",mode,selfTree:true,indirect:false,selectedPage:true,
+            globalRowProject:true,exact:true,exactLeaf:true,projectLocalTree:true,targetPageType:pageType);
+
     /// <summary>原复选对级联角色匹配沿实际范围绑定名称、缓存与父级。</summary>
     [Theory]
     [InlineData(0,false,true,null)]
@@ -832,7 +842,7 @@ public sealed class CascadeMultiLabelGenerationTests
         bool projectParentScope=false,bool ordinaryBusinessSource=false,bool textDictionaryProject=false,
         string? customCheckboxParentType=null,bool customCheckboxTypeTwo=false,string? repeatDictionaryWhere=null,bool storedDictionary=false,
         bool alternateCheckboxName=false,bool alternateMultiName=false,bool businessParent=false,bool textBusinessParent=false,
-        bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false)
+        bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false,int? targetPageType=2)
     {
         const string ns="Example.CascadeLabels";
         var exactGlobalPhysicalDictionary=exact&&globalRowProject is not null&&physical&&parent&&!storedDictionary&&!logicalParent;
@@ -843,7 +853,8 @@ public sealed class CascadeMultiLabelGenerationTests
         if(selfTree)
         {
             var target=catalog.ConfigPages.Single(page=>page.Id=="201");
-            target.Extra["type"]=JsonSerializer.SerializeToElement(2);
+            if(targetPageType is {} type)target.Extra["type"]=JsonSerializer.SerializeToElement(type);
+            else target.Extra.Remove("type");
         }
         else
         {
@@ -2408,13 +2419,15 @@ public sealed class CascadeMultiLabelGenerationTests
             Assert.Contains("label_cross_tree",propagation.MixedTargets);
             Assert.Contains("label_cross_source",propagation.MixedTargets);
         }
-        if(mode==0&&!checkbox)
+        if(mode==0)
         {
+            // 去掉实际项目等值后，全局字典不得再读取项目内树。
             var shared=JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
             var page=shared.ConfigPages.Single(item=>item.Id=="201");
             page.WhereSql=page.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal);
-            var rejected=Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileExactMultiLabel(
-                shared,"2","201","tree_name",["id","tree_name"],[]));
+            var rejected=Assert.Throws<NotSupportedException>(()=>checkbox
+                ?NonRedundantReads.CompileGlobalExactSingleCandidate(shared,"2","201",["id","tree_name"],[],null,null,["tree_name"])
+                :NonRedundantReads.CompileExactMultiLabel(shared,"2","201","tree_name",["id","tree_name"],[]));
             Assert.Contains("全局共享候选要求显式全局的内部目标树",rejected.Message);
         }
         var full=Path.Combine(directory,"full-project-tree");

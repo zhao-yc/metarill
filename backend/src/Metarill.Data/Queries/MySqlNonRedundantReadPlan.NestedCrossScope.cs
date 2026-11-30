@@ -50,7 +50,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var globalExactParent=globalExactSingle?GlobalCrossTableTarget.ExactPageParent(catalog,table,page):null;
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==tableId));
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
-        var projectSelectionRows=globalExactSingle&&HasExactProjectSelectionIdentity(catalog,table,page);
+        var projectSelectionRows=globalExactSingle&&HasExactCandidateProjectIdentity(catalog,table,page);
         if(projectBusinessRows)
         {
             if(!globalExactSingle||!HasExactProjectBusinessIdentity(table,page,columns))
@@ -233,9 +233,9 @@ public static partial class MySqlNonRedundantReadCompiler
         table.IsRongyu==0&&page.Extra.GetValueOrDefault("type").ToString() is "" or "0"&&
         columns.Any(column=>column.ColumnName=="yz_project_id");
 
-    /// <summary>全局选择页按本页声明的真实项目等值使用项目内树。</summary>
-    private static bool HasExactProjectSelectionIdentity(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
-        table.IsRongyu==0&&page.Extra.GetValueOrDefault("type").ToString() is "1" or "2"&&
+    /// <summary>精确候选只沿实际发布页显式声明的项目列使用项目内树，数据库复选也可绑定业务页。</summary>
+    private static bool HasExactCandidateProjectIdentity(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        table.IsRongyu==0&&
         GlobalCrossTableTarget.HasExactPageProjectScope(catalog,table,page);
 
     /// <summary>写入锁只读取匹配字段的实际联接或级联，目标根的父级和页面条件由外层查询校验。</summary>
@@ -261,7 +261,7 @@ public static partial class MySqlNonRedundantReadCompiler
         // 同一个项目参数同时限定实际字典行和真实祖先链。
         var projectBusinessRows=tree.Count>0&&HasExactProjectBusinessIdentity(table,page,columns)&&
             !GlobalCrossTableTarget.Declared(SelfTreeLabel(catalog,columns.Single(item=>item.ColumnName==match[..^5]+"_id")).Target);
-        var projectSelectionRows=HasExactProjectSelectionIdentity(catalog,table,page);
+        var projectSelectionRows=HasExactCandidateProjectIdentity(catalog,table,page);
         if(projectBusinessRows)GlobalDerivedRelationSource.RequireTable(catalog,table);
         var paths=cross?CrossMembershipBindings(catalog,table,page,new HashSet<string>(StringComparer.Ordinal){match}):[];
         var plan=new Builder(catalog,tableId,matching:joined,deferCascadeNames:tree.Count>0,crossTables:paths)
@@ -1483,7 +1483,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 return condition is null?"":CascadeLabelCondition(table,page,condition,alias,"mt_stored_single_"+alias);
             // 固定项目等值由同一作用域绑定，门店等其它归属仍从本条来源行取得。
             var publishedProjectScope=UsesProjectBoundExactBusinessRows(table,page)||
-                HasExactProjectSelectionIdentity(catalog,table,page)||global&&pageJoins.Count>0&&
+                HasExactCandidateProjectIdentity(catalog,table,page)||global&&pageJoins.Count>0&&
                 (GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true)||
                     parentField is not null&&(GlobalCrossTableTarget.IsSingleProjectParentPage(page,syntax)||
                         GlobalCrossTableTarget.IsProjectListParentPage(table,page,syntax)));
@@ -1972,7 +1972,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 }
                 var parameterPrefix=ConditionParameterPrefix("mt_nested_"+(multiLabel?aliasPrefix:"")+owner);
                 var allowProjectTree=publishedProjectScope&&(UsesProjectBoundExactBusinessRows(table,level.Page)||
-                    HasExactProjectSelectionIdentity(catalog,table,level.Page));
+                    HasExactCandidateProjectIdentity(catalog,table,level.Page));
                 string Projection(string field)
                 {
                     var column=Column(table,field);

@@ -104,7 +104,7 @@ public static partial class MySqlNonRedundantReadCompiler
         // 业务行与显式绑定项目的精确单选沿各自发布范围读取同项目的树。
         var exactProjectBusiness=global&&GlobalCrossTableTarget.DeclaresExactSingle(table,page)&&
             HasExactProjectBusinessIdentity(table,page,declared);
-        var exactProjectSelection=HasExactProjectSelectionIdentity(catalog,table,page);
+        var exactProjectSelection=HasExactCandidateProjectIdentity(catalog,table,page);
         var bindings=crossFields.Count==0?[]:CrossMembershipBindings(catalog,table,page,crossFields);
         var plan=CompileRelationScope(catalog,table.Id,outputs,bindings,
             conditionFields.Concat(dependencies).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
