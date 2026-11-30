@@ -32,6 +32,8 @@ public sealed class NestedCrossCandidateGenerationTests
     [InlineData(true,"cached-global",true,true,true)]
     [InlineData(true,"cached-global",false,true,true,true)]
     [InlineData(true,"cached-global",true,true,true,true)]
+    [InlineData(false,"ordinary",true,true,false,true)]
+    [InlineData(true,"cached-ordinary",true,true,false,true)]
     public async Task Logical_target_page_keeps_nested_scope_after_metadata_publication(
         bool shared,string mode,bool selfTreeScope=false,bool textKey=false,bool globalSource=false,bool joinedFilter=false)
     {
@@ -40,7 +42,8 @@ public sealed class NestedCrossCandidateGenerationTests
         if(globalSource)
             catalog.ConfigTables.Single(table=>table.Id=="90").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         if(textKey)PublishOuterTextRoot(catalog,mode,selfTreeScope);
-        if(joinedFilter)PublishJoinedCondition(catalog,selfTreeScope);
+        var projectJoinedCondition=joinedFilter&&mode!="cached-global";
+        if(joinedFilter)PublishJoinedCondition(catalog,selfTreeScope&&mode!="ordinary",projectJoinedCondition);
         var before=JsonSerializer.Serialize(catalog);
         var model=GenerationModel.Create(catalog,ns);
         var table=model.Tables.Single(item=>item.Source.Id=="90");
@@ -104,6 +107,11 @@ public sealed class NestedCrossCandidateGenerationTests
             var targetPlan=(NonRedundantReadPlan)type.GetField("CrossTargetPlan900_9004_0",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
             Assert.Equal(textKey?new[]{"id","name","business_key"}:new[]{"id","name"},targetPlan.OutputTypes.Keys);
             if(joinedFilter)Assert.Contains(".`availability`",Scope(targetPlan));
+            if(projectJoinedCondition)
+            {
+                Assert.Contains(".`is_listed`",PlanSql(targetPlan,"From")+Scope(targetPlan));
+                Assert.Contains(".`yz_project_id`",Scope(targetPlan));
+            }
             if(textKey)
             {
                 Assert.Contains("FixedReadFilter.ForTextTree(\"business_key\",",service);
@@ -120,6 +128,11 @@ public sealed class NestedCrossCandidateGenerationTests
                 Assert.Contains("WITH RECURSIVE",sql);
                 Assert.Contains(".`visibility_id`",sql);
                 Assert.Contains(".`store_id`=@",sql);
+                if(projectJoinedCondition)
+                {
+                    Assert.Contains(".`availability`",sql);
+                    Assert.Contains(".`is_listed`",PlanSql(read,"From")+sql);
+                }
                 Assert.DoesNotContain("不可选路径",sql);
                 var actor=new Metarill.Core.Security.RuntimeActor(12,"候选测试",false,catalog.YzProjectId,"5");
                 Assert.Throws<UnauthorizedAccessException>(()=>read.BindAccount(actor));
@@ -161,6 +174,12 @@ public sealed class NestedCrossCandidateGenerationTests
                 Assert.Contains("r1_page_0_0_recursive_mt_candidate_",sql);
                 Assert.Contains("rp0",sql);
                 if(joinedFilter)Assert.Contains(".`availability`",sql);
+                if(projectJoinedCondition)
+                {
+                    Assert.Contains(".`is_listed`",sql);
+                    Assert.Contains("a.`yz_project_id`",sql);
+                    AssertJoinedMaintenance(published);
+                }
                 if(globalSource)
                 {
                     Assert.Contains("a.`yz_project_id`",sql);
@@ -199,7 +218,7 @@ public sealed class NestedCrossCandidateGenerationTests
                 var update=updater.Preview(installed,candidate,["sync-runtime","generate-all-page"]);
                 Assert.True(update.CanApply);
                 Assert.Equal("unchanged",updater.Apply(update,update.PlanSha256).Status);
-                if(textKey&&mode=="cached-global"&&!selfTreeScope)
+                if(textKey&&mode=="cached-global"&&!selfTreeScope||projectJoinedCondition&&cached)
                 {
                     foreach(var operation in new[]{"restore","build"})
                         await NonRedundantApplicationFixture.BuildAsync(candidate,operation);
@@ -211,25 +230,56 @@ public sealed class NestedCrossCandidateGenerationTests
     }
 
     /// <summary>读取实际编译出的根表条件，核对普通页和候选页各自的行归属。</summary>
-    private static string Scope(NonRedundantReadPlan plan)
+    private static string Scope(NonRedundantReadPlan plan)=>PlanSql(plan,"Scope");
+
+    private static string PlanSql(NonRedundantReadPlan plan,string property)
     {
         const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
         var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",flags)!.GetValue(plan)!;
-        return Assert.IsType<string>(mysql.GetType().GetProperty("Scope",flags)!.GetValue(mysql));
+        return Assert.IsType<string>(mysql.GetType().GetProperty(property,flags)!.GetValue(mysql));
+    }
+
+    /// <summary>冻结维护计划保留字典的筛选列与可见列，避免改名或失效后漏掉来源行。</summary>
+    private static void AssertJoinedMaintenance(Metarill.Data.Relations.RelationMaintenanceCatalog published)
+    {
+        const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+        var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(published.GetType().GetProperty("Plans",hidden)!.GetValue(published));
+        var plan=plans["90"]!;
+        Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+        var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+        var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(read.GetType().GetProperty("Reverse",hidden)!.GetValue(read));
+        var fields=reverse.Cast<object>()
+            .Where(entry=>entry.GetType().GetProperty("TargetTable")!.GetValue(entry) is "scoped_candidate_company")
+            .Select(entry=>Assert.IsAssignableFrom<IReadOnlyDictionary<string,IReadOnlySet<string>>>(
+                entry.GetType().GetProperty("Outputs")!.GetValue(entry)))
+            .SelectMany(outputs=>outputs.GetValueOrDefault("outer_root_name")??new HashSet<string>(StringComparer.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("availability",fields);
+        Assert.Contains("is_listed",fields);
     }
 
     private static string Sql<T>(FreeSql.ISelect<T> query) where T:class=>query.ToSql();
 
     /// <summary>实际候选页同时包含级联范围、固定联接条件和账号等值，覆盖物理及联接显示名。</summary>
-    private static void PublishJoinedCondition(MetadataCatalog catalog,bool joinedName)
+    private static void PublishJoinedCondition(MetadataCatalog catalog,bool joinedName,bool projectScoped)
     {
         const string companyId="94";
         const string companyPageId="940";
         var project=catalog.YzProjectId;
         var candidate=catalog.ConfigPages.Single(page=>page.Id=="201");
         candidate.WhereSql+=" AND company_available=1";
-        catalog.ConfigTables.Add(new(){Id=companyId,TableName="scoped_candidate_company",YzProjectId=project,IsRongyu=1,
-            Extra=new(){["scopeKind"]=JsonSerializer.SerializeToElement("global")}});
+        var company=new TableMetadata{Id=companyId,TableName="scoped_candidate_company",YzProjectId=project,IsRongyu=1};
+        var companyPage=new PageMetadata{Id=companyPageId,ConfigTableId=companyId,YzProjectId=project,YzAdminTypeId="5",Name="原联接字典"};
+        if(projectScoped)
+        {
+            companyPage.WhereSql="yz_project_id=@current_yz_project_id AND is_listed=1";
+            catalog.ConfigColumns.AddRange([
+                new(){Id="9404",ConfigTableId=companyId,YzProjectId=project,ColumnName="yz_project_id",LogicalType="int64"},
+                new(){Id="9405",ConfigTableId=companyId,YzProjectId=project,ColumnName="is_listed",LogicalType="int32"}
+            ]);
+        }
+        else company.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        catalog.ConfigTables.Add(company);
         catalog.ConfigColumns.AddRange([
             new(){Id="9401",ConfigTableId=companyId,YzProjectId=project,ColumnName="id",LogicalType="int64",IsDbNotNull=1},
             new(){Id="9402",ConfigTableId=companyId,YzProjectId=project,ColumnName="name",LogicalType="string"},
@@ -240,7 +290,7 @@ public sealed class NestedCrossCandidateGenerationTests
             new(){Id="9412",ConfigTableId="2",YzProjectId=project,ColumnName="company_available",LogicalType="int32",
                 Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("company.availability")}}
         ]);
-        catalog.ConfigPages.Add(new(){Id=companyPageId,ConfigTableId=companyId,YzProjectId=project,YzAdminTypeId="5",Name="原联接字典"});
+        catalog.ConfigPages.Add(companyPage);
         catalog.ConfigPageColumns.AddRange([
             new(){Id="9409402",YzProjectId=project,ConfigPageId=companyPageId,ConfigColumnId="9402",IsShow=1},
             new(){Id="9409403",YzProjectId=project,ConfigPageId=companyPageId,ConfigColumnId="9403",IsShow=1}

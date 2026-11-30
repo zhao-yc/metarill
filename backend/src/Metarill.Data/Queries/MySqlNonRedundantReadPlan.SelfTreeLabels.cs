@@ -18,10 +18,6 @@ public static partial class MySqlNonRedundantReadCompiler
         field==control.ColumnName[..^3]+"_name"&&
         Value(Definition(control),"sourceMode")=="selfTree";
 
-    /// <summary>自树沿目标页所在项目解析固定单值条件，复用页面的真实字典及项目证明。</summary>
-    internal static IReadOnlySet<string> SelfTreeJoinedConditionFields(MetadataCatalog catalog,TableMetadata target,PageMetadata page)=>
-        GlobalCrossTableTarget.Declared(target)?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page):
-            ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,page);
 
     /// <summary>读取原自树配置、物理父键及唯一可读页。维持非凭据叶名和固定范围约束。</summary>
     private static SelfTreeLabelProof SelfTreeLabel(MetadataCatalog catalog,ColumnMetadata control)
@@ -54,12 +50,12 @@ public static partial class MySqlNonRedundantReadCompiler
                 !GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,storage,target,name):
                 storage.Kind(name)!=MetadataFieldStorage.Join||target.IsRongyu!=0))
             throw new NotSupportedException("多值名称的自树父键或标量叶名无效。");
-        var (page,condition)=CascadeLabelPage(catalog,target,name.ColumnName,parent.ColumnName,allowSelfTree:true,allowProjectJoins:true);
+        var (page,condition)=CascadeLabelPage(catalog,target,name.ColumnName,parent.ColumnName,allowSelfTree:true);
         var fields=FixedConditionPlan.Compile(page.WhereSql,members.Select(column=>column.ColumnName)).Fields;
         var selfTreeScoped=fields.Any(field=>CascadeTreeStorageColumns.IsLogicalNameField(target,members,field));
         // 联接归入每一层的固定节点读计划，使不可见祖先失效并保留字典反查。
         var scoped=selfTreeScoped||fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(target,members,field))||
-            SelfTreeJoinedConditionFields(catalog,target,page).Count>0;
+            PublishedCascadeJoinedFields(catalog,target,page).Count>0;
         if(GlobalCrossTableTarget.Declared(target))
         {
             if(scoped)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,page,name);

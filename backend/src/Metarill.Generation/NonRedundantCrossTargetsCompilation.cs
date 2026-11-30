@@ -33,8 +33,8 @@ internal static class NonRedundantCrossTargetsCompilation
     {
         var target=level.Target;var fields=level.Page.Scopes.Select(scope=>scope.Column).Concat(level.Page.Condition?.Syntax.Fields.Select(field=>target.Columns.Single(column=>column.Source.ColumnName==field))??[]).Concat(level.Parent is{} parent?new[]{parent}:[]).DistinctBy(column=>column.Source.Id).ToArray();
         var condition=level.Page.Condition;
-        // 全局目标的联接只用于已发布的常量条件。父键、排序依赖和账号归属沿用各自的物理字段校验。
-        bool JoinedCondition(ColumnModel column)=>target.IsGlobal&&condition?.JoinedFields.Contains(column.Source.ColumnName)==true;
+        // 联接只用于已发布的常量条件。父键和账号归属仍由各自的物理字段校验。
+        bool JoinedCondition(ColumnModel column)=>condition?.JoinedFields.Contains(column.Source.ColumnName)==true;
         if(fields.Any(column=>column.IsJsonArray||
             !NonRedundantReadCompilation.Physical(model,target,column)&&condition?.CrossFields.Contains(column.Source.ColumnName)!=true&&
                 condition?.SelfTreeFields.Contains(column.Source.ColumnName)!=true&&!JoinedCondition(column)||

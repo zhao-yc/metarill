@@ -131,9 +131,12 @@ public sealed class MySqlNonRedundantReadPlan
     internal IReadOnlySet<string> ControlConditionJoins { get; init; }=FrozenSet<string>.Empty;
 
     /// <summary>按实际物理终点校验标量，联接的可读别名不能隐藏凭据。</summary>
-    internal void RequireScalarLabelOrigin(string field)
+    internal void RequireScalarLabelOrigin(string field)=>RequireScalarLabelOrigin(Origins.GetValueOrDefault(field));
+
+    /// <summary>嵌套计划尚未生成独立投影时，用解析出的物理终点执行同一检查。</summary>
+    internal static void RequireScalarLabelOrigin(MySqlValueOrigin? origin)
     {
-        if(!Origins.TryGetValue(field,out var origin)||Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(origin.Column)||
+        if(origin is null||Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(origin.Column)||
             origin is {Table:"yz_manager",Column:"salt"})
             throw new NotSupportedException("关系显示名必须落到已证明的非凭据单值终点。");
     }

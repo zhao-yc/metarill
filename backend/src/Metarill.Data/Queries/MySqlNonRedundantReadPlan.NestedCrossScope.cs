@@ -1178,9 +1178,11 @@ public static partial class MySqlNonRedundantReadCompiler
             // 只更换显示列时没有新的目标页范围，沿既有项目联接处理。
             if(explicitBinding is {ApplyPageCondition:false,DisplayNameColumnId:not null,NestedTargets.Count:0})
                 return null;
-            var conditionJoin=ControlConditionJoins.Contains(output)&&
-                (ConditionSourcePage is not null||CrossNameSourcePage is not null);
             var crossPage=CrossNamePage(ownerAlias);
+            // 根页和正在展开的跨表层都从实际候选页还原字典自身的可见条件。
+            var conditionJoin=ControlConditionJoins.Contains(output)&&
+                (ConditionSourcePage is not null||CrossNameSourcePage is not null)||
+                crossPage is not null&&activeCrossScopePages.Contains(crossPage.Id);
             if(explicitBinding is not null||cascadeCacheOwner is not null||
                 (MultiNameSourcePage(ownerAlias)??crossPage) is not {} sourcePage)
                 return explicitBinding;
@@ -1978,11 +1980,23 @@ public static partial class MySqlNonRedundantReadCompiler
                     var column=Column(table,field);
                     if(joinedFields?.Contains(field)==true)
                     {
-                        // 使用实际字典页的固定单值联接，并在名称回填时登记物理终点的反向依赖。
-                        var value=Resolve(table,owner,field,cacheOwner);
-                        if(value.Type!=column.LogicalType)
-                            throw new NotSupportedException("页面联接条件必须与终点逻辑类型一致。");
-                        return value.Sql;
+                        // 规则联接有独立的物理终点，不能覆盖当前输出字段的来源证明。
+                        var priorOrigin=origin;
+                        var priorAlias=physicalOriginAlias;
+                        try
+                        {
+                            origin=null;
+                            var value=Resolve(table,owner,field,cacheOwner);
+                            MySqlNonRedundantReadPlan.RequireScalarLabelOrigin(origin);
+                            if(value.Type!=column.LogicalType)
+                                throw new NotSupportedException("页面联接条件必须与终点逻辑类型一致。");
+                            return value.Sql;
+                        }
+                        finally
+                        {
+                            origin=priorOrigin;
+                            physicalOriginAlias=priorAlias;
+                        }
                     }
                     if(!level.LogicalFields.Contains(field))
                     {

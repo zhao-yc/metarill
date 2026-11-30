@@ -707,9 +707,14 @@ public static partial class MySqlNonRedundantReadCompiler
         return new(source.Id,scopes.ToArray());
     }
 
+    /// <summary>自树和跨表候选沿目标页验证固定联接。全局及项目内字典分别执行已发布的范围。</summary>
+    internal static IReadOnlySet<string> PublishedCascadeJoinedFields(MetadataCatalog catalog,TableMetadata target,PageMetadata page)=>
+        GlobalCrossTableTarget.Declared(target)?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page):
+            ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,page);
+
     /// <summary>按原级联选择唯一读页，再用实际发布字段编译账号及固定条件。</summary>
     internal static (PageMetadata Page,FixedConditionSqlPlan? Condition) CascadeLabelPage(
-        MetadataCatalog catalog, TableMetadata target, string name, string parent,bool allowSelfTree=false,bool allowProjectJoins=false)
+        MetadataCatalog catalog, TableMetadata target, string name, string parent,bool allowSelfTree=false)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
@@ -727,8 +732,7 @@ public static partial class MySqlNonRedundantReadCompiler
         if(candidates.Length!=1)throw new NotSupportedException("级联多值名称要求每级唯一且无父参数的可读页面。");
         var (chosen,syntax)=candidates[0];
         var treeNames=allowSelfTree?SelfTreeConditionFields(catalog,target,chosen,columns,syntax.Fields):null;
-        var joined=allowProjectJoins?SelfTreeJoinedConditionFields(catalog,target,chosen):
-            GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,chosen);
+        var joined=PublishedCascadeJoinedFields(catalog,target,chosen);
         return(chosen,CascadeScopeCondition(target,storage,columns,syntax,selfTreeFields:treeNames,joinedFields:joined));
     }
 

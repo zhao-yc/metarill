@@ -33,7 +33,7 @@ internal static class CrossTableCacheProof
         var (page,condition)=NamePage(catalog,target,name,definition);
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var treeNames=MySqlNonRedundantReadCompiler.PublishedSelfTreeConditionFields(catalog,target,page,columns);
-        var joined=GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page);
+        var joined=MySqlNonRedundantReadCompiler.PublishedCascadeJoinedFields(catalog,target,page);
         var scope=CrossTableParentCondition.Compile(catalog,target,page,MetadataStoragePolicy.ForTable(catalog,target),
             allowLogical:true,multiParent:null,selfTreeFields:treeNames,joinedFields:joined);
         if(page.Id!=id||scope is not {Allowed:true,HasLogical:true}||condition is null||
