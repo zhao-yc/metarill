@@ -6,6 +6,53 @@ namespace Metarill.Generation.Tests;
 
 public sealed class PageInitializationTests
 {
+    /// <summary>普通 JSON 初始值拒绝坏文档，合法文档作为原文本传入实际生成的新增服务。</summary>
+    [Fact]
+    public async Task Json_initializers_are_validated_before_publish_and_preserved_at_create()
+    {
+        const string value = " { \"title\": \"草稿\", \"levels\": [9007199254740993,null], \"active\": true } ";
+        var catalog = GeneratorTests.Catalog();
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "16", ConfigTableId = "1", ColumnName = "config_json", LogicalType = "json", ColumnType = "json",
+            ControlKind = "TextArea"
+        });
+        var field = new PageColumnMetadata { Id = "116", ConfigPageId = "101", ConfigColumnId = "16", IsEdit = 1, IsShow = 1 };
+        catalog.ConfigPageColumns.Add(field);
+        var boundary = Path.Combine(Path.GetTempPath(), "mjinit");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var output = Path.Combine(directory, "generated");
+        try
+        {
+            foreach (var invalid in new[] { "{bad}", "[1,]", "{\"score\":1e999}", "\"\\uD800\"",
+                new string('[', 101) + new string(']', 101) })
+            {
+                field.Extra["initValue"] = JsonSerializer.SerializeToElement(invalid);
+                Assert.Throws<InvalidOperationException>(() => new CSharpGenerator().Generate(catalog, output, "Example.GuardContract"));
+                Assert.False(Directory.Exists(output));
+            }
+
+            var deep = new string('[', 100) + new string(']', 100);
+            var metadataColumn = catalog.ConfigColumns.Single(column => column.Id == "16");
+            Assert.Equal(deep, MetadataPageInitialValue.Parse(metadataColumn, deep));
+            Assert.Equal("null", MetadataPageInitialValue.Parse(metadataColumn, "null"));
+            field.Extra["initValue"] = JsonSerializer.SerializeToElement(value);
+            new CSharpGenerator().Generate(catalog, output, "Example.GuardContract");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var run = new GeneratedMutationGuardRun(assembly);
+            var service = run.Service([]);
+            var request = run.Request(Metarill.Core.Persistence.RecordMutationOperation.Create,
+                """{"name":"测试","configJson":"null"}""");
+            var operation = (Task)service.GetType().GetMethod("Create101Async")!
+                .Invoke(service, [request, null, run.Actor, CancellationToken.None])!;
+            await operation;
+            var result = operation.GetType().GetProperty("Result")!.GetValue(operation)!;
+            Assert.Equal(value, result.GetType().GetProperty("ConfigJson")!.GetValue(result));
+            Assert.Equal(1, run.Trace.Count(item => item == "write:Insert"));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>发布以 VARCHAR 的字符数和 TEXT 的编码字节数校验文本初始值。</summary>
     [Theory]
     [InlineData("2", "甲😀乙", "甲😀")]

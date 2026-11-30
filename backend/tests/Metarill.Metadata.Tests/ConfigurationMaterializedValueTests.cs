@@ -1653,6 +1653,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("bool", "bool", "ConstList", "2", "0")]
     [InlineData("bool", "bool", "ConstList", "current_admin_type_id", "false")]
     [InlineData("string", "nvarchar", "Text", "today", "未开始")]
+    [InlineData("json", "json", "TextArea", "{\"status\":}", "{\"status\":\"草稿\"}")]
+    [InlineData("json", "json", "TextArea", "[1,]", "[1,null]")]
+    [InlineData("json", "json", "TextArea", "草稿", "\"草稿\"")]
+    [InlineData("json", "json", "TextArea", "{\"score\":1e999}", "{\"score\":1e20}")]
     public async Task Initializers_are_validated_when_saving_original_page_fields(
         string logical, string physical, string control, string invalid, string valid)
     {
@@ -1689,6 +1693,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("string", "nvarchar", "Text", "column_type", "time(3)", "稍后设置", "12:34:56.123")]
     [InlineData("int64", "bigint", "Text", "column_type", "int", "9007199254740993", "2147483647")]
     [InlineData("datetime", "datetime", "Text", "column_type", "bool", "today", "1")]
+    [InlineData("string", "varchar", "TextArea", "column_type", "json", "未配置", "null")]
     public async Task Initializers_protect_column_shape_changes(string logical, string physical, string control,
         string key, string replacement, string invalid, string valid)
     {

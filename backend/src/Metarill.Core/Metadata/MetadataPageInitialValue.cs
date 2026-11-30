@@ -41,13 +41,45 @@ public static class MetadataPageInitialValue
                 "date" or "datetime" or "timestamp" => MetadataTemporalLiteral.Calendar(column, value),
                 "time" => new TimeValue(MetadataTemporalLiteral.Time(column, value)),
                 "string" or "text" or "varchar" when StringColumnShape.FromLength(column.ColumnLength).CanStore(value) => value,
-                "json" => value,
+                "json" => JsonText(value),
                 _ => throw new InvalidOperationException(invalid)
             };
         }
         catch (JsonException error)
         {
             throw new InvalidOperationException(invalid, error);
+        }
+    }
+
+    /// <summary>按首版 MySQL JSON 嵌套深度校验文档，保留原字面值和数字文本。</summary>
+    private static string JsonText(string value)
+    {
+        using var document = JsonDocument.Parse(value, new JsonDocumentOptions { MaxDepth = 100 });
+        ValidateJsonElement(document.RootElement);
+        return value;
+    }
+
+    /// <summary>JsonDocument 延迟读取字符串和数字，生成前验证嵌套值可解码且数值有限。</summary>
+    private static void ValidateJsonElement(JsonElement value)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in value.EnumerateObject())
+                {
+                    _ = property.Name;
+                    ValidateJsonElement(property.Value);
+                }
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in value.EnumerateArray())
+                    ValidateJsonElement(item);
+                break;
+            case JsonValueKind.String:
+                _ = value.GetString();
+                break;
+            case JsonValueKind.Number when !value.TryGetDouble(out var number) || !double.IsFinite(number):
+                throw new JsonException("JSON 数值超出可保存范围。");
         }
     }
 }
