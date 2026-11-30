@@ -410,6 +410,8 @@ public partial class ConfigColumnService
             ["yz_project_id"] = entity.YzProjectId,
             ["is_virtual_column"] = entity.IsVirtualColumn,
             ["logical_type"] = entity.LogicalType,
+            ["precision"] = entity.Precision,
+            ["scale"] = entity.Scale,
         }) : EmptyMutationScope;
     private static readonly IReadOnlyDictionary<string, object?> EmptyMutationScope = new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>());
     /// <summary>身份先验证，归属值仅为提示，宿主必须在当前读中验证实际项目和后台。</summary>

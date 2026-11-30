@@ -35,7 +35,8 @@ public static class MetadataPageInitialValue
                 "boolean" or "bool" when bool.TryParse(value, out var flag) => flag,
                 "integer" or "int" or "int32" when int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) => integer,
                 "id" or "long" or "bigint" or "int64" when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) => id,
-                "decimal" or "money" or "number" when ExactNumericValue.TryDecimal(value, out var money) => money,
+                "decimal" or "money" or "number" when ExactNumericValue.TryDecimal(value, out var money) &&
+                    DecimalColumnShape.CanStoreExactly(money, column.Precision, column.Scale) => money,
                 "double" when ExactNumericValue.TryDouble(value, out var number) => number,
                 "date" or "datetime" or "timestamp" => MetadataTemporalLiteral.Calendar(column, value),
                 "time" => new TimeValue(MetadataTemporalLiteral.Time(column, value)),

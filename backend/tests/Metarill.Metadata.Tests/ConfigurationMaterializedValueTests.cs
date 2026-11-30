@@ -1738,6 +1738,82 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(invalid, f.Get("config_page_column", 42)["init_value"]);
     }
 
+    /// <summary>小数初始值在配置事务中按实际整数位和小数位验证，负数、零及末尾零保留。</summary>
+    [Theory]
+    [InlineData(4, 2, "-123.45", "-99.9900")]
+    [InlineData(5, 2, "12.345", "12.3400")]
+    [InlineData(3, 3, "1.000", "0.9990")]
+    [InlineData(3, 0, "1.1", "0.000")]
+    public async Task Decimal_initializers_follow_declared_column_shape(int precision, int scale, string invalid, string valid)
+    {
+        using var f = new Fixture();
+        var column = f.Get("config_column", 20);
+        column["logical_type"] = column["column_type"] = "decimal";
+        column["precision"] = precision;
+        column["scale"] = scale;
+        var initial = f.Get("config_page_column", 40);
+        initial["init_value"] = valid;
+
+        Task<bool> Save(string value) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["init_value"] = value };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, patch));
+            return true;
+        });
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(invalid));
+        Assert.Contains("初始值", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.True(await Save(valid));
+        Assert.Equal(valid, f.Get("config_page_column", 40)["init_value"]);
+    }
+
+    /// <summary>精度或小数位单独变更也保护活动页面中的已有初始值。</summary>
+    [Theory]
+    [InlineData("precision", 5, 2, 4, "123.45", "12.34")]
+    [InlineData("scale", 5, 3, 2, "1.234", "1.2300")]
+    public async Task Decimal_initializers_protect_shape_only_changes(string key, int precision, int scale, int replacement,
+        string invalid, string valid)
+    {
+        using var f = new Fixture();
+        var column = f.Get("config_column", 20);
+        column["logical_type"] = column["column_type"] = "decimal";
+        column["precision"] = precision;
+        column["scale"] = scale;
+        column["is_virtual_column"] = 0;
+        column["control_kind"] = "Text";
+        column["is_join_column"] = 0;
+        f.Get("config_page_column", 40)["init_value"] = invalid;
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var actor = f.Authorization.RequireAdministrator();
+        var page = f.Registry.Platform.ConfigPages.First(p => p.ConfigTableId == "6217714881724416").Id;
+        Task<bool> Save(int value) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { [key] = value };
+            var original = f.Get("config_column", 20);
+            var current = new Dictionary<string, object?>(original) { [key] = value };
+            await guard.BeforeWriteAsync(new(page, "config_column", RecordMutationOperation.Update, 20, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+            return true;
+        });
+
+        Assert.True(await Save(key == "precision" ? precision : scale));
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(replacement));
+        Assert.Contains("页面 30", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        f.Get("config_page_column", 40)["init_value"] = valid;
+        Assert.True(await Save(replacement));
+        Assert.Equal(replacement, f.Get("config_column", 20)[key]);
+        Assert.Equal(valid, f.Get("config_page_column", 40)["init_value"]);
+    }
+
     /// <summary>字段变更提交前用归一后的类型复核页面仍在使用的比较，失败保留原字段。</summary>
     [Theory]
     [InlineData("int64", "bigint", "score>=2147483648", "column_type", "int", "int32")]

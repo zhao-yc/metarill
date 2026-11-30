@@ -6,6 +6,38 @@ namespace Metarill.Generation.Tests;
 
 public sealed class PageInitializationTests
 {
+    /// <summary>发布拒绝数据库会舍入或溢出的 DECIMAL 初始值，合法小数仍生成精确常量。</summary>
+    [Theory]
+    [InlineData(4, 2, "123.45", "-99.9900")]
+    [InlineData(5, 2, "99.999", "99.9900")]
+    [InlineData(3, 3, "1", "0.9990")]
+    public async Task Decimal_initializers_compile_only_when_the_physical_column_can_store_them(
+        int precision, int scale, string invalid, string valid)
+    {
+        var catalog = GeneratorTests.Catalog();
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "16", ConfigTableId = "1", ColumnName = "amount", LogicalType = "decimal", ColumnType = "decimal",
+            Precision = precision, Scale = scale
+        });
+        var field = new PageColumnMetadata { Id = "116", ConfigPageId = "101", ConfigColumnId = "16", IsEdit = 1 };
+        catalog.ConfigPageColumns.Add(field);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-decimal-init");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            field.Extra["initValue"] = JsonSerializer.SerializeToElement(invalid);
+            Assert.Throws<InvalidOperationException>(() => new CSharpGenerator().Generate(catalog, output, "Example.DecimalInitializers"));
+            Assert.False(Directory.Exists(output));
+
+            field.Extra["initValue"] = JsonSerializer.SerializeToElement(valid);
+            new CSharpGenerator().Generate(catalog, output, "Example.DecimalInitializers");
+            var source = await File.ReadAllTextAsync(Path.Combine(output, "Services/CustomerService.g.cs"));
+            Assert.Contains($"entity.Amount = {valid}m;", source);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
+    }
+
     /// <summary>新建接入账号、固定值和业务日期，更新与复制沿用原字段规则；实际生成项目能编译。</summary>
     [Fact]
     public async Task Page_initializers_run_only_on_create_before_business_rules()

@@ -49,6 +49,15 @@ public readonly record struct DecimalColumnShape(int Precision, int Scale, strin
     public static bool IsValid(int precision, int scale) =>
         precision is >= 1 and <= 65 && scale is >= 0 and <= 30 && scale <= precision;
 
+    /// <summary>按整数位与有效小数位判断能否无损写入。零不占整数位，末尾零不占有效小数位。</summary>
+    public static bool CanStoreExactly(decimal value, int precision, int scale)
+    {
+        if (!IsValid(precision, scale) || decimal.Round(value, Math.Min(scale, 28), MidpointRounding.ToZero) != value)
+            return false;
+        var integer = decimal.Truncate(decimal.Abs(value));
+        return integer == 0 || integer.ToString("0", CultureInfo.InvariantCulture).Length <= precision - scale;
+    }
+
     private static BusinessRuleException InvalidLength() =>
         new("小数长度须为精度或精度,小数位。精度为 1 至 65，小数位为 0 至 30 且不大于精度。");
 }
