@@ -119,16 +119,18 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(false,true,true,"nested")]
     [InlineData(true,true,false,"flat",true)]
     [InlineData(false,true,true,"nested",true)]
+    [InlineData(true,true,false,"flat",false,true)]
+    [InlineData(false,true,true,"nested",true,true)]
     public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject,
-        bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false) =>
+        bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false) =>
         RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,
             globalParent:true,implicitProject:implicitProject,parentControl:parentControl,parentUpper:parentUpper,formSlot:formSlot,
-            controlUpper:controlUpper);
+            controlUpper:controlUpper,exactParent:exactParent);
 
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
         bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,
-        bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false)
+        bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -182,6 +184,11 @@ public sealed class ExactDataManageGenerationTests
                     YzProjectId=catalog.YzProjectId,IsShow=1});
             }
             if(parentUpper||controlUpper)AddPublishedDivision(catalog,prefix,sourcePages,parentUpper);
+            if(exactParent)
+            {
+                catalog.ConfigColumns.Add(new(){Id="491",ConfigTableId="4",ColumnName="access_tag",LogicalType="string",YzProjectId=catalog.YzProjectId});
+                catalog.ConfigPages.Single(item=>item.Id=="402").Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("accessTag");
+            }
             var listWhere=parentControl?"manager_id=@current_yz_manager_id AND name <> '下拉排除'":"";
             if(formSlot is not null)
             {
@@ -248,6 +255,14 @@ public sealed class ExactDataManageGenerationTests
                     Assert.Contains("ExportReadPlan202.BindAccount(actor)",code);
                 }
                 if(controlUpper&&!parentUpper)Assert.Contains("CompileControlGlobalParent(\"4\",\"402\",[\"46\"])",code);
+                if(exactParent)
+                {
+                    Assert.Contains("CompileExactGlobalListParent(\"2\",\"201\")",code);
+                    Assert.Contains("PageMultiGlobalParent201.ExistsAsync(session,multiParentKey,actor,relationAuthorization,locking,cancellationToken)",code);
+                    Assert.Contains("ValidateParents201Async(request.ParentId,actor,cancellationToken,locking:false)",code);
+                    Assert.Contains("ValidateParents201Async(parentId,actor,cancellationToken,locking:currentRead)",code);
+                    Assert.Contains("ValidateParents202Async(request.ParentId, actor, cancellationToken, locking: false)",code);
+                }
                 return;
             }
 

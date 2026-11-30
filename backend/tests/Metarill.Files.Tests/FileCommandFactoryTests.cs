@@ -2418,8 +2418,10 @@ public sealed class FileCommandFactoryTests
     [InlineData("string","allowed",true,true,false,false,null,true)]
     [InlineData("string","upper-page-denied",true,true,true,false,"flat",true)]
     [InlineData("int64","allowed",true,false,true,true,"nested",true)]
+    [InlineData("string","allowed",true,true,true,false,"flat",false,true)]
+    [InlineData("int64","parent-exact-denied",true,false,true,true,"nested",true,true)]
     public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,
-        bool implicitProject=false,bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false)
+        bool implicitProject=false,bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false)
     {
         const long recordId=71;
         const long fileId=81;
@@ -2465,6 +2467,11 @@ public sealed class FileCommandFactoryTests
             catalog.ConfigPages.Single(item=>item.Id=="301").WhereSql="name='默认父页'";
             catalog.ConfigPages.Add(new(){Id="302",ConfigTableId="3",YzProjectId="1",YzAdminTypeId=admin.Id,WhereSql="name='当前父页'"});
             if(hasUpper)AddExactLeafUpperPage(catalog,type,parentUpper);
+            if(exactParent)
+            {
+                catalog.ConfigColumns.Add(new(){Id="382",ConfigTableId=parent.Id,ColumnName="access_tag",LogicalType="string",YzProjectId="1"});
+                catalog.ConfigPages.Single(item=>item.Id=="302").Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("accessTag");
+            }
             var listWhere=parentControl?"manager_id=@current_yz_manager_id AND name <> '下拉排除'":"";
             if(formSlot is not null)
             {
@@ -2504,7 +2511,9 @@ public sealed class FileCommandFactoryTests
         if(formSlot is not null)fields.Add("scope_label");
         Assert.Equal(fields.Order(),projection.OutputTypes.Keys.Order());
         var actor=new RuntimeActor(12,"附件权限",false,"1","900"){StoreId=29};
-        var authorization=new JoinedFileAuthorization(actor,false,scenario=="leaf-denied"?"过期叶名":allowedLeaf,page.Id);
+        var exactParentValue=scenario=="parent-exact-denied"?"其他范围":"字典允许";
+        var authorization=new JoinedFileAuthorization(actor,false,scenario=="leaf-denied"?"过期叶名":allowedLeaf,page.Id,
+            exactParent?"302":null,exactParentValue);
         var provider=new Provider();
         using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
         var infrastructure=System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
@@ -2513,9 +2522,33 @@ public sealed class FileCommandFactoryTests
         var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
         var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
         var upperUnavailable=scenario=="upper-page-denied";
-        var parentUnavailable=upperUnavailable||scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control" or "outside-upper" or "outside-form";
+        var parentUnavailable=upperUnavailable||scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control" or "outside-upper" or "outside-form" or "parent-exact-denied";
         if(globalParent)
         {
+            if(exactParent)
+            {
+                Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMultiGlobalParent(frozen,source.Id,page.Id));
+                var exact=Assert.IsType<GlobalExactListParentPlan>(NonRedundantReads.CompileExactGlobalListParent(frozen,source.Id,page.Id));
+                var pointReads=0;
+                provider.Read=command=>
+                {
+                    pointReads++;
+                    Assert.Same(session.CurrentTransaction,command.Transaction);
+                    Assert.Contains(".`access_tag` IN",command.CommandText);
+                    var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
+                    Assert.Contains(parentId,values);
+                    Assert.Contains(exactParentValue,values);
+                    Assert.DoesNotContain(storedLabel,values);
+                    return exactParentValue=="字典允许"?Row(("id",parentId)):new DataTable().CreateDataReader();
+                };
+                var sourceOnly=new JoinedFileAuthorization(actor,false,allowedLeaf,page.Id);
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>session.InReadSnapshotAsync(()=>
+                    exact.ExistsAsync(session,parentId,actor,sourceOnly,false,default)));
+                Assert.Equal(0,pointReads);
+                Assert.Equal(exactParentValue=="字典允许",await session.InReadSnapshotAsync(()=>
+                    exact.ExistsAsync(session,parentId,actor,authorization,false,default)));
+                Assert.Equal(1,pointReads);
+            }
             var read=NonRedundantReads.CompileGlobalExactSingleCandidate(frozen,source.Id,page.Id,["id","attachments"],["owner_id"],
                 null,null,null,projectBusinessRows:true);
             provider.Read=command=>
@@ -2621,6 +2654,11 @@ public sealed class FileCommandFactoryTests
                 {
                     Assert.Contains(".`scope_label`=@",sql);
                     Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,storedLabel));
+                }
+                if(exactParent)
+                {
+                    Assert.Contains(".`access_tag` IN",sql);
+                    Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,exactParentValue));
                 }
                 if(hasUpper)
                 {
@@ -2768,18 +2806,19 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>固定测试身份只获一张来源页的精确数据范围，其他页拒绝。</summary>
-    private sealed class JoinedFileAuthorization(RuntimeActor actor,bool unrestricted,string permittedValue="分组甲",string pageId="102"):IRuntimeAuthorization
+    private sealed class JoinedFileAuthorization(RuntimeActor actor,bool unrestricted,string permittedValue="分组甲",string pageId="102",
+        string? parentPageId=null,string? parentValue=null):IRuntimeAuthorization
     {
         public RuntimeActor RequireActor()=>actor;
         public void RequirePagePermission(string requestedPageId,string operation)
         {
-            if(requestedPageId!=pageId)throw new UnauthorizedAccessException();
+            if(requestedPageId!=pageId&&requestedPageId!=parentPageId)throw new UnauthorizedAccessException();
         }
         public ExactDataManageValues ResolveExactDataManage(string pageId,string operation,string managerField)
         {
             RequirePagePermission(pageId,operation);
             return unrestricted?ExactDataManageValues.Unrestricted:
-                new(true,System.Text.Json.JsonSerializer.SerializeToElement(permittedValue));
+                new(true,System.Text.Json.JsonSerializer.SerializeToElement(pageId==parentPageId?parentValue:permittedValue));
         }
     }
 

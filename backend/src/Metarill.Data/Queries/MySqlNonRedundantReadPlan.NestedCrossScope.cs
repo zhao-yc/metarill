@@ -277,6 +277,8 @@ public static partial class MySqlNonRedundantReadCompiler
         MetadataValidation.Validate(catalog);
         if(catalog.DatabaseProvider!="mysql")throw new NotSupportedException("固定全局父页要求已发布的MySQL读取计划。");
         var (parent,published)=ResolveMultiGlobalParent(catalog,tableId,pageId);
+        if(GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,published))
+            throw new NotSupportedException("精确父字典必须通过目标页授权入口读取。");
         var target=catalog.ConfigTables.Single(table=>table.Id==tableId);
         var key=parent.LogicalAlternateKey(catalog,target)?.ColumnName;
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
@@ -399,14 +401,16 @@ public static partial class MySqlNonRedundantReadCompiler
     }
 
     /// <summary>来源 List 的实际发布页必须与业务父页一致，不能借另一个页面的范围。</summary>
-    private static void RequireGlobalListParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page,
-        MultiTargetParentScope parent,PageMetadata published)
+    private static GlobalSingleRelationPlan RequireGlobalListParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page,
+        MultiTargetParentScope parent,PageMetadata published,bool allowExactSingle=false)
     {
         var proof=RequireIndependentGlobalSingleTarget(catalog,source,parent.Target,parent.Parent,page);
-        if(proof.Page.Id!=published.Id||proof.Parent is not null&&
-            GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,parent.Parent,published) is null||
-            GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,published))
+        var exact=allowExactSingle&&GlobalCrossTableTarget.DeclaresExactSingle(parent.Parent,published);
+        var validUpper=exact?proof.Parent is null or {Global:true,Logical:false}:
+            proof.Parent is null||GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,parent.Parent,published) is not null;
+        if(proof.Page.Id!=published.Id||!validUpper||!exact&&GlobalCrossTableTarget.DeclaresExactPage(parent.Parent,published))
             throw new NotSupportedException("原下拉附加条件必须绑定同一个已发布父页。");
+        return proof;
     }
 
     /// <summary>记录入口从当前已存行读取已发布表单依赖，不允许用请求值补足父范围。</summary>
@@ -659,6 +663,13 @@ public static partial class MySqlNonRedundantReadCompiler
         {
             // 带行项目的原下拉可以按来源页覆盖目标字典，预检也使用实际目标而非字段默认页。
             var proof=RequireIndependentGlobalSingleTarget(catalog,table,parent.Target,parent.Parent,page);
+            if(exactBusinessParent&&GlobalCrossTableTarget.DeclaresExactSingle(parent.Parent,proof.Page)&&
+                IsIndependentGlobalSingleParent(catalog,table,page,parent,null,
+                    allowRowProject:GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,parent.Parent,proof.Page)))
+            {
+                RequireMatchingSelectPage(catalog,page,parent.Target,proof.Page);
+                return(parent,proof.Page);
+            }
             if(IsPublishedProjectSingleParent(catalog,parent.Parent,proof.Page))
             {
                 RequireMatchingSelectPage(catalog,page,parent.Target,proof.Page);
@@ -920,28 +931,39 @@ public static partial class MySqlNonRedundantReadCompiler
             var alias=aliasPrefix+"global_parent";
             FixedConditionPlan? list=null;
             IReadOnlyDictionary<string,ColumnMetadata>? forms=null;
+            string? exactField=null;
             MultiTargetParentScope? pageUpper=null;
             GlobalListUpperScope? upper=null;
+            var exact=GlobalCrossTableTarget.DeclaresExactSingle(table,published);
             // 精确业务页与附件点查共用发布证明，来源表单只读当前行开放的物理字段。
-            if(ExactProjectBusinessRows&&parent.Target.ControlKind=="List"&&
+            if(ExactProjectBusinessRows&&(parent.Target.ControlKind=="List"||exact)&&
                 IsIndependentGlobalSingleParent(catalog,root,targetPage,parent,null,
-                    allowRowProject:IsPublishedProjectSingleParent(catalog,table,published)))
+                    allowRowProject:exact?GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,table,published):
+                        IsPublishedProjectSingleParent(catalog,table,published)))
             {
                 var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,root,parent.Target,table,targetPage);
-                pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,published);
-                if(control.Terms.Count>0||pageUpper is not null)
+                if(exact)
                 {
-                    RequireGlobalListParentPage(catalog,root,targetPage,parent,published);
+                    // 生成入口在同一快照验证固定父 ID 的精确授权，关联只补已发布条件及当前业务行依赖。
+                    pageUpper=RequireGlobalListParentPage(catalog,root,targetPage,parent,published,allowExactSingle:true).Parent;
+                    exactField=ExactDataManageValues.Field(published.Extra["exactDataManageMatchField"].GetString());
+                }
+                else pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,published);
+                if(exact||control.Terms.Count>0||pageUpper is not null)
+                {
+                    if(!exact)RequireGlobalListParentPage(catalog,root,targetPage,parent,published);
                     var upperAlias=alias+"_upper";
                     upper=RecordGlobalListUpper(catalog,root,targetPage,parent,published,control,pageUpper,upperAlias,upperAlias+"_");
                     var local=WithoutListParentParameter(control,upper);
-                    if(local.Terms.Count>0)
+                    if(exact||local.Terms.Count>0)
                     {
                         list=local;
                         forms=RecordGlobalListForms(catalog,root,targetPage,local,requireForm:false);
                     }
                 }
             }
+            if(exact&&exactField is null)
+                throw new NotSupportedException("精确父字典必须绑定已发布的精确业务页和独立父键。");
             var upperFields=upper?.Targets.Select(field=>field.Name).ToArray();
             var formValidity=new HashSet<string>(StringComparer.Ordinal);
             MySqlNonRedundantReadPlan plan;
@@ -950,7 +972,7 @@ public static partial class MySqlNonRedundantReadCompiler
             else
             {
                 var (read,condition)=CompileListScopedGlobalParent(catalog,table,published,list,forms,upperFields,
-                    pageUpper,rootAlias:alias,aliasPrefix:alias+"_");
+                    pageUpper,exactField,rootAlias:alias,aliasPrefix:alias+"_");
                 plan=read.WithPublishedListCondition(condition,ConditionParameterPrefix("mt_parent_list_"+alias),
                     forms is {Count:>0}?ProjectForm:null);
             }
