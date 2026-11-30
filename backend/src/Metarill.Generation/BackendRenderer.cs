@@ -318,7 +318,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var projectSelectionParent=ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source);
         var supportsReadOnlyParent=multiGlobal is not null||projectSelectionParent is not null||FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
             GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||GlobalCachedParentCompilation.HasFixedReadParent(model,table,page)||sharedRedundant||
-            NonRedundantCrossParentCompilation.ChecksPhysicalParentOnExport(model,table,page)||buttonParent;
+            NonRedundantCrossParentCompilation.ChecksPhysicalParentOnExport(model,table,page)||buttonParent||AgentCopyParent(model,table,page);
         var locking=supportsReadOnlyParent?"locking":"true";
         var multiPlan="PageMultiGlobalParent"+page.Source.Id;
         var result = new StringBuilder().Append(multiGlobal is null?SharedGlobalParentCompilation.KeyService(model,table,page):MultiGlobalParentCompilation.PageDeclaration(model,multiGlobal,multiPlan,exactListParent)).AppendLine("    /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>")

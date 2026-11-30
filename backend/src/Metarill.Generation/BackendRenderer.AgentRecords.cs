@@ -9,6 +9,12 @@ internal static partial class BackendRenderer
         var operations=new List<string>();if(Metarill.Core.Metadata.PageUpdatePolicy.CanUpdate(page.Source))operations.Add("update");
         if(page.Source.IsDelete==1)operations.Add("delete");if(page.Source.IsCopy==1)operations.Add("copy");return operations;
     }
+
+    /// <summary>普通复制会在实际写入前验证物理父记录。纯稀疏逻辑父继续由来源记录范围验证。</summary>
+    private static bool AgentCopyParent(GenerationModel model,TableModel table,PageModel page)=>
+        page.Source.IsCopy==1&&page.Scopes.Any(scope=>scope.Source=="parent"&&
+            !NonRedundantCrossParentCompilation.Managed(model,table,page,scope.Column));
+
     /// <summary>复用实际写入scope读取原实体，身份/操作权限在SQL前验证，不额外索取页面query权限。</summary>
     private static string AgentRecordAccess(GenerationModel model,TableModel table,PageModel page)
     {
@@ -16,8 +22,9 @@ internal static partial class BackendRenderer
         var suffix=page.Source.Id;
         var hasDerived=RuleRecordFields(model,table,page).Count>0;
         var validatesParent=HasPublishedPhysicalReadParent(model,table,page);
+        var validatesCopyParent=!validatesParent&&AgentCopyParent(model,table,page);
         var read=hasDerived
-            ?$"ReadRuleRecord{suffix}{(validatesParent?"Core":"")}Async(id,parentId,operation,actor,false,false,cancellationToken)"
+            ?$"ReadRuleRecord{suffix}Async(id,parentId,operation,actor,false,false,cancellationToken)"
             :$"Scope{suffix}(actor,parentId{ExactDataManageCompilation.Argument(page,"operation")}{(ExactDataManageCompilation.Resolve(model,table,page) is {Derived:true}?",exactLocking:false":"")}).Where(row=>row.Id==id).FirstAsync(cancellationToken)";
         var result=new StringBuilder().AppendLine("    /// <summary>仅供宿主Agent记录写预检，路径及操作来自固定发布能力，不暴露HTTP读接口。</summary>")
             .AppendLine($"    public async Task<{table.EntityType}?> ReadAgentRecord{page.Source.Id}Async(long id,string? parentId,string operation,RuntimeActor actor,global::Metarill.Core.Security.IRuntimeAuthorization authorization,CancellationToken cancellationToken)")
@@ -27,15 +34,22 @@ internal static partial class BackendRenderer
             .AppendLine("        if(authorization.RequireActor()!=actor)throw new UnauthorizedAccessException(\"记录身份与当前真实身份不一致。\");")
             .AppendLine($"        authorization.RequirePagePermission({Literal(suffix)},operation);");
         // 父字典与子记录使用同一只读快照，命中子记录外键也不能替代实际父页授权。
-        if(validatesParent)
+        if(validatesParent||validatesCopyParent)
         {
-            result.AppendLine($"        return await {GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync<{table.EntityType}?>(async () =>")
-                .AppendLine("        {")
-                .AppendLine("            "+NonRedundantReadParentCheck(page,true,"parentId"))
-                .AppendLine($"            return await {read};")
-                .AppendLine("        },cancellationToken);");
+            var prefix=validatesCopyParent?"            ":"        ";
+            if(validatesCopyParent)result.AppendLine("        if(operation==\"copy\")").AppendLine("        {");
+            var check=validatesCopyParent
+                ?$"await ValidateParents{suffix}Async(parentId,actor,cancellationToken{NonRedundantCrossParentCompilation.ParentArgument(model,table,page)},locking:false);"
+                :NonRedundantReadParentCheck(page,true,"parentId");
+            var scopedRead=hasDerived?$"ReadRuleRecord{suffix}CoreAsync(id,parentId,operation,actor,false,false,cancellationToken)":read;
+            result.AppendLine($"{prefix}return await {GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync<{table.EntityType}?>(async () =>")
+                .AppendLine(prefix+"{")
+                .AppendLine(prefix+"    "+check)
+                .AppendLine($"{prefix}    return await {scopedRead};")
+                .AppendLine(prefix+"},cancellationToken);");
+            if(validatesCopyParent)result.AppendLine("        }");
         }
-        else result.AppendLine($"        return await {read};");
+        if(!validatesParent)result.AppendLine($"        return await {read};");
         return result.AppendLine("    }").ToString();
     }
     /// <summary>同一程序集固定读取类型及方法；旧产物未再生成时不能伪装新预检合同。</summary>

@@ -47,7 +47,41 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 var actor=new RuntimeActor(8,"共享父范围规则",false,catalog.YzProjectId,page.Source.YzAdminTypeId);var authorization=new Authorization(actor,page.Source.Id);var mapper=Activator.CreateInstance(assembly.GetType(model.Namespace+".Generated.Mappers."+table.Name+"Mapper",true)!,session)!;
                 var service=Activator.CreateInstance(serviceType,[session,mapper,new SnowflakeIdGenerator(949),Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),authorization])!;
                 async Task Read(string operation,string? parent=parentId)
-                {authorization.Operation=operation;var task=(Task)serviceType.GetMethod("ReadAgentRecord"+page.Source.Id+"Async")!.Invoke(service,[Transport.Id,parent,operation,actor,authorization,CancellationToken.None])!;await task;Assert.Null(task.GetType().GetProperty("Result")!.GetValue(task));}
+                {
+                    authorization.Operation=operation;
+                    Task AgentRead()=>(Task)serviceType.GetMethod("ReadAgentRecord"+page.Source.Id+"Async")!
+                        .Invoke(service,[Transport.Id,parent,operation,actor,authorization,CancellationToken.None])!;
+                    if(page.Source.Id=="206"&&operation=="copy")
+                    {
+                        var before=transport.Commands.Count;
+                        // 复制先按真实ORM检查附加物理父。命令替身不冒充MySQL连接，派生SQL随后独立执行。
+                        void CaptureParent(object? _,FreeSql.Aop.CurdBeforeEventArgs args)
+                        {
+                            Assert.Contains("FROM `rule_cross_country`",args.Sql);
+                            Assert.DoesNotContain("FOR UPDATE",args.Sql,StringComparison.OrdinalIgnoreCase);
+                            Assert.DoesNotContain("FOR SHARE",args.Sql,StringComparison.OrdinalIgnoreCase);
+                            Assert.Equal(System.Data.IsolationLevel.RepeatableRead,session.CurrentTransaction!.IsolationLevel);
+                            Assert.Contains(args.DbParms,parameter=>Convert.ToString(parameter.Value,CultureInfo.InvariantCulture)==parent);
+                            throw new CapturedParentRead();
+                        }
+                        session.Orm.Aop.CurdBefore+=CaptureParent;
+                        try{await Assert.ThrowsAsync<CapturedParentRead>(AgentRead);}
+                        finally{session.Orm.Aop.CurdBefore-=CaptureParent;}
+                        Assert.Equal(before,transport.Commands.Count);
+                        await session.InReadSnapshotAsync(async()=>
+                        {
+                            var scoped=(Task)serviceType.GetMethod("ReadRuleRecord206CoreAsync",BindingFlags.Instance|BindingFlags.NonPublic)!
+                                .Invoke(service,[Transport.Id,parent,operation,actor,false,false,CancellationToken.None])!;
+                            await scoped;
+                            Assert.Null(scoped.GetType().GetProperty("Result")!.GetValue(scoped));
+                            return true;
+                        });
+                        return;
+                    }
+                    var task=AgentRead();
+                    await task;
+                    Assert.Null(task.GetType().GetProperty("Result")!.GetValue(task));
+                }
                 foreach(var operation in new[]{"update","delete","copy"})
                 {
                     await Read(operation);var command=transport.Commands[^1];Assert.Contains(command.Values,value=>value is long key&&key==Transport.Id);Assert.Contains("metarill_cross_input_",command.Sql);Assert.Contains("metarill_cross_valid_",command.Sql);

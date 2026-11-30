@@ -365,12 +365,13 @@ break; }
         }
     }
     /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>
-    private async Task ValidateParents7097193256583168Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    private async Task ValidateParents7097193256583168Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking=true)
     {
         if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException("当前页面要求 parentId。");
         var parent1 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigPage>().Where(entity => entity.Id == long.Parse(parentId, CultureInfo.InvariantCulture)).Where(entity => entity.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
         parent1 = parent1.Where(entity => entity.DeleteNo == null);
-        if ((await parent1.ForUpdate().Limit(1).ToListAsync(entity => entity.Id, cancellationToken)).Count != 1) throw new InvalidOperationException("父记录不存在或不属于当前项目。");
+        if (locking) parent1 = parent1.ForUpdate();
+        if ((await parent1.Limit(1).ToListAsync(entity => entity.Id, cancellationToken)).Count != 1) throw new InvalidOperationException("父记录不存在或不属于当前项目。");
     }
     /// <summary>固定页面范围先进入 SQL，再执行明细、数量或分页查询。</summary>
     private ISelect<global::Metarill.Platform.Generated.Entities.ConfigButton> Scope7097193256583168(RuntimeActor actor, string? parentId)
@@ -458,6 +459,14 @@ break; }
         if(operation is not ("update" or "delete" or "copy"))throw new UnauthorizedAccessException("操作不属于当前已发布页面。");
         if(authorization.RequireActor()!=actor)throw new UnauthorizedAccessException("记录身份与当前真实身份不一致。");
         authorization.RequirePagePermission("7097193256583168",operation);
+        if(operation=="copy")
+        {
+            return await session.InReadSnapshotAsync<global::Metarill.Platform.Generated.Entities.ConfigButton?>(async () =>
+            {
+                await ValidateParents7097193256583168Async(parentId,actor,cancellationToken,locking:false);
+                return await Scope7097193256583168(actor,parentId).Where(row=>row.Id==id).FirstAsync(cancellationToken);
+            },cancellationToken);
+        }
         return await Scope7097193256583168(actor,parentId).Where(row=>row.Id==id).FirstAsync(cancellationToken);
     }
     /// <summary>新增使用页级白名单及真实身份补齐系统字段。</summary>

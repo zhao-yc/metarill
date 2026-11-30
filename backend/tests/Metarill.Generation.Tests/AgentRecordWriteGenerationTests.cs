@@ -1,5 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Data;
+using Metarill.Core.Metadata;
 using Metarill.Core.Contracts;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
@@ -11,10 +13,11 @@ namespace Metarill.Generation.Tests;
 public sealed class AgentRecordWriteGenerationTests
 {
     /// <summary>三种范围对每个实际写操作读取原记录，不索取query权限，也不在预检阶段获取写锁。</summary>
-    [Theory][InlineData(false,false)][InlineData(true,false)][InlineData(true,true)]
-    public async Task Generated_record_precheck_uses_operation_scope_and_parameterized_original_id(bool nonredundant,bool derived)
+    [Theory][InlineData(false,false)][InlineData(true,false)][InlineData(true,true)][InlineData(false,false,true)]
+    public async Task Generated_record_precheck_uses_operation_scope_and_parameterized_original_id(bool nonredundant,bool derived,bool storedParent=false)
     {
         var catalog=ExactDataManageGenerationTests.Catalog(nonredundant);var page=catalog.ConfigPages.Single(page=>page.Id=="101");
+        if(storedParent)AddOrdinaryParent(catalog,page);
         // 三个操作明确开启；不依赖其它夹具将来调整的默认按钮设置。
         page.Extra["isUpdate"]=JsonSerializer.SerializeToElement(1);page.IsDelete=1;page.IsCopy=1;
         if(derived)
@@ -31,7 +34,8 @@ public sealed class AgentRecordWriteGenerationTests
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);
             await File.WriteAllTextAsync(Path.Combine(directory,"Directory.Build.props"),"<Project><PropertyGroup><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup></Project>");
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"});
+            var transport=new DerivedRuleRecordGenerationTests.Transport(new Dictionary<string,string>{{"id","int64"}});
+            using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
             var actor=new RuntimeActor(8,"记录写预检",false,catalog.YzProjectId,page.YzAdminTypeId);var authorization=new Authorization(actor);
             var serviceType=assembly.GetType(model.Namespace+".Generated.Services."+table.Name+"Service",true)!;
             var entity=assembly.GetType(model.Namespace+".Generated.Entities."+table.Name,true)!;
@@ -39,15 +43,44 @@ public sealed class AgentRecordWriteGenerationTests
             Assert.Equal(catalog.YzProjectId,marker.ProjectId);Assert.Equal(table.Source.Id,marker.TableId);Assert.Equal(serviceType,marker.ServiceType);Assert.Equal(entity,marker.EntityType);Assert.Equal("ReadAgentRecord101Async",marker.ReadMethod);
             var mapper=Activator.CreateInstance(assembly.GetType(model.Namespace+".Generated.Mappers."+table.Name+"Mapper",true)!,session)!;
             var service=Activator.CreateInstance(serviceType,[session,mapper,new SnowflakeIdGenerator(946),Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),authorization])!;
-            var reader=serviceType.GetMethod(marker.ReadMethod)!;var parent=nonredundant?"71":null;const long id=9007199254740993;
-            string? sql=null;object?[] parameters=[];var commands=0;
+            var reader=serviceType.GetMethod(marker.ReadMethod)!;var hasParent=nonredundant||storedParent;
+            var parent=hasParent?"71":null;const long id=9007199254740993;
+            var parentTable=nonredundant?"mt_exact_nr_group":"customer_group";
+            string? sql=null;object?[] parameters=[];var commands=0;IsolationLevel? capturedIsolation=null;
             // 在命令真正准备完成后、连接打开前终止；不能用模板文本断言替代SQL实证。
-            session.Orm.Aop.CurdBefore+=(_,args)=>{commands++;sql=args.Sql;parameters=args.DbParms.Select(parameter=>parameter.Value).ToArray();throw new CapturedSql();};
+            session.Orm.Aop.CurdBefore+=(_,args)=>
+            {
+                commands++;
+                sql=args.Sql;
+                parameters=args.DbParms.Select(parameter=>parameter.Value).ToArray();
+                capturedIsolation=session.CurrentTransaction?.IsolationLevel;
+                throw new CapturedSql();
+            };
             Task Read(string operation,long key=id,RuntimeActor? requested=null)=>(Task)reader.Invoke(service,[key,parent,operation,requested??actor,authorization,CancellationToken.None])!;
             foreach(var operation in new[]{"update","delete","copy"})
             {
                 authorization.Operation=operation;authorization.LastScope="";
-                await Assert.ThrowsAsync<CapturedSql>(()=>Read(operation));Assert.Equal(operation,authorization.LastScope);Assert.NotNull(sql);
+                var before=commands;
+                await Assert.ThrowsAsync<CapturedSql>(()=>Read(operation));
+                Assert.Equal(before+1,commands);
+                Assert.NotNull(sql);
+                if(hasParent&&operation=="copy")
+                {
+                    // 复制准入先读普通父记录，当前动作的源精确范围在父校验之后才会计算。
+                    Assert.Equal("",authorization.LastScope);
+                    Assert.Contains("FROM `"+parentTable+"`",sql);
+                    Assert.Contains("`delete_no`",sql);
+                    Assert.Contains("`yz_project_id`",sql);
+                    Assert.Contains(parameters,value=>Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)==catalog.YzProjectId);
+                    Assert.Contains(71L,parameters);
+                    Assert.DoesNotContain(id,parameters);
+                    Assert.DoesNotContain("FOR UPDATE",sql,StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("FOR SHARE",sql,StringComparison.OrdinalIgnoreCase);
+                    Assert.Equal(IsolationLevel.RepeatableRead,capturedIsolation);
+                    Assert.Null(session.CurrentTransaction);
+                    continue;
+                }
+                Assert.Equal(operation,authorization.LastScope);
                 Assert.Contains(parameters,value=>value is long key&&key==id);Assert.Contains("只允许甲",parameters);Assert.Contains("只允许乙",parameters);
                 Assert.DoesNotContain("9007199254740993",sql);Assert.DoesNotContain("只允许甲",sql);Assert.Contains("IS NOT NULL",sql,StringComparison.OrdinalIgnoreCase);Assert.Contains("`delete_no`",sql);Assert.DoesNotContain("FOR UPDATE",sql,StringComparison.OrdinalIgnoreCase);
                 foreach(var(column,_)in FixedPageQueryCompilation.For(table,table.Pages.Single(value=>value.Source.Id=="101")).IdentityScopes)Assert.Contains("`"+column.Source.ColumnName+"`",sql);
@@ -57,6 +90,19 @@ public sealed class AgentRecordWriteGenerationTests
             authorization.Allow=false;await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Read("copy"));Assert.Equal(count,commands);
         }
         finally{if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>普通冗余项目的复制页也使用真实项目父键。</summary>
+    private static void AddOrdinaryParent(MetadataCatalog catalog,PageMetadata page)
+    {
+        catalog.ConfigTables.Add(new(){Id="3",TableName="customer_group",YzProjectId=catalog.YzProjectId});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="31",ConfigTableId="3",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="32",ConfigTableId="3",ColumnName="yz_project_id",LogicalType="int64"},
+            new(){Id="33",ConfigTableId="3",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="19",ConfigTableId="1",ColumnName="group_id",LogicalType="int64",LinkConfigTableId="3"}
+        ]);
+        page.WhereSql+=" AND group_id=@parent_id";
     }
     /// <summary>只拦截准备好的ORM命令，保证本类没有任何实库访问。</summary>
     private sealed class CapturedSql:Exception;
