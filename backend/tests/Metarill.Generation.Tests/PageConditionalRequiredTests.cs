@@ -10,6 +10,67 @@ namespace Metarill.Generation.Tests;
 
 public sealed class PageConditionalRequiredTests
 {
+    /// <summary>固定全局字典的单值副本在名称刷新之后、文件观察器之前执行条件必填。</summary>
+    [Theory]
+    [InlineData("global_source_global_target_name","GlobalSourceGlobalTargetName")]
+    [InlineData("selected_global_source_global_target_name","SelectedGlobalSourceGlobalTargetName")]
+    public async Task Scoped_single_name_uses_the_retained_or_propagated_value(string column,string property)
+    {
+        const string ns="Example.RequiredScopedSingle";
+        var catalog=GlobalCachedTargetGenerationTests.Catalog(1,"int64");
+        var name=catalog.ConfigColumns.Single(item=>item.Id=="36");
+        name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
+        {
+            conditions=new[]{new {field=column,@operator="eq",value="需要填写"}}
+        });
+        catalog.ConfigPageColumns.Single(item=>item.ConfigPageId=="30"&&item.ConfigColumnId==name.Id).IsRequired=1;
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-required-scoped-single");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(root,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var code=File.ReadAllText(Path.Combine(generated,"Services/CachedConsumerService.g.cs"));
+            var notify=code[code.IndexOf("    private async Task NotifyCachedConsumerAsync",StringComparison.Ordinal)..];
+            var refresh=notify.IndexOf($"if(relationPatch.ContainsKey(\"{column}\"))",StringComparison.Ordinal);
+            var required=notify.IndexOf("if (RequiresVisible30_36(",StringComparison.Ordinal);
+            var observer=notify.IndexOf("foreach (var observer in observers)",StringComparison.Ordinal);
+            Assert.True(refresh>=0&&refresh<required&&required<observer);
+            Assert.DoesNotContain("if (RequiresVisible30_36(",code[..code.IndexOf(notify,StringComparison.Ordinal)]);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var actor=new RuntimeActor(8,"名称条件测试",false,catalog.YzProjectId,"9");
+            using var fixture=new SharedExcelReadTransport(assembly,ns,"CachedConsumer",pageId:"30",actor:actor,mysqlDialect:true);
+            void Add(long id,string stored)=>fixture.Add("CachedConsumer",new Dictionary<string,object?>
+                { ["Id"]=id,["YzProjectId"]=100L,[property]=stored });
+            Add(21,"需要填写");
+            Add(22,"可以留空");
+            var rejected=await Record.ExceptionAsync(()=>fixture.Update("""{"id":"21"}"""));
+            Assert.True(rejected is BusinessRuleException {RequiredFieldName:"名称"},rejected?.ToString());
+            Assert.Equal(1,fixture.Transport.Rollbacks);
+            await fixture.Update("""{"id":"22"}""");
+            Assert.Equal(1,fixture.Transport.Commits);
+            Assert.Empty(fixture.Transport.WriteTransactions);
+
+            // 这里直接用实际生成谓词核对刷新后的实体与写前快照的选择，不模拟 MySQL 刷新写入。
+            var entity=Activator.CreateInstance(assembly.GetType(ns+".Generated.Entities.CachedConsumer",true)!)!;
+            var cache=entity.GetType().GetProperty(property)!;
+            var rule=assembly.GetType(ns+".Generated.Services.CachedConsumerService",true)!.GetMethod("RequiresVisible30_36",
+                BindingFlags.Static|BindingFlags.NonPublic)!;
+            var original=new Dictionary<string,object?>{[column]="可以留空"};
+            var submitted=new HashSet<string>(StringComparer.Ordinal){column};
+            cache.SetValue(entity,"需要填写");
+            Assert.True((bool)rule.Invoke(null,[entity,original,submitted])!);
+            Assert.False((bool)rule.Invoke(null,[entity,original,new HashSet<string>()])!);
+            original[column]="需要填写";
+            cache.SetValue(entity,null);
+            Assert.False((bool)rule.Invoke(null,[entity,original,submitted])!);
+        }
+        finally
+        {
+            if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);
+        }
+    }
+
     /// <summary>冗余名称按锁定旧值或本次重算值判断，分别验证显式与自动名称缓存。</summary>
     [Theory]
     [InlineData(false,false)]

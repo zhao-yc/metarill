@@ -71,7 +71,8 @@ internal static class GlobalCachedParentCompilation
     /// <summary>只延后单一固定父规则，存在额外写前处理时继续逐步校验。</summary>
     internal static bool CanDeferAppendCandidate(GenerationModel model,TableModel table,PageModel page)
     {
-        if(!CanBatchAppendInsert(model,table,page))return false;
+        // 多行接管不逐行调用通知。依赖写后名称的必填必须经过原逐行入口。
+        if(!CanBatchAppendInsert(model,table,page)||BackendRenderer.HasPropagatedRequiredValidation(model,table,page))return false;
         var cache=GlobalCachedSourceCompilation.ForModel(model)
             .Single(binding=>binding.Source.Source.Id==table.Source.Id&&binding.Cache is not null).Cache!;
         // 本次合并维护的唯一缓存允许保留派生标记，生成实体只能以空值进入原关联校验。

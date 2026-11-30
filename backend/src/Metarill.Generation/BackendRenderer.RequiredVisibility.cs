@@ -8,7 +8,7 @@ namespace Metarill.Generation;
 internal static partial class BackendRenderer
 {
     private sealed record RequiredVisibilityPlan(string Name,string Definition,IReadOnlyDictionary<string,ColumnModel> Bindings,
-        IReadOnlySet<string> ObjectRoots,IReadOnlySet<string> PreparedFields,bool UsesReceipt);
+        IReadOnlySet<string> ObjectRoots,IReadOnlySet<string> PreparedFields,bool UsesReceipt,bool UsesPropagation);
 
     /// <summary>只有保存校验已经计算或清空的物理关联值才可用于条件必填。</summary>
     private static bool IsPreparedRequiredValue(GenerationModel model,TableModel table,PageModel page,ColumnModel field)
@@ -28,6 +28,12 @@ internal static partial class BackendRenderer
             field.IsManagedCascadeName&&(CascadeTreeWriteCompilation.ForService(model,table,page).Any(plan=>plan.Name.Source.Id==fieldId)||
                 CrossTableWriteCompilation.ForService(model,table,page).Any(plan=>plan.Levels.Any(level=>level.Name.Source.Id==fieldId)));
     }
+
+    /// <summary>只认可实际刷新并回填实体的混合传播标量，包含经多段联接证明的名称副本。</summary>
+    private static bool UsesPropagatedRequiredValue(GenerationModel model,TableModel table,ColumnModel field) =>
+        table.Source.IsRongyu==1&&!field.IsJsonArray&&
+        MixedRelationPropagationCompilation.ForModel(model).MixedSourceColumns.GetValueOrDefault(table.Source.TableName,[])
+            .Contains(field.Source.ColumnName,StringComparer.Ordinal);
 
     /// <summary>页面必填只由显式可写字段声明；级联隐式辅助字段不继承页面规则。</summary>
     private static bool IsPageRequired(GenerationModel model,PageModel page,ColumnModel column) =>
@@ -62,6 +68,7 @@ internal static partial class BackendRenderer
         var objectRoots=new HashSet<string>(StringComparer.Ordinal);
         var preparedFields=new HashSet<string>(StringComparer.Ordinal);
         var usesReceipt=UsesRequiredCrossReceipt(model,table,page,column);
+        var usesPropagation=false;
         foreach(var path in rule.Fields)
         {
             var segments=path.Split('.');
@@ -83,9 +90,12 @@ internal static partial class BackendRenderer
             }
             else if(field.IsManagedCascadeName||field.IsManagedMultiNames||GenerationModel.Enabled(field.Source.Extra,"isJoinColumn"))
             {
-                if(!IsPreparedRequiredValue(model,table,page,field))
+                var prepared=IsPreparedRequiredValue(model,table,page,field);
+                var propagated=!prepared&&UsesPropagatedRequiredValue(model,table,field);
+                if(!prepared&&!propagated)
                     throw new InvalidOperationException("必填显示条件缺少可验证的关联值："+root);
                 preparedFields.Add(field.Source.Id);
+                usesPropagation|=propagated;
             }
             if(field.IsJsonArray)
             {
@@ -99,7 +109,7 @@ internal static partial class BackendRenderer
             }
             bindings[root]=field;
         }
-        return new("RequiresVisible"+page.Source.Id+"_"+column.Source.Id,definition,bindings,objectRoots,preparedFields,usesReceipt);
+        return new("RequiresVisible"+page.Source.Id+"_"+column.Source.Id,definition,bindings,objectRoots,preparedFields,usesReceipt,usesPropagation);
     }
 
     /// <summary>更新前保存窄快照，省略关联时使用锁定记录中实际保持的关联值。</summary>
@@ -177,6 +187,34 @@ internal static partial class BackendRenderer
         }
         return result.ToString();
     }
+
+    /// <summary>只在当前页的关系副本刷新完之后校验，失败时原写入和所有副本共用事务回滚。</summary>
+    private static string RequiredPropagationValidation(GenerationModel model,TableModel table)
+    {
+        var result=new StringBuilder();
+        foreach(var page in table.Pages)
+        {
+            var checks=new StringBuilder();
+            foreach(var column in page.Writable)
+            {
+                if(RequiredVisibility(model,table,page,column) is not { UsesPropagation:true } rule)continue;
+                var missing=RequiredMissing(column,$"entity.{column.Property}");
+                checks.AppendLine($"            if ({rule.Name}(entity, originalRequiredValues, submitted) && ({missing})) throw BusinessRuleException.RequiredField({Literal(RequiredFieldName(column))});");
+            }
+            if(checks.Length>0)
+                result.AppendLine($"        if (!deleting && pageId == {Literal(page.Source.Id)})").AppendLine("        {")
+                    .Append(checks).AppendLine("        }");
+        }
+        return result.ToString();
+    }
+
+    /// <summary>更新传写前锁定的旧名称，新增和复制直接读取本次刷新结果。</summary>
+    private static string RequiredPropagationArgument(GenerationModel model,TableModel table,PageModel page) =>
+        HasPropagatedRequiredValidation(model,table,page) ? ", originalRequiredValues: originalRequiredValues" : "";
+
+    /// <summary>判断导入是否必须经过逐行副本刷新及后置校验。</summary>
+    internal static bool HasPropagatedRequiredValidation(GenerationModel model,TableModel table,PageModel page) =>
+        page.Writable.Any(column=>RequiredVisibility(model,table,page,column) is { UsesPropagation:true });
 
     private static string RequiredFieldName(ColumnModel column) =>
         string.IsNullOrWhiteSpace(column.Source.Name) ? column.Source.ColumnName : column.Source.Name;

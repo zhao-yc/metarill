@@ -75,6 +75,24 @@ public sealed class GlobalCachedSourceGenerationTests
         Assert.False(GlobalCachedParentCompilation.CanDeferAppendCandidate(withDefault, tableWithDefault, Assert.Single(tableWithDefault.Pages)));
         cache.Source.DefaultValue = "";
 
+        // 同一批量样板增加名称条件后，逐行必须执行名称刷新和必填，不能直接接管多行。
+        var remarks=metadata.ConfigColumns.Single(column=>column.ConfigTableId==table.Source.Id&&column.ColumnName=="remarks");
+        metadata.ConfigPageColumns.Add(new(){Id="8851",ConfigPageId=page.Source.Id,ConfigColumnId=cache.Source.Id,
+            YzProjectId=metadata.YzProjectId,IsShow=1,IsEdit=0});
+        metadata.ConfigPageColumns.Single(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==remarks.Id).IsRequired=1;
+        remarks.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
+        {
+            conditions=new[]{new {field=cache.Source.ColumnName,@operator="isNotBlank"}}
+        });
+        var withRequired=GenerationModel.Create(metadata,"Example.GlobalSource");
+        var requiredTable=withRequired.Tables.Single(item=>item.Source.Id==table.Source.Id);
+        var requiredPage=Assert.Single(requiredTable.Pages);
+        Assert.True(GlobalCachedParentCompilation.CanBatchAppendInsert(withRequired,requiredTable,requiredPage));
+        Assert.False(GlobalCachedParentCompilation.CanDeferAppendCandidate(withRequired,requiredTable,requiredPage));
+        var requiredCode=BackendRenderer.Render(withRequired).Single(file=>file.Path=="Services/SampleContractLineService.g.cs").Content;
+        Assert.DoesNotContain("TryInsertPackedScalarSourceAsync",requiredCode);
+        Assert.Contains("await NotifySampleContractLineAsync",requiredCode);
+
         metadata.ConfigPages.Single(item=>item.Id=="81003").Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
         var overwrite=GenerationModel.Create(metadata,"Example.GlobalSource");
         var overwriteTable=overwrite.Tables.Single(item=>item.Source.TableName=="sample_contract_line");
