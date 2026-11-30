@@ -102,11 +102,11 @@ public sealed class AgentHostCatalog
                 .Where(entry => RequiresCreateInput(entry.Field, entry.Column))
                 .Select(entry => GeneratedRecordJsonName(entry.Column.ColumnName))
                 .Distinct(StringComparer.Ordinal).ToArray();
-            var recordNames=CompileRecordNames(catalog,table.Id,out var cacheAliases);
+            var recordNames=CompileRecordNames(catalog,table,visibleFieldIds,out var implicitAliases);
             var pageAliases=relationAliases[(catalog.YzProjectId,table.Id,page.Id)]
                 .ToFrozenDictionary(binding=>binding.Alias,StringComparer.Ordinal);
             var unavailableAliases=tableAliases[(catalog.YzProjectId,table.Id)]
-                .SelectMany(binding=>RecordFieldNames(binding.Storage).Append(binding.Alias)).Concat(cacheAliases)
+                .SelectMany(binding=>RecordFieldNames(binding.Storage).Append(binding.Alias)).Concat(implicitAliases)
                 .Where(alias=>!pageAliases.ContainsKey(alias)&&recordNames?.ContainsKey(alias)!=true).ToFrozenSet(StringComparer.Ordinal);
             return new AgentPublishedPage(catalog.YzProjectId, page.Id, page.Name, table.TableName,
                 RequiresParent(page.WhereSql,table,catalog), Array.AsReadOnly(required))
@@ -240,18 +240,20 @@ public sealed class AgentHostCatalog
     }
 
     /// <summary>页面和按钮共用冻结的物理/JSON别名，只按真实元数据声明绑定，不读客户端字段定义。</summary>
-    private static IReadOnlyDictionary<string,string>? CompileRecordNames(MetadataCatalog catalog,string tableId,out string[] cacheAliases)
+    private static IReadOnlyDictionary<string,string>? CompileRecordNames(MetadataCatalog catalog,TableMetadata table,
+        IReadOnlySet<string> visibleFields,out string[] implicitAliases)
     {
-        cacheAliases=[];
+        implicitAliases=[];
         var names=new Dictionary<string,string>(StringComparer.Ordinal){["id"]="id"};
-        var table=catalog.ConfigTables.SingleOrDefault(table=>table.Id==tableId);if(table is null)return null;
         IReadOnlyList<ColumnMetadata> columns;
-        try{columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==tableId)).ToArray();}
+        try{columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id)).ToArray();}
         catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException){return null;}
         // 与生成实体使用同一隐式关系列展开；国家等逻辑祖先不能因未显式配置而从规则目录消失。
-        // 自动缓存是否发布由页面生成证明决定，这些列不属于整个表的通用绑定。
-        cacheAliases=columns.Where(IsAutomaticNameCache).SelectMany(column=>RecordFieldNames(column.ColumnName)).ToArray();
-        foreach(var column in columns.Where(column=>!IsAutomaticNameCache(column)))
+        // 未作为普通字段开放的自树叶名与自动多值缓存，都只通过当前页的生成证明绑定。
+        var implicitFields=columns.Where(column=>IsAutomaticNameCache(column)||!visibleFields.Contains(column.Id)&&
+            CascadeTreeStorageColumns.IsSelfTreeNameField(table,columns,column.ColumnName)).ToHashSet();
+        implicitAliases=implicitFields.SelectMany(column=>RecordFieldNames(column.ColumnName)).ToArray();
+        foreach(var column in columns.Where(column=>!implicitFields.Contains(column)))
             foreach(var name in RecordFieldNames(column.ColumnName))
             {if(names.TryGetValue(name,out var previous)&&previous!=column.ColumnName)return null;names[name]=column.ColumnName;}
         return names.ToFrozenDictionary(StringComparer.Ordinal);

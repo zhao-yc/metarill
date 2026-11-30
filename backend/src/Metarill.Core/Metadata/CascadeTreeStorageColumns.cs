@@ -61,9 +61,13 @@ public static class CascadeTreeStorageColumns
         return CrossTableStorageColumns.Expand(table,result.ToArray());
     }
     /// <summary>非冗余实体的自树叶名来自表级外键定义，不能把普通字符串或虚拟列当成逻辑范围。</summary>
-    public static bool IsLogicalNameField(TableMetadata table, IEnumerable<ColumnMetadata> declared, string field)
+    public static bool IsLogicalNameField(TableMetadata table, IEnumerable<ColumnMetadata> declared, string field) =>
+        table.IsRongyu == 0 && IsSelfTreeNameField(table, declared, field);
+
+    /// <summary>仅识别同表原自树外键的受管叶名。冗余模式也可在页面未单独配置名称时发布此列。</summary>
+    public static bool IsSelfTreeNameField(TableMetadata table, IEnumerable<ColumnMetadata> declared, string field)
     {
-        if (table.IsRongyu != 0 || table.IsFunctionTable != 0 || table.IsView != 0 ||
+        if (table.IsRongyu is not (0 or 1) || table.IsFunctionTable != 0 || table.IsView != 0 ||
             !field.EndsWith("_name", StringComparison.Ordinal))
             return false;
         var columns = declared.Where(column => column.ConfigTableId == table.Id).ToArray();

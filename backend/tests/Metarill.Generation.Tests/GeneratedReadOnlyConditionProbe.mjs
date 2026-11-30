@@ -8,8 +8,9 @@ const source=await readFile(join(process.argv[2],'frontend/pages/yzp',detailFile
 if (automatic) {
  const fixture = mountGenerated(source, {}, {id:'7'})
  try {
-  const array=process.argv[3]==='automatic-array', alias=array?'targetNames':'targetName'
-  assert.match(source, new RegExp(array?'originalReadOnlyArrayLength\\("targetNames"\\)':'this\\.entity\\.targetName'))
+  const array=process.argv[3]==='automatic-array'
+  const alias=process.argv[3]==='automatic-tree'?'treeName':array?'targetNames':'targetName'
+  assert.match(source, new RegExp(array?'originalReadOnlyArrayLength\\("targetNames"\\)':'this\\.entity\\.'+alias))
   assert.match(source, new RegExp('fieldAliases.*'+alias))
   await fixture.flush()
   fixture.respond(fixture.requests.find(request=>request.options.url.includes('/detail/7')),

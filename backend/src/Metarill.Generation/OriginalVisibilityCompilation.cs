@@ -22,18 +22,21 @@ internal static class OriginalVisibilityCompilation
     /// <summary>只允许原详情已发布的自动关系名称参与条件，不从隐藏配置或请求猜测别名。</summary>
     internal static ColumnModel? ImplicitDetailName(GenerationModel model,TableModel table,PageModel page,string name)
     {
+        // 自树叶名随已发布控件进入详情，已存在的受管列也可能没有对应页面字段。
+        var treeNames=CascadeTreeViewRenderer.ImplicitNames(model,table,page);
         if(table.Source.IsRongyu==1&&!NonRedundantReadCompilation.Requires(model,table))
-            return MultiNameStorageCompilation.ImplicitNames(model,table,page).SingleOrDefault(column=>MatchesField(column,name));
+            return treeNames.Concat(MultiNameStorageCompilation.ImplicitNames(model,table,page))
+                .SingleOrDefault(column=>MatchesField(column,name));
         if(table.Source.IsRongyu!=0||!NonRedundantReadCompilation.Requires(model,table))return null;
-        var candidate=CascadeTreeViewRenderer.ImplicitNames(model,table,page)
-            .Concat(page.Readable.Select(column=>SelectionDisplayFieldCompilation.AutomaticSingle(model,table,page,column)).OfType<ColumnModel>())
+        var relations=page.Readable.Select(column=>SelectionDisplayFieldCompilation.AutomaticSingle(model,table,page,column)).OfType<ColumnModel>()
             .Concat(MultiSelectCompilation.ForPage(model,table,page)
                 .Where(relation=>page.Readable.Any(column=>column.Source.Id==relation.Source.Source.Id))
                 .Select(relation=>relation.Names).OfType<ColumnModel>())
             .Concat(DatabaseCheckboxCompilation.ForPage(model,table,page)
                 .Where(relation=>page.Readable.Any(column=>column.Source.Id==relation.Source.Source.Id))
                 .Select(relation=>relation.Names).OfType<ColumnModel>())
-            .Where(column=>MatchesField(column,name)&&!model.Catalog.ConfigColumns.Any(declared=>declared.Id==column.Source.Id))
+            .Where(column=>!model.Catalog.ConfigColumns.Any(declared=>declared.Id==column.Source.Id));
+        var candidate=treeNames.Concat(relations).Where(column=>MatchesField(column,name))
             .DistinctBy(column=>column.Source.Id).SingleOrDefault();
         return candidate is not null&&NonRedundantReadCompilation.ForPage(model,table,page).Outputs.Any(output=>
             output.Storage==candidate.Source.ColumnName&&output.JsonName==candidate.JsonName&&output.IsJsonArray==candidate.IsJsonArray)

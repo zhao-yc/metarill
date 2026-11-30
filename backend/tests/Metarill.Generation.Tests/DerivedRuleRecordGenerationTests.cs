@@ -221,26 +221,33 @@ public sealed partial class DerivedRuleRecordGenerationTests
     [InlineData("List",false)][InlineData("SelectPage",false)]
     [InlineData("MultiSelectPage",false)][InlineData("MultiCheckBoxDatabase",false)]
     [InlineData("MultiSelectPage",true)][InlineData("MultiCheckBoxDatabase",true)]
-    public async Task Published_automatic_names_control_original_readonly_and_buttons(string control,bool cached)
+    [InlineData("CascadeTree",false)][InlineData("CascadeTree",true)]
+    [InlineData("CascadeTree",false,true)][InlineData("CascadeTree",true,true)]
+    public async Task Published_automatic_names_control_original_readonly_and_buttons(string control,bool cached,bool declaredTreeName=false)
     {
         const string example="Example.DerivedRule";
         var array=control is "MultiSelectPage" or "MultiCheckBoxDatabase";
-        var storage=array?"target_names":"target_name";
-        var alias=array?"targetNames":"targetName";
-        var catalog=RedundantMultiNameCacheTests.Published(array
+        var tree=control=="CascadeTree";
+        var storage=tree?"tree_name":array?"target_names":"target_name";
+        var alias=tree?"treeName":array?"targetNames":"targetName";
+        var catalog=RedundantMultiNameCacheTests.Published(tree?CascadeTreeWriteTests.Catalog("autoname","int64"):array
             ?cached?RedundantMultiNameCacheTests.Catalog(false,"autoname"):NonRedundantMultiSelectionTests.Catalog("autoname")
             :RelationOptionsContractTests.Catalog("autoname"));
         catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=cached?1:0;
-        catalog.ConfigColumns.RemoveAll(column=>column.ConfigTableId=="2"&&column.ColumnName==storage);
-        catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="27");
-        var relation=catalog.ConfigColumns.Single(column=>column.Id=="25");
-        relation.ControlKind=control;
-        relation.ControlDetail="""{"tableId":"3","pageId":"301","nameField":"name"}""";
+        if(!declaredTreeName)catalog.ConfigColumns.RemoveAll(column=>column.ConfigTableId=="2"&&column.ColumnName==storage);
+        catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId==(tree?"26":"27"));
+        if(!tree)
+        {
+            var relation=catalog.ConfigColumns.Single(column=>column.Id=="25");
+            relation.ControlKind=control;
+            relation.ControlDetail="""{"tableId":"3","pageId":"301","nameField":"name"}""";
+        }
         if(control=="SelectPage")
             catalog.ConfigPages.Single(item=>item.Id=="301").Extra["type"]=JsonSerializer.SerializeToElement(1);
         var page=catalog.ConfigPages.Single(item=>item.Id=="201");
-        foreach(var target in catalog.ConfigPages.Where(item=>item.Id is "201" or "301"))
-            target.WhereSql="yz_project_id=@current_yz_project_id";
+        if(!tree)
+            foreach(var target in catalog.ConfigPages.Where(item=>item.Id is "201" or "301"))
+                target.WhereSql="yz_project_id=@current_yz_project_id";
         page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement(array
             ?storage+".length > 0":storage+" === '锁定'");
         const string showRule="""{"conditions":[{"field":"STORAGE","operator":"isBlank"}]}""";
@@ -254,7 +261,19 @@ public sealed partial class DerivedRuleRecordGenerationTests
         {
             var output=Path.Combine(directory,"generated");
             new CSharpGenerator().Generate(catalog,output,example);
-            await GeneratedReadOnlyConditionTests.Probe(output,array?"automatic-array":"automatic-single");
+            if(tree)
+            {
+                var model=GenerationModel.Create(catalog,example);
+                var source=model.Tables.Single(item=>item.Source.Id=="2");
+                var plans=ReadProjectionCompilation.ForPage(model,source,source.Pages.Single(item=>item.Source.Id=="201"));
+                foreach(var projection in new[]{plans.List,plans.Detail,plans.Selection})
+                {
+                    Assert.True(projection.CanCompile,string.Join("；",projection.Gaps.Select(gap=>gap.Reason)));
+                    Assert.Equal(cached?ReadProjectionOutputKind.Physical:ReadProjectionOutputKind.CascadeGraphName,
+                        Assert.Single(projection.OutputFields,item=>item.JsonName==alias).Kind);
+                }
+            }
+            await GeneratedReadOnlyConditionTests.Probe(output,tree?"automatic-tree":array?"automatic-array":"automatic-single");
             await File.WriteAllTextAsync(Path.Combine(directory,"RuleProbeController.cs"),RuleProbeControllerSource);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory,includeAgent:true);
             var published=Assert.Single(assembly.GetCustomAttributes<GeneratedRuleAliasAttribute>());
@@ -281,7 +300,8 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 transport.RowValue=(field,_)=>field switch
                 {
                     "id"=>Transport.Id,"yz_project_id"=>catalog.YzProjectId,"target_id"=>101L,"name"=>"记录",
-                    "target_name"=>locked?"锁定":null,"target_ids"=>locked?"[101]":"[]",
+                    "target_name" or "tree_name"=>locked?"锁定":null,"target_ids"=>locked?"[101]":"[]",
+                    "tree_id"=>101L,
                     _ when field.StartsWith("metarill_multi_input_",StringComparison.Ordinal)=>locked?"[101]":"[]",_=>null
                 };
             using var cachedFixture=cached?new SharedExcelReadTransport(assembly,example,"AutonameSource",actor:actor,
@@ -291,9 +311,11 @@ public sealed partial class DerivedRuleRecordGenerationTests
             if(cachedFixture is not null)
             {
                 cachedFixture.Add("AutonameSource",new Dictionary<string,object?>{["Id"]=Transport.Id,["Name"]="记录",
-                    ["YzProjectId"]=catalog.YzProjectId,["TargetIds"]="[101]",["TargetNames"]="[\"锁定\"]"});
+                    ["YzProjectId"]=catalog.YzProjectId,[tree?"TreeId":"TargetIds"]=tree?101L:"[101]",
+                    [tree?"TreeName":"TargetNames"]=tree?"锁定":"[\"锁定\"]"});
                 cachedFixture.Add("AutonameSource",new Dictionary<string,object?>{["Id"]=Transport.Id+1,["Name"]="空关系",
-                    ["YzProjectId"]=catalog.YzProjectId,["TargetIds"]="[]",["TargetNames"]="[]"});
+                    ["YzProjectId"]=catalog.YzProjectId,[tree?"TreeId":"TargetIds"]=tree?null:"[]",
+                    [tree?"TreeName":"TargetNames"]=tree?null:"[]"});
             }
             object? service=cachedFixture?.GeneratedService;
             if(service is null)
@@ -302,7 +324,7 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 var args=new object?[]{session,mapper,new SnowflakeIdGenerator(947),Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>()};
                 service=Activator.CreateInstance(serviceType,serviceType.GetConstructors().Single().GetParameters().Length==6?[..args,authorization]:args)!;
             }
-            if(!cached)Assert.Null(entityType.GetProperty(array?"TargetNames":"TargetName"));
+            if(!cached&&!tree)Assert.Null(entityType.GetProperty(array?"TargetNames":"TargetName"));
             var definitions=new ServiceCollection();definitions.AddLogging();definitions.AddControllers().AddApplicationPart(assembly)
                 .AddJsonOptions(options=>JsonDefaults.CopyTo(options.JsonSerializerOptions));
             definitions.AddSingleton<IAgentHostResources>(new Resources(catalog,assembly));
@@ -344,6 +366,12 @@ public sealed partial class DerivedRuleRecordGenerationTests
             {
                 Assert.All(transport.Commands,command=>Assert.Equal(IsolationLevel.RepeatableRead,command.Isolation));
                 Assert.Equal(array?3:0,transport.Commands.Count(command=>command.Sql.StartsWith("SELECT multi_value.",StringComparison.Ordinal)));
+                if(tree)Assert.All(transport.Commands,command=>
+                {
+                    Assert.Contains("WITH RECURSIVE",command.Sql,StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("autoname_tree",command.Sql);
+                    Assert.Contains("`status`",command.Sql);
+                });
             }
             if(control=="List")
             {

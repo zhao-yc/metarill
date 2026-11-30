@@ -583,6 +583,7 @@ internal static class ReadProjectionCompilation
         /// <summary>自动名称已由实际页面证明，只登记其回显，实时名称不计为物理列。</summary>
         private void AddRuleAlias(ColumnModel column,string reason)
         {
+            if(column.IsManagedCascadeName&&published is not null&&AddNonRedundantCascade(column,reason))return;
             Reason(column.Source.Id,reason);
             var cached=table.Source.IsRongyu==1;
             if(cached)physical.TryAdd(column.Source.Id,column);
