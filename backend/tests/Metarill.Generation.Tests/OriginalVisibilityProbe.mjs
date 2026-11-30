@@ -93,6 +93,38 @@ for (const fixture of [detail, list]) {
   fixture.yzp.isButtonVisible = real.isButtonVisible
 }
 const hasRemark = node => node.props.id === 'yzp-detail-field-remark' || node.children.some(hasRemark)
+if (process.argv[3] === 'constant-display') {
+  try {
+    await detail.flush()
+    detail.respond(detail.requests.find(item => item.options.url.includes('/detail/7')),
+      { id: '7', name: '记录', status: '9007199254740992', statusShow: '停用' })
+    await new Promise(resolve => setTimeout(resolve, 320))
+    await detail.flush()
+    assert.equal(detail.state.loadEntitySuccess, true)
+    for (const [value, visible] of [['9007199254740992', false], ['9007199254740993', true], [null, false], ['7', true]]) {
+      detail.state.entity.status = value
+      await detail.flush()
+      assert.equal(hasRemark(detail.tree), visible, '字段按当前值而非旧显示名联动')
+      assert.deepEqual(detail.state.visibleDetailGroups.map(group => group.key), visible ? ['review'] : [])
+      assert.equal(detail.state.entity.statusShow, '停用', '规则不得修改回显字段')
+    }
+    const matches = (type, value, choices, expected) => real.isColumnVisible({
+      visibleCondition: { conditions: [{ field: 'statusShow', value: expected }] },
+      constantDisplayFields: { statusShow: { field: 'status', type, choices } }
+    }, { id: '7', status: value })
+    assert.equal(matches('bool?', 1, [{ value: 1, text: '启用' }], '启用'), true)
+    assert.equal(matches('bool?', 0, [{ value: 1, text: '启用' }], 'False'), true)
+    assert.equal(matches('string?', '', [{ value: '', text: '空选项' }], '空选项'), true)
+    assert.equal(matches('string?', '007', [{ value: '7', text: '七' }], '七'), false)
+    const decimals = [{ value: '0.10000000000000000000002', text: '乙' }, { value: '0.10000000000000000000001', text: '甲' }]
+    assert.equal(matches('decimal?', '0.100000000000000000000010', decimals, '甲'), true)
+    assert.equal(matches('double?', 1e-40, [{ value: 1e-40, text: '极小' }], '极小'), true)
+  } finally {
+    detail.app.unmount()
+    list.app.unmount()
+  }
+  process.exit(0)
+}
 if (process.argv[3] === 'calendar') {
   try {
     await detail.flush()

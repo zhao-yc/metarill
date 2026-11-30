@@ -7,6 +7,30 @@ namespace Metarill.Generation.Tests;
 /// <summary>字段、分组及行按钮共用同一套原可见规则。</summary>
 public sealed class OriginalVisibilityGenerationTests
 {
+    /// <summary>字段和分组按当前下拉值读取显示名，同时保留响应中的只读回显。</summary>
+    [Fact]
+    public Task Original_field_and_group_follow_the_current_constant_display()
+    {
+        var catalog = GeneratorTests.Catalog();
+        var page = catalog.ConfigPages.Single();
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "16", ConfigTableId = "1", ColumnName = "status", LogicalType = "int64", ControlKind = "ConstDownList",
+            Name = "状态", ControlDetail = "启用|9007199254740993,停用|9007199254740992"
+        });
+        var status = new PageColumnMetadata { Id = "116", ConfigPageId = page.Id, ConfigColumnId = "16", IsShow = 1, IsEdit = 1 };
+        status.Extra["controlDetail"] = JsonSerializer.SerializeToElement("启用选项|9007199254740993,停用选项|9007199254740992");
+        catalog.ConfigPageColumns.Add(status);
+        catalog.ConfigColumns.Single(column => column.Id == "13").Extra["visibleCondition"] =
+            JsonSerializer.SerializeToElement("""{"conditions":[{"field":"statusShow","operator":"in","valueList":["启用","7"]}]}""");
+        var remark = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "13");
+        remark.IsRequired = 1;
+        remark.Extra["detailGroupKey"] = JsonSerializer.SerializeToElement("review");
+        page.Extra["detailLayout"] = JsonSerializer.SerializeToElement(
+            """{"version":1,"mode":"tabs","groups":[{"key":"review","name":"审批备注"}]}""");
+        return Probe(catalog, "constant-display");
+    }
+
     /// <summary>同一日期条件在平台和独立应用的日期响应及表单编辑值上保持一致。</summary>
     [Fact]
     public async Task Original_field_and_group_compare_calendar_values_across_host_formats()

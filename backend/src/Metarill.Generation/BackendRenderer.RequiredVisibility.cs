@@ -8,7 +8,7 @@ namespace Metarill.Generation;
 internal static partial class BackendRenderer
 {
     private sealed record RequiredVisibilityPlan(string Name,string Definition,IReadOnlyDictionary<string,ColumnModel> Bindings,
-        IReadOnlySet<string> ObjectRoots,IReadOnlySet<string> PreparedFields,bool UsesReceipt,bool UsesPropagation);
+        IReadOnlySet<string> ObjectRoots,IReadOnlySet<string> ConstantDisplays,IReadOnlySet<string> PreparedFields,bool UsesReceipt,bool UsesPropagation);
 
     /// <summary>只有保存校验已经计算或清空的物理关联值才可用于条件必填。</summary>
     private static bool IsPreparedRequiredValue(GenerationModel model,TableModel table,PageModel page,ColumnModel field)
@@ -66,6 +66,7 @@ internal static partial class BackendRenderer
         if(rule.Fields.Count==0)return null;
         var bindings=new Dictionary<string,ColumnModel>(StringComparer.Ordinal);
         var objectRoots=new HashSet<string>(StringComparer.Ordinal);
+        var constantDisplays=new HashSet<string>(StringComparer.Ordinal);
         var preparedFields=new HashSet<string>(StringComparer.Ordinal);
         var usesReceipt=UsesRequiredCrossReceipt(model,table,page,column);
         var usesPropagation=false;
@@ -76,6 +77,11 @@ internal static partial class BackendRenderer
                 throw new InvalidOperationException("必填显示条件包含无效的字段路径。");
             var root=segments[0];
             var field=OriginalVisibilityCompilation.ResolveField(page,root);
+            if(field is null&&segments.Length==1&&OriginalVisibilityCompilation.ResolveConstantDisplayField(page,root) is { } constant)
+            {
+                field=constant;
+                constantDisplays.Add(root);
+            }
             var implicitName=field is null;
             if(implicitName)field=OriginalVisibilityCompilation.ImplicitDetailName(model,table,page,root);
             if(field is null||field.Source.IsVirtualColumn!=0||
@@ -109,7 +115,7 @@ internal static partial class BackendRenderer
             }
             bindings[root]=field;
         }
-        return new("RequiresVisible"+page.Source.Id+"_"+column.Source.Id,definition,bindings,objectRoots,preparedFields,usesReceipt,usesPropagation);
+        return new("RequiresVisible"+page.Source.Id+"_"+column.Source.Id,definition,bindings,objectRoots,constantDisplays,preparedFields,usesReceipt,usesPropagation);
     }
 
     /// <summary>更新前保存窄快照，省略关联时使用锁定记录中实际保持的关联值。</summary>
@@ -133,15 +139,27 @@ internal static partial class BackendRenderer
             var values=string.Join(", ",rule.Bindings.Select(pair =>
             {
                 var access = "entity." + pair.Value.Property;
+                var constantDisplay = rule.ConstantDisplays.Contains(pair.Key);
                 if(rule.PreparedFields.Contains(pair.Value.Source.Id))
                 {
                     var field=Literal(pair.Value.Source.ColumnName);
                     var retained=$"original is not null && submitted is not null && !submitted.Contains({field})";
+                    if(constantDisplay)
+                    {
+                        var label=ConstantDisplayExpression(pair.Value,$"({retained} ? ({pair.Value.Type})original[{field}] : {access})");
+                        return $"[{Literal(pair.Key)}] = {label}";
+                    }
                     // 先选真实缓存再解码，显式改选可以替换旧的不合法缓存。
                     var actual=pair.Value.IsJsonArray
                         ? $"RequiredFieldValue.VisibilityArray({retained} ? (string?)original[{field}] : {access})"
                         : $"{retained} ? original[{field}] : (object?){access}";
                     return $"[{Literal(pair.Key)}] = {actual}";
+                }
+                // 同一标签也用于详情回显，原请求不会承载派生显示名。
+                if(constantDisplay)
+                {
+                    var label=rule.UsesReceipt ? access+"Show" : ConstantDisplayExpression(pair.Value,access);
+                    return $"[{Literal(pair.Key)}] = {label}";
                 }
                 // 原附件坏文本沿回显按空处理，其他数组继续使用原必填数组的类型校验。
                 var value = rule.UsesReceipt&&pair.Value.IsJsonArray ? access
@@ -151,7 +169,7 @@ internal static partial class BackendRenderer
                 return $"[{Literal(pair.Key)}] = {value}";
             }));
             var calendars=rule.Bindings
-                .Where(pair=>!rule.ObjectRoots.Contains(pair.Key))
+                .Where(pair=>!rule.ObjectRoots.Contains(pair.Key)&&!rule.ConstantDisplays.Contains(pair.Key))
                 .Select(pair=>(pair.Key,DateOnly:OriginalVisibilityCompilation.CalendarDateOnly(pair.Value)))
                 .Where(pair=>pair.DateOnly.HasValue)
                 .Select(pair=>$"[{Literal(pair.Key)}] = {(pair.DateOnly==true ? "true" : "false")}")

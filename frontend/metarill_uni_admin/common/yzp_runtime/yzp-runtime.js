@@ -611,7 +611,8 @@ var yzp = {
 	},
 	isColumnVisible(config, entity) {
 		const currentConfig = config || {};
-		return evaluateButtonVisibleRuleCore(currentConfig.visibleCondition, entity || {}, currentConfig.jsonObjectFields, currentConfig.booleanOptionFields, currentConfig.fieldAliases, currentConfig.calendarFields);
+		return evaluateButtonVisibleRuleCore(currentConfig.visibleCondition, entity || {}, currentConfig.jsonObjectFields,
+			currentConfig.booleanOptionFields, currentConfig.fieldAliases, currentConfig.calendarFields, currentConfig.constantDisplayFields);
 	},
 	showUploadSuccess: function () {
 		uni.hideLoading();

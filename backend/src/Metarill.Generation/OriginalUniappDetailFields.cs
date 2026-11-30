@@ -240,7 +240,7 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
         return method;
     }
     /// <summary>常量小数和长整数按文本匹配，避免原下拉的宽松比较将相邻高精度值认成同一选项。</summary>
-    private static object? ConstValue(ColumnModel column, string value) => column.Type switch
+    internal static object? ConstValue(ColumnModel column, string value) => column.Type switch
     {
         "string?" => value,
         "long" or "long?" => value.Length==0?null:long.Parse(value,NumberStyles.Integer,CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),

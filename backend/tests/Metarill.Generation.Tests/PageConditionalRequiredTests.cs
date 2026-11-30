@@ -10,6 +10,63 @@ namespace Metarill.Generation.Tests;
 
 public sealed class PageConditionalRequiredTests
 {
+    /// <summary>显示名随最终选择值计算，新增、局部保存、复制和 Excel 走同一必填规则。</summary>
+    [Theory]
+    [InlineData("ConstList", "bool", "启用|1,停用|0", "1", "0")]
+    [InlineData("ConstDownList", "int64", "启用|9007199254740993,停用|9007199254740992", "\"9007199254740993\"", "\"9007199254740992\"")]
+    public async Task Published_constant_display_controls_real_page_mutations(string control, string type, string options, string enabled, string disabled)
+    {
+        var catalog = GeneratorTests.Catalog();
+        var page = catalog.ConfigPages.Single();
+        page.IsNew = page.IsCopy = page.IsImport = 1;
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "16", ConfigTableId = "1", ColumnName = "status", LogicalType = type, ControlKind = control,
+            Name = "状态", ControlDetail = options
+        });
+        catalog.ConfigPageColumns.Add(new() { Id = "116", ConfigPageId = page.Id, ConfigColumnId = "16", IsEdit = 1, IsShow = 1 });
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "13").IsRequired = 1;
+        catalog.ConfigColumns.Single(column => column.Id == "13").Extra["visibleCondition"] =
+            JsonSerializer.SerializeToElement("""{"conditions":[{"field":"statusShow","operator":"eq","value":"启用"}]}""");
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-required-constant-display");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.GuardContract");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var run = new GeneratedMutationGuardRun(assembly);
+            var service = run.Service([]);
+            run.SeedRow = row => row.GetType().GetProperty("Status")!.SetValue(row,
+                type == "bool" ? (object)true : 9007199254740993L);
+
+            await Require(RecordMutationOperation.Create, $$"""{"name":"新增","status":{{enabled}}}""");
+            await Require(RecordMutationOperation.Update, """{"id":"1"}""");
+            await Require(RecordMutationOperation.Copy, "");
+            Assert.DoesNotContain(run.Trace, item => item.StartsWith("write:", StringComparison.Ordinal));
+            await Run(RecordMutationOperation.Create, $$"""{"name":"新增","status":{{disabled}}}""");
+            await Run(RecordMutationOperation.Update, $$"""{"id":"1","status":{{disabled}}}""");
+            await Run(RecordMutationOperation.Create, """{"name":"空选项","status":null}""");
+            Assert.Throws<JsonException>(() => run.Request(RecordMutationOperation.Update, """{"id":"1","statusShow":"停用"}"""));
+
+            var error = await Assert.ThrowsAsync<PageImportException>(() => Run(RecordMutationOperation.Import,
+                """{"requestJson":[{"名称":"导入","状态":"启用"}]}"""));
+            Assert.Equal(PageImportError.Required, error.Code);
+            await Run(RecordMutationOperation.Import, """{"requestJson":[{"名称":"导入","状态":"停用"}]}""");
+
+            Task Run(RecordMutationOperation operation, string body) => run.Invoke(service, operation, run.Request(operation, body));
+            async Task Require(RecordMutationOperation operation, string body)
+            {
+                var rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => Run(operation, body));
+                Assert.Equal("备注", rejected.RequiredFieldName);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) await TestDirectoryCleanup.DeleteAsync(directory, boundary);
+        }
+    }
+
     /// <summary>固定全局字典的单值副本在名称刷新之后、文件观察器之前执行条件必填。</summary>
     [Theory]
     [InlineData("global_source_global_target_name","GlobalSourceGlobalTargetName")]

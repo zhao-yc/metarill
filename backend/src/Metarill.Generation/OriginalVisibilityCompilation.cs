@@ -14,6 +14,11 @@ internal static class OriginalVisibilityCompilation
     internal static ColumnModel? ResolveField(PageModel page, string name) =>
         page.Readable.SingleOrDefault(column => MatchesField(column, name));
 
+    /// <summary>常量显示名只绑定本页 VO 已发布的 Show 别名。</summary>
+    internal static ColumnModel? ResolveConstantDisplayField(PageModel page, string name) =>
+        page.Readable.SingleOrDefault(column => column.JsonName + "Show" == name &&
+            column.Source.ControlKind is "ConstList" or "ConstDownList");
+
     /// <summary>只允许原详情已发布的自动关系名称参与条件，不从隐藏配置或请求猜测别名。</summary>
     internal static ColumnModel? ImplicitDetailName(GenerationModel model,TableModel table,PageModel page,string name)
     {
@@ -40,7 +45,7 @@ internal static class OriginalVisibilityCompilation
         column.Type != "DateTime?" ? null : column.IsMonthDate || column.Source.LogicalType.Equals("date",StringComparison.OrdinalIgnoreCase);
 
     /// <summary>只发布规则实际引用的别名、布尔控件、日历及已声明 JSON 对象。</summary>
-    internal static Dictionary<string, object> Options(PageModel page, string rule, bool includeCalendarFields = false,
+    private static Dictionary<string, object> Options(PageModel page, string rule, bool forDetail = false,
         Func<string,ColumnModel?>? implicitName = null)
     {
         var options = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -53,16 +58,27 @@ internal static class OriginalVisibilityCompilation
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         var booleanOptions = new Dictionary<string, string>(StringComparer.Ordinal);
         var calendars = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var constantDisplays = new Dictionary<string, object>(StringComparer.Ordinal);
         var jsonFields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var path in compiled.Fields)
         {
             var names = path.Split('.', 2);
             var nested = names.Length == 2;
-            var column = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path)
-                : ResolveField(page, names[0]) ?? implicitName?.Invoke(names[0]);
+            var column = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path) : ResolveField(page, names[0]);
+            if (column is null && !nested && forDetail && ResolveConstantDisplayField(page, names[0]) is { } constant)
+            {
+                // 使用实际发布的标签。页级选项覆盖只改变控件选项，既有 VO 仍用字段标签。
+                var choices = BackendRenderer.ConstantDisplayChoices(constant)
+                    .Where(choice => choice.Raw.Length != 0 || constant.Type == "string?")
+                    .Select(choice => new { value = OriginalUniappDetailFields.ConstValue(constant, choice.Raw), text = choice.Text })
+                    .ToArray();
+                constantDisplays.Add(names[0], new { field = constant.JsonName, type = constant.Type, choices });
+                continue;
+            }
+            if (column is null && !nested) column = implicitName?.Invoke(names[0]);
             if (column is null) continue;
             if (nested) jsonFields.Add(column.JsonName);
-            if (!nested && includeCalendarFields && CalendarDateOnly(column) is { } dateOnly)
+            if (!nested && forDetail && CalendarDateOnly(column) is { } dateOnly)
                 calendars.TryAdd(names[0],dateOnly);
             if (!nested && BackendRenderer.UsesBooleanOptionWireFormat(column))
                 booleanOptions.TryAdd(names[0], column.JsonName);
@@ -73,12 +89,13 @@ internal static class OriginalVisibilityCompilation
         if (booleanOptions.Count > 0) options.Add("booleanOptionFields", booleanOptions);
         if (aliases.Count > 0) options.Add("fieldAliases", aliases);
         if (calendars.Count > 0) options.Add("calendarFields", calendars);
+        if (constantDisplays.Count > 0) options.Add("constantDisplayFields", constantDisplays);
         return options;
     }
 
     /// <summary>字段与分组使用同一已发布的详情别名。</summary>
     internal static Dictionary<string,object> DetailOptions(GenerationModel model,TableModel table,PageModel page,string rule) =>
-        Options(page,rule,includeCalendarFields:true,implicitName:name=>ImplicitDetailName(model,table,page,name));
+        Options(page,rule,forDetail:true,implicitName:name=>ImplicitDetailName(model,table,page,name));
 
     /// <summary>列表与详情按钮共用原规则参数，记录授权继续由原入口执行。</summary>
     internal static Dictionary<string, object> Button(PageModel page, string id, string scheme, string rule)

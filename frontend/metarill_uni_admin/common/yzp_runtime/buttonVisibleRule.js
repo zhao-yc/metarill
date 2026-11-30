@@ -201,12 +201,47 @@ function serializeEditorCondition({ field, operator, value, saved }) {
 
 const invalidBooleanOption = Symbol('invalidBooleanOption')
 
-function evaluateRule(ruleLike, entity, jsonObjectFields = [], booleanOptionFields = {}, fieldAliases = {}, calendarFields = {}) {
+function evaluateRule(ruleLike, entity, jsonObjectFields = [], booleanOptionFields = {}, fieldAliases = {}, calendarFields = {}, constantDisplayFields) {
 	const rule = normalizeRule(ruleLike)
 	if (!rule.conditions.length && !(rule.groups && rule.groups.length)) {
 		return true
 	}
-	return evaluateGroup(rule, entity || {}, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields)
+	let record = entity || {}
+	if (constantDisplayFields) {
+		// 用当前表单选值重算规则中的标签，保留实体上的服务器回显和提交字段。
+		const labels = Object.fromEntries(Object.entries(constantDisplayFields)
+			.map(([name, definition]) => [name, constantDisplayValue(record, definition)]))
+		record = { ...record, ...labels }
+	}
+	return evaluateGroup(rule, record, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields)
+}
+
+/** 常量标签按发布的值类型匹配，长整数和十进制保持精确。 */
+function constantDisplayValue(record, { field, type, choices }) {
+	const raw = record[field]
+	if (raw == null || raw === '' && type !== 'string?') return null
+	if (type === 'string?') return choices.find(choice => choice.value === raw)?.text ?? raw
+	if (type === 'bool?') {
+		const value = readBooleanOption(record, raw)
+		if (value === invalidBooleanOption) return value
+		return choices.find(choice => choice.value === Number(value))?.text ?? (value ? 'True' : 'False')
+	}
+	const number = readRuleDecimal(trimRuleText(String(raw)))
+	if (!number) return null
+	if (type === 'double?') {
+		const value = Number(raw)
+		return Number.isFinite(value) ? choices.find(choice => choice.value === value)?.text ?? String(value) : null
+	}
+	return choices.find(choice => compareRuleDecimals(number, readRuleDecimal(String(choice.value))) === 0)?.text ?? String(raw)
+}
+
+/** 仅还原已声明的原布尔选项，表单和请求继续使用原数字。 */
+function readBooleanOption(entity, value) {
+	if (value === true || value === 1 || value === '1') return true
+	if (value === false || value === 0 || value === '0') return false
+	if (value == null || value === '') return null
+	if (utils.isBlank(entity.id) && (value === 'true' || value === 'false')) return value === 'true'
+	return invalidBooleanOption
 }
 
 function evaluateGroup(group, entity, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields) {
@@ -262,13 +297,7 @@ function readFieldValue(entity, field, jsonObjectFields, booleanOptionFields, fi
 		return null
 	}
 	if (booleanOptionFields && Object.prototype.hasOwnProperty.call(booleanOptionFields, field)) {
-		// 仅还原生成页面已证明的布尔选项，表单和请求继续使用原数字。
-		const value = entity[booleanOptionFields[field]]
-		if (value === true || value === 1 || value === '1') return true
-		if (value === false || value === 0 || value === '0') return false
-		if (value == null || value === '') return null
-		if (utils.isBlank(entity.id) && (value === 'true' || value === 'false')) return value === 'true'
-		return invalidBooleanOption
+		return readBooleanOption(entity, entity[booleanOptionFields[field]])
 	}
 	const segments = String(field).split('.')
 	// 别名由生成页面按已开放的字段声明，不能从实体内容反推字段。

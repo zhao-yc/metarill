@@ -154,14 +154,17 @@ internal static partial class BackendRenderer
     /// <summary>原复选和常量选择的布尔字段使用数字 0／1 协议。</summary>
     internal static bool UsesBooleanOptionWireFormat(ColumnModel column) =>
         column.IsBooleanConstant || column.Type == "bool?" && column.Source.ControlKind == "CheckBox";
+    /// <summary>详情条件与响应标签共用字段原始选项，空配置片段不产生标签。</summary>
+    internal static IEnumerable<(string Text, string Raw)> ConstantDisplayChoices(ColumnModel column) =>
+        column.Source.ControlDetail.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(token => token.Split('|', 2)).Select(parts => (parts[0], parts.Length == 2 ? parts[1] : parts[0]));
+
     /// <summary>把常量标签预编译为类型匹配的 switch，未知值保留原文、空值保持为空。</summary>
     internal static string ConstantDisplayExpression(ColumnModel column, string valueExpression)
     {
         var choices = new List<(string Pattern, string Text)>();
-        foreach (var token in column.Source.ControlDetail.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var (text, raw) in ConstantDisplayChoices(column))
         {
-            var parts = token.Split('|', 2);
-            var raw = parts.Length == 2 ? parts[1] : parts[0];
             // 数字控件的空选项表示未选中，不用提示文字替代空数据。
             if (raw.Length == 0 && column.Type != "string?") continue;
             var number = ConstantNumberText(column, raw);
@@ -175,7 +178,7 @@ internal static partial class BackendRenderer
                 "double?" => number + "D",
                 _ => throw new InvalidOperationException("常量控件不支持该字段类型：" + column.Source.ColumnName)
             };
-            if (!choices.Any(choice => choice.Pattern == pattern)) choices.Add((pattern, parts[0]));
+            if (!choices.Any(choice => choice.Pattern == pattern)) choices.Add((pattern, text));
         }
         var arms = choices.Select(choice => choice.Pattern + " => " + Literal(choice.Text)).ToList();
         if (column.Type != "long") arms.Insert(0, "null => null");
