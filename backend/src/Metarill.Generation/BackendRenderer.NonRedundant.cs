@@ -256,7 +256,7 @@ internal static partial class BackendRenderer
         if(recursiveCandidates||scopedRelations.Any(relation=>DerivedRelationNamesCompilation.EmbedsParentScope(relation)))helpers+="    /// <summary>候选通过发布目录保留实际依赖的逻辑级联条件。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileCrossPageCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[]? bindings=null,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileCrossPageCandidate(Snapshot,tableId,pageId,outputs,dependencies,bindings,singleTargets);\n";
         if(model.Tables.Any(table=>RuleRecordEntity(model,table)))helpers+="    /// <summary>规则实体保留根物理存储；父范围及条件使用同一冻结逻辑投影。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileRuleRecord(string tableId,string[] outputs,string[] storage,string[] dependencies,string[] rules,Metarill.Data.Queries.NonRedundantCrossTableScope[] bindings,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singles=null,Metarill.Data.Queries.NonRedundantMultiTargetScope[]? multis=null)=>Metarill.Data.Queries.NonRedundantReads.CompileRuleRecord(Snapshot,tableId,outputs,storage,bindings,dependencies,deferCascadeNames:true,logicalOutputs:rules,singleTargets:singles,multiTargets:multis);\n";
         if(globalExactPages.Length>0)
-            helpers+="    /// <summary>全局单选匹配列来自实际发布页，当前授权由生成服务绑定。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileGlobalExactSingleCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null,Metarill.Data.Queries.NonRedundantCrossTableScope[]? bindings=null,string[]? listFields=null)=>Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(Snapshot,tableId,pageId,outputs,dependencies,singleTargets,bindings,listFields);\n";
+            helpers+="    /// <summary>全局精确读取沿实际发布页绑定业务行范围或选档范围。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileGlobalExactSingleCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null,Metarill.Data.Queries.NonRedundantCrossTableScope[]? bindings=null,string[]? listFields=null,bool projectBusinessRows=false)=>Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(Snapshot,tableId,pageId,outputs,dependencies,singleTargets,bindings,listFields,projectBusinessRows:projectBusinessRows);\n";
         if(globalExactPages.Any(item=>ExactDataManageCompilation.Resolve(model,item.table,item.page) is {Derived:true}))
             helpers+="    /// <summary>写前权限联接从实际发布的单选页加载，并保留所依赖的中间页。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileGlobalExactSingleMatch(string tableId,string pageId,string field,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleMatch(Snapshot,tableId,pageId,field,singleTargets);\n";
         if(model.Tables.Any(table=>table.Pages.Any(page=>NonRedundantReadCompilation.GlobalAccountMultiPage(table,page))))
@@ -400,8 +400,6 @@ internal static class GeneratedNonRedundantReadCatalog
         var listPlan=globalCandidate?NonRedundantListReadPlan(model,table,page,plan):readPlan;
         var listCondition=globalCandidate?"":FixedPageConditionCompilation.ReadArgument(page);
         var globalExact=GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source);
-        // 全局字典按发布页候选范围读取；普通精确业务页即使共用候选计划，也要保留来源行项目。
-        var candidateOwnsProject=globalCandidate&&!(globalExact&&page.Source.Extra.GetValueOrDefault("type").ToString() is "" or "0");
         var globalSingleParent=NonRedundantReadCompilation.GlobalSingleParentPage(table,page);
         var detailUsesCandidate=globalExact||globalSingleParent||NonRedundantReadCompilation.GlobalJoinedMultiPage(table,page);
         var logicalCondition=FixedPageConditionCompilation.HasLogicalFields(page);
@@ -436,7 +434,8 @@ internal static class GeneratedNonRedundantReadCatalog
             var bindings=crossCandidate?NonRedundantCrossTableCompilation.BindingArgument(
                 CrossTableWriteCompilation.ForService(model,table,page),globalExact?"bindings":null):"";
             var singles=NonRedundantReadCompilation.SingleTargetArgument(plan.SingleTargets,"singleTargets");
-            result.AppendLine($"    private static readonly NonRedundantReadPlan CandidateReadPlan{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.{compiler}({Literal(table.Source.Id)},{Literal(suffix)},{outputs},{dependencies}{bindings}{singles});");
+            var businessRows=NonRedundantReadCompilation.GlobalExactProjectBusinessPage(table,page)?",projectBusinessRows:true":"";
+            result.AppendLine($"    private static readonly NonRedundantReadPlan CandidateReadPlan{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.{compiler}({Literal(table.Source.Id)},{Literal(suffix)},{outputs},{dependencies}{bindings}{singles}{businessRows});");
         }
         result.AppendLine("    /// <summary>生成校验和宿主静态初始化分别编译；普通请求不解释元数据。</summary>")
             .AppendLine($"    private static readonly NonRedundantReadPlan ReadPlan{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.{NonRedundantReadCompilation.PagePlanCall(model,table,page,plan,outputs,dependencies)};")
@@ -465,7 +464,7 @@ internal static class GeneratedNonRedundantReadCatalog
             else
             {
                 if(source=="parent")result.AppendLine("        if(string.IsNullOrWhiteSpace(request.ParentId))throw new ArgumentException(\"当前页面要求parentId。\");");
-                result.AppendLine($"        {(candidateOwnsProject&&source=="project"?"if(!globalCandidate)":"")}result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.Equal,{ScopeValue(column,source=="project"?"actor.ProjectId":"request.ParentId!")}));");
+                result.AppendLine($"        {(globalCandidate&&source=="project"?"if(!globalCandidate)":"")}result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.Equal,{ScopeValue(column,source=="project"?"actor.ProjectId":"request.ParentId!")}));");
             }
         }
         result.Append(ExactDataManageCompilation.ReadFilter(model,table,page));

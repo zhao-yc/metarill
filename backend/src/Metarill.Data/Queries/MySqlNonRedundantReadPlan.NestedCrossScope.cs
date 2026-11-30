@@ -32,7 +32,8 @@ public static partial class MySqlNonRedundantReadCompiler
         bool projectSingle=false,string? accountParentPageType=null,
         IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleParent=false,
         bool exactCheckboxParent=false,string? projectSingleControlKind=null,bool globalExactSingle=false,
-        bool lockPublishedJoinScopes=false,HashSet<string>? activeSinglePages=null,bool useStoredGlobalParent=false)
+        bool lockPublishedJoinScopes=false,HashSet<string>? activeSinglePages=null,bool useStoredGlobalParent=false,
+        bool projectBusinessRows=false)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(outputs);
@@ -49,6 +50,13 @@ public static partial class MySqlNonRedundantReadCompiler
         var globalExactParent=globalExactSingle?GlobalCrossTableTarget.ExactPageParent(catalog,table,page):null;
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==tableId));
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
+        if(projectBusinessRows)
+        {
+            if(!globalExactSingle||table.IsRongyu!=0||pageType is not ("" or "0")||
+                !columns.Any(column=>column.ColumnName=="yz_project_id"))
+                throw new NotSupportedException("精确业务行项目范围要求实际发布的全局非冗余业务页及物理项目列。");
+            GlobalDerivedRelationSource.RequireTable(catalog,table);
+        }
         var publishedMatch=(projectSingle||exactSingleParent)?PublishedSingleExactColumn(catalog,table,page,columns):null;
         // 已保存名称由来源记录授权。候选和写入仍在自己的入口校验目标页精确权限。
         var storedSingle=projectSingle&&publishedMatch is not null&&pageType is "" or "0" or "1"&&
@@ -181,11 +189,12 @@ public static partial class MySqlNonRedundantReadCompiler
             ActiveSinglePages=activePages,
             MultiCandidateParent=projectSingle&&parent?.AdditionalTargets.Count is not >0?null:parent,
             MultiCandidatePage=page,
-            MultiCandidateProjectScoped=projectListScope||multiProject||parent is {Logical:false}&&
+            MultiCandidateProjectScoped=projectBusinessRows||projectListScope||multiProject||parent is {Logical:false}&&
                 (accountParentPageType=="2"&&GlobalMultipleRelationTarget.IsProjectParentPage(table,page,syntax)||
                  physicalParent is not null&&(GlobalCrossTableTarget.IsSingleProjectParentPage(page,syntax)||
                     GlobalCrossTableTarget.IsProjectListParentPage(table,page,syntax))),
             GlobalCrossCandidate=global,
+            ExactProjectBusinessRows=projectBusinessRows,
             CrossNameSourcePage=page,
             // 全局下拉的联接条件也要沿该发布页恢复字典自身的固定范围。
             MultiNamePathPage=globalExactSingle||global&&listJoins.Count>0?page:null,
@@ -1019,6 +1028,7 @@ public static partial class MySqlNonRedundantReadCompiler
             return scope.Length==0?selected:scope+" AND "+selected;
         }
         internal bool GlobalCrossCandidate{get;init;}
+        internal bool ExactProjectBusinessRows{get;init;}
         internal IReadOnlySet<string> ScopedRootControls{get;init;}=new HashSet<string>(StringComparer.Ordinal);
 
         /// <summary>固定候选页过滤实际可见的整条路径，查询及计数无法省略范围。</summary>

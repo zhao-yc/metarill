@@ -90,8 +90,15 @@ public sealed class ExactDataManageGenerationTests
     public Task Global_nonredundant_self_tree_keeps_physical_exact_scope_in_full_packages(bool parented,string type,string sourceScope) =>
         RunPhysicalSelfTreeScope(parented,type,nonRedundant:true,sourceScope);
 
+    /// <summary>来源保留行项目时，原业务页可以叠加权限并继续限定在同项目的自树。</summary>
+    [Theory]
+    [InlineData(false,"string","int64")]
+    [InlineData(true,"int64","string")]
+    public Task Global_nonredundant_business_exact_scope_keeps_project_tree(bool parented,string type,string sourceScope) =>
+        RunPhysicalSelfTreeScope(parented,type,nonRedundant:true,sourceScope,projectTree:true);
+
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
-    private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null)
+    private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,bool projectTree=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -118,9 +125,12 @@ public sealed class ExactDataManageGenerationTests
         }
         if(sourceScope is not null)
         {
-            foreach(var metadata in catalog.ConfigTables.Where(item=>item.Id is "2" or "3"))
-                metadata.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
-            catalog.ConfigPages.Single(item=>item.Id=="301").WhereSql="status=1";
+            catalog.ConfigTables.Single(item=>item.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            if(!projectTree)
+            {
+                catalog.ConfigTables.Single(item=>item.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+                catalog.ConfigPages.Single(item=>item.Id=="301").WhereSql="status=1";
+            }
             var project=catalog.ConfigColumns.Single(item=>item.ConfigTableId=="2"&&item.ColumnName=="yz_project_id");
             if(sourceScope=="shared")catalog.ConfigColumns.Remove(project);
             else project.LogicalType=sourceScope;
@@ -132,6 +142,8 @@ public sealed class ExactDataManageGenerationTests
         var directory = Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
+            if(projectTree)
+                Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileGlobalExactSingleCandidate(catalog,"2","201",["id","tree_id"],[]));
             Assert.Empty(GenerationCapabilityAudit.Collect(model));
             var app = Path.Combine(directory,"app");
             Assert.True(new ApplicationPackager().Create(catalog,app,model.Namespace,NonRedundantApplicationFixture.Root()).FrontendIncluded);
@@ -184,7 +196,7 @@ public sealed class ExactDataManageGenerationTests
                     var range=Assert.Single(filters,item=>item.Field==match);
                     Assert.Equal(FixedReadComparison.In,range.Comparison);
                     Assert.Equal(new object?[]{"只允许甲","只允许乙"},Assert.IsAssignableFrom<IReadOnlyList<object?>>(range.Value));
-                    Assert.Equal(sourceScope!="shared",filters.Any(item=>item.Field=="yz_project_id"));
+                    Assert.Equal(sourceScope is null,filters.Any(item=>item.Field=="yz_project_id"));
                     if(parented)Assert.Contains(filters,item=>item.Field==prefix+"_owner_id");
                 }
                 var vo=assembly.GetType(model.Namespace+".Generated.VOs."+table.Pages.Single(page=>page.Source.Id=="201").Name+"Vo",true)!;
@@ -194,7 +206,7 @@ public sealed class ExactDataManageGenerationTests
             var empty=System.Text.RegularExpressions.Regex.Replace(Sql("update"),@"\s+","");
             Assert.True(empty.Contains("1=2")||empty.Contains("1=0")||empty.Contains("0=1"));
             if(sourceScope is not null)
-                await VerifyGlobalTreeEndpoints(assembly,model,table,actor,sourceScope,parented);
+                await VerifyGlobalTreeEndpoints(assembly,model,table,actor,sourceScope,parented,projectTree);
         }
         finally
         {
@@ -204,7 +216,7 @@ public sealed class ExactDataManageGenerationTests
 
     /// <summary>让原详情、两种 Excel 导出和首列覆盖分别执行实际生成的入口，离线只替换数据传输。</summary>
     private static async Task VerifyGlobalTreeEndpoints(Assembly assembly,GenerationModel model,TableModel table,
-        RuntimeActor actor,string sourceScope,bool parented)
+        RuntimeActor actor,string sourceScope,bool parented,bool projectTree)
     {
         const long nodeId=9007199254740995;
         var parent=parented?"71":null;
@@ -217,7 +229,10 @@ public sealed class ExactDataManageGenerationTests
             using var runtime=new SharedExcelReadTransport(assembly,model.Namespace,table.Name,pageId:id,
                 actor:actor,authorization:authorization,mysqlDialect:true);
             runtime.Add("R0ExactTreeTree",new Dictionary<string,object?>
-                {["Id"]=nodeId,["Name"]="活动节点",["Status"]=1,["YzProjectId"]="2"});
+                {["Id"]=nodeId,["Name"]="活动节点",["Status"]=1,["YzProjectId"]=projectTree?actor.ProjectId:"2"});
+            if(projectTree)
+                runtime.Add("R0ExactTreeTree",new Dictionary<string,object?>
+                    {["Id"]=nodeId+1,["Name"]="活动节点",["Status"]=1,["YzProjectId"]="2"});
             if(parented)
                 runtime.Add("R0ExactTreeOwner",new Dictionary<string,object?>{["Id"]=71L,["YzProjectId"]=actor.ProjectId});
             var reads=0;
@@ -228,7 +243,10 @@ public sealed class ExactDataManageGenerationTests
                 Assert.Contains("b.`scope_key` IN",where);
                 Assert.DoesNotContain("只允许甲",sql);
                 Assert.Contains(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>Equals(parameter.Value,"只允许甲"));
-                Assert.Equal(sourceScope!="shared",where.Contains("b.`yz_project_id`=",StringComparison.Ordinal));
+                var projectParameter=sourceScope=="int64"?"project_scope_number":"project_scope_text";
+                Assert.Equal(sourceScope!="shared",where.Contains("b.`yz_project_id`=@"+projectParameter,StringComparison.Ordinal));
+                if(sourceScope!="shared")
+                    Assert.Equal(actor.ProjectId,Convert.ToString(parameters[projectParameter].Value,System.Globalization.CultureInfo.InvariantCulture));
                 if(parented)
                 {
                     Assert.Contains("b.`"+parentField+"`=",where);
@@ -259,6 +277,11 @@ public sealed class ExactDataManageGenerationTests
                 Assert.Equal("活动节点",value.GetType().GetProperty("TreeName")!.GetValue(value));
                 Assert.Equal("detail",authorization.LastOperation);
                 Assert.Equal(2,reads);
+                if(projectTree)
+                {
+                    var options=await runtime.CascadeOptions(tree.Source.Id,new(){LevelKey="selfTree-0"});
+                    Assert.Equal(nodeId.ToString(System.Globalization.CultureInfo.InvariantCulture),Assert.Single(options).Id);
+                }
                 Assert.Equal("导入成功0条数据",await runtime.Import([],parent));
                 Assert.Equal(nodeId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     (await runtime.Parse(new(){[ImportRenderer.Header(tree)]="活动节点"},parent))["treeId"].GetString());

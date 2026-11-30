@@ -123,8 +123,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 column.Id!=control.Id&&(column.LogicalType!="string"||rootStorage.IsPhysical(column)||ExactDataManageValues.IsSensitiveField(column.ColumnName)))
                 return false;
             var proof=SelfTreeLabel(catalog,control);
-            // 全局候选可能跨行项目，内部叶名不能退化成按发起账号项目解析的私有树。
-            if((!HasGlobalRowProject(root)||GlobalCrossCandidate)&&!GlobalCrossTableTarget.Declared(proof.Target))
+            // 业务行读取已在根查询内固定项目，可以复用该项目的树。共享候选只能使用显式全局树。
+            if((!HasGlobalRowProject(root)||GlobalCrossCandidate&&!ExactProjectBusinessRows)&&!GlobalCrossTableTarget.Declared(proof.Target))
                 throw new NotSupportedException("全局共享候选要求显式全局的内部目标树。");
             ValidateTarget(proof.Target);
             cascadeLabelPages.Add(proof.Page.Id);

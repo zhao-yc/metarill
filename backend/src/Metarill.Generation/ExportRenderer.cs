@@ -83,13 +83,14 @@ internal static class ExportRenderer
             var plan=NonRedundantReadCompilation.ForPage(model,table,page);var names=projection.Select(column=>column.Source.ColumnName).Concat(multis.Select(multi=>multi.Names!.Source.ColumnName)).Distinct(StringComparer.Ordinal).ToArray();
             // 实际导出用途另编译窄投影，不能复用整页可读集合读取未导出列。
             var globalExact=Metarill.Core.Metadata.GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source);
+            var projectBusinessRows=NonRedundantReadCompilation.GlobalExactProjectBusinessPage(table,page);
             var accountSingle=NonRedundantReadCompilation.GlobalSingleParentPage(table,page);
             var joinedMulti=NonRedundantReadCompilation.GlobalJoinedMultiPage(table,page);
             var globalCandidate=globalExact||accountSingle||joinedMulti;
             var crossScopes=NonRedundantCrossTableCompilation.Bindings(model,table,page);
             var compiled=globalExact
                 ?NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,table.Source.Id,page.Source.Id,
-                    names,plan.Dependencies,plan.SingleTargets,crossScopes,null)
+                    names,plan.Dependencies,plan.SingleTargets,crossScopes,null,projectBusinessRows:projectBusinessRows)
                 :accountSingle
                 ?NonRedundantReads.CompileGlobalSingleParentPage(model.Catalog,table.Source.Id,page.Source.Id,names,plan.Dependencies,crossScopes,plan.SingleTargets)
                 :joinedMulti
@@ -97,7 +98,7 @@ internal static class ExportRenderer
                 :NonRedundantReadCompilation.CompilePage(model,table,names,plan.Dependencies,crossScopes,plan.SingleTargets,plan.MultiTargets);
             var outputs="new string[]{"+string.Join(",",names.Select(Literal))+"}";var fixedDependencies="new string[]{"+string.Join(",",plan.Dependencies.Select(Literal))+"}";
             var planCall=globalExact
-                ?$"CompileGlobalExactSingleCandidate({Literal(table.Source.Id)},{Literal(page.Source.Id)},{outputs},{fixedDependencies}{NonRedundantCrossTableCompilation.BindingArgument(CrossTableWriteCompilation.ForService(model,table,page),"bindings")}{NonRedundantReadCompilation.SingleTargetArgument(plan.SingleTargets,"singleTargets")})"
+                ?$"CompileGlobalExactSingleCandidate({Literal(table.Source.Id)},{Literal(page.Source.Id)},{outputs},{fixedDependencies}{NonRedundantCrossTableCompilation.BindingArgument(CrossTableWriteCompilation.ForService(model,table,page),"bindings")}{NonRedundantReadCompilation.SingleTargetArgument(plan.SingleTargets,"singleTargets")}{(projectBusinessRows?",projectBusinessRows:true":"")})"
                 :accountSingle
                 ?$"CompileGlobalSingleParentPage({Literal(table.Source.Id)},{Literal(page.Source.Id)},{outputs},{fixedDependencies}{NonRedundantCrossTableCompilation.BindingArgument(model,table,page)}{NonRedundantReadCompilation.SingleTargetArgument(plan.SingleTargets,"singleTargets")})"
                 :joinedMulti

@@ -16,6 +16,11 @@ internal static partial class NonRedundantReadCompilation
     /// <summary>声明全局的R0表仍可拥有实际行归属，两种用途必须分别生成。</summary>
     internal static bool HasGlobalRowProject(TableModel table)=>table.IsGlobal&&table.Source.IsRongyu==0&&table.Columns.Any(column=>column.Source.ColumnName=="yz_project_id");
 
+    /// <summary>带行归属的原精确业务页用固定项目范围读取，与字典候选的共享范围分开。</summary>
+    internal static bool GlobalExactProjectBusinessPage(TableModel table,PageModel page)=>
+        HasGlobalRowProject(table)&&GlobalCrossTableTarget.DeclaresExactSingle(table.Source,page.Source)&&
+        page.Source.Extra.GetValueOrDefault("type").ToString() is "" or "0";
+
     /// <summary>有行归属的全局选择页及独立物理父多选使用固定全局候选。</summary>
     internal static bool GlobalSelectionPage(TableModel table,PageModel page)=>
         HasGlobalRowProject(table)&&page.Source.Extra.GetValueOrDefault("type").ToString() is "1" or "2"||
@@ -272,7 +277,7 @@ internal static partial class NonRedundantReadCompilation
         {
             var candidate=GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source)
                 ?NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,table.Source.Id,page.Source.Id,
-                    readOutputs,dependencies,singleTargets,crossBindings,null)
+                    readOutputs,dependencies,singleTargets,crossBindings,null,projectBusinessRows:GlobalExactProjectBusinessPage(table,page))
                 :GlobalAccountMultiPage(table,page)
                 ?NonRedundantReads.CompileGlobalAccountMultiPage(model.Catalog,table.Source.Id,page.Source.Id,readOutputs,dependencies,crossBindings,singleTargets)
                 :GlobalSingleParentPage(table,page)

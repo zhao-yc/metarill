@@ -603,9 +603,15 @@ public static class NonRedundantReads
     public static NonRedundantReadPlan CompileGlobalExactSingleCandidate(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets,
         IReadOnlyList<NonRedundantCrossTableScope>? bindings,IReadOnlyList<string>? listFields)=>
-        metadata.ConfigTables.Single(table=>table.Id==tableId).IsRongyu==0
+        CompileGlobalExactSingleCandidate(metadata,tableId,pageId,outputs,dependencies,singleTargets,bindings,listFields,projectBusinessRows:false);
+
+    /// <summary>业务行计划由生成器明确指定，并将实际项目归属固定在 SQL 内。</summary>
+    public static NonRedundantReadPlan CompileGlobalExactSingleCandidate(MetadataCatalog metadata,string tableId,string pageId,
+        IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets,
+        IReadOnlyList<NonRedundantCrossTableScope>? bindings,IReadOnlyList<string>? listFields,bool projectBusinessRows)=>
+        projectBusinessRows||metadata.ConfigTables.Single(table=>table.Id==tableId).IsRongyu==0
             ?new(MySqlNonRedundantReadCompiler.CompileCrossPageCandidate(metadata,tableId,pageId,outputs,dependencies,
-                bindings,listFields:listFields,singleTargets:singleTargets,globalExactSingle:true))
+                bindings,listFields:listFields,singleTargets:singleTargets,globalExactSingle:true,projectBusinessRows:projectBusinessRows))
             :new(MySqlNonRedundantReadCompiler.CompileGlobalCandidate(metadata,tableId,pageId,outputs,dependencies,
                 deferCascadeNames:false,singleTargets:singleTargets,exactSingleCandidate:true));
 
