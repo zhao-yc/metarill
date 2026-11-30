@@ -45,7 +45,10 @@ internal static class ExportRenderer
     public static string Service(GenerationModel model, TableModel table, PageModel page)
     {
         if (!Enabled(page)) return "";
-        var columns = Columns(page); var relations = Relations(model, page); var role = HasFixedRole(model,table,page); var admin = FixedAdmin(model,table,page);var multis=MultiNames(model,table,page);var checkboxes=table.Source.IsRongyu==0?DatabaseCheckboxCompilation.ForPage(model,table,page).Where(def=>IncludesColumn(page,def.Source)).ToArray():[];
+        // 列表或详情配置决定导出哪些字段。按原表字段顺序输出，首列覆盖也沿用这一顺序。
+        var visible = Columns(page).ToLookup(column => column.Source.Id, StringComparer.Ordinal);
+        var columns = table.Columns.SelectMany(column => visible[column.Source.Id]).ToArray();
+        var relations = Relations(model, page); var role = HasFixedRole(model,table,page); var admin = FixedAdmin(model,table,page);var multis=MultiNames(model,table,page);var checkboxes=table.Source.IsRongyu==0?DatabaseCheckboxCompilation.ForPage(model,table,page).Where(def=>IncludesColumn(page,def.Source)).ToArray():[];
         var crossLabels=CrossTableExcelRenderer.ExportLabels(model,table,page,columns);
         var crossDependencies=CrossTableExcelRenderer.ExportDependencies(model,table,page,columns)
             .Concat(crossLabels.Values).DistinctBy(column=>column.Source.Id).ToArray();

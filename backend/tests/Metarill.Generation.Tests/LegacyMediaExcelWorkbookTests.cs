@@ -25,7 +25,17 @@ public sealed class LegacyMediaExcelWorkbookTests
         catalog.ConfigTables[0].IsRongyu = storage;
         var page = catalog.ConfigPages.Single();
         catalog.ConfigColumns.Single(column => column.ColumnName == "name").SortNo = -10;
-        catalog.ConfigPageColumns.Single(column => column.ConfigColumnId == "12").SortNo = -10;
+        // 页面把名称显示在媒体字段之后，工作簿首列仍按表级顺序匹配。
+        catalog.ConfigPageColumns.Single(column => column.ConfigColumnId == "12").SortNo = 90;
+        catalog.ConfigPageColumns.Single(column => column.ConfigColumnId == "13").IsEdit = 0;
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "22", ConfigTableId = "1", ColumnName = "detail_note", Name = "详情补充", LogicalType = "text", SortNo = -7
+        });
+        catalog.ConfigPageColumns.Add(new()
+        {
+            Id = "122", ConfigPageId = page.Id, ConfigColumnId = "22", IsEdit = 1, IsShow = 0, SortNo = -15
+        });
         page.IsExport = page.IsImport = 1;
         page.Extra["exportMethod"] = JsonSerializer.SerializeToElement(exportMode);
         page.Extra["importMethod"] = JsonSerializer.SerializeToElement(importMode);
@@ -42,7 +52,8 @@ public sealed class LegacyMediaExcelWorkbookTests
         {
             catalog.ConfigColumns.Add(new()
             {
-                Id = id, ConfigTableId = "1", ColumnName = name, Name = title, LogicalType = "text", ControlKind = kind
+                Id = id, ConfigTableId = "1", ColumnName = name, Name = title, LogicalType = "text", ControlKind = kind,
+                SortNo = name == "photo" ? -5 : 0
             });
             catalog.ConfigPageColumns.Add(new()
             {
@@ -63,6 +74,7 @@ public sealed class LegacyMediaExcelWorkbookTests
                 var type = entity.GetType();
                 type.GetProperty("Id")!.SetValue(entity, 1L);
                 type.GetProperty("Name")!.SetValue(entity, "附件样本");
+                type.GetProperty("DetailNote")!.SetValue(entity, "仅限详情");
                 type.GetProperty("Photo")!.SetValue(entity, Media(Photo));
                 type.GetProperty("Attachment")!.SetValue(entity, Media(Document));
                 type.GetProperty("Gallery")!.SetValue(entity, gallery);
@@ -80,6 +92,13 @@ public sealed class LegacyMediaExcelWorkbookTests
             await using var stream = content.Stream;
             using var workbook = new XLWorkbook(stream);
             var sheet = workbook.Worksheet(1);
+            string[] expectedHeaders = exportMode == "list"
+                ? ["名称", "图片", "上传", "空图片", "原图片文本", "多图", "历史空附件", "备注"]
+                : ["名称", "详情补充", "图片", "上传", "空图片", "原图片文本", "多图", "历史空附件"];
+            Assert.Equal(expectedHeaders, export.Headers);
+            Assert.Equal(expectedHeaders, sheet.Row(1).CellsUsed().Select(cell => cell.GetString()).ToArray());
+            Assert.Equal("附件样本", sheet.Cell(2, 1).GetString());
+            if (exportMode == "edit") Assert.Equal("仅限详情", sheet.Cell(2, 2).GetString());
             IXLCell Cell(string title) => sheet.Cell(2, export.Headers.ToList().IndexOf(title) + 1);
             Assert.Equal(Photo, Cell("图片").GetString());
             Assert.Equal(Document, Cell("上传").GetString());
