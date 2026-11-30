@@ -8,13 +8,20 @@ namespace Metarill.Data.Relations;
 /// <summary>级联固定名称缓存使用控制列及层标识证明，不能把任意标量副本冒充普通名称辅助列。</summary>
 internal static class CrossTableCacheProof
 {
-    /// <summary>项目内和全局物理候选都可服务已限定行项目的来源；完整层和候选范围仍由 Require 校验。</summary>
-    internal static bool UsesProjectBoundSource(MetadataCatalog catalog,TableMetadata source,RelationCacheDefinition binding)=>
-        !binding.Multiple&&binding.SourceTableId==source.Id&&binding.CrossTableColumnId is not null&&
-        binding.CrossTableRecursivePageId is null&&
-        GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source)&&
-        catalog.ConfigTables.SingleOrDefault(table=>table.Id==binding.TargetTableId) is {} target&&
-        MetadataStoragePolicy.ForTable(catalog,target).PhysicalColumns.Any(column=>column.Id==binding.ValueColumnId);
+    /// <summary>限定行项目的来源可以使用物理值或R0单值联接；实际发布页和终点由 Require 继续校验。</summary>
+    internal static bool UsesProjectBoundSource(MetadataCatalog catalog,TableMetadata source,RelationCacheDefinition binding)
+    {
+        if(binding.Multiple||binding.SourceTableId!=source.Id||binding.CrossTableColumnId is null||
+            binding.CrossTableRecursivePageId is not null||!GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source)||
+            catalog.ConfigTables.SingleOrDefault(table=>table.Id==binding.TargetTableId) is not {} target)
+            return false;
+
+        var storage=MetadataStoragePolicy.ForTable(catalog,target);
+        return storage.PhysicalColumns.Any(column=>column.Id==binding.ValueColumnId)||
+            target.IsRongyu==0&&catalog.ConfigColumns.SingleOrDefault(column=>
+                column.Id==binding.ValueColumnId&&column.ConfigTableId==target.Id) is {} value&&
+            storage.Kind(value)==MetadataFieldStorage.Join;
+    }
 
     /// <summary>递归缓存绑定和原跨表读取相同的唯一可读目标页，不能替换为同表其它页。</summary>
     internal static (PageMetadata Page,FixedConditionSqlPlan Condition,IReadOnlySet<string> SelfTreeFields)
@@ -101,9 +108,9 @@ internal static class CrossTableCacheProof
                 var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
                 var treeNames=MySqlNonRedundantReadCompiler.SelfTreeConditionFields(catalog,node,page,columns,syntax.Fields);
                 var logical=treeNames.Count>0||syntax.Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(node,columns,field));
-                // 行项目来源与字典各自取范围；账号条件须按实际来源行重算物理名称。
-                if(globalSource&&(logical||!storage.IsPhysical(name)))
-                    throw new NotSupportedException("全局冗余来源的全局级联缓存要求真实物理名称和非递归条件。");
+                // 行项目来源与字典各自取范围。R0名称沿实际发布页证明，递归条件另有完整维护入口。
+                if(globalSource&&logical)
+                    throw new NotSupportedException("全局冗余来源的全局级联缓存要求非递归条件。");
                 if(globalSource&&syntax.Variables.Count>0)_=AccountScopedCrossCache.Compile(catalog,source,node,page);
                 if(logical)
                 {

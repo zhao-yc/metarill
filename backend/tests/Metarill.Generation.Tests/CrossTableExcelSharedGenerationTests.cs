@@ -135,6 +135,8 @@ public sealed class CrossTableExcelSharedGenerationTests
     [InlineData("country_id",true,false,false,true,true)]
     [InlineData("place_id",true,false,false,true,true)]
     [InlineData("country_id",true,false,false,true,true,true)]
+    [InlineData("country_id",true,false,true,false,true)]
+    [InlineData("place_id",true,false,true,true,true)]
     public async Task Shared_text_keys_drive_original_write_and_workbook(
         string? fixedParent,bool global,bool sparse,bool derived=false,bool account=false,bool globalSource=false,
         bool sparseAccountTarget=false)
@@ -228,6 +230,14 @@ public sealed class CrossTableExcelSharedGenerationTests
                 {
                     var maintenance=assembly.GetType(Namespace+".Generated.GeneratedRelationMaintenance",true)!;
                     System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(maintenance.TypeHandle);
+                    if(globalSource&&global)
+                    {
+                        var published=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
+                            maintenance.GetProperty("Catalog",BindingFlags.Static|BindingFlags.Public)!.GetValue(null));
+                        Assert.Contains(Prefix+"_company",published.MixedTargets);
+                        Assert.Contains("country_name",published.MixedSourceColumns[Prefix+"_source"]);
+                        await VerifyGlobalDerivedRootCandidate(assembly,generated,catalog,account);
+                    }
                 }
                 Assert.NotNull(generated.GetMethod("Import201Async"));
                 Assert.NotNull(generated.GetMethod("Export201Async"));
@@ -332,6 +342,39 @@ public sealed class CrossTableExcelSharedGenerationTests
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+    }
+
+    /// <summary>通过生成服务本级读取执行真实SQL计划，核对文本键、账号参数与末端名称。</summary>
+    private static async Task VerifyGlobalDerivedRootCandidate(Assembly assembly,Type generated,MetadataCatalog catalog,bool account)
+    {
+        const string key="0007-Ab";
+        var plan=Assert.IsType<NonRedundantReadPlan>(
+            generated.GetField("CrossTargetPlan201_25_0",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+        var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes)
+        {
+            ProjectId=catalog.YzProjectId,
+            RowValue=(field,_)=>field switch{"id"=>11L,"name"=>"总公司甲","business_key"=>key,_=>null}
+        };
+        using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+            ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+        var mapper=Activator.CreateInstance(assembly.GetType(Namespace+".Generated.Mappers.SharedExcelSourceMapper",true)!,session)!;
+        var actor=new RuntimeActor(901,"共享派生名称",false,catalog.YzProjectId,"5"){DealerId=63};
+        object[] args=[session,mapper,new SnowflakeIdGenerator(951),Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>()];
+        if(generated.GetConstructors().Single().GetParameters().Length==6)args=[..args,new CrossListOnly(actor)];
+        var service=Activator.CreateInstance(generated,args)!;
+        var method=generated.GetMethod("CrossTargetRows201_25_0Async",BindingFlags.Instance|BindingFlags.NonPublic)!;
+        var rows=await session.InTransactionAsync(()=>
+            (Task<IReadOnlyList<Metarill.Core.Cascades.TextCascadeTreeNode>>)method.Invoke(service,
+                [actor,new[]{FixedReadFilter.ForTextTree("business_key",[key])},1,true,CancellationToken.None])!);
+        var row=Assert.Single(rows);
+        Assert.Equal(key,row.Key);
+        Assert.Equal("总公司甲",row.Name);
+        var sql=Assert.Single(transport.Commands);
+        Assert.Contains("LEFT JOIN `"+Prefix+"_company`",sql.Sql);
+        Assert.Contains("`business_key`",sql.Sql);
+        Assert.Contains(key,sql.Values);
+        Assert.Equal(account,sql.Sql.Contains("`dealer_id`",StringComparison.Ordinal));
+        Assert.Equal(account,sql.Values.Contains("63"));
     }
 
     /// <summary>跨表级联候选与原 Excel 路径共用标量文本，布尔原始单元格也可还原。</summary>

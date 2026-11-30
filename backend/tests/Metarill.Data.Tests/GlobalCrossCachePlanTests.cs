@@ -42,6 +42,64 @@ public sealed class GlobalCrossCachePlanTests
         Assert.Contains(".`caption` IS NOT NULL",read.From);
     }
 
+    /// <summary>全局来源仍以实际项目与逐行归属回填，末端字典改名必须进入反查。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Global_source_cross_joined_name_uses_the_published_terminal(bool account)
+    {
+        var catalog=Catalog(1,"string",false);
+        var project=catalog.YzProjectId;
+        var source=catalog.ConfigTables.Single(table=>table.Id=="source");
+        var country=catalog.ConfigTables.Single(table=>table.Id=="country");
+        source.Extra["scopeKind"]=country.Extra["scopeKind"].Clone();
+        country.IsRongyu=0;
+        catalog.YzAdminTypes.Add(new(){Id="8",YzProjectId=project});
+
+        var countryPage=catalog.ConfigPages.Single(page=>page.Id=="country_page");
+        countryPage.YzAdminTypeId="8";
+        countryPage.WhereSql="enabled=1"+(account?" AND owner_id=@current_yz_manager_id":"");
+        catalog.ConfigPages.Add(new(){Id="source_page",YzProjectId=project,ConfigTableId="source",YzAdminTypeId="8",
+            WhereSql="yz_project_id=@current_yz_project_id"+(account?" AND record_owner_id=@current_yz_manager_id":"")});
+        catalog.ConfigPageColumns.Add(new(){Id="country_caption",ConfigPageId=countryPage.Id,ConfigColumnId="country_label",IsShow=1});
+        var label=catalog.ConfigColumns.Single(column=>column.Id=="country_label");
+        label.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+        label.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.name");
+
+        catalog.ConfigTables.Add(new(){Id="company",YzProjectId=project,TableName="cross_cache_company",IsRongyu=1,
+            Extra=new(){["scopeKind"]=country.Extra["scopeKind"].Clone()}});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="country_company",ConfigTableId="country",ColumnName="company_id",LogicalType="int64",ControlKind="List",
+                LinkConfigTableId="company",ControlDetail="""{"tableId":"company","pageId":"company_page","nameField":"name"}"""},
+            new(){Id="country_enabled",ConfigTableId="country",ColumnName="enabled",LogicalType="bool"},
+            new(){Id="country_owner",ConfigTableId="country",ColumnName="owner_id",LogicalType="int64"},
+            new(){Id="source_owner",ConfigTableId="source",ColumnName="record_owner_id",LogicalType="string"},
+            new(){Id="company_id",ConfigTableId="company",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="company_name",ConfigTableId="company",ColumnName="name",LogicalType="string"},
+            new(){Id="company_visible",ConfigTableId="company",ColumnName="visible",LogicalType="bool"}
+        ]);
+        catalog.ConfigPages.Add(new(){Id="company_page",ConfigTableId="company",YzProjectId=project,YzAdminTypeId="8",WhereSql="visible=1"});
+        catalog.ConfigPageColumns.Add(new(){Id="company_page_name",ConfigPageId="company_page",ConfigColumnId="company_name",IsShow=1});
+
+        var bindings=Definitions(catalog).Select(binding=>binding with
+            {CrossTableGlobalPages=new Dictionary<string,string>{{"country",countryPage.Id}}}).ToArray();
+        var joined=bindings[0] with{CrossTableAccountPageId=account?countryPage.Id:null};
+        var plan=RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog,bindings[1..],[joined]);
+        var consumer=Assert.Single(plan.Mixed.Consumers);
+        var read=consumer.Read;
+        Assert.Contains("b.`yz_project_id`=@project_scope_number",read.Scope);
+        Assert.Contains("`enabled`=@",read.From);
+        Assert.Contains("`visible`=@",read.From+" "+read.Expression("country_name"));
+        Assert.Equal(account,read.From.Contains("BINARY CAST(b.`record_owner_id` AS CHAR)",StringComparison.Ordinal));
+        Assert.Contains(read.Reverse,dependency=>dependency.TargetTable=="cross_cache_company"&&
+            dependency.Outputs.TryGetValue("country_name",out var fields)&&fields.Contains("name")&&fields.Contains("visible"));
+        Assert.Equal(new[]{"country_name"},plan.MixedSourceColumns[source.TableName]);
+
+        // 确认末端字典的真实发布条件属于依赖，替换成非公开字段必须拒绝。
+        catalog.ConfigPages.Single(page=>page.Id=="company_page").WhereSql="unknown_condition=1";
+        Assert.ThrowsAny<Exception>(()=>RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog,bindings[1..],[joined]));
+    }
+
     /// <summary>缺页、跨项目页、未发布来源、变动上下文、派生名称及断父链都在触库前拒绝。</summary>
     [Theory][InlineData("pageMissing")][InlineData("pageForeign")][InlineData("pageTable")][InlineData("pageVariable")][InlineData("targetUnpublished")][InlineData("sourceUnpublished")][InlineData("sourceGlobal")][InlineData("targetR0")][InlineData("cachedName")][InlineData("wrongParent")][InlineData("missingGlobal")][InlineData("ordinaryPage")][InlineData("pageConflict")][InlineData("otherControl")]
     public void Invalid_global_cross_proof_rejects_entire_chain(string kind)

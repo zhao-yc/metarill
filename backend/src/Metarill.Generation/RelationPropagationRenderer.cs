@@ -8,10 +8,12 @@ internal static class RelationPropagationRenderer
     internal static string Catalog(GenerationModel model)
     {
         var bindings=RelationPropagationCompilation.Bindings(model);if(bindings.Count==0)return "";var options=new JsonSerializerOptions(JsonSerializerDefaults.Web);var published=RelationPropagationCompilation.Definitions(bindings);
-        var pages=RelationPropagationCompilation.PublishedCascadePages(model,published,out var staticMultiPages);
-        var proofFields=RelationPropagationCompilation.PublishedCacheProofFields(model,published,out var rootListPages);
-        var metadata=JsonSerializer.Serialize(GenerationMetadataPublisher.ForRelations(model.Catalog,pages,
-            cacheProofFields:proofFields,staticMultiPages:staticMultiPages,rootListPages:rootListPages),options);
+        var crossSources=published.Where(definition=>definition.CrossTableColumnId is not null)
+            .Select(definition=>definition.SourceTableId).ToHashSet(StringComparer.Ordinal);
+        // 物理传播仍验证整条级联。混合链的冻结目录保留其他层的候选、联接与归属证明。
+        var derived=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(model)
+            .Where(binding=>binding.CrossTableColumnId is not null&&crossSources.Contains(binding.Source.Source.Id)).ToArray());
+        var metadata=JsonSerializer.Serialize(ProofMetadata(),options);
         var definitions=JsonSerializer.Serialize(published,options);
         return $$"""
 
@@ -30,6 +32,16 @@ internal static class GeneratedRelationMutation
 }
 
 """;
+
+        Metarill.Core.Metadata.MetadataCatalog ProofMetadata()
+        {
+            if(derived.Length>0)
+                return RelationPropagationCompilation.PublishedMaintenanceMetadata(model,[..published,..derived]);
+            var pages=RelationPropagationCompilation.PublishedCascadePages(model,published,out var staticMultiPages);
+            var proofFields=RelationPropagationCompilation.PublishedCacheProofFields(model,published,out var rootListPages);
+            return GenerationMetadataPublisher.ForRelations(model.Catalog,pages,
+                cacheProofFields:proofFields,staticMultiPages:staticMultiPages,rootListPages:rootListPages);
+        }
     }
     /// <summary>只在实际被引用的业务键目标生成独立快照，避免扩大权限守卫的入参。</summary>
     internal static IReadOnlyList<ColumnModel> PreviousKeys(GenerationModel model,TableModel table)=>

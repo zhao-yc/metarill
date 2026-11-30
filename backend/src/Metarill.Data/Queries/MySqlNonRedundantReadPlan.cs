@@ -739,7 +739,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         singleCachePages[targetAlias]=joinedTree?publishedPage!:
                             crossGlobal?catalog.ConfigPages.Single(page=>page.Id==refresh.CrossTablePageId&&page.ConfigTableId==target.Id):
                                 CrossTableCacheProof.NamePage(catalog,target,value,refresh).Page;
-                        nameOwner=new CascadeCacheOwner(table,alias);
+                        nameOwner=new CascadeCacheOwner(table,alias,GlobalSingleSource:projectBoundSource);
                     }
                     var projected=Resolve(target,targetAlias,value.ColumnName,nameOwner);
                     // 自树和跨表的受管标量名称共用文本格式，便于候选与回填结果一致。
