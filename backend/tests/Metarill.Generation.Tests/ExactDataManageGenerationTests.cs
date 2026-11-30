@@ -114,13 +114,16 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(false)]
     [InlineData(true)]
     [InlineData(true,true)]
-    public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject,bool parentControl=false) =>
+    [InlineData(false,true,true)]
+    public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject,
+        bool parentControl=false,bool parentUpper=false) =>
         RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,
-            globalParent:true,implicitProject:implicitProject,parentControl:parentControl);
+            globalParent:true,implicitProject:implicitProject,parentControl:parentControl,parentUpper:parentUpper);
 
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
-        bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,bool parentControl=false)
+        bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,
+        bool parentControl=false,bool parentUpper=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -173,6 +176,7 @@ public sealed class ExactDataManageGenerationTests
                 catalog.ConfigPageColumns.Add(new(){Id=id+"42",ConfigPageId=id,ConfigColumnId="42",
                     YzProjectId=catalog.YzProjectId,IsShow=1});
             }
+            if(parentUpper)AddPublishedDivision(catalog,prefix,sourcePages);
             foreach(var sourcePage in sourcePages)
             {
                 if(!implicitProject)sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
@@ -326,6 +330,39 @@ public sealed class ExactDataManageGenerationTests
         {
             if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);
         }
+    }
+
+    /// <summary>用原页面字段发布独立上级，来源与父页分别使用整数和文本外键。</summary>
+    private static void AddPublishedDivision(MetadataCatalog catalog,string prefix,IReadOnlyList<PageMetadata> sourcePages)
+    {
+        const string control="""{"tableId":"5","pageId":"501","nameField":"name"}""";
+        catalog.ConfigTables.Add(new(){Id="5",TableName=prefix+"_division",IsRongyu=1,YzProjectId=catalog.YzProjectId,
+            Extra=new(){["scopeKind"]=JsonSerializer.SerializeToElement("global")}});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="51",ConfigTableId="5",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="52",ConfigTableId="5",ColumnName="name",LogicalType="string"},
+            new(){Id="53",ConfigTableId="5",ColumnName="store_id",LogicalType="int64"},
+            new(){Id="54",ConfigTableId="5",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="292",ConfigTableId="2",ColumnName="division_id",LogicalType="int64",LinkConfigTableId="5",
+                ControlKind="List",ControlDetail=control},
+            new(){Id="46",ConfigTableId="4",ColumnName="division_id",LogicalType="string",LinkConfigTableId="5",
+                ControlKind="List",ControlDetail=control},
+            new(){Id="47",ConfigTableId="4",ColumnName="division_name",LogicalType="string",
+                Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("division.name")}},
+            new(){Id="48",ConfigTableId="4",ColumnName="store_id",LogicalType="int64"}
+        ]);
+        catalog.ConfigPages.Add(new(){Id="501",ConfigTableId="5",YzAdminTypeId="5",YzProjectId=catalog.YzProjectId,
+            WhereSql="store_id=@current_store_id"});
+        // 冗余名称维护从父字典行取得门店归属，两个实际页面须声明同一个物理字段。
+        foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId=="4"))page.WhereSql+=" AND store_id=@current_store_id";
+        catalog.ConfigPages.Single(page=>page.Id=="402").WhereSql+=" AND division_id=@parentId";
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="50152",ConfigPageId="501",ConfigColumnId="52",YzProjectId=catalog.YzProjectId,IsShow=1},
+            new(){Id="40246",ConfigPageId="402",ConfigColumnId="46",YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1}
+        ]);
+        foreach(var page in sourcePages)
+            catalog.ConfigPageColumns.Add(new(){Id=page.Id+"292",ConfigPageId=page.Id,ConfigColumnId="292",
+                YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
     }
 
     /// <summary>让原详情、两种 Excel 导出和首列覆盖分别执行实际生成的入口，离线只替换数据传输。</summary>

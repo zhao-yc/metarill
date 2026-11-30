@@ -918,23 +918,36 @@ public static partial class MySqlNonRedundantReadCompiler
             var (table,published)=PublishedMultiGlobalParent(catalog,root.Id,targetPage.Id);
             var alias=aliasPrefix+"global_parent";
             FixedConditionPlan? list=null;
-            // 精确业务页与附件点查使用同一发布条件。依赖来源表单或上级的控件仍由原上下文入口绑定。
+            MultiTargetParentScope? pageUpper=null;
+            GlobalListUpperScope? upper=null;
+            // 精确业务页与附件点查使用同一发布条件和上级路径。来源表单变量仍由原上下文入口绑定。
             if(ExactProjectBusinessRows&&parent.Target.ControlKind=="List"&&
                 IsIndependentGlobalSingleParent(catalog,root,targetPage,parent,null,
-                    allowRowProject:IsPublishedProjectSingleParent(catalog,table,published))&&
-                GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,published) is null)
+                    allowRowProject:IsPublishedProjectSingleParent(catalog,table,published)))
             {
                 var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,root,parent.Target,table,targetPage);
-                if(control.Terms.Count>0&&control.Variables.All(AccountConditionVariables.IsSupported))
+                if(control.Variables.All(AccountConditionVariables.IsSupported))
                 {
-                    RequireGlobalListParentPage(catalog,root,targetPage,parent,published);
-                    list=control;
+                    pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,published);
+                    if(control.Terms.Count>0||pageUpper is not null)
+                        RequireGlobalListParentPage(catalog,root,targetPage,parent,published);
+                    if(control.Terms.Count>0)list=control;
+                    if(pageUpper is not null)
+                        upper=RecordGlobalListUpper(catalog,root,targetPage,parent,published,control,pageUpper);
                 }
             }
-            var plan=BindPhysicalGlobalParentPage(table,published,alias,cascadeCacheOwner,list);
+            var plan=BindPhysicalGlobalParentPage(table,published,alias,cascadeCacheOwner,list,pageUpper,
+                upper?.Targets.Select(field=>field.Name).ToArray());
             Use(root,parent.Target);Touch(rootAlias,parent.Target.ColumnName);
             var key=alias+".`id`";
             var same=parent.Target.LogicalType=="string"?"BINARY CAST("+key+" AS CHAR)=BINARY ("+target+")":key+"="+target;
+            if(upper is not null)
+            {
+                // 从两个真实存储列比较规范父键，避免高位整数或带前导零的文本通过隐式数值转换。
+                Use(root,Column(root,upper.SourceField));Touch(rootAlias,upper.SourceField);
+                var source=rootAlias+"."+Q(upper.SourceField);
+                same+=string.Concat(upper.Targets.Select(field=>" AND "+SameSingleParent(plan.Expression(field.Name),source)));
+            }
             TrackGlobalParentDependencies(plan," FROM "+Q(root.TableName)+" "+rootAlias,same);
             return "EXISTS (SELECT 1"+plan.From+" WHERE "+same+" AND "+key+">0"+
                 (plan.Scope.Length==0?"":" AND "+plan.Scope)+PublishedJoinLock+")";
@@ -942,13 +955,16 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>单值和多值共用全局父页编译，保留条件参数、物理字段及实际归属依赖。</summary>
         private MySqlNonRedundantReadPlan BindPhysicalGlobalParentPage(TableMetadata table,PageMetadata page,string alias,
-            CascadeCacheOwner? owner,FixedConditionPlan? list=null)
+            CascadeCacheOwner? owner,FixedConditionPlan? list=null,MultiTargetParentScope? pageUpper=null,
+            IReadOnlyList<string>? upperFields=null)
         {
             MySqlNonRedundantReadPlan plan;
-            if(list is null)plan=CompileMultiParentPage(catalog,table,page,alias,alias+"_",owner,trackReverse);
+            if(list is null)plan=CompileMultiParentPage(catalog,table,page,alias,alias+"_",owner,trackReverse,
+                conditionFields:upperFields,useStoredGlobalParent:pageUpper is not null);
             else
             {
-                var (read,condition)=CompileListScopedGlobalParent(catalog,table,page,list,rootAlias:alias,aliasPrefix:alias+"_");
+                var (read,condition)=CompileListScopedGlobalParent(catalog,table,page,list,additionalFields:upperFields,
+                    pageUpper:pageUpper,rootAlias:alias,aliasPrefix:alias+"_");
                 plan=read.WithPublishedListCondition(condition,ConditionParameterPrefix("mt_parent_list_"+alias));
             }
             scopedGlobalCrossTarget=true;

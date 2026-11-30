@@ -2410,12 +2410,16 @@ public sealed class FileCommandFactoryTests
     [InlineData("int64","outside-parent-page",true,true)]
     [InlineData("string","allowed",true,true,true)]
     [InlineData("int64","outside-parent-control",true,false,true)]
+    [InlineData("string","allowed",true,true,true,true)]
+    [InlineData("int64","outside-upper",true,false,true,true)]
+    [InlineData("int64","upper-page-denied",true,false,false,true)]
     public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,
-        bool implicitProject=false,bool parentControl=false)
+        bool implicitProject=false,bool parentControl=false,bool parentUpper=false)
     {
         const long recordId=71;
         const long fileId=81;
         const long parentId=9007199254740993;
+        const long upperId=9007199254740995;
         const string allowedLeaf="当前叶名";
         var catalog=FileCrossParentScopeTests.Catalog("file_exact_leaf",type,"int64");
         var source=catalog.ConfigTables.Single(item=>item.Id=="1");
@@ -2453,6 +2457,7 @@ public sealed class FileCommandFactoryTests
                 LogicalType="int64",YzProjectId="1"});
             catalog.ConfigPages.Single(item=>item.Id=="301").WhereSql="name='默认父页'";
             catalog.ConfigPages.Add(new(){Id="302",ConfigTableId="3",YzProjectId="1",YzAdminTypeId=admin.Id,WhereSql="name='当前父页'"});
+            if(parentUpper)AddExactLeafUpperPage(catalog,type);
             catalog.ConfigPageColumns.AddRange([
                 new(){Id="30232",ConfigPageId="302",ConfigColumnId="32",IsShow=1,YzProjectId="1"},
                 new(){Id="10118",ConfigPageId=page.Id,ConfigColumnId=foreign.Id,YzProjectId="1",
@@ -2477,8 +2482,9 @@ public sealed class FileCommandFactoryTests
         var frozen=Assert.Single(registry.Catalogs);
         var projection=Assert.IsType<NonRedundantReadPlan>(registry.DerivedExactPlan(frozen,
             frozen.ConfigPages.Single(item=>item.Id==page.Id),frozen.ConfigColumns.Single(item=>item.Id==field.Id)));
-        Assert.Equal(new[]{"attachments","id","owner_id","yz_project_id"},projection.OutputTypes.Keys.Order());
-        var actor=new RuntimeActor(12,"附件权限",false,"1","900");
+        Assert.Equal(parentUpper?new[]{"attachments","division_id","id","owner_id","yz_project_id"}:
+            ["attachments","id","owner_id","yz_project_id"],projection.OutputTypes.Keys.Order());
+        var actor=new RuntimeActor(12,"附件权限",false,"1","900"){StoreId=29};
         var authorization=new JoinedFileAuthorization(actor,false,scenario=="leaf-denied"?"过期叶名":allowedLeaf,page.Id);
         var provider=new Provider();
         using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
@@ -2487,7 +2493,8 @@ public sealed class FileCommandFactoryTests
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
         var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
-        var parentUnavailable=scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control";
+        var upperUnavailable=scenario=="upper-page-denied";
+        var parentUnavailable=upperUnavailable||scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control" or "outside-upper";
         if(globalParent)
         {
             var read=NonRedundantReads.CompileGlobalExactSingleCandidate(frozen,source.Id,page.Id,["id","attachments"],["owner_id"],
@@ -2503,6 +2510,12 @@ public sealed class FileCommandFactoryTests
                 Assert.Contains(parameters,parameter=>Equals(parameter.Value,"当前父页"));
                 Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"默认父页"));
                 if(parentControl)AssertListScope(command);
+                if(parentUpper)
+                {
+                    Assert.Contains("FROM `file_exact_leaf_division`",command.CommandText);
+                    Assert.Contains("AS CHAR)=BINARY CAST(b.`division_id` AS CHAR)",command.CommandText);
+                    Assert.Contains(parameters,parameter=>Equals(parameter.Value,actor.StoreId));
+                }
                 return new DataTable().CreateDataReader();
             };
             var parentFilter=type=="string"?FixedReadFilter.ForTextParent("owner_id",parentId.ToString(System.Globalization.CultureInfo.InvariantCulture)):
@@ -2513,6 +2526,7 @@ public sealed class FileCommandFactoryTests
         var syncing=false;
         var scopeReads=0;
         var parents=0;
+        var upperReads=0;
         var writes=0;
         provider.Scalar=command=>
         {
@@ -2567,16 +2581,32 @@ public sealed class FileCommandFactoryTests
                 data.Columns.Add("yz_project_id",identityType);
                 data.Columns.Add("owner_id",identityType);
                 data.Columns.Add("attachments",typeof(string));
+                if(parentUpper)data.Columns.Add("division_id",identityType);
                 if(includeRow)data.Rows.Add(recordId,type=="string"?"1":(object)1L,
                     type=="string"?parentId.ToString(System.Globalization.CultureInfo.InvariantCulture):(object)parentId,"[\"81\"]");
+                if(parentUpper&&includeRow)data.Rows[0]["division_id"]=type=="string"?upperId.ToString(System.Globalization.CultureInfo.InvariantCulture):(object)upperId;
             }
-            else if(parentControl&&sql.Contains("FROM `file_exact_leaf_area`",StringComparison.Ordinal))
+            else if((parentControl||parentUpper)&&sql.Contains("FROM `file_exact_leaf_area`",StringComparison.Ordinal))
             {
                 parents++;
                 Assert.Equal(syncing,sql.EndsWith("FOR SHARE",StringComparison.Ordinal));
-                AssertListScope(command);
+                if(parentControl)AssertListScope(command);
+                if(parentUpper)
+                {
+                    Assert.Contains("FROM `file_exact_leaf_division`",sql);
+                    var expected=type=="string"?(object)upperId:upperId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,expected));
+                }
                 data.Columns.Add("id",typeof(long));
                 if(!parentUnavailable)data.Rows.Add(parentId);
+            }
+            else if(parentUpper&&sql.Contains("FROM `file_exact_leaf_division`",StringComparison.Ordinal))
+            {
+                upperReads++;
+                Assert.Equal(syncing,sql.EndsWith("FOR SHARE",StringComparison.Ordinal));
+                Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,actor.StoreId));
+                data.Columns.Add("id",typeof(long));
+                if(!upperUnavailable)data.Rows.Add(upperId);
             }
             else if(sql.Contains("FROM `yz_file_library`",StringComparison.Ordinal))
             {
@@ -2609,7 +2639,8 @@ public sealed class FileCommandFactoryTests
         if(allowed)await service.SynchronizeReferencesAsync(request);
         else await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request));
         Assert.Equal(parentUnavailable?1:2,scopeReads);
-        Assert.Equal(scenario=="leaf-denied"?1:2,parents);
+        Assert.Equal(upperUnavailable?0:scenario=="leaf-denied"?1:2,parents);
+        Assert.Equal(parentUpper?2:0,upperReads);
         Assert.Equal(allowed?1:0,writes);
         Assert.Equal(allowed?0:1,provider.Last!.Rollbacks);
 
@@ -2621,6 +2652,31 @@ public sealed class FileCommandFactoryTests
             Assert.Contains(parameters,parameter=>Equals(parameter.Value,actor.AccountId));
             Assert.Contains(parameters,parameter=>Equals(parameter.Value,"下拉排除"));
         }
+    }
+
+    /// <summary>实际父页和来源分别保存上级键，使用不同物理类型验证规范比较。</summary>
+    private static void AddExactLeafUpperPage(MetadataCatalog catalog,string type)
+    {
+        const string control="""{"tableId":"7","pageId":"701","nameField":"name"}""";
+        catalog.ConfigTables.Add(new(){Id="7",TableName="file_exact_leaf_division",YzProjectId="1",IsRongyu=1,
+            Extra=new(){["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global")}});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="71",ConfigTableId="7",YzProjectId="1",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="72",ConfigTableId="7",YzProjectId="1",ColumnName="name",LogicalType="string"},
+            new(){Id="73",ConfigTableId="7",YzProjectId="1",ColumnName="store_id",LogicalType="int64"},
+            new(){Id="74",ConfigTableId="7",YzProjectId="1",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="19",ConfigTableId="1",YzProjectId="1",ColumnName="division_id",LogicalType=type,LinkConfigTableId="7",
+                ControlKind="List",ControlDetail=control},
+            new(){Id="39",ConfigTableId="3",YzProjectId="1",ColumnName="division_id",LogicalType=type=="string"?"int64":"string",LinkConfigTableId="7",
+                ControlKind="List",ControlDetail=control}
+        ]);
+        catalog.ConfigPages.Add(new(){Id="701",ConfigTableId="7",YzProjectId="1",YzAdminTypeId="900",WhereSql="store_id=@current_store_id"});
+        catalog.ConfigPages.Single(item=>item.Id=="302").WhereSql+=" AND division_id=@parentId";
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="70172",ConfigPageId="701",ConfigColumnId="72",YzProjectId="1",IsShow=1},
+            new(){Id="10119",ConfigPageId="101",ConfigColumnId="19",YzProjectId="1",IsShow=1,IsEdit=1},
+            new(){Id="30239",ConfigPageId="302",ConfigColumnId="39",YzProjectId="1",IsShow=1,IsEdit=1}
+        ]);
     }
 
     /// <summary>原附件更新校验对物理和联接TIME字段使用原写事务及有类型的微秒参数。</summary>
