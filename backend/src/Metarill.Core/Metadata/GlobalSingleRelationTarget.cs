@@ -57,7 +57,7 @@ public sealed record GlobalSingleRelationPlan(PageMetadata Page,ColumnMetadata N
 /// <summary>普通单值全局关系的静态证明，目标和页面必须来自同一明确发布目录。</summary>
 public static class GlobalSingleRelationTarget
 {
-    /// <summary>独立父级只接入明确按当前项目过滤真实行归属、且以单个物理外键绑定已发布全局字典的业务页。</summary>
+    /// <summary>独立父级要求真实行项目与物理外键。非冗余精确业务页的当前项目也可由运行时固定绑定。</summary>
     public static bool HasIndependentProjectParentPage(MetadataCatalog catalog,TableMetadata source,PageMetadata page)=>
         IndependentParentColumn(catalog,source,page,rowProject:true) is not null;
 
@@ -90,8 +90,11 @@ public static class GlobalSingleRelationTarget
         var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         var parents=condition.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
             MultiTargetParentScope.IsParameter(value.Text))).ToArray();
+        // 原精确业务页的普通读取、写入和附件都按当前项目绑定真实物理列。显式条件仍按声明验证。
+        var implicitProjectScope=rowProject&&source.IsRongyu==0&&(page.Extra.GetValueOrDefault("type").ToString() is "" or "0")&&
+            GlobalCrossTableTarget.DeclaresExactSingle(source,page)&&!condition.Fields.Contains("yz_project_id");
         if(parents is not [{Comparison:FixedConditionComparison.Equal,Values:[_]}]||
-            rowProject!=condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope))return null;
+            rowProject!=(implicitProjectScope||condition.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope)))return null;
         if(!rowProject&&condition.Terms.Any(term=>term!=parents[0]&&
             term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable)&&
             (term is not {Comparison:FixedConditionComparison.Equal,Values:[_]}||

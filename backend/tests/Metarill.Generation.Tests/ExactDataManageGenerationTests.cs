@@ -110,13 +110,16 @@ public sealed class ExactDataManageGenerationTests
         RunPhysicalSelfTreeScope(true,"int64",nonRedundant:true,"string",projectTree:true,leafMatch:true,attachments:true);
 
     /// <summary>叶名精确条件不能改变原 List 父级已经发布的页面覆盖。</summary>
-    [Fact]
-    public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package() =>
-        RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,globalParent:true);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject) =>
+        RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,
+            globalParent:true,implicitProject:implicitProject);
 
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
-        bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false)
+        bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -169,7 +172,7 @@ public sealed class ExactDataManageGenerationTests
             }
             foreach(var sourcePage in sourcePages)
             {
-                sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+                if(!implicitProject)sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
                 catalog.ConfigPageColumns.Single(item=>item.ConfigColumnId==foreign.Id&&item.ConfigPageId==sourcePage.Id)
                     .Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"402"}""");
                 Assert.Equal("402",GlobalSingleRelationTarget.Require(catalog,catalog.ConfigTables.Single(item=>item.Id=="2"),

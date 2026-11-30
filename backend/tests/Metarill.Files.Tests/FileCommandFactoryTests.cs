@@ -2406,7 +2406,9 @@ public sealed class FileCommandFactoryTests
     [InlineData("string","parent-deleted")]
     [InlineData("string","allowed",true)]
     [InlineData("int64","outside-parent-page",true)]
-    public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false)
+    [InlineData("string","allowed",true,true)]
+    [InlineData("int64","outside-parent-page",true,true)]
+    public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,bool implicitProject=false)
     {
         const long recordId=71;
         const long fileId=81;
@@ -2416,7 +2418,7 @@ public sealed class FileCommandFactoryTests
         var source=catalog.ConfigTables.Single(item=>item.Id=="1");
         source.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
         var page=catalog.ConfigPages.Single(item=>item.Id=="101");
-        page.WhereSql="owner_id=@parentId AND yz_project_id=@current_yz_project_id";
+        page.WhereSql=implicitProject?"owner_id=@parentId":"owner_id=@parentId AND yz_project_id=@current_yz_project_id";
         page.YzAdminTypeId="900";
         page.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("treeName");
         var admin=new AdminTypeMetadata{Id="900",YzProjectId="1"};
@@ -2451,6 +2453,16 @@ public sealed class FileCommandFactoryTests
                 new(){Id="10118",ConfigPageId=page.Id,ConfigColumnId=foreign.Id,YzProjectId="1",
                     Extra=new(){["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement("""{"pageId":"302"}""")}}
             ]);
+            if(implicitProject)
+            {
+                page.Extra["type"]=System.Text.Json.JsonSerializer.SerializeToElement(1);
+                Assert.False(GlobalSingleRelationTarget.HasIndependentProjectParentPage(catalog,source,page));
+                page.Extra.Remove("type");
+                var condition=page.WhereSql;
+                page.WhereSql+=" AND yz_project_id=2";
+                Assert.False(GlobalSingleRelationTarget.HasIndependentProjectParentPage(catalog,source,page));
+                page.WhereSql=condition;
+            }
             Assert.Equal("302",NonRedundantReads.MultiGlobalParentPageId(catalog,source.Id,page.Id));
         }
 
@@ -2477,6 +2489,9 @@ public sealed class FileCommandFactoryTests
             {
                 Assert.Same(session.CurrentTransaction,command.Transaction);
                 Assert.Contains("FROM `file_exact_leaf_area`",command.CommandText);
+                var projectParameter="project_scope_"+(type=="string"?"text":"number");
+                Assert.Contains("b.`yz_project_id`=@"+projectParameter,command.CommandText);
+                Assert.Equal(type=="string"?(object)"1":1L,command.Parameters[projectParameter].Value);
                 var parameters=command.Parameters.Cast<DbParameter>().ToArray();
                 Assert.Contains(parameters,parameter=>Equals(parameter.Value,"当前父页"));
                 Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"默认父页"));
