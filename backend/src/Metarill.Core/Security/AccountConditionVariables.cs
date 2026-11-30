@@ -6,7 +6,8 @@ namespace Metarill.Core.Security;
 public static class AccountConditionVariables
 {
     public static bool IsSupported(string variable) => variable.ToLowerInvariant() is
-        "current_yz_manager_id" or "current_merchant_id" or "current_dealer_id" or "current_main_dealer_id" or "current_store_id";
+        "current_yz_manager_id" or "current_merchant_id" or "current_dealer_id" or "current_main_dealer_id" or "current_store_id" or
+        "current_admin_type_id";
 
     /// <summary>按原 WhereSql 约束限定商户和门店字段；账号、经销商及上级经销商可声明业务关联列。</summary>
     public static bool IsPageField(string variable, string field) => variable.ToLowerInvariant() switch
@@ -27,6 +28,7 @@ public static class AccountConditionVariables
             "current_dealer_id" => actor.DealerId,
             "current_main_dealer_id" => actor.MainDealerId,
             "current_store_id" => actor.StoreId,
+            "current_admin_type_id" => long.TryParse(actor.AdminTypeId, NumberStyles.None, CultureInfo.InvariantCulture, out var adminType) ? adminType : null,
             _ => throw new ArgumentException("账号条件变量未发布。", nameof(variable))
         };
         if (value is null or <= 0) throw new UnauthorizedAccessException("当前账号缺少页面条件所需的归属。");

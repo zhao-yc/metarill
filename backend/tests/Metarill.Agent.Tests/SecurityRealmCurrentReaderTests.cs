@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
+using Metarill.Core.Security;
 using Metarill.Runtime.Agent;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
@@ -33,7 +34,9 @@ public sealed class SecurityRealmCurrentReaderTests
         using var f=new PrincipalRealmFixture();await Seed(f);var identity=await f.Identity(f.DemoProject);
         await f.Session.InTransactionAsync(async()=>
         {
-            var current=await Read(f,identity);Assert.True(current.Actor.IsAdministrator);Assert.Equal(f.DemoProject,current.Actor.ProjectId);Assert.Equal(f.PlatformProject,current.PrincipalProjectId);Assert.Equal(f.PlatformAdmin,current.PrincipalAdminTypeId);return true;
+            var current=await Read(f,identity);Assert.True(current.Actor.IsAdministrator);Assert.Equal(f.DemoProject,current.Actor.ProjectId);Assert.Equal(f.PlatformProject,current.PrincipalProjectId);Assert.Equal(f.PlatformAdmin,current.PrincipalAdminTypeId);
+            Assert.Equal(f.PlatformAdmin, AccountConditionVariables.Require(current.Actor, "current_admin_type_id"));
+            return true;
         });
     }
 

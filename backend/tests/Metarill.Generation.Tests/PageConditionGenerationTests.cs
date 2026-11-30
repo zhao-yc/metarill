@@ -52,6 +52,8 @@ public sealed class PageConditionGenerationTests
         var catalog=Catalog();
         catalog.ConfigTables[0].IsRongyu=storage;
         catalog.ConfigColumns.Add(new(){Id="17",ConfigTableId="1",ColumnName="store_id",LogicalType="int64"});
+        catalog.ConfigColumns.Add(new(){Id="18",ConfigTableId="1",ColumnName="scope_admin_id",LogicalType="int64"});
+        catalog.ConfigPages[0].WhereSql+=" AND scope_admin_id=@current_admin_type_id";
         catalog.ConfigPages[0].WhereSql+=" AND store_id=@current_store_id";
         catalog.ConfigPages[0].IsNew=catalog.ConfigPages[0].IsSave=catalog.ConfigPages[0].IsDelete=catalog.ConfigPages[0].IsCopy=1;
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-account-page");
@@ -66,7 +68,11 @@ public sealed class PageConditionGenerationTests
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var type=assembly.GetType("Example.AccountPage.Generated.Services.CustomerService",true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(type.TypeHandle);
-            Assert.Null(assembly.GetType("Example.AccountPage.Generated.VOs.CustomerPage101Vo",true)!.GetProperty("StoreId"));
+            var response = assembly.GetType("Example.AccountPage.Generated.VOs.CustomerPage101Vo",true)!;
+            Assert.Null(response.GetProperty("StoreId"));
+            Assert.Contains("if (!submitted.Contains(\"scope_admin_id\")) entity.ScopeAdminId = ",code);
+            Assert.Contains("if (entity.ScopeAdminId != long.Parse(global::Metarill.Core.Security.AccountConditionVariables.Require(actor, \"current_admin_type_id\")",code);
+            Assert.Null(response.GetProperty("ScopeAdminId"));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
