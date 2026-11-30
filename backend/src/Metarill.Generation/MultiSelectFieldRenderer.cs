@@ -70,7 +70,8 @@ internal static class MultiSelectFieldRenderer
             {
                 result.AppendLine(def.LogicalSourceParent?"        var targetParentId = logicalRelationParentId;":$"        var targetParentId = Convert.ToString(entity.{parentExpression!.Property}, CultureInfo.InvariantCulture);")
                     .AppendLine("        if (!long.TryParse(targetParentId, NumberStyles.None, CultureInfo.InvariantCulture, out var targetParentKey) || targetParentKey <= 0) throw new ArgumentException(\"多选目标要求有效父记录。\");");
-                if(def.PublishedPhysicalSource)
+                // 即使字典显式全局，已验证的多个来源物理父列也必须在查询前一致。
+                if(def.PublishedPhysicalSource||!def.GlobalParent&&!def.LogicalSourceParent&&def.CompoundSourceDependencies.Count>0)
                 {
                     if(def.CompoundSourceDependencies.Count==0&&parentExpression!.Type=="string?")
                         result.AppendLine("        if (targetParentId != targetParentKey.ToString(CultureInfo.InvariantCulture)) throw new InvalidOperationException(\"多选来源父键必须使用规范正整数。\");");

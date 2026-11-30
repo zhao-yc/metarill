@@ -740,6 +740,21 @@ public sealed class CascadeMultiLabelGenerationTests
             physical:true,globalRowProject:true,exact:true,projectLogicalParent:true,targetPageType:pageType,
             globalBusinessSource:true);
 
+    /// <summary>全局精确字典的两条独立级联路径必须指向同一个来源父记录。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage",0,2,false)]
+    [InlineData("MultiSelectPage",1,2,false)]
+    [InlineData("MultiCheckBoxDatabase",0,0,false)]
+    [InlineData("MultiCheckBoxDatabase",1,0,false)]
+    [InlineData("MultiSelectPage",0,2,true)]
+    [InlineData("MultiSelectPage",1,2,true)]
+    [InlineData("MultiCheckBoxDatabase",0,0,true)]
+    [InlineData("MultiCheckBoxDatabase",1,0,true)]
+    public Task Exact_dictionary_project_scope_uses_two_cascade_parents(string kind,int mode,int pageType,bool compoundSource)=>
+        CompileCascadeLabel(kind,mode,selfTree:false,indirect:false,selectedPage:true,parent:true,logicalParent:true,
+            physical:true,globalRowProject:true,exact:true,projectLogicalParent:true,targetPageType:pageType,
+            compoundTargetParent:"independent",globalBusinessSource:true,compoundSourceParent:compoundSource?"physicalOnly":null);
+
     /// <summary>原复选对级联角色匹配沿实际范围绑定名称、缓存与父级。</summary>
     [Theory]
     [InlineData(0,false,true,null)]
@@ -1319,7 +1334,7 @@ public sealed class CascadeMultiLabelGenerationTests
                     Assert.Contains(resolved.Definition.CompoundSourceDependencies,field=>field.Source.ColumnName=="source_area_id");
             }
         }
-        if(compoundSourceParent is not null&&!globalCompoundSource)
+        if(compoundSourceParent is not null&&!globalCompoundSource&&!projectLogicalParent)
         {
             var owner=model.Tables.Single(item=>item.Source.Id=="9");
             var ownerPage=owner.Pages.Single(item=>item.Source.Id=="901");
@@ -1461,7 +1476,7 @@ public sealed class CascadeMultiLabelGenerationTests
                     Assert.Contains("var targetParentId = logicalRelationParentId;",code);
                 else if(kind=="MultiCheckBoxDatabase"&&(exact||compoundTargetParent is not null))
                 {
-                    Assert.Contains(exactGlobalPhysicalCheckbox?"CompileGlobalExactSingleCandidate":
+                    Assert.Contains(exact&&globalRowProject is not null?"CompileGlobalExactSingleCandidate":
                         compoundTargetParent is not null?"CompileScopedCheckboxLabel":
                         globalRowProject is not null?"CompileGlobalExactSingleCandidate":
                         textBusinessParent?"CompileScopedCheckboxLabel":
@@ -2014,7 +2029,7 @@ public sealed class CascadeMultiLabelGenerationTests
                     }
                 }
             }
-            if(compoundSourceParent is not null&&!globalCompoundSource)
+            if(compoundSourceParent is not null&&!globalCompoundSource&&!projectLogicalParent)
             {
                 var owner=model.Tables.Single(item=>item.Source.Id=="9");
                 var ownerPage=owner.Pages.Single(item=>item.Source.Id=="901");
@@ -2392,8 +2407,49 @@ public sealed class CascadeMultiLabelGenerationTests
             Assert.IsType<NonRedundantReadPlan>(service.GetField(field,staticPrivate)!.GetValue(null));
         var plans=checkbox?[Plan(consumerType,"DerivedCheckboxPlan901_95")]:
             new[]{Plan(targetType,"CandidateReadPlan201"),Plan(consumerType,"MultiDerivedPlan901_95")};
+        var targetPage=catalog.ConfigPages.Single(page=>page.Id=="201");
+        var compound=targetPage.WhereSql.Contains("other_country_id=",StringComparison.Ordinal);
+        var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="901");
+        var sourceCompound=sourcePage.WhereSql.Contains("other_country_id=",StringComparison.Ordinal);
+        if(sourceCompound)
+        {
+            var owner=catalog.ConfigTables.Single(table=>table.Id=="9");
+            var target=catalog.ConfigTables.Single(table=>table.Id=="2");
+            var relation=catalog.ConfigColumns.Single(column=>column.Id=="95");
+            var parent=Assert.IsType<MultiTargetParentScope>(GlobalCrossTableTarget.ExactPageParent(catalog,target,targetPage));
+            var binding=parent.Source(catalog,owner,relation,sourcePage);
+            Assert.Equal(new[]{"other_country_id","source_scope_id"},
+                binding.AdditionalColumns.Prepend(binding.Column).Select(field=>field.ColumnName).Order().ToArray());
+
+            // 真实生成的最终保存校验须在查父或写缓存之前拒绝两个不同的持久键。
+            var transport=new DerivedRuleRecordGenerationTests.Transport(plans[^1].OutputTypes);
+            using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+                ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+            var mapper=Activator.CreateInstance(assembly.GetType(ns+".Generated.Mappers.LabelConsumerMapper",true)!,session)!;
+            var service=Activator.CreateInstance(consumerType,[session,mapper,new SnowflakeIdGenerator(947),
+                Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),new FixedDictionaryAuthorization(actor,allowSource:true)])!;
+            var entity=Activator.CreateInstance(assembly.GetType(ns+".Generated.Entities.LabelConsumer",true)!)!;
+            entity.GetType().GetProperty("SelectedIds")!.SetValue(entity,"[\"9007199254740995\"]");
+            entity.GetType().GetProperty("SourceScopeId")!.SetValue(entity,9007199254741991L);
+            entity.GetType().GetProperty("OtherCountryId")!.SetValue(entity,9007199254741992L);
+            var guard=consumerType.GetMethod(checkbox?"ValidateCheckbox901_95Async":"ValidateMulti901_95Async",hidden)!;
+            var submitted=new HashSet<string>{"selected_ids","source_scope_id","other_country_id"};
+            object?[] arguments=checkbox
+                ?[entity,actor,submitted,CancellationToken.None,RecordMutationOperation.Import]
+                :[entity,actor,submitted,true,CancellationToken.None,RecordMutationOperation.Import];
+            await session.InTransactionAsync(async()=>
+            {
+                var rejected=await Assert.ThrowsAsync<InvalidOperationException>(()=>(Task)guard.Invoke(service,arguments)!);
+                Assert.Contains(checkbox?"来源父字段必须属于同一父记录":"来源父字段必须指向同一条记录",rejected.Message);
+                Assert.Empty(transport.Commands);
+                return true;
+            });
+        }
         foreach(var plan in plans)
         {
+            var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",hidden)!.GetValue(plan)!;
+            var parentField=Assert.IsType<string>(mysql.GetType().GetProperty("RequiredMultiParent",hidden)!.GetValue(mysql));
+            Assert.Contains(parentField,compound?new[]{"country_id","other_country_id"}:new[]{"country_id"});
             var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes){ProjectId=catalog.YzProjectId,CountResult=1};
             transport.RowValue=(field,_)=>field switch{"id"=>id,"country_name"=>"业务父名称","name"=>"只允许甲",
                 "country_id"=>parentId,"yz_project_id"=>catalog.YzProjectId,_=>null};
@@ -2409,7 +2465,7 @@ public sealed class CascadeMultiLabelGenerationTests
             {
                 Func<Task<bool>> read=async()=>
                 {
-                    var rows=await reader.PageAsync(scoped,[new("country_id",FixedReadComparison.Equal,parentId),
+                    var rows=await reader.PageAsync(scoped,[new(parentField,FixedReadComparison.Equal,parentId),
                         new("name",FixedReadComparison.In,new object?[]{"只允许甲"})],[new("id")],1,20,
                         projectId:actor.ProjectId,currentRead:current);
                     Assert.Equal(id,NonRedundantReads.Value<long>(Assert.Single(rows.Records),"id"));
@@ -2423,6 +2479,11 @@ public sealed class CascadeMultiLabelGenerationTests
                     Assert.Contains("b.`yz_project_id`=@project_scope_number",command.Sql);
                     Assert.Contains("`label_cross_country`",command.Sql);
                     Assert.Contains("`label_cross_area`",command.Sql);
+                    if(compound)
+                    {
+                        Assert.Contains("b.`place_id`",command.Sql);
+                        Assert.Contains("b.`other_area_id`",command.Sql);
+                    }
                     Assert.Contains(command.Values,value=>Equals(value,parentId)||Equals(value,9007199254741991L));
                     Assert.Contains(actor.StoreId,command.Values);
                     Assert.Contains("只允许甲",command.Values);
@@ -2447,8 +2508,19 @@ public sealed class CascadeMultiLabelGenerationTests
                 Assert.Single(MultiSelectCompilation.ForPage(model,owner,page)).Names!;
             var projection=Assert.IsType<string>(read.GetType().GetMethod("Expression",hidden)!.Invoke(read,[cache.Source.ColumnName]));
             Assert.Contains("multi_value.`yz_project_id`=@project_scope_number",projection);
-            Assert.Contains("b.`source_scope_id`",projection);
+            if(sourceCompound)
+            {
+                var from=Assert.IsType<string>(read.GetType().GetProperty("From",hidden)!.GetValue(read));
+                Assert.Contains("b.`source_scope_id`",from+projection);
+                Assert.Contains("b.`other_country_id`",from+projection);
+            }
+            else Assert.Contains("b.`source_scope_id`",projection);
             Assert.Contains("b.`store_id`",projection);
+            if(compound)
+            {
+                Assert.Contains("multi_value.`place_id`",projection);
+                Assert.Contains("multi_value.`other_area_id`",projection);
+            }
             var propagation=MixedRelationPropagationCompilation.ForModel(model);
             Assert.Contains("label_cross_country",propagation.MixedTargets);
             Assert.Contains("label_cross_area",propagation.MixedTargets);

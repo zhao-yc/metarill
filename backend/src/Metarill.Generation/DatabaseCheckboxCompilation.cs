@@ -412,7 +412,7 @@ internal static class DatabaseCheckboxCompilation
                     _=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,namePage!.Source.Id);
                 globalParentPage=namePage;
             }
-            var compoundGlobalSource=false;
+            var compoundPublishedSource=false;
             ColumnModel? functionParentBusinessKey = null;
             ColumnModel? logicalParentBusinessKey=null;
             if(functionForm&&physicalParents.Length>0)
@@ -525,12 +525,14 @@ internal static class DatabaseCheckboxCompilation
                             .Columns.Single(column=>column.Source.Id==key.Id);
                     _=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,scopedPage.Source.Id);
                     globalParentPage=scopedPage;
-                    if(owner.AdditionalColumns.Count>0)
-                    {
+                }
+                if(owner.AdditionalColumns.Count>0)
+                {
+                    // 逻辑字典的父实体可以属于当前项目。稳定的来源代表来自完整同父证明。
+                    if(binding.Global)
                         Metarill.Data.Queries.NonRedundantReads.RequireCompoundGlobalSourceParent(model.Catalog,target.Source.Id,scopedPage.Source.Id,owner);
-                        sourceParent=sourceScopeColumns.SingleOrDefault(field=>field.Source.Id==owner.Column.Id);
-                        compoundGlobalSource=true;
-                    }
+                    sourceParent=sourceScopeColumns.SingleOrDefault(field=>field.Source.Id==owner.Column.Id);
+                    compoundPublishedSource=true;
                 }
                 if(sourceParent?.Source.Id!=owner.Column.Id||(owner.LogicalPages.Count>0)!=logicalSource)
                     return Gap("复选目标页父参数缺少同一来源父记录。");
@@ -595,7 +597,7 @@ internal static class DatabaseCheckboxCompilation
                 HasExactPhysicalParentScope=exactPhysicalParent,
                 HasStoredStaticScope=storedStaticPage,
                 HasProjectStoredAccountScope=projectStoredAccount,
-                CompoundPhysicalSource=ordinaryCompoundSource||
+                CompoundPhysicalSource=ordinaryCompoundSource||compoundPublishedSource&&!logicalSource||
                     (projectStoredAccount||storedPaths.Count>0||sharedTextParent is not null&&table.Source.IsRongyu==1)&&
                     sourceScopeColumns.Length>1,
                 ProjectFormScope=projectForm is not null,
@@ -611,7 +613,7 @@ internal static class DatabaseCheckboxCompilation
                 LogicalSourcePaths=logicalBindings.Select(binding=>binding.Path!.Value)
                     .DistinctBy(path=>(path.Read.Source.Source.Id,path.Index)).ToArray(),
                 SourceScopeColumns=sourceScopeColumns,
-                CompoundSourceDependencies=compoundGlobalSource
+                CompoundSourceDependencies=compoundPublishedSource
                     ?NonRedundantCrossParentCompilation.Dependencies(model,table,page,sourceScopeColumns):[],
                 GlobalParentPage=globalParentPage,
                 // 全局业务的精确字典由固定查询合并实际字典条件与当前角色，物理显示名同样经过该计划。

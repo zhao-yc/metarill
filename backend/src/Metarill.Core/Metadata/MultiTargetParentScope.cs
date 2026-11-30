@@ -309,8 +309,9 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var explicitKeys=keys.Where(column=>column.LinkConfigTableId==Parent.Id).ToArray();
         var allFields=RelationStorageColumns.Expand(source,columns);
         // 项目内物理组合只扩展普通字典，显式全局字典继续要求原发布证明。
-        var projectTarget=catalog.ConfigTables.SingleOrDefault(table=>table.Id==Target.ConfigTableId&&!GlobalCrossTableTarget.Declared(table));
-        var projectSource=!Global&&source.IsRongyu is (0 or 1)&&!GlobalCrossTableTarget.Declared(source)&&projectTarget is not null;
+        var targetTable=catalog.ConfigTables.SingleOrDefault(table=>table.Id==Target.ConfigTableId);
+        var globalDictionary=targetTable is not null&&GlobalCrossTableTarget.Declared(targetTable);
+        var projectSource=!Global&&source.IsRongyu is (0 or 1)&&!GlobalCrossTableTarget.Declared(source)&&targetTable is not null&&!globalDictionary;
         var projectPhysicalSource=projectSource&&(relation.ControlKind=="MultiSelectPage"||checkbox&&allowProjectPhysicalCheckbox);
         var projectSingleSource=projectSource&&single&&relation.ControlKind is ("List" or "SelectPage");
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&
@@ -359,7 +360,9 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
             var multiSelection=multiRelation&&allowLogical&&source.IsRongyu==0&&
                 scoped.Any(term=>CrossTableStorageColumns.IsLogicalPathField(source,columns,term.Field));
             var singleSelection=single&&relation.ControlKind is ("List" or "SelectPage");
-            var compoundGlobal=Global&&(singleSelection||multiRelation||checkboxRelation);
+            // 全局字典的逻辑父也可属于项目内实体。来源同父条件经真实外键证明后全部保留。
+            var compoundGlobal=Global&&(singleSelection||multiRelation||checkboxRelation)||
+                globalDictionary&&Logical&&(multiRelation||checkboxRelation);
             // 单值来源页已经约束目标所属父表时，所有物理范围都必须纳入证明，不能遇到不同父表就退回单列。
             bool TargetKey(FixedConditionTerm term)=>keys.Any(column=>column.ColumnName==term.Field);
             var compoundPhysical=projectPhysicalSource&&scoped.All(TargetKey)||
