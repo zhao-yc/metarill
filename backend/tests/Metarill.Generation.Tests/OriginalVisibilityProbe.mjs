@@ -93,6 +93,30 @@ for (const fixture of [detail, list]) {
   fixture.yzp.isButtonVisible = real.isButtonVisible
 }
 const hasRemark = node => node.props.id === 'yzp-detail-field-remark' || node.children.some(hasRemark)
+if (process.argv[3] === 'calendar') {
+  try {
+    await detail.flush()
+    detail.respond(detail.requests.find(item => item.options.url.includes('/detail/7')),
+      { id: '7', name: '记录', opensDay: '2026-11-24 00:00:00', opensAt: '2026-11-24T09:12:13.123456', reportMonth: '2026-11-01' })
+    await new Promise(resolve => setTimeout(resolve, 320))
+    await detail.flush()
+    assert.equal(detail.state.loadEntitySuccess, true)
+    assert.equal(hasRemark(detail.tree), true, '混合日期响应仍满足同一可见条件')
+    assert.deepEqual(detail.state.visibleDetailGroups.map(group => group.key), ['review'])
+    detail.state.entity.opensAt = '2026-11-24 09:12:13.123455'
+    await detail.flush()
+    assert.equal(hasRemark(detail.tree), false, '少一微秒时隐藏')
+    assert.equal(detail.state.visibleDetailGroups.length, 0)
+    detail.state.entity.opensAt = '2026-11-24 09:12:13.123456'
+    detail.state.entity.opensDay = '2026-11-24'
+    await detail.flush()
+    assert.equal(hasRemark(detail.tree), true, '日期控件回填后与详情条件一致')
+  } finally {
+    detail.app.unmount()
+    list.app.unmount()
+  }
+  process.exit(0)
+}
 if (['numeric', 'json-numeric', 'java-numeric', 'java-json-numeric'].includes(process.argv[3])) {
   const jsonMember = process.argv[3].endsWith('json-numeric')
   const javaName = process.argv[3].startsWith('java-')

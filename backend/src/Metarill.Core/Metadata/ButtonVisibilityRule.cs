@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Globalization;
 using System.Text.Json;
+using Metarill.Core.Contracts;
 
 namespace Metarill.Core.Metadata;
 
@@ -8,14 +9,23 @@ namespace Metarill.Core.Metadata;
 public sealed partial class ButtonVisibilityRule
 {
     private readonly Group root;
+    private readonly IReadOnlyDictionary<string,bool>? calendarFields;
     private static readonly JsonSerializerOptions CompactJson=new(){Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
-    private ButtonVisibilityRule(Group root,IEnumerable<string> fields){this.root=root;Fields=Array.AsReadOnly(fields.Distinct(StringComparer.Ordinal).ToArray());}
+    private ButtonVisibilityRule(Group root,IEnumerable<string> fields,IReadOnlyDictionary<string,bool>? calendars=null)
+    {
+        this.root=root;
+        Fields=Array.AsReadOnly(fields.Distinct(StringComparer.Ordinal).ToArray());
+        calendarFields=calendars is null ? null : new Dictionary<string,bool>(calendars,StringComparer.Ordinal);
+    }
     public IReadOnlyList<string> Fields {get;}
 
     /// <summary>确认字段在所有分组都只判断空值，避免把数组强制转成标量比较。</summary>
     public bool UsesOnlyBlankChecks(string field) => root.UsesOnlyBlankChecks(field);
     /// <summary>空规则及JSON null沿原后端视为真；非法定义不能降级为空规则。</summary>
-    public static ButtonVisibilityRule Compile(string? definition)
+    public static ButtonVisibilityRule Compile(string? definition) => Compile(definition,null);
+
+    /// <summary>详情表单可发布有类型的日历字段，值为 true 时按日期部分比较。</summary>
+    public static ButtonVisibilityRule Compile(string? definition,IReadOnlyDictionary<string,bool>? calendars)
     {
         if(definition is null||BlankText(definition))return new(new(false,[]),[]);
         if(definition.Length>65536)throw Invalid();
@@ -23,7 +33,7 @@ public sealed partial class ButtonVisibilityRule
         {
             using var json=JsonDocument.Parse(definition,new JsonDocumentOptions{MaxDepth=40});
             if(json.RootElement.ValueKind==JsonValueKind.Null)return new(new(false,[]),[]);
-            var fields=new List<string>();var budget=1024;var group=ParseGroup(json.RootElement,fields,ref budget,0);return new(group,fields);
+            var fields=new List<string>();var budget=1024;var group=ParseGroup(json.RootElement,fields,ref budget,0);return new(group,fields,calendars);
         }
         catch(JsonException){throw Invalid();}
     }
@@ -32,7 +42,14 @@ public sealed partial class ButtonVisibilityRule
 
     /// <summary>只有发布页批准的 JSON 根才解码文本，整个字段仍按原值比较。</summary>
     public bool Matches(IReadOnlyDictionary<string,object?> record,IReadOnlySet<string>? jsonObjectFields)=>
-        root.Matches(path=>Read(record,path,jsonObjectFields));
+        root.Matches(path =>
+        {
+            var value=Read(record,path,jsonObjectFields);
+            return value is DateTime date && calendarFields?.TryGetValue(path,out var dateOnly)==true
+                ? new CalendarOperand(date,dateOnly) : value;
+        });
+
+    private sealed record CalendarOperand(DateTime Value,bool DateOnly);
 
     /// <summary>验证可供生成页和执行端共同使用的 JSON 对象路径。</summary>
     public static string? JsonPathRoot(string path)
@@ -128,7 +145,15 @@ public sealed partial class ButtonVisibilityRule
     private static int Compare(object? actual,object? expected)
     {
         var leftBlank=Blank(actual);var rightBlank=Blank(expected);if(leftBlank||rightBlank)return leftBlank?(rightBlank?0:-1):1;
-        var left=TrimJava(Text(actual));var right=TrimJava(Text(expected));
+        var right=TrimJava(Text(expected));
+        if(actual is CalendarOperand calendar)
+        {
+            // 两侧都是有效本地日历时按声明类型比较。其余操作数保留原文字比较。
+            if(CalendarColumnDefault.TryParse(right,dateOnly:false,out var target))
+                return calendar.DateOnly ? calendar.Value.Date.CompareTo(target.Date) : calendar.Value.CompareTo(target);
+            actual=calendar.Value;
+        }
+        var left=TrimJava(Text(actual));
         if(JavaDecimalNumber.Try(left,out var a)&&JavaDecimalNumber.Try(right,out var b))return a.CompareTo(b);
         return string.CompareOrdinal(left,right);
     }

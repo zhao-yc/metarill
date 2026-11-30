@@ -7,6 +7,35 @@ namespace Metarill.Generation.Tests;
 /// <summary>字段、分组及行按钮共用同一套原可见规则。</summary>
 public sealed class OriginalVisibilityGenerationTests
 {
+    /// <summary>同一日期条件在平台和独立应用的日期响应及表单编辑值上保持一致。</summary>
+    [Fact]
+    public async Task Original_field_and_group_compare_calendar_values_across_host_formats()
+    {
+        var catalog = GeneratorTests.Catalog();
+        var page = catalog.ConfigPages.Single();
+        foreach (var (id, column, logical, control) in new[]
+        {
+            ("16", "opens_day", "date", "date"),
+            ("17", "opens_at", "datetime", "date_time"),
+            ("18", "report_month", "date", "month")
+        })
+        {
+            catalog.ConfigColumns.Add(new() { Id = id, ConfigTableId = "1", ColumnName = column, LogicalType = logical,
+                ColumnType = logical, ControlKind = control });
+            catalog.ConfigPageColumns.Add(new() { Id = "1" + id, ConfigPageId = page.Id, ConfigColumnId = id, IsEdit = 1 });
+        }
+        catalog.ConfigColumns.Single(column => column.ColumnName == "remark").Extra["visibleCondition"] =
+            JsonSerializer.SerializeToElement("""
+                {"conditions":[{"field":"opens_day","operator":"in","valueList":["2026-11-24"]},
+                {"field":"opensAt","operator":"gte","value":"2026-11-24 09:12:13.123456"},
+                {"field":"reportMonth","operator":"eq","value":"2026-11-01"}]}
+                """);
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "13").Extra["detailGroupKey"] = JsonSerializer.SerializeToElement("review");
+        page.Extra["detailLayout"] = JsonSerializer.SerializeToElement(
+            """{"version":1,"mode":"tabs","groups":[{"key":"review","name":"审批备注"}]}""");
+        await Probe(catalog, "calendar");
+    }
+
     [Theory]
     [InlineData("CheckBox")]
     [InlineData("ConstList")]

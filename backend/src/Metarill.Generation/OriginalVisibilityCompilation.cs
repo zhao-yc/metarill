@@ -14,8 +14,12 @@ internal static class OriginalVisibilityCompilation
     internal static ColumnModel? ResolveField(PageModel page, string name) =>
         page.Readable.SingleOrDefault(column => MatchesField(column, name));
 
-    /// <summary>只发布规则实际引用的别名、布尔控件和已声明 JSON 对象。</summary>
-    internal static Dictionary<string, object> Options(PageModel page, string rule)
+    /// <summary>日期及月份取日期部分，其他明确日历类型保留时分秒。普通文本继续按原文字规则。</summary>
+    internal static bool? CalendarDateOnly(ColumnModel column) =>
+        column.Type != "DateTime?" ? null : column.IsMonthDate || column.Source.LogicalType.Equals("date",StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>只发布规则实际引用的别名、布尔控件、日历及已声明 JSON 对象。</summary>
+    internal static Dictionary<string, object> Options(PageModel page, string rule, bool includeCalendarFields = false)
     {
         var options = new Dictionary<string, object>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(rule)) return options;
@@ -26,6 +30,7 @@ internal static class OriginalVisibilityCompilation
 
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         var booleanOptions = new Dictionary<string, string>(StringComparer.Ordinal);
+        var calendars = new Dictionary<string, bool>(StringComparer.Ordinal);
         var jsonFields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var path in compiled.Fields)
         {
@@ -34,6 +39,8 @@ internal static class OriginalVisibilityCompilation
             var column = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path) : ResolveField(page, names[0]);
             if (column is null) continue;
             if (nested) jsonFields.Add(column.JsonName);
+            if (!nested && includeCalendarFields && CalendarDateOnly(column) is { } dateOnly)
+                calendars.TryAdd(names[0],dateOnly);
             if (!nested && BackendRenderer.UsesBooleanOptionWireFormat(column))
                 booleanOptions.TryAdd(names[0], column.JsonName);
             else if (names[0] != column.JsonName)
@@ -42,6 +49,7 @@ internal static class OriginalVisibilityCompilation
         if (jsonFields.Count > 0) options.Add("jsonObjectFields", jsonFields.Order(StringComparer.Ordinal).ToArray());
         if (booleanOptions.Count > 0) options.Add("booleanOptionFields", booleanOptions);
         if (aliases.Count > 0) options.Add("fieldAliases", aliases);
+        if (calendars.Count > 0) options.Add("calendarFields", calendars);
         return options;
     }
 

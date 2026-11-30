@@ -68,7 +68,15 @@ internal static partial class BackendRenderer
                     : rule.ObjectRoots.Contains(pair.Key) ? $"RequiredFieldValue.VisibilityObject({access})" : access;
                 return $"[{Literal(pair.Key)}] = {value}";
             }));
-            result.AppendLine($"    private static readonly global::Metarill.Core.Metadata.ButtonVisibilityRule {rule.Name}Rule=global::Metarill.Core.Metadata.ButtonVisibilityRule.Compile({Literal(rule.Definition)});");
+            var calendars=rule.Bindings
+                .Where(pair=>!rule.ObjectRoots.Contains(pair.Key))
+                .Select(pair=>(pair.Key,DateOnly:OriginalVisibilityCompilation.CalendarDateOnly(pair.Value)))
+                .Where(pair=>pair.DateOnly.HasValue)
+                .Select(pair=>$"[{Literal(pair.Key)}] = {(pair.DateOnly==true ? "true" : "false")}")
+                .ToArray();
+            var calendarArgument=calendars.Length==0 ? "" :
+                ", new Dictionary<string,bool>(StringComparer.Ordinal) { " + string.Join(", ",calendars) + " }";
+            result.AppendLine($"    private static readonly global::Metarill.Core.Metadata.ButtonVisibilityRule {rule.Name}Rule=global::Metarill.Core.Metadata.ButtonVisibilityRule.Compile({Literal(rule.Definition)}{calendarArgument});");
             result.AppendLine($"    private static bool {rule.Name}({table.EntityType} entity)=>{rule.Name}Rule.Matches(new Dictionary<string,object?>{{ {values} }});");
         }
         return result.ToString();

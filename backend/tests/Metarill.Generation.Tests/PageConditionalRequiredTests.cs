@@ -9,6 +9,49 @@ namespace Metarill.Generation.Tests;
 
 public sealed class PageConditionalRequiredTests
 {
+    /// <summary>日历字段以原日期或本地时间决定必填，匹配时在写入前返回原业务错误。</summary>
+    [Theory]
+    [InlineData("date", "date", "eq", "2026-11-24", "2026-11-24", "2026-11-25")]
+    [InlineData("datetime", "date_time", "in", "2026-11-24 09:12:13.123456", "2026-11-24T09:12:13.123456", "2026-11-24T09:12:13.123455")]
+    [InlineData("datetime", "date_time", "eq", "2026-11-24T09:12:13.123456", "2026-11-24T09:12:13.123456", "2026-11-24T09:12:13.123455")]
+    [InlineData("date", "month", "eq", "2026-11-01", "2026-11-01", "2026-12-01")]
+    public async Task Calendar_rules_require_visible_fields_before_generated_create(string logicalType, string control, string comparison,
+        string target, string matching, string other)
+    {
+        var catalog = GeneratorTests.Catalog();
+        catalog.ConfigColumns.Add(new() { Id = "17", ConfigTableId = "1", ColumnName = "opens_at", LogicalType = logicalType,
+            ColumnType = logicalType, ControlKind = control });
+        catalog.ConfigPageColumns.Add(new() { Id = "117", ConfigPageId = "101", ConfigColumnId = "17", IsEdit = 1 });
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "13").IsRequired = 1;
+        catalog.ConfigColumns.Single(column => column.Id == "13").Extra["visibleCondition"] =
+            JsonSerializer.SerializeToElement(new { conditions = new[] { new { field = "opens_at", @operator = comparison, value = target } } });
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-calendar-required");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.GuardContract");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var run = new GeneratedMutationGuardRun(assembly);
+            var service = run.Service([]);
+            Task Create(string value, string? remark = null)
+            {
+                var values = new Dictionary<string, string> { ["name"] = "日历条件", ["opensAt"] = value };
+                if (remark is not null) values["remark"] = remark;
+                return run.Invoke(service, RecordMutationOperation.Create,
+                    run.Request(RecordMutationOperation.Create, JsonSerializer.Serialize(values)));
+            }
+            await Assert.ThrowsAsync<BusinessRuleException>(() => Create(matching));
+            Assert.DoesNotContain("write:Insert", run.Trace);
+            await Create(other);
+            await Create(matching, "已填");
+            Assert.Equal(2, run.Trace.Count(item => item == "write:Insert"));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) await TestDirectoryCleanup.DeleteAsync(directory, boundary);
+        }
+    }
+
     /// <summary>实际生成的新增服务按详情可见的 TIME 值决定必填，校验必须先于写入。</summary>
     [Theory]
     [InlineData(true, "12:34:56.120000", "12:34:56.12")]

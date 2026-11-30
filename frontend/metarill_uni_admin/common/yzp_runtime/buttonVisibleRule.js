@@ -201,21 +201,21 @@ function serializeEditorCondition({ field, operator, value, saved }) {
 
 const invalidBooleanOption = Symbol('invalidBooleanOption')
 
-function evaluateRule(ruleLike, entity, jsonObjectFields = [], booleanOptionFields = {}, fieldAliases = {}) {
+function evaluateRule(ruleLike, entity, jsonObjectFields = [], booleanOptionFields = {}, fieldAliases = {}, calendarFields = {}) {
 	const rule = normalizeRule(ruleLike)
 	if (!rule.conditions.length && !(rule.groups && rule.groups.length)) {
 		return true
 	}
-	return evaluateGroup(rule, entity || {}, jsonObjectFields, booleanOptionFields, fieldAliases)
+	return evaluateGroup(rule, entity || {}, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields)
 }
 
-function evaluateGroup(group, entity, jsonObjectFields, booleanOptionFields, fieldAliases) {
+function evaluateGroup(group, entity, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields) {
 	const results = []
 	;(group.conditions || []).forEach((condition) => {
-		results.push(evaluateCondition(condition, entity, jsonObjectFields, booleanOptionFields, fieldAliases))
+		results.push(evaluateCondition(condition, entity, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields))
 	})
 	;(group.groups || []).forEach((childGroup) => {
-		results.push(evaluateGroup(childGroup, entity, jsonObjectFields, booleanOptionFields, fieldAliases))
+		results.push(evaluateGroup(childGroup, entity, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields))
 	})
 	if (!results.length) {
 		return true
@@ -226,27 +226,28 @@ function evaluateGroup(group, entity, jsonObjectFields, booleanOptionFields, fie
 	return results.every(Boolean)
 }
 
-function evaluateCondition(condition, entity, jsonObjectFields, booleanOptionFields, fieldAliases) {
+function evaluateCondition(condition, entity, jsonObjectFields, booleanOptionFields, fieldAliases, calendarFields) {
 	const operator = condition.operator || 'eq'
 	const actualValue = readFieldValue(entity, condition.field, jsonObjectFields, booleanOptionFields, fieldAliases)
 	if (actualValue === invalidBooleanOption) return false
+	const compare = expected => compareValues(actualValue, expected, calendarFields?.[condition.field])
 	switch (operator) {
 		case 'eq':
-			return compareValues(actualValue, condition.value) === 0
+			return compare(condition.value) === 0
 		case 'ne':
-			return compareValues(actualValue, condition.value) !== 0
+			return compare(condition.value) !== 0
 		case 'gt':
-			return compareValues(actualValue, condition.value) > 0
+			return compare(condition.value) > 0
 		case 'gte':
-			return compareValues(actualValue, condition.value) >= 0
+			return compare(condition.value) >= 0
 		case 'lt':
-			return compareValues(actualValue, condition.value) < 0
+			return compare(condition.value) < 0
 		case 'lte':
-			return compareValues(actualValue, condition.value) <= 0
+			return compare(condition.value) <= 0
 		case 'in':
-			return condition.valueList.some((item) => compareValues(actualValue, item) === 0)
+			return condition.valueList.some((item) => compare(item) === 0)
 		case 'notIn':
-			return !condition.valueList.some((item) => compareValues(actualValue, item) === 0)
+			return !condition.valueList.some((item) => compare(item) === 0)
 		case 'isBlank':
 			return isBlankValue(actualValue)
 		case 'isNotBlank':
@@ -308,7 +309,7 @@ function readObjectMember(value, path) {
 	return value
 }
 
-function compareValues(actualValue, expectedValue) {
+function compareValues(actualValue, expectedValue, dateOnly) {
 	if (isBlankValue(actualValue) && isBlankValue(expectedValue)) {
 		return 0
 	}
@@ -320,11 +321,28 @@ function compareValues(actualValue, expectedValue) {
 	}
 	const left = trimRuleText(String(actualValue))
 	const right = trimRuleText(String(expectedValue))
+	if (typeof dateOnly === 'boolean') {
+		const actual = calendarKey(left, dateOnly)
+		const expected = calendarKey(right, dateOnly)
+		if (actual && expected) return actual < expected ? -1 : actual > expected ? 1 : 0
+	}
 	const actual = readRuleDecimal(left)
 	const expected = readRuleDecimal(right)
 	if (actual && expected) return compareRuleDecimals(actual, expected)
 	// 原 Java 按 UTF-16 码元逐位比较，不能由浏览器地区设置合并不同文本。
 	return left < right ? -1 : left > right ? 1 : 0
+}
+
+/** 无时区的日历值按有效年月日和六位小数秒比较，不经过浏览器 Date。 */
+function calendarKey(text, dateOnly) {
+	const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?)?$/.exec(text)
+	if (!match) return null
+	const [, year, month, day, hour = '00', minute = '00', second = '00', fraction = ''] = match
+	const leap = +year % 4 === 0 && (+year % 100 !== 0 || +year % 400 === 0)
+	const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][+month - 1]
+	if (+year === 0 || !days || +day === 0 || +day > days || +hour > 23 || +minute > 59 || +second > 59) return null
+	const date = year + '-' + month + '-' + day
+	return dateOnly ? date : date + 'T' + hour + ':' + minute + ':' + second + '.' + fraction.padEnd(6, '0')
 }
 
 function trimRuleText(text) {
