@@ -115,6 +115,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var deletingTable = validation.TableName == "config_table";
         await ConfigurationListRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
         await ConfigurationCheckboxRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
+        if (deletingTable) await ConfigurationCascadeRules.RequireUnusedTargetAsync(store, project, validation.RecordId, token);
     }
 
     /// <summary>普通页级字段保存与删除从同事务快照判断原回执字段是否仍可读。</summary>
@@ -170,6 +171,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await ConfigurationSelectionRules.RequireUnusedColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
         await ConfigurationListRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
         await ConfigurationCheckboxRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
+        await ConfigurationCascadeRules.RequireUnusedTargetAsync(store, project, tableId, token, name,
+            deletedColumn: deleting ? validation.RecordId : null);
         await ConfigurationPageQueryRules.RequireUnusedColumnAsync(store, project, tableId, name, token);
         await ConfigurationRelationFormReferences.RequireUnusedAsync(store, project, tableId, name, token,
             deletedControl: deleting ? validation.RecordId : null);

@@ -10,7 +10,7 @@ internal static class ConfigurationControlReferences
     /// <summary>活动表级控件及其覆盖共用项目锁和匹配规则，跳过随操作一起移除的引用。</summary>
     internal static async Task RequireUnusedAsync(SqlRowStore store, long project, string kind,
         Func<ColumnMetadata, string?, Task<string?>> resolveSubject, CancellationToken token, long? deletedColumn = null,
-        long? deletedTable = null, IReadOnlySet<long>? deletedPages = null)
+        long? deletedTable = null, IReadOnlySet<long>? deletedPages = null, bool requireActivePageOwner = false)
     {
         var projectFilter = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var controls = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(projectFilter)
@@ -21,15 +21,22 @@ internal static class ConfigurationControlReferences
             if (await ReferenceSubjectAsync(control, null) is { } subject)
                 throw new BusinessRuleException($"字段 {control.ColumnName} 正在使用{subject}，请先调整引用。");
 
+        var pageOwners = requireActivePageOwner && controls.Count > 0
+            ? (await store.ReadForUpdateAsync("config_page", projectFilter, token))
+                .ToDictionary(row => SqlRowStore.Id(row), row => SqlRowStore.Text(row, "config_table_id"))
+            : null;
         foreach (var ids in controls.Keys.Order().Chunk(1000))
         {
             var fields = await store.ReadForUpdateByIdsAsync("config_page_column", "config_column_id", ids, projectFilter, token);
             foreach (var field in fields)
             {
-                if (deletedPages?.Contains(SqlRowStore.Id(field, "config_page_id")) == true) continue;
+                var pageId = SqlRowStore.Id(field, "config_page_id");
+                if (deletedPages?.Contains(pageId) == true) continue;
+                var control = controls[SqlRowStore.Id(field, "config_column_id")];
+                if (pageOwners is not null && pageOwners.GetValueOrDefault(pageId) != control.ConfigTableId) continue;
                 var detail = SqlRowStore.Text(field, "control_detail");
                 if (!string.IsNullOrWhiteSpace(detail) &&
-                    await ReferenceSubjectAsync(controls[SqlRowStore.Id(field, "config_column_id")], detail) is { } subject)
+                    await ReferenceSubjectAsync(control, detail) is { } subject)
                     throw new BusinessRuleException($"页面 {SqlRowStore.Text(field, "config_page_id")} 的字段覆盖正在使用{subject}，请先调整引用。");
             }
         }

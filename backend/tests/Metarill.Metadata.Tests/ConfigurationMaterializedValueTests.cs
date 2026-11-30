@@ -2241,6 +2241,115 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>活动表级和页级级联会保护实际字典及指定节点、名称、父键和排序字段。</summary>
+    [Theory]
+    [InlineData("table", "self", false)]
+    [InlineData("table", "root", true)]
+    [InlineData("table", "middle", false)]
+    [InlineData("table", "leaf", true)]
+    [InlineData("table", "repeat", false)]
+    [InlineData("id", "leaf", false)]
+    [InlineData("node_code", "self", false)]
+    [InlineData("name", "self", true)]
+    [InlineData("parent_code", "middle", false)]
+    [InlineData("rank_no", "self", true)]
+    public async Task Cascade_target_guard_protects_surviving_dictionary_references(string member, string placement, bool overlay)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        foreach (var (dictionaryId, name) in new[] { (12L, "country"), (13L, "area"), (14L, "place"), (15L, "other_tree") })
+            f.Add("config_table", Row(("id", dictionaryId), ("table_name", name), ("yz_project_id", 1L)));
+        foreach (var (fieldId, name, type) in new[] { (63L, "parent_code", "int64"), (64L, "rank_no", "int32"), (65L, "node_code", "int64") })
+            f.Add("config_column", Row(("id", fieldId), ("column_name", name), ("logical_type", type),
+                ("config_table_id", 11L), ("yz_project_id", 1L)));
+
+        string Detail(string dictionary)
+        {
+            if (placement == "self")
+                return JsonSerializer.Serialize(new { sourceMode = "selfTree", selfTree = new
+                    { table = dictionary, idField = "node_code", parentField = "parent_code", orderBy = "`rankNo` DESC" } });
+            return JsonSerializer.Serialize(new
+            {
+                levels = new[]
+                {
+                    new { table = placement is "root" or "repeat" ? dictionary : "country",
+                        key = "region", columnPrefix = "region", parentField = "" },
+                    new { table = placement is "middle" or "repeat" ? dictionary : "area",
+                        key = "branch", columnPrefix = "branch", parentField = "parent_code" },
+                    new { table = placement == "leaf" ? dictionary : "place",
+                        key = "chosen", columnPrefix = "chosen", parentField = "branch_id" }
+                }
+            });
+        }
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "chosen_id";
+        source["logical_type"] = "int64";
+        source["control_kind"] = "CascadeTree";
+        source["control_detail"] = Detail(overlay ? "other_tree" : "department");
+        if (overlay) f.Get("config_page_column", 40)["control_detail"] = Detail("department");
+        f.Add("config_page_column", Row(("id", 41L), ("yz_project_id", 1L), ("config_column_id", 20L),
+            ("config_page_id", 30L), ("control_detail", Detail("department")), ("delete_no", DateTime.UtcNow)));
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("delete_no", DateTime.UtcNow)));
+        f.Add("config_page_column", Row(("id", 44L), ("yz_project_id", 1L), ("config_column_id", 20L),
+            ("config_page_id", 36L), ("control_detail", Detail("department"))));
+        f.Add("config_column", Row(("id", 67L), ("config_table_id", 10L), ("yz_project_id", 1L),
+            ("column_name", "unused_id"), ("logical_type", "int64"), ("control_kind", "CascadeTree"),
+            ("control_detail", Detail("department")), ("delete_no", DateTime.UtcNow)));
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var wholeTable = member == "table";
+        var table = wholeTable ? "config_table" : "config_column";
+        var id = member switch { "table" => 11L, "id" => 61L, "name" => 62L, "parent_code" => 63L, "rank_no" => 64L, _ => 65L };
+        var platformTable = wholeTable ? "6191080026669056" : "6217714881724416";
+        var page = f.Registry.Platform.ConfigPages.First(candidate => candidate.ConfigTableId == platformTable).Id;
+        var actor = f.Authorization.RequireAdministrator();
+        var target = f.Get(table, id);
+        if (!wholeTable)
+        {
+            target["is_virtual_column"] = 0;
+            target["is_join_column"] = 0;
+            target["control_kind"] = "Text";
+        }
+
+        Task<bool> Save(RecordMutationOperation operation, Dictionary<string, object?> patch) => f.Session.InTransactionAsync(async () =>
+        {
+            var old = f.Get(table, id);
+            var merged = new Dictionary<string, object?>(old);
+            foreach (var (key, value) in patch) merged[key] = value;
+            await guard.BeforeWriteAsync(new(page, table, operation, id, actor,
+                old, merged, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch) with { IsDelete = operation == RecordMutationOperation.Delete });
+            return true;
+        });
+        var before = f.Snapshot();
+        var deletion = new Dictionary<string, object?> { ["delete_no"] = DateTime.UtcNow };
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(RecordMutationOperation.Delete, deletion));
+        Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 chosen_id", failure.Message);
+        Assert.Contains("级联", failure.Message);
+        Assert.Contains(wholeTable ? "department" : member, failure.Message);
+        Assert.Equal(before, f.Snapshot());
+        if (!wholeTable)
+        {
+            var renamed = new Dictionary<string, object?> { ["column_name"] = "renamed_value" };
+            await Assert.ThrowsAsync<BusinessRuleException>(() => Save(RecordMutationOperation.Update, renamed));
+            Assert.Equal(before, f.Snapshot());
+        }
+        f.Get(overlay ? "config_page_column" : "config_column", overlay ? 40L : 20L)["control_detail"] = Detail("other_tree");
+        if (wholeTable)
+            f.Add("config_column", Row(("id", 69L), ("config_table_id", 11L), ("yz_project_id", 1L),
+                ("column_name", "chosen_id"), ("logical_type", "int64"), ("control_kind", "CascadeTree"),
+                ("control_detail", Detail("department"))));
+        Assert.True(await Save(RecordMutationOperation.Delete, deletion));
+        Assert.NotNull(f.Get(table, id)["delete_no"]);
+        Assert.Equal(Detail("department"), f.Get("config_page_column", 44)["control_detail"]);
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

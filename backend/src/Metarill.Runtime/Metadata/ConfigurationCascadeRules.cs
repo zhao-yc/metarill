@@ -21,29 +21,10 @@ internal static class ConfigurationCascadeRules
     /// <summary>只替换自树或跨表层的真实目标名，并保留按旧表名默认的层标识和存储前缀。</summary>
     internal static string RenameTarget(string detail, ColumnMetadata source, string oldName, string newName)
     {
-        if (string.IsNullOrWhiteSpace(detail)) return detail;
-        JsonObject definition;
-        JsonObject[] targets;
-        bool crossTable;
-        try
-        {
-            if (JsonNode.Parse(detail) is not JsonObject original) return detail;
-            definition = original;
-            var mode = StringValue(definition, "sourceMode");
-            crossTable = string.IsNullOrWhiteSpace(mode) || mode == "crossTable";
-            IEnumerable<JsonObject> dictionaries = crossTable && definition["levels"] is JsonArray levels
-                ? levels.OfType<JsonObject>()
-                : mode == "selfTree" && definition["selfTree"] is JsonObject tree ? [tree] : [];
-            targets = dictionaries.Where(node => StringValue(node, "table") == oldName).ToArray();
-            if (targets.Length == 0) return detail;
-            ValidateDefinition(detail, source.ColumnName, source.LogicalType);
-        }
-        catch (Exception error) when (error is JsonException or BusinessRuleException or ArgumentException)
-        {
-            // 旧定义无法证明实际绑定时保留原明细，仍由保存和生成报告。
-            return detail;
-        }
-
+        if (ReadTargetNodes(detail, source) is not { } parsed) return detail;
+        var (definition, crossTable, nodes) = parsed;
+        var targets = nodes.Where(node => StringValue(node, "table") == oldName).ToArray();
+        if (targets.Length == 0) return detail;
         foreach (var target in targets)
         {
             if (crossTable)
@@ -56,10 +37,63 @@ internal static class ConfigurationCascadeRules
         var updated = definition.ToJsonString();
         ValidateDefinition(updated, source.ColumnName, source.LogicalType);
         return updated;
-
-        static string? StringValue(JsonObject node, string name) =>
-            node[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }
+
+    /// <summary>字典或字段失效前检查仍会存在的级联定义，整表删除排除自身控件。</summary>
+    internal static async Task RequireUnusedTargetAsync(SqlRowStore store, long project, long tableId, CancellationToken token,
+        string? columnName = null, long? deletedColumn = null)
+    {
+        var tables = (await store.ReadForUpdateAsync("config_table",
+            new Dictionary<string, object?> { ["yz_project_id"] = project }, token))
+            .ToDictionary(row => SqlRowStore.Id(row), row => SqlRowStore.Text(row, "table_name"));
+        if (!tables.TryGetValue(tableId, out var tableName) || tables.Values.Count(name => name == tableName) != 1) return;
+        var activeTables = tables.Keys.Select(id => id.ToString(CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
+        var subject = columnName is null ? $"级联目标表 {tableName}" : $"级联目标字段 {tableName}.{columnName}";
+        await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
+            (source, overlay) => Task.FromResult(activeTables.Contains(source.ConfigTableId) &&
+                ReferencesTarget(overlay ?? source.ControlDetail, source, tableName, columnName) ? subject : null), token,
+            deletedColumn: deletedColumn, deletedTable: columnName is null ? tableId : null, requireActivePageOwner: true);
+    }
+
+    /// <summary>匹配目标及实际列。首层不读取父键，各级都使用物理主键作为稳定排序回退。</summary>
+    private static bool ReferencesTarget(string detail, ColumnMetadata source, string tableName, string? columnName)
+    {
+        if (ReadTargetNodes(detail, source) is not { } parsed) return false;
+        var jsonName = columnName is null ? "" : ConfigurationRelationConditions.FormPropertyName(columnName);
+        for (var index = 0; index < parsed.Nodes.Length; index++)
+        {
+            var node = parsed.Nodes[index];
+            if (StringValue(node, "table") != tableName) continue;
+            if (columnName is null or "id" || StringValue(node, "idField") == columnName ||
+                (StringValue(node, "nameField") is { } name && !string.IsNullOrWhiteSpace(name) ? name : "name") == columnName ||
+                (!parsed.CrossTable || index > 0) && StringValue(node, "parentField") == columnName ||
+                ConfigurationSortRules.Fields(StringValue(node, "orderBy") ?? "").Any(field => field == columnName || field == jsonName))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>改名及删除保护解析同一套自树和跨表层定义，历史损坏配置仍由原入口报告。</summary>
+    private static (JsonObject Definition, bool CrossTable, JsonObject[] Nodes)? ReadTargetNodes(string detail, ColumnMetadata source)
+    {
+        if (string.IsNullOrWhiteSpace(detail)) return null;
+        try
+        {
+            if (JsonNode.Parse(detail) is not JsonObject definition) return null;
+            var mode = StringValue(definition, "sourceMode");
+            var crossTable = string.IsNullOrWhiteSpace(mode) || mode == "crossTable";
+            JsonObject[] targets = crossTable && definition["levels"] is JsonArray levels
+                ? levels.OfType<JsonObject>().ToArray()
+                : mode == "selfTree" && definition["selfTree"] is JsonObject tree ? [tree] : [];
+            if (targets.Length == 0) return null;
+            ValidateDefinition(detail, source.ColumnName, source.LogicalType);
+            return (definition, crossTable, targets);
+        }
+        catch (Exception error) when (error is JsonException or BusinessRuleException or ArgumentException) { return null; }
+    }
+
+    private static string? StringValue(JsonObject node, string name) =>
+        node[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
     /// <summary>表字段必须有实际定义。显式辅助字段可沿用，系统字段及不兼容的已有列不能被接管。</summary>
     internal static async Task ValidateTableFieldAsync(string detail, string columnName, string logicalType,
