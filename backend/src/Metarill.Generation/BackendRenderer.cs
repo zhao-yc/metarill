@@ -634,7 +634,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             result.Append(batchInsert?$"        var insertedCache = parentRecheck is null ? null : await new Metarill.Data.Relations.ProjectRelationMutationPropagator(session).TryInsertScalarSourceAsync(global::{model.Namespace}.Generated.GeneratedRelationMaintenance.Catalog, {Literal(table.Source.TableName)}, entity.Id, actor.ProjectId, entity, cancellationToken{(deferParent?", deferredParent":"")});\n":"")
                 .Append(deferParent?$"        if (deferredParent is not null && insertedCache is null)\n        {{\n            mergedCandidate = await CheckParentCandidateAsync();\n            {validateRelations});\n        }}\n":"")
                 .AppendLine("        "+(batchInsert?"if (insertedCache is null) ":"")+"RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);").Append(TimeFieldCompilation.AfterWrite(model,table)).Append(CrossTableWriteRenderer.After(model,table,page,true,ImportRenderer.RelationOperationAware(model,table,page))).Append(CascadeTreeWriteRenderer.After(model,table,page,true,ImportRenderer.RelationOperationAware(model,table,page)))
-                .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, true, cancellationToken{(importFiles?", authorizationOperation":"")}{(batchInsert?", insertedCache: insertedCache":"")});").AppendLine($"        return {RoleResult(model,table,page,"create")};");
+                .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).Append(RequiredReceiptValidation(model,table,page,"create")).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, true, cancellationToken{(importFiles?", authorizationOperation":"")}{(batchInsert?", insertedCache: insertedCache":"")});").AppendLine($"        return {RoleResult(model,table,page,"create")};");
             if(deferParent)result.Replace("\n        ","\n            ",persistBodyStart,result.Length-persistBodyStart).AppendLine("        }");
             result.AppendLine("    }, cancellationToken);");
         }
@@ -677,7 +677,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             foreach (var (column, source) in page.Scopes.Where(x => x.Source == "parent"))
                 result.AppendLine($"        if ({NonRedundantCrossParentCompilation.SubmittedCondition(model,table,page,column)}entity.{column.Property} != {(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||SharedRedundantParentCompilation.IsText(model,table,page,column)?"parentId!":ScopeValue(column, "parentId!"))}) throw new InvalidOperationException(\"不能修改页面归属字段。\");");
             result.Append(CrossTableWriteRenderer.ScopeCheck(model,table,page)).Append(NonRedundantCrossTableCompilation.PackCall(model,table,page)).Append(buttonUpdate?$"        if(businessButtonId is not null)RequireButtonRecordAccess{suffix}(request.Id,businessButtonId,actor);\n":"").Append(AccountScopeCheck(table,page)).Append(KeepManagedGlobalProject(table)).Append(WriteCall(page, "Update", "originalScopeValues",businessButton:buttonUpdate?"businessButtonId":null)).Append(buttonUpdate?$"        if(businessButtonId is not null)await RequireButtonCurrent{suffix}Async(request.Id,businessButtonId,actor,cancellationToken);\n":"").AppendLine("        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);").Append(TimeFieldCompilation.AfterWrite(model,table,true)).Append(CrossTableWriteRenderer.After(model,table,page,false,ImportRenderer.RelationOperationAware(model,table,page))).Append(CascadeTreeWriteRenderer.After(model,table,page,false,ImportRenderer.RelationOperationAware(model,table,page)))
-                .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, false, cancellationToken{(importFiles?", authorizationOperation":"")}{(buttonUpdate?(HasPhysicalFileColumns(model,table)&&!importFiles?", null":"")+", businessButtonId":"")}{PreviousRelationKeysArgument(model,table)});").AppendLine($"        return {RoleResult(model,table,page,"update")};").AppendLine("    }, cancellationToken);");
+                .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).Append(RequiredReceiptValidation(model,table,page,"update")).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, false, cancellationToken{(importFiles?", authorizationOperation":"")}{(buttonUpdate?(HasPhysicalFileColumns(model,table)&&!importFiles?", null":"")+", businessButtonId":"")}{PreviousRelationKeysArgument(model,table)});").AppendLine($"        return {RoleResult(model,table,page,"update")};").AppendLine("    }, cancellationToken);");
         }
         if (page.Source.IsDelete == 1)
         {
@@ -744,7 +744,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .Append(RequiredValidation(model, table, page, false))
             .Append(CrossTableWriteRenderer.ScopeCheck(model,table,page)).Append(NonRedundantCrossTableCompilation.PackCall(model,table,page)).Append(AccountScopeCheck(table,page)).Append(KeepManagedGlobalProject(table)).Append(KeepPublishedPhysicalParents(model,table,page)).Append(WriteCall(page, "Copy", "originalScopeValues"))
             .AppendLine("        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);").Append(TimeFieldCompilation.AfterWrite(model,table)).Append(CrossTableWriteRenderer.After(model,table,page,true)).Append(CascadeTreeWriteRenderer.After(model,table,page,true))
-            .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, true, cancellationToken{(HasPhysicalFileColumns(model,table)?", RecordMutationOperation.Copy":"")});")
+            .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).Append(RequiredReceiptValidation(model,table,page,"copy")).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, true, cancellationToken{(HasPhysicalFileColumns(model,table)?", RecordMutationOperation.Copy":"")});")
             .AppendLine($"        return {RoleResult(model,table,page,"copy")};").AppendLine("    }, cancellationToken);");
         return result.ToString();
     }
@@ -875,8 +875,15 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             var required=IsPageRequired(model,page,column);
             if(!required&&column.Source.IsDbNotNull!=1)continue;
             // 数据库NOT NULL只拒绝null；原页面必填另拒绝空白文本或空多选。
-            var condition=required&&column.Type=="byte[]?"?$"entity.{column.Property} is null || entity.{column.Property}.Length==0":required&&column.IsJsonArray?$"Metarill.Core.Contracts.RequiredFieldValue.IsEmptyArray(entity.{column.Property})":required&&column.Type=="string?"?$"string.IsNullOrWhiteSpace(entity.{column.Property})":$"entity.{column.Property} is null";
-            if(required&&RequiredVisibility(model,table,page,column) is {} visibility)
+            var condition=required ? RequiredMissing(column,$"entity.{column.Property}") : $"entity.{column.Property} is null";
+            var visibility=required ? RequiredVisibility(model,table,page,column) : null;
+            if(visibility is { UsesReceipt:true })
+            {
+                // 依赖非冗余名称的页面规则延迟到写后，物理 NOT NULL 仍在写前检查。
+                if(column.Source.IsDbNotNull!=1)continue;
+                condition=$"entity.{column.Property} is null";
+            }
+            else if(visibility is not null)
             {
                 var storedValues=updating&&visibility.PreparedFields.Count>0 ? ", originalRequiredValues, submitted" : "";
                 condition=$"{visibility.Name}(entity{storedValues}) && ({condition})";
@@ -884,7 +891,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             }
             var compatibility = updating ? PlatformColumnTypeCompatibilityCompilation.Exception(model, table, page, column) : "";
             if (compatibility.Length != 0) condition = $"({condition}) && !({compatibility})";
-            var fieldName=string.IsNullOrWhiteSpace(column.Source.Name)?column.Source.ColumnName:column.Source.Name;
+            var fieldName=RequiredFieldName(column);
             result.AppendLine($"        if ({condition}) throw BusinessRuleException.RequiredField({Literal(fieldName)});");
         }
         // 手写规则同样按实际字节长度校验，不能依赖数据库截断或只检查Base64字符。

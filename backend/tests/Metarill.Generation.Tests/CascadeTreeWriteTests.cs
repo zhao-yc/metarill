@@ -7,6 +7,92 @@ namespace Metarill.Generation.Tests;
 /// <summary>验证托管名称的严格DTO、原输入外观及实际生成编译，不以此代替实库事务。</summary>
 public sealed class CascadeTreeWriteTests
 {
+    /// <summary>非冗余名称使用写后投影。自树用公开更新入口读实际候选名，缺失必填值时回滚。</summary>
+    [Theory]
+    [InlineData(false,"tree_name","TreeName")]
+    [InlineData(true,"country_name","CountryName")]
+    public async Task Conditional_required_uses_the_nonredundant_cascade_projection(bool cross,string field,string property)
+    {
+        const string ns="Example.RequiredProjection";
+        var catalog=cross ? CrossTableReadTests.Catalog("rule") : NonRedundantSelfTreeTests.Catalog("rule","int64");
+        catalog.ConfigTables.Single(item=>item.Id=="2").IsRongyu=0;
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");
+        page.IsCopy=1;
+        var name=catalog.ConfigColumns.Single(item=>item.Id=="22");
+        name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
+        {
+            conditions=new[] { new { field, @operator="eq", value="需要填写" } }
+        });
+        var config=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId==page.Id&&item.ConfigColumnId==name.Id);
+        config.IsEdit=config.IsRequired=1;
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-required-projection");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(root,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var service=File.ReadAllText(Path.Combine(generated,"Services/RuleSourceService.g.cs"));
+            Assert.Contains("RequiresVisible201_22(RuleSourcePage201Vo entity)",service);
+            Assert.Contains("entity."+property,service);
+            foreach(var operation in new[]{"Create","Update","Copy"})
+            {
+                var write=service.IndexOf("RecordMutationOperation."+operation+");",StringComparison.Ordinal);
+                Assert.True(write>=0);
+                var read=service.IndexOf("var requiredReceipt = await ReadDetail201Async(entity.Id,parentId,actor,cancellationToken,true)",write,StringComparison.Ordinal);
+                var notify=service.IndexOf("await NotifyRuleSourceAsync",write,StringComparison.Ordinal);
+                Assert.True(read>write&&read<notify);
+            }
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            if(cross)return;
+
+            using var fixture=new SharedExcelReadTransport(assembly,ns,"RuleSource",mysqlDialect:true);
+            fixture.Add("RuleSource",new Dictionary<string,object?>
+            {
+                ["Id"]=21L,["YzProjectId"]=catalog.YzProjectId,["TreeId"]=42L
+            });
+            fixture.Add("RuleSource",new Dictionary<string,object?>
+            {
+                ["Id"]=22L,["YzProjectId"]=catalog.YzProjectId
+            });
+            fixture.Add("RuleTree",new Dictionary<string,object?>
+            {
+                ["Id"]=42L,["YzProjectId"]=catalog.YzProjectId,["Name"]="需要填写",["Status"]=1
+            });
+            var projection=new System.Data.DataTable();
+            projection.Columns.Add("id",typeof(long));
+            projection.Columns.Add("tree_id",typeof(long));
+            projection.Columns.Add("name",typeof(string));
+            // 自树投影发出占位列，再用当前锁定的候选路径填入实际名称。
+            projection.Columns.Add("tree_name",typeof(string));
+            var row=projection.Rows.Add(21L,42L,DBNull.Value,DBNull.Value);
+            fixture.Transport.QueryRows=(sql,parameters)=>
+            {
+                Assert.Contains("FROM `rule_source`",sql);
+                Assert.Contains(" AS `tree_name`",sql);
+                Assert.EndsWith(" FOR SHARE",sql);
+                Assert.Contains(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>Equals(parameter.Value,row["id"]));
+                return projection;
+            };
+            var failure=await Record.ExceptionAsync(()=>fixture.Update("""{"id":"21"}"""));
+            if(failure is not Metarill.Core.Contracts.BusinessRuleException required)Assert.Fail($"实际保存失败：{failure}");
+            else Assert.Equal("name",required.RequiredFieldName);
+            Assert.Equal(1,fixture.Transport.Rollbacks);
+            Assert.Equal(0,fixture.Transport.Commits);
+            row["name"]="已填";
+            await fixture.Update("""{"id":"21"}""");
+            Assert.Equal(1,fixture.Transport.Commits);
+            row["id"]=22L;
+            row["name"]=DBNull.Value;
+            row["tree_id"]=DBNull.Value;
+            await fixture.Update("""{"id":"22"}""");
+            Assert.Equal(2,fixture.Transport.Commits);
+        }
+        finally
+        {
+            if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);
+        }
+    }
+
     /// <summary>自树及跨表的已存名称可驱动页面必填，省略选择值时由当前源行提供。</summary>
     [Theory]
     [InlineData(false,"tree_name","TreeName")]

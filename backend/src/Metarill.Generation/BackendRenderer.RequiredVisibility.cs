@@ -8,7 +8,7 @@ namespace Metarill.Generation;
 internal static partial class BackendRenderer
 {
     private sealed record RequiredVisibilityPlan(string Name,string Definition,IReadOnlyDictionary<string,ColumnModel> Bindings,
-        IReadOnlySet<string> ObjectRoots,IReadOnlySet<string> PreparedFields);
+        IReadOnlySet<string> ObjectRoots,IReadOnlySet<string> PreparedFields,bool UsesReceipt);
 
     /// <summary>只有保存校验已经计算或清空的物理关联值才可用于条件必填。</summary>
     private static bool IsPreparedRequiredValue(GenerationModel model,TableModel table,PageModel page,ColumnModel field)
@@ -25,7 +25,7 @@ internal static partial class BackendRenderer
         page.DeclaredWritable.Any(item=>item.Source.Id==column.Source.Id)&&model.Catalog.ConfigPageColumns.Any(field=>
             field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id&&(field.IsRequired==1||GenerationModel.Enabled(field.Extra,"isMust")));
 
-    /// <summary>把已发布的显示规则绑定到最终实体的实际值，缺少真实读写证明时拒绝发布。</summary>
+    /// <summary>已发布的显示规则只读取可证明的实体字段或非冗余页面投影。</summary>
     private static RequiredVisibilityPlan? RequiredVisibility(GenerationModel model,TableModel table,PageModel page,ColumnModel column)
     {
         if(!IsPageRequired(model,page,column)||!column.Source.Extra.TryGetValue("visibleCondition",out var configured)||
@@ -37,6 +37,7 @@ internal static partial class BackendRenderer
         var bindings=new Dictionary<string,ColumnModel>(StringComparer.Ordinal);
         var objectRoots=new HashSet<string>(StringComparer.Ordinal);
         var preparedFields=new HashSet<string>(StringComparer.Ordinal);
+        var usesReceipt=false;
         foreach(var path in rule.Fields)
         {
             var segments=path.Split('.');
@@ -45,11 +46,18 @@ internal static partial class BackendRenderer
             var root=segments[0];
             var field=OriginalVisibilityCompilation.ResolveField(page,root);
             if(field is null||field.Source.IsVirtualColumn!=0||
-                !NonRedundantReadCompilation.Physical(model,table,field)||
                 ManagerCredentialCompilation.IsCredential(table,field)||ExactDataManageValues.IsSensitiveField(field.Source.ColumnName)||
                 NonRedundantCrossParentCompilation.IsSlot(model,table,field))
                 throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
-            if(field.IsManagedCascadeName||GenerationModel.Enabled(field.Source.Extra,"isJoinColumn"))
+            if(!NonRedundantReadCompilation.Physical(model,table,field))
+            {
+                // 稀疏存储的名称由固定投影恢复，实体上可能没有实际值。
+                if(table.Source.IsRongyu!=0||!NonRedundantReadCompilation.Requires(model,table)||
+                    !NonRedundantReadCompilation.ForPage(model,table,page).Outputs.Any(output=>output.Storage==field.Source.ColumnName))
+                    throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
+                usesReceipt=true;
+            }
+            else if(field.IsManagedCascadeName||GenerationModel.Enabled(field.Source.Extra,"isJoinColumn"))
             {
                 if(!IsPreparedRequiredValue(model,table,page,field))
                     throw new InvalidOperationException("必填显示条件缺少可验证的关联值："+root);
@@ -67,7 +75,7 @@ internal static partial class BackendRenderer
             }
             bindings[root]=field;
         }
-        return new("RequiresVisible"+page.Source.Id+"_"+column.Source.Id,definition,bindings,objectRoots,preparedFields);
+        return new("RequiresVisible"+page.Source.Id+"_"+column.Source.Id,definition,bindings,objectRoots,preparedFields,usesReceipt);
     }
 
     /// <summary>更新前保存窄快照，省略关联时使用锁定记录中实际保持的关联值。</summary>
@@ -97,7 +105,8 @@ internal static partial class BackendRenderer
                     return $"[{Literal(pair.Key)}] = original is not null && submitted is not null && !submitted.Contains({field}) ? original[{field}] : (object?){access}";
                 }
                 // 原附件坏文本沿回显按空处理，其他数组继续使用原必填数组的类型校验。
-                var value = pair.Value.IsLegacyMedia ? $"LegacyMediaValue.Project({access})"
+                var value = rule.UsesReceipt&&pair.Value.IsJsonArray ? access
+                    : pair.Value.IsLegacyMedia ? $"LegacyMediaValue.Project({access})"
                     : pair.Value.IsJsonArray ? $"RequiredFieldValue.VisibilityArray({access})"
                     : rule.ObjectRoots.Contains(pair.Key) ? $"RequiredFieldValue.VisibilityObject({access})" : access;
                 return $"[{Literal(pair.Key)}] = {value}";
@@ -112,9 +121,35 @@ internal static partial class BackendRenderer
                 ", new Dictionary<string,bool>(StringComparer.Ordinal) { " + string.Join(", ",calendars) + " }";
             var valueParameters=rule.PreparedFields.Count==0 ? "" :
                 ", IReadOnlyDictionary<string,object?>? original=null, ISet<string>? submitted=null";
+            var valueType=rule.UsesReceipt ? $"{page.Name}Vo" : table.EntityType;
             result.AppendLine($"    private static readonly global::Metarill.Core.Metadata.ButtonVisibilityRule {rule.Name}Rule=global::Metarill.Core.Metadata.ButtonVisibilityRule.Compile({Literal(rule.Definition)}{calendarArgument});");
-            result.AppendLine($"    private static bool {rule.Name}({table.EntityType} entity{valueParameters})=>{rule.Name}Rule.Matches(new Dictionary<string,object?>{{ {values} }});");
+            result.AppendLine($"    private static bool {rule.Name}({valueType} entity{valueParameters})=>{rule.Name}Rule.Matches(new Dictionary<string,object?>{{ {values} }});");
         }
         return result.ToString();
     }
+
+    /// <summary>以事务中的实际回读校验关系依赖的必填项，失败时在通知观察者之前回滚。</summary>
+    private static string RequiredReceiptValidation(GenerationModel model,TableModel table,PageModel page,string operation)
+    {
+        var result=new StringBuilder();
+        foreach(var column in page.Writable)
+        {
+            if(RequiredVisibility(model,table,page,column) is not { UsesReceipt:true } rule)continue;
+            if(result.Length==0)
+                result.AppendLine($"        var requiredReceipt = {RoleResult(model,table,page,operation)};");
+            var value=$"requiredReceipt.{column.Property}";
+            var missing=column.IsJsonArray
+                ? $"{value} is not {{ ValueKind: JsonValueKind.Array }} || {value}.Value.GetArrayLength()==0"
+                : RequiredMissing(column,value);
+            result.AppendLine($"        if ({rule.Name}(requiredReceipt) && ({missing})) throw BusinessRuleException.RequiredField({Literal(RequiredFieldName(column))});");
+        }
+        return result.ToString();
+    }
+
+    private static string RequiredFieldName(ColumnModel column) =>
+        string.IsNullOrWhiteSpace(column.Source.Name) ? column.Source.ColumnName : column.Source.Name;
+
+    private static string RequiredMissing(ColumnModel column,string value) => column.Type=="byte[]?" ? $"{value} is null || {value}.Length==0"
+        : column.IsJsonArray ? $"Metarill.Core.Contracts.RequiredFieldValue.IsEmptyArray({value})"
+        : column.Type=="string?" ? $"string.IsNullOrWhiteSpace({value})" : $"{value} is null";
 }
