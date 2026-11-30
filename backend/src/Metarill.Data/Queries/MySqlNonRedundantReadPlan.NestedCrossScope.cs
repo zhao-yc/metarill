@@ -533,11 +533,14 @@ public static partial class MySqlNonRedundantReadCompiler
         }
         var dependencies=(additionalFields??[]).ToArray();
         var usedFields=list.Fields.Concat(dependencies).Distinct(StringComparer.Ordinal).ToArray();
+        // 只有实际精确业务页明确绑定当前项目，才可用同项目的树叶计算父字典权限。
+        var projectBusinessRows=exactField is not null&&HasExactProjectBusinessIdentity(parent,published,columns)&&
+            GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,parent,published);
         var plan=exactField is not null
             ?parent.IsRongyu==0
                 ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],usedFields.Append(exactField).Distinct(StringComparer.Ordinal).ToArray(),
                     rootAlias:rootAlias,aliasPrefix:aliasPrefix,listFields:derived?list.Fields:null,globalExactSingle:true,
-                    useStoredGlobalParent:pageUpper is not null)
+                    useStoredGlobalParent:pageUpper is not null,projectBusinessRows:projectBusinessRows)
                 :CompileGlobalCandidate(catalog,parent.Id,published.Id,["id"],usedFields.Append(exactField).Distinct(StringComparer.Ordinal).ToArray(),
                     deferCascadeNames:false,exactSingleCandidate:true,useStoredGlobalParent:pageUpper is not null,
                     rootAlias:rootAlias,aliasPrefix:aliasPrefix)

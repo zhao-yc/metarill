@@ -2420,8 +2420,13 @@ public sealed class FileCommandFactoryTests
     [InlineData("int64","allowed",true,false,true,true,"nested",true)]
     [InlineData("string","allowed",true,true,true,false,"flat",false,true)]
     [InlineData("int64","parent-exact-denied",true,false,true,true,"nested",true,true)]
+    [InlineData("string","allowed",true,true,true,false,"flat",false,true,true)]
+    [InlineData("int64","parent-exact-denied",true,false,true,true,"nested",true,true,true)]
+    [InlineData("string","allowed",true,true,true,false,"flat",false,true,true,true)]
+    [InlineData("int64","parent-exact-denied",true,false,true,true,"nested",true,true,true,true)]
     public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,
-        bool implicitProject=false,bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false)
+        bool implicitProject=false,bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,
+        bool exactParent=false,bool derivedParent=false,bool projectTreeParent=false)
     {
         const long recordId=71;
         const long fileId=81;
@@ -2469,8 +2474,10 @@ public sealed class FileCommandFactoryTests
             if(hasUpper)AddExactLeafUpperPage(catalog,type,parentUpper);
             if(exactParent)
             {
-                catalog.ConfigColumns.Add(new(){Id="382",ConfigTableId=parent.Id,ColumnName="access_tag",LogicalType="string",YzProjectId="1"});
-                catalog.ConfigPages.Single(item=>item.Id=="302").Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("accessTag");
+                if(derivedParent)AddExactLeafParentMatchTree(catalog,parent,projectTreeParent,type);
+                else catalog.ConfigColumns.Add(new(){Id="382",ConfigTableId=parent.Id,ColumnName="access_tag",LogicalType="string",YzProjectId="1"});
+                catalog.ConfigPages.Single(item=>item.Id=="302").Extra["exactDataManageMatchField"]=
+                    System.Text.Json.JsonSerializer.SerializeToElement(derivedParent?"accessTreeName":"accessTag");
             }
             var listWhere=parentControl?"manager_id=@current_yz_manager_id AND name <> '下拉排除'":"";
             if(formSlot is not null)
@@ -2534,7 +2541,7 @@ public sealed class FileCommandFactoryTests
                 {
                     pointReads++;
                     Assert.Same(session.CurrentTransaction,command.Transaction);
-                    Assert.Contains(".`access_tag` IN",command.CommandText);
+                    AssertParentExactSql(command.CommandText);
                     var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
                     Assert.Contains(parentId,values);
                     Assert.Contains(exactParentValue,values);
@@ -2657,7 +2664,7 @@ public sealed class FileCommandFactoryTests
                 }
                 if(exactParent)
                 {
-                    Assert.Contains(".`access_tag` IN",sql);
+                    AssertParentExactSql(sql);
                     Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,exactParentValue));
                 }
                 if(hasUpper)
@@ -2721,6 +2728,52 @@ public sealed class FileCommandFactoryTests
             Assert.Contains(parameters,parameter=>Equals(parameter.Value,actor.AccountId));
             Assert.Contains(parameters,parameter=>Equals(parameter.Value,"下拉排除"));
         }
+
+        void AssertParentExactSql(string sql)
+        {
+            if(!derivedParent)Assert.Contains(".`access_tag` IN",sql);
+            else
+            {
+                Assert.Contains("WITH RECURSIVE",sql);
+                Assert.Contains(projectTreeParent?"`file_exact_leaf_country`":"`file_exact_leaf_parent_tree`",sql);
+                if(projectTreeParent)
+                    Assert.Contains(".`yz_project_id`=@project_scope_",sql);
+                Assert.Contains(" IN (",sql);
+            }
+        }
+    }
+
+    /// <summary>父字典按自己发布的非冗余自树叶名匹配，来源继续使用自己的项目内树。</summary>
+    private static void AddExactLeafParentMatchTree(MetadataCatalog catalog,TableMetadata parent,bool projectTree,string projectType)
+    {
+        parent.IsRongyu=0;
+        if(projectTree)
+        {
+            var accessTree=catalog.ConfigColumns.Single(item=>item.Id=="15");
+            catalog.ConfigColumns.AddRange([
+                new(){Id="33",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="yz_project_id",LogicalType=projectType},
+                new(){Id="382",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="access_tree_id",LogicalType="int64",
+                    LinkConfigTableId=accessTree.LinkConfigTableId,ControlKind="CascadeTree",ControlDetail=accessTree.ControlDetail}
+            ]);
+            foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId==parent.Id))
+                page.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+            return;
+        }
+        catalog.ConfigTables.Add(new(){Id="6",TableName="file_exact_leaf_parent_tree",YzProjectId="1",IsRongyu=1,
+            Extra=new(){["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global")}});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="61",ConfigTableId="6",YzProjectId="1",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="62",ConfigTableId="6",YzProjectId="1",ColumnName="name",LogicalType="string"},
+            new(){Id="63",ConfigTableId="6",YzProjectId="1",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="64",ConfigTableId="6",YzProjectId="1",ColumnName="parent_file_exact_leaf_parent_tree_id",LogicalType="int64",LinkConfigTableId="6"},
+            new(){Id="382",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="access_tree_id",LogicalType="int64",LinkConfigTableId="6",
+                ControlKind="CascadeTree",ControlDetail="""{"sourceMode":"selfTree","selfTree":{"table":"file_exact_leaf_parent_tree","idField":"id","nameField":"name","parentField":"parent_file_exact_leaf_parent_tree_id","rootMode":"blank"}}"""}
+        ]);
+        catalog.ConfigPages.Add(new(){Id="601",ConfigTableId="6",YzProjectId="1",YzAdminTypeId="900"});
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="60162",ConfigPageId="601",ConfigColumnId="62",YzProjectId="1",IsShow=1},
+            new(){Id="60164",ConfigPageId="601",ConfigColumnId="64",YzProjectId="1",IsShow=1}
+        ]);
     }
 
     /// <summary>实际父页和来源分别保存上级键，使用不同物理类型验证规范比较。</summary>

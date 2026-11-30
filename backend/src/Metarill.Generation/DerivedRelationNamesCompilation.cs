@@ -298,7 +298,8 @@ internal static class DerivedRelationNamesCompilation
         var plan = IsGlobalExactSingle(relation)
             ? NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,target.Source.Id,relation.TargetPage.Source.Id,
                 outputs,dependencies,projectTargets,null,
-                ProjectionCondition(relation) is {HasLogicalFields:true} globalCondition?globalCondition.Syntax.Fields:null)
+                ProjectionCondition(relation) is {HasLogicalFields:true} globalCondition?globalCondition.Syntax.Fields:null,
+                projectBusinessRows:BindsExactListTargetProject(model,relation))
             : UsesLogicalPage(relation)
             ? CompileLogicalPage(model,target,relation.TargetPage,outputs,dependencies,ProjectionCondition(relation),projectTargets,exact)
             : exact is not null && (exact.CrossPlans is not null || exact.SingleTargets.Count > 0)
@@ -326,6 +327,12 @@ internal static class DerivedRelationNamesCompilation
         GlobalCrossTableTarget.DeclaresExactSingle(relation.Target.Source,relation.TargetPage.Source)&&
         (relation.SourceColumn.Source.ControlKind=="List"||relation.SourceColumn.Source.ControlKind=="SelectPage"&&
             relation.TargetPage.Source.Extra.GetValueOrDefault("type").ToString()=="1");
+
+    /// <summary>原下拉只有绑定明确项目归属的精确业务目标时，才可沿该项目读取内部树。</summary>
+    internal static bool BindsExactListTargetProject(GenerationModel model,RelationModel relation)=>
+        relation.SourceColumn.Source.ControlKind=="List"&&
+        NonRedundantReadCompilation.GlobalExactProjectBusinessPage(relation.Target,relation.TargetPage)&&
+        GlobalCrossTableTarget.HasExactSingleProjectScope(model.Catalog,relation.Target.Source,relation.TargetPage.Source);
 
     /// <summary>原单值候选沿目标列表授权，匹配字段及投影由实际目标页证明。</summary>
     internal static ExactDataManageModel? CandidateExact(GenerationModel model, TableModel owner, RelationModel relation)

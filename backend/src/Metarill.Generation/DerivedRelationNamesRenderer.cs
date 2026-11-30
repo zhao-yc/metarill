@@ -52,7 +52,9 @@ internal static class DerivedRelationNamesRenderer
         var additionalFields=exact is not null&&(globalExact||embeddedParent)&&projection is {HasLogicalFields:true}
             ?",listFields:new string[]{"+string.Join(",",projection.Syntax.Fields.Select(Literal))+"}":"";
         var cacheArgument=conditionCaches.Length==0?"":",new string[]{"+string.Join(",",conditionCaches.Select(Literal))+"}";
-        var plan = $"{planStart},{outputs},{fields}{cacheArgument}{parentPlan}{projectTargetArgument}{additionalFields})";
+        var projectBusinessRows=globalExact&&DerivedRelationNamesCompilation.BindsExactListTargetProject(model,relation)
+            ?",projectBusinessRows:true":"";
+        var plan = $"{planStart},{outputs},{fields}{cacheArgument}{parentPlan}{projectTargetArgument}{additionalFields}{projectBusinessRows})";
         if (!globalExact && !logical && exact is not null && (exact.CrossPlans is not null || exact.SingleTargets.Count > 0))
         {
             var crossArgument = exact.CrossPlans is { } crossPlans
@@ -197,10 +199,11 @@ internal static class DerivedRelationNamesRenderer
         var additional = "";
         if (globalExact)
         {
+            var projectBusinessRows=DerivedRelationNamesCompilation.BindsExactListTargetProject(model,relation);
             _ = NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog, targetId, pageId,
-                outputs, dependencies, targets, null, fields);
+                outputs, dependencies, targets, null, fields,projectBusinessRows:projectBusinessRows);
             planStart = $"CompileGlobalExactSingleCandidate({Literal(targetId)},{Literal(pageId)}";
-            additional = ",listFields:" + Columns(fields);
+            additional = ",listFields:" + Columns(fields)+(projectBusinessRows?",projectBusinessRows:true":"");
         }
         else
         {

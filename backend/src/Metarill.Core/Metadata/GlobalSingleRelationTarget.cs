@@ -425,7 +425,10 @@ public static class GlobalSingleRelationTarget
         var scopedExactProject=exactSingle&&cacheControl&&allowScopedRowProject&&
             storage.PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id")&&
             GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page);
-        if(scopedExactProject)
+        // 原下拉实时回显与精确候选保持同一已发布的行项目范围。
+        var exactListProject=exactSingle&&owner.IsRongyu==0&&target.IsRongyu==0&&foreign.ControlKind=="List"&&
+            GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page);
+        if(scopedExactProject||exactListProject)
         {
             usesListPageScope|=foreign.ControlKind=="List";
             scopedAccount|=condition.Variables.Any(AccountConditionVariables.IsSupported);
@@ -536,14 +539,14 @@ public static class GlobalSingleRelationTarget
         var usesSelectionPageScope=foreign.ControlKind=="SelectPage"&&(independentPages||pageId!=baseline||realtimeNameOverride);
         var plan=new GlobalSingleRelationPlan(page,name){ScopedSelfTree=scopedSelfTree,ScopedCrossTable=scopedCrossTable,
             ScopedAccount=scopedAccount,ScopedJoinedPage=joinedFields.Count>0,FixedSelectionPage=fixedSelectionPage,
-            ProjectSelectionPage=projectSelectionPage||usesSelectionPageScope&&exactSingle&&
+            ProjectSelectionPage=projectSelectionPage||exactListProject||usesSelectionPageScope&&exactSingle&&
                 GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page),
             FixedPhysicalConstantPage=!exactSingle&&condition.Terms.Count>0&&condition.Variables.Count==0&&
                 condition.Fields.All(field=>Scalar(expanded.Single(column=>column.ColumnName==field))),
             Parent=fixedParent,SourceParent=sourceParent,
             CacheControl=control,NestedCacheScope=nestedScope,
             AlternateListPage=alternateListPage,PageOnlyList=pageOnlyList,StoredListAccount=storedListAccount,
-            FixedListPage=fixedListPage||scopedExactProject&&foreign.ControlKind=="List",
+            FixedListPage=fixedListPage||exactListProject||scopedExactProject&&foreign.ControlKind=="List",
             UsesSelectionPageScope=usesSelectionPageScope};
         if(owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&foreign.ControlKind=="SelectPage"&&
             (!plan.RequiresScopedCache||page.Extra.GetValueOrDefault("type").ToString()!="1"))
