@@ -61,10 +61,12 @@ public sealed class MySqlNonRedundantReadPlan
             hasAccountParameters=constants.Values.Any(value=>value is FixedConditionSqlPlan.AccountParameter);
         }
     }
-    /// <summary>父页计划按实际来源 List 追加已证明的固定条件，账号值继续延迟到认证后绑定。</summary>
-    internal MySqlNonRedundantReadPlan WithPublishedListCondition(FixedConditionSqlPlan condition,string parameterPrefix="mt_parent_list")
+    /// <summary>父页计划追加已证明的 List 条件，表单绑定实际来源行，账号值延迟到认证后绑定。</summary>
+    internal MySqlNonRedundantReadPlan WithPublishedListCondition(FixedConditionSqlPlan condition,string parameterPrefix="mt_parent_list",
+        Func<string,string,string?>? formValue=null)
     {
-        var clause=condition.RenderAccountProjection(new MySqlDatabaseProvider(),parameterPrefix,Expression);
+        var clause=formValue is null?condition.RenderAccountProjection(new MySqlDatabaseProvider(),parameterPrefix,Expression):
+            condition.RenderRowProjection(parameterPrefix,Expression,formValue,deferAccount:true);
         return new(this,Outputs.ToArray(),listCondition:clause);
     }
     /// <summary>缓存传播只读取稳定主键和本次允许的输出，未知字段不能变成新的读取权限。</summary>

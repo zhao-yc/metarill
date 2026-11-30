@@ -115,15 +115,17 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(true)]
     [InlineData(true,true)]
     [InlineData(false,true,true)]
+    [InlineData(true,true,false,"flat")]
+    [InlineData(false,true,true,"nested")]
     public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject,
-        bool parentControl=false,bool parentUpper=false) =>
+        bool parentControl=false,bool parentUpper=false,string? formSlot=null) =>
         RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,
-            globalParent:true,implicitProject:implicitProject,parentControl:parentControl,parentUpper:parentUpper);
+            globalParent:true,implicitProject:implicitProject,parentControl:parentControl,parentUpper:parentUpper,formSlot:formSlot);
 
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
         bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,
-        bool parentControl=false,bool parentUpper=false)
+        bool parentControl=false,bool parentUpper=false,string? formSlot=null)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -177,13 +179,23 @@ public sealed class ExactDataManageGenerationTests
                     YzProjectId=catalog.YzProjectId,IsShow=1});
             }
             if(parentUpper)AddPublishedDivision(catalog,prefix,sourcePages);
+            var listWhere=parentControl?"manager_id=@current_yz_manager_id AND name <> '下拉排除'":"";
+            if(formSlot is not null)
+            {
+                catalog.ConfigColumns.AddRange([
+                    new(){Id="293",ConfigTableId="2",ColumnName="scope_label",LogicalType="string",YzProjectId=catalog.YzProjectId},
+                    new(){Id="49",ConfigTableId="4",ColumnName="scope_label",LogicalType="string",YzProjectId=catalog.YzProjectId}
+                ]);
+                listWhere+=" AND scope_label=@formParameters."+(formSlot=="nested"?MetadataNames.Camel(prefix+"_source")+".":"")+"scopeLabel";
+            }
             foreach(var sourcePage in sourcePages)
             {
                 if(!implicitProject)sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+                if(formSlot is not null)
+                    catalog.ConfigPageColumns.Add(new(){Id=sourcePage.Id+"293",ConfigPageId=sourcePage.Id,ConfigColumnId="293",
+                        YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
                 catalog.ConfigPageColumns.Single(item=>item.ConfigColumnId==foreign.Id&&item.ConfigPageId==sourcePage.Id)
-                    .Extra["controlDetail"]=JsonSerializer.SerializeToElement(parentControl
-                        ?"""{"pageId":"402","whereSql":"manager_id=@current_yz_manager_id AND name <> '下拉排除'"}"""
-                        :"""{"pageId":"402"}""");
+                    .Extra["controlDetail"]=JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new{pageId="402",whereSql=listWhere}));
                 Assert.Equal("402",GlobalSingleRelationTarget.Require(catalog,catalog.ConfigTables.Single(item=>item.Id=="2"),
                     foreign,owner,sourcePage).Page.Id);
                 Assert.Equal("402",NonRedundantReads.MultiGlobalParentPageId(catalog,"2",sourcePage.Id));

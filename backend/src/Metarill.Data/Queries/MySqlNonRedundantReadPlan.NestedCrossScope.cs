@@ -918,26 +918,42 @@ public static partial class MySqlNonRedundantReadCompiler
             var (table,published)=PublishedMultiGlobalParent(catalog,root.Id,targetPage.Id);
             var alias=aliasPrefix+"global_parent";
             FixedConditionPlan? list=null;
+            IReadOnlyDictionary<string,ColumnMetadata>? forms=null;
             MultiTargetParentScope? pageUpper=null;
             GlobalListUpperScope? upper=null;
-            // 精确业务页与附件点查使用同一发布条件和上级路径。来源表单变量仍由原上下文入口绑定。
+            // 精确业务页与附件点查共用发布证明，来源表单只读当前行开放的物理字段。
             if(ExactProjectBusinessRows&&parent.Target.ControlKind=="List"&&
                 IsIndependentGlobalSingleParent(catalog,root,targetPage,parent,null,
                     allowRowProject:IsPublishedProjectSingleParent(catalog,table,published)))
             {
                 var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,root,parent.Target,table,targetPage);
-                if(control.Variables.All(AccountConditionVariables.IsSupported))
+                if(!control.Terms.Any(UsesListParentParameter))
                 {
                     pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,published);
                     if(control.Terms.Count>0||pageUpper is not null)
                         RequireGlobalListParentPage(catalog,root,targetPage,parent,published);
-                    if(control.Terms.Count>0)list=control;
+                    if(control.Terms.Count>0)
+                    {
+                        list=control;
+                        forms=RecordGlobalListForms(catalog,root,targetPage,control,requireForm:false);
+                    }
                     if(pageUpper is not null)
                         upper=RecordGlobalListUpper(catalog,root,targetPage,parent,published,control,pageUpper);
                 }
             }
-            var plan=BindPhysicalGlobalParentPage(table,published,alias,cascadeCacheOwner,list,pageUpper,
-                upper?.Targets.Select(field=>field.Name).ToArray());
+            var upperFields=upper?.Targets.Select(field=>field.Name).ToArray();
+            var formValidity=new HashSet<string>(StringComparer.Ordinal);
+            MySqlNonRedundantReadPlan plan;
+            if(list is null)plan=CompileMultiParentPage(catalog,table,published,alias,alias+"_",cascadeCacheOwner,trackReverse,
+                conditionFields:upperFields,useStoredGlobalParent:pageUpper is not null);
+            else
+            {
+                var (read,condition)=CompileListScopedGlobalParent(catalog,table,published,list,forms,upperFields,
+                    pageUpper,rootAlias:alias,aliasPrefix:alias+"_");
+                plan=read.WithPublishedListCondition(condition,ConditionParameterPrefix("mt_parent_list_"+alias),
+                    forms is {Count:>0}?ProjectForm:null);
+            }
+            TrackPhysicalGlobalParentPage(plan,published);
             Use(root,parent.Target);Touch(rootAlias,parent.Target.ColumnName);
             var key=alias+".`id`";
             var same=parent.Target.LogicalType=="string"?"BINARY CAST("+key+" AS CHAR)=BINARY ("+target+")":key+"="+target;
@@ -950,30 +966,21 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             TrackGlobalParentDependencies(plan," FROM "+Q(root.TableName)+" "+rootAlias,same);
             return "EXISTS (SELECT 1"+plan.From+" WHERE "+same+" AND "+key+">0"+
-                (plan.Scope.Length==0?"":" AND "+plan.Scope)+PublishedJoinLock+")";
+                (plan.Scope.Length==0?"":" AND "+plan.Scope)+string.Concat(formValidity.Select(predicate=>" AND "+predicate))+PublishedJoinLock+")";
+
+            string? ProjectForm(string variable,string type)=>forms?.GetValueOrDefault(variable) is {} field
+                ?ProjectControlFormColumn(root,rootAlias,formValidity,field,type):null;
         }
 
         /// <summary>单值和多值共用全局父页编译，保留条件参数、物理字段及实际归属依赖。</summary>
-        private MySqlNonRedundantReadPlan BindPhysicalGlobalParentPage(TableMetadata table,PageMetadata page,string alias,
-            CascadeCacheOwner? owner,FixedConditionPlan? list=null,MultiTargetParentScope? pageUpper=null,
-            IReadOnlyList<string>? upperFields=null)
+        private void TrackPhysicalGlobalParentPage(MySqlNonRedundantReadPlan plan,PageMetadata page)
         {
-            MySqlNonRedundantReadPlan plan;
-            if(list is null)plan=CompileMultiParentPage(catalog,table,page,alias,alias+"_",owner,trackReverse,
-                conditionFields:upperFields,useStoredGlobalParent:pageUpper is not null);
-            else
-            {
-                var (read,condition)=CompileListScopedGlobalParent(catalog,table,page,list,additionalFields:upperFields,
-                    pageUpper:pageUpper,rootAlias:alias,aliasPrefix:alias+"_");
-                plan=read.WithPublishedListCondition(condition,ConditionParameterPrefix("mt_parent_list_"+alias));
-            }
             scopedGlobalCrossTarget=true;
             plan.CopyParametersTo(crossConstants);
             cascadeLabelPages.Add(page.Id);
             cascadeLabelPages.UnionWith(plan.CascadeLabelPages);
             cascadeCacheOwnerFields.UnionWith(plan.CascadeCacheOwnerFields);
             foreach(var reference in plan.PhysicalReferences)references.TryAdd((reference.Table,reference.Column.Name),reference);
-            return plan;
         }
 
         /// <summary>保留父页内关联的反查路径，即使父页条件变化后当前行已不可见。</summary>
@@ -1838,7 +1845,8 @@ public static partial class MySqlNonRedundantReadCompiler
             if(parent.Global)
             {
                 var page=PublishedPhysicalMultiParent(catalog,parent);
-                var plan=BindPhysicalGlobalParentPage(parent.Parent,page,parentAlias,cacheOwner);
+                var plan=CompileMultiParentPage(catalog,parent.Parent,page,parentAlias,parentAlias+"_",cacheOwner,trackReverse);
+                TrackPhysicalGlobalParentPage(plan,page);
                 parentFrom=plan.From;
                 parentScope=plan.Scope;
                 dependencies=plan.PhysicalReferences.Where(reference=>reference.Table==parent.Parent.TableName)

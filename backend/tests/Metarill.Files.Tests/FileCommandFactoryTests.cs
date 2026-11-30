@@ -2413,14 +2413,17 @@ public sealed class FileCommandFactoryTests
     [InlineData("string","allowed",true,true,true,true)]
     [InlineData("int64","outside-upper",true,false,true,true)]
     [InlineData("int64","upper-page-denied",true,false,false,true)]
+    [InlineData("string","allowed",true,true,true,false,"flat")]
+    [InlineData("int64","outside-form",true,false,true,true,"nested")]
     public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,
-        bool implicitProject=false,bool parentControl=false,bool parentUpper=false)
+        bool implicitProject=false,bool parentControl=false,bool parentUpper=false,string? formSlot=null)
     {
         const long recordId=71;
         const long fileId=81;
         const long parentId=9007199254740993;
         const long upperId=9007199254740995;
         const string allowedLeaf="当前叶名";
+        const string storedLabel="来源实际表单值";
         var catalog=FileCrossParentScopeTests.Catalog("file_exact_leaf",type,"int64");
         var source=catalog.ConfigTables.Single(item=>item.Id=="1");
         source.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
@@ -2458,12 +2461,21 @@ public sealed class FileCommandFactoryTests
             catalog.ConfigPages.Single(item=>item.Id=="301").WhereSql="name='默认父页'";
             catalog.ConfigPages.Add(new(){Id="302",ConfigTableId="3",YzProjectId="1",YzAdminTypeId=admin.Id,WhereSql="name='当前父页'"});
             if(parentUpper)AddExactLeafUpperPage(catalog,type);
+            var listWhere=parentControl?"manager_id=@current_yz_manager_id AND name <> '下拉排除'":"";
+            if(formSlot is not null)
+            {
+                catalog.ConfigColumns.AddRange([
+                    new(){Id="190",ConfigTableId=source.Id,ColumnName="scope_label",LogicalType="string",YzProjectId="1"},
+                    new(){Id="381",ConfigTableId=parent.Id,ColumnName="scope_label",LogicalType="string",YzProjectId="1"}
+                ]);
+                catalog.ConfigPageColumns.Add(new(){Id="101190",ConfigPageId=page.Id,ConfigColumnId="190",IsShow=1,IsEdit=1,YzProjectId="1"});
+                listWhere+=" AND scope_label=@formParameters."+(formSlot=="nested"?"fileExactLeafSource.":"")+"scopeLabel";
+            }
             catalog.ConfigPageColumns.AddRange([
                 new(){Id="30232",ConfigPageId="302",ConfigColumnId="32",IsShow=1,YzProjectId="1"},
                 new(){Id="10118",ConfigPageId=page.Id,ConfigColumnId=foreign.Id,YzProjectId="1",
-                    Extra=new(){["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(parentControl
-                        ?"""{"pageId":"302","whereSql":"manager_id=@current_yz_manager_id AND name <> '下拉排除'"}"""
-                        :"""{"pageId":"302"}""")}}
+                    Extra=new(){["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(
+                        System.Text.Json.JsonSerializer.Serialize(new{pageId="302",whereSql=listWhere}))}}
             ]);
             if(implicitProject)
             {
@@ -2482,8 +2494,10 @@ public sealed class FileCommandFactoryTests
         var frozen=Assert.Single(registry.Catalogs);
         var projection=Assert.IsType<NonRedundantReadPlan>(registry.DerivedExactPlan(frozen,
             frozen.ConfigPages.Single(item=>item.Id==page.Id),frozen.ConfigColumns.Single(item=>item.Id==field.Id)));
-        Assert.Equal(parentUpper?new[]{"attachments","division_id","id","owner_id","yz_project_id"}:
-            ["attachments","id","owner_id","yz_project_id"],projection.OutputTypes.Keys.Order());
+        var fields=new List<string>{"attachments","id","owner_id","yz_project_id"};
+        if(parentUpper)fields.Add("division_id");
+        if(formSlot is not null)fields.Add("scope_label");
+        Assert.Equal(fields.Order(),projection.OutputTypes.Keys.Order());
         var actor=new RuntimeActor(12,"附件权限",false,"1","900"){StoreId=29};
         var authorization=new JoinedFileAuthorization(actor,false,scenario=="leaf-denied"?"过期叶名":allowedLeaf,page.Id);
         var provider=new Provider();
@@ -2494,7 +2508,7 @@ public sealed class FileCommandFactoryTests
         var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
         var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
         var upperUnavailable=scenario=="upper-page-denied";
-        var parentUnavailable=upperUnavailable||scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control" or "outside-upper";
+        var parentUnavailable=upperUnavailable||scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control" or "outside-upper" or "outside-form";
         if(globalParent)
         {
             var read=NonRedundantReads.CompileGlobalExactSingleCandidate(frozen,source.Id,page.Id,["id","attachments"],["owner_id"],
@@ -2509,6 +2523,11 @@ public sealed class FileCommandFactoryTests
                 var parameters=command.Parameters.Cast<DbParameter>().ToArray();
                 Assert.Contains(parameters,parameter=>Equals(parameter.Value,"当前父页"));
                 Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"默认父页"));
+                if(formSlot is not null)
+                {
+                    Assert.Contains(".`scope_label`=b.`scope_label`",command.CommandText);
+                    Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,storedLabel));
+                }
                 if(parentControl)AssertListScope(command);
                 if(parentUpper)
                 {
@@ -2582,15 +2601,22 @@ public sealed class FileCommandFactoryTests
                 data.Columns.Add("owner_id",identityType);
                 data.Columns.Add("attachments",typeof(string));
                 if(parentUpper)data.Columns.Add("division_id",identityType);
+                if(formSlot is not null)data.Columns.Add("scope_label",typeof(string));
                 if(includeRow)data.Rows.Add(recordId,type=="string"?"1":(object)1L,
                     type=="string"?parentId.ToString(System.Globalization.CultureInfo.InvariantCulture):(object)parentId,"[\"81\"]");
                 if(parentUpper&&includeRow)data.Rows[0]["division_id"]=type=="string"?upperId.ToString(System.Globalization.CultureInfo.InvariantCulture):(object)upperId;
+                if(formSlot is not null&&includeRow)data.Rows[0]["scope_label"]=storedLabel;
             }
             else if((parentControl||parentUpper)&&sql.Contains("FROM `file_exact_leaf_area`",StringComparison.Ordinal))
             {
                 parents++;
                 Assert.Equal(syncing,sql.EndsWith("FOR SHARE",StringComparison.Ordinal));
                 if(parentControl)AssertListScope(command);
+                if(formSlot is not null)
+                {
+                    Assert.Contains(".`scope_label`=@",sql);
+                    Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,storedLabel));
+                }
                 if(parentUpper)
                 {
                     Assert.Contains("FROM `file_exact_leaf_division`",sql);

@@ -352,6 +352,13 @@ public static partial class MySqlNonRedundantReadCompiler
             var column=columns[table.Id].Values.SingleOrDefault(field=>MetadataNames.Camel(field.ColumnName)==path[^1]);
             if(column is null||!GlobalPhysicalRelationValue.IsScalar(storage[table.Id],table,column))
                 throw new InvalidOperationException("名称控件表单条件缺少真实非凭据物理字段。");
+            return ProjectControlFormColumn(table,owner,validity,column,expectedType,fields,projectionAlias);
+        }
+
+        /// <summary>为已证明的物理表单字段保留来源依赖及目标整数范围检查。</summary>
+        private string ProjectControlFormColumn(TableMetadata table,string owner,HashSet<string> validity,ColumnMetadata column,
+            string expectedType,ISet<string>? fields=null,string? projectionAlias=null)
+        {
             var type=FixedConditionSqlPlan.Type(column.LogicalType);
             if(type!=expectedType&&!(type is "int32" or "int64"&&expectedType is "int32" or "int64")&&
                 !(type is "date" or "datetime"&&expectedType is "date" or "datetime"))
