@@ -73,7 +73,10 @@ public sealed class DerivedMultipleCacheTests
         Assert.Contains("r1.`delete_no` IS NULL",candidate.From);
         Assert.Contains(firstKey=="string"?"BINARY CAST(r0.`id` AS CHAR)=BINARY b.`company_id`":"r0.`id`=b.`company_id`",candidate.From);
         Assert.Contains(secondKey=="string"?"BINARY CAST(r1.`id` AS CHAR)=BINARY r0.`supervisor_id`":"r1.`id`=r0.`supervisor_id`",candidate.From);
-        Assert.Throws<NotSupportedException>(()=>MySqlNonRedundantReadCompiler.CompileMatch(catalog,"tree","name"));
+        // 项目内已发布的单值文本键可用于精确匹配，须继续保持路径作用域和二进制比较。
+        var match=MySqlNonRedundantReadCompiler.CompileMatch(catalog,"tree","name");
+        Assert.Equal(fixedLabel.From,match.From);
+        Assert.Equal(fixedLabel.Expression("name"),match.Expression("name"));
 
         var refresh=MySqlNonRedundantReadCompiler.CompileRefresh(catalog,"source",["choice_names"],[binding]);
         var names=refresh.MultiProjections["choice_names"];
@@ -83,7 +86,10 @@ public sealed class DerivedMultipleCacheTests
         {
             Assert.Contains("multi_value.`yz_project_id`=@project_scope_number",names.TargetScope);
             choices.ControlDetail="""{"pageId":"201","nameField":"name","whereSql":"company_id=99"}""";
-            Assert.Throws<NotSupportedException>(()=>DerivedCrossTableCaches.Validate(catalog,[binding],[]));
+            // 控件附加条件用于 Excel 反查，维护按发布页和已存 ID 回填。
+            DerivedCrossTableCaches.Validate(catalog,[binding],[]);
+            var updated=MySqlNonRedundantReadCompiler.CompileRefresh(catalog,"source",["choice_names"],[binding]);
+            Assert.Equal(names.TargetScope,updated.MultiProjections["choice_names"].TargetScope);
         }
         Assert.Contains(refresh.Reverse,item=>item.TargetTable=="ds_company"&&item.Outputs["choice_names"].Contains("supervisor_id"));
         Assert.Contains(refresh.Reverse,item=>item.TargetTable=="ds_company"&&item.Outputs["choice_names"].Contains("caption"));

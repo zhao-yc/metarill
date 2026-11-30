@@ -175,10 +175,11 @@ public sealed class RelationMutationPlan
                             throw new InvalidOperationException("受页面或控件范围限定的副本必须使用统一名称维护计划。");
                         page=proof.Page;
                     }
-                    // 全局多值用同一发布范围读取名称，变更条件列也要重算实际消费者。
+                    // 全局多值用同一发布范围读取名称，已存筛选列变化也要重算实际消费者。
                     if(definition.Multiple||
                         target.IsRongyu==0&&columns[target.Id].Values.Any(column=>column.ColumnName=="yz_project_id"))
-                        publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,page);
+                        publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,page,
+                            allowStoredConditionCaches:definition.Multiple);
                 }
                 // 跨表先证明完整控制列/层/目标页；三种关系统一使用同一受管全局名称资格。
                 var published=GlobalPhysicalRelationValue.IsPublishedScalar(catalog,targetStorage,target,value);

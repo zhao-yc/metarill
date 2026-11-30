@@ -238,7 +238,9 @@ public static class GlobalMultipleRelationTarget
             ?page.Extra.GetValueOrDefault("type").ToString() is not ("" or "0" or "1" or "2")
             :page.Extra.GetValueOrDefault("type").ToString()!="2"))
             throw new NotSupportedException("全局多值必须引用对应控件实际发布的字典页。");
-        var joinedFields=GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page);
+        // 冗余字典以真实已存值筛选；实时字典仍沿已发布的联接路径证明。
+        var joinedFields=target.IsRongyu==1?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page):
+            GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page);
         // 原多选按请求角色校验选值；无父级的冗余名称只使用发布页中可按来源行重现的条件。
         var storedExact=target.IsRongyu==1&&(checkbox
             ?GlobalCrossTableTarget.DeclaresExactPage(target,page)

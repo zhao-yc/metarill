@@ -88,7 +88,7 @@ public sealed class GlobalMultipleCachedTargetTests
     public void Array_cannot_become_a_scalar_match(string kind)
     {Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMatch(Catalog(0,kind,"int64"),"3","global_source_global_target_names"));}
     /// <summary>缺来源/生产链/终点证明时读计划和R1传播均拒绝，动态条件不能借名称新能力进入。</summary>
-    [Theory][InlineData("sourceProject")][InlineData("sourceGlobalVirtualProject")][InlineData("producerProject")][InlineData("producerR0MissingKey")][InlineData("privateTerminal")][InlineData("unpublished")][InlineData("missingPage")][InlineData("badPath")][InlineData("credential")][InlineData("virtual")][InlineData("file")][InlineData("array")][InlineData("conditionCache")][InlineData("cycle")][InlineData("multiProducer")]
+    [Theory][InlineData("sourceProject")][InlineData("sourceGlobalVirtualProject")][InlineData("producerProject")][InlineData("producerR0MissingKey")][InlineData("privateTerminal")][InlineData("unpublished")][InlineData("missingPage")][InlineData("badPath")][InlineData("credential")][InlineData("virtual")][InlineData("file")][InlineData("array")][InlineData("conditionCacheAccount")][InlineData("cycle")][InlineData("multiProducer")]
     public void Unproven_array_target_rejects_read_and_cache_before_connection(string invalid)
     {
         foreach(var kind in new[]{"MultiSelectPage","MultiCheckBoxDatabase"})foreach(var mode in new[]{0,1})
@@ -111,13 +111,34 @@ public sealed class GlobalMultipleCachedTargetTests
                 case "virtual":cache.IsVirtualColumn=1;break;
                 case "file":cache.ControlKind="FileLibrary";break;
                 case "array":cache.ControlKind="MultiSelectPage";break;
-                case "conditionCache":c.ConfigPages.Single(x=>x.Id=="10").WhereSql="global_target_name='甲'";break;
+                case "conditionCacheAccount":c.ConfigPages.Single(x=>x.Id=="10").WhereSql="global_target_name=@current_store_id";break;
                 case "cycle":upstream.LinkConfigTableId="1";upstream.ControlDetail="{\"tableId\":\"1\",\"table\":\"global_source\",\"pageId\":\"10\",\"nameField\":\"global_target_name\"}";cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement("global_target.global_target_name");break;
                 case "multiProducer":upstream.ControlKind="MultiSelectPage";break;
             }
             if(mode==0)Assert.ThrowsAny<Exception>(()=>MySqlNonRedundantReadCompiler.Compile(c,"3",["global_source_global_target_names"]));
             else Assert.ThrowsAny<Exception>(()=>RelationMutationPlan.Compile(c,[new("3",foreign.Id,"1","14","35",true)]));
         }
+    }
+    /// <summary>已证明的名称副本可同时用于显示与固定筛选，筛选值不能当作物理账号列。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage")]
+    [InlineData("MultiCheckBoxDatabase")]
+    public void Published_cache_can_be_the_fixed_filter_and_display(string kind)
+    {
+        const string output="global_source_global_target_names";
+        var catalog=Catalog(0,kind,"int64");
+        catalog.ConfigPages.Single(page=>page.Id=="10").WhereSql="global_target_name='甲'";
+        var read=MySqlNonRedundantReadCompiler.Compile(catalog,"3",[output]);
+        Assert.Contains("multi_value.`global_target_name`=@",read.Expression(output));
+        Assert.DoesNotContain("甲",read.Expression(output));
+
+        catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=1;
+        var definition=new RelationCacheDefinition("3","34","1","14","35",true);
+        var maintenance=RelationMaintenanceCatalog.Compile(catalog,[definition]);
+        Assert.Contains("global_target_name",Assert.Single(maintenance.Propagation.Bindings,
+            binding=>binding.Source.Name=="cached_consumer").PublishedCondition!.Fields);
+        var refresh=Assert.IsType<MySqlNonRedundantReadPlan>(maintenance.Plans["3"].Read);
+        Assert.Contains("multi_value.`global_target_name`=@",refresh.Expression(output));
     }
     /// <summary>普通物理字符串仍可作名称，不能因新缓存证明强迫所有字段带Join标记。</summary>
     [Theory][InlineData("MultiSelectPage")][InlineData("MultiCheckBoxDatabase")]

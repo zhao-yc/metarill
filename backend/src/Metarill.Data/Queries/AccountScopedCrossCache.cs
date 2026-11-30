@@ -40,7 +40,7 @@ public sealed class AccountScopedCrossCache
     internal static AccountScopedCrossCache CompileGlobalMulti(MetadataCatalog catalog,TableMetadata source,TableMetadata target,
         PageMetadata targetPage,bool separateExactScope=false)=>
         Compile(catalog,source,target,targetPage,recursive:false,globalSingleSource:GlobalCrossTableTarget.Declared(source),
-            globalMulti:true,separateExactScope:separateExactScope);
+            globalMulti:true,separateExactScope:separateExactScope,allowStoredPageCaches:target.IsRongyu==1);
 
     /// <summary>递归候选允许逻辑字段的常量条件，账号等值仍须对应来源行真实物理归属。</summary>
     internal static AccountScopedCrossCache CompileRecursive(MetadataCatalog catalog,TableMetadata source,TableMetadata target,PageMetadata targetPage,

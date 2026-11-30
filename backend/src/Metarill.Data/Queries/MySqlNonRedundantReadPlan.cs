@@ -957,7 +957,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     catalog,table,relation,target,fixedPage),aliasPrefix+"array"+publishedArrayScopeCount++,projectParent:true)
                 :publishedPage is null
                     ?Scope(target,"multi_value",projectScoped:!global)
-                    :PublishedScope(target,"multi_value",publishedPage,aliasPrefix+"array"+publishedArrayScopeCount++);
+                    :PublishedScope(target,"multi_value",publishedPage,aliasPrefix+"array"+publishedArrayScopeCount++,
+                        allowStoredConditionCaches:global);
             var expression="CAST(COALESCE((SELECT JSON_ARRAYAGG("+label+") OVER (ORDER BY multi_ids.ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM JSON_TABLE("+array+", '$[*]' COLUMNS(ordinal FOR ORDINALITY, member_id VARCHAR(32) PATH '$' NULL ON ERROR)) multi_ids LEFT JOIN "+Q(target.TableName)+" multi_value ON "+(relation.ControlKind=="MultiCheckBoxDatabase"||global?"CAST(CAST(multi_value.`id` AS CHAR) AS BINARY)=CAST(multi_ids.member_id AS BINARY)":"CAST(multi_value.`id` AS CHAR)=multi_ids.member_id")+(targetScope.Length==0?"":" AND "+targetScope)+" ORDER BY multi_ids.ordinal LIMIT 1),JSON_ARRAY()) AS CHAR)";
             multiProjections[expression]=new(source,Q(target.TableName),Q(display),targetScope,NameExpression:scalarLabel?label:null);
             // 名称筛选直接对目标做EXISTS，不先聚合整份名称数组，也不把根记录JOIN成多行。
@@ -1131,7 +1132,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private bool HasGlobalRowProject(TableMetadata table)=>table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table)&&columns[table.Id].ContainsKey("yz_project_id");
 
         /// <summary>全局候选和联接用同一固定页面条件，逻辑删除仍由物理字段约束。</summary>
-        private string PublishedScope(TableMetadata table,string alias,PageMetadata page,string parameterKey,bool allowAccount=false,bool projectParent=false,bool scopedSingle=false,bool scopedCrossTable=false,MultiTargetParentScope? accountParent=null,string? sourceParent=null,bool explicitProject=false)
+        private string PublishedScope(TableMetadata table,string alias,PageMetadata page,string parameterKey,bool allowAccount=false,bool projectParent=false,bool scopedSingle=false,bool scopedCrossTable=false,MultiTargetParentScope? accountParent=null,string? sourceParent=null,bool explicitProject=false,bool allowStoredConditionCaches=false)
         {
             var sourceCandidate=table.Id==root.Id&&alias==rootAlias&&page.Id==candidatePage?.Id;
             var singleProject=accountParent is {Logical:false}&&GlobalCrossTableTarget.Declared(table)&&
@@ -1149,7 +1150,9 @@ public static partial class MySqlNonRedundantReadCompiler
                     PublishedSingleCondition(table,alias,page,parentField:accountParent?.Target,additionalScopes:accountParent?.AdditionalTargets);
                 return scope.Length==0?logical:logical.Length==0?scope:scope+" AND "+logical;
             }
-            var condition=PublishedCondition(table,alias,page,allowAccount,projectParent,publishedProject);
+            // 多值字典已发布的物理名称副本只用于常量筛选，账号仍绑定真实归属列。
+            var storedMultiConditions=table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)&&(multiLabel||allowStoredConditionCaches);
+            var condition=PublishedCondition(table,alias,page,allowAccount,projectParent,publishedProject,storedMultiConditions);
             if(condition is null)return scope;
             if((accountPhysicalCandidate||explicitProject||explicitProjectCandidate&&sourceCandidate)&&
                 table.Id==root.Id&&alias==rootAlias&&cascadeCacheOwner is {} owner&&condition.Variables.Count>0)
@@ -1158,7 +1161,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 var exactMulti=multiLabel&&!storedMultiParentCandidate&&table.IsRongyu==1&&GlobalCrossTableTarget.DeclaresExactPage(table,page);
                 var proof=publishedProject?AccountScopedCrossCache.CompileGlobalMulti(catalog,owner.Table,table,page,separateExactScope:exactMulti):
                     AccountScopedCrossCache.Compile(catalog,owner.Table,table,page,owner.GlobalTreeSource,
-                        globalSingleSource:owner.GlobalSingleSource,separateExactScope:exactMulti);
+                        globalSingleSource:owner.GlobalSingleSource,separateExactScope:exactMulti,allowStoredPageCaches:storedMultiConditions);
                 cascadeCacheOwnerFields.UnionWith(proof.Ownership.Select(binding=>binding.Source.ColumnName));
                 var owned=AccountCacheScope(proof,table,alias,owner.Alias,render:true,owner.Table,"mt_global_scope_"+parameterKey);
                 return scope.Length==0?owned:scope+" AND "+owned;
@@ -1173,9 +1176,10 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>候选固定条件只能读取真实非敏感列，并登记为改名传播和维护的依赖。</summary>
         private FixedConditionSqlPlan? PublishedCondition(TableMetadata table,string alias,PageMetadata page,
-            bool allowAccount=false,bool projectParent=false,bool storedProject=false)
+            bool allowAccount=false,bool projectParent=false,bool storedProject=false,bool allowStoredConditionCaches=false)
         {
-            var condition=MySqlPublishedRelationCondition.Compile(catalog,table,page,allowAccount,projectParent,storedProject);
+            var condition=MySqlPublishedRelationCondition.Compile(catalog,table,page,allowAccount,projectParent,storedProject,
+                allowStoredConditionCaches);
             if(condition is null)return null;
             foreach(var field in condition.Fields){Use(table,Column(table,field));Touch(alias,field);}
             return condition.Plan;

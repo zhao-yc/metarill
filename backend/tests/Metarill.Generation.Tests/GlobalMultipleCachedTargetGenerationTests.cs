@@ -1614,7 +1614,153 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         Assert.Null(rejected.Definition);
         Assert.Contains("目标缺少真实项目归属",rejected.Reason);
     }
-    /// <summary>原全局生产链完整保留，只新增明确原始名称，验证物理分支与受管缓存分支没有混淆。</summary>
+    /// <summary>显示用独立文本，筛选用另一已存名称，覆盖普通和账号字典的原多选及复选。</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(0, true, true)]
+    [InlineData(1, true, true)]
+    public async Task Global_array_filters_use_published_stored_names(int mode, bool account, bool checkboxOnly = false)
+    {
+        const string application = "Example.GlobalArrayStoredCondition";
+        var catalog = PhysicalLabelCatalog(mode, automatic: false);
+        var source = catalog.ConfigTables.Single(table => table.Id == "3");
+        var target = catalog.ConfigTables.Single(table => table.Id == "1");
+        var targetPage = catalog.ConfigPages.Single(page => page.Id == "10");
+        targetPage.WhereSql += " AND global_target_name LIKE '可见%'";
+        if (checkboxOnly)
+        {
+            // 复选也可引用普通字典页，不能强制其改为 type=2 多选页。
+            catalog.ConfigColumns.RemoveAll(column => column.Id is "34" or "35");
+            catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId is "34" or "35");
+            targetPage.Extra.Remove("type");
+        }
+        if (account)
+        {
+            targetPage.WhereSql += " AND store_id=@current_store_id";
+            catalog.ConfigPages.Single(page => page.Id == "30").WhereSql += " AND store_id=@current_store_id";
+            catalog.ConfigColumns.AddRange([
+                new() { Id = "17", ConfigTableId = "1", YzProjectId = "100", ColumnName = "store_id", LogicalType = "int64" },
+                new() { Id = "37", ConfigTableId = "3", YzProjectId = "100", ColumnName = "store_id", LogicalType = "int64" }
+            ]);
+        }
+
+        foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "34" or "38"))
+        {
+            var proof = mode == 1
+                ? GlobalMultipleRelationTarget.RequireCached(catalog, source, column, target)
+                : GlobalMultipleRelationTarget.Require(catalog, source, column, target);
+            Assert.Equal(targetPage.Id, proof.Page.Id);
+        }
+        var model = GenerationModel.Create(catalog, application);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var table = model.Tables.Single(item => item.Source.Id == source.Id);
+        var page = Assert.Single(table.Pages);
+        Assert.Single(DatabaseCheckboxCompilation.ForService(model, table, page));
+        Assert.Equal(checkboxOnly ? 0 : 1, MultiSelectCompilation.ForService(model, table, page).Count);
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-global-array-stored-condition");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, generated, application);
+            var code = await File.ReadAllTextAsync(Path.Combine(generated, "Services/CachedConsumerService.g.cs"));
+            Assert.Contains("ImportCheckbox30_38Async", code);
+            Assert.Contains("global_target_name", code);
+            Assert.Contains("Export30Async", code);
+            if (!checkboxOnly)
+                Assert.Contains("ImportMulti30_34Async", code);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service = assembly.GetType(application + ".Generated.Services.CachedConsumerService", true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            var caches = checkboxOnly ? new[] { "selected_global_source_captions" } :
+                new[] { "selected_global_source_captions", "global_source_captions" };
+            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            if (mode == 0)
+            {
+                var read = Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(service.GetField("ReadPlan30",
+                    BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+                Assert.Equal(account, read.RequiresAccount);
+                var actor = new RuntimeActor(7, "测试账号", false, catalog.YzProjectId, "9");
+                if (account)
+                    Assert.Throws<UnauthorizedAccessException>(() => read.BindAccount(actor));
+                var mysql = read.GetType().GetProperty("MySql", hidden)!.GetValue(read.BindAccount(actor with { StoreId = 13 }))!;
+                Assert.All(caches, cache =>
+                {
+                    var sql = CheckboxNameExpression(mysql, cache);
+                    Assert.Contains("multi_value.`global_target_name` LIKE", sql);
+                    Assert.DoesNotContain("可见%", sql);
+                    Assert.Equal(account, sql.Contains("multi_value.`store_id`=@", StringComparison.Ordinal));
+                });
+            }
+            else
+            {
+                var generatedMaintenance = assembly.GetType(application + ".Generated.GeneratedRelationMaintenance", true)!;
+                var maintenance = Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
+                    generatedMaintenance.GetProperty("Catalog")!.GetValue(null));
+                var plans = Assert.IsAssignableFrom<System.Collections.IDictionary>(
+                    maintenance.GetType().GetProperty("Plans", hidden)!.GetValue(maintenance));
+                var owner = plans["3"]!;
+                Assert.Null(owner.GetType().GetProperty("Error")!.GetValue(owner));
+                var read = owner.GetType().GetProperty("Read")!.GetValue(owner)!;
+                Assert.All(caches, cache =>
+                {
+                    var sql = CheckboxNameExpression(read, cache);
+                    Assert.Contains("multi_value.`global_target_name` LIKE", sql);
+                    Assert.Equal(account, sql.Contains("b.`store_id`", StringComparison.Ordinal));
+                });
+                if (account)
+                {
+                    var reverse = Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                        read.GetType().GetProperty("Reverse", hidden)!.GetValue(read));
+                    var fields = reverse.Cast<object>().Where(item => item.GetType().GetProperty("TargetTable")!.GetValue(item)
+                        as string == "global_source").SelectMany(item =>
+                        Assert.IsAssignableFrom<IReadOnlyDictionary<string, IReadOnlySet<string>>>(
+                            item.GetType().GetProperty("Outputs")!.GetValue(item))).ToArray();
+                    Assert.All(caches, cache => Assert.Contains(fields, field =>
+                        field.Key == cache && field.Value.Contains("global_target_name")));
+                }
+                else
+                {
+                    var propagation = maintenance.GetType().GetProperty("Propagation", hidden)!.GetValue(maintenance)!;
+                    var bindings = Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                        propagation.GetType().GetProperty("Bindings", hidden)!.GetValue(propagation));
+                    Assert.All(caches, cache =>
+                    {
+                        var binding = Assert.Single(bindings.Cast<object>(), item => item.GetType().GetProperty("Cache")!.GetValue(item) as string == cache);
+                        var condition = binding.GetType().GetProperty("PublishedCondition")!.GetValue(binding);
+                        Assert.NotNull(condition);
+                        Assert.Contains("global_target_name", Assert.IsAssignableFrom<IReadOnlyList<string>>(
+                            condition.GetType().GetProperty("Fields")!.GetValue(condition)));
+                    });
+                    var packaged = Path.Combine(directory, "full");
+                    new ApplicationPackager().Create(catalog, packaged, application, NonRedundantApplicationFixture.Root());
+                    foreach (var operation in new[] { "restore", "build" })
+                        await NonRedundantApplicationFixture.BuildAsync(packaged, operation);
+                }
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>独立显示字段不能替失真的筛选副本证明字典终点。</summary>
+    [Fact]
+    public void Global_array_filters_reject_unproven_stored_names()
+    {
+        var catalog = PhysicalLabelCatalog(1, automatic: false);
+        var source = catalog.ConfigTables.Single(table => table.Id == "3");
+        var target = catalog.ConfigTables.Single(table => table.Id == "1");
+        catalog.ConfigPages.Single(page => page.Id == "10").WhereSql += " AND global_target_name LIKE '可见%'";
+        catalog.ConfigColumns.Single(column => column.Id == "14").Extra["columnFullName"] =
+            JsonSerializer.SerializeToElement("global_target.id");
+        foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "34" or "38"))
+            Assert.Throws<NotSupportedException>(() => GlobalMultipleRelationTarget.RequireCached(catalog, source, column, target));
+    }
+
+    /// <summary>在既有全局生产链上加入独立显示字段，以便区分物理字段与受管副本。</summary>
     private static MetadataCatalog PhysicalLabelCatalog(int mode,bool automatic)
     {
         var c=Catalog(mode,automatic);c.ConfigColumns.Add(new(){Id="16",ConfigTableId="1",YzProjectId="100",ColumnName="caption",Name="原始标签",LogicalType="string",ColumnLength="100"});c.ConfigPageColumns.Add(new(){Id="1016",ConfigPageId="10",ConfigColumnId="16",YzProjectId="100",IsShow=1,IsEdit=1});foreach(var column in c.ConfigColumns.Where(x=>x.Id is "34" or "38"))column.ControlDetail=column.ControlDetail.Replace("global_target_name","caption",StringComparison.Ordinal);foreach(var column in c.ConfigColumns.Where(x=>x.Id is "35" or "40")){column.ColumnName=column.ColumnName.Replace("global_target_names","captions",StringComparison.Ordinal);column.Extra["columnFullName"]=JsonSerializer.SerializeToElement(column.Id=="35"?"global_source.caption":"selected_global_source.caption");}return c;
