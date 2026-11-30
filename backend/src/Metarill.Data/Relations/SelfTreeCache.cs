@@ -12,7 +12,7 @@ public static class SelfTreeCache
     public static RelationCacheDefinition Compile(MetadataCatalog catalog,string sourceTableId,string controlId)
         =>Compile(catalog,sourceTableId,controlId,null);
 
-    /// <summary>实际自树页包含已声明级联条件时，整条路径参与传播。</summary>
+    /// <summary>实际自树页含级联或已发布的联表条件时，整条路径参与传播。</summary>
     public static bool HasScopedPage(MetadataCatalog catalog,string? pageId)=>HasScopedPage(catalog,pageId,onlySelfTree:false);
 
     /// <summary>单独识别新式叶名条件，以便发布时验证整链 SQL 与所有账属列。</summary>
@@ -23,6 +23,7 @@ public static class SelfTreeCache
         if(pageId is null)return false;
         var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==pageId)??throw Invalid();
         var table=catalog.ConfigTables.Single(item=>item.Id==page.ConfigTableId);
+        if(!onlySelfTree&&GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page).Count>0)return true;
         var fields=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
         return FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName)).Fields
             .Any(field=>CascadeTreeStorageColumns.IsLogicalNameField(table,fields,field)||
@@ -86,7 +87,8 @@ public static class SelfTreeCache
             {
                 var conditionFields=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName)).Fields;
                 var treeNames=MySqlNonRedundantReadCompiler.SelfTreeConditionFields(catalog,target,page,columns,conditionFields);
-                _=AccountScopedCrossCache.CompileRecursive(catalog,source,target,page,globalTreeSource:globalSource,selfTreeFields:treeNames);
+                _=AccountScopedCrossCache.CompileRecursive(catalog,source,target,page,globalTreeSource:globalSource,selfTreeFields:treeNames,
+                    joinedFields:GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page));
                 if(global)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,page,value);
             }
             else if(global)GlobalCrossTableTarget.RequireSelfTreeName(catalog,target,page,value);

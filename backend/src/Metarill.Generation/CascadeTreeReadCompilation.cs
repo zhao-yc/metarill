@@ -103,8 +103,9 @@ internal static class CascadeTreeReadCompilation
             var conditionFields=targetPage.Condition?.Syntax.Fields.Select(field=>target.Columns.Single(column=>column.Source.ColumnName==field))??[];
             if(target.Source.IsRongyu==0&&(targetPage.Scopes.Any(scope=>!Physical(scope.Column))||
                 conditionFields.Any(column=>!Physical(column)&&targetPage.Condition?.CrossFields.Contains(column.Source.ColumnName)!=true&&
-                    targetPage.Condition?.SelfTreeFields.Contains(column.Source.ColumnName)!=true)))
-                return Gap("目标范围必须由已证明的物理列或固定级联路径执行。");
+                    targetPage.Condition?.SelfTreeFields.Contains(column.Source.ColumnName)!=true&&
+                    !(target.IsGlobal&&targetPage.Condition?.JoinedFields.Contains(column.Source.ColumnName)==true))))
+                return Gap("目标范围必须由已证明的物理列、级联路径或固定单值联接执行。");
             var ordering=GenerationModel.ValidateOrderBy(Text(tree,"orderBy",name.Source.ColumnName+" asc"),target.Columns).ToList();
             // 独立联接排序只使用目标页已开放的单值列。排序依赖留在固定读取计划内。
             var joinedOrder = ordering.Select(item => item.Column).Where(column => !Physical(column) &&

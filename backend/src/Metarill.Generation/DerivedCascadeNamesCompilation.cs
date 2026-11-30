@@ -17,8 +17,9 @@ internal static class DerivedCascadeNamesCompilation
         var fields=plan.TargetPage.Scopes.Select(scope=>scope.Column).Concat(plan.TargetPage.Condition?.Syntax.Fields.Select(field=>target.Columns.Single(column=>column.Source.ColumnName==field))??[]).Append(plan.Parent).Append(plan.Key).DistinctBy(column=>column.Source.Id).ToArray();
         if(fields.Any(column=>column.IsJsonArray||!NonRedundantReadCompilation.Physical(model,target,column)&&
             plan.TargetPage.Condition?.CrossFields.Contains(column.Source.ColumnName)!=true&&
-            plan.TargetPage.Condition?.SelfTreeFields.Contains(column.Source.ColumnName)!=true))
-            throw new InvalidOperationException("自树的身份和条件必须为物理标量或固定级联路径。");
+            plan.TargetPage.Condition?.SelfTreeFields.Contains(column.Source.ColumnName)!=true&&
+            !(target.IsGlobal&&plan.TargetPage.Condition?.JoinedFields.Contains(column.Source.ColumnName)==true)))
+            throw new InvalidOperationException("自树身份须为物理标量，条件可使用已发布的级联路径或固定单值联接。");
         // 项目内的树也要用实际页面证明各段名称，否则无法继承全局字典的发布条件。
         if(!target.IsGlobal)
             _=NonRedundantReads.CompilePublishedScalarMatch(model.Catalog,target.Source.Id,plan.TargetPage.Source.Id,plan.Name.Source.ColumnName);

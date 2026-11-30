@@ -52,7 +52,9 @@ public static partial class MySqlNonRedundantReadCompiler
         var (page,condition)=CascadeLabelPage(catalog,target,name.ColumnName,parent.ColumnName,allowSelfTree:true);
         var fields=FixedConditionPlan.Compile(page.WhereSql,members.Select(column=>column.ColumnName)).Fields;
         var selfTreeScoped=fields.Any(field=>CascadeTreeStorageColumns.IsLogicalNameField(target,members,field));
-        var scoped=selfTreeScoped||fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(target,members,field));
+        // 联接归入每一层的固定节点读计划，使不可见祖先失效并保留字典反查。
+        var scoped=selfTreeScoped||fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(target,members,field))||
+            GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page).Count>0;
         if(GlobalCrossTableTarget.Declared(target))
         {
             if(scoped)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,page,name);

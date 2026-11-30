@@ -52,7 +52,7 @@ internal static class CrossTableCacheProof
         var index=Array.FindIndex(levels,level=>Text(level,"key",Text(level,"table",""))==definition.CrossTableLevelKey);
         if(index<0)throw new InvalidOperationException("名称缓存缺少固定跨表层位。");
         var parent=index==0?"":Text(levels[index],"parentField","");
-        return MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,name.ColumnName,parent,allowSelfTree:true,allowJoinedConditions:true);
+        return MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,name.ColumnName,parent,allowSelfTree:true);
     }
 
     /// <summary>完整检查固定链，返回所选层是否为物理字符串名称缓存；不读取业务库或接受SQL。</summary>

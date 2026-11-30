@@ -697,7 +697,9 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(false,true,true,false,"string",true,false,"string","int64")]
     [InlineData(true,false,true,false,"string",true,false,"string")]
     [InlineData(true,true,true,true,"string",true,false,"int64")]
-    public async Task Fixed_cascade_condition_checks_every_self_tree_node(bool global,bool derivedName,bool cache=false,bool globalSource=false,string nameKind="string",bool selfTreeCondition=false,bool globalSelection=false,string? businessKey=null,string? innerKey=null)
+    [InlineData(true,false,false,false,"string",true,false,"string",null,true)]
+    [InlineData(true,true,true,true,"string",true,false,"int64",null,true)]
+    public async Task Fixed_cascade_condition_checks_every_self_tree_node(bool global,bool derivedName,bool cache=false,bool globalSource=false,string nameKind="string",bool selfTreeCondition=false,bool globalSelection=false,string? businessKey=null,string? innerKey=null,bool joinedCondition=false)
     {
         const string ns="Example.FixedSelfTreeNode";
         var catalog=selfTreeCondition?Catalog("scoped_tree",automatic:true):
@@ -791,8 +793,13 @@ public sealed class NonRedundantSelfTreeTests
             }
             catalog.ConfigPageColumns.Add(new(){Id="201211",ConfigPageId="201",ConfigColumnId="211",IsShow=1,IsEdit=0});
         }
+        if(joinedCondition)PublishTreeJoinedCondition(catalog,targetPage);
         RedundantMultiNameCacheTests.Published(catalog);
         var model=GenerationModel.Create(catalog,ns);
+        var consumer=model.Tables.Single(table=>table.Source.Id=="9");
+        var tree=CascadeTreeReadCompilation.Resolve(model,consumer,Assert.Single(consumer.Pages),
+            consumer.Columns.Single(column=>column.Source.Id=="94"));
+        Assert.True(tree.Definition is not null,tree.Reason);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);
         if(cache)
@@ -803,6 +810,7 @@ public sealed class NonRedundantSelfTreeTests
             Assert.Contains("scoped_tree_source",maintenance.MixedTargets);
             Assert.Contains(selfTreeCondition?"scoped_tree_tree":"scoped_tree_country",maintenance.MixedTargets);
             Assert.Contains("node_name",maintenance.MixedSourceColumns["scoped_tree_consumer"]);
+            if(joinedCondition)Assert.Contains("scoped_tree_company",maintenance.MixedTargets);
         }
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-scoped-tree-candidate");
@@ -844,6 +852,17 @@ public sealed class NonRedundantSelfTreeTests
                 Assert.Contains("WITH RECURSIVE",label);
                 Assert.Contains("`node_business_key`",label);
                 Assert.Contains("b.`store_id`",label);
+                if(joinedCondition)
+                {
+                    Assert.True(label.Split(".`availability`",StringSplitOptions.None).Length>=3);
+                    const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+                    var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(stored.GetType().GetProperty("Reverse",hidden)!.GetValue(stored));
+                    var company=Assert.Single(reverse.Cast<object>(),entry=>
+                        entry.GetType().GetProperty("TargetTable")!.GetValue(entry) is "scoped_tree_company");
+                    var fields=Assert.IsAssignableFrom<IReadOnlyDictionary<string,IReadOnlySet<string>>>(
+                        company.GetType().GetProperty("Outputs")!.GetValue(company));
+                    Assert.Contains("availability",fields["node_name"]);
+                }
                 var targetService=await File.ReadAllTextAsync(Path.Combine(generated,"Services/ScopedTreeSourceService.g.cs"));
                 Assert.Contains("[\"node_business_key\"] = entity.NodeBusinessKey",targetService);
                 if(innerKey is not null)
@@ -873,6 +892,11 @@ public sealed class NonRedundantSelfTreeTests
                 Assert.Contains("`scoped_tree_tree`",sql);
                 Assert.Contains(".`store_id`=@",sql);
                 Assert.Contains(global?".`status`":".`merchant_id`=@",sql);
+                if(joinedCondition)
+                {
+                    Assert.True(sql.Split(".`availability`",StringSplitOptions.None).Length>=3);
+                    Assert.Contains(".`availability`",ReadScope(candidate));
+                }
                 Assert.DoesNotContain("限制节点",sql);
                 if(global)
                 {
@@ -897,8 +921,39 @@ public sealed class NonRedundantSelfTreeTests
                     return Assert.IsType<string>(mysql.GetType().GetProperty("Scope",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(mysql));
                 }
             }
+            if(joinedCondition&&cache)
+            {
+                // 独立包编译再次使用冻结的候选、传播和回填目录。
+                var packaged=Path.Combine(directory,"package");
+                new ApplicationPackager().Create(catalog,packaged,ns,NonRedundantApplicationFixture.Root());
+                foreach(var operation in new[]{"restore","build"})
+                    await NonRedundantApplicationFixture.BuildAsync(packaged,operation);
+            }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+    }
+
+    /// <summary>增加独立联表条件，区分原树叶名和实际附加筛选来源。</summary>
+    private static void PublishTreeJoinedCondition(MetadataCatalog catalog,PageMetadata page)
+    {
+        catalog.ConfigTables.Add(new(){Id="8",TableName="scoped_tree_company",IsRongyu=1,
+            Extra=new(){["scopeKind"]=JsonSerializer.SerializeToElement("global")}});
+        catalog.ConfigPages.Add(new(){Id="801",ConfigTableId="8",Name="附加字典"});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="8011",ConfigTableId="8",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="8012",ConfigTableId="8",ColumnName="name",LogicalType="string"},
+            new(){Id="8013",ConfigTableId="8",ColumnName="availability",LogicalType="int32"},
+            new(){Id="8021",ConfigTableId=page.ConfigTableId,ColumnName="organization_id",LogicalType="int64",
+                ControlKind="List",LinkConfigTableId="8",
+                ControlDetail="""{"tableId":"8","pageId":"801","nameField":"name"}"""},
+            new(){Id="8022",ConfigTableId=page.ConfigTableId,ColumnName="organization_available",LogicalType="int32",
+                Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("organization.availability")}}
+        ]);
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="8018012",ConfigPageId="801",ConfigColumnId="8012",IsShow=1},
+            new(){Id="8018013",ConfigPageId="801",ConfigColumnId="8013",IsShow=1}
+        ]);
+        page.WhereSql+=" AND organization_available=1";
     }
 
     /// <summary>在生成夹具中开启唯一业务键，保留来源项目与目标物理主键。</summary>
@@ -997,7 +1052,7 @@ public sealed class NonRedundantSelfTreeTests
     }
     /// <summary>不能把尚未证明的名称用途和目标派生范围落成宽查询或无效物理SQL。</summary>
     [Theory]
-    [InlineData("scopeChangingOverlay")][InlineData("nameCondition")][InlineData("virtualName")][InlineData("conflictingNamePath")][InlineData("derivedTargetCondition")][InlineData("nestedName")]
+    [InlineData("scopeChangingOverlay")][InlineData("nameAccountCondition")][InlineData("virtualName")][InlineData("conflictingNamePath")][InlineData("derivedTargetCondition")][InlineData("nestedName")]
     public void Rejects_unproven_name_dependencies_and_derived_target_scope(string kind)
     {
         var catalog=Catalog("nr_tree");
@@ -1013,7 +1068,8 @@ public sealed class NonRedundantSelfTreeTests
                 .Extra["controlDetail"]=JsonSerializer.SerializeToElement(overlay.ToJsonString());
             catalog.ConfigPages.Single(page=>page.Id=="201").OrderBy="tree_name asc";
         }
-        if(kind=="nameCondition")catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql+=" AND tree_name='隐藏'";
+        // 叶名可用于固定条件，账号等值仍须匹配来源的真实物理归属列。
+        if(kind=="nameAccountCondition")catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql+=" AND tree_name=@current_store_id";
         if(kind=="virtualName")catalog.ConfigColumns.Single(column=>column.Id=="26").IsVirtualColumn=1;
         if(kind=="conflictingNamePath")catalog.ConfigColumns.Single(column=>column.Id=="26").Extra["columnFullName"]=JsonSerializer.SerializeToElement("other.name");
         if(kind=="derivedTargetCondition")
