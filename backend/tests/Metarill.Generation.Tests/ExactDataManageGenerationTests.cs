@@ -311,6 +311,13 @@ public sealed class ExactDataManageGenerationTests
                     Assert.Contains("ValidateParents201Async(request.ParentId,actor,cancellationToken,locking:false)",code);
                     Assert.Contains("ValidateParents201Async(parentId,actor,cancellationToken,locking:currentRead)",code);
                     Assert.Contains("ValidateParents202Async(request.ParentId, actor, cancellationToken, locking: false)",code);
+                    var start=code.IndexOf(" ReadAgentRecord201Async(",StringComparison.Ordinal);
+                    Assert.True(start>=0);
+                    var end=code.IndexOf("\n    }",start,StringComparison.Ordinal);
+                    var agentRead=code[start..end];
+                    Assert.Contains("InReadSnapshotAsync",agentRead);
+                    Assert.Contains("ValidateParents201Async(parentId,actor,cancellationToken,locking:false)",agentRead);
+                    Assert.Contains("return await Scope201(",agentRead);
                 }
                 if(projectTreeParent)
                     Assert.Matches("CompileGlobalExactSingleCandidate\\(\"4\",\"402\"[^\\r\\n]+projectBusinessRows:true\\)",code);

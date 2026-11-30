@@ -438,8 +438,18 @@ public sealed class RuleProbeController:ControllerBase
     private sealed class Authorization(RuntimeActor actor,string expectedPage="101"):IRuntimeAuthorization
     {
         internal string Operation="update",LastScope="",LastButtonScope="";internal bool Allow=true;internal int CurrentCalls;
+        internal string? ParentPage;internal bool AllowParent=true;
         public RuntimeActor RequireActor()=>actor;
-        public void RequirePagePermission(string page,string operation){Assert.Equal(expectedPage,page);if(!Allow||operation!=Operation)throw new UnauthorizedAccessException("未授其它操作。");}
+        public void RequirePagePermission(string page,string operation)
+        {
+            if(page==ParentPage&&operation=="list")
+            {
+                if(!AllowParent)throw new UnauthorizedAccessException("未授父字典查询权。");
+                return;
+            }
+            Assert.Equal(expectedPage,page);
+            if(!Allow||operation!=Operation)throw new UnauthorizedAccessException("未授其它操作。");
+        }
         public void RequireButtonPermission(string page,string button){Assert.Equal(expectedPage,page);Assert.Equal("86000",button);if(!Allow)throw new UnauthorizedAccessException();}
         /// <summary>当前授权替身验证事务传递；不冒充正式角色锁或并发撤权。</summary>
         public Task RequireButtonCurrentAsync(string page,string button,RuntimeActor current,DbTransaction transaction,CancellationToken cancellationToken=default){Assert.Equal(actor,current);Assert.NotNull(transaction.Connection);RequireButtonPermission(page,button);CurrentCalls++;return Task.CompletedTask;}
