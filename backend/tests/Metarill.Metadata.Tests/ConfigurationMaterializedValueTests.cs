@@ -1978,6 +1978,65 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.True(await Save(RecordMutationOperation.Update, change));
     }
 
+    /// <summary>改名使用真实旧表名迁移候选表单槽，值文字、扁平路径和历史明细保持。</summary>
+    [Theory]
+    [InlineData("List", false)]
+    [InlineData("SelectPage", false)]
+    [InlineData("MultiSelectPage", false)]
+    [InlineData("MultiCheckBoxDatabase", false)]
+    [InlineData("MultiCheckBoxDatabase", true)]
+    public async Task Relation_form_table_rename_updates_only_its_nested_slots(string kind, bool legacy)
+    {
+        using var f = new Fixture();
+        const string previousName = "actual_table";
+        const string currentName = "renamed_table";
+        const string oldCondition = "score >= @formParameters.actualTable.storeRank AND score>@formParameters.storeRank AND name='@formParameters.actualTable.storeRank'";
+        const string newCondition = "score >= @formParameters.renamedTable.storeRank AND score>@formParameters.storeRank AND name='@formParameters.actualTable.storeRank'";
+        string Detail(string where) => legacy ? $"旧标题;复选; {where} ; name DESC" :
+            JsonSerializer.Serialize(new { pageId = "32", whereSql = where, buttonText = "@formParameters.actualTable.storeRank" });
+        f.Get("config_column", 20)["control_kind"] = kind;
+        f.Get("config_column", 20)["control_detail"] = Detail(oldCondition);
+        f.Get("config_page_column", 40)["control_detail"] = Detail(oldCondition);
+        f.Add("config_page_column", Row(("id", 41L), ("yz_project_id", 1L), ("config_column_id", 20L),
+            ("config_page_id", 30L), ("control_detail", Detail(oldCondition)), ("delete_no", DateTime.UtcNow)));
+        f.Add("config_column", Row(("id", 21L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "other_relation_id"), ("control_kind", kind), ("control_detail", Detail(oldCondition))));
+        f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("delete_no", DateTime.UtcNow)));
+        f.Add("config_page_column", Row(("id", 44L), ("yz_project_id", 1L), ("config_column_id", 20L),
+            ("config_page_id", 36L), ("control_detail", Detail(oldCondition))));
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var page = f.Registry.Platform.ConfigPages.First(candidate => candidate.ConfigTableId == "6191080026669056").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        Task<bool> Rename(bool failAtEnd = false) => f.Session.InTransactionAsync(async () =>
+        {
+            var original = new Dictionary<string, object?> { ["table_name"] = previousName, ["is_rongyu"] = 1 };
+            var current = new Dictionary<string, object?>(original) { ["table_name"] = currentName };
+            var patch = new Dictionary<string, object?> { ["table_name"] = currentName };
+            await guard.BeforeWriteAsync(new(page, "config_table", RecordMutationOperation.Update, 10L, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_table", 10L, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_table", 10L, patch));
+            if (failAtEnd) throw new InvalidOperationException("模拟保存末段失败");
+            return true;
+        });
+        var before = f.Snapshot();
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Rename(failAtEnd: true));
+        Assert.Equal("模拟保存末段失败", failure.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.True(await Rename());
+        Assert.Equal(currentName, f.Get("config_page", 30)["config_table_table_name"]);
+        Assert.Equal(Detail(newCondition), f.Get("config_column", 20)["control_detail"]);
+        Assert.Equal(Detail(newCondition), f.Get("config_page_column", 40)["control_detail"]);
+        Assert.Equal(Detail(oldCondition), f.Get("config_page_column", 41)["control_detail"]);
+        Assert.Equal(Detail(oldCondition), f.Get("config_page_column", 44)["control_detail"]);
+        Assert.Equal(Detail(oldCondition), f.Get("config_column", 21)["control_detail"]);
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

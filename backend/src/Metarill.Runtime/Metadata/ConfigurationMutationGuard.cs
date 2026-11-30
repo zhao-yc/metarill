@@ -85,6 +85,16 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             throw new InvalidOperationException("缺少同事务的表配置存储模式快照，请重新生成平台服务。");
         if (!Equals(original, current))
             throw new ArgumentException("配置表首次保存后不能修改冗余模式，请新建配置表");
+        if (validation.SubmittedFields.Contains("table_name"))
+        {
+            if (!validation.OriginalScopeValues.ContainsKey("table_name") || !validation.ScopeValues.ContainsKey("table_name"))
+                throw new InvalidOperationException("缺少同事务的原表名快照，请重新生成平台服务。");
+            var oldName = SqlRowStore.Text(validation.OriginalScopeValues, "table_name");
+            var newName = SqlRowStore.Text(validation.ScopeValues, "table_name");
+            MetadataValidation.RequireIdentifier(newName);
+            return ConfigurationRelationFormReferences.RenameOwnerSlotsAsync(store,
+                long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, oldName, newName, cancellationToken);
+        }
         return Task.CompletedTask;
     }
 

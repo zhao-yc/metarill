@@ -68,11 +68,34 @@ public sealed class FixedConditionPlan
     /// <summary>仅为配置引用检查提取语法变量。结果没有字段绑定，不能用于执行查询。</summary>
     public static IReadOnlyList<string> ReadVariableReferences(string definition) => VariableNames(ParseTerms(definition, null));
 
-    /// <summary>引用扫描和发布编译共享同一语法及长度限制。</summary>
-    private static IReadOnlyList<FixedConditionTerm> ParseTerms(string? definition, IReadOnlyDictionary<string,string>? fields)
+    /// <summary>按原语法仅替换变量节点，保留空格、操作符及字符串字面量。</summary>
+    public static string RewriteVariableReferences(string definition, Func<string, string> rewrite)
     {
-        var text=definition??"";if(text.Length>32768)throw new ArgumentException("固定条件定义过长。");
-        return new Parser(text,fields).Parse();
+        var changes = new List<(int Start, int Length, string Value)>();
+        _ = ParseTerms(definition, null, (start, variable) =>
+        {
+            var replacement = rewrite(variable);
+            if (replacement != variable) changes.Add((start, variable.Length, replacement));
+        });
+        if (changes.Count == 0) return definition;
+        var result = new StringBuilder(definition);
+        for (var index = changes.Count - 1; index >= 0; index--)
+        {
+            var (start, length, value) = changes[index];
+            result.Remove(start, length).Insert(start, value);
+        }
+        if (result.Length > MaximumLength) throw new InvalidOperationException("替换变量后的固定条件定义过长。");
+        return result.ToString();
+    }
+
+    private const int MaximumLength = 32768;
+
+    /// <summary>引用扫描和发布编译共享同一语法及长度限制。</summary>
+    private static IReadOnlyList<FixedConditionTerm> ParseTerms(string? definition, IReadOnlyDictionary<string,string>? fields,
+        Action<int, string>? onVariable = null)
+    {
+        var text=definition??"";if(text.Length>MaximumLength)throw new ArgumentException("固定条件定义过长。");
+        return new Parser(text,fields,onVariable).Parse();
     }
 
     /// <summary>仅收集实际变量节点，字符串中同名文字不形成引用。</summary>
@@ -81,7 +104,7 @@ public sealed class FixedConditionPlan
             .Select(value=>value.Text).Distinct(StringComparer.Ordinal).ToArray());
 
     /// <summary>按词法边界读取，字符串中的AND和逗号不参与拆分；括号只分组AND，不执行其它语法。</summary>
-    private sealed class Parser(string text,IReadOnlyDictionary<string,string>? fields)
+    private sealed class Parser(string text,IReadOnlyDictionary<string,string>? fields,Action<int,string>? onVariable)
     {
         private int position;
         private readonly List<FixedConditionTerm> terms=[];
@@ -154,7 +177,8 @@ public sealed class FixedConditionPlan
             if(Take('@'))
             {
                 var start=position;PlainIdentifier();while(position<text.Length&&text[position]=='.'){position++;PlainIdentifier();}
-                return new(FixedConditionValueKind.Variable,text[start..position]);
+                var variable=text[start..position];onVariable?.Invoke(start,variable);
+                return new(FixedConditionValueKind.Variable,variable);
             }
             if(Word("NULL"))return new(FixedConditionValueKind.Null,"");
             if(Word("TRUE"))return new(FixedConditionValueKind.Boolean,"true");

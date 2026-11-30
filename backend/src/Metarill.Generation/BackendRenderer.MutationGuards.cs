@@ -62,7 +62,7 @@ internal static partial class BackendRenderer
         var platformColumn = model.Catalog.YzProjectId == "1608097412978577409"
             && table.Source.Id == "6217714881724416" && table.Source.TableName == "config_column";
         var columns = table.Columns.Where(column => SecurityValueNames.Contains(column.Source.ColumnName)
-            || platformTableConfig && column.Source.ColumnName == "is_rongyu"
+            || platformTableConfig && column.Source.ColumnName is ("is_rongyu" or "table_name")
             || platformPageConfig && column.Source.ColumnName == "type"
             || platformPageColumn && column.Source.ColumnName is ("config_page_id" or "config_column_id" or "is_in_grid" or "is_in_edit")
             || platformColumn && column.Source.ColumnName is ("config_table_id" or "column_name" or "is_virtual_column" or "control_kind" or "is_join_column"))

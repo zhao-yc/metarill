@@ -394,7 +394,7 @@
     },
     {
       "path": "Services/ConfigTableService.g.cs",
-      "sha256": "d12f126dbe4c8a6d167f6e7e24cad7340df2bd4bf25c4a8dfafa6f9e18b6e641"
+      "sha256": "5a36148f7602915312f37112a43507eedf0ae4fa8bc97788ec74788656fc21d4"
     },
     {
       "path": "Services/SysAgentGrantService.g.cs",
