@@ -25,6 +25,21 @@ internal static partial class BackendRenderer
         page.DeclaredWritable.Any(item=>item.Source.Id==column.Source.Id)&&model.Catalog.ConfigPageColumns.Any(field=>
             field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id&&(field.IsRequired==1||GenerationModel.Enabled(field.Extra,"isMust")));
 
+    /// <summary>校验规则只能使用同一页面已发布的非冗余结果字段。</summary>
+    private static bool HasRequiredProjection(GenerationModel model,TableModel table,PageModel page,ColumnModel column) =>
+        table.Source.IsRongyu==0&&NonRedundantReadCompilation.Requires(model,table)&&
+        NonRedundantReadCompilation.ForPage(model,table,page).Outputs.Any(output=>output.Storage==column.Source.ColumnName);
+
+    /// <summary>级联路径即使只存末级，页面必填也按已发布的逻辑层位校验。</summary>
+    private static bool UsesRequiredCrossReceipt(GenerationModel model,TableModel table,PageModel page,ColumnModel column)
+    {
+        if(!NonRedundantCrossParentCompilation.IsSlot(model,table,column))return false;
+        if(!CrossTableWriteCompilation.ForService(model,table,page).Any(plan=>plan.Levels.Any(level=>level.Id.Source.Id==column.Source.Id))||
+            !HasRequiredProjection(model,table,page,column))
+            throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+column.Source.ColumnName);
+        return true;
+    }
+
     /// <summary>已发布的显示规则只读取可证明的实体字段或非冗余页面投影。</summary>
     private static RequiredVisibilityPlan? RequiredVisibility(GenerationModel model,TableModel table,PageModel page,ColumnModel column)
     {
@@ -37,7 +52,7 @@ internal static partial class BackendRenderer
         var bindings=new Dictionary<string,ColumnModel>(StringComparer.Ordinal);
         var objectRoots=new HashSet<string>(StringComparer.Ordinal);
         var preparedFields=new HashSet<string>(StringComparer.Ordinal);
-        var usesReceipt=false;
+        var usesReceipt=UsesRequiredCrossReceipt(model,table,page,column);
         foreach(var path in rule.Fields)
         {
             var segments=path.Split('.');
@@ -48,14 +63,10 @@ internal static partial class BackendRenderer
             if(field is null||field.Source.IsVirtualColumn!=0||
                 ManagerCredentialCompilation.IsCredential(table,field)||ExactDataManageValues.IsSensitiveField(field.Source.ColumnName))
                 throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
-            var crossSlot=NonRedundantCrossParentCompilation.IsSlot(model,table,field);
-            if(crossSlot||!NonRedundantReadCompilation.Physical(model,table,field))
+            if(UsesRequiredCrossReceipt(model,table,page,field))usesReceipt=true;
+            else if(!NonRedundantReadCompilation.Physical(model,table,field))
             {
-                // 稀疏祖先 ID 虽有物理列，选择末级时前面的原始槽为空。规则只能使用本页已证明的实际路径。
-                if(table.Source.IsRongyu!=0||!NonRedundantReadCompilation.Requires(model,table)||
-                    crossSlot&&!CrossTableWriteCompilation.ForService(model,table,page)
-                        .Any(plan=>plan.Levels.Any(level=>level.Id.Source.Id==field.Source.Id))||
-                    !NonRedundantReadCompilation.ForPage(model,table,page).Outputs.Any(output=>output.Storage==field.Source.ColumnName))
+                if(!HasRequiredProjection(model,table,page,field))
                     throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
                 usesReceipt=true;
             }
@@ -136,14 +147,17 @@ internal static partial class BackendRenderer
         var result=new StringBuilder();
         foreach(var column in page.Writable)
         {
-            if(RequiredVisibility(model,table,page,column) is not { UsesReceipt:true } rule)continue;
+            if(!IsPageRequired(model,page,column))continue;
+            var rule=RequiredVisibility(model,table,page,column);
+            if(rule is not { UsesReceipt:true }&&!UsesRequiredCrossReceipt(model,table,page,column))continue;
             if(result.Length==0)
                 result.AppendLine($"        var requiredReceipt = {RoleResult(model,table,page,operation)};");
             var value=$"requiredReceipt.{column.Property}";
             var missing=column.IsJsonArray
                 ? $"{value} is not {{ ValueKind: JsonValueKind.Array }} || {value}.Value.GetArrayLength()==0"
                 : RequiredMissing(column,value);
-            result.AppendLine($"        if ({rule.Name}(requiredReceipt) && ({missing})) throw BusinessRuleException.RequiredField({Literal(RequiredFieldName(column))});");
+            var condition=rule is null ? missing : $"{rule.Name}(requiredReceipt) && ({missing})";
+            result.AppendLine($"        if ({condition}) throw BusinessRuleException.RequiredField({Literal(RequiredFieldName(column))});");
         }
         return result.ToString();
     }

@@ -877,9 +877,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             // 数据库NOT NULL只拒绝null；原页面必填另拒绝空白文本或空多选。
             var condition=required ? RequiredMissing(column,$"entity.{column.Property}") : $"entity.{column.Property} is null";
             var visibility=required ? RequiredVisibility(model,table,page,column) : null;
-            if(visibility is { UsesReceipt:true })
+            if(visibility is { UsesReceipt:true }||required&&UsesRequiredCrossReceipt(model,table,page,column))
             {
-                // 依赖非冗余名称的页面规则延迟到写后，物理 NOT NULL 仍在写前检查。
+                // 依赖非冗余投影的页面规则延迟到写后，物理 NOT NULL 仍在写前检查。
                 if(column.Source.IsDbNotNull!=1)continue;
                 condition=$"entity.{column.Property} is null";
             }

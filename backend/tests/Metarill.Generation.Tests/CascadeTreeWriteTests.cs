@@ -13,7 +13,70 @@ public sealed class CascadeTreeWriteTests
     [InlineData(true,"countryId","CN-001","CN-002")]
     public async Task Conditional_required_uses_cross_table_ancestor_keys(bool text,string field,string matching,string other)
     {
-        const string ns="Example.RequiredCrossSlot";
+        var catalog=RequiredCrossCatalog(text);
+        var name=catalog.ConfigColumns.Single(item=>item.Id=="22");
+        name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
+        {
+            conditions=new[] { new { field, @operator="eq", value=matching } }
+        });
+        var config=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId=="201"&&item.ConfigColumnId==name.Id);
+        config.IsEdit=config.IsRequired=1;
+        object Key(string value)=>text?value:long.Parse(value,System.Globalization.CultureInfo.InvariantCulture);
+        var row=new RequiredCrossRow(21,Key(matching),text?"307":307L,Key(text?"Place-A":"402"));
+        await WithRequiredCrossTransport(catalog,()=>row,async fixture=>
+        {
+            await AssertRequiredCrossFailure(fixture,row.Id,"name");
+            Assert.Equal(1,fixture.Transport.Rollbacks);
+            Assert.Equal(0,fixture.Transport.Commits);
+            row=row with{Country=Key(other)};
+            await fixture.Update("""{"id":"21"}""");
+            Assert.Equal(1,fixture.Transport.Commits);
+        });
+    }
+
+    /// <summary>明确设为必填的祖先保留原回显规则，局部更新时使用已保存路径，空路径仍拒绝。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(true,true)]
+    public async Task Required_cross_table_ancestor_accepts_an_existing_path(bool text,bool conditional)
+    {
+        var catalog=RequiredCrossCatalog(text);
+        var country=new ColumnMetadata{Id="27",ConfigTableId="2",ColumnName="country_id",Name="国家",
+            LogicalType=text?"string":"int64",LinkConfigTableId="3",ColumnLength=text?"50":""};
+        if(conditional)
+            country.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(
+                new {conditions=new[]{new {field="name",@operator="eq",value="可见"}}});
+        catalog.ConfigColumns.Add(country);
+        catalog.ConfigPageColumns.Add(new(){Id="20127",ConfigPageId="201",ConfigColumnId=country.Id,IsEdit=1,IsRequired=1});
+        var row=new RequiredCrossRow(21,text?"CN-001":11L,text?"307":307L,text?"Place-A":402L,"可见");
+        await WithRequiredCrossTransport(catalog,()=>row,async fixture=>
+        {
+            // 记录只保存了末级，更新没有提交关系字段，仍可满足祖先必填。
+            await fixture.Update("""{"id":"21"}""");
+            Assert.Equal(1,fixture.Transport.Commits);
+            Assert.Equal(0,fixture.Transport.Rollbacks);
+            row=new(22,null,null,null,"可见");
+            fixture.Add("RequiredslotSource",new Dictionary<string,object?>
+                { ["Id"]=row.Id,["YzProjectId"]=catalog.YzProjectId,["Name"]=row.Name });
+            await AssertRequiredCrossFailure(fixture,row.Id,"国家");
+            Assert.Equal(1,fixture.Transport.Rollbacks);
+            Assert.Equal(1,fixture.Transport.Commits);
+            if(conditional)
+            {
+                row=new(23,null,null,null,"隐藏");
+                fixture.Add("RequiredslotSource",new Dictionary<string,object?>
+                    { ["Id"]=row.Id,["YzProjectId"]=catalog.YzProjectId,["Name"]=row.Name });
+                await fixture.Update("""{"id":"23"}""");
+                Assert.Equal(2,fixture.Transport.Commits);
+            }
+        });
+    }
+
+    private sealed record RequiredCrossRow(long Id,object? Country,object? Area,object? Leaf,string? Name=null);
+
+    /// <summary>共用同一份三层候选元数据，另测真实文本业务键。</summary>
+    private static MetadataCatalog RequiredCrossCatalog(bool text)
+    {
         var catalog=CrossTableReadTests.Catalog("requiredslot",text?"string":"int64");
         catalog.ConfigTables.Single(item=>item.Id=="2").IsRongyu=0;
         var relation=catalog.ConfigColumns.Single(item=>item.Id=="25");
@@ -27,13 +90,14 @@ public sealed class CascadeTreeWriteTests
                 key.ColumnLength="50";
             }
         }
-        var name=catalog.ConfigColumns.Single(item=>item.Id=="22");
-        name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
-        {
-            conditions=new[] { new { field, @operator="eq", value=matching } }
-        });
-        var config=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId=="201"&&item.ConfigColumnId==name.Id);
-        config.IsEdit=config.IsRequired=1;
+        return catalog;
+    }
+
+    /// <summary>执行实际生成服务。离线替身分别提供物理源行及固定 SQL 的逻辑路径投影。</summary>
+    private static async Task WithRequiredCrossTransport(MetadataCatalog catalog,Func<RequiredCrossRow> selected,
+        Func<SharedExcelReadTransport,Task> exercise)
+    {
+        const string ns="Example.RequiredCrossSlot";
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-required-cross-slot");
         var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
@@ -45,45 +109,46 @@ public sealed class CascadeTreeWriteTests
             var plan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(service.GetField("ReadPlan201",
                 System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic)!.GetValue(null));
             using var fixture=new SharedExcelReadTransport(assembly,ns,"RequiredslotSource",mysqlDialect:true);
-            object Key(string value)=>text?value:long.Parse(value,System.Globalization.CultureInfo.InvariantCulture);
-            var leaf=Key(text?"Place-A":"402");
+            var original=selected();
             fixture.Add("RequiredslotSource",new Dictionary<string,object?>
             {
-                ["Id"]=21L,["YzProjectId"]=catalog.YzProjectId,["PlaceId"]=leaf
+                ["Id"]=original.Id,["YzProjectId"]=catalog.YzProjectId,["PlaceId"]=original.Leaf,["Name"]=original.Name
             });
-            var ancestor=Key(matching);
             fixture.Transport.QueryRows=(sql,parameters)=>
             {
+                var selectedRow=selected();
                 Assert.Contains("FROM `requiredslot_source`",sql);
                 Assert.EndsWith(" FOR SHARE",sql);
                 Assert.DoesNotContain("b.`country_id` AS `country_id`",sql);
-                Assert.Contains(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>Equals(21L,parameter.Value));
+                Assert.Contains(parameters.Cast<System.Data.Common.DbParameter>(),parameter=>Equals(selectedRow.Id,parameter.Value));
                 var row=new Dictionary<string,object?>(StringComparer.Ordinal);
                 foreach(var output in plan.OutputTypes.Keys)
-                    row.Add(output,output switch{"id"=>21L,"country_id"=>ancestor,"area_id"=>text?"307":307L,"place_id"=>leaf,_=>null});
+                    row.Add(output,output switch{"id"=>selectedRow.Id,"country_id"=>selectedRow.Country,
+                        "area_id"=>selectedRow.Area,"place_id"=>selectedRow.Leaf,"name"=>selectedRow.Name,_=>null});
                 foreach(System.Text.RegularExpressions.Match validity in System.Text.RegularExpressions.Regex.Matches(sql,@" AS `(?<alias>metarill_cross_valid_\d+)`"))
                     row.Add(validity.Groups["alias"].Value,1L);
                 // 仅末级有物理值，祖先由实际详情 SQL 投影；检测把原始空槽误当成祖先的回归。
                 foreach(System.Text.RegularExpressions.Match slot in System.Text.RegularExpressions.Regex.Matches(sql,@"b\.`(?<slot>\w+)` AS `(?<alias>metarill_cross_input_\d+)`"))
-                    row.Add(slot.Groups["alias"].Value,slot.Groups["slot"].Value=="place_id"?leaf:null);
+                    row.Add(slot.Groups["alias"].Value,slot.Groups["slot"].Value=="place_id"?selectedRow.Leaf:null);
                 var projection=new System.Data.DataTable();
                 foreach(var column in row.Keys)projection.Columns.Add(column,typeof(object));
                 projection.Rows.Add(row.Values.Select(value=>value??DBNull.Value).ToArray());
                 return projection;
             };
-            var failure=await Record.ExceptionAsync(()=>fixture.Update("""{"id":"21"}"""));
-            if(failure is not Metarill.Core.Contracts.BusinessRuleException required)Assert.Fail($"实际保存结果不符：{failure}");
-            else Assert.Equal("name",required.RequiredFieldName);
-            Assert.Equal(1,fixture.Transport.Rollbacks);
-            Assert.Equal(0,fixture.Transport.Commits);
-            ancestor=Key(other);
-            await fixture.Update("""{"id":"21"}""");
-            Assert.Equal(1,fixture.Transport.Commits);
+            await exercise(fixture);
         }
         finally
         {
             if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);
         }
+    }
+
+    /// <summary>校验实际拒绝原因，避免把其它写入错误当成必填命中。</summary>
+    private static async Task AssertRequiredCrossFailure(SharedExcelReadTransport fixture,long id,string field)
+    {
+        var failure=await Record.ExceptionAsync(()=>fixture.Update(JsonSerializer.Serialize(new{id=id.ToString(System.Globalization.CultureInfo.InvariantCulture)})));
+        if(failure is not Metarill.Core.Contracts.BusinessRuleException required)Assert.Fail($"实际保存结果不符：{failure}");
+        else Assert.Equal(field,required.RequiredFieldName);
     }
 
     /// <summary>非冗余名称使用写后投影。自树用公开更新入口读实际候选名，缺失必填值时回滚。</summary>
