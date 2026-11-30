@@ -732,7 +732,7 @@ public static partial class MySqlNonRedundantReadCompiler
         if(candidates.Length!=1)throw new NotSupportedException("级联多值名称要求每级唯一且无父参数的可读页面。");
         var (chosen,syntax)=candidates[0];
         var treeNames=allowSelfTree?SelfTreeConditionFields(catalog,target,chosen,columns,syntax.Fields):null;
-        var scopedFields=target.IsRongyu==1?ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,target,chosen):
+        var scopedFields=target.IsRongyu==1?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,chosen):
             PublishedCascadeJoinedFields(catalog,target,chosen);
         return(chosen,CascadeScopeCondition(target,storage,columns,syntax,selfTreeFields:treeNames,joinedFields:scopedFields));
     }

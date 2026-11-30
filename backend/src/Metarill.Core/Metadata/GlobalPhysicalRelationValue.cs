@@ -8,6 +8,36 @@ public static class GlobalPhysicalRelationValue
 {
     /// <summary>只认可所属目标表的非凭据物理标量；数组、文件、虚拟值及已有联接缓存均拒绝。</summary>
     public static bool IsScalar(MetadataStoragePlan storage,TableMetadata target,ColumnMetadata column)=>column.ConfigTableId==target.Id&&storage.IsPhysical(column)&&column.IsVirtualColumn==0&&!(column.Extra.TryGetValue("isJoinColumn",out var cached)&&(cached.ValueKind==JsonValueKind.True||cached.ToString()=="1"))&&!ExactDataManageValues.IsSensitiveField(column.ColumnName)&&column.ControlKind is not("FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList" or "CascadeTree")&&column.LogicalType is not("json" or "binary");
+    /// <summary>固定筛选可读取已发布的物理名称副本，账号和父参数仍由各自的真实归属列绑定。</summary>
+    public static IReadOnlySet<string> StoredPageConditionFields(MetadataCatalog catalog,TableMetadata target,PageMetadata page)
+    {
+        var result=new HashSet<string>(StringComparer.Ordinal);
+        if(target.IsRongyu!=1||target.YzProjectId!=catalog.YzProjectId||page.ConfigTableId!=target.Id||
+            page.YzProjectId!=catalog.YzProjectId||string.IsNullOrWhiteSpace(page.WhereSql))
+            return result;
+        var storage=MetadataStoragePolicy.ForTable(catalog,target);
+        var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
+        // 物理性取存储计划，发布身份须核对目录原字段，不能使用存储快照的副本对象。
+        var caches=columns.Where(column=>storage.IsPhysical(column)&&column.Extra.TryGetValue("isJoinColumn",out var flag)&&
+            (flag.ValueKind==JsonValueKind.True||flag.ToString()=="1")).ToDictionary(column=>column.ColumnName,StringComparer.Ordinal);
+        if(caches.Count==0)return result;
+        var syntax=FixedConditionPlan.Compile(page.WhereSql,RelationStorageColumns.Expand(target,columns).Select(column=>column.ColumnName));
+        var global=GlobalCrossTableTarget.Declared(target);
+        foreach(var term in syntax.Terms.Where(term=>term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable)))
+        {
+            if(!caches.TryGetValue(term.Field,out var field))continue;
+            if(global)
+            {
+                if(!IsPublishedScalar(catalog,storage,target,field))
+                    throw new NotSupportedException("全局固定筛选的名称副本缺少已发布的单值来源。");
+                result.Add(term.Field);
+            }
+            else if(ProjectScopedSingleRelationTarget.IsStoredConditionCache(catalog,target,field))
+                result.Add(term.Field);
+        }
+        return result;
+    }
+
     /// <summary>保留已有的整数名称副本证明入口。</summary>
     public static bool IsPublishedIntegerCache(MetadataCatalog catalog,MetadataStoragePlan storage,TableMetadata target,ColumnMetadata column)
         =>column.LogicalType is "int32" or "int64"&&IsPublishedTypedCache(catalog,storage,target,column);

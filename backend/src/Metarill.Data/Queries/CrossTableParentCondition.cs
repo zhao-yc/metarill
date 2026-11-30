@@ -46,7 +46,7 @@ public static class CrossTableParentCondition
             selfTreeFields?.Contains(column.ColumnName)!=true)
             .ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.Ordinal);
         var types=new Dictionary<string,string>(physical,StringComparer.Ordinal);
-        var stored=ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,table,page);
+        var stored=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
         foreach(var column in storage.PhysicalColumns.Where(column=>stored.Contains(column.ColumnName)))
             types.TryAdd(column.ColumnName,column.LogicalType);
         if(allowLogical&&table.IsRongyu==0)

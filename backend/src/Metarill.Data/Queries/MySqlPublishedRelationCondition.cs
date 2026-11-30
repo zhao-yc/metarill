@@ -141,7 +141,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var physical=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id&&GlobalPhysicalRelationValue.IsScalar(storage,table,column))
             .ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.OrdinalIgnoreCase);
         if(allowStoredConditionCaches)
-            foreach(var field in ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,table,page))
+            foreach(var field in GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page))
                 physical.Add(field,storage.PhysicalColumns.Single(column=>column.ColumnName==field).LogicalType);
         // 普通父的项目已绑定在联接范围中，固定条件只登记需独立重算的真实业务字段。
         var definition=projectParent?GlobalSingleRelationTarget.ProjectParentConstants(page,physical.Keys):page.WhereSql;

@@ -198,23 +198,6 @@ public static class ProjectScopedSingleRelationTarget
         return true;
     }
 
-    /// <summary>项目内冗余页的固定条件可读取已验证的物理名称副本。请求变量仍须由原归属列绑定。</summary>
-    public static IReadOnlySet<string> StoredPageConditionFields(MetadataCatalog catalog,TableMetadata target,PageMetadata page)
-    {
-        var result=new HashSet<string>(StringComparer.Ordinal);
-        if(target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target)||target.YzProjectId!=catalog.YzProjectId||
-            page.ConfigTableId!=target.Id||page.YzProjectId!=catalog.YzProjectId||string.IsNullOrWhiteSpace(page.WhereSql))
-            return result;
-        var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        var fields=storage.PhysicalColumns.ToDictionary(column=>column.ColumnName,StringComparer.Ordinal);
-        var syntax=FixedConditionPlan.Compile(page.WhereSql,RelationStorageColumns.Expand(target,
-            catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id)).Select(column=>column.ColumnName));
-        foreach(var term in syntax.Terms)
-            if(term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable)&&
-                fields.TryGetValue(term.Field,out var field)&&IsStoredConditionCache(catalog,target,field))
-                result.Add(term.Field);
-        return result;
-    }
 
     /// <summary>原冗余字典条件读取持久副本。沿声明的单值路径证明终点，避免凭据被联接别名掩盖。</summary>
     public static bool IsStoredConditionCache(MetadataCatalog catalog,TableMetadata target,ColumnMetadata column)

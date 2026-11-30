@@ -12,6 +12,106 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class GlobalCrossCachedTargetGenerationTests
 {
+    /// <summary>全局层条件直接读取已发布的名称副本，覆盖首、中、末层和按来源行回填。</summary>
+    [Theory]
+    [InlineData(0,0,false)]
+    [InlineData(1,1,false)]
+    [InlineData(1,2,true)]
+    public async Task Global_stored_cross_condition_is_kept_in_reads_and_maintenance(int mode,int role,bool account)
+    {
+        const string application="Example.GlobalStoredCrossCondition";
+        var catalog=GlobalCrossCachedTargetFixture.Create(mode,role,"string","int64");
+        var target=catalog.ConfigPages.Single(page=>page.Id=="10");
+        var source=catalog.ConfigPages.Single(page=>page.Id=="30");
+        target.WhereSql+=" AND lookup_name LIKE '可选%'";
+        if(account)
+        {
+            catalog.ConfigColumns.AddRange([
+                new(){Id="166",ConfigTableId="1",YzProjectId="100",ColumnName="store_id",LogicalType="int64"},
+                new(){Id="366",ConfigTableId="3",YzProjectId="100",ColumnName="store_id",LogicalType="int64"}
+            ]);
+            target.WhereSql+=" AND store_id=@current_store_id";
+            source.WhereSql+=" AND store_id=@current_store_id";
+        }
+
+        var model=GenerationModel.Create(catalog,application);
+        var table=model.Tables.Single(item=>item.Source.Id=="3");
+        var page=Assert.Single(table.Pages);
+        var control=table.Columns.Single(column=>column.Source.Id=="334");
+        var proof=CrossTableWriteCompilation.Resolve(model,table,page,control);
+        Assert.True(proof.Definition is not null,proof.Reason);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var before=JsonSerializer.Serialize(catalog);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-global-stored-cross-condition");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,generated,application);
+            var code=await File.ReadAllTextAsync(Path.Combine(generated,"Services/CrossConsumerService.g.cs"));
+            Assert.Contains($"CrossCondition30_334_{role}",code);
+            Assert.Contains("CrossExcelResolve",code);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service=assembly.GetType(application+".Generated.Services.CrossConsumerService",true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+            if(mode==0)
+            {
+                var read=Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan30",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+                var mysql=Assert.IsType<MySqlNonRedundantReadPlan>(typeof(NonRedundantReadPlan).GetProperty("MySql",hidden)!.GetValue(read));
+                var sql=Assert.IsType<string>(mysql.GetType().GetProperty("From",hidden)!.GetValue(mysql));
+                Assert.Contains(".`lookup_name` LIKE",sql);
+            }
+            else
+            {
+                var type=assembly.GetType(application+".Generated.GeneratedRelationMaintenance",true)!;
+                var maintenance=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(type.GetProperty("Catalog")!.GetValue(null));
+                var cache=new[]{"country_name","area_name","place_name"}[role];
+                if(account)
+                {
+                    var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans",hidden)!.GetValue(maintenance));
+                    var plan=plans["3"]!;
+                    Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                    var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+                    var from=Assert.IsType<string>(read.GetType().GetProperty("From",hidden)!.GetValue(read));
+                    Assert.Contains(".`lookup_name` LIKE",from);
+                    Assert.Contains("b.`store_id`",from);
+                    Assert.Contains(cache,maintenance.MixedSourceColumns["cross_consumer"]);
+                }
+                else
+                {
+                    var propagation=maintenance.GetType().GetProperty("Propagation",hidden)!.GetValue(maintenance)!;
+                    var values=Assert.IsAssignableFrom<System.Collections.IEnumerable>(propagation.GetType().GetProperty("Bindings",hidden)!.GetValue(propagation));
+                    var binding=Assert.Single(values.Cast<object>(),item=>item.GetType().GetProperty("Cache")!.GetValue(item) as string==cache);
+                    var condition=binding.GetType().GetProperty("PublishedCondition")!.GetValue(binding);
+                    Assert.NotNull(condition);
+                    Assert.Contains("lookup_name",Assert.IsAssignableFrom<IReadOnlyList<string>>(condition.GetType().GetProperty("Fields")!.GetValue(condition)));
+                    var generatedMutation=assembly.GetType(application+".Generated.GeneratedRelationMutation",true)!;
+                    Assert.NotNull(generatedMutation.GetField("Plan",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+                    var app=Path.Combine(directory,"full");
+                    new ApplicationPackager().Create(catalog,app,application,NonRedundantApplicationFixture.Root());
+                    foreach(var operation in new[]{"restore","build"})
+                        await NonRedundantApplicationFixture.BuildAsync(app,operation);
+                }
+            }
+            Assert.Equal(before,JsonSerializer.Serialize(catalog));
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>即使显示使用物理字段，筛选副本仍须通过同一实际字典的终点证明。</summary>
+    [Fact]
+    public void Global_stored_cross_condition_rejects_a_mismatched_terminal()
+    {
+        var catalog=GlobalCrossCachedTargetFixture.Create(0,0,"string","int64");
+        var table=catalog.ConfigTables.Single(record=>record.Id=="1");
+        var page=catalog.ConfigPages.Single(record=>record.Id=="10");
+        page.WhereSql+=" AND lookup_name LIKE '可选%'";
+        var cache=catalog.ConfigColumns.Single(column=>column.Id=="114");
+        cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement("lookup.status");
+        Assert.Throws<NotSupportedException>(()=>GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page));
+    }
+
     /// <summary>用生成的真实筛选和排序方法验证独立／共享路径及全局目标账号范围。</summary>
     [Theory]
     [InlineData(false, "list")]

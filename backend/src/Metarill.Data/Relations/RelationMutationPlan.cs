@@ -72,7 +72,7 @@ public sealed class RelationMutationPlan
 {
     internal IReadOnlyList<RelationCache> Bindings{get;}
 
-    /// <summary>返回传播目录必须保留的项目内级联条件页，由原层位重新核对。</summary>
+    /// <summary>返回传播目录必须保留的冗余级联条件页，由原层位重新核对。</summary>
     public static string? PublishedStoredCrossPageId(MetadataCatalog catalog,RelationCacheDefinition definition)
     {
         if(definition.CrossTableColumnId is null)return null;
@@ -131,6 +131,7 @@ public sealed class RelationMutationPlan
             var global=GlobalCrossTableTarget.Declared(target);
             // 全局来源的跨表副本仍按物理行项目传播，须先证明其所有发布页都限定当前项目。
             var rowProjectSource=cross&&CrossTableCacheProof.UsesProjectBoundSource(catalog,source,definition);
+            var storedCrossPage=cross?CrossTableCacheProof.StoredConditionPage(catalog,target,value,definition):null;
             MySqlPublishedRelationCondition? publishedCondition=null;
             if(!global&&definition.CheckboxTargetPageId is {} checkboxPage)
             {
@@ -155,7 +156,7 @@ public sealed class RelationMutationPlan
                     // 级联缓存和维护共用同一全局叶子／层的发布条件，避免目标改名时读到页面外记录。
                     var pageId=definition.SelfTreePageId??(rowProjectSource||target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType)
                         ?definition.CrossTablePageId:null);
-                    if(pageId is not null)publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,catalog.ConfigPages.Single(page=>page.Id==pageId));
+                    if(pageId is not null&&storedCrossPage is null)publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,catalog.ConfigPages.Single(page=>page.Id==pageId));
                 }
                 else
                 {
@@ -186,8 +187,8 @@ public sealed class RelationMutationPlan
             var targetKey=selfTree?SelfTreeCache.AlternateKey(catalog,target,foreign):cross?CrossTableCacheProof.AlternateKey(catalog,target,definition):null;
             if(!global&&targetKey is not null&&definition.SelfTreePageId is {} treePage)
                 publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,catalog.ConfigPages.Single(page=>page.Id==treePage),projectParent:true);
-            if(cross&&CrossTableCacheProof.StoredConditionPage(catalog,target,value,definition) is {} storedPage)
-                publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,storedPage,projectParent:true,
+            if(storedCrossPage is not null)
+                publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,storedCrossPage,projectParent:!global,
                     allowStoredConditionCaches:true);
             else if(cross&&(targetKey is not null||foreign.ControlKind=="List"))
             {

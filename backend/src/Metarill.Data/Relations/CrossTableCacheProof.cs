@@ -59,12 +59,20 @@ internal static class CrossTableCacheProof
     internal static PageMetadata? StoredConditionPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,
         RelationCacheDefinition definition)
     {
-        if(definition.CrossTableColumnId is null||target.IsRongyu!=1||GlobalCrossTableTarget.Declared(target)||
-            !catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id&&
-                ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,target,page).Count>0))
-            return null;
+        if(definition.CrossTableColumnId is null||target.IsRongyu!=1)return null;
+        if(GlobalCrossTableTarget.Declared(target))
+        {
+            var pageId=definition.CrossTablePageId??definition.CrossTableGlobalPages?.GetValueOrDefault(definition.CrossTableLevelKey!);
+            var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==pageId&&item.ConfigTableId==target.Id);
+            if(page is null||GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page).Count==0)return null;
+            if(NamePage(catalog,target,value,definition).Page.Id!=page.Id)
+                throw new InvalidOperationException("全局冗余筛选必须绑定该层实际候选页。");
+            return page;
+        }
+        if(!catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id&&
+            GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page).Count>0))return null;
         var published=NamePage(catalog,target,value,definition).Page;
-        return ProjectScopedSingleRelationTarget.StoredPageConditionFields(catalog,target,published).Count>0?published:null;
+        return GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,published).Count>0?published:null;
     }
 
     /// <summary>完整检查固定链，返回所选层是否为物理字符串名称缓存；不读取业务库或接受SQL。</summary>

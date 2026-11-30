@@ -149,9 +149,10 @@ public static class GlobalCrossTableTarget
     /// <summary>仅跨表固定用途接受由完整路径读取的逻辑条件，名称和发布身份仍按原规则校验。</summary>
     public static void RequireCrossTableCandidate(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata? name=null)
     {
-        var joined=PageJoinedConditionFields(catalog,table,page);
-        if(name is null)RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,joinedFields:joined);
-        else RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,joinedFields:joined);
+        var scopedFields=table.IsRongyu==1?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page):
+            PageJoinedConditionFields(catalog,table,page);
+        if(name is null)RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,joinedFields:scopedFields);
+        else RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,joinedFields:scopedFields);
     }
 
     /// <summary>全局下拉条件只解析实际发布页上的联接标量，逐段核对非凭据终点与来源页。</summary>
@@ -487,7 +488,8 @@ public static class GlobalCrossTableTarget
     public static void RequireSingleName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)=>RequirePublishedName(catalog,table,page,name,true);
     /// <summary>跨表层名称可来自已发布的业务标量，路径和级联缓存使用统一文本。</summary>
     public static void RequireCrossTableName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name,bool allowAccount=false)
-        =>RequirePublishedName(catalog,table,page,name,true,allowAccount,allowTyped:true);
+        =>RequirePublishedName(catalog,table,page,name,true,allowAccount,allowTyped:true,
+            joinedFields:GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page));
 
     /// <summary>自树选项和缓存使用同一已发布的名称，按统一文本格式展示业务标量。</summary>
     public static void RequireSelfTreeName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)

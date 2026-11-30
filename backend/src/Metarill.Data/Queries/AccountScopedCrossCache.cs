@@ -80,8 +80,9 @@ public sealed class AccountScopedCrossCache
         var storedColumns=allowStoredPageCaches
             ?MetadataStoragePolicy.ForTable(catalog,target).PhysicalColumns.ToDictionary(column=>column.ColumnName,StringComparer.Ordinal)
             :null;
+        var storedFields=storedColumns is null?null:GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,targetPage);
         var syntax = FixedConditionPlan.Compile(targetPage.WhereSql,
-            storedColumns is null?types.Keys:types.Keys.Union(storedColumns.Keys,StringComparer.OrdinalIgnoreCase));
+            storedFields is null?types.Keys:types.Keys.Union(storedFields,StringComparer.OrdinalIgnoreCase));
         var constants = new List<FixedConditionTerm>();
         var account = new List<(ColumnMetadata Target, string Variable)>();
         var hasGlobalProject=false;
@@ -92,8 +93,8 @@ public sealed class AccountScopedCrossCache
                 // 冗余副本只扩充页面常量类型，账号和父级仍由已证明的物理列绑定。
                 if(!types.ContainsKey(term.Field))
                 {
-                    if(storedColumns?.GetValueOrDefault(term.Field) is not {} cached||
-                        !ProjectScopedSingleRelationTarget.IsStoredConditionCache(catalog,target,cached))throw Invalid();
+                    if(storedFields?.Contains(term.Field)!=true||storedColumns?.GetValueOrDefault(term.Field) is not {} cached)
+                        throw Invalid();
                     types.Add(term.Field,cached.LogicalType);
                 }
                 constants.Add(term);
