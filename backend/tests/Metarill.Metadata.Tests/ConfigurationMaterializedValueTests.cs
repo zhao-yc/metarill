@@ -2452,6 +2452,73 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(0L, SqlRowStore.Id(f.Get(table, id), "is_in_grid"));
     }
 
+    /// <summary>唯一字典页改为父级或精确管理前核对原候选范围，普通筛选仍可保存。</summary>
+    [Theory]
+    [InlineData("self", "where_sql", "parent_code=@parentId", false)]
+    [InlineData("root", "where_sql", "parent_code=@parent_id", true)]
+    [InlineData("child", "exact_data_manage_match_field", "parent_code", false)]
+    [InlineData("ownOverlay", "exact_data_manage_match_field", "parent_code", true)]
+    public async Task Cascade_page_scope_keeps_the_only_dictionary_eligible(string shape, string key, string value, bool overlay)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var page = f.Get("config_page", 32);
+        page["yz_admin_type_id"] = 90L;
+        page["where_sql"] = null;
+        page["exact_data_manage_match_field"] = null;
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "parent_code"), ("logical_type", "int64")));
+        AddSelectionProjection(f, 71, 32, 63);
+        var ownPage = shape == "ownOverlay";
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "chosen_id";
+        source["logical_type"] = "int64";
+        source["control_kind"] = "CascadeTree";
+        string Detail(string target) => shape switch
+        {
+            "root" => $$"""{"levels":[{"table":"{{target}}","columnPrefix":"root"},{"table":"other_tree","columnPrefix":"chosen","parentField":"parent_code"}]}""",
+            "child" => $$"""{"levels":[{"table":"other_tree","columnPrefix":"root"},{"table":"{{target}}","columnPrefix":"chosen","parentField":"parent_code"}]}""",
+            _ => $$$"""{"sourceMode":"selfTree","selfTree":{"table":"{{{target}}}","parentField":"parent_code"}}"""
+        };
+        source["control_detail"] = Detail(overlay ? "other_tree" : "department");
+        var overrideId = ownPage ? 72L : 40L;
+        if (ownPage)
+        {
+            source["config_table_id"] = 11L;
+            AddSelectionProjection(f, overrideId, 32, 20);
+        }
+        if (overlay) f.Get("config_page_column", overrideId)["control_detail"] = Detail("department");
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var actor = f.Authorization.RequireAdministrator();
+        var configPage = f.Registry.Platform.ConfigPages.First(p => p.ConfigTableId == "6191173858623488").Id;
+        Task<bool> Save(string key, object? value) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { [key] = value };
+            var original = f.Get("config_page", 32);
+            var current = new Dictionary<string, object?>(original) { [key] = value };
+            await guard.BeforeWriteAsync(new(configPage, "config_page", RecordMutationOperation.Update, 32, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", 32, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page", 32, patch));
+            return true;
+        });
+
+        const string textCondition = "name='@parentId'";
+        Assert.True(await Save("where_sql", textCondition));
+        Assert.Equal(textCondition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(key, value));
+        Assert.Contains("级联候选页 32", error.Message);
+        Assert.Contains(overlay ? $"页面 {(ownPage ? 32 : 30)} 的字段覆盖" : "字段 chosen_id", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        f.Get(overlay ? "config_page_column" : "config_column", overlay ? overrideId : 20)["control_detail"] = Detail("other_tree");
+        Assert.True(await Save(key, value));
+        Assert.Equal(value, SqlRowStore.Text(f.Get("config_page", 32), key));
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

@@ -63,18 +63,9 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return ValidateDeletableTargetAsync(validation, cancellationToken);
         }
         if (validation.Operation != RecordMutationOperation.Update) return Task.CompletedTask;
-        if (validation.TableName == "config_page" && validation.SubmittedFields.Contains("type") &&
+        if (validation.TableName == "config_page" &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6191173858623488"))
-        {
-            if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction) ||
-                !validation.OriginalScopeValues.TryGetValue("type", out var oldType) ||
-                !validation.ScopeValues.TryGetValue("type", out var newType))
-                throw new InvalidOperationException("缺少同事务的页面类型快照，请重新生成平台服务。");
-            var previousMode = MetadataWorkbenchRules.StoredFlag(oldType);
-            var currentMode = MetadataWorkbenchRules.StoredFlag(newType);
-            return previousMode == currentMode ? Task.CompletedTask : ConfigurationSelectionRules.RequireUnusedPageTypeAsync(
-                store, long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, previousMode, cancellationToken);
-        }
+            return ValidateReferencedPageAsync(validation, cancellationToken);
         if (validation.TableName != "config_table"
             || !registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6191080026669056"))
             return Task.CompletedTask;
@@ -98,6 +89,35 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         return Task.CompletedTask;
     }
 
+    /// <summary>页面候选类型与查询范围同时改动时，两个检查都以同一事务的原有引用为准。</summary>
+    private async Task ValidateReferencedPageAsync(RecordMutationValidation validation, CancellationToken token)
+    {
+        var original = validation.OriginalScopeValues;
+        var current = validation.ScopeValues;
+        if (validation.SubmittedFields.Contains("type"))
+        {
+            RequireSnapshot("type");
+            var previousMode = MetadataWorkbenchRules.StoredFlag(original["type"]);
+            if (previousMode != MetadataWorkbenchRules.StoredFlag(current["type"]))
+                await ConfigurationSelectionRules.RequireUnusedPageTypeAsync(store,
+                    long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, previousMode, token);
+        }
+        if (validation.SubmittedFields.Any(key => key is "where_sql" or "exact_data_manage_match_field"))
+        {
+            RequireSnapshot("where_sql");
+            RequireSnapshot("exact_data_manage_match_field");
+            await ConfigurationCascadeRules.RequireUnchangedDictionaryPageScopeAsync(store,
+                long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, original, current, token);
+        }
+
+        void RequireSnapshot(string key)
+        {
+            if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction) ||
+                !original.ContainsKey(key) || !current.ContainsKey(key))
+                throw new InvalidOperationException("缺少同事务的页面配置快照，请重新生成平台服务。");
+        }
+    }
+
     /// <summary>先按旧字典名解析并同步目标，再同步来源变量。两组变更与表改名一起提交。</summary>
     private async Task SynchronizeTableRenameAsync(long project, long tableId, string oldName, string newName, CancellationToken token)
     {
@@ -116,7 +136,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await ConfigurationListRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
         await ConfigurationCheckboxRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
         if (deletingTable) await ConfigurationCascadeRules.RequireUnusedTargetAsync(store, project, validation.RecordId, token);
-        else await ConfigurationCascadeRules.RequireUnusedDictionaryPageAsync(store, project, validation.RecordId, token);
+        else await ConfigurationCascadeRules.RequireUnusedDictionaryPageAsync(store, project, validation.RecordId, token, deletingPage: true);
     }
 
     /// <summary>普通页级字段保存与删除从同事务快照判断原回执字段是否仍可读。</summary>

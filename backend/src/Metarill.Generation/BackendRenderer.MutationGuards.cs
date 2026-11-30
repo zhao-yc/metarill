@@ -63,7 +63,7 @@ internal static partial class BackendRenderer
             && table.Source.Id == "6217714881724416" && table.Source.TableName == "config_column";
         var columns = table.Columns.Where(column => SecurityValueNames.Contains(column.Source.ColumnName)
             || platformTableConfig && column.Source.ColumnName is ("is_rongyu" or "table_name")
-            || platformPageConfig && column.Source.ColumnName == "type"
+            || platformPageConfig && column.Source.ColumnName is ("type" or "where_sql" or "exact_data_manage_match_field")
             || platformPageColumn && column.Source.ColumnName is ("config_page_id" or "config_column_id" or "is_in_grid" or "is_in_edit")
             || platformColumn && column.Source.ColumnName is ("config_table_id" or "column_name" or "is_virtual_column" or "control_kind" or "is_join_column"))
             .Concat(table.Pages.SelectMany(page => SafeGuardScopes(model, page).Select(scope => scope.Column)))

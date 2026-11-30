@@ -7,9 +7,19 @@ namespace Metarill.Runtime.Metadata;
 
 internal static partial class ConfigurationCascadeRules
 {
+    /// <summary>已有候选改为父级范围或精确管理会失去原用途；本页的级联覆盖仍然存在。</summary>
+    internal static Task RequireUnchangedDictionaryPageScopeAsync(SqlRowStore store, long project, long pageId,
+        IReadOnlyDictionary<string, object?> original, IReadOnlyDictionary<string, object?> current, CancellationToken token)
+    {
+        // 非法新表达式交给既有页面数据条件校验，只有真实父变量才能改变级联候选资格。
+        if (!IsDictionaryPage(original) || (!HasExactRange(current) && HasParentScope(current) != true))
+            return Task.CompletedTask;
+        return RequireUnusedDictionaryPageAsync(store, project, pageId, token);
+    }
+
     /// <summary>保护当前级联所需的唯一字典页及其读出字段，同次删除的页面覆盖不参与。</summary>
     internal static async Task RequireUnusedDictionaryPageAsync(SqlRowStore store, long project, long pageId,
-        CancellationToken token, long? removedColumnId = null)
+        CancellationToken token, long? removedColumnId = null, bool deletingPage = false)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var pages = await store.ReadForUpdateAsync("config_page", scope, token);
@@ -36,7 +46,7 @@ internal static partial class ConfigurationCascadeRules
             foreach (var mapping in mappings.Where(mapping => ConfigurationSelectionRules.PublishesDisplay(mapping)))
                 projected[SqlRowStore.Id(mapping, "config_page_id")].Add(SqlRowStore.Text(mapping, "config_column_id"));
         }
-        var deletedPages = removedColumnId is null ? new HashSet<long> { pageId } : null;
+        var deletedPages = deletingPage ? new HashSet<long> { pageId } : null;
         var survivingOwners = pages.Where(row => deletedPages?.Contains(SqlRowStore.Id(row)) != true)
             .Select(row => SqlRowStore.Text(row, "config_table_id")).ToHashSet(StringComparer.Ordinal);
         var removed = removedColumnId is { } removedId
@@ -82,16 +92,22 @@ internal static partial class ConfigurationCascadeRules
     }
 
     /// <summary>与候选生成一致，排除显式精确管理页和依赖父参数的页面。</summary>
-    private static bool IsDictionaryPage(IReadOnlyDictionary<string, object?> page)
+    private static bool IsDictionaryPage(IReadOnlyDictionary<string, object?> page) =>
+        !HasExactRange(page) && HasParentScope(page) is false;
+
+    private static bool HasExactRange(IReadOnlyDictionary<string, object?> page) =>
+        !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "exact_data_manage_match_field"));
+
+    /// <summary>返回空表示旧表达式无法证明资格，保存时由原数据条件校验提供具体提示。</summary>
+    private static bool? HasParentScope(IReadOnlyDictionary<string, object?> page)
     {
-        if (!string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "exact_data_manage_match_field"))) return false;
         try
         {
             var condition = SqlRowStore.Text(page, "where_sql");
-            return !FixedConditionPlan.ReadVariableReferences(condition).Any(variable =>
+            return FixedConditionPlan.ReadVariableReferences(condition).Any(variable =>
                 variable.Equals("parentId", StringComparison.OrdinalIgnoreCase) ||
                 variable.Equals("parent_id", StringComparison.OrdinalIgnoreCase));
         }
-        catch (ArgumentException) { return false; }
+        catch (ArgumentException) { return null; }
     }
 }

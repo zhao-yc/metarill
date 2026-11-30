@@ -1200,6 +1200,8 @@ public partial class ConfigPageService
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["yz_project_id"] = entity.YzProjectId,
+            ["where_sql"] = entity.WhereSql,
+            ["exact_data_manage_match_field"] = entity.ExactDataManageMatchField,
             ["type"] = entity.Type,
             ["yz_admin_type_id"] = entity.YzAdminTypeId,
             ["config_table_id"] = entity.ConfigTableId,
