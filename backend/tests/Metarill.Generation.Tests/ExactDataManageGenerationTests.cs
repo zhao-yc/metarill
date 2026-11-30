@@ -123,18 +123,20 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(false,true,true,"nested",true,true)]
     [InlineData(true,true,false,"flat",false,true,true)]
     [InlineData(false,true,true,"nested",true,true,true)]
+    [InlineData(true,true,false,"flat",false,true,false,true)]
+    [InlineData(false,true,true,"nested",true,true,false,true)]
     public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject,
         bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false,
-        bool projectTreeParent=false) =>
+        bool projectTreeParent=false,bool joinedParent=false) =>
         RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,
             globalParent:true,implicitProject:implicitProject,parentControl:parentControl,parentUpper:parentUpper,formSlot:formSlot,
-            controlUpper:controlUpper,exactParent:exactParent,projectTreeParent:projectTreeParent);
+            controlUpper:controlUpper,exactParent:exactParent,projectTreeParent:projectTreeParent,joinedParent:joinedParent);
 
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
         bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,
         bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false,
-        bool projectTreeParent=false)
+        bool projectTreeParent=false,bool joinedParent=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -202,9 +204,10 @@ public sealed class ExactDataManageGenerationTests
                     foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id))
                         page.WhereSql+=" AND yz_project_id=@current_yz_project_id";
                 }
+                else if(joinedParent)AddPublishedParentMatchJoin(catalog,owner,prefix);
                 else catalog.ConfigColumns.Add(new(){Id="491",ConfigTableId=owner.Id,ColumnName="access_tag",LogicalType="string",YzProjectId=catalog.YzProjectId});
                 catalog.ConfigPages.Single(item=>item.Id=="402").Extra["exactDataManageMatchField"]=
-                    JsonSerializer.SerializeToElement(projectTreeParent?"accessTreeName":"accessTag");
+                    JsonSerializer.SerializeToElement(projectTreeParent?"accessTreeName":joinedParent?"regionName":"accessTag");
             }
             var listWhere=parentControl?"manager_id=@current_yz_manager_id AND name <> '下拉排除'":"";
             if(formSlot is not null)
@@ -219,6 +222,13 @@ public sealed class ExactDataManageGenerationTests
             foreach(var sourcePage in sourcePages)
             {
                 if(!implicitProject)sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+                if(joinedParent)
+                {
+                    sourcePage.WhereSql+=" AND region_name <> '业务区外'";
+                    catalog.ConfigPageColumns.Add(new(){Id=sourcePage.Id+"294",ConfigPageId=sourcePage.Id,ConfigColumnId="294",
+                        YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1,
+                        Extra=new(){["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"602"}""")}});
+                }
                 if(formSlot is not null)
                     catalog.ConfigPageColumns.Add(new(){Id=sourcePage.Id+"293",ConfigPageId=sourcePage.Id,ConfigColumnId="293",
                         YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
@@ -254,7 +264,8 @@ public sealed class ExactDataManageGenerationTests
                 await NonRedundantApplicationFixture.BuildAsync(app,operation);
             var generated=Path.Combine(app,"backend/generated");
             var code=await File.ReadAllTextAsync(Path.Combine(generated,"Services",table.Name+"Service.g.cs"));
-            Assert.Contains("Scope202(actor, request.ParentId, \"import\")",code);
+            Assert.Contains(joinedParent?"Scope202(actor, request.ParentId, \"import\",locking:true)":
+                "Scope202(actor, request.ParentId, \"import\")",code);
             Assert.Contains("ImportCascade201_25Async",code);
             Assert.Contains("ImportCascade202_25Async",code);
             Assert.Contains("ExcelCascadeTreeId(entity)",code);
@@ -381,6 +392,39 @@ public sealed class ExactDataManageGenerationTests
         {
             if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);
         }
+    }
+
+    /// <summary>父字典用页级覆盖的实际区域联接终点匹配精确权限。</summary>
+    private static void AddPublishedParentMatchJoin(MetadataCatalog catalog,TableMetadata owner,string prefix)
+    {
+        owner.IsRongyu=0;
+        catalog.ConfigTables.Add(new(){Id="6",TableName=prefix+"_region",IsRongyu=0,YzProjectId=catalog.YzProjectId,
+            Extra=new(){["scopeKind"]=JsonSerializer.SerializeToElement("global")}});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="61",ConfigTableId="6",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="62",ConfigTableId="6",ColumnName="name",LogicalType="string"},
+            new(){Id="63",ConfigTableId="6",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="64",ConfigTableId="6",ColumnName="store_id",LogicalType="int64"},
+            new(){Id="65",ConfigTableId="6",ColumnName="region_scope",LogicalType="string"},
+            new(){Id="491",ConfigTableId=owner.Id,ColumnName="region_id",LogicalType="int64",LinkConfigTableId="6",
+                ControlKind="List",ControlDetail="""{"tableId":"6","pageId":"601","nameField":"name"}"""},
+            new(){Id="492",ConfigTableId=owner.Id,ColumnName="region_name",LogicalType="string",
+                Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("region.name")}},
+            new(){Id="294",ConfigTableId="2",ColumnName="region_id",LogicalType="int64",LinkConfigTableId="6",
+                ControlKind="List",ControlDetail="""{"tableId":"6","pageId":"601","nameField":"name"}"""},
+            new(){Id="295",ConfigTableId="2",ColumnName="region_name",LogicalType="string",
+                Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("region.name")}}
+        ]);
+        catalog.ConfigPages.AddRange([
+            new(){Id="601",ConfigTableId="6",YzAdminTypeId="5",YzProjectId=catalog.YzProjectId,WhereSql="region_scope='默认区域页'"},
+            new(){Id="602",ConfigTableId="6",YzAdminTypeId="5",YzProjectId=catalog.YzProjectId,WhereSql="region_scope='实际区域页' AND store_id=@current_store_id"}
+        ]);
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="60162",ConfigPageId="601",ConfigColumnId="62",YzProjectId=catalog.YzProjectId,IsShow=1},
+            new(){Id="60262",ConfigPageId="602",ConfigColumnId="62",YzProjectId=catalog.YzProjectId,IsShow=1},
+            new(){Id="402491",ConfigPageId="402",ConfigColumnId="491",YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1,
+                Extra=new(){["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"602"}""")}}
+        ]);
     }
 
     /// <summary>用原页面字段发布独立上级，来源与父页分别使用整数和文本外键。</summary>

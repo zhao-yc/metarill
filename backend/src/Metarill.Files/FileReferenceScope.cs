@@ -107,7 +107,10 @@ internal static class FileReferenceScope
             var crossFields=new HashSet<string>(StringComparer.Ordinal);
             var selfTreeFields=new HashSet<string>(StringComparer.Ordinal);
             var syntax=FixedConditionPlan.Compile(page.WhereSql,declared.Select(column=>column.ColumnName));
-            var joinedFields=ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,table,page);
+            // 文件范围与生成业务页使用各自发布角色的同一联接证明。
+            var joinedFields=GlobalCrossTableTarget.Declared(table)
+                ?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page)
+                :ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,table,page);
             var redundant=RedundantSharedParents.Compile(catalog,table.Id,page.Id);
             foreach(var term in syntax.Terms)
             {

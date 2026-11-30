@@ -107,7 +107,8 @@ public static partial class MySqlNonRedundantReadCompiler
             deferCascadeNames:selfTreeFields.Count>0,singleTargets:singleTargets,conditionJoins:joinedFields,
             conditionSourcePage:joinedFields.Count>0?page:null,globalPageCondition:global&&joinedFields.Count>0,
             projectPageCondition:global&&joinedFields.Count>0&&
-                (GlobalCrossTableTarget.IsProjectSinglePage(catalog,table,page,allowListPage:true)||
+                (GlobalCrossTableTarget.DeclaresExactSingle(table,page)&&HasExactProjectBusinessIdentity(table,page,declared)||
+                    GlobalCrossTableTarget.IsProjectSinglePage(catalog,table,page,allowListPage:true)||
                     GlobalCrossTableTarget.IsProjectListParentPage(catalog,table,page)));
         foreach(var field in joinedFields)
         {

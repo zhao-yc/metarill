@@ -2424,9 +2424,12 @@ public sealed class FileCommandFactoryTests
     [InlineData("int64","parent-exact-denied",true,false,true,true,"nested",true,true,true)]
     [InlineData("string","allowed",true,true,true,false,"flat",false,true,true,true)]
     [InlineData("int64","parent-exact-denied",true,false,true,true,"nested",true,true,true,true)]
+    [InlineData("string","allowed",true,true,true,false,"flat",false,true,false,false,true)]
+    [InlineData("int64","parent-exact-denied",true,false,true,true,"nested",true,true,false,false,true)]
+    [InlineData("int64","outside-source-join",true,false,true,true,"nested",true,true,false,false,true)]
     public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,
         bool implicitProject=false,bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,
-        bool exactParent=false,bool derivedParent=false,bool projectTreeParent=false)
+        bool exactParent=false,bool derivedParent=false,bool projectTreeParent=false,bool joinedParent=false)
     {
         const long recordId=71;
         const long fileId=81;
@@ -2475,9 +2478,10 @@ public sealed class FileCommandFactoryTests
             if(exactParent)
             {
                 if(derivedParent)AddExactLeafParentMatchTree(catalog,parent,projectTreeParent,type);
+                else if(joinedParent)AddExactLeafParentMatchJoin(catalog,parent);
                 else catalog.ConfigColumns.Add(new(){Id="382",ConfigTableId=parent.Id,ColumnName="access_tag",LogicalType="string",YzProjectId="1"});
                 catalog.ConfigPages.Single(item=>item.Id=="302").Extra["exactDataManageMatchField"]=
-                    System.Text.Json.JsonSerializer.SerializeToElement(derivedParent?"accessTreeName":"accessTag");
+                    System.Text.Json.JsonSerializer.SerializeToElement(derivedParent?"accessTreeName":joinedParent?"regionName":"accessTag");
             }
             var listWhere=parentControl?"manager_id=@current_yz_manager_id AND name <> '下拉排除'":"";
             if(formSlot is not null)
@@ -2490,6 +2494,7 @@ public sealed class FileCommandFactoryTests
                 listWhere+=" AND scope_label=@formParameters."+(formSlot=="nested"?"fileExactLeafSource.":"")+"scopeLabel";
             }
             if(controlUpper)listWhere=(listWhere.Length==0?"":listWhere+" AND ")+"division_id=@parentId";
+            if(joinedParent)page.WhereSql+=" AND region_name <> '业务区外'";
             catalog.ConfigPageColumns.AddRange([
                 new(){Id="30232",ConfigPageId="302",ConfigColumnId="32",IsShow=1,YzProjectId="1"},
                 new(){Id="10118",ConfigPageId=page.Id,ConfigColumnId=foreign.Id,YzProjectId="1",
@@ -2529,6 +2534,7 @@ public sealed class FileCommandFactoryTests
         var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
         var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
         var upperUnavailable=scenario=="upper-page-denied";
+        var sourceJoinDenied=scenario=="outside-source-join";
         var parentUnavailable=upperUnavailable||scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control" or "outside-upper" or "outside-form" or "parent-exact-denied";
         if(globalParent)
         {
@@ -2541,7 +2547,7 @@ public sealed class FileCommandFactoryTests
                 {
                     pointReads++;
                     Assert.Same(session.CurrentTransaction,command.Transaction);
-                    AssertParentExactSql(command.CommandText);
+                    AssertParentExactSql(command);
                     var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
                     Assert.Contains(parentId,values);
                     Assert.Contains(exactParentValue,values);
@@ -2568,6 +2574,12 @@ public sealed class FileCommandFactoryTests
                 var parameters=command.Parameters.Cast<DbParameter>().ToArray();
                 Assert.Contains(parameters,parameter=>Equals(parameter.Value,"当前父页"));
                 Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"默认父页"));
+                if(joinedParent)
+                {
+                    Assert.Contains(parameters,parameter=>Equals(parameter.Value,"业务区外"));
+                    Assert.Contains(parameters,parameter=>Equals(parameter.Value,"实际区域页"));
+                    Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"默认区域页"));
+                }
                 if(hasUpper)
                 {
                     Assert.Contains("FROM `file_exact_leaf_division`",command.CommandText);
@@ -2589,6 +2601,7 @@ public sealed class FileCommandFactoryTests
         }
         var syncing=false;
         var scopeReads=0;
+        var joinedScopeReads=0;
         var parents=0;
         var upperReads=0;
         var writes=0;
@@ -2623,6 +2636,19 @@ public sealed class FileCommandFactoryTests
             var sql=command.CommandText;
             if(sql.Contains("FROM `file_exact_leaf_source`",StringComparison.Ordinal))
             {
+                if(joinedParent&&sql.Contains("JOIN `file_exact_leaf_region`",StringComparison.Ordinal))
+                {
+                    joinedScopeReads++;
+                    var projectParameter="project_scope_"+(type=="string"?"text":"number");
+                    Assert.Contains("b.`yz_project_id`=@"+projectParameter,sql);
+                    var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
+                    Assert.Contains("业务区外",values);
+                    Assert.Contains("实际区域页",values);
+                    Assert.DoesNotContain("默认区域页",values);
+                    Assert.Contains(actor.StoreId,values);
+                    Assert.Equal(syncing,sql.EndsWith("FOR SHARE",StringComparison.Ordinal));
+                    return sourceJoinDenied?data.CreateDataReader():Row(("id",recordId));
+                }
                 var exact=sql.Contains("WITH RECURSIVE",StringComparison.Ordinal);
                 var includeRow=true;
                 if(exact)
@@ -2664,7 +2690,7 @@ public sealed class FileCommandFactoryTests
                 }
                 if(exactParent)
                 {
-                    AssertParentExactSql(sql);
+                    AssertParentExactSql(command);
                     Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,exactParentValue));
                 }
                 if(hasUpper)
@@ -2714,9 +2740,10 @@ public sealed class FileCommandFactoryTests
             parentId.ToString(System.Globalization.CultureInfo.InvariantCulture),field.ColumnName,["81"]);
         if(allowed)await service.SynchronizeReferencesAsync(request);
         else await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request));
-        Assert.Equal(parentUnavailable?1:2,scopeReads);
-        Assert.Equal(upperUnavailable?0:scenario=="leaf-denied"?1:2,parents);
-        Assert.Equal(hasUpper?2:0,upperReads);
+        Assert.Equal(sourceJoinDenied?0:parentUnavailable?1:2,scopeReads);
+        Assert.Equal(joinedParent?(parentUnavailable?1:2):0,joinedScopeReads);
+        Assert.Equal(upperUnavailable?0:scenario=="leaf-denied"||sourceJoinDenied?1:2,parents);
+        Assert.Equal(hasUpper?(sourceJoinDenied?1:2):0,upperReads);
         Assert.Equal(allowed?1:0,writes);
         Assert.Equal(allowed?0:1,provider.Last!.Rollbacks);
 
@@ -2729,9 +2756,19 @@ public sealed class FileCommandFactoryTests
             Assert.Contains(parameters,parameter=>Equals(parameter.Value,"下拉排除"));
         }
 
-        void AssertParentExactSql(string sql)
+        void AssertParentExactSql(DbCommand command)
         {
-            if(!derivedParent)Assert.Contains(".`access_tag` IN",sql);
+            var sql=command.CommandText;
+            if(joinedParent)
+            {
+                Assert.Contains("JOIN `file_exact_leaf_region`",sql);
+                Assert.Matches(@"\.`name`(?: END)?\)* IN \(",sql);
+                var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
+                Assert.Contains("实际区域页",values);
+                Assert.DoesNotContain("默认区域页",values);
+                Assert.Contains(actor.StoreId,values);
+            }
+            else if(!derivedParent)Assert.Contains(".`access_tag` IN",sql);
             else
             {
                 Assert.Contains("WITH RECURSIVE",sql);
@@ -2741,6 +2778,43 @@ public sealed class FileCommandFactoryTests
                 Assert.Contains(" IN (",sql);
             }
         }
+    }
+
+    /// <summary>父字典通过实际下拉页的联接名称匹配精确权限。</summary>
+    private static void AddExactLeafParentMatchJoin(MetadataCatalog catalog,TableMetadata parent)
+    {
+        parent.IsRongyu=0;
+        catalog.ConfigTables.Add(new(){Id="6",TableName="file_exact_leaf_region",YzProjectId="1",IsRongyu=0,
+            Extra=new(){["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global")}});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="61",ConfigTableId="6",YzProjectId="1",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="62",ConfigTableId="6",YzProjectId="1",ColumnName="name",LogicalType="string"},
+            new(){Id="63",ConfigTableId="6",YzProjectId="1",ColumnName="delete_no",LogicalType="datetime"},
+            new(){Id="64",ConfigTableId="6",YzProjectId="1",ColumnName="store_id",LogicalType="int64"},
+            new(){Id="65",ConfigTableId="6",YzProjectId="1",ColumnName="region_scope",LogicalType="string"},
+            new(){Id="382",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="region_id",LogicalType="int64",LinkConfigTableId="6",
+                ControlKind="List",ControlDetail="""{"tableId":"6","pageId":"601","nameField":"name"}"""},
+            new(){Id="383",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="region_name",LogicalType="string",
+                Extra=new(){["isJoinColumn"]=System.Text.Json.JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"]=System.Text.Json.JsonSerializer.SerializeToElement("region.name")}},
+            new(){Id="191",ConfigTableId="1",YzProjectId="1",ColumnName="region_id",LogicalType="int64",LinkConfigTableId="6",
+                ControlKind="List",ControlDetail="""{"tableId":"6","pageId":"601","nameField":"name"}"""},
+            new(){Id="192",ConfigTableId="1",YzProjectId="1",ColumnName="region_name",LogicalType="string",
+                Extra=new(){["isJoinColumn"]=System.Text.Json.JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"]=System.Text.Json.JsonSerializer.SerializeToElement("region.name")}}
+        ]);
+        catalog.ConfigPages.AddRange([
+            new(){Id="601",ConfigTableId="6",YzProjectId="1",YzAdminTypeId="900",WhereSql="region_scope='默认区域页'"},
+            new(){Id="602",ConfigTableId="6",YzProjectId="1",YzAdminTypeId="900",WhereSql="region_scope='实际区域页' AND store_id=@current_store_id"}
+        ]);
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="60162",ConfigPageId="601",ConfigColumnId="62",YzProjectId="1",IsShow=1},
+            new(){Id="60262",ConfigPageId="602",ConfigColumnId="62",YzProjectId="1",IsShow=1},
+            new(){Id="302382",ConfigPageId="302",ConfigColumnId="382",YzProjectId="1",IsShow=1,IsEdit=1,
+                Extra=new(){["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement("""{"pageId":"602"}""")}},
+            new(){Id="101191",ConfigPageId="101",ConfigColumnId="191",YzProjectId="1",IsShow=1,IsEdit=1,
+                Extra=new(){["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement("""{"pageId":"602"}""")}}
+        ]);
     }
 
     /// <summary>父字典按自己发布的非冗余自树叶名匹配，来源继续使用自己的项目内树。</summary>
