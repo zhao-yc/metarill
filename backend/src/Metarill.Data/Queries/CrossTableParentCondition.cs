@@ -27,7 +27,8 @@ public static class CrossTableParentCondition
             return(false,null,false,false);
         var declared=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
         var fields=MySqlNonRedundantReadCompiler.PublishedSelfTreeConditionFields(catalog,table,page,declared);
-        var result=Compile(catalog,table,page,storage,allowLogical:true,multiParent:null,selfTreeFields:fields);
+        var joined=GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page);
+        var result=Compile(catalog,table,page,storage,allowLogical:true,multiParent:null,selfTreeFields:fields,joinedFields:joined);
         return(result.Allowed,result.Plan,result.HasLogical,fields.Count>0);
     }
 

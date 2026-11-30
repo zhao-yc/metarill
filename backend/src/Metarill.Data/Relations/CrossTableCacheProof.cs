@@ -24,7 +24,7 @@ internal static class CrossTableCacheProof
     }
 
     /// <summary>递归缓存绑定和原跨表读取相同的唯一可读目标页，不能替换为同表其它页。</summary>
-    internal static (PageMetadata Page,FixedConditionSqlPlan Condition,IReadOnlySet<string> SelfTreeFields)
+    internal static (PageMetadata Page,FixedConditionSqlPlan Condition,IReadOnlySet<string> SelfTreeFields,IReadOnlySet<string> JoinedFields)
         RequireRecursivePage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name,
         RelationCacheDefinition definition)
     {
@@ -33,12 +33,13 @@ internal static class CrossTableCacheProof
         var (page,condition)=NamePage(catalog,target,name,definition);
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var treeNames=MySqlNonRedundantReadCompiler.PublishedSelfTreeConditionFields(catalog,target,page,columns);
+        var joined=GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page);
         var scope=CrossTableParentCondition.Compile(catalog,target,page,MetadataStoragePolicy.ForTable(catalog,target),
-            allowLogical:true,multiParent:null,selfTreeFields:treeNames);
+            allowLogical:true,multiParent:null,selfTreeFields:treeNames,joinedFields:joined);
         if(page.Id!=id||scope is not {Allowed:true,HasLogical:true}||condition is null||
             GlobalCrossTableTarget.Declared(target)&&definition.CrossTablePageId!=id)
             throw new InvalidOperationException("递归名称缓存与已发布候选页的完整逻辑范围不一致。");
-        return(page,condition,treeNames);
+        return(page,condition,treeNames,joined);
     }
 
     /// <summary>按固定控制列、目标层位和公开名称重新找到实际候选页，不读取调用方传入的页。</summary>
@@ -51,7 +52,7 @@ internal static class CrossTableCacheProof
         var index=Array.FindIndex(levels,level=>Text(level,"key",Text(level,"table",""))==definition.CrossTableLevelKey);
         if(index<0)throw new InvalidOperationException("名称缓存缺少固定跨表层位。");
         var parent=index==0?"":Text(levels[index],"parentField","");
-        return MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,name.ColumnName,parent,allowSelfTree:true);
+        return MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,name.ColumnName,parent,allowSelfTree:true,allowJoinedConditions:true);
     }
 
     /// <summary>完整检查固定链，返回所选层是否为物理字符串名称缓存；不读取业务库或接受SQL。</summary>
@@ -107,7 +108,8 @@ internal static class CrossTableCacheProof
                 var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==pages[0])??throw new InvalidOperationException("全局跨表缓存目标页未发布。");
                 var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
                 var treeNames=MySqlNonRedundantReadCompiler.SelfTreeConditionFields(catalog,node,page,columns,syntax.Fields);
-                var logical=treeNames.Count>0||syntax.Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(node,columns,field));
+                var logical=treeNames.Count>0||syntax.Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(node,columns,field))||
+                    GlobalCrossTableTarget.PageJoinedConditionFields(catalog,node,page).Count>0;
                 // 普通和递归条件各自绑定实际候选页，递归缓存由统一维护入口重新证明来源账号。
                 if(logical)
                 {

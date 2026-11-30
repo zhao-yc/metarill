@@ -30,14 +30,17 @@ public sealed class NestedCrossCandidateGenerationTests
     [InlineData(false,"cached-ordinary",true,true,true)]
     [InlineData(true,"cached-global",false,true,true)]
     [InlineData(true,"cached-global",true,true,true)]
+    [InlineData(true,"cached-global",false,true,true,true)]
+    [InlineData(true,"cached-global",true,true,true,true)]
     public async Task Logical_target_page_keeps_nested_scope_after_metadata_publication(
-        bool shared,string mode,bool selfTreeScope=false,bool textKey=false,bool globalSource=false)
+        bool shared,string mode,bool selfTreeScope=false,bool textKey=false,bool globalSource=false,bool joinedFilter=false)
     {
         const string ns="Example.NestedCrossScope";
         var catalog=Catalog(shared,mode,selfTreeScope);
         if(globalSource)
             catalog.ConfigTables.Single(table=>table.Id=="90").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         if(textKey)PublishOuterTextRoot(catalog,mode,selfTreeScope);
+        if(joinedFilter)PublishJoinedCondition(catalog,selfTreeScope);
         var before=JsonSerializer.Serialize(catalog);
         var model=GenerationModel.Create(catalog,ns);
         var table=model.Tables.Single(item=>item.Source.Id=="90");
@@ -100,6 +103,7 @@ public sealed class NestedCrossCandidateGenerationTests
             }
             var targetPlan=(NonRedundantReadPlan)type.GetField("CrossTargetPlan900_9004_0",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
             Assert.Equal(textKey?new[]{"id","name","business_key"}:new[]{"id","name"},targetPlan.OutputTypes.Keys);
+            if(joinedFilter)Assert.Contains(".`availability`",Scope(targetPlan));
             if(textKey)
             {
                 Assert.Contains("FixedReadFilter.ForTextTree(\"business_key\",",service);
@@ -139,6 +143,7 @@ public sealed class NestedCrossCandidateGenerationTests
                 Assert.Contains("outer_root_name",published.MixedSourceColumns[table.Source.TableName]);
                 if(textKey)Assert.Contains("business_key",published.MixedTargetKeys(plan.Read.Levels[0].Target.Source.TableName));
                 Assert.Contains(published.MixedTargets,target=>target.Contains(selfTreeScope?"visibility":"country",StringComparison.Ordinal));
+                if(joinedFilter)Assert.Contains("scoped_candidate_company",published.MixedTargets);
                 var entity=assembly.GetType(ns+".Generated.Entities.ScopedCandidateOuter",true)!;
                 using var database=new Metarill.Data.DatabaseSession(new(){ExpectedDatabase="offline",
                     ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused"});
@@ -155,6 +160,7 @@ public sealed class NestedCrossCandidateGenerationTests
                 var sql=(string)GetType().GetMethod(nameof(Sql),BindingFlags.Static|BindingFlags.NonPublic)!.MakeGenericMethod(entity).Invoke(null,[query])!;
                 Assert.Contains("r1_page_0_0_recursive_mt_candidate_",sql);
                 Assert.Contains("rp0",sql);
+                if(joinedFilter)Assert.Contains(".`availability`",sql);
                 if(globalSource)
                 {
                     Assert.Contains("a.`yz_project_id`",sql);
@@ -213,6 +219,37 @@ public sealed class NestedCrossCandidateGenerationTests
     }
 
     private static string Sql<T>(FreeSql.ISelect<T> query) where T:class=>query.ToSql();
+
+    /// <summary>实际候选页同时包含级联范围、固定联接条件和账号等值，覆盖物理及联接显示名。</summary>
+    private static void PublishJoinedCondition(MetadataCatalog catalog,bool joinedName)
+    {
+        const string companyId="94";
+        const string companyPageId="940";
+        var project=catalog.YzProjectId;
+        var candidate=catalog.ConfigPages.Single(page=>page.Id=="201");
+        candidate.WhereSql+=" AND company_available=1";
+        catalog.ConfigTables.Add(new(){Id=companyId,TableName="scoped_candidate_company",YzProjectId=project,IsRongyu=1,
+            Extra=new(){["scopeKind"]=JsonSerializer.SerializeToElement("global")}});
+        catalog.ConfigColumns.AddRange([
+            new(){Id="9401",ConfigTableId=companyId,YzProjectId=project,ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+            new(){Id="9402",ConfigTableId=companyId,YzProjectId=project,ColumnName="name",LogicalType="string"},
+            new(){Id="9403",ConfigTableId=companyId,YzProjectId=project,ColumnName="availability",LogicalType="int32"},
+            new(){Id="9411",ConfigTableId="2",YzProjectId=project,ColumnName="company_id",LogicalType="int64",
+                ControlKind="List",LinkConfigTableId=companyId,
+                ControlDetail="""{"tableId":"94","pageId":"940","nameField":"name"}"""},
+            new(){Id="9412",ConfigTableId="2",YzProjectId=project,ColumnName="company_available",LogicalType="int32",
+                Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("company.availability")}}
+        ]);
+        catalog.ConfigPages.Add(new(){Id=companyPageId,ConfigTableId=companyId,YzProjectId=project,YzAdminTypeId="5",Name="原联接字典"});
+        catalog.ConfigPageColumns.AddRange([
+            new(){Id="9409402",YzProjectId=project,ConfigPageId=companyPageId,ConfigColumnId="9402",IsShow=1},
+            new(){Id="9409403",YzProjectId=project,ConfigPageId=companyPageId,ConfigColumnId="9403",IsShow=1}
+        ]);
+        if(!joinedName)return;
+        var label=catalog.ConfigColumns.Single(column=>column.ConfigTableId=="2"&&column.ColumnName=="name");
+        label.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+        label.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.name");
+    }
 
     /// <summary>共享根的文本键只替换节点身份，内层逻辑字段和账号范围保持原发布配置。</summary>
     private static void PublishOuterTextRoot(MetadataCatalog catalog,string mode,bool selfTreeScope)

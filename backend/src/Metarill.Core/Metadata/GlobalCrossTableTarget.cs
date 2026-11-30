@@ -149,8 +149,9 @@ public static class GlobalCrossTableTarget
     /// <summary>仅跨表固定用途接受由完整路径读取的逻辑条件，名称和发布身份仍按原规则校验。</summary>
     public static void RequireCrossTableCandidate(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata? name=null)
     {
-        if(name is null)RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true);
-        else RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true);
+        var joined=PageJoinedConditionFields(catalog,table,page);
+        if(name is null)RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,joinedFields:joined);
+        else RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,joinedFields:joined);
     }
 
     /// <summary>全局下拉条件只解析实际发布页上的联接标量，逐段核对非凭据终点与来源页。</summary>
@@ -494,12 +495,15 @@ public static class GlobalCrossTableTarget
 
     /// <summary>实时自树候选的名称与固定级联范围均来自实际发布页。</summary>
     public static void RequireScopedSelfTreeName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)
-        =>RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,allowSelfTree:true);
+        =>RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,allowSelfTree:true,
+            joinedFields:PageJoinedConditionFields(catalog,table,page));
 
     /// <summary>名称资格与页条件共用原完整证明，存储模式资格由调用用途限定。</summary>
-    private static void RequirePublishedName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name,bool allowR0,bool allowAccount=false,bool allowLogical=false,bool allowTyped=false,bool allowSelfTree=false)
+    private static void RequirePublishedName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name,bool allowR0,
+        bool allowAccount=false,bool allowLogical=false,bool allowTyped=false,bool allowSelfTree=false,IReadOnlySet<string>? joinedFields=null)
     {
-        RequireTarget(catalog,table,page,allowR0,allowAccount,allowLogical,allowSelfTree:allowSelfTree);var storage=MetadataStoragePolicy.ForTable(catalog,table);
+        RequireTarget(catalog,table,page,allowR0,allowAccount,allowLogical,allowSelfTree:allowSelfTree,joinedFields:joinedFields);
+        var storage=MetadataStoragePolicy.ForTable(catalog,table);
         if(name.LogicalType!="string"&&!(name.ColumnName!="id"&&allowTyped&&MultiValueLabel.IsTyped(name.LogicalType)))
             throw new NotSupportedException("全局目标名称的类型超出当前用途。");
         if(GlobalPhysicalRelationValue.IsScalar(storage,table,name))return;
@@ -507,8 +511,9 @@ public static class GlobalCrossTableTarget
         var declared=ConditionColumns(catalog,table,allowLogical);
         var columns=declared.ToDictionary(column=>column.ColumnName,StringComparer.Ordinal);
         if(FixedConditionPlan.Compile(page.WhereSql,columns.Keys).Fields.Any(field=>
-            !GlobalPhysicalRelationValue.IsScalar(storage,table,columns[field])&&!LogicalConditionField(table,declared,columns[field],allowLogical,allowSelfTree)))
-            throw new NotSupportedException("全局名称候选仅接受非凭据物理标量或已声明的逻辑级联字段。");
+            !GlobalPhysicalRelationValue.IsScalar(storage,table,columns[field])&&
+            !LogicalConditionField(table,declared,columns[field],allowLogical,allowSelfTree)&&joinedFields?.Contains(field)!=true))
+            throw new NotSupportedException("全局名称候选条件需要物理标量或已证明的级联和单值联接。");
     }
 
     private static IReadOnlyList<ColumnMetadata> ConditionColumns(MetadataCatalog catalog,TableMetadata table,bool allowLogical)

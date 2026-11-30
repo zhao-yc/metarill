@@ -138,7 +138,8 @@ public static class RedundantSharedParents
                 }
                 var treeNames=MySqlNonRedundantReadCompiler.PublishedSelfTreeConditionFields(catalog,target,chosen.Page,targetColumns);
                 _=AccountScopedCrossCache.CompileRecursive(catalog,source,target,chosen.Page,selfTreeFields:treeNames,
-                    globalSingleSource:GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source));
+                    globalSingleSource:GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source),
+                    joinedFields:GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,chosen.Page));
                 recursive=NonRedundantReads.CompileCrossPageCandidate(catalog,target.Id,chosen.Page.Id,
                     new[]{"id",parent?.ColumnName,alternate?.ColumnName}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray(),[]);
             }

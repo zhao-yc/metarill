@@ -1929,8 +1929,8 @@ public static partial class MySqlNonRedundantReadCompiler
         private (string Sql,string Type) RecursiveCacheValue(TableMetadata table,string owner,ColumnMetadata foreign,
             TableMetadata target,ColumnMetadata value,RelationCacheDefinition definition)
         {
-            var (page,condition,treeNames)=CrossTableCacheProof.RequireRecursivePage(catalog,target,value,definition);
-            var logical=RequireCrossCondition(target,page,condition,selfTreeFields:treeNames);
+            var (page,condition,treeNames,joined)=CrossTableCacheProof.RequireRecursivePage(catalog,target,value,definition);
+            var logical=RequireCrossCondition(target,page,condition,selfTreeFields:treeNames,joinedFields:joined);
             var sourceId=Resolve(table,owner,foreign.ColumnName);
             var alternate=CrossTableCacheProof.AlternateKey(catalog,target,definition);
             var alias=Join(owner,foreign,target,sourceId.Sql,sourceId.Type,
@@ -1939,14 +1939,11 @@ public static partial class MySqlNonRedundantReadCompiler
             // 递归层及内层依赖共用同一来源行的项目和账号证据。
             var row=new CascadeCacheOwner(table,owner,GlobalSingleSource:
                 CrossTableCacheProof.UsesProjectBoundSource(catalog,table,definition));
-            var visible=NestedCrossCondition(level,alias,row,selfTreeFields:treeNames);
-            CascadeCacheOwner? nameOwner=null;
-            if(storage[target.Id].Kind(value)==MetadataFieldStorage.Join)
-            {
-                // 递归条件与派生名称共用实际发布页。保留物理反查，使内层字典变化能触发回填。
-                singleCachePages[alias]=page;
-                nameOwner=row;
-            }
+            // 递归条件与派生名称共用实际发布页。先注册别名，使条件联接也进入物理反查。
+            var joinedName=storage[target.Id].Kind(value)==MetadataFieldStorage.Join;
+            if(joinedName||joined.Count>0)singleCachePages[alias]=page;
+            var visible=NestedCrossCondition(level,alias,row,selfTreeFields:treeNames,joinedFields:joined);
+            var nameOwner=joinedName?row:null;
             var name=Resolve(target,alias,value.ColumnName,nameOwner);
             return ("CASE WHEN "+alias+".`id` IS NOT NULL AND "+visible+" THEN "+MySqlMultiValueLabel.Text(name.Sql,name.Type)+" END","string");
         }
