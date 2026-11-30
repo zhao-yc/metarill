@@ -174,6 +174,8 @@ internal sealed record ColumnModel(ColumnMetadata Source, string Property, strin
     /// <summary>物理布尔常量沿原选择控件使用数字 0／1 传输。</summary>
     internal bool IsBooleanConstant => Type == "bool?" && Source.ControlKind is "ConstList" or "ConstDownList";
     public string BoundaryType => IsJsonArray ? "JsonElement?" : Type;
+    /// <summary>原 Excel 仅将图片、上传两类文件数组缩为首项地址。</summary>
+    internal bool UsesLegacyMediaExcelUrl => IsJsonArray && Source.ControlKind is ("Image" or "Upload");
     /// <summary>名称路径读回只逐值核对普通业务标量，系统字段沿各自的写入规则。</summary>
     internal bool CanVerifyStoredScalar => !IsSystem&&!IsJsonArray&&Type is
         ("string?" or "long?" or "int?" or "decimal?" or "double?" or "bool?" or "DateTime?" or "TimeSpan?");

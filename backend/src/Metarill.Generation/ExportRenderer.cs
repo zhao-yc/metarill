@@ -212,6 +212,8 @@ internal static class ExportRenderer
             // 联接整数名称缺失时沿原投影留空，防止回退的外键在重导时碰巧命中另一个业务编号。
             return relation.NameColumn.Type == "string?" ? lookup + $" ?? Convert.ToString({access}, CultureInfo.InvariantCulture)" : lookup;
         }
+        if (column.UsesLegacyMediaExcelUrl)
+            return $"global::Metarill.Core.Contracts.LegacyMediaValue.FirstExcelUrl({access})";
         if(column.Type=="TimeSpan?")return access+" is {} clock"+column.Property+"?"+TimeFieldCompilation.Value(column)+(TimeFieldCompilation.IsClock(column)?".FormatExport(clock":".Format(clock")+column.Property+"):null";
         // 常量列表沿原导出标签；长整型常量下拉沿用原编码文本。
         if (column.Source.ControlDetail.Contains('|') &&
