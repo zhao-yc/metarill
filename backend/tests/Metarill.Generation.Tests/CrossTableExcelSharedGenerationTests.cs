@@ -1642,7 +1642,11 @@ internal sealed class SharedExcelReadTransport:IDisposable
         provider=new(Transport,orm,mysqlDialect);Session=new(new(){Provider="mysql",ExpectedDatabase="offline"},orm,provider);
         var mapper=Activator.CreateInstance(assembly.GetType(rootNamespace+".Generated.Mappers."+serviceName+"Mapper",true)!,Session)!;
         serviceType=assembly.GetType(rootNamespace+".Generated.Services."+serviceName+"Service",true)!;
-        service=Activator.CreateInstance(serviceType,Session,mapper,new SnowflakeIdGenerator(951),Array.Empty<IRecordMutationObserver>(),guard is null?Array.Empty<IRecordMutationGuard>():new[]{guard},authorization??new ImportOnly(this.actor))!;
+        object[] arguments=[Session,mapper,new SnowflakeIdGenerator(951),Array.Empty<IRecordMutationObserver>(),
+            guard is null?Array.Empty<IRecordMutationGuard>():new[]{guard}];
+        if(serviceType.GetConstructors().Single().GetParameters().Length==6)
+            arguments=[..arguments,authorization??new ImportOnly(this.actor)];
+        service=Activator.CreateInstance(serviceType,arguments)!;
     }
     /// <summary>只向明确生成类型赋值，未知属性不被忽略；键值转换保持精确整数。</summary>
     internal void Add(string entity,IReadOnlyDictionary<string,object?> fields)
@@ -1670,11 +1674,11 @@ internal sealed class SharedExcelReadTransport:IDisposable
         return await (Task<string>)method.Invoke(service,[request,actor,CancellationToken.None])!;
     }
     /// <summary>通过原生成更新入口及实际 DTO JSON 字段存在性提交，不直接调用归一化函数。</summary>
-    internal async Task Update(string json)
+    internal async Task Update(string json,string? parentId=null)
     {
         var method=serviceType.GetMethod("Update"+pageId+"Async")!;
         var request=JsonSerializer.Deserialize(json,method.GetParameters()[0].ParameterType,new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        await (Task)method.Invoke(service,[request,null,actor,CancellationToken.None])!;
+        await (Task)method.Invoke(service,[request,parentId,actor,CancellationToken.None])!;
     }
 
     /// <summary>读取实际生成的精确过滤器，不复制权限筛选逻辑。</summary>

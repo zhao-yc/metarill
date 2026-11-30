@@ -9,6 +9,97 @@ namespace Metarill.Generation.Tests;
 
 public sealed class PageConditionalRequiredTests
 {
+    /// <summary>条件只消费原详情已回显的自动名称，测试真实生成的保存及名称批读。</summary>
+    [Theory]
+    [InlineData("List","target_name","targetName")]
+    [InlineData("MultiSelectPage","target_names","targetNames")]
+    [InlineData("MultiCheckBoxDatabase","target_names","targetNames")]
+    public async Task Published_automatic_relation_names_can_require_a_visible_field(string control,string storage,string alias)
+    {
+        const string ns="Example.RequiredAutomaticName";
+        var array=control!="List";
+        var catalog=array?NonRedundantMultiSelectionTests.Catalog("autoname"):RelationOptionsContractTests.Catalog("autoname");
+        catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=0;
+        catalog.ConfigColumns.RemoveAll(column=>column.ConfigTableId=="2"&&column.ColumnName==storage);
+        catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="27");
+        if(control=="MultiCheckBoxDatabase")
+        {
+            var relation=catalog.ConfigColumns.Single(column=>column.Id=="25");
+            relation.ControlKind=control;
+            relation.ControlDetail="{\"tableId\":\"3\",\"pageId\":\"301\",\"nameField\":\"name\"}";
+        }
+        var name=catalog.ConfigColumns.Single(column=>column.Id=="22");
+        name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
+        {
+            conditions=new[]{new {field=storage,@operator="isNotBlank"}}
+        });
+        var configured=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==name.Id);
+        configured.IsEdit=configured.IsRequired=1;
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-automatic-name-required");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(root,"generated"),ns);
+            var model=GenerationModel.Create(catalog,ns);
+            var source=model.Tables.Single(table=>table.Source.Id=="2");
+            var page=Assert.Single(source.Pages);
+            Assert.DoesNotContain(page.Readable,field=>field.Source.ColumnName==storage);
+            var vue=OriginalUniappDetailRenderer.Render(model,source,page,[]);
+            Assert.Contains($"fieldAliases: {{\"{storage}\":\"{alias}\"}}",System.Net.WebUtility.HtmlDecode(vue));
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var service=assembly.GetType(ns+".Generated.Services.AutonameSourceService",true)!;
+            var plan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(service.GetField("ReadPlan201",
+                BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+            using var fixture=new SharedExcelReadTransport(assembly,ns,"AutonameSource",mysqlDialect:true);
+            fixture.Add("AutonameParent",new Dictionary<string,object?>{["Id"]=71L,["YzProjectId"]=catalog.YzProjectId});
+            fixture.Add("AutonameSource",new Dictionary<string,object?>{["Id"]=21L,["YzProjectId"]=catalog.YzProjectId,
+                ["ParentId"]=71L,[array?"TargetIds":"TargetId"]=array?"[101]":101L});
+            fixture.Add("AutonameSource",new Dictionary<string,object?>{["Id"]=22L,["YzProjectId"]=catalog.YzProjectId,["ParentId"]=71L});
+            var selected=true;
+            var labelReads=0;
+            fixture.Transport.QueryRows=(sql,_)=>
+            {
+                var data=new System.Data.DataTable();
+                if(sql.StartsWith("SELECT multi_value.",StringComparison.Ordinal))
+                {
+                    Assert.True(array&&selected);
+                    labelReads++;
+                    data.Columns.Add("id",typeof(long));
+                    data.Columns.Add("name",typeof(string));
+                    data.Rows.Add(101L,"原目标名称");
+                    return data;
+                }
+                Assert.Contains("FROM `autoname_source`",sql);
+                Assert.EndsWith(" FOR SHARE",sql);
+                var inputs=System.Text.RegularExpressions.Regex.Matches(sql,@" AS `(metarill_multi_(?:input|owner)_\d+)`")
+                    .Select(match=>match.Groups[1].Value);
+                var columns=plan.OutputTypes.Keys.Concat(inputs).ToArray();
+                foreach(var column in columns)data.Columns.Add(column,typeof(object));
+                object Value(string column)=>column switch
+                {
+                    "id"=>selected?21L:22L,"parent_id"=>71L,"target_id"=>selected?101L:DBNull.Value,
+                    "target_name"=>selected?"原目标名称":DBNull.Value,"target_ids"=>selected?"[101]":"[]",
+                    _ when column.StartsWith("metarill_multi_input_",StringComparison.Ordinal)=>selected?"[101]":"[]",
+                    _ when column.StartsWith("metarill_multi_owner_",StringComparison.Ordinal)=>71L,_=>DBNull.Value
+                };
+                data.Rows.Add(columns.Select(Value).ToArray());
+                return data;
+            };
+            var error=await Record.ExceptionAsync(()=>fixture.Update("""{"id":"21"}""","71"));
+            Assert.True(error is BusinessRuleException {RequiredFieldName:"name"},error?.ToString());
+            Assert.Equal(1,fixture.Transport.Rollbacks);
+            Assert.Equal(array?1:0,labelReads);
+            selected=false;
+            await fixture.Update("""{"id":"22"}""","71");
+            Assert.Equal(1,fixture.Transport.Commits);
+            Assert.Equal(array?1:0,labelReads);
+        }
+        finally
+        {
+            if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);
+        }
+    }
+
     /// <summary>日历字段以原日期或本地时间决定必填，匹配时在写入前返回原业务错误。</summary>
     [Theory]
     [InlineData("date", "date", "eq", "2026-11-24", "2026-11-24", "2026-11-25")]

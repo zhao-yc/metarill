@@ -60,10 +60,12 @@ internal static partial class BackendRenderer
                 throw new InvalidOperationException("必填显示条件包含无效的字段路径。");
             var root=segments[0];
             var field=OriginalVisibilityCompilation.ResolveField(page,root);
+            var implicitName=field is null;
+            if(implicitName)field=OriginalVisibilityCompilation.ImplicitDetailName(model,table,page,root);
             if(field is null||field.Source.IsVirtualColumn!=0||
                 ManagerCredentialCompilation.IsCredential(table,field)||ExactDataManageValues.IsSensitiveField(field.Source.ColumnName))
                 throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
-            if(UsesRequiredCrossReceipt(model,table,page,field))usesReceipt=true;
+            if(implicitName||UsesRequiredCrossReceipt(model,table,page,field))usesReceipt=true;
             else if(!NonRedundantReadCompilation.Physical(model,table,field))
             {
                 if(!HasRequiredProjection(model,table,page,field))

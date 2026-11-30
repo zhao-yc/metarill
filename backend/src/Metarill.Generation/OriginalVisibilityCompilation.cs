@@ -14,12 +14,32 @@ internal static class OriginalVisibilityCompilation
     internal static ColumnModel? ResolveField(PageModel page, string name) =>
         page.Readable.SingleOrDefault(column => MatchesField(column, name));
 
+    /// <summary>只允许原详情已发布的自动关系名称参与条件，不从隐藏配置或请求猜测别名。</summary>
+    internal static ColumnModel? ImplicitDetailName(GenerationModel model,TableModel table,PageModel page,string name)
+    {
+        if(table.Source.IsRongyu!=0||!NonRedundantReadCompilation.Requires(model,table))return null;
+        var candidate=CascadeTreeViewRenderer.ImplicitNames(model,table,page)
+            .Concat(page.Readable.Select(column=>SelectionDisplayFieldCompilation.AutomaticSingle(model,table,page,column)).OfType<ColumnModel>())
+            .Concat(MultiSelectCompilation.ForPage(model,table,page)
+                .Where(relation=>page.Readable.Any(column=>column.Source.Id==relation.Source.Source.Id))
+                .Select(relation=>relation.Names).OfType<ColumnModel>())
+            .Concat(DatabaseCheckboxCompilation.ForPage(model,table,page)
+                .Where(relation=>page.Readable.Any(column=>column.Source.Id==relation.Source.Source.Id))
+                .Select(relation=>relation.Names).OfType<ColumnModel>())
+            .Where(column=>MatchesField(column,name)&&!model.Catalog.ConfigColumns.Any(declared=>declared.Id==column.Source.Id))
+            .DistinctBy(column=>column.Source.Id).SingleOrDefault();
+        return candidate is not null&&NonRedundantReadCompilation.ForPage(model,table,page).Outputs.Any(output=>
+            output.Storage==candidate.Source.ColumnName&&output.JsonName==candidate.JsonName&&output.IsJsonArray==candidate.IsJsonArray)
+            ? candidate : null;
+    }
+
     /// <summary>日期及月份取日期部分，其他明确日历类型保留时分秒。普通文本继续按原文字规则。</summary>
     internal static bool? CalendarDateOnly(ColumnModel column) =>
         column.Type != "DateTime?" ? null : column.IsMonthDate || column.Source.LogicalType.Equals("date",StringComparison.OrdinalIgnoreCase);
 
     /// <summary>只发布规则实际引用的别名、布尔控件、日历及已声明 JSON 对象。</summary>
-    internal static Dictionary<string, object> Options(PageModel page, string rule, bool includeCalendarFields = false)
+    internal static Dictionary<string, object> Options(PageModel page, string rule, bool includeCalendarFields = false,
+        Func<string,ColumnModel?>? implicitName = null)
     {
         var options = new Dictionary<string, object>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(rule)) return options;
@@ -36,7 +56,8 @@ internal static class OriginalVisibilityCompilation
         {
             var names = path.Split('.', 2);
             var nested = names.Length == 2;
-            var column = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path) : ResolveField(page, names[0]);
+            var column = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path)
+                : ResolveField(page, names[0]) ?? implicitName?.Invoke(names[0]);
             if (column is null) continue;
             if (nested) jsonFields.Add(column.JsonName);
             if (!nested && includeCalendarFields && CalendarDateOnly(column) is { } dateOnly)
@@ -52,6 +73,10 @@ internal static class OriginalVisibilityCompilation
         if (calendars.Count > 0) options.Add("calendarFields", calendars);
         return options;
     }
+
+    /// <summary>字段与分组使用同一已发布的详情别名。</summary>
+    internal static Dictionary<string,object> DetailOptions(GenerationModel model,TableModel table,PageModel page,string rule) =>
+        Options(page,rule,includeCalendarFields:true,implicitName:name=>ImplicitDetailName(model,table,page,name));
 
     /// <summary>列表与详情按钮共用原规则参数，记录授权继续由原入口执行。</summary>
     internal static Dictionary<string, object> Button(PageModel page, string id, string scheme, string rule)
