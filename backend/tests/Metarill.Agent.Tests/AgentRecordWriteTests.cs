@@ -150,12 +150,17 @@ namespace Metarill.Agent.Tests
         [InlineData(false,"billingMonth === '2027-02-01'",403)]
         [InlineData(true,"billingMonth === '2027-02-01'",403)]
         [InlineData(true,"billingMonth === '2027-03-01'",200)]
+        [InlineData(false,"billingMonth === '2027-02-01T09:10:11.123456'",403)]
+        [InlineData(true,"'2027-02-01 00:00:00' === billing_month",403)]
+        [InlineData(false,"businessDay === '2027-02-03'",403)]
+        [InlineData(true,"businessDay === '2027-02-03'",403)]
         public async Task Calendar_rules_match_the_host_detail_values_before_agent_write(bool standalone,string condition,int status)
         {
             using var memory = new PrincipalRealmFixture();
             using var fixture = new Fixture(memory,condition:condition,standaloneCalendar:standalone);
             fixture.Reader.ExpiresAt = new DateTime(2027,2,3,4,5,6).AddTicks(1234560);
             fixture.Reader.BillingMonth = new DateTime(2027,2,1);
+            fixture.Reader.BusinessDay = new DateTime(2027,2,3);
             var context = fixture.Context("Update","update","""{"id":"7","expiresAt":null,"billingMonth":null}""");
             await new AgentTaskMiddleware(current => current.Response.WriteAsJsonAsync(R<object>.Success(new{id="7"}),JsonDefaults.Options)).InvokeAsync(context);
             Assert.Equal(status,context.Response.StatusCode);
@@ -179,6 +184,9 @@ namespace Metarill.Agent.Tests
                 source.ConfigColumns.Add(new(){Id="4206",ConfigTableId="41000",ColumnName="selected_ids",LogicalType="text",ControlKind="MultiCheckBoxDatabase"});
                 source.ConfigColumns.Add(new(){Id="4207",ConfigTableId="41000",ColumnName="expires_at",LogicalType="datetime",ControlKind="date_time"});
                 source.ConfigColumns.Add(new(){Id="4208",ConfigTableId="41000",ColumnName="billing_month",LogicalType="date",ControlKind="Month"});
+                source.ConfigColumns.Add(new(){Id="4209",ConfigTableId="41000",ColumnName="business_day",LogicalType="date",ControlKind="date"});
+                foreach(var id in new[]{"4208","4209"})
+                    source.ConfigPageColumns.Add(new(){Id="41001"+id,ConfigPageId="41001",ConfigColumnId=id,IsShow=1});
                 var services=new ServiceCollection();services.AddLogging();services.AddControllers().AddApplicationPart(typeof(Generated.Controllers.RecordWriteFixtureController).Assembly).AddJsonOptions(options=>
                 {
                     if (standaloneCalendar) JsonDefaults.ConfigureOriginalCalendarInput(options.JsonSerializerOptions);
@@ -208,10 +216,10 @@ namespace Metarill.Agent.Tests
     {
         internal bool Locked,Visible=true,RequireParent;internal long VisibleId=7,Id;internal string? Parent,Operation,RulePayload,SelectedIds;internal int Calls;
         internal TimeSpan? OpensAt;
-        internal DateTime? ExpiresAt,BillingMonth;
+        internal DateTime? ExpiresAt,BillingMonth,BusinessDay;
         /// <summary>仅用返回行替身证明绑定/时序，真实范围SQL由生成包验证。</summary>
         public Task<RecordWriteEntity?> ReadAgentRecord41001Async(long id,string? parent,string operation,RuntimeActor actor,IRuntimeAuthorization authorization,CancellationToken token)
-        {Calls++;Id=id;Parent=parent;Operation=operation;Assert.Equal(authorization.RequireActor(),actor);authorization.RequirePagePermission("41001",operation);return Task.FromResult(Visible&&id==VisibleId&&(!RequireParent||parent=="9")?new RecordWriteEntity{Id=id,IsLocked=Locked,RulePayload=RulePayload,OpensAt=OpensAt,SelectedIds=SelectedIds,ExpiresAt=ExpiresAt,BillingMonth=BillingMonth}:null);}
+        {Calls++;Id=id;Parent=parent;Operation=operation;Assert.Equal(authorization.RequireActor(),actor);authorization.RequirePagePermission("41001",operation);return Task.FromResult(Visible&&id==VisibleId&&(!RequireParent||parent=="9")?new RecordWriteEntity{Id=id,IsLocked=Locked,RulePayload=RulePayload,OpensAt=OpensAt,SelectedIds=SelectedIds,ExpiresAt=ExpiresAt,BillingMonth=BillingMonth,BusinessDay=BusinessDay}:null);}
     }
     public sealed class RecordWriteEntity
     {
@@ -222,6 +230,7 @@ namespace Metarill.Agent.Tests
         [JsonPropertyName("selectedIds")][FreeSql.DataAnnotations.Column(Name="selected_ids")]public string? SelectedIds{get;set;}
         [JsonPropertyName("expiresAt")][FreeSql.DataAnnotations.Column(Name="expires_at")]public DateTime? ExpiresAt{get;set;}
         [JsonPropertyName("billingMonth")][FreeSql.DataAnnotations.Column(Name="billing_month")]public DateTime? BillingMonth{get;set;}
+        [JsonPropertyName("businessDay")][FreeSql.DataAnnotations.Column(Name="business_day")]public DateTime? BusinessDay{get;set;}
         public string Unpublished=>throw new InvalidOperationException("不得读取未发布属性。");
     }
 }

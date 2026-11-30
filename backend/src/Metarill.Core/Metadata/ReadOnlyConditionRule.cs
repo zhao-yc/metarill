@@ -24,18 +24,28 @@ public sealed partial class ReadOnlyConditionRule
     /// <summary>每次使用服务端原记录重新求值；字段缺失、对象转换及非有限值均拒绝，不默认成可写。</summary>
     public bool IsReadOnly(IReadOnlyDictionary<string,object?> record)=>Truth(root.Evaluate(record));
 
-    /// <summary>预先验证实际发布的时间字段。逻辑短路不能将缺失或无效的已存时间当成可写。</summary>
-    public bool IsReadOnly(IReadOnlyDictionary<string,object?> record,IReadOnlyDictionary<string,bool> timeFields)
+    /// <summary>预先验证已发布的时间、日期和月份字段，缺失或无效的已存值不能因逻辑短路变成可写。</summary>
+    public bool IsReadOnly(IReadOnlyDictionary<string,object?> record,IReadOnlyDictionary<string,bool> timeFields,
+        IReadOnlyDictionary<string,bool>? calendarFields=null)
     {
         Dictionary<string,object?>? typed=null;
         foreach(var field in Fields)
         {
-            if(!timeFields.TryGetValue(field,out var clock))continue;
+            var isTime=timeFields.TryGetValue(field,out var clock);
+            var isDate=calendarFields?.TryGetValue(field,out var dateOnly)==true&&dateOnly;
+            if(!isTime&&!isDate)continue;
             if(!record.TryGetValue(field,out var value))throw Invalid();
             var raw=Unwrap(value);
             if(raw is null or "")continue;
-            if(raw is not string text||ClockTimeValue.RuleNanoseconds(text,clock) is not {} nanos)throw Invalid();
-            (typed??=new(record,StringComparer.Ordinal))[field]=new TimeOperand(text,clock,nanos);
+            if(raw is not string text)throw Invalid();
+            object operand;
+            if(isTime&&ClockTimeValue.RuleNanoseconds(text,clock) is {} nanos)
+                operand=new TimeOperand(text,clock,nanos);
+            else if(isDate&&CalendarColumnDefault.TryParse(text,dateOnly:false,out var calendar))
+                operand=new CalendarOperand(text,calendar.Date);
+            else
+                throw Invalid();
+            (typed??=new(record,StringComparer.Ordinal))[field]=operand;
         }
         return IsReadOnly(typed??record);
     }
@@ -136,6 +146,7 @@ public sealed partial class ReadOnlyConditionRule
     private abstract record Node{internal abstract object? Evaluate(IReadOnlyDictionary<string,object?> row);}
     private sealed record Literal(object? Value,string? NumberText=null):Node{internal override object? Evaluate(IReadOnlyDictionary<string,object?> row)=>Value;}
     private sealed record TimeOperand(string Text,bool Clock,long Nanoseconds);
+    private sealed record CalendarOperand(string Text,DateTime Date);
     private sealed record Field(string Name):Node
     {
         internal override object? Evaluate(IReadOnlyDictionary<string,object?> row)
@@ -194,9 +205,9 @@ public sealed partial class ReadOnlyConditionRule
     /// <summary>严格比较不隐式转换字符串/布尔，宽松比较沿原Java标量数值转换，其他对象比较拒绝。</summary>
     private static bool Equal(object? left,object? right,bool strict)
     {
-        if(TimeComparison(left,right) is {} time)return time==0;
-        if(left is TimeOperand leftTime)left=leftTime.Text;
-        if(right is TimeOperand rightTime)right=rightTime.Text;
+        if(TemporalComparison(left,right) is {} order)return order==0;
+        left=TemporalText(left);
+        right=TemporalText(right);
         if(left is null||right is null)return left is null&&right is null;
         if(IsNumber(left)&&IsNumber(right))return Numeric(left).CompareTo(Numeric(right))==0;
         if(left is string a&&right is string b)return a==b;
@@ -205,13 +216,34 @@ public sealed partial class ReadOnlyConditionRule
         if(left is bool||right is bool||IsNumber(left)||IsNumber(right))return Numeric(left).CompareTo(Numeric(right))==0;
         throw Invalid();
     }
-    /// <summary>仅已发布时间触发时间值比较，两侧其余类型沿原比较语义。</summary>
+    /// <summary>已发布的日期或时间字段按对应日历值比较，其余类型沿原比较语义。</summary>
     private static int Compare(object? left,object? right)
     {
-        if(TimeComparison(left,right) is {} time)return time;
-        if(left is TimeOperand leftTime)left=leftTime.Text;
-        if(right is TimeOperand rightTime)right=rightTime.Text;
+        if(TemporalComparison(left,right) is {} order)return order;
+        left=TemporalText(left);
+        right=TemporalText(right);
         return left is string a&&right is string b?string.CompareOrdinal(a,b):Numeric(left).CompareTo(Numeric(right));
+    }
+
+    private static object? TemporalText(object? value)=>value switch
+    {
+        TimeOperand time=>time.Text,
+        CalendarOperand calendar=>calendar.Text,
+        _=>value
+    };
+
+    /// <summary>DATE 和月份只比较日历日期，时间部分只用于核实输入格式。</summary>
+    private static int? TemporalComparison(object? left,object? right)
+    {
+        if(left is CalendarOperand a)
+        {
+            if(right is CalendarOperand b)return a.Date.CompareTo(b.Date);
+            if(right is string text&&CalendarColumnDefault.TryParse(text,dateOnly:false,out var rightDate))
+                return a.Date.CompareTo(rightDate.Date);
+        }
+        if(right is CalendarOperand c&&left is string other&&CalendarColumnDefault.TryParse(other,dateOnly:false,out var leftDate))
+            return leftDate.Date.CompareTo(c.Date);
+        return TimeComparison(left,right);
     }
 
     /// <summary>两实际时间字段分别按各自声明类型比较，普通字符串操作数继承对应时间字段类型。</summary>

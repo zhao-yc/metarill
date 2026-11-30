@@ -12,7 +12,8 @@ internal static class AgentButtonVisibility
         var values=AgentRecordValues.Read(record,entityType,button.RecordNames,
             rule.Fields.Concat(button.ReadOnlyRule?.Fields??[]),button.Page);
         if(button.ReadOnlyRule is{} readOnly&&readOnly.IsReadOnly(
-            AgentRecordValues.ForReadOnly(values,button.RecordNames,readOnly.Fields,button.Page,options),button.Page.RecordTimeFields))
+            AgentRecordValues.ForReadOnly(values,button.RecordNames,readOnly.Fields,button.Page,options),
+            button.Page.RecordTimeFields,button.Page.RecordCalendarFields))
             throw new BusinessRuleException("当前记录为只读，不能执行可写按钮");
         if(!rule.Matches(values,button.JsonRuleFields))throw new BusinessRuleException("当前记录不允许执行该按钮");
     }

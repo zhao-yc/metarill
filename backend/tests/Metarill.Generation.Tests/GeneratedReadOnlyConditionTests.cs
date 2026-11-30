@@ -78,6 +78,27 @@ public sealed class GeneratedReadOnlyConditionTests
         finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
+    /// <summary>普通日期与月份沿原详情实际回显参加同一个只读表达式。</summary>
+    [Fact]
+    public async Task Original_detail_date_conditions_match_both_host_formats()
+    {
+        var catalog=Catalog();
+        catalog.ConfigColumns.Add(new(){Id="18",ConfigTableId="1",ColumnName="business_day",LogicalType="date",ControlKind="date"});
+        catalog.ConfigColumns.Add(new(){Id="19",ConfigTableId="1",ColumnName="billing_month",LogicalType="datetime",ControlKind="Month"});
+        foreach(var id in new[]{"18","19"})
+            catalog.ConfigPageColumns.Add(new(){Id="1"+id,ConfigPageId="101",ConfigColumnId=id,IsEdit=1});
+        catalog.ConfigPages.Single().Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement(
+            "(business_day || '2027-02-01') === '2027-02-03' && billingMonth === '2027-02-01T08:09:10.123456'");
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-date-readonly");
+        var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,output,"Example.DateReadonly");
+            await Probe(output,"typed-date");
+        }
+        finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
+    }
+
     /// <summary>已有单字段生成文本保持不变，空条件不额外插入表达式；JSON路径只投影其根列。</summary>
     [Fact]
     public void Simple_field_and_declared_json_path_have_fixed_narrow_bindings()

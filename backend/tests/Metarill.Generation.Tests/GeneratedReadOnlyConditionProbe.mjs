@@ -60,6 +60,27 @@ if (process.argv[3] === 'typed-time') {
  } finally { fixture.app.unmount() }
  process.exit(0)
 }
+if (process.argv[3] === 'typed-date') {
+ const fixture = mountGenerated(source, {}, {id:'7'})
+ try {
+  await fixture.flush()
+  fixture.respond(fixture.requests.find(request=>request.options.url.includes('/detail/7')),
+    {id:'7',name:'记录',businessDay:'2027-02-03 00:00:00',billingMonth:'2027-02-01'})
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,true)
+  await fixture.state.saveEntity()
+  assert.equal(fixture.writes().length,0)
+  for (const [value, expected] of [
+   ['2027-02-03T00:00:00',true], ['2027-02-03',true], ['2027-02-04T00:00:00',false],
+   [null,false], [undefined,true], ['2027-02-30',true], ['2027-02-03\n',true]
+  ]) {
+   fixture.state.entity.businessDay = value
+   await fixture.flush()
+   assert.equal(fixture.state.readOnlyCondition,expected,String(value))
+  }
+ } finally { fixture.app.unmount() }
+ process.exit(0)
+}
 if (process.argv[3] === 'numeric-value') {
  const { recordJson, expected } = JSON.parse(await readFile(join(process.argv[2], 'numeric-rule-probe.json'), 'utf8'))
  const fixture = mountGenerated(source, {}, {id:'7'})

@@ -34,7 +34,7 @@ public sealed record AgentPublishedPage(string ProjectId, string Id, string Name
         FrozenDictionary<string,GeneratedRuleAliasAttribute>.Empty;
     internal IReadOnlySet<string> UnpublishedRelationAliases { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlySet<string> ButtonJsonColumns { get; init; } = FrozenSet<string>.Empty;
-    internal IReadOnlyDictionary<string,bool> ButtonCalendarFields { get; init; } = FrozenDictionary<string,bool>.Empty;
+    internal IReadOnlyDictionary<string,bool> RecordCalendarFields { get; init; } = FrozenDictionary<string,bool>.Empty;
     internal IReadOnlyDictionary<string,bool> RecordTimeFields { get; init; } = FrozenDictionary<string,bool>.Empty;
 
     /// <summary>显示名是页级可读的标量，原实体属性继续通过既有绑定解析。</summary>
@@ -121,10 +121,10 @@ public sealed class AgentHostCatalog
                 RecordConstantDisplays = constantDisplays,
                 RecordRelationAliases = pageAliases,
                 UnpublishedRelationAliases = unavailableAliases,
-                ButtonCalendarFields = CompileButtonFieldModes(visibleColumns,recordNames,pageAliases,
+                RecordCalendarFields = CompileRuleFieldModes(visibleColumns,recordNames,pageAliases,
                     column=>CalendarColumnDefault.RuleDateOnly(column.LogicalType,column.ControlKind),
                     relation=>relation.CalendarType switch{"date"=>true,"datetime"=>false,_=>null}),
-                RecordTimeFields = CompileButtonFieldModes(visibleColumns,recordNames,pageAliases,
+                RecordTimeFields = CompileRuleFieldModes(visibleColumns,recordNames,pageAliases,
                     column=>ClockTimeValue.RuleIsClock(column.LogicalType,column.ControlKind),
                     relation=>relation.TimeType switch{"clock"=>true,"duration"=>false,_=>null}),
                 ButtonJsonColumns = jsonColumns.Where(column => visibleFieldIds.Contains(column.Id) && column.IsVirtualColumn == 0 &&
@@ -175,7 +175,7 @@ public sealed class AgentHostCatalog
         ButtonVisibilityRule rule;ReadOnlyConditionRule? readOnly=null;
         try
         {
-            rule=ButtonVisibilityRule.Compile(Text(button,"visibleRuleJson"),page.ButtonCalendarFields,page.RecordTimeFields);
+            rule=ButtonVisibilityRule.Compile(Text(button,"visibleRuleJson"),page.RecordCalendarFields,page.RecordTimeFields);
             if(visibility=="VisibleWhenWritable"&&!page.IsFunctionTable)readOnly=ReadOnlyConditionRule.Compile(page.ReadOnlyCondition);
         }
         catch(ArgumentException){return null;}
@@ -203,7 +203,7 @@ public sealed class AgentHostCatalog
         };
     }
     /// <summary>日期和 TIME 仅使用当前页可读列或经过生成证明的关系名称绑定。</summary>
-    private static IReadOnlyDictionary<string,bool> CompileButtonFieldModes(IReadOnlyList<ColumnMetadata> visible,
+    private static IReadOnlyDictionary<string,bool> CompileRuleFieldModes(IReadOnlyList<ColumnMetadata> visible,
         IReadOnlyDictionary<string,string>? names,IReadOnlyDictionary<string,GeneratedRuleAliasAttribute> relations,
         Func<ColumnMetadata,bool?> columnMode,Func<GeneratedRuleAliasAttribute,bool?> relationMode)
     {

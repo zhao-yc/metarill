@@ -81,7 +81,8 @@ internal sealed record AgentRecordWriteBinding(AgentPublishedPage Page,string Op
         {
             var names=Page.RecordNames!;
             var values=AgentRecordValues.Read(record,Access.EntityType,names,Condition.Fields,Page);
-            if(Condition.IsReadOnly(AgentRecordValues.ForReadOnly(values,names,Condition.Fields,Page,options),Page.RecordTimeFields))
+            if(Condition.IsReadOnly(AgentRecordValues.ForReadOnly(values,names,Condition.Fields,Page,options),
+                Page.RecordTimeFields,Page.RecordCalendarFields))
                 throw new AgentTaskException("YZP_CAPABILITY_DENIED","当前记录为只读，不能修改、删除或复制。",403,"not_applied","fix_request");
         }
         catch(Exception error)when(error is ArgumentException or NotSupportedException or InvalidOperationException)

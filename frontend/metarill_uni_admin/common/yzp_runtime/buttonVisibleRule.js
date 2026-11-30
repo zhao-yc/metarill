@@ -372,7 +372,7 @@ function compareValues(actualValue, expectedValue, temporalType) {
 /** 无时区的日历值按有效年月日和六位小数秒比较，不经过浏览器 Date。 */
 function calendarKey(text, dateOnly) {
 	const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?)?$/.exec(text)
-	if (!match) return null
+	if (!match || match[0].length !== text.length) return null
 	const [, year, month, day, hour = '00', minute = '00', second = '00', fraction = ''] = match
 	const leap = +year % 4 === 0 && (+year % 100 !== 0 || +year % 400 === 0)
 	const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][+month - 1]
@@ -515,10 +515,17 @@ function readOnlyOrder(operation, comparison) {
 }
 
 const typedReadOnlyTime = Symbol('typedReadOnlyTime')
+const typedReadOnlyDate = Symbol('typedReadOnlyDate')
 
-/** 只读条件按类型保留时间和精确数字，逻辑表达式仍返回实际选中的值。 */
+/** 只读条件按类型保留日期、时间和精确数字，逻辑表达式仍返回实际选中的值。 */
 const readOnlyValues = {
 	...readOnlyNumbers,
+	date(value) {
+		if (value === null || value === '') return value
+		const key = typeof value === 'string' ? calendarKey(value, true) : null
+		if (!key) throw new Error('只读条件的日期字段无效')
+		return { [typedReadOnlyDate]: { value, key } }
+	},
 	time(value, clock) {
 		if (value === null || value === '') return value
 		const key = typeof value === 'string' ? timeKey(value, clock) : null
@@ -526,6 +533,13 @@ const readOnlyValues = {
 		return { [typedReadOnlyTime]: { value, clock, key } }
 	},
 	compare(operation, left, right) {
+		const leftDate = left?.[typedReadOnlyDate]
+		const rightDate = right?.[typedReadOnlyDate]
+		if (leftDate || rightDate) {
+			const actual = leftDate?.key ?? (typeof left === 'string' ? calendarKey(left, true) : null)
+			const expected = rightDate?.key ?? (typeof right === 'string' ? calendarKey(right, true) : null)
+			if (actual && expected) return readOnlyOrder(operation, actual < expected ? -1 : actual > expected ? 1 : 0)
+		}
 		const leftTime = left?.[typedReadOnlyTime]
 		const rightTime = right?.[typedReadOnlyTime]
 		if (leftTime || rightTime) {
@@ -533,7 +547,7 @@ const readOnlyValues = {
 			const expected = rightTime?.key ?? (typeof right === 'string' ? timeKey(right, leftTime.clock) : null)
 			if (actual && expected) return readOnlyOrder(operation, compareTimeKeys(actual, expected))
 		}
-		return readOnlyNumbers.compare(operation, leftTime?.value ?? left, rightTime?.value ?? right)
+		return readOnlyNumbers.compare(operation, leftDate?.value ?? leftTime?.value ?? left, rightDate?.value ?? rightTime?.value ?? right)
 	}
 }
 

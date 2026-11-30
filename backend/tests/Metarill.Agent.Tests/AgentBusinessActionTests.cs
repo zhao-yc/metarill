@@ -361,10 +361,13 @@ namespace Metarill.Agent.Tests
         }
 
         /// <summary>Web 和 Agent 的可写按钮都按真实记录的月份回显执行只读条件。</summary>
-        [Fact]
-        public async Task Writable_button_checks_the_saved_calendar_month()
+        [Theory]
+        [InlineData("date","month","billingMonth === '2027-02-01'")]
+        [InlineData("datetime","Month","billing_month === '2027-02-01T09:10:11.123456'")]
+        [InlineData("date","date","'2027-02-01' === billingMonth")]
+        public async Task Writable_button_checks_the_saved_calendar_month(string logical,string control,string condition)
         {
-            using var fixture = new Fixture(variant:"writable",readOnly:"billingMonth === '2027-02-01'");
+            using var fixture = new Fixture(variant:"writable",readOnly:condition,calendarLogicalType:logical,calendarControl:control);
             fixture.Authorization.AllowPage = true;
             var context = fixture.Context("Preview");
             var handler = new WebHandler();
