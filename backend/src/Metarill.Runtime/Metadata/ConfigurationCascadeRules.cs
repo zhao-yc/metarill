@@ -8,7 +8,7 @@ using Metarill.Runtime.Persistence;
 namespace Metarill.Runtime.Metadata;
 
 /// <summary>校验级联定义及实体受管列，不重写输入或表级绑定。</summary>
-internal static class ConfigurationCascadeRules
+internal static partial class ConfigurationCascadeRules
 {
     internal sealed record DictionaryLevel(string Table, string NameField, string ParentField);
     internal sealed record ManagedSlot(string Name, bool IsId, DictionaryLevel? Dictionary = null);

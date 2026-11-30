@@ -2350,6 +2350,108 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(Detail("department"), f.Get("config_page_column", 44)["control_detail"]);
     }
 
+    /// <summary>级联依赖唯一候选页时，删除或隐藏必要投影须保留已发布的候选范围。</summary>
+    [Theory]
+    [InlineData("self", "page", false)]
+    [InlineData("root", "page", true)]
+    [InlineData("child", "name", false)]
+    [InlineData("self", "parent", true)]
+    [InlineData("child", "parent", false)]
+    [InlineData("self", "joinOrder", true)]
+    public async Task Cascade_page_guard_protects_the_unique_dictionary_projection(string shape, string operation, bool overlay)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Get("config_table", 11)["is_rongyu"] = operation == "joinOrder" ? 0 : 1;
+        f.Add("config_table", Row(("id", 12L), ("table_name", "other_tree"), ("yz_project_id", 1L)));
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "parent_code"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "rank_label"), ("logical_type", "string"), ("is_join_column", 1)));
+        AddSelectionProjection(f, 71, 32, 63);
+        AddSelectionProjection(f, 72, 32, 64);
+        f.Add("config_page", Row(("id", 35L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("where_sql", "parent_code=@parentId")));
+        f.Add("config_page", Row(("id", 36L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("exact_data_manage_match_field", "parent_code")));
+        AddSelectionProjection(f, 73, 35, 62);
+        AddSelectionProjection(f, 74, 35, 63);
+        AddSelectionProjection(f, 75, 36, 62);
+        AddSelectionProjection(f, 76, 36, 63);
+
+        string Detail(string target)
+        {
+            if (shape == "self")
+                return JsonSerializer.Serialize(new { sourceMode = "selfTree",
+                    selfTree = new { table = target, parentField = "parent_code",
+                        orderBy = operation == "joinOrder" ? "rankLabel DESC" : "" } });
+            return JsonSerializer.Serialize(new
+            {
+                levels = new[] {
+                    new { table = shape == "root" ? target : "other_tree", columnPrefix = "root", parentField = "" },
+                    new { table = shape == "child" ? target : "other_tree", columnPrefix = "chosen", parentField = "parent_code" }
+                }.Select((level, index) => new { level.table, level.columnPrefix, level.parentField, key = "level" + index })
+            });
+        }
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "chosen_id";
+        source["logical_type"] = "int64";
+        source["control_kind"] = "CascadeTree";
+        source["control_detail"] = Detail(overlay ? "other_tree" : "department");
+        if (overlay) f.Get("config_page_column", 40)["control_detail"] = Detail("department");
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var actor = f.Authorization.RequireAdministrator();
+        var deletingPage = operation == "page";
+        var table = deletingPage ? "config_page" : "config_page_column";
+        var id = operation switch { "page" => 32L, "name" => 70L, "parent" => 71L, _ => 72L };
+        var platformTable = deletingPage ? "6191173858623488" : "6218035521716224";
+        var configPage = f.Registry.Platform.ConfigPages.First(p => p.ConfigTableId == platformTable).Id;
+        Task<bool> Save(RecordMutationOperation mode, long recordId, Dictionary<string, object?> patch) => f.Session.InTransactionAsync(async () =>
+        {
+            var original = f.Get(table, recordId);
+            var current = new Dictionary<string, object?>(original);
+            foreach (var (key, value) in patch) current[key] = value;
+            await guard.BeforeWriteAsync(new(configPage, table, mode, recordId, actor, original, current,
+                patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync(table, recordId, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, recordId, patch) with { IsDelete = mode == RecordMutationOperation.Delete });
+            return true;
+        });
+        var before = f.Snapshot();
+        var deletion = new Dictionary<string, object?> { ["delete_no"] = DateTime.UtcNow };
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(RecordMutationOperation.Delete, id, deletion));
+        Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 chosen_id", error.Message);
+        Assert.Contains("级联候选页 32", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        if (deletingPage)
+        {
+            // 同表的父参数页无关。两个合格页面已经歧义时，删除一个可以恢复原唯一范围。
+            Assert.True(await Save(RecordMutationOperation.Delete, 35L, deletion));
+            f.Add("config_page", Row(("id", 37L), ("config_table_id", 11L), ("yz_project_id", 1L)));
+            AddSelectionProjection(f, 77, 37, 62);
+            AddSelectionProjection(f, 78, 37, 63);
+            Assert.True(await Save(RecordMutationOperation.Delete, 32L, deletion));
+            Assert.Null(f.Get("config_page", 37).GetValueOrDefault("delete_no"));
+            return;
+        }
+
+        var hide = new Dictionary<string, object?> { ["is_in_grid"] = 0, ["is_in_edit"] = 0 };
+        await Assert.ThrowsAsync<BusinessRuleException>(() => Save(RecordMutationOperation.Update, id, hide));
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("32");
+        var patches = JsonSerializer.SerializeToElement(new[] { new { id = id.ToString(CultureInfo.InvariantCulture), isInGrid = 0, isInEdit = 0 } });
+        await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(patches, fields.Revision));
+        Assert.Equal(before, f.Snapshot());
+        f.Get(overlay ? "config_page_column" : "config_column", overlay ? 40L : 20L)["control_detail"] = Detail("other_tree");
+        await workbench.SavePageFieldsAsync(patches, fields.Revision);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get(table, id), "is_in_grid"));
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]
@@ -3718,7 +3820,7 @@ public sealed partial class ConfigurationMaterializedValueTests
                 var conditions=match.Groups[3].Value;var accepted=true;
                 foreach(Match item in Regex.Matches(conditions,@"`([^`]+)`( IS NULL|=@([a-zA-Z0-9_]+))"))
                 {var actual=row.GetValueOrDefault(item.Groups[1].Value);var expected=item.Groups[2].Value==" IS NULL"?null:parameters[item.Groups[3].Value].Value;accepted&=Equal(actual,expected);}
-                var selected=Regex.Match(conditions,@"`(id|config_column_id)` IN \((@[a-zA-Z0-9_]+(?:,@[a-zA-Z0-9_]+)*)\)");
+                var selected=Regex.Match(conditions,@"`(id|config_column_id|config_page_id)` IN \((@[a-zA-Z0-9_]+(?:,@[a-zA-Z0-9_]+)*)\)");
                 if(selected.Success)accepted&=selected.Groups[2].Value.Split(',').Any(name=>Equal(row.GetValueOrDefault(selected.Groups[1].Value),parameters[name.TrimStart('@')].Value));
                 if(accepted)data.Rows.Add(names.Select(name=>row.GetValueOrDefault(name)??DBNull.Value).ToArray());
             }

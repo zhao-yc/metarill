@@ -54,6 +54,7 @@ internal static class ConfigurationSelectionRules
             await RequireUnreferencedPagesAsync(store, project, [pageId], [mode == 1 ? "SelectPage" : "MultiSelectPage"],
                 deleting: false, deletedTable: null, displayName: name, token);
         await ConfigurationListRules.RequireUnusedPageDisplayAsync(store, project, pageId, tableId, name, token);
+        await ConfigurationCascadeRules.RequireUnusedDictionaryPageAsync(store, project, pageId, token, removedColumnId: columnId);
         await ConfigurationRelationFormReferences.RequireUnusedAsync(store, project, tableId, name, token, pageId: pageId);
     }
 

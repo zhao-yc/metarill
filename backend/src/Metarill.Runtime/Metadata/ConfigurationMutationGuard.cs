@@ -116,6 +116,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await ConfigurationListRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
         await ConfigurationCheckboxRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
         if (deletingTable) await ConfigurationCascadeRules.RequireUnusedTargetAsync(store, project, validation.RecordId, token);
+        else await ConfigurationCascadeRules.RequireUnusedDictionaryPageAsync(store, project, validation.RecordId, token);
     }
 
     /// <summary>普通页级字段保存与删除从同事务快照判断原回执字段是否仍可读。</summary>
