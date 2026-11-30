@@ -1139,6 +1139,8 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(1,false,true,"List",true,true,true,true)]
     [InlineData(0,false,true,"List",false,true,true,true,true)]
     [InlineData(1,false,true,"List",true,true,true,true,true)]
+    [InlineData(0,false,true,"SelectPage",false,true,true,true,true)]
+    [InlineData(1,false,true,"SelectPage",true,true,true,true,true)]
     public async Task Tree_exact_single_selection_uses_published_page(int storage,bool logicalParent,bool controlCondition,string controlKind,bool cached,
         bool globalTarget=false,bool mixedLegacyConditions=false,bool joinedDisplay=false,bool globalProject=false)
     {
@@ -1335,11 +1337,12 @@ public sealed class ExactDataManageGenerationTests
                 if(cached)Assert.Contains("b.`store_id`",sql);
                 else Assert.Contains(constants,pair=>Equals(pair.Value,actor.StoreId)&&sql.Contains(pair.Key,StringComparison.Ordinal));
             }
+            Type? dictionaryType=null;
             if(globalTarget)
             {
-                var targetType=assembly.GetTypes().Single(service=>service.Name.EndsWith("Service",StringComparison.Ordinal)&&
+                dictionaryType=assembly.GetTypes().Single(service=>service.Name.EndsWith("Service",StringComparison.Ordinal)&&
                         service.GetField("ExactReadPlan201",staticFlags) is not null);
-                var write=Assert.IsType<NonRedundantReadPlan>(targetType.GetField("ExactReadPlan201",staticFlags)!.GetValue(null));
+                var write=Assert.IsType<NonRedundantReadPlan>(dictionaryType.GetField("ExactReadPlan201",staticFlags)!.GetValue(null));
                 Assert.Equal(new[]{"tree_name"},write.OutputTypes.Keys);
                 var writeSql=typeof(NonRedundantReadPlan).GetProperty("MySql",instanceFlags)!.GetValue(write.BindAccount(actor))!;
                 var writeConstants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
@@ -1352,8 +1355,8 @@ public sealed class ExactDataManageGenerationTests
                 return;
             }
             var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes){ProjectId=project,HasRow=false};
-            using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="metarill_business_test",
-                ConnectionString="Server=127.0.0.1;Database=metarill_business_test;User ID=unused;Password=unused;"},null,transport);
+            using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+                ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
             var mapper=Activator.CreateInstance(assembly.GetType(ns+".Generated.Mappers.SingleTreeConsumerMapper",true)!,[session]);
             var authorization=new Authorization(actor,"201");
             var service=Activator.CreateInstance(type,[session,mapper,new SnowflakeIdGenerator(862),
@@ -1406,6 +1409,63 @@ public sealed class ExactDataManageGenerationTests
             Assert.Equal(FixedReadComparison.In,exact.Comparison);
             Assert.Equal(new object?[]{"只允许甲","只允许乙"},Assert.IsAssignableFrom<IReadOnlyList<object?>>(exact.Value));
             Assert.Equal("list",authorization.LastOperation);
+            if(globalProject&&!list)
+            {
+                if(!cached)
+                {
+                    var shared=JsonSerializer.Deserialize<MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
+                    var sharedPage=shared.ConfigPages.Single(page=>page.Id=="201");
+                    sharedPage.WhereSql=sharedPage.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal);
+                    var rejected=Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileGlobalExactSingleCandidate(
+                        shared,"2","201",["id",label],["tree_name"],null));
+                    Assert.Contains("全局共享候选要求显式全局的内部目标树",rejected.Message);
+                }
+                // 原选择弹层和 Excel 分别执行本身的公开分页及导入解析，核对 SQL 中的共同页面范围。
+                var dictionaryMapper=Activator.CreateInstance(assembly.GetType(ns+".Generated.Mappers."+
+                    dictionaryType!.Name[..^"Service".Length]+"Mapper",true)!,session)!;
+                var dictionary=Activator.CreateInstance(dictionaryType,[session,dictionaryMapper,new SnowflakeIdGenerator(863),
+                    Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),authorization])!;
+                transport.CountResult=0;
+                await session.InReadSnapshotAsync(async()=>
+                {
+                    var pageRequest=new PageRequest{PageNo=1,PageSize=20};
+                    await (Task)dictionaryType.GetMethod("Page201Async")!.Invoke(dictionary,[pageRequest,actor,CancellationToken.None])!;
+                    var rows=type.GetMethod("DerivedOptionsRows9811_98103Async",instanceFlags)!;
+                    await (Task)rows.Invoke(service,[null,null,actor,new long[]{9007199254740993},CancellationToken.None,null])!;
+                    return true;
+                });
+                Assert.Equal(3,transport.Commands.Count);
+                Assert.Contains(9007199254740993L,transport.Commands[^1].Values);
+                foreach(var command in transport.Commands)CheckSinglePageSql(command.Sql,command.Values,import:false);
+                transport.Commands.Clear();transport.HasRow=true;transport.CountResult=1;
+                transport.RowValue=(field,_)=>field=="id"?9007199254740993L:field=="region_name"?"区域甲":null;
+                await session.InTransactionAsync(async()=>
+                {
+                    var import=type.GetMethod("ImportRelation9811_98103Async",instanceFlags)!;
+                    var imported=await (Task<JsonElement>)import.Invoke(service,[JsonSerializer.SerializeToElement("区域甲"),null,actor,CancellationToken.None])!;
+                    Assert.Equal("9007199254740993",imported.GetString());
+                    Assert.Equal(2,transport.Commands.Count);
+                    foreach(var command in transport.Commands)
+                    {
+                        Assert.Same(session.CurrentTransaction,command.Transaction);
+                        CheckSinglePageSql(command.Sql,command.Values,import:true);
+                    }
+                    return true;
+                });
+
+                void CheckSinglePageSql(string sql,object?[] values,bool import)
+                {
+                    Assert.Contains("`single_tree_nodes`",sql);
+                    Assert.Contains("`single_tree_region`",sql);
+                    Assert.Contains("`yz_project_id`",sql);
+                    Assert.Contains(values,value=>Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)==project);
+                    Assert.Contains(actor.StoreId,values);
+                    foreach(var condition in new[]{"页面树排除","页面区域排除","只允许甲","只允许乙"})Assert.Contains(condition,values);
+                    Assert.Equal(import,values.Contains("仅导入排除"));
+                    Assert.Equal(import,values.Contains("控件区域排除"));
+                    Assert.Equal(import,sql.Contains("FOR SHARE",StringComparison.OrdinalIgnoreCase));
+                }
+            }
             authorization.Value="[]";
             result=await (Task<(List<FixedReadFilter> Filters,FixedConditionSqlPlan? Condition)>)read.Invoke(service,
                 [null,null,actor,CancellationToken.None,formValues,false])!;

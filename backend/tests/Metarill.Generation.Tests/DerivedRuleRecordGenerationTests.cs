@@ -461,14 +461,33 @@ public sealed class RuleProbeController:ControllerBase
     /// <summary>传输记录真实命令/参数/事务，仅返回固定测试行，不解析或模拟SQL授权判断。</summary>
     internal sealed class Transport(IReadOnlyDictionary<string,string> outputs):IDatabaseProvider
     {
-        internal const long Id=9007199254740993;internal string ProjectId="54";internal string? DerivedValue="禁止";internal string TargetIds="[101,102]";internal string[] TargetNames=["快照甲","快照乙"];internal Action? OnRootRead;internal Func<string,string,object?>? RowValue;internal bool HasRow=true;internal int Commits,Rollbacks;internal readonly List<(string Sql,object?[] Values,IsolationLevel Isolation,DbTransaction Transaction)> Commands=[];
+        internal const long Id=9007199254740993;internal string ProjectId="54";internal string? DerivedValue="禁止";internal string TargetIds="[101,102]";internal string[] TargetNames=["快照甲","快照乙"];internal Action? OnRootRead;internal Func<string,string,object?>? RowValue;internal bool HasRow=true;internal long? CountResult;internal int Commits,Rollbacks;internal readonly List<(string Sql,object?[] Values,IsolationLevel Isolation,DbTransaction Transaction)> Commands=[];
         public string Name=>"mysql";public DatabaseCapabilities Capabilities=>new("mysql",true,false);public void Validate(DatabaseOptions options){}public IFreeSql CreateOrm(DatabaseOptions options)=>new MySqlDatabaseProvider().CreateOrm(options);public DbConnection CreateConnection(DatabaseOptions options)=>new Connection(this);public string QuoteIdentifier(string name)=>new MySqlDatabaseProvider().QuoteIdentifier(name);public string ParameterPlaceholder(string name)=>"@"+name;
         public ValueTask<DbTransaction> BeginReadSnapshotAsync(DbConnection connection,CancellationToken cancellationToken=default)=>connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,cancellationToken);
         public Task EnsureReadSnapshotAsync(DbTransaction transaction,CancellationToken cancellationToken=default){Assert.Equal(IsolationLevel.RepeatableRead,transaction.IsolationLevel);return Task.CompletedTask;}
-        internal DbDataReader Read(DbCommand command,DbTransaction? transaction)
+        /// <summary>分页和 Excel 用例可显式提供计数，其余用例继续拒绝意外 COUNT。</summary>
+        internal long Count(DbCommand command,DbTransaction? transaction)
+        {
+            if(CountResult is not {} count||!command.CommandText.StartsWith("SELECT COUNT(*)",StringComparison.Ordinal))
+                throw new NotSupportedException("禁止未声明的COUNT或标量查询");
+            Record(command,transaction);
+            return count;
+        }
+        /// <summary>保存真实 SQL、实参和执行事务。</summary>
+        private void Record(DbCommand command,DbTransaction? transaction)
         {
             Assert.NotNull(transaction);Assert.StartsWith("SELECT ",command.CommandText);Commands.Add((command.CommandText,command.Parameters.Cast<DbParameter>().Select(value=>value.Value).ToArray(),transaction.IsolationLevel,transaction));
+        }
+        internal DbDataReader Read(DbCommand command,DbTransaction? transaction)
+        {
             var data=new DataTable();
+            if(command.CommandText.StartsWith("SELECT COUNT(*)",StringComparison.Ordinal))
+            {
+                var count=Count(command,transaction);
+                data.Columns.Add("total",typeof(long));data.Columns.Add("invalid",typeof(long));
+                data.Rows.Add(count,0L);return data.CreateDataReader();
+            }
+            Record(command,transaction);
             if(command.CommandText.StartsWith("SELECT multi_value.",StringComparison.Ordinal))
             {data.Columns.Add("id",typeof(long));data.Columns.Add("name",typeof(string));var names=((Transaction)transaction).Names;for(var index=0;index<names.Length;index++)data.Rows.Add(101L+index,names[index]);return data.CreateDataReader();}
             var extras = System.Text.RegularExpressions.Regex.Matches(command.CommandText,
@@ -506,6 +525,6 @@ public sealed class RuleProbeController:ControllerBase
     {internal readonly string[] Names=owner.TargetNames.ToArray();public override IsolationLevel IsolationLevel=>isolation;protected override DbConnection DbConnection=>connection;public override void Commit()=>owner.Commits++;public override void Rollback()=>owner.Rollbacks++;}
     private sealed class Command(DbConnection connection,Transport owner):DbCommand
     {
-        private readonly MySqlCommand parameters=new();[AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;protected override DbParameter CreateDbParameter()=>new MySqlParameter();public override void Cancel(){}public override void Prepare(){}public override object? ExecuteScalar()=>throw new NotSupportedException("禁止COUNT");public override int ExecuteNonQuery()=>throw new NotSupportedException("禁止DML");protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)=>owner.Read(this,DbTransaction);
+        private readonly MySqlCommand parameters=new();[AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;protected override DbParameter CreateDbParameter()=>new MySqlParameter();public override void Cancel(){}public override void Prepare(){}public override object? ExecuteScalar()=>owner.Count(this,DbTransaction);public override int ExecuteNonQuery()=>throw new NotSupportedException("禁止DML");protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)=>owner.Read(this,DbTransaction);
     }
 }
