@@ -1115,7 +1115,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     var predicate=PhysicalAccountCacheCondition(root,rootAlias,page,owner,MultiCandidateParent?.Target,
                         allowFixedOnly:AllowLiteralMultiScope||MultiCandidateProjectScoped||MultiCandidateParent is {Logical:false},
                         separateExactScope:separateExactScope,
-                        additionalParents:additional,globalMultiProject:MultiCandidateProjectScoped);
+                        additionalParents:additional,globalMultiProject:MultiCandidateProjectScoped,
+                        allowStoredPageCaches:root.IsRongyu==1);
                     return scope.Length==0?predicate:scope+" AND "+predicate;
                 }
                 // 项目和父参数已由实际范围负责，账号条件只追加已证明的物理字段。

@@ -276,10 +276,12 @@ public static partial class MySqlNonRedundantReadCompiler
                 .Select(column=>column.ColumnName));
         var parents=syntax.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
             MultiTargetParentScope.IsParameter(value.Text))).ToArray();
+        // 字面条件可读取已证明的物理名称副本，父键和账号仍由各自的归属列校验。
+        var storedFilters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
         if(!syntax.Terms.Any(term=>!GlobalMultipleRelationTarget.IsProjectScope(term))||
             syntax.Terms.Any(term=>!GlobalMultipleRelationTarget.IsProjectScope(term)&&!parents.Contains(term)&&
                 term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable)&&!IsStoredAccount(term))||
-            syntax.Fields.Any(field=>!storage.PhysicalColumns.Any(column=>column.ColumnName==field&&
+            syntax.Fields.Any(field=>!storedFilters.Contains(field)&&!storage.PhysicalColumns.Any(column=>column.ColumnName==field&&
                 GlobalPhysicalRelationValue.IsScalar(storage,table,column))||
                 CrossTableStorageColumns.IsLogicalPathField(table,catalog.ConfigColumns,field)))
             return false;
