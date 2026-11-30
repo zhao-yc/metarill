@@ -366,7 +366,7 @@
     },
     {
       "path": "Services/ConfigColumnService.g.cs",
-      "sha256": "a6efbd3cc6945911e8468998210d503f0f182c5c5cf39103c6373a7146f655d6"
+      "sha256": "7b9136acefba2c123a5a883b51d9897e14099f51fa82efc4ae199ebd6ef6a89c"
     },
     {
       "path": "Services/ConfigCustomPageService.g.cs",

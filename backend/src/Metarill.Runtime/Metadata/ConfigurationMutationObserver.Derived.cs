@@ -23,7 +23,8 @@ public sealed partial class ConfigurationMutationObserver
         if(context.IsCreate||context.SubmittedFields.ContainsKey("config_column_id"))
             ConfigurationMaterializedValues.RequirePageColumn(row,column);
         if (context.IsCreate || context.SubmittedFields.ContainsKey("init_value") || context.SubmittedFields.ContainsKey("config_column_id"))
-            ValidateTemporalInitialValue(column, SqlRowStore.Text(row, "init_value"));
+            ConfigurationPageInitialValueRules.RequireTemporalValue(MetadataRepository.DecodeRow<ColumnMetadata>(column),
+                SqlRowStore.Text(row, "init_value"));
         // 只验证实际编辑的覆盖，未触及明细继续沿用原保存值。
         if (!context.IsCreate && !context.SubmittedFields.ContainsKey("config_column_id") &&
             !context.SubmittedFields.ContainsKey("control_detail")) return;
@@ -50,25 +51,6 @@ public sealed partial class ConfigurationMutationObserver
         else if (!string.IsNullOrWhiteSpace(detail) && kind == "MultiCheckBoxDatabase")
             await ConfigurationCheckboxRules.ValidateAsync(store, project, MetadataRepository.DecodeRow<TableMetadata>(owner),
                 MetadataRepository.DecodeRow<ColumnMetadata>(column), detail, token);
-    }
-
-    /// <summary>在原字段保存事务中拒绝无法无损写入的时间初始值，保留显式清空和当日日期。</summary>
-    private static void ValidateTemporalInitialValue(Dictionary<string, object?> row, string value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return;
-        var logical = SqlRowStore.Text(row, "logical_type").ToLowerInvariant();
-        if (logical is not ("date" or "datetime" or "timestamp" or "time")) return;
-        if (logical != "time" && value == "today") return;
-        var column = MetadataRepository.DecodeRow<ColumnMetadata>(row);
-        try
-        {
-            if (logical == "time") _ = MetadataTemporalLiteral.Time(column, value);
-            else _ = MetadataTemporalLiteral.Calendar(column, value);
-        }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.Text.Json.JsonException)
-        {
-            throw new Metarill.Core.Contracts.BusinessRuleException($"字段 {column.ColumnName} 的初始值与时间格式或精度不一致。");
-        }
     }
 
     /// <summary>明细保存检查本字段的级联定义，类型或存储属性变化也须复核已有级联对本字段的占用。</summary>

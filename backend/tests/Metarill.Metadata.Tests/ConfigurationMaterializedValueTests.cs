@@ -1674,6 +1674,61 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(valid, f.Get("config_page_column", 40)["init_value"]);
     }
 
+    /// <summary>时间列改型、降低精度和切换时钟控件都检查原来已保存的页面初始值。</summary>
+    [Theory]
+    [InlineData("datetime", "datetime(6)", "Text", "column_type", "datetime(3)", "2024-02-29 12:34:56.123456", "2024-02-29 12:34:56.123")]
+    [InlineData("datetime", "datetime", "Text", "column_type", "date", "2024-02-29 12:34:56", "2024-02-29")]
+    [InlineData("time", "time(6)", "Text", "control_kind", "time", "-30:12:56", "12:34:56")]
+    [InlineData("string", "nvarchar", "Text", "column_type", "time(3)", "稍后设置", "12:34:56.123")]
+    public async Task Temporal_initializers_protect_column_shape_changes(string logical, string physical, string control,
+        string key, string replacement, string invalid, string valid)
+    {
+        using var f = new Fixture();
+        var column = f.Get("config_column", 20);
+        column["logical_type"] = logical;
+        column["column_type"] = physical;
+        column["control_kind"] = control;
+        column["is_virtual_column"] = 0;
+        column["is_join_column"] = 0;
+        f.Get("config_page_column", 40)["init_value"] = null;
+        f.Add("config_page", Row(("id", 31L), ("yz_project_id", 1L), ("config_table_id", 10L)));
+        f.Add("config_page_column", Row(("id", 41L), ("yz_project_id", 1L), ("config_page_id", 31L),
+            ("config_column_id", 20L), ("init_value", invalid)));
+        f.Add("config_page_column", Row(("id", 42L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("config_column_id", 20L), ("init_value", invalid), ("delete_no", DateTime.UtcNow)));
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var actor = f.Authorization.RequireAdministrator();
+        var page = f.Registry.Platform.ConfigPages.First(p => p.ConfigTableId == "6217714881724416").Id;
+        Task<bool> Save(string value) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { [key] = value };
+            var original = f.Get("config_column", 20);
+            var current = new Dictionary<string, object?>(original) { [key] = value };
+            await guard.BeforeWriteAsync(new(page, "config_column", RecordMutationOperation.Update, 20, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+            return true;
+        });
+
+        f.Get("config_page_column", 41)["init_value"] = "旧配置保留";
+        Assert.True(await Save((string)column[key]!));
+        f.Get("config_page_column", 41)["init_value"] = invalid;
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(replacement));
+        Assert.Contains("页面 31", error.Message);
+        Assert.Contains("source_column", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        f.Get("config_page_column", 41)["init_value"] = valid;
+        Assert.True(await Save(replacement));
+        Assert.Equal(replacement, f.Get("config_column", 20)[key]);
+        Assert.Equal(valid, f.Get("config_page_column", 41)["init_value"]);
+        Assert.Equal(invalid, f.Get("config_page_column", 42)["init_value"]);
+    }
+
     /// <summary>字段变更提交前用归一后的类型复核页面仍在使用的比较，失败保留原字段。</summary>
     [Theory]
     [InlineData("int64", "bigint", "score>=2147483648", "column_type", "int", "int32")]

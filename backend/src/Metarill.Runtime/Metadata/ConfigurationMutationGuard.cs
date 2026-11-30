@@ -53,7 +53,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return ValidateReferencedProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
-                validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "control_kind" or "is_join_column")) &&
+                validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "control_kind" or "is_join_column" or "column_type" or "logical_type")) &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
             return ValidateReferencedColumnAsync(validation, cancellationToken);
         if (validation.Operation == RecordMutationOperation.Delete && (validation.TableName is "config_page" or "config_table") &&
@@ -172,6 +172,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var name = SqlRowStore.Text(original, "column_name");
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
         var deleting = validation.Operation == RecordMutationOperation.Delete;
+        if (!deleting && MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
+            await ValidateTimeInitializersAsync(validation, project, tableId, token);
         if (!deleting && SqlRowStore.Id(current, "config_table_id") == tableId &&
             SqlRowStore.Text(current, "column_name") == name &&
             MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
@@ -197,5 +199,30 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await ConfigurationPageQueryRules.RequireUnusedColumnAsync(store, project, tableId, name, token);
         await ConfigurationRelationFormReferences.RequireUnusedAsync(store, project, tableId, name, token,
             deletedControl: deleting ? validation.RecordId : null);
+    }
+
+    /// <summary>只在类型或日内时刻语义实际改变时校验，普通重存可继续维护历史配置。</summary>
+    private Task ValidateTimeInitializersAsync(RecordMutationValidation validation, long project, long tableId, CancellationToken token)
+    {
+        var original = validation.OriginalScopeValues;
+        var current = validation.ScopeValues;
+        var kind = SqlRowStore.Text(current, "control_kind");
+        var clockChanged = (kind == "time") != (SqlRowStore.Text(original, "control_kind") == "time");
+        var logicalSubmitted = validation.SubmittedFields.Contains("logical_type");
+        var physicalSubmitted = validation.SubmittedFields.Contains("column_type");
+        if (!logicalSubmitted && !physicalSubmitted && !clockChanged) return Task.CompletedTask;
+        if (!original.ContainsKey("logical_type") || !current.ContainsKey("logical_type") ||
+            !original.ContainsKey("column_type") || !current.ContainsKey("column_type"))
+            throw new InvalidOperationException("缺少同事务的字段类型快照，请重新生成平台服务。");
+
+        var name = SqlRowStore.Text(current, "column_name");
+        var logical = SqlRowStore.Text(current, "logical_type");
+        var physical = SqlRowStore.Text(current, "column_type");
+        if (!clockChanged && logical == SqlRowStore.Text(original, "logical_type") &&
+            physical == SqlRowStore.Text(original, "column_type")) return Task.CompletedTask;
+        var resolved = MetadataColumnTypePolicy.Resolve(name, logical, physical, false, logicalSubmitted,
+            physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree");
+        return ConfigurationPageInitialValueRules.RequireCompatibleTimeAsync(store, project, tableId, validation.RecordId,
+            new() { ColumnName = name, LogicalType = resolved, ColumnType = physical, ControlKind = kind }, token);
     }
 }
