@@ -131,8 +131,13 @@ public sealed class CrossTableExcelSharedGenerationTests
     [InlineData(null,true,false,false,false,true)]
     [InlineData("country_id",true,false,false,false,true)]
     [InlineData("place_id",true,false,false,false,true)]
+    [InlineData(null,true,false,false,true,true)]
+    [InlineData("country_id",true,false,false,true,true)]
+    [InlineData("place_id",true,false,false,true,true)]
+    [InlineData("country_id",true,false,false,true,true,true)]
     public async Task Shared_text_keys_drive_original_write_and_workbook(
-        string? fixedParent,bool global,bool sparse,bool derived=false,bool account=false,bool globalSource=false)
+        string? fixedParent,bool global,bool sparse,bool derived=false,bool account=false,bool globalSource=false,
+        bool sparseAccountTarget=false)
     {
         var catalog=Catalog(derived?"derived-r1":global?"global-r1":"shared-r1");
         if(globalSource)
@@ -168,6 +173,7 @@ public sealed class CrossTableExcelSharedGenerationTests
         page.Extra.Remove("type");
         if(account)
         {
+            if(sparseAccountTarget)catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=0;
             catalog.ConfigColumns.Add(new(){Id="country_owner",ConfigTableId="3",ColumnName="dealer_id",LogicalType="string"});
             catalog.ConfigPages.Single(item=>item.Id=="301").WhereSql+=" AND dealer_id=@current_dealer_id";
             if(!sparse)
@@ -188,15 +194,17 @@ public sealed class CrossTableExcelSharedGenerationTests
         if(globalSource)
         {
             Assert.True(source.HasScopedGlobalCache);
-            var bindings=RelationPropagationCompilation.Bindings(model).Where(binding=>binding.Source.Source.Id=="2").ToArray();
+            var bindings=RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model))
+                .Where(binding=>binding.Source.Source.Id=="2").ToArray();
             var country=Assert.Single(bindings,binding=>binding.Cache.Source.ColumnName=="country_name");
             Assert.Equal("business_key",country.TargetKey);
+            Assert.Equal(account?"301":null,country.CrossTableAccountPageId);
             Assert.Contains(bindings,binding=>binding.Cache.Source.ColumnName=="place_name");
             Assert.Contains(bindings,binding=>binding.Cache.Source.ColumnName=="warehouse_name");
         }
         if(!sparse)
         {
-            var bindings=derived?RelationPropagationCompilation.DerivedBindings(model):RelationPropagationCompilation.Bindings(model);
+            var bindings=derived||account?RelationPropagationCompilation.DerivedBindings(model):RelationPropagationCompilation.Bindings(model);
             Assert.Contains(bindings,binding=>binding.TargetKey=="business_key");
         }
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-shared-cross-text");
@@ -231,8 +239,26 @@ public sealed class CrossTableExcelSharedGenerationTests
                 }
                 return;
             }
+            if(sparseAccountTarget)
+            {
+                var service=assembly.GetType(Namespace+".Generated.Services.SharedExcelSourceService",true)!;
+                System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+                Assert.NotNull(service.GetMethod("Import201Async"));
+                Assert.NotNull(service.GetMethod("Export201Async"));
+                return;
+            }
             var guard=new StopBeforeExcelWrite();
-            using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource",guard:guard,mysqlDialect:true);
+            var actor=account?new RuntimeActor(901,"共享账号级联",false,catalog.YzProjectId,"5"){DealerId=63}:null;
+            using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource",actor:actor,guard:guard,mysqlDialect:true);
+            if(account)
+            {
+                // 候选只开放当前经销商，维护和改名传播随后从已存的业务归属重算。
+                Seed("Country",14,"国甲",key:"000001",dealerId:64);
+                var wrongOwner=new Dictionary<string,object?>{{"Id",99L},{"Name","同名"},{"YzProjectId",catalog.YzProjectId},
+                    {"CountryId","001"},{"CountryName","国甲"},{"AreaId","21"},{"AreaName","区甲"},
+                    {"PlaceId","City-A"},{"PlaceName","城甲"},{"WarehouseId","41"},{"WarehouseName","仓甲"},{"RecordDealerId",64L}};
+                runtime.Add("SharedExcelSource",wrongOwner);
+            }
             Seed("Country",11,"国甲",key:"001");
             Seed("Country",12,"国乙",key:"1");
             if(globalSource&&global)Seed("Country",13,"国甲",key:"0001",status:0);
@@ -242,17 +268,17 @@ public sealed class CrossTableExcelSharedGenerationTests
             Seed("Place",32,"城乙","SharedExcelAreaId",22,key:"City-B");
             Seed("Warehouse",41,"仓甲","SharedExcelAreaId",21);
             Seed("Warehouse",42,"仓乙","SharedExcelAreaId",22);
-            if(!sparse)runtime.Add("SharedExcelSource",new Dictionary<string,object?>{{"Id",101L},{"Name","同名"},
+            if(!sparse)AddSource(new Dictionary<string,object?>{{"Id",101L},{"Name","同名"},
                 {"YzProjectId",catalog.YzProjectId},{"CountryId","001"},{"CountryName","国甲"},{"AreaId","21"},
                 {"AreaName","区甲"},{"PlaceId","City-A"},{"PlaceName","城甲"},{"WarehouseId","41"},{"WarehouseName","仓甲"}});
             if(!sparse&&fixedParent=="country_id")
-                runtime.Add("SharedExcelSource",new Dictionary<string,object?>{{"Id",102L},{"Name","同名"},
+                AddSource(new Dictionary<string,object?>{{"Id",102L},{"Name","同名"},
                     {"YzProjectId",catalog.YzProjectId},{"CountryId","1"},{"CountryName","国乙"},{"AreaId","22"},
                     {"AreaName","区乙"},{"PlaceId","City-B"},{"PlaceName","城乙"},{"WarehouseId","42"},{"WarehouseName","仓乙"}});
             if(globalSource)
             {
                 // 另一个项目使用相同首列和文本键，原导出和首列匹配仍只能命中当前项目。
-                runtime.Add("SharedExcelSource",new Dictionary<string,object?>{{"Id",100L},{"Name","同名"},
+                AddSource(new Dictionary<string,object?>{{"Id",100L},{"Name","同名"},
                     {"YzProjectId","7"},{"CountryId","001"},{"CountryName","国甲"},{"AreaId","21"},
                     {"AreaName","区甲"},{"PlaceId","City-A"},{"PlaceName","城甲"},{"WarehouseId","41"},{"WarehouseName","仓甲"}});
             }
@@ -273,8 +299,9 @@ public sealed class CrossTableExcelSharedGenerationTests
                 await Assert.ThrowsAsync<PageImportException>(()=>runtime.Parse(otherRoot,parentId));
                 return;
             }
-            var stop=await Assert.ThrowsAsync<BusinessRuleException>(()=>runtime.Import([input],parentId));
-            Assert.Same(guard.Stop,stop);
+            var importError=await Record.ExceptionAsync(()=>runtime.Import([input],parentId));
+            Assert.True(importError is BusinessRuleException,importError?.ToString());
+            Assert.Same(guard.Stop,importError);
             Assert.Equal(fixedParent=="country_id"?RecordMutationOperation.Update:RecordMutationOperation.Create,guard.Validation!.Operation);
             if(fixedParent=="country_id")Assert.Equal(101L,guard.Validation.RecordId);
             var invalid=new Dictionary<string,object?>(input){["仓库路径"]="国乙/区乙/仓乙"};
@@ -287,13 +314,20 @@ public sealed class CrossTableExcelSharedGenerationTests
             Assert.Contains(runtime.Reads,read=>read=="binary:BusinessKey");
             Assert.Empty(runtime.Transport.Commands);
 
-            void Seed(string suffix,long id,string name,string? parent=null,object? parentId=null,string? key=null,int status=1)
+            void AddSource(Dictionary<string,object?> fields)
+            {
+                if(account)fields["RecordDealerId"]=63L;
+                runtime.Add("SharedExcelSource",fields);
+            }
+            void Seed(string suffix,long id,string name,string? parent=null,object? parentId=null,string? key=null,int status=1,
+                long dealerId=63)
             {
                 // 双全局模型的字典来自另一项目，候选仍受自己发布的状态条件约束。
                 var dictionaryProject=globalSource&&global?"73":catalog.YzProjectId;
                 var row=new Dictionary<string,object?>{{"Id",id},{"Name",name},{"Status",status},{"YzProjectId",dictionaryProject}};
                 if(parent is not null)row[parent]=parentId;
                 if(key is not null)row["BusinessKey"]=key;
+                if(account&&suffix=="Country")row["DealerId"]=dealerId;
                 runtime.Add("SharedExcel"+suffix,row);
             }
         }
@@ -1826,7 +1860,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
             ReadCalls.Add((type.Name,method.Name,list.Count));AfterRead?.Invoke(type.Name,limit);return TaskValue(list.GetType(),list);
         });return query;
     }
-    /// <summary>只解释status或明确来源模型的三个AND参数比较；括号／运算／字段／值均固定，未知语法拒绝。</summary>
+    /// <summary>只解释本夹具定义的常量与经销商等值；未知字段、参数和运算都拒绝。</summary>
     private Func<object,bool> FixedWhere(Type type,string sql,IReadOnlyDictionary<string,object?> parameters)
     {
         // 自树文本根允许空白串，这个固定谓词没有 SQL 参数。
@@ -1867,19 +1901,39 @@ internal sealed class SharedExcelReadTransport:IDisposable
             var property=type.GetProperty("ScopeKey")!;
             return row=>accepted.Contains(property.GetValue(row));
         }
-        const string comparison=@"\x60(status|code|amount)\x60\s*(>=|=)\s*@([A-Za-z0-9_]+)";
+        const string comparison=@"\x60(status|code|amount|dealer_id|record_dealer_id)\x60\s*(>=|=)\s*@([A-Za-z0-9_]+)";
         var matches=Regex.Matches(sql,comparison).Cast<Match>().ToArray();var structure=Regex.Replace(Regex.Replace(sql,comparison,"#"),@"\s+","");
         Assert.Matches(@"^\(*#\)*(?:AND\(*#\)*)*$",structure);
         var balance=0;foreach(var value in structure){if(value=='(')balance++;if(value==')')balance--;Assert.True(balance>=0,"固定SQL括号次序无效。");}Assert.Equal(0,balance);
-        Assert.Equal(matches.Length,parameters.Count);Assert.Equal(matches.Length,matches.Select(match=>match.Groups[1].Value).Distinct(StringComparer.Ordinal).Count());
-        if(matches.Length!=1){Assert.True(sourceCondition&&type.Name==sourceEntity,"来源复合条件只在明确模型生效。");Assert.Equal(3,matches.Length);Assert.Equal(new[]{"amount","code","status"},matches.Select(match=>match.Groups[1].Value).Order(StringComparer.Ordinal));}
-        else Assert.Equal("status",matches[0].Groups[1].Value);
+        Assert.Equal(matches.Length,parameters.Count);
+        var fields=matches.Select(match=>match.Groups[1].Value).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(fields.Length,fields.Distinct(StringComparer.Ordinal).Count());
+        if(fields.Contains("record_dealer_id"))
+        {
+            Assert.Equal(sourceEntity,type.Name);
+            Assert.Equal(new[]{"record_dealer_id"},fields);
+        }
+        else if(fields.Contains("dealer_id"))
+        {
+            Assert.Equal("SharedExcelCountry",type.Name);
+            Assert.Equal(new[]{"dealer_id","status"},fields);
+        }
+        else if(matches.Length!=1)
+        {
+            Assert.True(sourceCondition&&type.Name==sourceEntity,"来源复合条件只在明确模型生效。");
+            Assert.Equal(new[]{"amount","code","status"},fields);
+        }
+        else Assert.Equal("status",fields[0]);
         var tests=new List<Func<object,bool>>();
         foreach(var match in matches)
         {
             var field=match.Groups[1].Value;var operation=match.Groups[2].Value;var expected=parameters[match.Groups[3].Value];
             Assert.Equal(field=="amount"?">=":"=",operation);
-            if(field=="code")Assert.Equal("e",Assert.IsType<string>(expected));else Assert.Equal(field=="amount"?0.02m:1m,Convert.ToDecimal(expected,CultureInfo.InvariantCulture));
+            if(field=="code")Assert.Equal("e",Assert.IsType<string>(expected));
+            else if(field=="dealer_id")Assert.Equal(Assert.IsType<long>(actor.DealerId).ToString(CultureInfo.InvariantCulture),
+                Assert.IsType<string>(expected));
+            else if(field=="record_dealer_id")Assert.Equal(Assert.IsType<long>(actor.DealerId),Assert.IsType<long>(expected));
+            else Assert.Equal(field=="amount"?0.02m:1m,Convert.ToDecimal(expected,CultureInfo.InvariantCulture));
             var property=type.GetProperty(GenerationModel.Pascal(field))??throw new InvalidOperationException("固定条件属性缺失。");
             tests.Add(row=>property.GetValue(row) is{} value&&(field=="code"?string.Equals(Convert.ToString(value,CultureInfo.InvariantCulture),(string?)expected,StringComparison.Ordinal):operation==">="?Convert.ToDecimal(value,CultureInfo.InvariantCulture)>=Convert.ToDecimal(expected,CultureInfo.InvariantCulture):Convert.ToDecimal(value,CultureInfo.InvariantCulture)==Convert.ToDecimal(expected,CultureInfo.InvariantCulture)));
             Reads.Add("scope:"+field);

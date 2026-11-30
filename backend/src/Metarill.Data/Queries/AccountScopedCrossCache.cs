@@ -21,7 +21,9 @@ public sealed class AccountScopedCrossCache
     /// <summary>从全部已发布的来源页证明同一物理归属列，并将目标常量与账号等值分开编译。</summary>
     public static AccountScopedCrossCache Compile(MetadataCatalog catalog, TableMetadata source, TableMetadata target, PageMetadata targetPage)
     {
-        return Compile(catalog,source,target,targetPage,recursive:false);
+        // 全局级联的业务行须先证明真实项目隔离，再从同一组发布页绑定保存的账号归属。
+        return Compile(catalog,source,target,targetPage,recursive:false,
+            globalSingleSource:GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source));
     }
 
     /// <summary>已证明的独立父键单独校验，账号范围仍从实际来源行绑定。项目内固定单值副本允许纯常量或物理父级。</summary>

@@ -19,7 +19,11 @@ public sealed class CrossTableCachePlanTests
     [InlineData("string",false)]
     [InlineData("int64",false)]
     [InlineData("string",true)]
-    public void Account_backfill_binds_row_ownership_and_preserves_other_caches(string ownerType,bool global)
+    [InlineData("string",false,true)]
+    [InlineData("string",true,true)]
+    [InlineData("int64",true,true,0)]
+    public void Account_backfill_binds_row_ownership_and_preserves_other_caches(string ownerType,bool global,
+        bool globalSource=false,int targetStorage=1)
     {
         var catalog=Catalog("string","caption");
         catalog.ConfigColumns.Add(new(){Id="source_owner",ConfigTableId="source",ColumnName="record_owner_id",LogicalType=ownerType});
@@ -27,10 +31,22 @@ public sealed class CrossTableCachePlanTests
         catalog.ConfigColumns.Add(new(){Id="country_state",ConfigTableId="country",ColumnName="enabled",LogicalType="bool"});
         catalog.ConfigPages.Add(new(){Id="source_edit",ConfigTableId="source",WhereSql="record_owner_id=@current_yz_manager_id AND place_id IS NOT NULL"});
         catalog.ConfigPages.Add(new(){Id="country_list",ConfigTableId="country",WhereSql="owner_id=@current_yz_manager_id AND enabled=1",YzProjectId=catalog.YzProjectId});
+        if(globalSource)
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="source").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            catalog.YzAdminTypes.Add(new(){Id="8",YzProjectId=catalog.YzProjectId});
+            var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="source_edit");
+            sourcePage.YzProjectId=catalog.YzProjectId;
+            sourcePage.YzAdminTypeId="8";
+            sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+            catalog.ConfigPages.Single(page=>page.Id=="country_list").YzAdminTypeId="8";
+        }
         var definitions=Definitions(catalog);
         if(global)
         {
-            catalog.ConfigTables.Single(table=>table.Id=="country").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            var country=catalog.ConfigTables.Single(table=>table.Id=="country");
+            country.IsRongyu=targetStorage;
+            country.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
             definitions=definitions.Select(item=>item with{CrossTableGlobalPages=new Dictionary<string,string>{{"country","country_list"}},
                 CrossTablePageId=item.TargetTableId=="country"?"country_list":null}).ToArray();
         }
@@ -48,7 +64,17 @@ public sealed class CrossTableCachePlanTests
         Assert.Contains(".`enabled`=@mt_cross_cache_",sql);
         Assert.DoesNotContain("current_yz_manager_id",sql);
 
-        catalog.ConfigPages.Add(new(){Id="source_unrestricted",ConfigTableId="source"});
+        if(globalSource)
+        {
+            var read=Assert.Single(result.Mixed.Consumers).Read;
+            Assert.Contains("b.`yz_project_id`=@project_scope_number",read.Scope);
+            Assert.True(read.RequiresPublishedProjectIdentity);
+            Assert.Contains(read.Reverse,entry=>entry.TargetTable=="cross_cache_country"&&
+                entry.Outputs.TryGetValue("country_name",out var fields)&&fields.Contains("owner_id"));
+        }
+        // 仍限定项目的另一个页面如果缺失账号等值，不能共用同表的名称副本。
+        catalog.ConfigPages.Add(new(){Id="source_unrestricted",ConfigTableId="source",YzProjectId=catalog.YzProjectId,
+            YzAdminTypeId=globalSource?"8":"",WhereSql=globalSource?"yz_project_id=@current_yz_project_id":""});
         Assert.Throws<InvalidOperationException>(()=>RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog,definitions[1..],[account]));
         Assert.Throws<InvalidOperationException>(()=>RelationMutationPlan.Compile(catalog,[account]));
     }

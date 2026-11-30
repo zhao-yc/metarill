@@ -11,7 +11,7 @@ internal static class CrossTableCacheProof
     /// <summary>项目内和全局物理候选都可服务已限定行项目的来源；完整层和候选范围仍由 Require 校验。</summary>
     internal static bool UsesProjectBoundSource(MetadataCatalog catalog,TableMetadata source,RelationCacheDefinition binding)=>
         !binding.Multiple&&binding.SourceTableId==source.Id&&binding.CrossTableColumnId is not null&&
-        binding.CrossTableAccountPageId is null&&binding.CrossTableRecursivePageId is null&&
+        binding.CrossTableRecursivePageId is null&&
         GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source)&&
         catalog.ConfigTables.SingleOrDefault(table=>table.Id==binding.TargetTableId) is {} target&&
         MetadataStoragePolicy.ForTable(catalog,target).PhysicalColumns.Any(column=>column.Id==binding.ValueColumnId);
@@ -101,9 +101,10 @@ internal static class CrossTableCacheProof
                 var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
                 var treeNames=MySqlNonRedundantReadCompiler.SelfTreeConditionFields(catalog,node,page,columns,syntax.Fields);
                 var logical=treeNames.Count>0||syntax.Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(node,columns,field));
-                // 行项目来源与固定字典各自取范围；动态候选需要独立的逐行维护计划。
-                if(globalSource&&(logical||syntax.Variables.Count>0||!storage.IsPhysical(name)))
-                    throw new NotSupportedException("全局冗余来源的全局级联缓存要求固定条件和真实物理名称。");
+                // 行项目来源与字典各自取范围；账号条件须按实际来源行重算物理名称。
+                if(globalSource&&(logical||!storage.IsPhysical(name)))
+                    throw new NotSupportedException("全局冗余来源的全局级联缓存要求真实物理名称和非递归条件。");
+                if(globalSource&&syntax.Variables.Count>0)_=AccountScopedCrossCache.Compile(catalog,source,node,page);
                 if(logical)
                 {
                     if(treeNames.Count>0)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,node,page,name);
