@@ -970,8 +970,11 @@ public sealed class NestedCrossCandidateTests
     [InlineData(true,true,true,true)]
     [InlineData(false,false,true,false,true)]
     [InlineData(true,true,true,true,true)]
+    [InlineData(false,false,true,true,true,true)]
+    [InlineData(true,true,false,false,true,true)]
+    [InlineData(true,true,true,true,true,true)]
     public void Recursive_cache_tracks_nested_dependencies_and_binds_row_ownership(
-        bool shared,bool global,bool account,bool selfTreeCondition=false,bool textKey=false)
+        bool shared,bool global,bool account,bool selfTreeCondition=false,bool textKey=false,bool globalSource=false)
     {
         var catalog=Catalog(shared);
         var source=catalog.ConfigTables.Single(table=>table.Id=="90");
@@ -979,15 +982,18 @@ public sealed class NestedCrossCandidateTests
         var targetPage=catalog.ConfigPages.Single(page=>page.Id=="11");
         source.IsRongyu=1;
         foreach(var table in catalog.ConfigTables)table.YzProjectId=catalog.YzProjectId;
+        if(global||globalSource)catalog.YzAdminTypes.Add(new(){Id="5",YzProjectId=catalog.YzProjectId});
         if(global)
         {
             target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
-            catalog.YzAdminTypes.Add(new(){Id="5",YzProjectId=catalog.YzProjectId});
             targetPage.YzAdminTypeId="5";
         }
+        if(globalSource)source.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         if(!account)targetPage.WhereSql="country_name <> '限制文字'";
+        var ownerTerms=globalSource?new List<string>{"yz_project_id=@current_yz_project_id"}:new List<string>();
+        if(account)ownerTerms.Add("store_id=@current_store_id");
         catalog.ConfigPages.Add(new(){Id="900",ConfigTableId=source.Id,YzProjectId=catalog.YzProjectId,
-            WhereSql=account?"store_id=@current_store_id":""});
+            YzAdminTypeId=globalSource?"5":"",WhereSql=string.Join(" AND ",ownerTerms)});
         catalog.ConfigColumns.Add(new(){Id="9010",ConfigTableId=source.Id,ColumnName="store_id",LogicalType="int64"});
         if(selfTreeCondition)AddVisibilityLeafScope(catalog,source,target,targetPage,global);
         if(textKey)PublishOuterTextKey(catalog,global);
@@ -1004,6 +1010,12 @@ public sealed class NestedCrossCandidateTests
         var plan=RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog,[],[definition]);
         var read=plan.Plans[source.Id].Read!;
         var mixed=Assert.Single(plan.Mixed.Consumers).Read;
+        if(globalSource)
+        {
+            Assert.Contains("b.`yz_project_id`=@project_scope_number",read.Scope);
+            Assert.True(read.RequiresPublishedProjectIdentity);
+            Assert.False(mixed.RequiresAccount);
+        }
         Assert.Equal(new[]{"outer_root_name"},plan.MixedSourceColumns[source.TableName]);
         Assert.Contains("nested_country",plan.MixedTargets);
         Assert.Contains("nested_place",plan.MixedTargets);
@@ -1044,7 +1056,7 @@ public sealed class NestedCrossCandidateTests
                 Assert.Contains("merchant_id",read.SourceDependencies);
                 var page=catalog.ConfigPages.Single(item=>item.Id=="900");
                 var original=page.WhereSql;
-                page.WhereSql="store_id=@current_store_id";
+                page.WhereSql=globalSource?"yz_project_id=@current_yz_project_id AND store_id=@current_store_id":"store_id=@current_store_id";
                 var error=Assert.Throws<InvalidOperationException>(()=>DerivedCrossTableCaches.Validate(catalog,[definition],[]));
                 Assert.Contains("物理账号归属",error.Message);
                 page.WhereSql=original;
@@ -1091,7 +1103,9 @@ public sealed class NestedCrossCandidateTests
     [Theory]
     [InlineData(false,true)]
     [InlineData(true,false)]
-    public void Redundant_parent_uses_the_same_recursive_candidate_for_reads_and_locks(bool global,bool account)
+    [InlineData(true,true,true)]
+    [InlineData(false,true,true)]
+    public void Redundant_parent_uses_the_same_recursive_candidate_for_reads_and_locks(bool global,bool account,bool globalSource=false)
     {
         var catalog=Catalog(global);
         var source=catalog.ConfigTables.Single(table=>table.Id=="90");
@@ -1109,6 +1123,7 @@ public sealed class NestedCrossCandidateTests
             page.YzAdminTypeId="5";
         }
         if(global)target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(globalSource)source.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         if(!account)targetPage.WhereSql="country_name <> '限制文字'";
         var path=Assert.Single(RedundantSharedParents.Compile(catalog,source.Id,"900")).Value;
         Assert.Equal("outer_leaf_id",path.ColumnName);

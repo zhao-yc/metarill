@@ -1936,7 +1936,9 @@ public static partial class MySqlNonRedundantReadCompiler
             var alias=Join(owner,foreign,target,sourceId.Sql,sourceId.Type,
                 validatedCrossGlobal:GlobalCrossTableTarget.Declared(target),targetKey:alternate?.ColumnName,reverseAlternate:alternate is not null);
             var level=new CrossLevel(target,value,null,new(page.Id,condition),page,logical);
-            var row=new CascadeCacheOwner(table,owner);
+            // 递归层及内层依赖共用同一来源行的项目和账号证据。
+            var row=new CascadeCacheOwner(table,owner,GlobalSingleSource:
+                CrossTableCacheProof.UsesProjectBoundSource(catalog,table,definition));
             var visible=NestedCrossCondition(level,alias,row,selfTreeFields:treeNames);
             CascadeCacheOwner? nameOwner=null;
             if(storage[target.Id].Kind(value)==MetadataFieldStorage.Join)

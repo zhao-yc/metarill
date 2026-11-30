@@ -27,11 +27,16 @@ public sealed class NestedCrossCandidateGenerationTests
     [InlineData(false,"cached-ordinary",true,true)]
     [InlineData(true,"cached-global",false,true)]
     [InlineData(true,"cached-global",true,true)]
+    [InlineData(false,"cached-ordinary",true,true,true)]
+    [InlineData(true,"cached-global",false,true,true)]
+    [InlineData(true,"cached-global",true,true,true)]
     public async Task Logical_target_page_keeps_nested_scope_after_metadata_publication(
-        bool shared,string mode,bool selfTreeScope=false,bool textKey=false)
+        bool shared,string mode,bool selfTreeScope=false,bool textKey=false,bool globalSource=false)
     {
         const string ns="Example.NestedCrossScope";
         var catalog=Catalog(shared,mode,selfTreeScope);
+        if(globalSource)
+            catalog.ConfigTables.Single(table=>table.Id=="90").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         if(textKey)PublishOuterTextRoot(catalog,mode,selfTreeScope);
         var before=JsonSerializer.Serialize(catalog);
         var model=GenerationModel.Create(catalog,ns);
@@ -52,6 +57,7 @@ public sealed class NestedCrossCandidateGenerationTests
         if(cached)
         {
             var maintenance=MixedRelationPropagationCompilation.ForModel(model);
+            if(globalSource)Assert.True(table.HasScopedGlobalCache);
             Assert.Contains("outer_root_name",maintenance.MixedSourceColumns[table.Source.TableName]);
             Assert.Contains(maintenance.MixedTargets,target=>target.Contains(selfTreeScope?"visibility":"country",StringComparison.Ordinal));
         }
@@ -149,6 +155,14 @@ public sealed class NestedCrossCandidateGenerationTests
                 var sql=(string)GetType().GetMethod(nameof(Sql),BindingFlags.Static|BindingFlags.NonPublic)!.MakeGenericMethod(entity).Invoke(null,[query])!;
                 Assert.Contains("r1_page_0_0_recursive_mt_candidate_",sql);
                 Assert.Contains("rp0",sql);
+                if(globalSource)
+                {
+                    Assert.Contains("a.`yz_project_id`",sql);
+                    Assert.IsType<UnauthorizedAccessException>(Assert.Throws<TargetInvocationException>(()=>
+                        scope.Invoke(instance,[account with{ProjectId="999"},parent,false])).InnerException);
+                    Assert.NotNull(assembly.GetType(ns+".Generated.GeneratedRelationMutation",true)!
+                        .GetField("Plan",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+                }
                 if(textKey)Assert.Contains("BINARY rp0.`business_key`",sql);
                 Assert.DoesNotContain("不可选路径",sql);
                 Assert.IsType<UnauthorizedAccessException>(Assert.Throws<TargetInvocationException>(()=>

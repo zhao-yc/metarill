@@ -12,7 +12,7 @@ internal static class CrossTableCacheProof
     internal static bool UsesProjectBoundSource(MetadataCatalog catalog,TableMetadata source,RelationCacheDefinition binding)
     {
         if(binding.Multiple||binding.SourceTableId!=source.Id||binding.CrossTableColumnId is null||
-            binding.CrossTableRecursivePageId is not null||!GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source)||
+            !GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source)||
             catalog.ConfigTables.SingleOrDefault(table=>table.Id==binding.TargetTableId) is not {} target)
             return false;
 
@@ -108,10 +108,7 @@ internal static class CrossTableCacheProof
                 var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
                 var treeNames=MySqlNonRedundantReadCompiler.SelfTreeConditionFields(catalog,node,page,columns,syntax.Fields);
                 var logical=treeNames.Count>0||syntax.Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(node,columns,field));
-                // 行项目来源与字典各自取范围。R0名称沿实际发布页证明，递归条件另有完整维护入口。
-                if(globalSource&&logical)
-                    throw new NotSupportedException("全局冗余来源的全局级联缓存要求非递归条件。");
-                if(globalSource&&syntax.Variables.Count>0)_=AccountScopedCrossCache.Compile(catalog,source,node,page);
+                // 普通和递归条件各自绑定实际候选页，递归缓存由统一维护入口重新证明来源账号。
                 if(logical)
                 {
                     if(treeNames.Count>0)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,node,page,name);
@@ -122,6 +119,7 @@ internal static class CrossTableCacheProof
                 else
                 {
                     GlobalCrossTableTarget.RequireCrossTableName(catalog,node,page,name,allowAccount:true);
+                    if(globalSource&&syntax.Variables.Count>0)_=AccountScopedCrossCache.Compile(catalog,source,node,page);
                     if(key==definition.CrossTableLevelKey&&syntax.Variables.Count>0&&definition.CrossTableAccountPageId!=page.Id)
                         throw new InvalidOperationException("全局账号名称缓存必须绑定该层的逐行回填计划。");
                 }
