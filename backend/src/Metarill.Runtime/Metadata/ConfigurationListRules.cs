@@ -83,6 +83,11 @@ internal static class ConfigurationListRules
         }, token, deletedColumn: deletedColumn);
     }
 
+    /// <summary>目标改名沿表级或覆盖的实际原目标解析，固定模板目录没有业务目标。</summary>
+    internal static async Task<TableMetadata?> ReadTargetAsync(SqlRowStore store, long project, ColumnMetadata source,
+        string? overlay, CancellationToken token) =>
+        ReadDefinition(source, overlay) is { } definition ? await ResolveTargetAsync(store, project, source, definition, token) : null;
+
     /// <summary>表单引用沿原下拉覆盖与普通／固定候选的清空语义识别。</summary>
     internal static async Task<string> ReadFormConditionAsync(SqlRowStore store, long project, ColumnMetadata source,
         string? overlay, CancellationToken token)

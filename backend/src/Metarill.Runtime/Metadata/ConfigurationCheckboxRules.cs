@@ -39,6 +39,15 @@ internal static class ConfigurationCheckboxRules
         return target;
     }
 
+    /// <summary>沿普通复选的实际表级及页面目标读取，固定平台角色走专用配置规则。</summary>
+    internal static async Task<TableMetadata?> ReadTargetAsync(SqlRowStore store, long project, ColumnMetadata source,
+        string? overlay, CancellationToken token)
+    {
+        if (source.Id == PlatformRoleCheckboxBinding.RoleColumn) return null;
+        var (baseline, effective) = ReadDefinitions(source, overlay);
+        return await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
+    }
+
     /// <summary>删除明确绑定的目标时，从现行定义排除随该操作消失的控制项。</summary>
     internal static async Task RequireDeletableTargetAsync(SqlRowStore store, long project, long recordId, bool deletingTable,
         CancellationToken token)

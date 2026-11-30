@@ -92,10 +92,18 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             var oldName = SqlRowStore.Text(validation.OriginalScopeValues, "table_name");
             var newName = SqlRowStore.Text(validation.ScopeValues, "table_name");
             MetadataValidation.RequireIdentifier(newName);
-            return ConfigurationRelationFormReferences.RenameOwnerSlotsAsync(store,
+            return SynchronizeTableRenameAsync(
                 long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, oldName, newName, cancellationToken);
         }
         return Task.CompletedTask;
+    }
+
+    /// <summary>先按旧字典名解析并同步目标，再同步来源变量。两组变更与表改名一起提交。</summary>
+    private async Task SynchronizeTableRenameAsync(long project, long tableId, string oldName, string newName, CancellationToken token)
+    {
+        if (oldName == newName) return;
+        await ConfigurationRelationTargetRename.SynchronizeAsync(store, project, tableId, oldName, newName, token);
+        await ConfigurationRelationFormReferences.RenameOwnerSlotsAsync(store, project, tableId, oldName, newName, token);
     }
 
     /// <summary>目标还未软删，从同一事务的当前读解析实际候选绑定。</summary>

@@ -2037,6 +2037,84 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(Detail(oldCondition), f.Get("config_column", 21)["control_detail"]);
     }
 
+    /// <summary>目标字典改名后，原候选仍绑定同一表和候选页。</summary>
+    [Theory]
+    [InlineData("List", 0, "json")]
+    [InlineData("SelectPage", 1, "json")]
+    [InlineData("MultiSelectPage", 2, "json")]
+    [InlineData("MultiCheckBoxDatabase", 0, "json")]
+    [InlineData("MultiCheckBoxDatabase", 0, "legacy")]
+    [InlineData("List", 0, "implicit")]
+    [InlineData("MultiCheckBoxDatabase", 0, "implicit")]
+    public async Task Relation_dictionary_rename_preserves_the_bound_target(string kind, int pageType, string format)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Get("config_page", 32)["type"] = pageType;
+        const string oldName = "department";
+        const string newName = "division";
+        string Detail(string tableName) => JsonSerializer.Serialize(new
+            { tableId = "11", table = tableName, pageId = "32", whereSql = "name='department'", buttonText = "department" });
+        var originalDetail = format switch { "json" => Detail(oldName), "legacy" => oldName, _ => "" };
+        var expectedDetail = format switch { "json" => Detail(newName), "legacy" => newName, _ => "" };
+        var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        var source = f.Get("config_column", 20);
+        source["column_name"] = multiple ? "department_ids" : "department_id";
+        source["logical_type"] = multiple ? "string" : "int64";
+        source["column_type"] = multiple ? "nvarchar" : "bigint";
+        source["control_kind"] = kind;
+        source["control_detail"] = originalDetail;
+        source["join_table"] = format == "json" ? oldName : "";
+        f.Get("config_page_column", 40)["control_detail"] = Detail(oldName);
+        f.Add("config_page_column", Row(("id", 41L), ("yz_project_id", 1L), ("config_column_id", 20L),
+            ("config_page_id", 30L), ("control_detail", Detail(oldName)), ("delete_no", DateTime.UtcNow)));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "another_dictionary")));
+        var unrelated = JsonSerializer.Serialize(new { tableId = "12", whereSql = "name='department'" });
+        f.Add("config_column", Row(("id", 23L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "unrelated_id"), ("control_kind", "List"), ("control_detail", unrelated)));
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var configPage = f.Registry.Platform.ConfigPages.First(candidate => candidate.ConfigTableId == "6191080026669056").Id;
+        var actor = f.Authorization.RequireAdministrator();
+        Task<bool> Rename(bool failAtEnd = false) => f.Session.InTransactionAsync(async () =>
+        {
+            var original = new Dictionary<string, object?> { ["table_name"] = oldName, ["is_rongyu"] = 1 };
+            var current = new Dictionary<string, object?>(original) { ["table_name"] = newName };
+            var patch = new Dictionary<string, object?> { ["table_name"] = newName };
+            await guard.BeforeWriteAsync(new(configPage, "config_table", RecordMutationOperation.Update, 11L, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_table", 11L, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_table", 11L, patch));
+            if (failAtEnd) throw new InvalidOperationException("模拟目标改名末段失败");
+            return true;
+        });
+        var before = f.Snapshot();
+        var failed = await Assert.ThrowsAsync<InvalidOperationException>(() => Rename(failAtEnd: true));
+        Assert.Equal("模拟目标改名末段失败", failed.Message);
+        Assert.Equal(before, f.Snapshot());
+        Assert.True(await Rename());
+        Assert.Equal(newName, f.Get("config_page", 32)["config_table_table_name"]);
+        Assert.Equal(expectedDetail, f.Get("config_column", 20)["control_detail"]);
+        Assert.Equal(format == "legacy" ? "" : newName, f.Get("config_column", 20)["join_table"]);
+        Assert.Equal(Detail(newName), f.Get("config_page_column", 40)["control_detail"]);
+        Assert.Equal(Detail(oldName), f.Get("config_page_column", 41)["control_detail"]);
+        Assert.Equal(unrelated, f.Get("config_column", 23)["control_detail"]);
+
+        // 模拟原字段和页面明细再次保存，验证目标仍可通过正常配置入口解析。
+        await f.Session.InTransactionAsync(async () =>
+        {
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20L,
+                new() { ["control_detail"] = expectedDetail }));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40L,
+                new() { ["control_detail"] = Detail(newName) }));
+            return true;
+        });
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]
