@@ -5,10 +5,10 @@ namespace Metarill.Generation;
 
 /// <summary>详情只读条件的静态表达式及最小字段依赖；不把原元数据文本直接插入Vue脚本。</summary>
 internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesExactNumbers,bool UsesBooleanOptions,bool UsesArrayLengths,
-    IReadOnlySet<string> ConstantDisplays)
+    IReadOnlySet<string> ConstantDisplays,IReadOnlySet<string> ImplicitColumns)
 {
     /// <summary>只绑定本页真实可读字段。JSON 对象路径与已声明数组的长度分别解析。</summary>
-    internal static PageReadOnlyCompilation? Compile(PageModel page)
+    internal static PageReadOnlyCompilation? Compile(PageModel page,Func<string,ColumnModel?>? implicitName=null)
     {
         if(!page.Source.Extra.TryGetValue("readOnlyCondition",out var value)||value.ValueKind==JsonValueKind.Null)return null;
         if(value.ValueKind!=JsonValueKind.String)throw new InvalidOperationException("页面只读条件必须为字符串："+page.Source.Id);
@@ -17,6 +17,8 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
         try{rule=ReadOnlyConditionRule.Compile(source);}catch(ArgumentException error){throw new InvalidOperationException("页面只读条件不是已支持的受限表达式："+page.Source.Id,error);}
         var columns=new Dictionary<string,ColumnModel>(StringComparer.Ordinal);
         var displays=new HashSet<string>(StringComparer.Ordinal);
+        var implicitColumns=new HashSet<string>(StringComparer.Ordinal);
+        var implicitEchoes=new HashSet<string>(StringComparer.Ordinal);
         foreach(var field in rule.Fields)
         {
             var root=field.Split('.')[0];if(columns.ContainsKey(root))continue;
@@ -25,6 +27,12 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             {
                 column=constant;
                 displays.Add(root);
+            }
+            if(column is null&&implicitName?.Invoke(root) is {} relation)
+            {
+                column=relation;
+                implicitColumns.Add(relation.Source.Id);
+                implicitEchoes.Add(relation.JsonName);
             }
             columns[root]=column??throw new InvalidOperationException("只读条件必须引用本页唯一真实可读字段："+page.Source.Id);
         }
@@ -76,13 +84,13 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             javascript = "((" + parameters + ") => (" + javascript + "))(" + string.Join(",", bindings) + ")";
         }
         if (numbers || booleans.Length > 0) javascript = "this.originalCheckedReadOnly(() => (" + javascript + "))";
-        if (displays.Count > 0)
+        if (displays.Count > 0 || implicitEchoes.Count > 0)
         {
             // 只读沿原详情回显；已保存记录缺失标签时失败关闭，明确 null 仍按表达式计算。
-            var missing = string.Join(" || ", displays.Order(StringComparer.Ordinal).Select(field=>EntityAccess(field)+" === undefined"));
+            var missing = string.Join(" || ", displays.Concat(implicitEchoes).Order(StringComparer.Ordinal).Select(field=>EntityAccess(field)+" === undefined"));
             javascript = "((Boolean(this.id) && ("+missing+")) || ("+javascript+"))";
         }
-        return new(javascript,Array.AsReadOnly(columns.Values.Distinct().ToArray()),paths.Any(path=>!path.ArrayLength),numbers,booleans.Length>0,paths.Any(path=>path.ArrayLength),displays);
+        return new(javascript,Array.AsReadOnly(columns.Values.Distinct().ToArray()),paths.Any(path=>!path.ArrayLength),numbers,booleans.Length>0,paths.Any(path=>path.ArrayLength),displays,implicitColumns);
     }
 
     private static string EntityAccess(string name) =>

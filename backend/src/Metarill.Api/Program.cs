@@ -29,7 +29,8 @@ var root=FindRoot(builder.Environment.ContentRootPath);
 var settings=Environment.GetEnvironmentVariable("METARILL_SETTINGS")??Path.Combine(root,".local","development.settings.json");
 builder.Configuration.AddJsonFile(settings,optional:true,reloadOnChange:false).AddEnvironmentVariables();
 if(string.IsNullOrEmpty(builder.Configuration["urls"]))builder.WebHost.UseUrls("http://127.0.0.1:8088");
-var registry=new MetadataRegistry(Path.Combine(root,"backend","metadata","platform.json"),Path.Combine(root,"backend","metadata","demo.json"));
+var registry=new MetadataRegistry(Path.Combine(root,"backend","metadata","platform.json"),Path.Combine(root,"backend","metadata","demo.json"),
+    typeof(Metarill.Platform.Generated.GeneratedRegistration).Assembly);
 var platformOptions=builder.Configuration.GetSection("Metarill:Database").Get<DatabaseOptions>()??throw new InvalidOperationException("请配置 Metarill:Database。");
 var businessOptions=builder.Configuration.GetSection("Metarill:BusinessDatabase").Get<DatabaseOptions>()??throw new InvalidOperationException("请配置 Metarill:BusinessDatabase。");
 // 基础模型在宿主启动时固定，预览/显式初始化/账号目标仓储共用同一份来源，普通启动不执行DDL。

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Metarill.Core.Metadata;
 using Metarill.Runtime.Security;
@@ -14,11 +15,13 @@ public sealed class MetadataRegistry : IAgentHostResources
     public string PlatformPath { get; }
     private readonly IReadOnlyList<PagePermissionInheritanceLink> platformInheritance;
     private readonly IReadOnlyList<PagePermissionInheritanceLink> demoInheritance;
-    public MetadataRegistry(string platformPath, string demoPath)
+    public MetadataRegistry(string platformPath,string demoPath):this(platformPath,demoPath,null) { }
+    /// <summary>平台两套生成页在同一宿主程序集提供已发布规则绑定。</summary>
+    public MetadataRegistry(string platformPath, string demoPath,Assembly? generatedAssembly)
     {
         PlatformPath = Path.GetFullPath(platformPath);
         Platform = Load(platformPath); Demo = Load(demoPath);
-        AgentCatalog = AgentHostCatalog.ForPlatform(Platform, Demo);
+        AgentCatalog = AgentHostCatalog.ForPlatform(Platform, Demo,generatedAssembly);
         // 固定继承关系在发布目录加载时编译，普通认证不重复解析控件JSON。
         platformInheritance=PagePermissionInheritance.Compile(Platform);demoInheritance=PagePermissionInheritance.Compile(Demo);
     }

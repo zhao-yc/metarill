@@ -216,6 +216,148 @@ public sealed partial class DerivedRuleRecordGenerationTests
     public Task Published_constant_display_controls_both_record_rule_entries() =>
         Actual_generated_rule_record_loads_derived_values_in_one_snapshot_and_preserves_scope(false,true,false,constantDisplay:true);
 
+    /// <summary>自动关系回显在原 Vue、普通 Agent 写入和两个业务按钮入口使用同一实际名称。</summary>
+    [Theory]
+    [InlineData("List",false)][InlineData("SelectPage",false)]
+    [InlineData("MultiSelectPage",false)][InlineData("MultiCheckBoxDatabase",false)]
+    [InlineData("MultiSelectPage",true)][InlineData("MultiCheckBoxDatabase",true)]
+    public async Task Published_automatic_names_control_original_readonly_and_buttons(string control,bool cached)
+    {
+        const string example="Example.DerivedRule";
+        var array=control is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        var storage=array?"target_names":"target_name";
+        var alias=array?"targetNames":"targetName";
+        var catalog=RedundantMultiNameCacheTests.Published(array
+            ?cached?RedundantMultiNameCacheTests.Catalog(false,"autoname"):NonRedundantMultiSelectionTests.Catalog("autoname")
+            :RelationOptionsContractTests.Catalog("autoname"));
+        catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=cached?1:0;
+        catalog.ConfigColumns.RemoveAll(column=>column.ConfigTableId=="2"&&column.ColumnName==storage);
+        catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="27");
+        var relation=catalog.ConfigColumns.Single(column=>column.Id=="25");
+        relation.ControlKind=control;
+        relation.ControlDetail="""{"tableId":"3","pageId":"301","nameField":"name"}""";
+        if(control=="SelectPage")
+            catalog.ConfigPages.Single(item=>item.Id=="301").Extra["type"]=JsonSerializer.SerializeToElement(1);
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");
+        foreach(var target in catalog.ConfigPages.Where(item=>item.Id is "201" or "301"))
+            target.WhereSql="yz_project_id=@current_yz_project_id";
+        page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement(array
+            ?storage+".length > 0":storage+" === '锁定'");
+        const string showRule="""{"conditions":[{"field":"STORAGE","operator":"isBlank"}]}""";
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new {id="86000",configPageId="201",actionType=1,
+            place="EditAndGrid",sql="/admin/custom/derived-rule/probe",name="核对名称",visibleScheme="VisibleWhenWritable",
+            visibleRuleJson=showRule.Replace("STORAGE",storage,StringComparison.Ordinal)}));
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-rule-automatic-names");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,output,example);
+            await GeneratedReadOnlyConditionTests.Probe(output,array?"automatic-array":"automatic-single");
+            await File.WriteAllTextAsync(Path.Combine(directory,"RuleProbeController.cs"),RuleProbeControllerSource);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory,includeAgent:true);
+            var published=Assert.Single(assembly.GetCustomAttributes<GeneratedRuleAliasAttribute>());
+            Assert.Equal(("2","201",storage,storage,array,!cached),
+                (published.TableId,published.PageId,published.Alias,published.Storage,published.IsArray,published.Snapshot));
+            Assert.Null(AgentHostCatalog.ForApplication(catalog).FindButton("86000"));
+            var hiddenPage=JsonSerializer.Deserialize<Metarill.Core.Metadata.MetadataCatalog>(JsonSerializer.Serialize(catalog))!;
+            hiddenPage.ConfigPages.Add(new(){Id="299",ConfigTableId="2",YzProjectId=catalog.YzProjectId,YzAdminTypeId=page.YzAdminTypeId});
+            hiddenPage.ConfigButtons.Add(JsonSerializer.SerializeToElement(new {id="86001",configPageId="299",actionType=1,
+                sql="/admin/custom/derived-rule/probe",visibleScheme="Normal",
+                visibleRuleJson=showRule.Replace("STORAGE",alias,StringComparison.Ordinal)}));
+            var scoped=AgentHostCatalog.ForApplication(hiddenPage,assembly);
+            Assert.NotNull(scoped.FindButton("86000"));
+            Assert.Null(scoped.FindButton("86001"));
+            var actor=new RuntimeActor(8,"自动名称",false,catalog.YzProjectId,page.YzAdminTypeId);
+            var authorization=new Authorization(actor,"201");
+            var serviceType=assembly.GetType(example+".Generated.Services.AutonameSourceService",true)!;
+            var entityType=assembly.GetType(example+".Generated.Entities.AutonameSource",true)!;
+            var plan=(NonRedundantReadPlan?)serviceType.GetField("RuleRecordPlan201",BindingFlags.NonPublic|BindingFlags.Static)?.GetValue(null);
+            Assert.Equal(!cached,plan is not null);
+            var transport=plan is null?null:new Transport(plan.OutputTypes){ProjectId=catalog.YzProjectId,TargetIds="[101]"};
+            var locked=true;
+            if(transport is not null)
+                transport.RowValue=(field,_)=>field switch
+                {
+                    "id"=>Transport.Id,"yz_project_id"=>catalog.YzProjectId,"target_id"=>101L,"name"=>"记录",
+                    "target_name"=>locked?"锁定":null,"target_ids"=>locked?"[101]":"[]",
+                    _ when field.StartsWith("metarill_multi_input_",StringComparison.Ordinal)=>locked?"[101]":"[]",_=>null
+                };
+            using var cachedFixture=cached?new SharedExcelReadTransport(assembly,example,"AutonameSource",actor:actor,
+                authorization:authorization,mysqlDialect:true):null;
+            using var session=transport is null?null:new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+                ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+            if(cachedFixture is not null)
+            {
+                cachedFixture.Add("AutonameSource",new Dictionary<string,object?>{["Id"]=Transport.Id,["Name"]="记录",
+                    ["YzProjectId"]=catalog.YzProjectId,["TargetIds"]="[101]",["TargetNames"]="[\"锁定\"]"});
+                cachedFixture.Add("AutonameSource",new Dictionary<string,object?>{["Id"]=Transport.Id+1,["Name"]="空关系",
+                    ["YzProjectId"]=catalog.YzProjectId,["TargetIds"]="[]",["TargetNames"]="[]"});
+            }
+            object? service=cachedFixture?.GeneratedService;
+            if(service is null)
+            {
+                var mapper=Activator.CreateInstance(assembly.GetType(example+".Generated.Mappers.AutonameSourceMapper",true)!,session);
+                var args=new object?[]{session,mapper,new SnowflakeIdGenerator(947),Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>()};
+                service=Activator.CreateInstance(serviceType,serviceType.GetConstructors().Single().GetParameters().Length==6?[..args,authorization]:args)!;
+            }
+            if(!cached)Assert.Null(entityType.GetProperty(array?"TargetNames":"TargetName"));
+            var definitions=new ServiceCollection();definitions.AddLogging();definitions.AddControllers().AddApplicationPart(assembly)
+                .AddJsonOptions(options=>JsonDefaults.CopyTo(options.JsonSerializerOptions));
+            definitions.AddSingleton<IAgentHostResources>(new Resources(catalog,assembly));
+            definitions.AddSingleton<IRuntimeAuthorization>(authorization);definitions.AddSingleton(serviceType,service);
+            definitions.AddSingleton<GeneratedCapabilityIndex>();definitions.AddSingleton<AgentCapabilityCatalog>();
+            var handler=new RuleHandler();var guard=new RuleExecutionGuard();
+            definitions.AddSingleton<IOriginalBusinessButtonHandler>(handler);
+            definitions.AddSingleton<IBusinessButtonExecutionGuard>(guard);
+            definitions.AddSingleton<Metarill.Runtime.Security.ISecurityIdentityAccessor>(new RuleIdentity(new(actor,new HashSet<string>(),20,null)));
+            definitions.AddSingleton<OriginalBusinessButtonExecutor>();
+            using var services=definitions.BuildServiceProvider();
+            var actions=services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToArray();
+            DefaultHttpContext Context(ControllerActionDescriptor action)
+            {
+                var context=new DefaultHttpContext{RequestServices=services};
+                context.Request.Method="POST";context.Request.ContentType="application/json";context.Request.Path="/"+action.AttributeRouteInfo!.Template;
+                context.SetEndpoint(new Endpoint(_=>Task.CompletedTask,new EndpointMetadataCollection(action),"实际生成入口"));
+                return context;
+            }
+            var update=Context(actions.Single(action=>action.ControllerTypeInfo.Assembly==assembly&&action.AttributeRouteInfo?.Template?.EndsWith("/201/update",StringComparison.Ordinal)==true));
+            var button=Context(actions.Single(action=>action.MethodInfo.GetCustomAttribute<AgentActionAttribute>()?.Id=="derived-rule-probe"));
+            var agent=services.GetRequiredService<AgentCapabilityCatalog>();var web=services.GetRequiredService<OriginalBusinessButtonExecutor>();
+            var record=Transport.Id;
+            byte[] Body()=>Encoding.UTF8.GetBytes($$"""{"id":"{{record}}"}""");
+            Task CheckWrite()=>agent.ValidateRecordWriteInvocationAsync("page:201:update",update,Body());
+            Task CheckAction()=>agent.ValidateActionInvocationAsync("action:derived-rule-probe",button,Body());
+            Task<IActionResult> RunWeb()=>web.ExecuteAsync(new("86000",record.ToString(),JsonSerializer.SerializeToElement(
+                new Dictionary<string,object?>{["id"]=record.ToString(),[alias]=array?Array.Empty<object>():null})),update);
+            await Assert.ThrowsAsync<AgentTaskException>(CheckWrite);
+            await Assert.ThrowsAsync<BusinessRuleException>(CheckAction);
+            await Assert.ThrowsAsync<BusinessRuleException>(RunWeb);
+            Assert.Equal(0,handler.Calls);
+            locked=false;
+            if(cached)record++;
+            await CheckWrite();await CheckAction();await RunWeb();
+            Assert.Equal(1,handler.Calls);
+            Assert.Equal(1,guard.Calls);
+            if(transport is not null)
+            {
+                Assert.All(transport.Commands,command=>Assert.Equal(IsolationLevel.RepeatableRead,command.Isolation));
+                Assert.Equal(array?3:0,transport.Commands.Count(command=>command.Sql.StartsWith("SELECT multi_value.",StringComparison.Ordinal)));
+            }
+            if(control=="List")
+            {
+                var standalone=Path.Combine(directory,"standalone");
+                new ApplicationPackager().Create(catalog,standalone,example,NonRedundantApplicationFixture.Root());
+                await FunctionTableGenerationTests.BuildFullAsync(standalone);
+            }
+        }
+        finally
+        {
+            if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);
+        }
+    }
+
     /// <summary>直接消费实际FreeSql查询对象的SQL，不复制ORM或权限算法。</summary>
     private static string QuerySql<T>(object query)where T:class=>((ISelect<T>)query).ToSql();
     /// <summary>手写显式动作只用于离线入口发现，产品仍从真实生成Service读取规则记录。</summary>
@@ -257,8 +399,8 @@ public sealed class RuleProbeController:ControllerBase
         public ExactDataManageValues ResolveExactDataManage(string page,string operation,string field){RequirePagePermission(page,operation);LastScope=operation;return new(true,JsonSerializer.SerializeToElement("[\"只允许甲\"]"));}
         public ExactDataManageValues ResolveButtonExactDataManage(string page,string button,string field){RequireButtonPermission(page,button);LastButtonScope=button;return new(true,JsonSerializer.SerializeToElement("[\"只允许甲\"]"));}
     }
-    private sealed class Resources(Metarill.Core.Metadata.MetadataCatalog catalog):IAgentHostResources
-    {public AgentHostCatalog AgentCatalog{get;}=AgentHostCatalog.ForApplication(catalog);public IReadOnlyList<Metarill.Runtime.Security.SecurityResourceCatalog> PublishedCatalogs=>[];public bool IsPlatformRealm(string project,string admin)=>false;}
+    private sealed class Resources(Metarill.Core.Metadata.MetadataCatalog catalog,Assembly? generatedAssembly=null):IAgentHostResources
+    {public AgentHostCatalog AgentCatalog{get;}=AgentHostCatalog.ForApplication(catalog,generatedAssembly);public IReadOnlyList<Metarill.Runtime.Security.SecurityResourceCatalog> PublishedCatalogs=>[];public bool IsPlatformRealm(string project,string admin)=>false;}
     /// <summary>传输记录真实命令/参数/事务，仅返回固定测试行，不解析或模拟SQL授权判断。</summary>
     internal sealed class Transport(IReadOnlyDictionary<string,string> outputs):IDatabaseProvider
     {

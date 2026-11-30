@@ -15,3 +15,16 @@ public interface IGeneratedRuleDisplay
     /// <summary>把同一记录的可信原值按生成 VO 的选项转换为规则标签。旧产物没有声明时明确失败。</summary>
     bool TryFormatRuleDisplay(string physicalColumn, object? value, out string? display);
 }
+
+/// <summary>生成器按应用、表和页面登记实际规则引用的自动关系回显绑定。</summary>
+[AttributeUsage(AttributeTargets.Assembly,AllowMultiple=true)]
+public sealed class GeneratedRuleAliasAttribute(string projectId,string tableId,string pageId,string alias,string storage,bool isArray,bool snapshot):Attribute
+{
+    public string ProjectId {get;}=projectId;
+    public string TableId {get;}=tableId;
+    public string PageId {get;}=pageId;
+    public string Alias {get;}=alias;
+    public string Storage {get;}=storage;
+    public bool IsArray {get;}=isArray;
+    public bool Snapshot {get;}=snapshot;
+}

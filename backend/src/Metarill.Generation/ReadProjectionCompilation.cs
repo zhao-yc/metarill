@@ -570,13 +570,23 @@ internal static class ReadProjectionCompilation
         {
             try
             {
-                if (PageReadOnlyCompilation.Compile(page) is {} condition)
+                if (PageReadOnlyCompilation.Compile(page,name=>OriginalVisibilityCompilation.ImplicitDetailName(model,table,page,name)) is {} condition)
                     foreach(var column in condition.Dependencies)
-                        Add(column,"页面及主子只读条件",condition.ConstantDisplays.Contains(column.JsonName+"Show"));
+                        if(condition.ImplicitColumns.Contains(column.Source.Id))AddRuleAlias(column,"页面及主子只读条件");
+                        else Add(column,"页面及主子只读条件",condition.ConstantDisplays.Contains(column.JsonName+"Show"));
             }
             catch (InvalidOperationException error) { Gap("", error.Message); }
             foreach (var column in page.DetailColumns)
                 if (column.Source.Extra.TryGetValue("visibleCondition", out var rule)) Rule(rule, "详情可见条件：" + column.JsonName, column.Source.Id);
+        }
+
+        /// <summary>自动名称已由实际页面证明，只登记其回显，实时名称不计为物理列。</summary>
+        private void AddRuleAlias(ColumnModel column,string reason)
+        {
+            Reason(column.Source.Id,reason);
+            var cached=table.Source.IsRongyu==1;
+            if(cached)physical.TryAdd(column.Source.Id,column);
+            Output(new(column.JsonName,column.Property,column,cached?ReadProjectionOutputKind.Physical:ReadProjectionOutputKind.NonRedundantValue));
         }
 
         /// <summary>列表顶部按钮不按行判断；只有原Grid/Edit按钮实际使用的规则参与字段依赖。</summary>
@@ -634,6 +644,8 @@ internal static class ReadProjectionCompilation
                             if (column is not null) { Add(column, reason, false); continue; }
                             var constant = page.Readable.SingleOrDefault(column => column.JsonName + "Show" == key && Kind(column) is "ConstList" or "ConstDownList");
                             if (constant is not null) { Add(constant, reason); continue; }
+                            if (OriginalVisibilityCompilation.ImplicitDetailName(model,table,page,key) is {} relation)
+                            { AddRuleAlias(relation,reason); continue; }
                             throw new InvalidOperationException("条件字段不在当前页可读投影：" + key);
                         }
                     }

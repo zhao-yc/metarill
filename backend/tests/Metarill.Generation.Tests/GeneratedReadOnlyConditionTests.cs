@@ -270,7 +270,7 @@ public sealed class GeneratedReadOnlyConditionTests
         return catalog;
     }
     /// <summary>执行实际Vue编译器和原详情方法；网络/权限仅为明确夹具，不宣称浏览器或Production身份验收。</summary>
-    private static async Task Probe(string output,string scenario="standard",[CallerFilePath]string source="")
+    internal static async Task Probe(string output,string scenario="standard",[CallerFilePath]string source="")
     {
         var start=new ProcessStartInfo(Environment.GetEnvironmentVariable("NODE_HOST_PATH")??"node"){RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false,CreateNoWindow=true};
         start.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(source)!,"GeneratedReadOnlyConditionProbe.mjs"));start.ArgumentList.Add(output);start.ArgumentList.Add(scenario);

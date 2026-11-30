@@ -18,7 +18,11 @@ internal static partial class BackendRenderer
             if(button.TryGetProperty("visibleRuleJson",out var rule))
             {try{Add(ButtonVisibilityRule.Compile(rule.ValueKind==JsonValueKind.Null?null:rule.ToString()).Fields);}catch(ArgumentException){/* 原发布目录会拒绝坏规则，不能因此放开记录写入。 */}}
         }
-        if(needsReadonly&&page.Source.Extra.TryGetValue("readOnlyCondition",out var condition))Add(ReadOnlyConditionRule.Compile(condition.ValueKind==JsonValueKind.Null?null:condition.ToString()).Fields);
+        if(needsReadonly&&page.Source.Extra.TryGetValue("readOnlyCondition",out var condition))
+        {
+            try{Add(ReadOnlyConditionRule.Compile(condition.ValueKind==JsonValueKind.Null?null:condition.ToString()).Fields);}
+            catch(ArgumentException){/* 原详情与运行时目录各自报告不可用的只读规则。 */}
+        }
         return roots;
     }
 
@@ -33,6 +37,26 @@ internal static partial class BackendRenderer
             .SelectMany(page=>RuleRecordDisplays(page,RuleRecordRoots(model,table,page)))
             .DistinctBy(column=>column.Source.Id).OrderBy(column=>column.Source.ColumnName,StringComparer.Ordinal).ToArray();
 
+    /// <summary>仅映射原详情真正发布的自动关系名称。显式字段和常量回显优先。</summary>
+    private static IEnumerable<(string Alias,ColumnModel Column)> ImplicitRuleRecordFields(GenerationModel model,TableModel table,
+        PageModel page,IEnumerable<string> fields) =>
+        fields.Select(field=>field.Split('.')[0]).Distinct(StringComparer.Ordinal)
+            .Where(alias=>OriginalVisibilityCompilation.ResolveField(page,alias) is null&&
+                OriginalVisibilityCompilation.ResolveConstantDisplayField(page,alias) is null)
+            .Select(alias=>(Alias:alias,Column:OriginalVisibilityCompilation.ImplicitDetailName(model,table,page,alias)))
+            .Where(binding=>binding.Column is not null).Select(binding=>(binding.Alias,binding.Column!));
+
+    /// <summary>宿主只从实际生成程序集加载规则别名，按各页保留同名字段的归属。</summary>
+    private static string RuleRecordAliases(GenerationModel model)
+    {
+        var result=new StringBuilder();
+        foreach(var table in model.Tables.Where(table=>table.Source.IsFunctionTable==0))
+        foreach(var page in table.Pages)
+        foreach(var (alias,column) in ImplicitRuleRecordFields(model,table,page,RuleRecordRoots(model,table,page)).OrderBy(binding=>binding.Alias,StringComparer.Ordinal))
+            result.AppendLine($"[assembly:global::Metarill.Core.Contracts.GeneratedRuleAliasAttribute({Literal(model.Catalog.YzProjectId)},{Literal(table.Source.Id)},{Literal(page.Source.Id)},{Literal(alias)},{Literal(column.Source.ColumnName)},{(column.IsJsonArray?"true":"false")},{(table.Source.IsRongyu==0?"true":"false")})]");
+        return result.ToString();
+    }
+
     /// <summary>标签的依赖是实际原值，非冗余派生选值同样由当前记录快照装载。</summary>
     private static IReadOnlyList<ColumnModel> RuleRecordFields(GenerationModel model,TableModel table,PageModel page)
     {
@@ -43,7 +67,9 @@ internal static partial class BackendRenderer
         var displayIds=displays.Values.ToHashSet(StringComparer.Ordinal);
         return table.Columns.Where(column=>displayIds.Contains(column.Source.Id)||roots.Any(root=>OriginalVisibilityCompilation.MatchesField(column,root)))
             .Where(column=>!NonRedundantReadCompilation.Physical(model,table,column)||CrossTableWriteCompilation.ForService(model,table,page)
-                .Any(plan=>plan.Levels.Any(level=>level.Id.Source.Id==column.Source.Id))).ToArray();
+                .Any(plan=>plan.Levels.Any(level=>level.Id.Source.Id==column.Source.Id)))
+            .Concat(ImplicitRuleRecordFields(model,table,page,fields).Select(binding=>binding.Column))
+            .DistinctBy(column=>column.Source.ColumnName).ToArray();
     }
     /// <summary>仅将规则实际使用的逻辑叶名加入固定祖先路径读取。</summary>
     private static string[] RuleSelfTreeFields(TableModel table,IReadOnlyList<ColumnModel> derived)
@@ -136,7 +162,8 @@ internal static partial class BackendRenderer
             .AppendLine($"        var rows=locking?await reader.CurrentRowsAsync({readPlan},filters,Array.Empty<FixedReadOrder>(),1,cancellationToken,projectId:actor.ProjectId{FixedPageConditionCompilation.ReadArgument(page,true)}):await reader.RowsAsync({readPlan},filters,Array.Empty<FixedReadOrder>(),1,cancellationToken,projectId:actor.ProjectId{FixedPageConditionCompilation.ReadArgument(page,true)});")
             .AppendLine("        if(rows.Count==0)return null;var row=rows.Single();")
             .AppendLine($"        var entity=new {table.EntityType}").AppendLine("        {");
-        foreach(var column in columns)result.AppendLine($"            {column.Property}=NonRedundantReads.Value<{column.Type}>(row,{Literal(column.Source.ColumnName)}),");
+        foreach(var column in columns.Where(column=>table.Columns.Any(entity=>entity.Source.Id==column.Source.Id)))
+            result.AppendLine($"            {column.Property}=NonRedundantReads.Value<{column.Type}>(row,{Literal(column.Source.ColumnName)}),");
         result.AppendLine("        };");
         for(var index=0;index<derived.Count;index++)result.AppendLine($"        var ruleValue{index}=NonRedundantReads.RuleValue<{derived[index].Type}>(RuleRecordPlan{page.Source.Id},row,{Literal(derived[index].Source.ColumnName)});");
         result.AppendLine("        entity.SetGeneratedRuleValues(new Dictionary<string,object?>")

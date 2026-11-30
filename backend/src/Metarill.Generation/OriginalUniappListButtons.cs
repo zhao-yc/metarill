@@ -45,7 +45,7 @@ internal static partial class OriginalUniappListRenderer
         foreach (var button in grid)
         {
             var id=ButtonId(button); var handler="customerButtonHandler"+id; var visible="customerButtonShow"+id;
-            var config = J(OriginalVisibilityCompilation.Button(page, id,
+            var config = J(OriginalVisibilityCompilation.Button(model,table,page, id,
                 ObjText(button, "visibleScheme", "Normal"), ObjText(button, "visibleRuleJson")));
             cells.Append('\n').Append(Link(ObjText(button,"name"),visible+"(item)",handler+"(item)",ButtonType(button)));
             methods.Append(visible).Append("(item){this.permissionVersion;return yzp.isButtonVisible(").Append(config).Append(",item,this.readOnlyCondition);},");

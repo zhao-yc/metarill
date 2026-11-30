@@ -7,7 +7,7 @@ namespace {{NAMESPACE}}.Host;
 /// <summary>Agent模块从同一已核目录取得资源；不修改Web基础身份或创建平台权限。</summary>
 internal sealed class ApplicationAgentHostResources(VerifiedPackageSecurityCatalog catalog,ApplicationSecurityRegistry resources,IServiceProvider services):IAgentHostResources,ISecuritySessionPolicy
 {
-    public AgentHostCatalog AgentCatalog {get;}=AgentHostCatalog.ForApplication(catalog.Clone());
+    public AgentHostCatalog AgentCatalog {get;}=AgentHostCatalog.ForApplication(catalog.Clone(),typeof(ApplicationAgentHostResources).Assembly);
     public IReadOnlyList<SecurityResourceCatalog> PublishedCatalogs=>resources.PublishedCatalogs;
     /// <summary>普通应用永远不产生平台身份。</summary>
     public bool IsPlatformRealm(string projectId,string adminTypeId)=>false;

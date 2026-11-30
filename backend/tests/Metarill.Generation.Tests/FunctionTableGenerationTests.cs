@@ -1321,7 +1321,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
     }
 
     /// <summary>使用包内实际项目和依赖构建 ASP.NET Core 宿主，警告按错误处理。</summary>
-    private static async Task BuildFullAsync(string output)
+    internal static async Task BuildFullAsync(string output)
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {

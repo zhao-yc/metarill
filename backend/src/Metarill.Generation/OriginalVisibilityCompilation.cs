@@ -98,10 +98,10 @@ internal static class OriginalVisibilityCompilation
         Options(page,rule,forDetail:true,implicitName:name=>ImplicitDetailName(model,table,page,name));
 
     /// <summary>列表与详情按钮共用原规则参数，记录授权继续由原入口执行。</summary>
-    internal static Dictionary<string, object> Button(PageModel page, string id, string scheme, string rule)
+    internal static Dictionary<string, object> Button(GenerationModel model,TableModel table,PageModel page, string id, string scheme, string rule)
     {
         var config = new Dictionary<string, object> { ["buttonId"] = id, ["visibleScheme"] = scheme, ["visibleRuleJson"] = rule };
-        foreach (var (key, value) in Options(page, rule))
+        foreach (var (key, value) in Options(page,rule,implicitName:name=>ImplicitDetailName(model,table,page,name)))
             config.Add(key, value);
         return config;
     }

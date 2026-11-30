@@ -2,7 +2,33 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {mountGenerated} from './GeneratedOriginalVueHarness.mjs'
-const source=await readFile(join(process.argv[2],'frontend/pages/yzp/customer-detail-101.vue'),'utf8')
+const automatic=process.argv[3]?.startsWith('automatic-')
+const detailFile=automatic?'autoname_source-detail-201.vue':'customer-detail-101.vue'
+const source=await readFile(join(process.argv[2],'frontend/pages/yzp',detailFile),'utf8')
+if (automatic) {
+ const fixture = mountGenerated(source, {}, {id:'7'})
+ try {
+  const array=process.argv[3]==='automatic-array', alias=array?'targetNames':'targetName'
+  assert.match(source, new RegExp(array?'originalReadOnlyArrayLength\\("targetNames"\\)':'this\\.entity\\.targetName'))
+  assert.match(source, new RegExp('fieldAliases.*'+alias))
+  await fixture.flush()
+  fixture.respond(fixture.requests.find(request=>request.options.url.includes('/detail/7')),
+    {id:'7',name:'记录',[alias]:array?['锁定']:'锁定'})
+  await new Promise(resolve=>setTimeout(resolve,320))
+  await fixture.flush()
+  assert.equal(fixture.state.loadEntitySuccess,true)
+  assert.equal(fixture.state.readOnlyCondition,true)
+  await fixture.state.saveEntity()
+  assert.equal(fixture.writes().length,0)
+  fixture.state.entity[alias]=array?[]:null
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,false)
+  delete fixture.state.entity[alias]
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,true)
+ } finally { fixture.app.unmount() }
+ process.exit(0)
+}
 if (process.argv[3] === 'numeric-value') {
  const { recordJson, expected } = JSON.parse(await readFile(join(process.argv[2], 'numeric-rule-probe.json'), 'utf8'))
  const fixture = mountGenerated(source, {}, {id:'7'})

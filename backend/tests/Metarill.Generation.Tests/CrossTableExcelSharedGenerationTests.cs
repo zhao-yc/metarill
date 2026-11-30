@@ -1630,6 +1630,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
     private readonly Dictionary<Type,List<object>> rows=[];private readonly Assembly assembly;private readonly string rootNamespace;private readonly Type serviceType;private readonly object service;private readonly SnapshotProvider provider;private readonly string sourceEntity;private readonly bool sourceCondition;private readonly string pageId;
     private readonly RuntimeActor actor;
     internal DatabaseSession Session{get;}
+    internal object GeneratedService=>service;
     internal int Snapshots=>provider.Snapshots;
     internal Exception? FindFailure{get;set;}
     internal Action<string,int>? AfterRead{get;set;}

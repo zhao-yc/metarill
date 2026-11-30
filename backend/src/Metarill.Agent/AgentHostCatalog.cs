@@ -1,7 +1,9 @@
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Runtime.Security;
@@ -28,12 +30,17 @@ public sealed record AgentPublishedPage(string ProjectId, string Id, string Name
     internal IReadOnlySet<string> RecordMonthColumns { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlyDictionary<string, bool> RecordArrayColumns { get; init; } = FrozenDictionary<string, bool>.Empty;
     internal IReadOnlyDictionary<string,string> RecordConstantDisplays { get; init; } = FrozenDictionary<string,string>.Empty;
+    internal IReadOnlyDictionary<string,GeneratedRuleAliasAttribute> RecordRelationAliases { get; init; } =
+        FrozenDictionary<string,GeneratedRuleAliasAttribute>.Empty;
+    internal IReadOnlySet<string> UnpublishedRelationAliases { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlySet<string> ButtonJsonColumns { get; init; } = FrozenSet<string>.Empty;
 
     /// <summary>显示名是页级可读的标量，原实体属性继续通过既有绑定解析。</summary>
     internal bool BindsReadOnlyField(string field)
     {
         var root=field.Split('.')[0];
+        if(RecordRelationAliases.TryGetValue(root,out var relation))
+            return root==field||relation.IsArray&&field==root+".length";
         return RecordConstantDisplays.ContainsKey(root) ? root==field : RecordNames?.ContainsKey(root)==true;
     }
 }
@@ -59,13 +66,17 @@ public sealed class AgentHostCatalog
     public string ApprovalPermissionMessage => platform ? "批准Agent授权需要平台管理员权限。" : "批准Agent授权需要当前应用后台的超级角色。";
 
     /// <summary>只冻结已验证的发布页、必填规则和签发后台，不保存调用者可变对象。</summary>
-    private AgentHostCatalog(MetadataCatalog issuer, IReadOnlyList<MetadataCatalog> catalogs, bool platform)
+    private AgentHostCatalog(MetadataCatalog issuer, IReadOnlyList<MetadataCatalog> catalogs, bool platform, Assembly? generatedAssembly)
     {
         foreach (var catalog in catalogs) MetadataValidation.Validate(catalog);
         if (!long.TryParse(issuer.YzProjectId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0)
             throw new InvalidOperationException("Agent签发项目必须为已发布的有效ID。");
         PendingProjectId = issuer.YzProjectId; this.platform = platform;
         adminTypes = issuer.YzAdminTypes.Where(admin => admin.YzProjectId == issuer.YzProjectId).Select(admin => admin.Id).ToFrozenSet(StringComparer.Ordinal);
+        var generatedAliases=generatedAssembly?.GetCustomAttributes<GeneratedRuleAliasAttribute>().ToArray()??[];
+        var relationAliases=generatedAliases
+            .ToLookup(alias=>(alias.ProjectId,alias.TableId,alias.PageId));
+        var tableAliases=generatedAliases.ToLookup(alias=>(alias.ProjectId,alias.TableId));
         var definitions = catalogs.SelectMany(catalog => catalog.ConfigPages.Select(page =>
         {
             var table = catalog.ConfigTables.Single(table => table.Id == page.ConfigTableId);
@@ -74,7 +85,7 @@ public sealed class AgentHostCatalog
             var tableColumns = catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id &&
                 !ExactDataManageValues.IsSensitiveField(column.ColumnName)).ToArray();
             var visibleColumns=tableColumns.Where(column=>visibleFieldIds.Contains(column.Id)||column.ColumnName=="id").ToArray();
-            var visibleNames=visibleColumns.SelectMany(RecordFieldNames).ToHashSet(StringComparer.Ordinal);
+            var visibleNames=visibleColumns.SelectMany(column=>RecordFieldNames(column.ColumnName)).ToHashSet(StringComparer.Ordinal);
             var constantDisplays = visibleColumns.Where(column => table.IsFunctionTable != 1 && column.IsVirtualColumn == 0 &&
                     (column.ControlKind is "ConstList" or "ConstDownList"))
                 .GroupBy(column=>GeneratedRecordJsonName(column.ColumnName)+"Show",StringComparer.Ordinal)
@@ -91,15 +102,23 @@ public sealed class AgentHostCatalog
                 .Where(entry => RequiresCreateInput(entry.Field, entry.Column))
                 .Select(entry => GeneratedRecordJsonName(entry.Column.ColumnName))
                 .Distinct(StringComparer.Ordinal).ToArray();
+            var recordNames=CompileRecordNames(catalog,table.Id,out var cacheAliases);
+            var pageAliases=relationAliases[(catalog.YzProjectId,table.Id,page.Id)]
+                .ToFrozenDictionary(binding=>binding.Alias,StringComparer.Ordinal);
+            var unavailableAliases=tableAliases[(catalog.YzProjectId,table.Id)]
+                .SelectMany(binding=>RecordFieldNames(binding.Storage).Append(binding.Alias)).Concat(cacheAliases)
+                .Where(alias=>!pageAliases.ContainsKey(alias)&&recordNames?.ContainsKey(alias)!=true).ToFrozenSet(StringComparer.Ordinal);
             return new AgentPublishedPage(catalog.YzProjectId, page.Id, page.Name, table.TableName,
                 RequiresParent(page.WhereSql,table,catalog), Array.AsReadOnly(required))
             {
-                TableId = table.Id, IsFunctionTable = table.IsFunctionTable == 1, RecordNames=CompileRecordNames(catalog,table.Id),
+                TableId = table.Id, IsFunctionTable = table.IsFunctionTable == 1, RecordNames=recordNames,
                 RecordJsonColumns = jsonColumns.Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
                 RecordMonthColumns = tableColumns.Where(column => column.ControlKind is "month" or "Month")
                     .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
                 RecordArrayColumns = arrayColumns,
                 RecordConstantDisplays = constantDisplays,
+                RecordRelationAliases = pageAliases,
+                UnpublishedRelationAliases = unavailableAliases,
                 ButtonJsonColumns = jsonColumns.Where(column => visibleFieldIds.Contains(column.Id) && column.IsVirtualColumn == 0 &&
                         column.ControlKind is not ("Image" or "MultiImage" or "Upload" or "Video"))
                     .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
@@ -120,9 +139,15 @@ public sealed class AgentHostCatalog
     }
 
     /// <summary>仅平台宿主使用；各项目页面仍按实际账号当前权限过滤。</summary>
-    public static AgentHostCatalog ForPlatform(MetadataCatalog platform, MetadataCatalog demo) => new(platform, [platform, demo], true);
+    public static AgentHostCatalog ForPlatform(MetadataCatalog platform, MetadataCatalog demo) => ForPlatform(platform,demo,null);
+    /// <summary>只从宿主编译的生成程序集登记按页发布的自动名称。</summary>
+    public static AgentHostCatalog ForPlatform(MetadataCatalog platform,MetadataCatalog demo,Assembly? generatedAssembly) =>
+        new(platform,[platform,demo],true,generatedAssembly);
     /// <summary>由完整包的已核编译目录构造；不接受外部目录补充后台、页面或平台身份标志。</summary>
-    public static AgentHostCatalog ForApplication(MetadataCatalog application) => new(application, [application], false);
+    public static AgentHostCatalog ForApplication(MetadataCatalog application) => ForApplication(application,null);
+    /// <summary>独立应用的规则绑定来自同一生成程序集。</summary>
+    public static AgentHostCatalog ForApplication(MetadataCatalog application,Assembly? generatedAssembly) =>
+        new(application,[application],false,generatedAssembly);
     /// <summary>固定页面ID只能命中一份发布快照；未知页面不进入能力目录。</summary>
     public AgentPublishedPage? FindPage(string id) => pages.GetValueOrDefault(id);
     /// <summary>只返回固定且唯一的业务按钮，未知或归属冲突不自动猜测。</summary>
@@ -153,7 +178,7 @@ public sealed class AgentHostCatalog
                 column.ControlKind is "ConstList" or "ConstDownList")
             .Select(column => GeneratedRecordJsonName(column.ColumnName)+"Show")
             .Where(field => !names.ContainsKey(field) && !page.RecordConstantDisplays.ContainsKey(field)).ToHashSet(StringComparer.Ordinal);
-        if(rule.Fields.Any(unavailableDisplays.Contains))return null;
+        if(rule.Fields.Any(field=>unavailableDisplays.Contains(field)||page.UnpublishedRelationAliases.Contains(field.Split('.')[0])))return null;
         // Web 和 Agent 使用同一发布绑定，只按实际页面开放的 JSON 列解释点路径。
         var jsonFields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in rule.Fields.Where(value => value.Contains('.')))
@@ -215,22 +240,27 @@ public sealed class AgentHostCatalog
     }
 
     /// <summary>页面和按钮共用冻结的物理/JSON别名，只按真实元数据声明绑定，不读客户端字段定义。</summary>
-    private static IReadOnlyDictionary<string,string>? CompileRecordNames(MetadataCatalog catalog,string tableId)
+    private static IReadOnlyDictionary<string,string>? CompileRecordNames(MetadataCatalog catalog,string tableId,out string[] cacheAliases)
     {
+        cacheAliases=[];
         var names=new Dictionary<string,string>(StringComparer.Ordinal){["id"]="id"};
         var table=catalog.ConfigTables.SingleOrDefault(table=>table.Id==tableId);if(table is null)return null;
         IReadOnlyList<ColumnMetadata> columns;
         try{columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==tableId)).ToArray();}
         catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException){return null;}
         // 与生成实体使用同一隐式关系列展开；国家等逻辑祖先不能因未显式配置而从规则目录消失。
-        foreach(var column in columns)
-            foreach(var name in RecordFieldNames(column))
+        // 自动缓存是否发布由页面生成证明决定，这些列不属于整个表的通用绑定。
+        cacheAliases=columns.Where(IsAutomaticNameCache).SelectMany(column=>RecordFieldNames(column.ColumnName)).ToArray();
+        foreach(var column in columns.Where(column=>!IsAutomaticNameCache(column)))
+            foreach(var name in RecordFieldNames(column.ColumnName))
             {if(names.TryGetValue(name,out var previous)&&previous!=column.ColumnName)return null;names[name]=column.ColumnName;}
         return names.ToFrozenDictionary(StringComparer.Ordinal);
     }
     /// <summary>常量显示别名不能覆盖本页已发布的实体字段名。</summary>
-    private static string[] RecordFieldNames(ColumnMetadata column) => [column.ColumnName, JsonName(column.ColumnName),
-        GeneratedRecordJsonName(column.ColumnName), MetadataNames.OriginalRuleFieldName(column.ColumnName)];
+    private static string[] RecordFieldNames(string column) => [column, JsonName(column), GeneratedRecordJsonName(column), MetadataNames.OriginalRuleFieldName(column)];
+    /// <summary>自动缓存列由生成页面单独发布。</summary>
+    private static bool IsAutomaticNameCache(ColumnMetadata column) =>
+        column.Id.StartsWith(MultiNameStorageColumns.ReservedIdPrefix,StringComparison.Ordinal);
     /// <summary>按钮字段同时兼容原命名与生成器Pascal/Camel规则；最终属性按真实Column.Name绑定。</summary>
     private static string GeneratedRecordJsonName(string name)
     {

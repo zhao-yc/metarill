@@ -14,7 +14,7 @@ internal static class AgentRecordValues
         IEnumerable<string> fields,AgentPublishedPage page)
     {
         var needed=fields.Select(field=>field.Split('.')[0]).Distinct(StringComparer.Ordinal).ToArray();var values=new Dictionary<string,object?>(StringComparer.Ordinal);
-        if(!needed.Any(name=>names.ContainsKey(name)||page.RecordConstantDisplays.ContainsKey(name)))return values;
+        if(!needed.Any(name=>names.ContainsKey(name)||page.RecordConstantDisplays.ContainsKey(name)||page.RecordRelationAliases.ContainsKey(name)))return values;
         var properties=Properties.GetOrAdd(entityType,static type=>
         {
             var result=new Dictionary<string,PropertyInfo>(StringComparer.Ordinal);
@@ -29,11 +29,22 @@ internal static class AgentRecordValues
         });
         foreach(var name in needed)
         {
+            var relation=page.RecordRelationAliases.GetValueOrDefault(name);
+            if(relation is {Snapshot:true})
+            {
+                if(record is not IGeneratedRuleRecord snapshot||!snapshot.RequiresLoadedRuleValue(relation.Storage)||
+                    !snapshot.TryGetLoadedRuleValue(relation.Storage,out var resolved))
+                    throw new NotSupportedException("记录缺少已发布的关系名称快照，请成套再生成。");
+                values[name]=resolved;
+                continue;
+            }
             var display = page.RecordConstantDisplays.TryGetValue(name,out var physical);
-            if(!display&&!names.TryGetValue(name,out physical))continue;
+            if(relation is not null)physical=relation.Storage;
+            else if(!display&&!names.TryGetValue(name,out physical))continue;
             if(!properties.TryGetValue(physical!,out var property))
                 throw new InvalidOperationException("规则字段缺少实际生成属性，请成套再生成。");
             var stored=ReadStoredValue(record,property,physical!,page.RecordArrayColumns);
+            if(relation?.IsArray==true&&stored is string text)stored=RequiredFieldValue.VisibilityArray(text);
             if(display)
             {
                 if(record is not IGeneratedRuleDisplay labels || !labels.TryFormatRuleDisplay(physical!,stored,out var label))
@@ -69,8 +80,9 @@ internal static class AgentRecordValues
         foreach (var group in fields.GroupBy(field => field.Split('.')[0],StringComparer.Ordinal))
         {
             var root = group.Key;
-            if (page.RecordConstantDisplays.ContainsKey(root) ||
-                !names.TryGetValue(root,out var physical) || !values.TryGetValue(root,out var value)) continue;
+            if (page.RecordConstantDisplays.ContainsKey(root) || !values.TryGetValue(root,out var value)) continue;
+            var physical = page.RecordRelationAliases.GetValueOrDefault(root)?.Storage ?? names.GetValueOrDefault(root);
+            if(physical is null)continue;
 
             object? projected;
             if (value is DateTime calendar)
