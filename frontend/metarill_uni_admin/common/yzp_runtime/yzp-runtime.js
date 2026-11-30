@@ -252,7 +252,7 @@ var yzp = {
 			})
 		}
 	},
-	chooseImportFile(onSelect, timeHeaders = [], decimalHeaders = [], integerHeaders = []) {
+	chooseImportFile(onSelect, timeHeaders = [], decimalHeaders = [], integerHeaders = [], preserveAllNumbers = false) {
 		uni.chooseFile({
 			count: 1, //默认100
 			extension: ['.xls', '.xlsx', '.csv'],
@@ -267,7 +267,7 @@ var yzp = {
 						const data = ev.target.result;
 						const isCsv = /\.csv$/i.test(file.name);
 						const numericHeaders = new Set([...decimalHeaders, ...integerHeaders]);
-						const bookFiles = numericHeaders.size > 0 && /\.xlsx$/i.test(file.name);
+						const bookFiles = (preserveAllNumbers || numericHeaders.size > 0) && /\.xlsx$/i.test(file.name);
 						const workbook = XLSX.read(data, { type: "binary", cellDates: true, ...(bookFiles ? { bookFiles } : {}) });
 						const firstSheetName = workbook.SheetNames[0];
 						const worksheet = workbook.Sheets[firstSheetName];
@@ -299,9 +299,9 @@ var yzp = {
 							}
 						}
 
-						// 两种精度处理只看生成页已开放的标题，沿用 SheetJS 对重复标题的编号。
+						// 标准导入只处理已声明的字段。定制导入交给手写业务判别列含义，保留所有数值词元。
 						const importColumns = new Map();
-						if ((rawSheet && timeHeaders.length > 0 || numericHeaders.size > 0) && worksheet?.['!ref']) {
+						if ((preserveAllNumbers || rawSheet && timeHeaders.length > 0 || numericHeaders.size > 0) && worksheet?.['!ref']) {
 							const { s: first, e: last } = XLSX.utils.decode_range(worksheet['!ref']);
 							const used = new Set();
 							for (let column = first.c; column <= last.c; column++) {
@@ -310,10 +310,13 @@ var yzp = {
 								let header = base;
 								for (let suffix = 1; used.has(header); suffix++) header = base + '_' + suffix;
 								used.add(header);
-								if (timeHeaders.includes(header) || numericHeaders.has(header)) importColumns.set(header, column);
+								if (preserveAllNumbers || timeHeaders.includes(header) || numericHeaders.has(header)) importColumns.set(header, column);
 							}
 						}
-						const numericColumns = new Set([...numericHeaders].filter(header => importColumns.has(header)).map(header => importColumns.get(header)));
+						const numericColumns = new Set();
+						for (const [header, index] of importColumns) {
+							if (preserveAllNumbers || numericHeaders.has(header)) numericColumns.add(index);
+						}
 						const numberAt = numericColumns.size > 0 ? spreadsheetDecimalCells(XLSX, workbook, data, isCsv, numericColumns) : null;
 						const exactNumbers = new Map();
 
@@ -326,9 +329,9 @@ var yzp = {
 								if (address && numberAt && numericColumns.has(columnIndex) && typeof value === 'number') {
 									const exact = spreadsheetNumericText(numberAt(address), isCsv);
 									if (exact) {
-										const restored = decimalFormValue(exact);
-										if (integerHeaders.includes(column) && typeof restored === 'string') {
-											// 数字关系 ID 与文本名称走不同校验。只替换序列化词元，保留原 JSON 数字类型。
+										const restored = preserveAllNumbers ? exact : decimalFormValue(exact);
+										if (preserveAllNumbers || (integerHeaders.includes(column) && typeof restored === 'string')) {
+											// 只替换序列化词元，保留原 JSON 数字类型与文本单元格。
 											if (!exactNumbers.has(row)) exactNumbers.set(row, new Map());
 											exactNumbers.get(row).set(column, spreadsheetJsonNumber(restored));
 										} else row[column] = restored;

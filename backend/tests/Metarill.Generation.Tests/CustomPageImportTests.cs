@@ -68,6 +68,10 @@ public sealed class CustomPageImportTests
         {
             var generator = new CSharpGenerator();
             generator.Generate(catalog, output, rootNamespace);
+            var list = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/customer-list-101.vue"));
+            Assert.Contains("chooseImportFile(function(importData,writeBody)", list);
+            Assert.Contains("data:writeBody ? writeBody(that.parent_id) : {parentId:that.parent_id,requestJson:importData}", list);
+            Assert.Contains("yzp.importSuccessAction(res,that);}});},[],[],[],true);", list);
             var manual = Path.Combine(output, "Services/CustomerService.cs");
             await File.WriteAllTextAsync(manual, Handler);
             generator.Generate(catalog, output, rootNamespace);
@@ -82,7 +86,8 @@ public sealed class CustomPageImportTests
             var method = controller.GetType().GetMethod("Import")!;
             var route = Assert.Single(method.GetCustomAttributes(typeof(HttpPostAttribute), false));
             Assert.Equal("importDatas101", ((HttpPostAttribute)route).Template);
-            var request = run.Request(RecordMutationOperation.Import, """{"parentId":"1","requestJson":[{"自定义列":"内容","回滚":false}]}""");
+            var request = run.Request(RecordMutationOperation.Import,
+                """{"parentId":"1","requestJson":[{"自定义列":"内容","业务编号":9007199254740993,"测算金额":12345678901234567890.12345678,"回滚":false}]}""");
             Task<R<object?>> Invoke(object? payload) => (Task<R<object?>>)method.Invoke(controller, [payload, CancellationToken.None])!;
 
             authorization.CanImport = false;
@@ -100,6 +105,8 @@ public sealed class CustomPageImportTests
             Assert.Equal(200, success.Code);
             Assert.Equal("内容/1", success.Data);
             Assert.Equal(run.Actor.AccountId, success.Map["actor"]);
+            Assert.Equal(9007199254740993L, success.Map["order"]);
+            Assert.Equal(12345678901234567890.12345678m, success.Map["amount"]);
             Assert.Contains("write:Insert", run.Trace);
             Assert.Contains("commit", run.Trace);
             Assert.DoesNotContain("rollback", run.Trace);
@@ -151,9 +158,14 @@ public partial class CustomerService
         var value = row.GetProperty("自定义列").GetString();
         await mapper.InsertAsync(new Customer { Id = 123, Name = value, YzProjectId = long.Parse(actor.ProjectId),
             MtImportParentId = long.Parse(request.ParentId!) }, token);
-        return row.GetProperty("回滚").GetBoolean()
-            ? new(422, "业务不接收本批", null, new() { ["count"] = 1 })
-            : new(200, null, value + "/" + request.ParentId, new() { ["actor"] = actor.AccountId });
+        if (row.GetProperty("回滚").GetBoolean())
+            return new(422, "业务不接收本批", null, new() { ["count"] = 1 });
+        return new(200, null, value + "/" + request.ParentId, new()
+        {
+            ["actor"] = actor.AccountId,
+            ["order"] = row.GetProperty("业务编号").GetInt64(),
+            ["amount"] = row.GetProperty("测算金额").GetDecimal()
+        });
     }
 }
 """;

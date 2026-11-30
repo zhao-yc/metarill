@@ -26,20 +26,23 @@ internal static partial class OriginalUniappListRenderer
         if (ImportRenderer.Enabled(page))
         {
             markup.Append("<button size='mini' v-if=\"permissionVersion >= 0 && $yzp.hasPagePermission(page_sn, 'is_import')\" @click='initImport'>导入</button>");
-            // 精度处理只用标准导入实际声明的列。保留无精度列页面的既有调用参数。
-            var columns = ImportRenderer.Mode(page) == "custom" ? [] : ImportRenderer.Columns(page);
+            // 标准导入按实际声明的列处理精度。定制导入由手写业务解释原工作簿数值。
+            var custom = ImportRenderer.Mode(page) == "custom";
+            var columns = custom ? [] : ImportRenderer.Columns(page);
             var timeHeaders = columns.Where(column => column.Type == "TimeSpan?").Select(ImportRenderer.Header).ToArray();
             var decimalHeaders = columns.Where(column => column.Type == "decimal?").Select(ImportRenderer.Header).ToArray();
             var integerHeaders = columns.Where(column => column.Type is "long" or "long?" or "int?" ||
                 column.Source.ControlKind is "List" or "SelectPage" or "CascadeTree").Select(ImportRenderer.Header).ToArray();
             var hasIntegers = integerHeaders.Length > 0;
-            methods.Append("initImport(){var that=this;yzp.chooseImportFile(function(importData").Append(hasIntegers ? ",writeBody" : "")
+            var usesExactBody = custom || hasIntegers;
+            methods.Append("initImport(){var that=this;yzp.chooseImportFile(function(importData").Append(usesExactBody ? ",writeBody" : "")
                 .Append("){yzp.request({url:").Append(J(endpoint+"/importDatas"+page.Source.Id))
-                .Append(",data:").Append(hasIntegers ? "writeBody ? writeBody(that.parent_id) : " : "")
+                .Append(",data:").Append(usesExactBody ? "writeBody ? writeBody(that.parent_id) : " : "")
                 .Append("{parentId:that.parent_id,requestJson:importData},method:'POST',sendSessionId:true,success(res){if(res.code==200)that.notifyMenuMutation();yzp.importSuccessAction(res,that);}});}")
                 .Append(timeHeaders.Length == 0 && decimalHeaders.Length == 0 && !hasIntegers ? "" : "," + J(timeHeaders))
                 .Append(decimalHeaders.Length == 0 && !hasIntegers ? "" : "," + J(decimalHeaders))
-                .Append(hasIntegers ? "," + J(integerHeaders) : "").Append(");},");
+                .Append(hasIntegers ? "," + J(integerHeaders) : "")
+                .Append(custom ? ",[],[],[],true" : "").Append(");},");
         }
         foreach (var button in grid)
         {

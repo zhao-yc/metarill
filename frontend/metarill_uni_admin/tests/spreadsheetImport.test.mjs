@@ -12,7 +12,7 @@ const rules = await readFile(new URL('../common/yzp_runtime/buttonVisibleRule.js
 const decimalFormValue = new Function(rules.replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '') + ';return decimalFormValue')()
 
 /** 使用升级后的真实 SheetJS，模拟浏览器选文件/读取事件并执行原共享导入方法。 */
-function chooseImportFile(binary, extension, decimalHeaders = [], integerHeaders = []) {
+function chooseImportFile(binary, extension, decimalHeaders = [], integerHeaders = [], preserveAllNumbers = false) {
  const selections = [], bodies = [], errors = [], choices = []
  const context = { ...relationRuntime, ...precision, decimalFormValue, XLSX, Blob, console: { error: (...args) => errors.push(args) },
   FileReader: class {
@@ -23,7 +23,7 @@ function chooseImportFile(binary, extension, decimalHeaders = [], integerHeaders
  context.runtime.chooseImportFile((rows, serialize) => {
   selections.push(rows)
   bodies.push(serialize?.('9007199254741000'))
- }, [], decimalHeaders, integerHeaders)
+ }, [], decimalHeaders, integerHeaders, preserveAllNumbers)
  return { selections, bodies, errors, choices }
 }
 
@@ -87,6 +87,23 @@ test('CSV 分组和既有数字格式不把相邻编号合并', () => {
  const f = chooseImportFile(Buffer.from(csv, 'utf8').toString('binary'), 'csv', [], ['编号'])
  assert.deepEqual(f.errors, [])
  assert.equal(f.bodies[0], '{"parentId":"9007199254741000","requestJson":[{"编号":9007199254740993,"单位":"分组"},{"编号":-9007199254740993,"单位":"括号货币"},{"编号":9007199254740993,"单位":"百分比"},{"编号":9007199254740993,"单位":"十六进制"},{"编号":1234,"单位":"普通"}]}')
+})
+
+test('定制 CSV 导入不依赖字段配置，保留原数字类型和高精度词元', () => {
+ const csv = '\ufeff业务编号,测算金额,比例,说明,启用\r\n9007199254740993,12345678901234567890.12345678,1e-400,"列 ""甲"", 保留",TRUE\r\n9007199254740992,0,,纯文本,FALSE\r\n'
+ const f = chooseImportFile(Buffer.from(csv, 'utf8').toString('binary'), 'csv', [], [], true)
+ assert.deepEqual(f.errors, [])
+ assert.equal(f.selections.length, 1)
+ const body = f.bodies[0]
+ assert.match(body, /"业务编号":9007199254740993,"测算金额":12345678901234567890\.12345678,"比例":1e-400/)
+ assert.match(body, /"业务编号":9007199254740992,"测算金额":0/)
+ const { parentId, requestJson: [a, b] } = JSON.parse(body)
+ assert.equal(parentId, '9007199254741000')
+ assert.equal(a.说明, '列 "甲", 保留')
+ assert.equal(a.启用, true)
+ assert.equal(b.启用, false)
+ assert.equal(b.说明, '纯文本')
+ assert.equal(Object.hasOwn(b, '比例'), false)
 })
 
 test('损坏的实际Excel文件不调用导入回调，错误沿用原处理流程', () => {

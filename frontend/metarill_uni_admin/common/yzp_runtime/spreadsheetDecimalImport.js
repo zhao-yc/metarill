@@ -29,7 +29,7 @@ function firstWorksheetPart(workbook) {
 	return decodeURIComponent(url.pathname.slice(1));
 }
 
-/** 仅为标准导入的已发布数值列恢复原始字面值。XLS 的数字在文件中已是二进制浮点。 */
+/** 从工作簿恢复选定列的原始数值。XLS 的数字在文件中已是二进制浮点。 */
 export function spreadsheetDecimalCells(xlsx, workbook, binary, isCsv, columns) {
 	if (columns.size === 0) return () => undefined;
 	if (isCsv) {
