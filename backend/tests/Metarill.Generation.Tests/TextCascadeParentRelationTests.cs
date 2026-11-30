@@ -1565,7 +1565,10 @@ public sealed class TextCascadeParentRelationTests
     [InlineData("OverWriteByFirstColumn","edit",true)]
     [InlineData("OnlyNew","list",true,true)]
     [InlineData("OverWriteByFirstColumn","edit",true,true)]
-    public async Task Stored_source_sparse_multi_targets_share_text_parent(string import,string export,bool globalExact=false,bool globalSource=false)
+    [InlineData("OnlyNew","list",true,true,true)]
+    [InlineData("OverWriteByFirstColumn","edit",true,true,true)]
+    public async Task Stored_source_sparse_multi_targets_share_text_parent(string import,string export,bool globalExact=false,
+        bool globalSource=false,bool sharedSource=false)
     {
         var catalog=Catalog(1,import,export);
         if(globalSource)
@@ -1575,6 +1578,18 @@ public sealed class TextCascadeParentRelationTests
             string[] unused=["700","701","702","703"];
             catalog.ConfigColumns.RemoveAll(column=>unused.Contains(column.Id));
             catalog.ConfigPageColumns.RemoveAll(field=>unused.Contains(field.ConfigColumnId));
+        }
+        if(sharedSource)
+        {
+            // 两个独立末级使用相同目标表，但只有已冻结一致的上级槽可以共享。
+            var main=catalog.ConfigColumns.Single(column=>column.Id=="25");
+            var alternate=System.Text.Json.Nodes.JsonNode.Parse(main.ControlDetail)!;
+            alternate["levels"]![2]!["columnPrefix"]="backup_place";
+            catalog.ConfigColumns.Add(new(){Id="29",ConfigTableId="2",YzProjectId=catalog.YzProjectId,Name="备用级联",
+                ColumnName="backup_place_id",LogicalType=main.LogicalType,ColumnLength=main.ColumnLength,
+                LinkConfigTableId=main.LinkConfigTableId,ControlKind="CascadeTree",ControlDetail=alternate.ToJsonString()});
+            catalog.ConfigPageColumns.Add(new(){Id="20129",ConfigPageId="201",ConfigColumnId="29",
+                YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
         }
         foreach(var id in new[]{"83","84"})
         {
@@ -1624,6 +1639,14 @@ public sealed class TextCascadeParentRelationTests
                 binding.Source.Source.Id==table.Source.Id&&binding.Cache.Source.ColumnName=="country_name"&&
                 binding.Target.Source.TableName==country&&binding.TargetKey=="business_key");
             Assert.NotEmpty(Assert.IsType<string>(read.GetType().GetMethod("Expression",flags)!.Invoke(read,["country_name"])));
+        }
+        if(sharedSource)
+        {
+            var group=Assert.Single(SharedCrossTableCompilation.ForPage(model,table,page).Groups);
+            Assert.Equal(2,group.Plans.Count);
+            Assert.Single(RelationPropagationCompilation.Bindings(model),binding=>
+                binding.Source.Source.Id==table.Source.Id&&binding.Cache.Source.ColumnName=="country_name");
+            Assert.NotEmpty(Assert.IsType<string>(read.GetType().GetMethod("Expression",flags)!.Invoke(read,["backup_place_name"])));
         }
         foreach(var column in new[]{"multiitem_names","checkitem_names"})
         {

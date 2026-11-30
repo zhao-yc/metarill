@@ -125,10 +125,15 @@ public sealed class CrossTableExcelSharedGenerationTests
     [InlineData("country_id",false,false,true)][InlineData("place_id",false,false,true)]
     [InlineData("country_id",true,false,true)][InlineData("place_id",true,true,true)]
     [InlineData("country_id",true,false,true,true)][InlineData("place_id",true,true,true,true)]
+    [InlineData(null,false,false,false,false,true)]
+    [InlineData("country_id",false,false,false,false,true)]
+    [InlineData("place_id",false,false,false,false,true)]
     public async Task Shared_text_keys_drive_original_write_and_workbook(
-        string? fixedParent,bool global,bool sparse,bool derived=false,bool account=false)
+        string? fixedParent,bool global,bool sparse,bool derived=false,bool account=false,bool globalSource=false)
     {
         var catalog=Catalog(derived?"derived-r1":global?"global-r1":"shared-r1");
+        if(globalSource)
+            catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         if(sparse)catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=0;
         var main=catalog.ConfigColumns.Single(column=>column.Id=="25");
         CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog,main,primaryLevel:1);
@@ -177,6 +182,15 @@ public sealed class CrossTableExcelSharedGenerationTests
         var source=model.Tables.Single(table=>table.Source.Id=="2");
         var group=Assert.Single(SharedCrossTableCompilation.ForPage(model,source,Assert.Single(source.Pages)).Groups);
         Assert.All(group.Coordinator.Branches,branch=>Assert.True(branch.Levels[0].TextKey));
+        if(globalSource)
+        {
+            Assert.True(source.HasScopedGlobalCache);
+            var bindings=RelationPropagationCompilation.Bindings(model).Where(binding=>binding.Source.Source.Id=="2").ToArray();
+            var country=Assert.Single(bindings,binding=>binding.Cache.Source.ColumnName=="country_name");
+            Assert.Equal("business_key",country.TargetKey);
+            Assert.Contains(bindings,binding=>binding.Cache.Source.ColumnName=="place_name");
+            Assert.Contains(bindings,binding=>binding.Cache.Source.ColumnName=="warehouse_name");
+        }
         if(!sparse)
         {
             var bindings=derived?RelationPropagationCompilation.DerivedBindings(model):RelationPropagationCompilation.Bindings(model);
@@ -224,6 +238,13 @@ public sealed class CrossTableExcelSharedGenerationTests
                 runtime.Add("SharedExcelSource",new Dictionary<string,object?>{{"Id",102L},{"Name","同名"},
                     {"YzProjectId",catalog.YzProjectId},{"CountryId","1"},{"CountryName","国乙"},{"AreaId","22"},
                     {"AreaName","区乙"},{"PlaceId","City-B"},{"PlaceName","城乙"},{"WarehouseId","42"},{"WarehouseName","仓乙"}});
+            if(globalSource)
+            {
+                // 另一个项目使用相同首列和文本键，原导出和首列匹配仍只能命中当前项目。
+                runtime.Add("SharedExcelSource",new Dictionary<string,object?>{{"Id",100L},{"Name","同名"},
+                    {"YzProjectId","7"},{"CountryId","001"},{"CountryName","国甲"},{"AreaId","21"},
+                    {"AreaName","区甲"},{"PlaceId","City-A"},{"PlaceName","城甲"},{"WarehouseId","41"},{"WarehouseName","仓甲"}});
+            }
             var parentId=fixedParent switch{"country_id"=>"001","place_id"=>"City-A",_=>null};
             var input=new Dictionary<string,object?>{{"名称","同名"},{"仓库路径","国甲/区甲/仓甲"}};
             if(fixedParent!="place_id")input["主路径"]="国甲/区甲/城甲";

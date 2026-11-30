@@ -31,9 +31,12 @@ public static class GlobalCrossTableTarget
         if(page.ConfigTableId!=table.Id)return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var project=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
-        return project is {LogicalType:"int64" or "string"}&&GlobalPhysicalRelationValue.IsScalar(storage,table,project)&&
-            FixedConditionPlan.Compile(page.WhereSql,ConditionColumns(catalog,table,allowLogical:true).Select(column=>column.ColumnName))
-                .Terms.Any(GlobalMultipleRelationTarget.IsProjectScope);
+        if(project is not {LogicalType:"int64" or "string"}||!GlobalPhysicalRelationValue.IsScalar(storage,table,project))
+            return false;
+        // 页面条件可同时使用已生成的级联父列，项目等值仍必须绑定真实的归属列。
+        var fields=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
+        return FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName))
+            .Terms.Any(GlobalMultipleRelationTarget.IsProjectScope);
     }
 
     /// <summary>多选页的发布资格单独识别，单值关系不能借用多选目标页。</summary>
@@ -380,11 +383,12 @@ public static class GlobalCrossTableTarget
         var selectionPage=allowSelectionParentOnly&&page.Extra.GetValueOrDefault("type").ToString()=="1";
         if(!Declared(table)||table.IsRongyu!=0&&!(table.IsRongyu==1&&allowSelectionParentOnly&&
             (selectionPage||IsBusinessPage(page))))return null;
+        // 普通冗余业务页仅在实际 List 引用时进入单值候选证明，其他父范围由业务入口处理。
+        if(table.IsRongyu==1&&!selectionPage&&!GlobalSingleRelationTarget.HasExplicitListReference(catalog,table,page))
+            return null;
         var columns=ConditionColumns(catalog,table,allowLogical:true);
         var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
-        // 普通业务页可以发布为复选字典，只有实际 List 引用才开启冗余单值父范围。
-        var listParent=allowSelectionParentOnly&&IsListParentPage(table,page,condition,columns)&&
-            (table.IsRongyu==0||GlobalSingleRelationTarget.HasExplicitListReference(catalog,table,page));
+        var listParent=allowSelectionParentOnly&&IsListParentPage(table,page,condition,columns);
         var storedSelection=table.IsRongyu==1&&(selectionPage||listParent);
         if(table.IsRongyu!=0&&!storedSelection)return null;
         if(!condition.Variables.Any(MultiTargetParentScope.IsParameter))return null;
