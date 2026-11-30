@@ -8,13 +8,13 @@ namespace Metarill.Data.Relations;
 /// <summary>级联固定名称缓存使用控制列及层标识证明，不能把任意标量副本冒充普通名称辅助列。</summary>
 internal static class CrossTableCacheProof
 {
-    /// <summary>已限定行项目的全局来源可使用项目内物理层；完整路径仍由 Require 校验。</summary>
+    /// <summary>项目内和全局物理候选都可服务已限定行项目的来源；完整层和候选范围仍由 Require 校验。</summary>
     internal static bool UsesProjectBoundSource(MetadataCatalog catalog,TableMetadata source,RelationCacheDefinition binding)=>
-        binding.CrossTableColumnId is not null&&binding.CrossTableAccountPageId is null&&binding.CrossTableRecursivePageId is null&&
+        !binding.Multiple&&binding.SourceTableId==source.Id&&binding.CrossTableColumnId is not null&&
+        binding.CrossTableAccountPageId is null&&binding.CrossTableRecursivePageId is null&&
         GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source)&&
         catalog.ConfigTables.SingleOrDefault(table=>table.Id==binding.TargetTableId) is {} target&&
-        !GlobalCrossTableTarget.Declared(target)&&MetadataStoragePolicy.ForTable(catalog,target).PhysicalColumns
-            .Any(column=>column.Id==binding.ValueColumnId);
+        MetadataStoragePolicy.ForTable(catalog,target).PhysicalColumns.Any(column=>column.Id==binding.ValueColumnId);
 
     /// <summary>递归缓存绑定和原跨表读取相同的唯一可读目标页，不能替换为同表其它页。</summary>
     internal static (PageMetadata Page,FixedConditionSqlPlan Condition,IReadOnlySet<string> SelfTreeFields)
@@ -89,7 +89,10 @@ internal static class CrossTableCacheProof
             if(global)
             {
                 // 每个全局层必须由同一控制列的精确缓存定义绑定唯一页；不能通过另一来源或请求补页。
-                if(source.YzProjectId!=catalog.YzProjectId||GlobalCrossTableTarget.Declared(source))throw new InvalidOperationException("全局跨表缓存来源必须明确发布为普通项目实体。");
+                var globalSource=GlobalCrossTableTarget.Declared(source);
+                if(source.YzProjectId!=catalog.YzProjectId||
+                    globalSource&&!GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source))
+                    throw new InvalidOperationException("全局跨表缓存来源必须具备明确发布的行项目归属。");
                 globalKeys.Add(key);var candidates=definitions.Where(item=>item.SourceTableId==source.Id&&item.CrossTableColumnId==control.Id&&item.CrossTableLevelKey==key&&item.TargetTableId==node.Id&&item.ValueColumnId==name.Id).Select(item=>item.CrossTablePageId);
                 // 当前定义携带完整控制列证明；直接层绑定与映射冲突时仍拒绝，不能以后值覆盖。
                 if(definition.CrossTableGlobalPages?.TryGetValue(key,out var mapped)==true)candidates=candidates.Append(mapped);var pages=candidates.Where(value=>value is not null).Distinct(StringComparer.Ordinal).ToArray();
@@ -98,6 +101,9 @@ internal static class CrossTableCacheProof
                 var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
                 var treeNames=MySqlNonRedundantReadCompiler.SelfTreeConditionFields(catalog,node,page,columns,syntax.Fields);
                 var logical=treeNames.Count>0||syntax.Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(node,columns,field));
+                // 行项目来源与固定字典各自取范围；动态候选需要独立的逐行维护计划。
+                if(globalSource&&(logical||syntax.Variables.Count>0||!storage.IsPhysical(name)))
+                    throw new NotSupportedException("全局冗余来源的全局级联缓存要求固定条件和真实物理名称。");
                 if(logical)
                 {
                     if(treeNames.Count>0)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,node,page,name);

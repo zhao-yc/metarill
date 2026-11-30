@@ -710,9 +710,10 @@ public static partial class MySqlNonRedundantReadCompiler
                     var joinedCross=joinedName&&refresh.CrossTableColumnId is not null;
                     var joinedTree=joinedName&&refresh.SelfTreePageId is not null&&!GlobalCrossTableTarget.Declared(target);
                     var crossRootList=refresh.CrossTableColumnId is not null&&foreign.ControlKind=="List";
-                    if(crossGlobal||joinedCross||crossRootList||CrossTableCacheProof.UsesProjectBoundSource(catalog,table,refresh))
+                    var projectBoundSource=CrossTableCacheProof.UsesProjectBoundSource(catalog,table,refresh);
+                    if(crossGlobal||joinedCross||crossRootList||projectBoundSource)
                         _=CrossTableCacheProof.Require(catalog,table,foreign,target,value,column!,refresh,refreshMultiples);
-                    var pageId=refresh.SelfTreePageId??(crossGlobal&&(target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType))&&
+                    var pageId=refresh.SelfTreePageId??(crossGlobal&&(projectBoundSource||target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType))&&
                         refresh.CrossTableAccountPageId is null?refresh.CrossTablePageId:null);
                     var publishedPage=pageId is null?null:catalog.ConfigPages.Single(page=>page.Id==pageId);
                     var account=refresh.CrossTableAccountPageId is{} accountPage

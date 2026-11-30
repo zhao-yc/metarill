@@ -128,6 +128,9 @@ public sealed class CrossTableExcelSharedGenerationTests
     [InlineData(null,false,false,false,false,true)]
     [InlineData("country_id",false,false,false,false,true)]
     [InlineData("place_id",false,false,false,false,true)]
+    [InlineData(null,true,false,false,false,true)]
+    [InlineData("country_id",true,false,false,false,true)]
+    [InlineData("place_id",true,false,false,false,true)]
     public async Task Shared_text_keys_drive_original_write_and_workbook(
         string? fixedParent,bool global,bool sparse,bool derived=false,bool account=false,bool globalSource=false)
     {
@@ -202,6 +205,13 @@ public sealed class CrossTableExcelSharedGenerationTests
         {
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),Namespace);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            if(globalSource&&global)
+            {
+                // 使用生成包冻结的目录验证重启后的传播和回填，不能依赖设计态默认值。
+                foreach(var name in new[]{"GeneratedRelationMutation","GeneratedRelationMaintenance"})
+                    System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(
+                        assembly.GetType(Namespace+".Generated."+name,true)!.TypeHandle);
+            }
             if(derived)
             {
                 var generated=assembly.GetType(Namespace+".Generated.Services.SharedExcelSourceService",true)!;
@@ -225,6 +235,7 @@ public sealed class CrossTableExcelSharedGenerationTests
             using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource",guard:guard,mysqlDialect:true);
             Seed("Country",11,"国甲",key:"001");
             Seed("Country",12,"国乙",key:"1");
+            if(globalSource&&global)Seed("Country",13,"国甲",key:"0001",status:0);
             Seed("Area",21,"区甲","SharedExcelCountryId","001");
             Seed("Area",22,"区乙","SharedExcelCountryId","1");
             Seed("Place",31,"城甲","SharedExcelAreaId",21,key:"City-A");
@@ -276,9 +287,11 @@ public sealed class CrossTableExcelSharedGenerationTests
             Assert.Contains(runtime.Reads,read=>read=="binary:BusinessKey");
             Assert.Empty(runtime.Transport.Commands);
 
-            void Seed(string suffix,long id,string name,string? parent=null,object? parentId=null,string? key=null)
+            void Seed(string suffix,long id,string name,string? parent=null,object? parentId=null,string? key=null,int status=1)
             {
-                var row=new Dictionary<string,object?>{{"Id",id},{"Name",name},{"Status",1},{"YzProjectId",catalog.YzProjectId}};
+                // 双全局模型的字典来自另一项目，候选仍受自己发布的状态条件约束。
+                var dictionaryProject=globalSource&&global?"73":catalog.YzProjectId;
+                var row=new Dictionary<string,object?>{{"Id",id},{"Name",name},{"Status",status},{"YzProjectId",dictionaryProject}};
                 if(parent is not null)row[parent]=parentId;
                 if(key is not null)row["BusinessKey"]=key;
                 runtime.Add("SharedExcel"+suffix,row);

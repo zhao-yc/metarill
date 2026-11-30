@@ -134,7 +134,8 @@ public sealed class RelationMutationPlan
                 else if(cross||selfTree)
                 {
                     // 级联缓存和维护共用同一全局叶子／层的发布条件，避免目标改名时读到页面外记录。
-                    var pageId=definition.SelfTreePageId??(target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType)?definition.CrossTablePageId:null);
+                    var pageId=definition.SelfTreePageId??(rowProjectSource||target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType)
+                        ?definition.CrossTablePageId:null);
                     if(pageId is not null)publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,catalog.ConfigPages.Single(page=>page.Id==pageId));
                 }
                 else

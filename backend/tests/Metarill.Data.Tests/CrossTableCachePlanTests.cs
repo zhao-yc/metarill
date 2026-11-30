@@ -56,7 +56,9 @@ public sealed class CrossTableCachePlanTests
     /// <summary>显式全局文本键使改名和整表回填使用同一个固定候选范围及字节等值。</summary>
     [Theory]
     [InlineData(0,true)][InlineData(0,false)][InlineData(1,true)][InlineData(1,false)]
-    public void Global_text_key_keeps_the_published_scope_in_propagation_and_maintenance(int targetMode,bool storedProject)
+    [InlineData(0,false,true)][InlineData(1,true,true)][InlineData(1,false,true,true)]
+    public void Global_text_key_keeps_the_published_scope_in_propagation_and_maintenance(int targetMode,bool storedProject,
+        bool globalSource=false,bool primaryKey=false)
     {
         var catalog=Catalog("string","caption");
         var country=catalog.ConfigTables.Single(table=>table.Id=="country");
@@ -65,7 +67,7 @@ public sealed class CrossTableCachePlanTests
         if(!storedProject)catalog.ConfigColumns.RemoveAll(column=>column.Id=="country_project");
         var control=catalog.ConfigColumns.Single(column=>column.Id=="control");
         var definition=JsonNode.Parse(control.ControlDetail)!;
-        definition["levels"]![0]!["idField"]="business_key";
+        if(!primaryKey)definition["levels"]![0]!["idField"]="business_key";
         control.ControlDetail=definition.ToJsonString();
         catalog.ConfigColumns.Add(new(){Id="country_key",ConfigTableId="country",ColumnName="business_key",
             LogicalType="string",ColumnLength="50",IsDbNotNull=1});
@@ -75,6 +77,12 @@ public sealed class CrossTableCachePlanTests
         catalog.YzAdminTypes.Add(new(){Id="8",YzProjectId=catalog.YzProjectId});
         catalog.ConfigPages.Add(new(){Id="country_list",ConfigTableId="country",YzProjectId=catalog.YzProjectId,YzAdminTypeId="8",WhereSql="enabled=1"});
         catalog.ConfigPageColumns.Add(new(){Id="country_list_label",ConfigPageId="country_list",ConfigColumnId="country_label",IsShow=1});
+        if(globalSource)
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="source").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            catalog.ConfigPages.Add(new(){Id="source_page",ConfigTableId="source",YzProjectId=catalog.YzProjectId,
+                YzAdminTypeId="8",WhereSql="yz_project_id=@current_yz_project_id"});
+        }
         var definitions=Definitions(catalog).Select(item=>item with
         {
             CrossTableGlobalPages=new Dictionary<string,string>{{"country","country_list"}},
@@ -82,13 +90,25 @@ public sealed class CrossTableCachePlanTests
         }).ToArray();
         var plan=RelationMaintenanceCatalog.Compile(catalog,definitions);
         var binding=Assert.Single(plan.Propagation.Bindings,item=>item.Target.Name=="cross_cache_country");
-        Assert.Equal("business_key",binding.TargetKey);
-        Assert.True(binding.TextTargetKey);
+        Assert.Equal(primaryKey?null:"business_key",binding.TargetKey);
+        Assert.Equal(!primaryKey,binding.TextTargetKey);
         Assert.Equal("",binding.Target.ProjectType);
         Assert.Contains("enabled",binding.PublishedCondition!.Fields);
         var read=plan.Plans["source"].Read;
         Assert.NotNull(read);
-        Assert.Matches(@"BINARY r\d+\.\x60business_key\x60=BINARY b\.\x60country_id\x60",read.From);
+        if(primaryKey)Assert.Matches(@"r\d+\.\x60id\x60=",read.From);
+        else Assert.Matches(@"BINARY r\d+\.\x60business_key\x60=BINARY b\.\x60country_id\x60",read.From);
+        if(globalSource)
+        {
+            Assert.Equal("int64",binding.Source.ProjectType);
+            Assert.Contains("b.`yz_project_id`=@project_scope_number",read.Scope);
+            Assert.True(read.RequiresPublishedProjectIdentity);
+            // 隐式共享副本不能在该来源另有不限定项目的页面时发布。
+            var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="source_page");
+            sourcePage.WhereSql="";
+            Assert.Throws<InvalidOperationException>(()=>RelationMutationPlan.Compile(catalog,definitions));
+            sourcePage.WhereSql="yz_project_id=@current_yz_project_id";
+        }
         Assert.Matches(@"r\d+\.\x60enabled\x60=@[A-Za-z0-9_]+",read.From);
         var targetJoin=Assert.Single(read.From.Split(" LEFT JOIN ").Where(sql=>sql.StartsWith("`cross_cache_country` ",StringComparison.Ordinal)));
         Assert.DoesNotContain("yz_project_id",targetJoin);

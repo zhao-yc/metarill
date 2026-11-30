@@ -129,8 +129,9 @@ internal static class RelationPropagationCompilation
         foreach(var definition in definitions)
         {
             // 冻结后仍从同表发布页重验全局物理级联的真实项目归属。
-            if(definition.CrossTableColumnId is not null&&
-                model.Catalog.ConfigTables.Any(table=>table.Id==definition.SourceTableId&&GlobalCrossTableTarget.Declared(table)))
+            var projectBoundCross=definition.CrossTableColumnId is not null&&
+                model.Catalog.ConfigTables.Any(table=>table.Id==definition.SourceTableId&&GlobalCrossTableTarget.Declared(table));
+            if(projectBoundCross)
                 pages.UnionWith(model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.SourceTableId).Select(page=>page.Id));
             if(definition.CheckboxTargetPageId is {} checkboxPage)pages.Add(checkboxPage);
             if(definition.Multiple&&model.Catalog.ConfigColumns.Single(column=>column.Id==definition.ForeignColumnId) is
@@ -163,8 +164,11 @@ internal static class RelationPropagationCompilation
                 pages.Add(accountPage);
                 pages.UnionWith(model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.SourceTableId).Select(page=>page.Id));
             }
-            if(definition.CrossTablePageId is{} crossPage&&(r0Pages.Contains(crossPage)||typedNameColumns.Contains(definition.ValueColumnId)))pages.Add(crossPage);
-            if(definition.CrossTableGlobalPages is{} mapping)pages.UnionWith(mapping.Values.Where(r0Pages.Contains));
+            // 物理主键也须保留实际全局候选的固定条件，重启后的传播与回填继续分辨两侧范围。
+            if(definition.CrossTablePageId is{} crossPage&&
+                (projectBoundCross||r0Pages.Contains(crossPage)||typedNameColumns.Contains(definition.ValueColumnId)))pages.Add(crossPage);
+            if(definition.CrossTableGlobalPages is{} mapping)
+                pages.UnionWith(projectBoundCross?mapping.Values:mapping.Values.Where(r0Pages.Contains));
         }
         // 发布目录需能重新证明项目内来源使用的父角色，并在名称回填时执行实际全局父页条件。
         foreach(var binding in GlobalCachedSourceCompilation.ForModel(model))
