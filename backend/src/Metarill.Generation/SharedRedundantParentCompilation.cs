@@ -56,9 +56,12 @@ internal static class SharedRedundantParentCompilation
 
     /// <summary>两页以相同已发布祖先路径使用文本业务键，才能共享原 parentId。</summary>
     internal static ColumnModel? CommonTextParent(GenerationModel model,TableModel source,PageModel sourcePage,
-        TableModel target,PageModel targetPage,bool allowSparseTarget=false,bool allowCompoundSource=false)
+        TableModel target,PageModel targetPage,bool allowSparseTarget=false,bool allowCompoundSource=false,bool allowGlobalSparseTarget=false)
     {
-        if(source.Source.IsRongyu!=1||target.Source.IsRongyu!=1&&(!allowSparseTarget||target.Source.IsRongyu!=0)||source.IsGlobal||target.IsGlobal||
+        // 全局精确字典仅在本页显式限定真实项目时，才能与来源的项目内祖先路径共用文本键。
+        var scopedGlobal=allowGlobalSparseTarget&&target.Source.IsRongyu==0&&
+            GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source);
+        if(source.Source.IsRongyu!=1||target.Source.IsRongyu!=1&&(!allowSparseTarget||target.Source.IsRongyu!=0)||source.IsGlobal||target.IsGlobal&&!scopedGlobal||
             source.Source.YzProjectId!=model.Catalog.YzProjectId||target.Source.YzProjectId!=model.Catalog.YzProjectId||
             sourcePage.Source.YzProjectId!=model.Catalog.YzProjectId||targetPage.Source.YzProjectId!=model.Catalog.YzProjectId)
             return null;

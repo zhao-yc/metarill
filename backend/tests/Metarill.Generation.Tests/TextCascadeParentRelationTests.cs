@@ -1561,14 +1561,24 @@ public sealed class TextCascadeParentRelationTests
     [Theory]
     [InlineData("OnlyNew","list")]
     [InlineData("OverWriteByFirstColumn","edit")]
-    public async Task Stored_source_sparse_multi_targets_share_text_parent(string import,string export)
+    [InlineData("OnlyNew","list",true)]
+    [InlineData("OverWriteByFirstColumn","edit",true)]
+    public async Task Stored_source_sparse_multi_targets_share_text_parent(string import,string export,bool globalExact=false)
     {
         var catalog=Catalog(1,import,export);
         foreach(var id in new[]{"83","84"})
         {
             ScopeTarget(catalog,id);
-            catalog.ConfigTables.Single(item=>item.Id==id).IsRongyu=0;
+            var target=catalog.ConfigTables.Single(item=>item.Id==id);
+            target.IsRongyu=0;
+            if(globalExact)
+            {
+                target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+                catalog.ConfigPages.Single(page=>page.ConfigTableId==id).Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("name");
+            }
         }
+        if(globalExact)
+            catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
         foreach(var id in new[]{"704","706"})
         {
             catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==id)
@@ -1601,6 +1611,7 @@ public sealed class TextCascadeParentRelationTests
             Assert.Contains("BINARY CAST(b.`country_id` AS CHAR)",names);
             Assert.Contains("business_key",names);
             Assert.DoesNotContain("multi_parent.",names);
+            if(globalExact)Assert.Contains("multi_value.`yz_project_id`=@project_scope_number",names);
             Assert.Contains(reverse.Cast<object>(),entry=>
             {
                 var type=entry.GetType();
@@ -1611,6 +1622,7 @@ public sealed class TextCascadeParentRelationTests
             });
         }
 
+        if(globalExact)await VerifyGlobalTextMultiKeyQueries(catalog);
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-stored-sparse-multi-text");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
@@ -1636,15 +1648,72 @@ public sealed class TextCascadeParentRelationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
     }
 
+    /// <summary>执行固定读取计划，验证文本业务键和实际项目条件在快照及写事务内都进入查询。</summary>
+    private static async Task VerifyGlobalTextMultiKeyQueries(MetadataCatalog catalog)
+    {
+        const long id=9007199254740995L;
+        const string parentId="0007-Ab";
+        var actor=new Metarill.Core.Security.RuntimeActor(7,"文本父键验收",false,catalog.YzProjectId,"5");
+        var plans=new[]
+        {
+            Metarill.Data.Queries.NonRedundantReads.CompileExactMultiLabel(catalog,"83","830","name",["id","name"],["country_id"]),
+            Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(catalog,"84","840",["id","name"],["country_id"],null)
+        };
+        foreach(var plan in plans)
+        {
+            var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes){ProjectId=catalog.YzProjectId,CountResult=1};
+            transport.RowValue=(field,_)=>field switch {"id"=>id,"name"=>"已授权名称",_=>null};
+            using var session=new Metarill.Data.DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+                ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+            var reader=new Metarill.Data.Queries.NonRedundantReader(session);
+            var scoped=plan.BindAccount(actor);
+            foreach(var current in new[]{false,true})
+            {
+                Func<Task<bool>> read=async()=>
+                {
+                    var rows=await reader.PageAsync(scoped,[
+                        Metarill.Data.Queries.FixedReadFilter.ForTextParent("country_id",parentId,businessKey:true),
+                        new("name",Metarill.Data.Queries.FixedReadComparison.Equal,"已授权名称")],
+                        [new("id")],1,20,projectId:actor.ProjectId,currentRead:current);
+                    Assert.Equal(id,Metarill.Data.Queries.NonRedundantReads.Value<long>(Assert.Single(rows.Records),"id"));
+                    return true;
+                };
+                if(current)await session.InTransactionAsync(read);
+                else await session.InReadSnapshotAsync(read);
+                Assert.NotEmpty(transport.Commands);
+                foreach(var command in transport.Commands)
+                {
+                    Assert.Contains("b.`yz_project_id`=@project_scope_number",command.Sql);
+                    Assert.Contains("`business_key`",command.Sql);
+                    Assert.Contains("=BINARY @filter_0",command.Sql);
+                    Assert.Contains(parentId,command.Values);
+                    Assert.DoesNotContain("7",command.Values);
+                    Assert.DoesNotContain("0007-ab",command.Values);
+                    Assert.Contains("已授权名称",command.Values);
+                    Assert.Equal(current,command.Sql.Contains("FOR SHARE",StringComparison.OrdinalIgnoreCase));
+                }
+                transport.Commands.Clear();
+            }
+        }
+    }
+
     /// <summary>直接编译多值缓存时也必须拒绝不同类型的实际父身份。</summary>
     [Theory]
     [InlineData("83","704","705")]
     [InlineData("84","706","707")]
-    public void Stored_source_text_parent_rejects_sparse_multi_target_primary_key(string targetId,string relationId,string cacheId)
+    [InlineData("83","704","705",true)]
+    [InlineData("84","706","707",true)]
+    public void Stored_source_text_parent_rejects_sparse_multi_target_primary_key(string targetId,string relationId,string cacheId,bool globalExact=false)
     {
         var catalog=Catalog(1,"OnlyNew","list");
         ScopeTarget(catalog,targetId);
-        catalog.ConfigTables.Single(item=>item.Id==targetId).IsRongyu=0;
+        var target=catalog.ConfigTables.Single(item=>item.Id==targetId);
+        target.IsRongyu=0;
+        if(globalExact)
+        {
+            target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            catalog.ConfigPages.Single(page=>page.ConfigTableId==targetId).Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("name");
+        }
         var column=catalog.ConfigColumns.Single(item=>item.Id==targetId+"06");
         var definition=System.Text.Json.Nodes.JsonNode.Parse(column.ControlDetail)!;
         definition["levels"]![0]!["idField"]="id";

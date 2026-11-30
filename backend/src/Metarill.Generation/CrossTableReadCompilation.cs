@@ -91,8 +91,9 @@ internal static class CrossTableReadCompilation
             if(result.Select(level=>GenerationModel.Camel(level.Prefix+"_id")).Distinct(StringComparer.Ordinal).Count()!=result.Count)return Gap("层级JSON字段名冲突。");
             var plan=new CrossTableReadModel(source,result.ToArray(),CascadeDisplayJoiner.Read(root));
             var functionForm=table.Source.IsFunctionTable==1;
-            // 全局非冗余多选字典沿实际发布链校验父键，冗余全局来源仍走原发布限制。
-            var globalTextDictionary=table.Source.IsRongyu==0&&SelectionPageRenderer.Enabled(page);
+            // 全局字典沿实际发布路径使用文本键。普通业务字典须显式限定真实项目。
+            var globalTextDictionary=table.Source.IsRongyu==0&&(SelectionPageRenderer.Enabled(page)||
+                table.IsGlobal&&GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,table.Source,page.Source));
             if(plan.HasTextKeys&&(model.Catalog.DatabaseProvider!="mysql"||table.Source.IsView!=0||table.IsGlobal&&!globalTextDictionary||
                 result.Any(level=>level.Target.Source.IsView!=0)||
                 !functionForm&&!SupportsSourceParent(model,table,source,result)))

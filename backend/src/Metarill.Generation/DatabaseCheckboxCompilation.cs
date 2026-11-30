@@ -212,7 +212,7 @@ internal static class DatabaseCheckboxCompilation
             // 普通物理父范围由实际两端页面证明，逻辑来源继续使用已有的级联路径。
             var sourceScopeColumns=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray();
             var sharedTextParent=namePage is null?null:SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,namePage,
-                    allowSparseTarget:true,allowCompoundSource:true)??
+                    allowSparseTarget:true,allowCompoundSource:true,allowGlobalSparseTarget:true)??
                 NonRedundantCrossParentCompilation.CommonTextParent(model,table,page,target,namePage,
                     allowStoredTarget:true,allowGlobalSparseTarget:true,allowCompoundSource:true);
             // 文本父键沿已证明祖先比较，非冗余字典的名称联接沿同一发布页独立验证。
