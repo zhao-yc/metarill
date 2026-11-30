@@ -1133,8 +1133,14 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(1,true,true,"List",false,true)]
     [InlineData(0,false,true,"List",false,false,true)]
     [InlineData(1,false,true,"List",true,false,true)]
+    [InlineData(0,false,true,"List",false,true,true)]
+    [InlineData(1,false,true,"List",true,true,true)]
+    [InlineData(0,false,true,"List",false,true,true,true)]
+    [InlineData(1,false,true,"List",true,true,true,true)]
+    [InlineData(0,false,true,"List",false,true,true,true,true)]
+    [InlineData(1,false,true,"List",true,true,true,true,true)]
     public async Task Tree_exact_single_selection_uses_published_page(int storage,bool logicalParent,bool controlCondition,string controlKind,bool cached,
-        bool globalTarget=false,bool mixedLegacyConditions=false)
+        bool globalTarget=false,bool mixedLegacyConditions=false,bool joinedDisplay=false,bool globalProject=false)
     {
         const string ns="Example.SingleTreeExact";
         var catalog=RedundantMultiNameCacheTests.Published(
@@ -1143,12 +1149,13 @@ public sealed class ExactDataManageGenerationTests
         var targetPage=catalog.ConfigPages.Single(page=>page.Id=="201");
         var admin=targetPage.YzAdminTypeId;
         var list=controlKind=="List";
+        var label=joinedDisplay?"region_name":"name";
         targetPage.Extra["type"]=JsonSerializer.SerializeToElement(list?0:1);
         targetPage.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("tree_name");
         if(globalTarget)
         {
             catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
-            targetPage.WhereSql="id > 0";
+            targetPage.WhereSql=globalProject?"yz_project_id=@current_yz_project_id AND id > 0":"id > 0";
         }
         if(logicalParent)targetPage.WhereSql+=" AND country_id=@parent_id";
         catalog.YzAdminTypes.Single(item=>item.Id==admin).Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
@@ -1177,7 +1184,7 @@ public sealed class ExactDataManageGenerationTests
             new(){Id="98102",ConfigTableId="981",YzProjectId=project,ColumnName="name",LogicalType="string",SortNo=1},
             new(){Id="98103",ConfigTableId="981",YzProjectId=project,ColumnName="target_id",LogicalType="int64",SortNo=2,Name="目标名称",
                 LinkConfigTableId="2",ControlKind=controlKind,ControlDetail=JsonSerializer.Serialize(new
-                {pageId="201",tableId="2",nameField="name",whereSql=conditions}),
+                {pageId="201",tableId="2",nameField=label,whereSql=conditions}),
                 Extra=new(){["linkConfigPageId"]=JsonSerializer.SerializeToElement("201")}},
             new(){Id="98104",ConfigTableId="981",YzProjectId=project,ColumnName="yz_project_id",LogicalType="int64"}
         ]);
@@ -1202,7 +1209,9 @@ public sealed class ExactDataManageGenerationTests
         {
             // 复用旧模板的树叶联接标记，另外保留一条带独立门店范围的真实联接。
             targetPage.WhereSql+=" AND tree_name <> '页面树排除' AND region_name <> '页面区域排除'";
-            catalog.ConfigTables.Add(new(){Id="982",YzProjectId=project,TableName="single_tree_region",IsRongyu=0});
+            var regionTable=new TableMetadata{Id="982",YzProjectId=project,TableName="single_tree_region",IsRongyu=0};
+            if(globalTarget)regionTable.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            catalog.ConfigTables.Add(regionTable);
             catalog.ConfigColumns.AddRange([
                 new(){Id="98008",ConfigTableId="2",YzProjectId=project,ColumnName="tree_name",LogicalType="string",
                     Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1)}},
@@ -1216,23 +1225,25 @@ public sealed class ExactDataManageGenerationTests
                     Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("region.name")}}
             ]);
             catalog.ConfigPages.Add(new(){Id="9821",ConfigTableId="982",YzProjectId=project,YzAdminTypeId=admin,
-                WhereSql="yz_project_id=@current_yz_project_id AND store_id=@current_store_id AND name <> '区域字典停用'"});
+                WhereSql=(globalTarget?"":"yz_project_id=@current_yz_project_id AND ")+"store_id=@current_store_id AND name <> '区域字典停用'"});
             catalog.ConfigPageColumns.Add(new(){Id="98212",ConfigPageId="9821",ConfigColumnId="98202",YzProjectId=project});
+            if(joinedDisplay)catalog.ConfigPageColumns.Add(new(){Id="20198206",ConfigPageId=targetPage.Id,ConfigColumnId="98206",YzProjectId=project,IsShow=1});
         }
 
-        if(globalTarget)
+        if(globalTarget&&!globalProject)
         {
             catalog.ConfigTables.Single(table=>table.Id=="980").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
             catalog.ConfigPages.Single(page=>page.Id=="9801").WhereSql="name <> '停用节点'";
         }
+        else if(globalProject)catalog.ConfigPages.Single(page=>page.Id=="9801").WhereSql+=" AND name <> '停用节点'";
         if(cached)
         {
             // 树节点按账号门店限制时，名称副本必须从持久来源行取得同一门店。
             catalog.ConfigColumns.Add(new(){Id="98107",ConfigTableId="981",YzProjectId=project,ColumnName="store_id",LogicalType="int64"});
             catalog.ConfigPages.Single(page=>page.Id=="9811").WhereSql+=" AND store_id=@current_store_id";
-            catalog.ConfigColumns.Add(new(){Id="98106",ConfigTableId="981",YzProjectId=project,ColumnName="target_name",
+            catalog.ConfigColumns.Add(new(){Id="98106",ConfigTableId="981",YzProjectId=project,ColumnName="target_"+label,
                 LogicalType="string",Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"]=JsonSerializer.SerializeToElement("target.name")}});
+                    ["columnFullName"]=JsonSerializer.SerializeToElement("target."+label)}});
             catalog.ConfigPageColumns.Add(new(){Id="98116",ConfigPageId="9811",ConfigColumnId="98106",YzProjectId=project,IsEdit=0});
         }
 
@@ -1265,7 +1276,7 @@ public sealed class ExactDataManageGenerationTests
             var plan=Assert.IsType<NonRedundantReadPlan>(type.GetField("DerivedOptionsPlan9811_98103",staticFlags)!.GetValue(null));
             var actor=new RuntimeActor(1,"叶名权限测试",false,project,admin){StoreId=9007199254741987};
             if(!globalTarget)Assert.Throws<UnauthorizedAccessException>(()=>plan.BindAccount(actor with {StoreId=null}));
-            Assert.Equal(new[]{"id","name"},plan.OutputTypes.Keys.Order());
+            Assert.Equal(new[]{"id",label},plan.OutputTypes.Keys.Order());
             var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",instanceFlags)!.GetValue(plan.BindAccount(actor))!;
             var expression=Assert.IsType<string>(mysql.GetType().GetMethod("Expression",instanceFlags)!.Invoke(mysql,["tree_name"]));
             Assert.Contains("WITH RECURSIVE",expression);
@@ -1286,6 +1297,44 @@ public sealed class ExactDataManageGenerationTests
                 Assert.Contains("区域字典停用",constants.Values);
                 Assert.Contains(actor.StoreId,constants.Values);
             }
+            if(globalProject)
+            {
+                // 实时回显和回填都须执行字典的项目、树叶与联接条件。回填的门店来自来源行。
+                const string cacheField="target_region_name";
+                object scopedRead;
+                if(cached)
+                {
+                    var model=GenerationModel.Create(catalog,ns);
+                    var binding=Assert.Single(RelationPropagationCompilation.DerivedBindings(model),item=>
+                        item.Source.Source.Id=="981"&&item.Cache.Source.ColumnName==cacheField);
+                    var definitions=RelationPropagationCompilation.Definitions([binding]);
+                    var published=RelationPropagationCompilation.PublishedMaintenanceMetadata(model,definitions);
+                    var refresh=typeof(MySqlNonRedundantReadCompiler).GetMethod("CompileRefresh",staticFlags)!;
+                    scopedRead=refresh.Invoke(null,[published,"981",new[]{cacheField},definitions,null])!;
+                    var propagation=MixedRelationPropagationCompilation.ForModel(model);
+                    Assert.Contains(cacheField,propagation.MixedSourceColumns["single_tree_consumer"]);
+                    Assert.Contains("single_tree_nodes",propagation.MixedTargets);
+                    Assert.Contains("single_tree_region",propagation.MixedTargets);
+                }
+                else
+                {
+                    var readback=Assert.IsType<NonRedundantReadPlan>(type.GetField("ReadPlan9811",staticFlags)!.GetValue(null));
+                    scopedRead=typeof(NonRedundantReadPlan).GetProperty("MySql",instanceFlags)!.GetValue(readback.BindAccount(actor))!;
+                }
+                var readType=scopedRead.GetType();
+                var from=Assert.IsType<string>(readType.GetProperty("From",instanceFlags)!.GetValue(scopedRead));
+                var display=Assert.IsType<string>(readType.GetMethod("Expression",instanceFlags)!.Invoke(scopedRead,[cacheField]));
+                var sql=from+display;
+                Assert.Contains("`single_tree_nodes`",sql);
+                Assert.Contains("`single_tree_region`",sql);
+                Assert.Contains("WITH RECURSIVE",sql);
+                Assert.True(System.Text.RegularExpressions.Regex.Matches(sql,@"`yz_project_id`=@project_scope_(number|text)").Count>=2);
+                var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(readType.GetProperty("Constants",instanceFlags)!.GetValue(scopedRead));
+                foreach(var value in new[]{"页面树排除","页面区域排除","区域字典停用","停用节点"})
+                    Assert.Contains(constants,pair=>Equals(pair.Value,value)&&sql.Contains(pair.Key,StringComparison.Ordinal));
+                if(cached)Assert.Contains("b.`store_id`",sql);
+                else Assert.Contains(constants,pair=>Equals(pair.Value,actor.StoreId)&&sql.Contains(pair.Key,StringComparison.Ordinal));
+            }
             if(globalTarget)
             {
                 var targetType=assembly.GetTypes().Single(service=>service.Name.EndsWith("Service",StringComparison.Ordinal)&&
@@ -1302,8 +1351,9 @@ public sealed class ExactDataManageGenerationTests
                 Assert.Equal("country_id",mysql.GetType().GetProperty("RequiredMultiParent",instanceFlags)!.GetValue(mysql));
                 return;
             }
+            var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes){ProjectId=project,HasRow=false};
             using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="metarill_business_test",
-                ConnectionString="Server=127.0.0.1;Database=metarill_business_test;User ID=unused;Password=unused;"});
+                ConnectionString="Server=127.0.0.1;Database=metarill_business_test;User ID=unused;Password=unused;"},null,transport);
             var mapper=Activator.CreateInstance(assembly.GetType(ns+".Generated.Mappers.SingleTreeConsumerMapper",true)!,[session]);
             var authorization=new Authorization(actor,"201");
             var service=Activator.CreateInstance(type,[session,mapper,new SnowflakeIdGenerator(862),
@@ -1321,9 +1371,34 @@ public sealed class ExactDataManageGenerationTests
                 if(mixedLegacyConditions)
                 {
                     var values=command.Parameters.Cast<System.Data.Common.DbParameter>().Select(parameter=>parameter.Value).ToArray();
-                    Assert.Contains("页面树排除",values);
-                    Assert.Contains("页面区域排除",values);
                     Assert.Contains("控件区域排除",values);
+                    if(globalTarget)
+                    {
+                        // 全局页的固定条件固化在字典计划，控件条件随实际请求绑定。
+                        var rows=type.GetMethod("DerivedOptionsRows9811_98103Async",instanceFlags)!;
+                        await session.InReadSnapshotAsync(async()=>
+                        {
+                            await (Task)rows.Invoke(service,[null,null,actor,new long[]{9007199254740993},CancellationToken.None,formValues])!;
+                            return true;
+                        });
+                        var query=Assert.Single(transport.Commands);
+                        Assert.Contains("页面树排除",query.Values);
+                        Assert.Contains("页面区域排除",query.Values);
+                        Assert.Contains("控件区域排除",query.Values);
+                        Assert.Contains("区域字典停用",query.Values);
+                        Assert.Contains(actor.StoreId,query.Values);
+                        Assert.Contains("表单名称",query.Values);
+                        if(globalProject)
+                        {
+                            Assert.Contains("`yz_project_id`",query.Sql);
+                            Assert.Contains(query.Values,value=>Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)==project);
+                        }
+                    }
+                    else
+                    {
+                        Assert.Contains("页面树排除",values);
+                        Assert.Contains("页面区域排除",values);
+                    }
                 }
                 Assert.DoesNotContain("表单名称",predicate);
             }
@@ -1335,6 +1410,12 @@ public sealed class ExactDataManageGenerationTests
             result=await (Task<(List<FixedReadFilter> Filters,FixedConditionSqlPlan? Condition)>)read.Invoke(service,
                 [null,null,actor,CancellationToken.None,formValues,false])!;
             Assert.Empty(Assert.IsAssignableFrom<IReadOnlyList<object?>>(Assert.Single(result.Filters,item=>item.Field=="tree_name").Value));
+            if(globalProject)
+            {
+                var full=Path.Combine(directory,"full");
+                Assert.True(new ApplicationPackager().Create(catalog,full,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);
+                foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(full,operation);
+            }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
