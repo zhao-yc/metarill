@@ -2429,9 +2429,12 @@ public sealed class FileCommandFactoryTests
     [InlineData("int64","outside-source-join",true,false,true,true,"nested",true,true,false,false,true)]
     [InlineData("string","allowed",true,true,true,false,"flat",false,true,false,false,true,true)]
     [InlineData("int64","outside-source-tree",true,false,true,true,"nested",true,true,false,false,true,true)]
+    [InlineData("string","allowed",true,true,true,false,"flat",false,true,true,true,true,false,true)]
+    [InlineData("int64","outside-parent-tree",true,false,true,true,"nested",true,true,true,true,true,false,true)]
     public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,
         bool implicitProject=false,bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,
-        bool exactParent=false,bool derivedParent=false,bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false)
+        bool exactParent=false,bool derivedParent=false,bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false,
+        bool parentTreeCondition=false)
     {
         const long recordId=71;
         const long fileId=81;
@@ -2480,8 +2483,8 @@ public sealed class FileCommandFactoryTests
             if(exactParent)
             {
                 if(derivedParent)AddExactLeafParentMatchTree(catalog,parent,projectTreeParent,type);
-                else if(joinedParent)AddExactLeafParentMatchJoin(catalog,parent);
-                else catalog.ConfigColumns.Add(new(){Id="382",ConfigTableId=parent.Id,ColumnName="access_tag",LogicalType="string",YzProjectId="1"});
+                if(joinedParent)AddExactLeafParentMatchJoin(catalog,parent);
+                if(!derivedParent&&!joinedParent)catalog.ConfigColumns.Add(new(){Id="382",ConfigTableId=parent.Id,ColumnName="access_tag",LogicalType="string",YzProjectId="1"});
                 catalog.ConfigPages.Single(item=>item.Id=="302").Extra["exactDataManageMatchField"]=
                     System.Text.Json.JsonSerializer.SerializeToElement(derivedParent?"accessTreeName":joinedParent?"regionName":"accessTag");
             }
@@ -2496,6 +2499,13 @@ public sealed class FileCommandFactoryTests
                 listWhere+=" AND scope_label=@formParameters."+(formSlot=="nested"?"fileExactLeafSource.":"")+"scopeLabel";
             }
             if(controlUpper)listWhere=(listWhere.Length==0?"":listWhere+" AND ")+"division_id=@parentId";
+            if(parentTreeCondition)
+            {
+                // 旧生成元数据会同时声明叶名和联接标记。实际下拉仍应沿父字典自己的树和区域页求值。
+                catalog.ConfigColumns.Add(new(){Id="388",ConfigTableId=parent.Id,ColumnName="access_tree_name",LogicalType="string",YzProjectId="1",
+                    Extra=new(){["isJoinColumn"]=System.Text.Json.JsonSerializer.SerializeToElement(1)}});
+                listWhere+=" AND access_tree_name <> '父树外' AND region_name <> '父区域外'";
+            }
             if(joinedParent)page.WhereSql+=" AND region_name <> '业务区外'";
             if(sourceTreeCondition)page.WhereSql+=" AND tree_name <> '业务树外'";
             catalog.ConfigPageColumns.AddRange([
@@ -2545,7 +2555,8 @@ public sealed class FileCommandFactoryTests
         var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
         var upperUnavailable=scenario=="upper-page-denied";
         var sourceConditionDenied=scenario is "outside-source-join" or "outside-source-tree";
-        var parentUnavailable=upperUnavailable||scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control" or "outside-upper" or "outside-form" or "parent-exact-denied";
+        var parentTreeDenied=scenario=="outside-parent-tree";
+        var parentUnavailable=upperUnavailable||parentTreeDenied||scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control" or "outside-upper" or "outside-form" or "parent-exact-denied";
         if(globalParent)
         {
             if(exactParent)
@@ -2553,6 +2564,7 @@ public sealed class FileCommandFactoryTests
                 Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMultiGlobalParent(frozen,source.Id,page.Id));
                 var exact=Assert.IsType<GlobalExactListParentPlan>(NonRedundantReads.CompileExactGlobalListParent(frozen,source.Id,page.Id));
                 var pointReads=0;
+                var pointAvailable=exactParentValue=="字典允许"&&!parentTreeDenied;
                 provider.Read=command=>
                 {
                     pointReads++;
@@ -2562,13 +2574,13 @@ public sealed class FileCommandFactoryTests
                     Assert.Contains(parentId,values);
                     Assert.Contains(exactParentValue,values);
                     Assert.DoesNotContain(storedLabel,values);
-                    return exactParentValue=="字典允许"?Row(("id",parentId)):new DataTable().CreateDataReader();
+                    return pointAvailable?Row(("id",parentId)):new DataTable().CreateDataReader();
                 };
                 var sourceOnly=new JoinedFileAuthorization(actor,false,allowedLeaf,page.Id);
                 await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>session.InReadSnapshotAsync(()=>
                     exact.ExistsAsync(session,parentId,actor,sourceOnly,false,default)));
                 Assert.Equal(0,pointReads);
-                Assert.Equal(exactParentValue=="字典允许",await session.InReadSnapshotAsync(()=>
+                Assert.Equal(pointAvailable,await session.InReadSnapshotAsync(()=>
                     exact.ExistsAsync(session,parentId,actor,authorization,false,default)));
                 Assert.Equal(1,pointReads);
             }
@@ -2591,6 +2603,7 @@ public sealed class FileCommandFactoryTests
                     Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"默认区域页"));
                 }
                 if(sourceTreeCondition)AssertSourceTreeCondition(command);
+                if(parentTreeCondition)AssertParentControlConditions(command);
                 if(hasUpper)
                 {
                     Assert.Contains("FROM `file_exact_leaf_division`",command.CommandText);
@@ -2783,14 +2796,14 @@ public sealed class FileCommandFactoryTests
             if(joinedParent)
             {
                 Assert.Contains("JOIN `file_exact_leaf_region`",sql);
-                Assert.Matches(@"\.`name`(?: END)?\)* IN \(",sql);
+                if(!derivedParent)Assert.Matches(@"\.`name`(?: END)?\)* IN \(",sql);
                 var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
                 Assert.Contains("实际区域页",values);
                 Assert.DoesNotContain("默认区域页",values);
                 Assert.Contains(actor.StoreId,values);
             }
-            else if(!derivedParent)Assert.Contains(".`access_tag` IN",sql);
-            else
+            if(!joinedParent&&!derivedParent)Assert.Contains(".`access_tag` IN",sql);
+            if(derivedParent)
             {
                 Assert.Contains("WITH RECURSIVE",sql);
                 Assert.Contains(projectTreeParent?"`file_exact_leaf_country`":"`file_exact_leaf_parent_tree`",sql);
@@ -2798,6 +2811,17 @@ public sealed class FileCommandFactoryTests
                     Assert.Contains(".`yz_project_id`=@project_scope_",sql);
                 Assert.Contains(" IN (",sql);
             }
+            if(parentTreeCondition)AssertParentControlConditions(command);
+        }
+
+        static void AssertParentControlConditions(DbCommand command)
+        {
+            Assert.Contains("WITH RECURSIVE",command.CommandText);
+            Assert.Contains("`file_exact_leaf_country`",command.CommandText);
+            Assert.Contains(".`yz_project_id`=@project_scope_number",command.CommandText);
+            var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
+            Assert.Contains("父树外",values);
+            Assert.Contains("父区域外",values);
         }
     }
 
@@ -2847,7 +2871,7 @@ public sealed class FileCommandFactoryTests
             var accessTree=catalog.ConfigColumns.Single(item=>item.Id=="15");
             catalog.ConfigColumns.AddRange([
                 new(){Id="33",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="yz_project_id",LogicalType=projectType},
-                new(){Id="382",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="access_tree_id",LogicalType="int64",
+                new(){Id="387",ConfigTableId=parent.Id,YzProjectId="1",ColumnName="access_tree_id",LogicalType="int64",
                     LinkConfigTableId=accessTree.LinkConfigTableId,ControlKind="CascadeTree",ControlDetail=accessTree.ControlDetail}
             ]);
             foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId==parent.Id))

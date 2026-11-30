@@ -227,7 +227,7 @@ public static partial class MySqlNonRedundantReadCompiler
     }
 
     /// <summary>仅实际发布且带物理行项目的全局非冗余业务页可以使用项目内树。</summary>
-    private static bool HasExactProjectBusinessIdentity(TableMetadata table,PageMetadata page,IReadOnlyList<ColumnMetadata> columns)=>
+    private static bool HasExactProjectBusinessIdentity(TableMetadata table,PageMetadata page,IEnumerable<ColumnMetadata> columns)=>
         table.IsRongyu==0&&page.Extra.GetValueOrDefault("type").ToString() is "" or "0"&&
         columns.Any(column=>column.ColumnName=="yz_project_id");
 
@@ -1345,10 +1345,14 @@ public static partial class MySqlNonRedundantReadCompiler
 
             var prefix=ConditionParameterPrefix("mt_"+aliasPrefix+alias+"_page");
             // 已保存名称由来源页授权。实际目标页仍须通过全局精确页的发布证明和固定条件。
+            var globalExact=global&&GlobalCrossTableTarget.DeclaresExactSingle(target,page);
+            var projectBusinessRows=globalExact&&relation.ControlKind=="List"&&
+                HasExactProjectBusinessIdentity(target,page,columns[target.Id].Values)&&
+                GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,target,page);
             var plan=CompileCrossPageCandidate(catalog,target.Id,page.Id,["id"],[],rootAlias:prefix,aliasPrefix:prefix+"_",
                 activeSelfTreeScopes:ActiveSelfTreeScopes,listFields:control?.Fields.ToArray(),projectSingle:true,
                 projectSingleControlKind:relation.ControlKind,singleTargets:binding.NestedTargets,
-                globalExactSingle:global&&GlobalCrossTableTarget.DeclaresExactSingle(target,page),
+                globalExactSingle:globalExact,projectBusinessRows:projectBusinessRows,
                 lockPublishedJoinScopes:LockPublishedJoinScopes,activeSinglePages:ActiveSinglePages);
             plan.CopyParametersTo(crossConstants);
             foreach(var reference in plan.PhysicalReferences)

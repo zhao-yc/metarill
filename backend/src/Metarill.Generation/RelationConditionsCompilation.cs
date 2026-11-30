@@ -34,8 +34,10 @@ internal static class RelationConditionsCompilation
         var syntax=FixedConditionPlan.Compile(definition,target.Columns.Select(column=>column.Source.ColumnName));
         var (crossFields,selfTreeFields)=LogicalFields(target,syntax,allowLogicalList||allowLogicalSelectionImport);
         var targetStorage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
+        // 与实际发布的关系计划一致，级联辅助字段只参与自己的路径证明。
         var joinedFields=(allowLogicalSelectionImport||allowLogicalListJoin)&&target.Source.IsRongyu==0?target.Columns.Where(column=>
-            syntax.Fields.Contains(column.Source.ColumnName)&&targetStorage.Kind(column.Source)==MetadataFieldStorage.Join)
+            syntax.Fields.Contains(column.Source.ColumnName)&&targetStorage.Kind(column.Source)==MetadataFieldStorage.Join&&
+            !crossFields.Contains(column.Source.ColumnName)&&!selfTreeFields.Contains(column.Source.ColumnName))
             .Select(column=>column.Source.ColumnName).ToHashSet(StringComparer.Ordinal):new HashSet<string>(StringComparer.Ordinal);
         bool Logical(string field)=>crossFields.Contains(field)||selfTreeFields.Contains(field)||joinedFields.Contains(field);
         var scopes=new List<(ColumnModel Column,string Source)>();

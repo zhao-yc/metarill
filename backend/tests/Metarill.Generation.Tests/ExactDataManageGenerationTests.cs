@@ -127,19 +127,21 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(false,true,true,"nested",true,true,false,true)]
     [InlineData(true,true,false,"flat",false,true,false,true,true)]
     [InlineData(false,true,true,"nested",true,true,false,true,true)]
+    [InlineData(true,true,false,"flat",false,true,true,true,false,true)]
+    [InlineData(false,true,true,"nested",true,true,true,true,false,true)]
     public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject,
         bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false,
-        bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false) =>
+        bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false,bool parentTreeCondition=false) =>
         RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,
             globalParent:true,implicitProject:implicitProject,parentControl:parentControl,parentUpper:parentUpper,formSlot:formSlot,
             controlUpper:controlUpper,exactParent:exactParent,projectTreeParent:projectTreeParent,joinedParent:joinedParent,
-            sourceTreeCondition:sourceTreeCondition);
+            sourceTreeCondition:sourceTreeCondition,parentTreeCondition:parentTreeCondition);
 
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
         bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,
         bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false,
-        bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false)
+        bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false,bool parentTreeCondition=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -201,14 +203,14 @@ public sealed class ExactDataManageGenerationTests
                     owner.IsRongyu=0;
                     catalog.ConfigColumns.AddRange([
                         new(){Id="43",ConfigTableId=owner.Id,ColumnName="yz_project_id",LogicalType="string",YzProjectId=catalog.YzProjectId},
-                        new(){Id="491",ConfigTableId=owner.Id,ColumnName="access_tree_id",LogicalType="string",LinkConfigTableId=tree.LinkConfigTableId,
+                        new(){Id="493",ConfigTableId=owner.Id,ColumnName="access_tree_id",LogicalType="string",LinkConfigTableId=tree.LinkConfigTableId,
                             ControlKind="CascadeTree",ControlDetail=tree.ControlDetail,YzProjectId=catalog.YzProjectId}
                     ]);
                     foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id))
                         page.WhereSql+=" AND yz_project_id=@current_yz_project_id";
                 }
-                else if(joinedParent)AddPublishedParentMatchJoin(catalog,owner,prefix);
-                else catalog.ConfigColumns.Add(new(){Id="491",ConfigTableId=owner.Id,ColumnName="access_tag",LogicalType="string",YzProjectId=catalog.YzProjectId});
+                if(joinedParent)AddPublishedParentMatchJoin(catalog,owner,prefix);
+                if(!projectTreeParent&&!joinedParent)catalog.ConfigColumns.Add(new(){Id="491",ConfigTableId=owner.Id,ColumnName="access_tag",LogicalType="string",YzProjectId=catalog.YzProjectId});
                 catalog.ConfigPages.Single(item=>item.Id=="402").Extra["exactDataManageMatchField"]=
                     JsonSerializer.SerializeToElement(projectTreeParent?"accessTreeName":joinedParent?"regionName":"accessTag");
             }
@@ -222,6 +224,13 @@ public sealed class ExactDataManageGenerationTests
                 listWhere+=" AND scope_label=@formParameters."+(formSlot=="nested"?MetadataNames.Camel(prefix+"_source")+".":"")+"scopeLabel";
             }
             if(controlUpper)listWhere+=" AND division_id=@parentId";
+            if(parentTreeCondition)
+            {
+                // 旧模板把辅助名称写成联接字段，生成仍应按父字典实际自树求值。
+                catalog.ConfigColumns.Add(new(){Id="494",ConfigTableId=owner.Id,ColumnName="access_tree_name",LogicalType="string",
+                    YzProjectId=catalog.YzProjectId,Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1)}});
+                listWhere+=" AND access_tree_name <> '父树外' AND region_name <> '父区域外'";
+            }
             foreach(var sourcePage in sourcePages)
             {
                 if(!implicitProject)sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
@@ -261,6 +270,14 @@ public sealed class ExactDataManageGenerationTests
         {
             if(projectTree)
                 Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileGlobalExactSingleCandidate(catalog,"2","201",["id","tree_id"],[]));
+            if(parentTreeCondition)
+                foreach(var sourcePage in table.Pages)
+                {
+                    _=NonRedundantReadCompilation.ForPage(model,table,sourcePage);
+                    var relation=RelationCompilation.ForPage(model,sourcePage).Single(item=>item.TargetPage.Source.Id=="402");
+                    Assert.Equal("access_tree_name",Assert.Single(relation.Conditions!.SelfTreeFields));
+                    Assert.Equal("region_name",Assert.Single(relation.Conditions.JoinedFields));
+                }
             Assert.Empty(GenerationCapabilityAudit.Collect(model));
             var app = Path.Combine(directory,"app");
             Assert.True(new ApplicationPackager().Create(catalog,app,model.Namespace,NonRedundantApplicationFixture.Root()).FrontendIncluded);

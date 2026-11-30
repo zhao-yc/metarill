@@ -165,11 +165,8 @@ public static class GlobalCrossTableTarget
         var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         var variableFields=syntax.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable))
             .Select(term=>term.Field).ToHashSet(StringComparer.Ordinal);
-        // 旧元数据也可能给级联辅助名标记联接。此处只发现普通联接，级联由各自发布路径验证。
-        var joinedCandidates=columns.Where(column=>syntax.Fields.Contains(column.ColumnName)&&
-            !variableFields.Contains(column.ColumnName)&&!LogicalConditionField(table,columns,column,allowLogical:true,allowSelfTree:true))
-            .Select(column=>column.ColumnName).ToArray();
-        return PublishedJoinedFields(catalog,table,page,joinedCandidates,resolving,allowMultiPage:true);
+        return PublishedJoinedFields(catalog,table,page,syntax.Fields.Where(field=>!variableFields.Contains(field)).ToArray(),
+            resolving,allowMultiPage:true);
     }
 
     private static IReadOnlySet<string> PublishedJoinedFields(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
@@ -181,8 +178,11 @@ public static class GlobalCrossTableTarget
             type is not ("" or "0" or "1")&&!(allowMultiPage&&type=="2"))
             return new HashSet<string>(StringComparer.Ordinal);
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
+        var declared=ConditionColumns(catalog,table,allowLogical:true);
+        // 旧元数据的级联辅助名也会标记为联接。页面和控件都把这些字段交给实际级联路径验证。
         var joined=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id&&
-            conditionFields.Contains(column.ColumnName)&&storage.Kind(column)==MetadataFieldStorage.Join).ToArray();
+            conditionFields.Contains(column.ColumnName)&&storage.Kind(column)==MetadataFieldStorage.Join&&
+            !LogicalConditionField(table,declared,column,allowLogical:true,allowSelfTree:true)).ToArray();
         if(joined.Length==0)return new HashSet<string>(StringComparer.Ordinal);
         RequirePublishedSinglePage(catalog,table,page);
         resolving??=new HashSet<string>(StringComparer.Ordinal);
