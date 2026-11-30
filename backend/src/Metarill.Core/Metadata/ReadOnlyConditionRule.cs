@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Metarill.Core.Contracts;
 
 namespace Metarill.Core.Metadata;
@@ -10,6 +11,7 @@ namespace Metarill.Core.Metadata;
 /// <summary>发布时编译原Java受限只读条件；只读已装载记录，不执行JavaScript、方法或赋值。</summary>
 public sealed partial class ReadOnlyConditionRule
 {
+    private static readonly string[] CalendarTickFormats = ["yyyy-MM-dd'T'HH:mm:ss.fffffff", "yyyy-MM-dd HH:mm:ss.fffffff"];
     private readonly Node root;
     private ReadOnlyConditionRule(Node root,IEnumerable<string> fields){this.root=root;Fields=Array.AsReadOnly(fields.Distinct(StringComparer.Ordinal).ToArray());}
     public IReadOnlyList<string> Fields {get;}
@@ -24,7 +26,7 @@ public sealed partial class ReadOnlyConditionRule
     /// <summary>每次使用服务端原记录重新求值；字段缺失、对象转换及非有限值均拒绝，不默认成可写。</summary>
     public bool IsReadOnly(IReadOnlyDictionary<string,object?> record)=>Truth(root.Evaluate(record));
 
-    /// <summary>预先验证已发布的时间、日期和月份字段，缺失或无效的已存值不能因逻辑短路变成可写。</summary>
+    /// <summary>预先验证已发布的日历及时间字段，缺失或无效的已存值不能因逻辑短路变成可写。</summary>
     public bool IsReadOnly(IReadOnlyDictionary<string,object?> record,IReadOnlyDictionary<string,bool> timeFields,
         IReadOnlyDictionary<string,bool>? calendarFields=null)
     {
@@ -32,8 +34,9 @@ public sealed partial class ReadOnlyConditionRule
         foreach(var field in Fields)
         {
             var isTime=timeFields.TryGetValue(field,out var clock);
-            var isDate=calendarFields?.TryGetValue(field,out var dateOnly)==true&&dateOnly;
-            if(!isTime&&!isDate)continue;
+            var dateOnly=false;
+            var isCalendar=calendarFields?.TryGetValue(field,out dateOnly)==true;
+            if(!isTime&&!isCalendar)continue;
             if(!record.TryGetValue(field,out var value))throw Invalid();
             var raw=Unwrap(value);
             if(raw is null or "")continue;
@@ -41,8 +44,10 @@ public sealed partial class ReadOnlyConditionRule
             object operand;
             if(isTime&&ClockTimeValue.RuleNanoseconds(text,clock) is {} nanos)
                 operand=new TimeOperand(text,clock,nanos);
-            else if(isDate&&CalendarColumnDefault.TryParse(text,dateOnly:false,out var calendar))
-                operand=new CalendarOperand(text,calendar.Date);
+            else if(isCalendar&&TryCalendar(text,dateOnly,out var calendar))
+                operand=new CalendarOperand(text,calendar,dateOnly);
+            else if(isCalendar&&!dateOnly&&HasCalendarOffset(text))
+                continue;
             else
                 throw Invalid();
             (typed??=new(record,StringComparer.Ordinal))[field]=operand;
@@ -86,7 +91,7 @@ public sealed partial class ReadOnlyConditionRule
         };
     }
 
-    /// <summary>为精确数值和时间保留类型，并让逻辑表达式返回其选中的实际操作数。</summary>
+    /// <summary>为精确数值、日期和时间保留类型，并让逻辑表达式返回其选中的实际操作数。</summary>
     public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime)
     {
         var expression = Render(root);
@@ -146,7 +151,7 @@ public sealed partial class ReadOnlyConditionRule
     private abstract record Node{internal abstract object? Evaluate(IReadOnlyDictionary<string,object?> row);}
     private sealed record Literal(object? Value,string? NumberText=null):Node{internal override object? Evaluate(IReadOnlyDictionary<string,object?> row)=>Value;}
     private sealed record TimeOperand(string Text,bool Clock,long Nanoseconds);
-    private sealed record CalendarOperand(string Text,DateTime Date);
+    private sealed record CalendarOperand(string Text,DateTime Value,bool DateOnly);
     private sealed record Field(string Name):Node
     {
         internal override object? Evaluate(IReadOnlyDictionary<string,object?> row)
@@ -232,19 +237,40 @@ public sealed partial class ReadOnlyConditionRule
         _=>value
     };
 
-    /// <summary>DATE 和月份只比较日历日期，时间部分只用于核实输入格式。</summary>
+    /// <summary>配置文本继承对应日历字段的类型，两个已发布字段分别保留自己的日期或时分秒精度。</summary>
     private static int? TemporalComparison(object? left,object? right)
     {
         if(left is CalendarOperand a)
         {
-            if(right is CalendarOperand b)return a.Date.CompareTo(b.Date);
-            if(right is string text&&CalendarColumnDefault.TryParse(text,dateOnly:false,out var rightDate))
-                return a.Date.CompareTo(rightDate.Date);
+            if(right is CalendarOperand b)return a.Value.CompareTo(b.Value);
+            if(right is string text&&TryCalendar(text,a.DateOnly,out var rightDate))
+                return a.Value.CompareTo(rightDate);
         }
-        if(right is CalendarOperand c&&left is string other&&CalendarColumnDefault.TryParse(other,dateOnly:false,out var leftDate))
-            return leftDate.Date.CompareTo(c.Date);
+        if(right is CalendarOperand c&&left is string other&&TryCalendar(other,c.DateOnly,out var leftDate))
+            return leftDate.CompareTo(c.Value);
         return TimeComparison(left,right);
     }
+
+    /// <summary>时间戳按响应文本已有的精度解释，兼容独立宿主标准 JSON 的第七位小数秒，不经过时区转换。</summary>
+    private static bool TryCalendar(string text,bool dateOnly,out DateTime value)
+    {
+        if(!CalendarColumnDefault.TryParse(text,dateOnly:false,out value)&&
+            (dateOnly||!DateTime.TryParseExact(text,CalendarTickFormats,CultureInfo.InvariantCulture,DateTimeStyles.None,out value)))
+            return false;
+        if(dateOnly)value=value.Date;
+        return true;
+    }
+
+    /// <summary>独立宿主可序列化明确偏移的 ISO 日期。此类值继续按原文本判断，避免隐式转换时区。</summary>
+    private static bool HasCalendarOffset(string text)
+    {
+        if(text.Length<20||text[10]!='T')return false;
+        var suffix=CalendarOffsetSuffix().Match(text);
+        return suffix.Success&&suffix.Index>=19&&TryCalendar(text[..suffix.Index],dateOnly:false,out _);
+    }
+
+    [GeneratedRegex(@"(?:Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))\z", RegexOptions.CultureInvariant)]
+    private static partial Regex CalendarOffsetSuffix();
 
     /// <summary>两实际时间字段分别按各自声明类型比较，普通字符串操作数继承对应时间字段类型。</summary>
     private static int? TimeComparison(object? left,object? right)

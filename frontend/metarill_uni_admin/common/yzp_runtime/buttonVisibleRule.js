@@ -370,15 +370,15 @@ function compareValues(actualValue, expectedValue, temporalType) {
 }
 
 /** 无时区的日历值按有效年月日和六位小数秒比较，不经过浏览器 Date。 */
-function calendarKey(text, dateOnly) {
-	const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?)?$/.exec(text)
+function calendarKey(text, dateOnly, precision = 6) {
+	const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?)?$/.exec(text)
 	if (!match || match[0].length !== text.length) return null
 	const [, year, month, day, hour = '00', minute = '00', second = '00', fraction = ''] = match
 	const leap = +year % 4 === 0 && (+year % 100 !== 0 || +year % 400 === 0)
 	const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][+month - 1]
-	if (+year === 0 || !days || +day === 0 || +day > days || +hour > 23 || +minute > 59 || +second > 59) return null
+	if (+year === 0 || !days || +day === 0 || +day > days || +hour > 23 || +minute > 59 || +second > 59 || fraction.length > precision) return null
 	const date = year + '-' + month + '-' + day
-	return dateOnly ? date : date + 'T' + hour + ':' + minute + ':' + second + '.' + fraction.padEnd(6, '0')
+	return dateOnly ? date : date + 'T' + hour + ':' + minute + ':' + second + '.' + fraction.padEnd(precision, '0')
 }
 
 /** 按原时间输入语法生成定宽比较键，保留有符号总小时和九位小数。 */
@@ -517,15 +517,36 @@ function readOnlyOrder(operation, comparison) {
 const typedReadOnlyTime = Symbol('typedReadOnlyTime')
 const typedReadOnlyDate = Symbol('typedReadOnlyDate')
 
+/** 日期取当天零点，日期时间保留原详情精度。固定宽度让两种字段都能按顺序比较。 */
+function readOnlyCalendarKey(value, dateOnly) {
+	if (typeof value !== 'string') return null
+	if (!dateOnly) return calendarKey(value, false, 7)
+	const day = calendarKey(value, true)
+	return day && day + 'T00:00:00.0000000'
+}
+
+/** 带有显式偏移的 ISO 回显保留原文本语义，不能按无时区日期时间比较。 */
+function hasReadOnlyCalendarOffset(value) {
+	if (typeof value !== 'string' || value[10] !== 'T') return false
+	const suffix = /(?:Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))$/.exec(value)
+	return suffix && suffix.index >= 19 && suffix.index + suffix[0].length === value.length &&
+		calendarKey(value.slice(0, suffix.index), false, 7) !== null
+}
+
+/** 保留显式空值，并让详情现有只读守卫拦截无法解释的已存日期。 */
+function readOnlyCalendarValue(value, dateOnly) {
+	if (value === null || value === '') return value
+	const key = readOnlyCalendarKey(value, dateOnly)
+	if (!key && !dateOnly && hasReadOnlyCalendarOffset(value)) return value
+	if (!key) throw new Error('只读条件的日期字段无效')
+	return { [typedReadOnlyDate]: { value, dateOnly, key } }
+}
+
 /** 只读条件按类型保留日期、时间和精确数字，逻辑表达式仍返回实际选中的值。 */
 const readOnlyValues = {
 	...readOnlyNumbers,
-	date(value) {
-		if (value === null || value === '') return value
-		const key = typeof value === 'string' ? calendarKey(value, true) : null
-		if (!key) throw new Error('只读条件的日期字段无效')
-		return { [typedReadOnlyDate]: { value, key } }
-	},
+	date(value) { return readOnlyCalendarValue(value, true) },
+	dateTime(value) { return readOnlyCalendarValue(value, false) },
 	time(value, clock) {
 		if (value === null || value === '') return value
 		const key = typeof value === 'string' ? timeKey(value, clock) : null
@@ -536,8 +557,8 @@ const readOnlyValues = {
 		const leftDate = left?.[typedReadOnlyDate]
 		const rightDate = right?.[typedReadOnlyDate]
 		if (leftDate || rightDate) {
-			const actual = leftDate?.key ?? (typeof left === 'string' ? calendarKey(left, true) : null)
-			const expected = rightDate?.key ?? (typeof right === 'string' ? calendarKey(right, true) : null)
+			const actual = leftDate?.key ?? readOnlyCalendarKey(left, rightDate.dateOnly)
+			const expected = rightDate?.key ?? readOnlyCalendarKey(right, leftDate.dateOnly)
 			if (actual && expected) return readOnlyOrder(operation, actual < expected ? -1 : actual > expected ? 1 : 0)
 		}
 		const leftTime = left?.[typedReadOnlyTime]

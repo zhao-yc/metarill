@@ -49,9 +49,9 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             .Select((field, index) => (Field: field, Local: "booleanOption" + index)).ToArray();
         var temporals=rule.Fields.Where(field=>!field.Contains('.')&&!displays.Contains(field))
             .Select(field=>(Field:field,Clock:OriginalVisibilityCompilation.TimeIsClock(columns[field]),
-                DateOnly:OriginalVisibilityCompilation.CalendarDateOnly(columns[field])==true))
-            .Where(field=>field.Clock.HasValue||field.DateOnly)
-            .Select((field,index)=>(field.Field,field.Clock,Local:(field.DateOnly?"dateField":"timeField")+index))
+                DateOnly:OriginalVisibilityCompilation.CalendarDateOnly(columns[field])))
+            .Where(field=>field.Clock.HasValue||field.DateOnly.HasValue)
+            .Select((field,index)=>(field.Field,field.Clock,field.DateOnly,Local:(field.Clock.HasValue?"timeField":"dateField")+index))
             .ToArray();
         var temporalBindings=temporals.ToDictionary(field=>field.Field,field=>field.Local,StringComparer.Ordinal);
         string BindField(string field)
@@ -99,7 +99,7 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
                 var valueExpression=$"this.id ? {access} : ({access} ?? null)";
                 return field.Clock is {} clock
                     ? $"{typedRuntime}.time({valueExpression},{(clock?"true":"false")})"
-                    : $"{typedRuntime}.date({valueExpression})";
+                    : $"{typedRuntime}.{(field.DateOnly==false?"dateTime":"date")}({valueExpression})";
             });
             javascript="(("+parameters+") => ("+javascript+"))("+string.Join(",",bindings)+")";
         }

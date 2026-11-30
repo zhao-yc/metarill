@@ -81,6 +81,38 @@ if (process.argv[3] === 'typed-date') {
  } finally { fixture.app.unmount() }
  process.exit(0)
 }
+if (process.argv[3] === 'typed-datetime') {
+ const fixture = mountGenerated(source, {}, {id:'7'})
+ try {
+  await fixture.flush()
+  fixture.respond(fixture.requests.find(request=>request.options.url.includes('/detail/7')),
+    {id:'7',name:'记录',opensAt:'2027-02-03 04:05:06',closesAt:'2027-02-03T04:05:06.000000'})
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition,true)
+  await fixture.state.saveEntity()
+  assert.equal(fixture.writes().length,0)
+  fixture.state.entity.opensAt='2027-02-03T04:05:06.123456'
+  for (const [value, expected] of [
+   ['2027-02-03 04:05:06.123456',true], ['2027-02-03T04:05:06.1234560',true],
+   ['2027-02-03T04:05:06.123457',false], ['2027-02-03T04:05:06.1234561',false],
+   [null,false], [undefined,true], ['2027-02-03T24:05:06',true]
+  ]) {
+   fixture.state.entity.closesAt=value
+   await fixture.flush()
+   assert.equal(fixture.state.readOnlyCondition,expected,String(value))
+  }
+  fixture.state.entity.opensAt='2027-02-03T04:05:06.123456Z'
+  for (const [value, expected] of [
+   ['2027-02-03T04:05:06.123456Z',true], ['2027-02-03T04:05:06.123456+00:00',false],
+   ['2027-02-03T04:05:06.123456',false], ['2027-02-03T04:05:06.123456+14:01',true]
+  ]) {
+   fixture.state.entity.closesAt=value
+   await fixture.flush()
+   assert.equal(fixture.state.readOnlyCondition,expected,value)
+  }
+ } finally { fixture.app.unmount() }
+ process.exit(0)
+}
 if (process.argv[3] === 'numeric-value') {
  const { recordJson, expected } = JSON.parse(await readFile(join(process.argv[2], 'numeric-rule-probe.json'), 'utf8'))
  const fixture = mountGenerated(source, {}, {id:'7'})

@@ -154,11 +154,17 @@ namespace Metarill.Agent.Tests
         [InlineData(true,"'2027-02-01 00:00:00' === billing_month",403)]
         [InlineData(false,"businessDay === '2027-02-03'",403)]
         [InlineData(true,"businessDay === '2027-02-03'",403)]
-        public async Task Calendar_rules_match_the_host_detail_values_before_agent_write(bool standalone,string condition,int status)
+        [InlineData(false,"expires_at === '2027-02-03T04:05:06.000000'",403)]
+        [InlineData(true,"expiresAt === '2027-02-03 04:05:06.1234560'",403)]
+        [InlineData(true,"'2027-02-03 04:05:06.123455' < expiresAt",403)]
+        [InlineData(true,"expiresAt >= '2027-02-03 04:05:06.123457'",200)]
+        [InlineData(true,"expiresAt === '2027-02-03T04:05:06.123456Z'",403,true)]
+        [InlineData(true,"expiresAt === '2027-02-03T04:05:06.123456+00:00'",200,true)]
+        public async Task Calendar_rules_match_the_host_detail_values_before_agent_write(bool standalone,string condition,int status,bool utc=false)
         {
             using var memory = new PrincipalRealmFixture();
             using var fixture = new Fixture(memory,condition:condition,standaloneCalendar:standalone);
-            fixture.Reader.ExpiresAt = new DateTime(2027,2,3,4,5,6).AddTicks(1234560);
+            fixture.Reader.ExpiresAt = new DateTime(2027,2,3,4,5,6,utc?DateTimeKind.Utc:DateTimeKind.Unspecified).AddTicks(1234560);
             fixture.Reader.BillingMonth = new DateTime(2027,2,1);
             fixture.Reader.BusinessDay = new DateTime(2027,2,3);
             var context = fixture.Context("Update","update","""{"id":"7","expiresAt":null,"billingMonth":null}""");
@@ -185,7 +191,7 @@ namespace Metarill.Agent.Tests
                 source.ConfigColumns.Add(new(){Id="4207",ConfigTableId="41000",ColumnName="expires_at",LogicalType="datetime",ControlKind="date_time"});
                 source.ConfigColumns.Add(new(){Id="4208",ConfigTableId="41000",ColumnName="billing_month",LogicalType="date",ControlKind="Month"});
                 source.ConfigColumns.Add(new(){Id="4209",ConfigTableId="41000",ColumnName="business_day",LogicalType="date",ControlKind="date"});
-                foreach(var id in new[]{"4208","4209"})
+                foreach(var id in new[]{"4207","4208","4209"})
                     source.ConfigPageColumns.Add(new(){Id="41001"+id,ConfigPageId="41001",ConfigColumnId=id,IsShow=1});
                 var services=new ServiceCollection();services.AddLogging();services.AddControllers().AddApplicationPart(typeof(Generated.Controllers.RecordWriteFixtureController).Assembly).AddJsonOptions(options=>
                 {

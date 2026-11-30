@@ -99,6 +99,27 @@ public sealed class GeneratedReadOnlyConditionTests
         finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
+    /// <summary>原详情日期时间跨两种响应格式比较，保留实际回显的精度和操作数类型。</summary>
+    [Fact]
+    public async Task Original_detail_datetime_conditions_compare_the_available_precision()
+    {
+        var catalog=Catalog();
+        catalog.ConfigColumns.Add(new(){Id="18",ConfigTableId="1",ColumnName="opens_at",LogicalType="datetime",ControlKind="date_time"});
+        catalog.ConfigColumns.Add(new(){Id="19",ConfigTableId="1",ColumnName="closes_at",LogicalType="timestamp"});
+        foreach(var id in new[]{"18","19"})
+            catalog.ConfigPageColumns.Add(new(){Id="1"+id,ConfigPageId="101",ConfigColumnId=id,IsEdit=1});
+        catalog.ConfigPages.Single().Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement(
+            "(closes_at || '2027-02-03T04:05:06') === opensAt");
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-datetime-readonly");
+        var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,output,"Example.DateTimeReadonly");
+            await Probe(output,"typed-datetime");
+        }
+        finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
+    }
+
     /// <summary>已有单字段生成文本保持不变，空条件不额外插入表达式；JSON路径只投影其根列。</summary>
     [Fact]
     public void Simple_field_and_declared_json_path_have_fixed_narrow_bindings()
