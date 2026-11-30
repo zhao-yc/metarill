@@ -409,11 +409,10 @@ public static class GlobalCrossTableTarget
             :MultiTargetParentScope.CompileGlobalPage(catalog,table,condition);
         if(parent is null||parent.Logical&&(!allowLogical||page.Extra.GetValueOrDefault("type").ToString()=="2"&&!allowExactSingle))return null;
         if(listParent||storedSelection&&parent.AdditionalTargets.Count>0)RequirePublishedSinglePage(catalog,table,page);
-        // 精确业务页的自树条件不改变物理父键。页面可以显式限定真实行项目为当前项目。
-        var exactTreeProject=tree&&allowExactSingle&&table.IsRongyu==0&&IsBusinessPage(page)&&
-            !parent.Logical&&parent.AdditionalTargets.All(scope=>!scope.Logical)&&HasExactSingleProjectScope(catalog,table,page);
+        // 字典行的认证项目与父级独立验证。逻辑父仍须由实际发布的级联层位证明。
+        var exactProject=allowExactSingle&&table.IsRongyu==0&&HasExactPageProjectScope(catalog,table,page);
         RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:cross||tree,allowMultiParent:true,
-            allowSelfTree:tree,allowExactSingle:allowExactSingle,allowStoredProject:exactTreeProject,allowStoredSingleParent:storedSelection,
+            allowSelfTree:tree,allowExactSingle:allowExactSingle,allowStoredProject:exactProject,allowStoredSingleParent:storedSelection,
             allowPhysicalMultiParent:fixedParentPage||exactMulti&&projectMultiParent,publishedPhysicalParent:storedSelection?parent:null,
             joinedFields:joinedFields??(allowLogical?PageJoinedConditionFields(catalog,table,page):null));
         return parent;

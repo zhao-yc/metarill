@@ -719,6 +719,16 @@ public sealed class CascadeMultiLabelGenerationTests
         CompileCascadeLabel("MultiCheckBoxDatabase",mode,selfTree:true,indirect:false,selectedPage:true,
             globalRowProject:true,exact:true,exactLeaf:true,projectLocalTree:true,targetPageType:pageType);
 
+    /// <summary>全局精确字典同时使用显式项目等值与实际跨表级联逻辑父级。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage",0,2)]
+    [InlineData("MultiSelectPage",1,2)]
+    [InlineData("MultiCheckBoxDatabase",0,0)]
+    [InlineData("MultiCheckBoxDatabase",1,0)]
+    public Task Global_exact_dictionary_uses_project_and_logical_parent(string kind,int mode,int pageType)=>
+        CompileCascadeLabel(kind,mode,selfTree:false,indirect:false,selectedPage:true,parent:true,logicalParent:true,
+            globalRowProject:true,exact:true,projectLogicalParent:true,targetPageType:pageType);
+
     /// <summary>原复选对级联角色匹配沿实际范围绑定名称、缓存与父级。</summary>
     [Theory]
     [InlineData(0,false,true,null)]
@@ -842,7 +852,7 @@ public sealed class CascadeMultiLabelGenerationTests
         bool projectParentScope=false,bool ordinaryBusinessSource=false,bool textDictionaryProject=false,
         string? customCheckboxParentType=null,bool customCheckboxTypeTwo=false,string? repeatDictionaryWhere=null,bool storedDictionary=false,
         bool alternateCheckboxName=false,bool alternateMultiName=false,bool businessParent=false,bool textBusinessParent=false,
-        bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false,int? targetPageType=2)
+        bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false,int? targetPageType=2,bool projectLogicalParent=false)
     {
         const string ns="Example.CascadeLabels";
         var exactGlobalPhysicalDictionary=exact&&globalRowProject is not null&&physical&&parent&&!storedDictionary&&!logicalParent;
@@ -937,7 +947,7 @@ public sealed class CascadeMultiLabelGenerationTests
                 catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
                 scopePage.WhereSql=scopePage.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ","",StringComparison.Ordinal);
                 if(onlyParent)scopePage.WhereSql=literalParent?"name <> '排除目标页名称'":"";
-                if(projectParentScope||projectLocalTree)
+                if(projectParentScope||projectLocalTree||projectLogicalParent)
                     scopePage.WhereSql="yz_project_id=@current_yz_project_id"+(scopePage.WhereSql.Length==0?"":" AND "+scopePage.WhereSql);
                 if(textDictionaryProject)
                 {
@@ -945,6 +955,8 @@ public sealed class CascadeMultiLabelGenerationTests
                     project.LogicalType="string";
                     project.ColumnLength="24";
                 }
+                if(projectLogicalParent&&targetPageType is {} explicitType)
+                    scopePage.Extra["type"]=JsonSerializer.SerializeToElement(explicitType);
                 if(projectLocalTree)
                     catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql+=" AND name <> '关闭节点'";
                 else if(selfTree)
@@ -2053,6 +2065,8 @@ public sealed class CascadeMultiLabelGenerationTests
             RuntimeHelpers.RunClassConstructor(targetService.TypeHandle);
             if(projectLocalTree)
                 await VerifyProjectTreeEndpoints(catalog,directory,ns,assembly,consumer,targetService,kind,mode);
+            if(projectLogicalParent)
+                await VerifyProjectLogicalParentPlans(catalog,directory,ns,assembly,consumer,targetService,kind,mode);
             if(customCheckboxParentType is not null)
             {
                 const System.Reflection.BindingFlags planFlags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static;
@@ -2351,6 +2365,86 @@ public sealed class CascadeMultiLabelGenerationTests
         Assert.Contains("BINARY CAST(b.`other_country_id`",expression);
         Assert.Contains("multi_value.`target_scope_id`",expression);
         Assert.Contains("multi_value.`other_country_id`",expression);
+    }
+
+    /// <summary>执行生成后的固定 SQL 计划，核对候选、Excel 和保存读锁中的项目与逻辑父级。</summary>
+    private static async Task VerifyProjectLogicalParentPlans(MetadataCatalog catalog,string directory,string ns,
+        Assembly assembly,Type consumerType,Type targetType,string kind,int mode)
+    {
+        const BindingFlags staticPrivate=BindingFlags.Static|BindingFlags.NonPublic;
+        const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+        const string parentId="9007199254741991";
+        const long id=9007199254740995L;
+        var checkbox=kind=="MultiCheckBoxDatabase";
+        var actor=new RuntimeActor(7,"项目级联验收",false,catalog.YzProjectId,"5"){StoreId=9007199254741987L};
+        NonRedundantReadPlan Plan(Type service,string field)=>
+            Assert.IsType<NonRedundantReadPlan>(service.GetField(field,staticPrivate)!.GetValue(null));
+        var plans=checkbox?[Plan(consumerType,"DerivedCheckboxPlan901_95")]:
+            new[]{Plan(targetType,"CandidateReadPlan201"),Plan(consumerType,"MultiDerivedPlan901_95")};
+        foreach(var plan in plans)
+        {
+            var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes){ProjectId=catalog.YzProjectId,CountResult=1};
+            transport.RowValue=(field,_)=>field switch{"id"=>id,"country_name"=>"业务父名称","name"=>"只允许甲",
+                "country_id"=>parentId,"yz_project_id"=>catalog.YzProjectId,_=>null};
+            using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+                ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+            var reader=new NonRedundantReader(session);
+            var scoped=plan.BindAccount(actor);
+            var missing=await Assert.ThrowsAsync<InvalidOperationException>(()=>
+                reader.PageAsync(scoped,[],[new("id")],1,20,projectId:actor.ProjectId));
+            Assert.Contains("必须绑定实际父ID",missing.Message);
+            Assert.Empty(transport.Commands);
+            foreach(var current in new[]{false,true})
+            {
+                Func<Task<bool>> read=async()=>
+                {
+                    var rows=await reader.PageAsync(scoped,[new("country_id",FixedReadComparison.Equal,parentId),
+                        new("name",FixedReadComparison.In,new object?[]{"只允许甲"})],[new("id")],1,20,
+                        projectId:actor.ProjectId,currentRead:current);
+                    Assert.Equal(id,NonRedundantReads.Value<long>(Assert.Single(rows.Records),"id"));
+                    return true;
+                };
+                if(current)await session.InTransactionAsync(read);
+                else await session.InReadSnapshotAsync(read);
+                Assert.NotEmpty(transport.Commands);
+                foreach(var command in transport.Commands)
+                {
+                    Assert.Contains("b.`yz_project_id`=@project_scope_number",command.Sql);
+                    Assert.Contains("`label_cross_country`",command.Sql);
+                    Assert.Contains("`label_cross_area`",command.Sql);
+                    Assert.Contains(command.Values,value=>Equals(value,parentId)||Equals(value,9007199254741991L));
+                    Assert.Contains(actor.StoreId,command.Values);
+                    Assert.Contains("只允许甲",command.Values);
+                    Assert.Contains("排除目标页名称",command.Values);
+                    Assert.Equal(current,command.Sql.Contains("FOR SHARE",StringComparison.OrdinalIgnoreCase));
+                }
+                transport.Commands.Clear();
+            }
+        }
+
+        var model=GenerationModel.Create(catalog,ns);
+        if(mode==1)
+        {
+            var maintenance=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
+                assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!.GetProperty("Catalog")!.GetValue(null));
+            var entries=Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans",hidden)!.GetValue(maintenance));
+            var entry=entries["9"]!;
+            var read=Assert.IsType<MySqlNonRedundantReadPlan>(entry.GetType().GetProperty("Read")!.GetValue(entry));
+            var owner=model.Tables.Single(table=>table.Source.Id=="9");
+            var page=owner.Pages.Single(item=>item.Source.Id=="901");
+            var cache=checkbox?Assert.Single(DatabaseCheckboxCompilation.ForPage(model,owner,page)).Names!:
+                Assert.Single(MultiSelectCompilation.ForPage(model,owner,page)).Names!;
+            var projection=Assert.IsType<string>(read.GetType().GetMethod("Expression",hidden)!.Invoke(read,[cache.Source.ColumnName]));
+            Assert.Contains("multi_value.`yz_project_id`=@project_scope_number",projection);
+            Assert.Contains("b.`source_scope_id`",projection);
+            Assert.Contains("b.`store_id`",projection);
+            var propagation=MixedRelationPropagationCompilation.ForModel(model);
+            Assert.Contains("label_cross_country",propagation.MixedTargets);
+            Assert.Contains("label_cross_area",propagation.MixedTargets);
+        }
+        var full=Path.Combine(directory,"full-project-logical-parent");
+        Assert.True(new ApplicationPackager().Create(catalog,full,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);
+        foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(full,operation);
     }
 
     /// <summary>执行真实生成的候选、回读和 Excel 解析，核对项目范围与原事务。</summary>

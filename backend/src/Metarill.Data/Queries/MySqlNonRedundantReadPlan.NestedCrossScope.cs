@@ -1059,7 +1059,8 @@ public static partial class MySqlNonRedundantReadCompiler
             if(MultiCandidateParent is null)
                 return (exact||GlobalCrossTableTarget.PageJoinedConditionFields(catalog,root,page).Count>0)&&
                     GlobalMultipleRelationTarget.IsProjectPage(root,page,syntax,AllowsStoredExactCheckbox,allowExact:exact);
-            return MultiCandidateParent is {Logical:false}&&
+            // 精确字典的逻辑父已由真实级联层位证明，项目仍从字典自己的显式条件获取。
+            return (MultiCandidateParent is {Logical:false}||exact&&HasExactCandidateProjectIdentity(catalog,root,page))&&
                 (GlobalMultipleRelationTarget.IsProjectParentPage(root,page,syntax,AllowsStoredExactCheckbox,allowExact:exact)||
                     GlobalMultipleRelationTarget.IsStoredProjectParentPage(root,page,syntax,AllowsStoredExactCheckbox,
                         allowExact:exact));
