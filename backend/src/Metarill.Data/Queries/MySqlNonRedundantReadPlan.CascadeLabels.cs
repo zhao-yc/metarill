@@ -101,15 +101,19 @@ public static partial class MySqlNonRedundantReadCompiler
         if(!selfTreeFields.SetEquals(SelfTreeConditionFields(catalog,table,page,declared,selfTreeFields)))
             throw new NotSupportedException("固定自树范围缺少已声明的叶名。");
 
+        // 联接条件仍使用发布页，但带物理项目归属的精确业务行可以读取自己项目的树。
+        var exactProjectBusiness=global&&GlobalCrossTableTarget.DeclaresExactSingle(table,page)&&
+            HasExactProjectBusinessIdentity(table,page,declared);
         var bindings=crossFields.Count==0?[]:CrossMembershipBindings(catalog,table,page,crossFields);
         var plan=CompileRelationScope(catalog,table.Id,outputs,bindings,
             conditionFields.Concat(dependencies).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             deferCascadeNames:selfTreeFields.Count>0,singleTargets:singleTargets,conditionJoins:joinedFields,
             conditionSourcePage:joinedFields.Count>0?page:null,globalPageCondition:global&&joinedFields.Count>0,
             projectPageCondition:global&&joinedFields.Count>0&&
-                (GlobalCrossTableTarget.DeclaresExactSingle(table,page)&&HasExactProjectBusinessIdentity(table,page,declared)||
+                (exactProjectBusiness||
                     GlobalCrossTableTarget.IsProjectSinglePage(catalog,table,page,allowListPage:true)||
-                    GlobalCrossTableTarget.IsProjectListParentPage(catalog,table,page)));
+                    GlobalCrossTableTarget.IsProjectListParentPage(catalog,table,page)),
+            projectBusinessRows:exactProjectBusiness);
         foreach(var field in joinedFields)
         {
             plan.RequireScalarLabelOrigin(field);

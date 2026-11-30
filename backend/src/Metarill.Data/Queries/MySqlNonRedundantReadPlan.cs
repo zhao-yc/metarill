@@ -275,7 +275,8 @@ public static partial class MySqlNonRedundantReadCompiler
         IReadOnlyList<NonRedundantCrossTableScope> crossTables, IReadOnlyList<string>? dependencies, bool deferCascadeNames, bool scopedPhysicalCandidate = false,
         IReadOnlyList<RedundantSharedParentPlan>? candidateParents=null,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,
         IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets=null,IReadOnlyList<string>? storedConditionCaches=null,
-        IReadOnlySet<string>? conditionJoins=null,PageMetadata? conditionSourcePage=null,bool globalPageCondition=false,bool projectPageCondition=false)
+        IReadOnlySet<string>? conditionJoins=null,PageMetadata? conditionSourcePage=null,bool globalPageCondition=false,
+        bool projectPageCondition=false,bool projectBusinessRows=false)
     {
         ArgumentNullException.ThrowIfNull(crossTables);
         ArgumentNullException.ThrowIfNull(catalog); ArgumentNullException.ThrowIfNull(outputNames);
@@ -291,6 +292,7 @@ public static partial class MySqlNonRedundantReadCompiler
             ControlConditionJoins=conditionJoins??FrozenSet<string>.Empty,
             ConditionSourcePage=conditionSourcePage,
             GlobalCrossCandidate=globalPageCondition,MultiCandidateProjectScoped=projectPageCondition,
+            ExactProjectBusinessRows=projectBusinessRows,
             LockPublishedJoinScopes=conditionJoins is {Count:>0}||singleTargets is {Count:>0}
         };
         return builder.Compile(outputNames,dependencies??[]);

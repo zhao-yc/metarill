@@ -165,8 +165,11 @@ public static class GlobalCrossTableTarget
         var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
         var variableFields=syntax.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable))
             .Select(term=>term.Field).ToHashSet(StringComparer.Ordinal);
-        return PublishedJoinedFields(catalog,table,page,syntax.Fields.Where(field=>!variableFields.Contains(field)).ToArray(),
-            resolving,allowMultiPage:true);
+        // 旧元数据也可能给级联辅助名标记联接。此处只发现普通联接，级联由各自发布路径验证。
+        var joinedCandidates=columns.Where(column=>syntax.Fields.Contains(column.ColumnName)&&
+            !variableFields.Contains(column.ColumnName)&&!LogicalConditionField(table,columns,column,allowLogical:true,allowSelfTree:true))
+            .Select(column=>column.ColumnName).ToArray();
+        return PublishedJoinedFields(catalog,table,page,joinedCandidates,resolving,allowMultiPage:true);
     }
 
     private static IReadOnlySet<string> PublishedJoinedFields(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
@@ -402,8 +405,11 @@ public static class GlobalCrossTableTarget
             :MultiTargetParentScope.CompileGlobalPage(catalog,table,condition);
         if(parent is null||parent.Logical&&(!allowLogical||page.Extra.GetValueOrDefault("type").ToString()=="2"&&!allowExactSingle))return null;
         if(listParent||storedSelection&&parent.AdditionalTargets.Count>0)RequirePublishedSinglePage(catalog,table,page);
+        // 精确业务页的自树条件不改变物理父键。页面可以显式限定真实行项目为当前项目。
+        var exactTreeProject=tree&&allowExactSingle&&table.IsRongyu==0&&IsBusinessPage(page)&&
+            !parent.Logical&&parent.AdditionalTargets.All(scope=>!scope.Logical)&&HasExactSingleProjectScope(catalog,table,page);
         RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:cross||tree,allowMultiParent:true,
-            allowSelfTree:tree,allowExactSingle:allowExactSingle,allowStoredSingleParent:storedSelection,
+            allowSelfTree:tree,allowExactSingle:allowExactSingle,allowStoredProject:exactTreeProject,allowStoredSingleParent:storedSelection,
             allowPhysicalMultiParent:fixedParentPage||exactMulti&&projectMultiParent,publishedPhysicalParent:storedSelection?parent:null,
             joinedFields:joinedFields??(allowLogical?PageJoinedConditionFields(catalog,table,page):null));
         return parent;

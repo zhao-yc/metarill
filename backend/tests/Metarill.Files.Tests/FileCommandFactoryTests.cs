@@ -2427,9 +2427,11 @@ public sealed class FileCommandFactoryTests
     [InlineData("string","allowed",true,true,true,false,"flat",false,true,false,false,true)]
     [InlineData("int64","parent-exact-denied",true,false,true,true,"nested",true,true,false,false,true)]
     [InlineData("int64","outside-source-join",true,false,true,true,"nested",true,true,false,false,true)]
+    [InlineData("string","allowed",true,true,true,false,"flat",false,true,false,false,true,true)]
+    [InlineData("int64","outside-source-tree",true,false,true,true,"nested",true,true,false,false,true,true)]
     public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,
         bool implicitProject=false,bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,
-        bool exactParent=false,bool derivedParent=false,bool projectTreeParent=false,bool joinedParent=false)
+        bool exactParent=false,bool derivedParent=false,bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false)
     {
         const long recordId=71;
         const long fileId=81;
@@ -2495,6 +2497,7 @@ public sealed class FileCommandFactoryTests
             }
             if(controlUpper)listWhere=(listWhere.Length==0?"":listWhere+" AND ")+"division_id=@parentId";
             if(joinedParent)page.WhereSql+=" AND region_name <> '业务区外'";
+            if(sourceTreeCondition)page.WhereSql+=" AND tree_name <> '业务树外'";
             catalog.ConfigPageColumns.AddRange([
                 new(){Id="30232",ConfigPageId="302",ConfigColumnId="32",IsShow=1,YzProjectId="1"},
                 new(){Id="10118",ConfigPageId=page.Id,ConfigColumnId=foreign.Id,YzProjectId="1",
@@ -2516,6 +2519,13 @@ public sealed class FileCommandFactoryTests
 
         var registry=new FileMetadataContext([catalog]);
         var frozen=Assert.Single(registry.Catalogs);
+        if(sourceTreeCondition)
+        {
+            var publishedSource=frozen.ConfigTables.Single(item=>item.Id==source.Id);
+            var publishedPage=frozen.ConfigPages.Single(item=>item.Id==page.Id);
+            Assert.NotNull(FileReferenceScope.CompilePage(frozen,publishedSource,publishedPage).LogicalConditionPlan);
+            Assert.Contains("tree_name",NonRedundantReads.CompileGlobalExactSingleMatch(frozen,source.Id,page.Id,"tree_name").OutputTypes.Keys);
+        }
         var projection=Assert.IsType<NonRedundantReadPlan>(registry.DerivedExactPlan(frozen,
             frozen.ConfigPages.Single(item=>item.Id==page.Id),frozen.ConfigColumns.Single(item=>item.Id==field.Id)));
         var fields=new List<string>{"attachments","id","owner_id","yz_project_id"};
@@ -2534,7 +2544,7 @@ public sealed class FileCommandFactoryTests
         var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
         var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
         var upperUnavailable=scenario=="upper-page-denied";
-        var sourceJoinDenied=scenario=="outside-source-join";
+        var sourceConditionDenied=scenario is "outside-source-join" or "outside-source-tree";
         var parentUnavailable=upperUnavailable||scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control" or "outside-upper" or "outside-form" or "parent-exact-denied";
         if(globalParent)
         {
@@ -2580,6 +2590,7 @@ public sealed class FileCommandFactoryTests
                     Assert.Contains(parameters,parameter=>Equals(parameter.Value,"实际区域页"));
                     Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"默认区域页"));
                 }
+                if(sourceTreeCondition)AssertSourceTreeCondition(command);
                 if(hasUpper)
                 {
                     Assert.Contains("FROM `file_exact_leaf_division`",command.CommandText);
@@ -2646,8 +2657,9 @@ public sealed class FileCommandFactoryTests
                     Assert.Contains("实际区域页",values);
                     Assert.DoesNotContain("默认区域页",values);
                     Assert.Contains(actor.StoreId,values);
+                    if(sourceTreeCondition)AssertSourceTreeCondition(command);
                     Assert.Equal(syncing,sql.EndsWith("FOR SHARE",StringComparison.Ordinal));
-                    return sourceJoinDenied?data.CreateDataReader():Row(("id",recordId));
+                    return sourceConditionDenied?data.CreateDataReader():Row(("id",recordId));
                 }
                 var exact=sql.Contains("WITH RECURSIVE",StringComparison.Ordinal);
                 var includeRow=true;
@@ -2740,12 +2752,21 @@ public sealed class FileCommandFactoryTests
             parentId.ToString(System.Globalization.CultureInfo.InvariantCulture),field.ColumnName,["81"]);
         if(allowed)await service.SynchronizeReferencesAsync(request);
         else await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request));
-        Assert.Equal(sourceJoinDenied?0:parentUnavailable?1:2,scopeReads);
+        Assert.Equal(sourceConditionDenied?0:parentUnavailable?1:2,scopeReads);
         Assert.Equal(joinedParent?(parentUnavailable?1:2):0,joinedScopeReads);
-        Assert.Equal(upperUnavailable?0:scenario=="leaf-denied"||sourceJoinDenied?1:2,parents);
-        Assert.Equal(hasUpper?(sourceJoinDenied?1:2):0,upperReads);
+        Assert.Equal(upperUnavailable?0:scenario=="leaf-denied"||sourceConditionDenied?1:2,parents);
+        Assert.Equal(hasUpper?(sourceConditionDenied?1:2):0,upperReads);
         Assert.Equal(allowed?1:0,writes);
         Assert.Equal(allowed?0:1,provider.Last!.Rollbacks);
+
+        // 页面固定条件须从当前项目的真实树节点取叶名，不能退回缓存或其它项目的树。
+        static void AssertSourceTreeCondition(DbCommand command)
+        {
+            Assert.Contains("WITH RECURSIVE",command.CommandText);
+            Assert.Contains("`file_exact_leaf_country`",command.CommandText);
+            Assert.Contains(".`yz_project_id`=@project_scope_number",command.CommandText);
+            Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"业务树外"));
+        }
 
         void AssertListScope(DbCommand command)
         {

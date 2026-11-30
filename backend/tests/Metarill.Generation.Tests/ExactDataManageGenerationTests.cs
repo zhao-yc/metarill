@@ -125,18 +125,21 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(false,true,true,"nested",true,true,true)]
     [InlineData(true,true,false,"flat",false,true,false,true)]
     [InlineData(false,true,true,"nested",true,true,false,true)]
+    [InlineData(true,true,false,"flat",false,true,false,true,true)]
+    [InlineData(false,true,true,"nested",true,true,false,true,true)]
     public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject,
         bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false,
-        bool projectTreeParent=false,bool joinedParent=false) =>
+        bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false) =>
         RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,
             globalParent:true,implicitProject:implicitProject,parentControl:parentControl,parentUpper:parentUpper,formSlot:formSlot,
-            controlUpper:controlUpper,exactParent:exactParent,projectTreeParent:projectTreeParent,joinedParent:joinedParent);
+            controlUpper:controlUpper,exactParent:exactParent,projectTreeParent:projectTreeParent,joinedParent:joinedParent,
+            sourceTreeCondition:sourceTreeCondition);
 
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
         bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,
         bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false,
-        bool projectTreeParent=false,bool joinedParent=false)
+        bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -222,6 +225,7 @@ public sealed class ExactDataManageGenerationTests
             foreach(var sourcePage in sourcePages)
             {
                 if(!implicitProject)sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+                if(sourceTreeCondition)sourcePage.WhereSql+=" AND tree_name <> '业务树外'";
                 if(joinedParent)
                 {
                     sourcePage.WhereSql+=" AND region_name <> '业务区外'";
