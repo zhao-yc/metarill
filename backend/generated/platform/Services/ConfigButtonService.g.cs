@@ -459,6 +459,7 @@ break; }
         if(operation is not ("update" or "delete" or "copy"))throw new UnauthorizedAccessException("操作不属于当前已发布页面。");
         if(authorization.RequireActor()!=actor)throw new UnauthorizedAccessException("记录身份与当前真实身份不一致。");
         authorization.RequirePagePermission("7097193256583168",operation);
+        if(!long.TryParse(parentId,NumberStyles.Integer,CultureInfo.InvariantCulture,out _))throw new ArgumentException("当前页面要求有效的整数 parentId。");
         if(operation=="copy")
         {
             return await session.InReadSnapshotAsync<global::Metarill.Platform.Generated.Entities.ConfigButton?>(async () =>

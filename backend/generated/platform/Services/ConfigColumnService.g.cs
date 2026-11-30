@@ -190,6 +190,7 @@ public partial class ConfigColumnService
         if(operation is not ("update" or "delete"))throw new UnauthorizedAccessException("操作不属于当前已发布页面。");
         if(authorization.RequireActor()!=actor)throw new UnauthorizedAccessException("记录身份与当前真实身份不一致。");
         authorization.RequirePagePermission("6217715532627968",operation);
+        if(!long.TryParse(parentId,NumberStyles.Integer,CultureInfo.InvariantCulture,out _))throw new ArgumentException("当前页面要求有效的整数 parentId。");
         return await Scope6217715532627968(actor,parentId).Where(row=>row.Id==id).FirstAsync(cancellationToken);
     }
     /// <summary>导出复用列表范围和固定列；关系名称另经真实授权和与候选相同的父范围读取。</summary>

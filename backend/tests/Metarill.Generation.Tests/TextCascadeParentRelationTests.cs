@@ -103,6 +103,7 @@ public sealed class TextCascadeParentRelationTests
     public async Task Text_parent_with_independent_relations_compiles_original_pages(int redundant, string import, string export)
     {
         var catalog=Catalog(redundant,import,export);
+        catalog.ConfigPages.Single(page=>page.Id=="201").IsDelete=1;
         var model=GenerationModel.Create(catalog,"Example.TextParentRelations");
         var table=model.Tables.Single(item=>item.Source.Id=="2");
         var page=Assert.Single(table.Pages);
@@ -121,6 +122,9 @@ public sealed class TextCascadeParentRelationTests
             var parentReader=redundant==0?"LogicalParentId201(parentId)":"SharedR1ParentKey201(parentId)";
             Assert.Contains($"PathByKeyAsync(0,{parentReader}",service);
             Assert.DoesNotContain("out var sourceParentKey",service);
+            // 同一发布页的 Agent 删除沿用文本父范围，不能先把业务键解释为普通整数。
+            Assert.Contains("ReadAgentRecord201Async(",service);
+            Assert.DoesNotContain("当前页面要求有效的整数 parentId。",service);
             Assert.Contains("CrossExcelResolve201_25Async",service);
             Assert.Contains("ImportMulti201_704",service);
             Assert.Contains("ImportCheckbox201_706",service);

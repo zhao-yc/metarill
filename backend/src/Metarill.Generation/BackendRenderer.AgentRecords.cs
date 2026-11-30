@@ -15,6 +15,18 @@ internal static partial class BackendRenderer
         page.Source.IsCopy==1&&page.Scopes.Any(scope=>scope.Source=="parent"&&
             !NonRedundantCrossParentCompilation.Managed(model,table,page,scope.Column));
 
+    /// <summary>提前检查普通父范围使用的整数位宽。逻辑级联和已发布文本业务键仍由原范围验证。</summary>
+    private static string AgentParentInputCheck(GenerationModel model,TableModel table,PageModel page)
+    {
+        var columns=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column)
+            .Where(column=>!NonRedundantCrossParentCompilation.Managed(model,table,page,column)&&
+                !SharedRedundantParentCompilation.IsText(model,table,page,column)).ToArray();
+        if(columns.Length==0)return "";
+        // 多字段共用 parentId，必须适配最窄的物理列。字符串存储的普通父键仍按长整数解释。
+        var integerType=columns.Any(column=>column.Type=="int?")?"int":"long";
+        return $"        if(!{integerType}.TryParse(parentId,NumberStyles.Integer,CultureInfo.InvariantCulture,out _))throw new ArgumentException(\"当前页面要求有效的整数 parentId。\");{Environment.NewLine}";
+    }
+
     /// <summary>预检可识别正常的父范围拒绝。写事务保留原异常，查询失败继续由宿主处理。</summary>
     internal static string ParentScopeFailure(string messageLiteral,string locking)
     {
@@ -45,7 +57,8 @@ internal static partial class BackendRenderer
             .AppendLine("        ValidateActor(actor);if(id<=0)throw new ArgumentException(\"记录标识无效。\");")
             .AppendLine($"        if(operation is not ({string.Join(" or ",operations.Select(Literal))}))throw new UnauthorizedAccessException(\"操作不属于当前已发布页面。\");")
             .AppendLine("        if(authorization.RequireActor()!=actor)throw new UnauthorizedAccessException(\"记录身份与当前真实身份不一致。\");")
-            .AppendLine($"        authorization.RequirePagePermission({Literal(suffix)},operation);");
+            .AppendLine($"        authorization.RequirePagePermission({Literal(suffix)},operation);")
+            .Append(AgentParentInputCheck(model,table,page));
         // 父字典与子记录使用同一只读快照，命中子记录外键也不能替代实际父页授权。
         if(validatesParent||validatesCopyParent)
         {

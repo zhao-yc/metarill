@@ -13,11 +13,12 @@ namespace Metarill.Generation.Tests;
 public sealed class AgentRecordWriteGenerationTests
 {
     /// <summary>三种范围对每个实际写操作读取原记录，不索取query权限，也不在预检阶段获取写锁。</summary>
-    [Theory][InlineData(false,false)][InlineData(true,false)][InlineData(true,true)][InlineData(false,false,true)]
-    public async Task Generated_record_precheck_uses_operation_scope_and_parameterized_original_id(bool nonredundant,bool derived,bool storedParent=false)
+    [Theory][InlineData(false,false)][InlineData(true,false)][InlineData(true,true)]
+    [InlineData(false,false,"int64")][InlineData(false,false,"int32")]
+    public async Task Generated_record_precheck_uses_operation_scope_and_parameterized_original_id(bool nonredundant,bool derived,string? storedParent=null)
     {
         var catalog=ExactDataManageGenerationTests.Catalog(nonredundant);var page=catalog.ConfigPages.Single(page=>page.Id=="101");
-        if(storedParent)AddOrdinaryParent(catalog,page);
+        if(storedParent is not null)AddOrdinaryParent(catalog,page,storedParent);
         // 三个操作明确开启；不依赖其它夹具将来调整的默认按钮设置。
         page.Extra["isUpdate"]=JsonSerializer.SerializeToElement(1);page.IsDelete=1;page.IsCopy=1;
         if(derived)
@@ -43,7 +44,7 @@ public sealed class AgentRecordWriteGenerationTests
             Assert.Equal(catalog.YzProjectId,marker.ProjectId);Assert.Equal(table.Source.Id,marker.TableId);Assert.Equal(serviceType,marker.ServiceType);Assert.Equal(entity,marker.EntityType);Assert.Equal("ReadAgentRecord101Async",marker.ReadMethod);
             var mapper=Activator.CreateInstance(assembly.GetType(model.Namespace+".Generated.Mappers."+table.Name+"Mapper",true)!,session)!;
             var service=Activator.CreateInstance(serviceType,[session,mapper,new SnowflakeIdGenerator(946),Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),authorization])!;
-            var reader=serviceType.GetMethod(marker.ReadMethod)!;var hasParent=nonredundant||storedParent;
+            var reader=serviceType.GetMethod(marker.ReadMethod)!;var hasParent=nonredundant||storedParent is not null;
             var parent=hasParent?"71":null;const long id=9007199254740993;
             var parentTable=nonredundant?"mt_exact_nr_group":"customer_group";
             string? sql=null;object?[] parameters=[];var commands=0;IsolationLevel? capturedIsolation=null;
@@ -56,12 +57,24 @@ public sealed class AgentRecordWriteGenerationTests
                 capturedIsolation=session.CurrentTransaction?.IsolationLevel;
                 throw new CapturedSql();
             };
-            Task Read(string operation,long key=id,RuntimeActor? requested=null)=>(Task)reader.Invoke(service,[key,parent,operation,requested??actor,authorization,CancellationToken.None])!;
+            Task Read(string operation,long key=id,RuntimeActor? requested=null,string? requestedParent=null)=>(Task)reader.Invoke(service,[key,requestedParent??parent,operation,requested??actor,authorization,CancellationToken.None])!;
             foreach(var operation in new[]{"update","delete","copy"})
             {
                 authorization.Operation=operation;authorization.LastScope="";
                 var before=commands;
-                await Assert.ThrowsAsync<CapturedSql>(()=>Read(operation));
+                var rollbacks=transport.Rollbacks;
+                if(hasParent)
+                {
+                    await Assert.ThrowsAsync<ArgumentException>(()=>Read(operation,requestedParent:"bad-id"));
+                    await Assert.ThrowsAsync<ArgumentException>(()=>Read(operation,requestedParent:"9223372036854775808"));
+                    if(storedParent=="int32")
+                        await Assert.ThrowsAsync<ArgumentException>(()=>Read(operation,requestedParent:"2147483648"));
+                    Assert.Equal(before,commands);
+                    Assert.Equal(rollbacks,transport.Rollbacks);
+                    Assert.Equal("",authorization.LastScope);
+                }
+                // 合法的旧整数格式继续交给原查询绑定，父记录查验仍使用真实主键。
+                await Assert.ThrowsAsync<CapturedSql>(()=>Read(operation,requestedParent:storedParent is null?null:" +071 "));
                 Assert.Equal(before+1,commands);
                 Assert.NotNull(sql);
                 if(hasParent&&operation=="copy")
@@ -85,22 +98,23 @@ public sealed class AgentRecordWriteGenerationTests
                 Assert.DoesNotContain("9007199254740993",sql);Assert.DoesNotContain("只允许甲",sql);Assert.Contains("IS NOT NULL",sql,StringComparison.OrdinalIgnoreCase);Assert.Contains("`delete_no`",sql);Assert.DoesNotContain("FOR UPDATE",sql,StringComparison.OrdinalIgnoreCase);
                 foreach(var(column,_)in FixedPageQueryCompilation.For(table,table.Pages.Single(value=>value.Source.Id=="101")).IdentityScopes)Assert.Contains("`"+column.Source.ColumnName+"`",sql);
                 if(derived)Assert.Contains("EXISTS",sql);if(nonredundant)Assert.Contains("71",parameters);
+                if(storedParent is not null)Assert.Contains(" +071 ",parameters);
             }
             var count=commands;await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Read("query"));await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Read("update",requested:actor with{AccountId=9}));await Assert.ThrowsAsync<ArgumentException>(()=>Read("update",key:0));
-            authorization.Allow=false;await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Read("copy"));Assert.Equal(count,commands);
+            authorization.Allow=false;await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Read("copy",requestedParent:"bad-id"));Assert.Equal(count,commands);
         }
         finally{if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
     /// <summary>普通冗余项目的复制页也使用真实项目父键。</summary>
-    private static void AddOrdinaryParent(MetadataCatalog catalog,PageMetadata page)
+    private static void AddOrdinaryParent(MetadataCatalog catalog,PageMetadata page,string logicalType)
     {
         catalog.ConfigTables.Add(new(){Id="3",TableName="customer_group",YzProjectId=catalog.YzProjectId});
         catalog.ConfigColumns.AddRange([
             new(){Id="31",ConfigTableId="3",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
             new(){Id="32",ConfigTableId="3",ColumnName="yz_project_id",LogicalType="int64"},
             new(){Id="33",ConfigTableId="3",ColumnName="delete_no",LogicalType="datetime"},
-            new(){Id="19",ConfigTableId="1",ColumnName="group_id",LogicalType="int64",LinkConfigTableId="3"}
+            new(){Id="19",ConfigTableId="1",ColumnName="group_id",LogicalType=logicalType,LinkConfigTableId="3"}
         ]);
         page.WhereSql+=" AND group_id=@parent_id";
     }
