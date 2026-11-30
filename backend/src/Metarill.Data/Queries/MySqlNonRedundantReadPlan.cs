@@ -62,9 +62,9 @@ public sealed class MySqlNonRedundantReadPlan
         }
     }
     /// <summary>父页计划按实际来源 List 追加已证明的固定条件，账号值继续延迟到认证后绑定。</summary>
-    internal MySqlNonRedundantReadPlan WithPublishedListCondition(FixedConditionSqlPlan condition)
+    internal MySqlNonRedundantReadPlan WithPublishedListCondition(FixedConditionSqlPlan condition,string parameterPrefix="mt_parent_list")
     {
-        var clause=condition.RenderAccountProjection(new MySqlDatabaseProvider(),"mt_parent_list",Expression);
+        var clause=condition.RenderAccountProjection(new MySqlDatabaseProvider(),parameterPrefix,Expression);
         return new(this,Outputs.ToArray(),listCondition:clause);
     }
     /// <summary>缓存传播只读取稳定主键和本次允许的输出，未知字段不能变成新的读取权限。</summary>
@@ -193,7 +193,8 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>全局候选页面由生成的固定树图补齐显示路径，单值候选仍直接读取标量。</summary>
     internal static MySqlNonRedundantReadPlan CompileGlobalCandidate(MetadataCatalog catalog,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string>? dependencies,bool deferCascadeNames,
-        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleCandidate=false,bool useStoredGlobalParent=false)
+        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleCandidate=false,bool useStoredGlobalParent=false,
+        string rootAlias="b",string aliasPrefix="r")
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(outputs);
@@ -206,14 +207,17 @@ public static partial class MySqlNonRedundantReadCompiler
         var table=catalog.ConfigTables.Single(item=>item.Id==tableId);
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
         if(!exactSingleCandidate&&GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page).Count>0)
-            return CompileCrossPageCandidate(catalog,tableId,pageId,outputs,dependencies??[],singleTargets:singleTargets);
+            return CompileCrossPageCandidate(catalog,tableId,pageId,outputs,dependencies??[],
+                rootAlias:rootAlias,aliasPrefix:aliasPrefix,singleTargets:singleTargets);
         if(table.IsRongyu==0&&!exactSingleCandidate&&pageType!="2"&&GlobalCrossTableTarget.SingleParent(catalog,table,page) is not null)
-            return CompileCrossPageCandidate(catalog,tableId,pageId,outputs,dependencies??[],accountParentPageType:pageType,singleTargets:singleTargets);
+            return CompileCrossPageCandidate(catalog,tableId,pageId,outputs,dependencies??[],
+                rootAlias:rootAlias,aliasPrefix:aliasPrefix,accountParentPageType:pageType,singleTargets:singleTargets);
         // 冗余单值候选绑定实际发布页的项目和账号条件，回显及 Excel 共用该范围。
         var storedSingle=table.IsRongyu==1&&!exactSingleCandidate&&!deferCascadeNames&&
             (pageType=="1"||GlobalCrossTableTarget.IsProjectSinglePage(catalog,table,page,allowListPage:true)||
                 GlobalCrossTableTarget.IsListParentPage(catalog,table,page));
-        var builder=new Builder(catalog,tableId,candidatePage:page,deferCascadeNames:deferCascadeNames,exactSingleCandidate:exactSingleCandidate,
+        var builder=new Builder(catalog,tableId,rootAlias:rootAlias,aliasPrefix:aliasPrefix,candidatePage:page,
+            deferCascadeNames:deferCascadeNames,exactSingleCandidate:exactSingleCandidate,
             accountPhysicalCandidate:storedSingle,globalCandidate:table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table))
         {
             ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),

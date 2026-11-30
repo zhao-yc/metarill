@@ -113,13 +113,14 @@ public sealed class ExactDataManageGenerationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject) =>
+    [InlineData(true,true)]
+    public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package(bool implicitProject,bool parentControl=false) =>
         RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,
-            globalParent:true,implicitProject:implicitProject);
+            globalParent:true,implicitProject:implicitProject,parentControl:parentControl);
 
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
-        bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false)
+        bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,bool parentControl=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -164,6 +165,8 @@ public sealed class ExactDataManageGenerationTests
             var foreign=catalog.ConfigColumns.Single(item=>item.Id=="28");
             foreign.ControlKind="List";
             foreign.ControlDetail="""{"tableId":"4","pageId":"401","nameField":"name"}""";
+            if(parentControl)catalog.ConfigColumns.Add(new(){Id="45",ConfigTableId=owner.Id,ColumnName="manager_id",
+                LogicalType="int64",YzProjectId=catalog.YzProjectId});
             foreach(var (id,where) in new[]{("401","name='默认父页'"),("402","name='当前父页'")})
             {
                 catalog.ConfigPages.Add(new(){Id=id,ConfigTableId=owner.Id,YzProjectId=catalog.YzProjectId,YzAdminTypeId="5",WhereSql=where});
@@ -174,7 +177,9 @@ public sealed class ExactDataManageGenerationTests
             {
                 if(!implicitProject)sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
                 catalog.ConfigPageColumns.Single(item=>item.ConfigColumnId==foreign.Id&&item.ConfigPageId==sourcePage.Id)
-                    .Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"402"}""");
+                    .Extra["controlDetail"]=JsonSerializer.SerializeToElement(parentControl
+                        ?"""{"pageId":"402","whereSql":"manager_id=@current_yz_manager_id AND name <> '下拉排除'"}"""
+                        :"""{"pageId":"402"}""");
                 Assert.Equal("402",GlobalSingleRelationTarget.Require(catalog,catalog.ConfigTables.Single(item=>item.Id=="2"),
                     foreign,owner,sourcePage).Page.Id);
                 Assert.Equal("402",NonRedundantReads.MultiGlobalParentPageId(catalog,"2",sourcePage.Id));
@@ -216,6 +221,12 @@ public sealed class ExactDataManageGenerationTests
             {
                 Assert.Contains("<yzp-file-library v-model='entity.attachments'",view);
                 Assert.Contains("attachments",code);
+                if(parentControl)
+                {
+                    Assert.Contains("CandidateReadPlan201.BindAccount(actor)",code);
+                    Assert.Contains("ExportReadPlan201.BindAccount(actor)",code);
+                    Assert.Contains("ExportReadPlan202.BindAccount(actor)",code);
+                }
                 return;
             }
 

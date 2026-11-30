@@ -500,7 +500,7 @@ public static partial class MySqlNonRedundantReadCompiler
     private static (MySqlNonRedundantReadPlan Read,FixedConditionSqlPlan Condition) CompileListScopedGlobalParent(
         MetadataCatalog catalog,TableMetadata parent,PageMetadata published,FixedConditionPlan list,
         IReadOnlyDictionary<string,ColumnMetadata>? forms=null,IEnumerable<string>? additionalFields=null,
-        MultiTargetParentScope? pageUpper=null,string? exactField=null)
+        MultiTargetParentScope? pageUpper=null,string? exactField=null,string rootAlias="b",string aliasPrefix="r")
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,parent);
         var columns=RelationStorageColumns.Expand(parent,catalog.ConfigColumns.Where(column=>column.ConfigTableId==parent.Id));
@@ -531,13 +531,15 @@ public static partial class MySqlNonRedundantReadCompiler
         var plan=exactField is not null
             ?parent.IsRongyu==0
                 ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],usedFields.Append(exactField).Distinct(StringComparer.Ordinal).ToArray(),
-                    listFields:derived?list.Fields:null,globalExactSingle:true,useStoredGlobalParent:pageUpper is not null)
+                    rootAlias:rootAlias,aliasPrefix:aliasPrefix,listFields:derived?list.Fields:null,globalExactSingle:true,
+                    useStoredGlobalParent:pageUpper is not null)
                 :CompileGlobalCandidate(catalog,parent.Id,published.Id,["id"],usedFields.Append(exactField).Distinct(StringComparer.Ordinal).ToArray(),
-                    deferCascadeNames:false,exactSingleCandidate:true,useStoredGlobalParent:pageUpper is not null)
+                    deferCascadeNames:false,exactSingleCandidate:true,useStoredGlobalParent:pageUpper is not null,
+                    rootAlias:rootAlias,aliasPrefix:aliasPrefix)
             :derived
             ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],dependencies,listFields:list.Fields,
-                useStoredGlobalParent:pageUpper is not null)
-            :CompileMultiParentPage(catalog,parent,published,"b","r",null,false,
+                rootAlias:rootAlias,aliasPrefix:aliasPrefix,useStoredGlobalParent:pageUpper is not null)
+            :CompileMultiParentPage(catalog,parent,published,rootAlias,aliasPrefix,null,false,
                 conditionFields:usedFields,
                 useStoredGlobalParent:pageUpper is not null);
         return (plan,FixedConditionSqlPlan.Compile(list,types));
@@ -915,7 +917,21 @@ public static partial class MySqlNonRedundantReadCompiler
             var targetPage=SelectedMultiPage??MultiCandidatePage??throw new InvalidOperationException("缺少目标父范围的实际发布页。");
             var (table,published)=PublishedMultiGlobalParent(catalog,root.Id,targetPage.Id);
             var alias=aliasPrefix+"global_parent";
-            var plan=BindPhysicalGlobalParentPage(table,published,alias,cascadeCacheOwner);
+            FixedConditionPlan? list=null;
+            // 精确业务页与附件点查使用同一发布条件。依赖来源表单或上级的控件仍由原上下文入口绑定。
+            if(ExactProjectBusinessRows&&parent.Target.ControlKind=="List"&&
+                IsIndependentGlobalSingleParent(catalog,root,targetPage,parent,null,
+                    allowRowProject:IsPublishedProjectSingleParent(catalog,table,published))&&
+                GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,published) is null)
+            {
+                var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,root,parent.Target,table,targetPage);
+                if(control.Terms.Count>0&&control.Variables.All(AccountConditionVariables.IsSupported))
+                {
+                    RequireGlobalListParentPage(catalog,root,targetPage,parent,published);
+                    list=control;
+                }
+            }
+            var plan=BindPhysicalGlobalParentPage(table,published,alias,cascadeCacheOwner,list);
             Use(root,parent.Target);Touch(rootAlias,parent.Target.ColumnName);
             var key=alias+".`id`";
             var same=parent.Target.LogicalType=="string"?"BINARY CAST("+key+" AS CHAR)=BINARY ("+target+")":key+"="+target;
@@ -925,9 +941,16 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>单值和多值共用全局父页编译，保留条件参数、物理字段及实际归属依赖。</summary>
-        private MySqlNonRedundantReadPlan BindPhysicalGlobalParentPage(TableMetadata table,PageMetadata page,string alias,CascadeCacheOwner? owner)
+        private MySqlNonRedundantReadPlan BindPhysicalGlobalParentPage(TableMetadata table,PageMetadata page,string alias,
+            CascadeCacheOwner? owner,FixedConditionPlan? list=null)
         {
-            var plan=CompileMultiParentPage(catalog,table,page,alias,alias+"_",owner,trackReverse);
+            MySqlNonRedundantReadPlan plan;
+            if(list is null)plan=CompileMultiParentPage(catalog,table,page,alias,alias+"_",owner,trackReverse);
+            else
+            {
+                var (read,condition)=CompileListScopedGlobalParent(catalog,table,page,list,rootAlias:alias,aliasPrefix:alias+"_");
+                plan=read.WithPublishedListCondition(condition,ConditionParameterPrefix("mt_parent_list_"+alias));
+            }
             scopedGlobalCrossTarget=true;
             plan.CopyParametersTo(crossConstants);
             cascadeLabelPages.Add(page.Id);

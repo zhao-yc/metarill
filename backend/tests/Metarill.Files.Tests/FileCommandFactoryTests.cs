@@ -2408,7 +2408,10 @@ public sealed class FileCommandFactoryTests
     [InlineData("int64","outside-parent-page",true)]
     [InlineData("string","allowed",true,true)]
     [InlineData("int64","outside-parent-page",true,true)]
-    public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,bool implicitProject=false)
+    [InlineData("string","allowed",true,true,true)]
+    [InlineData("int64","outside-parent-control",true,false,true)]
+    public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,
+        bool implicitProject=false,bool parentControl=false)
     {
         const long recordId=71;
         const long fileId=81;
@@ -2446,12 +2449,16 @@ public sealed class FileCommandFactoryTests
             var foreign=catalog.ConfigColumns.Single(item=>item.Id=="18");
             foreign.ControlKind="List";
             foreign.ControlDetail="""{"tableId":"3","pageId":"301","nameField":"name"}""";
+            if(parentControl)catalog.ConfigColumns.Add(new(){Id="38",ConfigTableId=parent.Id,ColumnName="manager_id",
+                LogicalType="int64",YzProjectId="1"});
             catalog.ConfigPages.Single(item=>item.Id=="301").WhereSql="name='默认父页'";
             catalog.ConfigPages.Add(new(){Id="302",ConfigTableId="3",YzProjectId="1",YzAdminTypeId=admin.Id,WhereSql="name='当前父页'"});
             catalog.ConfigPageColumns.AddRange([
                 new(){Id="30232",ConfigPageId="302",ConfigColumnId="32",IsShow=1,YzProjectId="1"},
                 new(){Id="10118",ConfigPageId=page.Id,ConfigColumnId=foreign.Id,YzProjectId="1",
-                    Extra=new(){["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement("""{"pageId":"302"}""")}}
+                    Extra=new(){["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(parentControl
+                        ?"""{"pageId":"302","whereSql":"manager_id=@current_yz_manager_id AND name <> '下拉排除'"}"""
+                        :"""{"pageId":"302"}""")}}
             ]);
             if(implicitProject)
             {
@@ -2480,7 +2487,7 @@ public sealed class FileCommandFactoryTests
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
         var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
-        var parentUnavailable=scenario is "parent-deleted" or "outside-parent-page";
+        var parentUnavailable=scenario is "parent-deleted" or "outside-parent-page" or "outside-parent-control";
         if(globalParent)
         {
             var read=NonRedundantReads.CompileGlobalExactSingleCandidate(frozen,source.Id,page.Id,["id","attachments"],["owner_id"],
@@ -2495,6 +2502,7 @@ public sealed class FileCommandFactoryTests
                 var parameters=command.Parameters.Cast<DbParameter>().ToArray();
                 Assert.Contains(parameters,parameter=>Equals(parameter.Value,"当前父页"));
                 Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"默认父页"));
+                if(parentControl)AssertListScope(command);
                 return new DataTable().CreateDataReader();
             };
             var parentFilter=type=="string"?FixedReadFilter.ForTextParent("owner_id",parentId.ToString(System.Globalization.CultureInfo.InvariantCulture)):
@@ -2562,6 +2570,14 @@ public sealed class FileCommandFactoryTests
                 if(includeRow)data.Rows.Add(recordId,type=="string"?"1":(object)1L,
                     type=="string"?parentId.ToString(System.Globalization.CultureInfo.InvariantCulture):(object)parentId,"[\"81\"]");
             }
+            else if(parentControl&&sql.Contains("FROM `file_exact_leaf_area`",StringComparison.Ordinal))
+            {
+                parents++;
+                Assert.Equal(syncing,sql.EndsWith("FOR SHARE",StringComparison.Ordinal));
+                AssertListScope(command);
+                data.Columns.Add("id",typeof(long));
+                if(!parentUnavailable)data.Rows.Add(parentId);
+            }
             else if(sql.Contains("FROM `yz_file_library`",StringComparison.Ordinal))
             {
                 Assert.True(syncing);
@@ -2596,6 +2612,15 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(scenario=="leaf-denied"?1:2,parents);
         Assert.Equal(allowed?1:0,writes);
         Assert.Equal(allowed?0:1,provider.Last!.Rollbacks);
+
+        void AssertListScope(DbCommand command)
+        {
+            Assert.Contains(".`manager_id`=@",command.CommandText);
+            Assert.DoesNotContain("下拉排除",command.CommandText);
+            var parameters=command.Parameters.Cast<DbParameter>().ToArray();
+            Assert.Contains(parameters,parameter=>Equals(parameter.Value,actor.AccountId));
+            Assert.Contains(parameters,parameter=>Equals(parameter.Value,"下拉排除"));
+        }
     }
 
     /// <summary>原附件更新校验对物理和联接TIME字段使用原写事务及有类型的微秒参数。</summary>
