@@ -699,6 +699,8 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(true,true,true,true,"string",true,false,"int64")]
     [InlineData(true,false,false,false,"string",true,false,"string",null,true)]
     [InlineData(true,true,true,true,"string",true,false,"int64",null,true)]
+    [InlineData(false,false,false,false,"string",true,false,"string",null,true)]
+    [InlineData(false,true,true,false,"string",true,false,"int64",null,true)]
     public async Task Fixed_cascade_condition_checks_every_self_tree_node(bool global,bool derivedName,bool cache=false,bool globalSource=false,string nameKind="string",bool selfTreeCondition=false,bool globalSelection=false,string? businessKey=null,string? innerKey=null,bool joinedCondition=false)
     {
         const string ns="Example.FixedSelfTreeNode";
@@ -793,7 +795,7 @@ public sealed class NonRedundantSelfTreeTests
             }
             catalog.ConfigPageColumns.Add(new(){Id="201211",ConfigPageId="201",ConfigColumnId="211",IsShow=1,IsEdit=0});
         }
-        if(joinedCondition)PublishTreeJoinedCondition(catalog,targetPage);
+        if(joinedCondition)PublishTreeJoinedCondition(catalog,targetPage,global);
         RedundantMultiNameCacheTests.Published(catalog);
         var model=GenerationModel.Create(catalog,ns);
         var consumer=model.Tables.Single(table=>table.Source.Id=="9");
@@ -862,6 +864,12 @@ public sealed class NonRedundantSelfTreeTests
                     var fields=Assert.IsAssignableFrom<IReadOnlyDictionary<string,IReadOnlySet<string>>>(
                         company.GetType().GetProperty("Outputs")!.GetValue(company));
                     Assert.Contains("availability",fields["node_name"]);
+                    if(!global)
+                    {
+                        Assert.Contains("is_listed",fields["node_name"]);
+                        Assert.Contains(".`merchant_id`",label);
+                        Assert.Contains(".`yz_project_id`",label);
+                    }
                 }
                 var targetService=await File.ReadAllTextAsync(Path.Combine(generated,"Services/ScopedTreeSourceService.g.cs"));
                 Assert.Contains("[\"node_business_key\"] = entity.NodeBusinessKey",targetService);
@@ -896,6 +904,11 @@ public sealed class NonRedundantSelfTreeTests
                 {
                     Assert.True(sql.Split(".`availability`",StringSplitOptions.None).Length>=3);
                     Assert.Contains(".`availability`",ReadScope(candidate));
+                    if(!global)
+                    {
+                        Assert.Contains(".`is_listed`",sql);
+                        Assert.Contains(".`yz_project_id`",ReadScope(candidate));
+                    }
                 }
                 Assert.DoesNotContain("限制节点",sql);
                 if(global)
@@ -934,11 +947,21 @@ public sealed class NonRedundantSelfTreeTests
     }
 
     /// <summary>增加独立联表条件，区分原树叶名和实际附加筛选来源。</summary>
-    private static void PublishTreeJoinedCondition(MetadataCatalog catalog,PageMetadata page)
+    private static void PublishTreeJoinedCondition(MetadataCatalog catalog,PageMetadata page,bool global)
     {
-        catalog.ConfigTables.Add(new(){Id="8",TableName="scoped_tree_company",IsRongyu=1,
-            Extra=new(){["scopeKind"]=JsonSerializer.SerializeToElement("global")}});
-        catalog.ConfigPages.Add(new(){Id="801",ConfigTableId="8",Name="附加字典"});
+        var dictionary=new TableMetadata{Id="8",TableName="scoped_tree_company",IsRongyu=1};
+        var dictionaryPage=new PageMetadata{Id="801",ConfigTableId="8",Name="附加字典"};
+        if(global)dictionary.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        else
+        {
+            dictionaryPage.WhereSql="yz_project_id=@current_yz_project_id AND is_listed=1";
+            catalog.ConfigColumns.AddRange([
+                new(){Id="8014",ConfigTableId="8",ColumnName="yz_project_id",LogicalType="int64"},
+                new(){Id="8015",ConfigTableId="8",ColumnName="is_listed",LogicalType="int32"}
+            ]);
+        }
+        catalog.ConfigTables.Add(dictionary);
+        catalog.ConfigPages.Add(dictionaryPage);
         catalog.ConfigColumns.AddRange([
             new(){Id="8011",ConfigTableId="8",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
             new(){Id="8012",ConfigTableId="8",ColumnName="name",LogicalType="string"},

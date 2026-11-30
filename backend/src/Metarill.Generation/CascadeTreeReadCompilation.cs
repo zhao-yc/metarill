@@ -104,7 +104,7 @@ internal static class CascadeTreeReadCompilation
             if(target.Source.IsRongyu==0&&(targetPage.Scopes.Any(scope=>!Physical(scope.Column))||
                 conditionFields.Any(column=>!Physical(column)&&targetPage.Condition?.CrossFields.Contains(column.Source.ColumnName)!=true&&
                     targetPage.Condition?.SelfTreeFields.Contains(column.Source.ColumnName)!=true&&
-                    !(target.IsGlobal&&targetPage.Condition?.JoinedFields.Contains(column.Source.ColumnName)==true))))
+                    targetPage.Condition?.JoinedFields.Contains(column.Source.ColumnName)!=true)))
                 return Gap("目标范围必须由已证明的物理列、级联路径或固定单值联接执行。");
             var ordering=GenerationModel.ValidateOrderBy(Text(tree,"orderBy",name.Source.ColumnName+" asc"),target.Columns).ToList();
             // 独立联接排序只使用目标页已开放的单值列。排序依赖留在固定读取计划内。

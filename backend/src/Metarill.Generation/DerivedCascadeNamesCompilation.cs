@@ -18,7 +18,7 @@ internal static class DerivedCascadeNamesCompilation
         if(fields.Any(column=>column.IsJsonArray||!NonRedundantReadCompilation.Physical(model,target,column)&&
             plan.TargetPage.Condition?.CrossFields.Contains(column.Source.ColumnName)!=true&&
             plan.TargetPage.Condition?.SelfTreeFields.Contains(column.Source.ColumnName)!=true&&
-            !(target.IsGlobal&&plan.TargetPage.Condition?.JoinedFields.Contains(column.Source.ColumnName)==true)))
+            plan.TargetPage.Condition?.JoinedFields.Contains(column.Source.ColumnName)!=true))
             throw new InvalidOperationException("自树身份须为物理标量，条件可使用已发布的级联路径或固定单值联接。");
         // 项目内的树也要用实际页面证明各段名称，否则无法继承全局字典的发布条件。
         if(!target.IsGlobal)

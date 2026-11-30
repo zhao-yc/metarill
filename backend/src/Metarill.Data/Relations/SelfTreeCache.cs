@@ -23,7 +23,7 @@ public static class SelfTreeCache
         if(pageId is null)return false;
         var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==pageId)??throw Invalid();
         var table=catalog.ConfigTables.Single(item=>item.Id==page.ConfigTableId);
-        if(!onlySelfTree&&GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page).Count>0)return true;
+        if(!onlySelfTree&&MySqlNonRedundantReadCompiler.SelfTreeJoinedConditionFields(catalog,table,page).Count>0)return true;
         var fields=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
         return FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName)).Fields
             .Any(field=>CascadeTreeStorageColumns.IsLogicalNameField(table,fields,field)||
@@ -78,7 +78,7 @@ public static class SelfTreeCache
                 !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))throw Invalid();
             if(scoped||globalSource||derived&&!global)
             {
-                var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true);
+                var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true,allowProjectJoins:true);
                 if(selected.Page.Id!=page.Id)throw Invalid();
                 if(!scoped&&globalSource&&selected.Condition?.Variables.Count>0)
                     _=AccountScopedCrossCache.Compile(catalog,source,target,page,globalTreeSource:globalSource);
@@ -88,7 +88,7 @@ public static class SelfTreeCache
                 var conditionFields=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName)).Fields;
                 var treeNames=MySqlNonRedundantReadCompiler.SelfTreeConditionFields(catalog,target,page,columns,conditionFields);
                 _=AccountScopedCrossCache.CompileRecursive(catalog,source,target,page,globalTreeSource:globalSource,selfTreeFields:treeNames,
-                    joinedFields:GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page));
+                    joinedFields:MySqlNonRedundantReadCompiler.SelfTreeJoinedConditionFields(catalog,target,page));
                 if(global)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,page,value);
             }
             else if(global)GlobalCrossTableTarget.RequireSelfTreeName(catalog,target,page,value);
