@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
+using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Contracts;
 using Metarill.Runtime;
@@ -19,6 +20,75 @@ namespace Metarill.Generation.Tests;
 
 public sealed partial class DerivedRuleRecordGenerationTests
 {
+    /// <summary>非冗余子页的原始父业务键必须在 Agent 预检和按钮事务当前读中按原字节绑定。</summary>
+    [Fact]
+    public async Task Derived_rules_keep_the_published_text_cascade_parent()
+    {
+        var catalog=TextCascadeParentRelationTests.Catalog(0,"OnlyNew","list");
+        var source=catalog.ConfigPages.Single(page=>page.Id=="201");
+        source.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement("countryName == '禁止'");
+        source.Extra["isUpdate"]=JsonSerializer.SerializeToElement(1);
+        source.IsDelete=source.IsCopy=1;
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="86000",configPageId=source.Id,actionType=1,visibleScheme="VisibleWhenWritable"}));
+        var model=GenerationModel.Create(catalog,"Example.TextParentRules");var table=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=Assert.Single(table.Pages);
+        Assert.Equal("countryId",CrossTableReadCompilation.TextSourceParent(model,table,page)?.JsonName);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-text-parent-rules");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);
+            await File.WriteAllTextAsync(Path.Combine(directory,"Directory.Build.props"),"<Project><PropertyGroup><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup></Project>");
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var serviceType=assembly.GetType(model.Namespace+".Generated.Services."+table.Name+"Service",true)!;
+            var plan=(NonRedundantReadPlan)serviceType.GetField("RuleRecordPlan201",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null)!;
+            var transport=new Transport(plan.OutputTypes){ProjectId=catalog.YzProjectId};
+            using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+            var actor=new RuntimeActor(8,"文本父页规则",false,catalog.YzProjectId,source.YzAdminTypeId);
+            var authorization=new Authorization(actor,source.Id);
+            var mapper=Activator.CreateInstance(assembly.GetType(model.Namespace+".Generated.Mappers."+table.Name+"Mapper",true)!,session)!;
+            var service=Activator.CreateInstance(serviceType,[session,mapper,new SnowflakeIdGenerator(949),Array.Empty<IRecordMutationObserver>(),Array.Empty<IRecordMutationGuard>(),authorization])!;
+            transport.RowValue=(name,sql)=>
+            {
+                if(name.StartsWith("metarill_cross_valid_",StringComparison.Ordinal))return 1L;
+                if(name.StartsWith("metarill_cross_input_",StringComparison.Ordinal))
+                    return sql.Contains($"b.`place_id` AS `{name}`",StringComparison.Ordinal)?"0033-Xy":null;
+                return name switch{"id"=>Transport.Id,"yz_project_id"=>catalog.YzProjectId,"name"=>"合成记录","place_id"=>"0033-Xy","country_name"=>"禁止",_=>null};
+            };
+
+            var readMethod=serviceType.GetMethod("ReadAgentRecord201Async")!;
+            foreach(var (operation,key) in new[]{("update","0007-Ab"),("delete","0007-ab"),("copy","0007")})
+            {
+                authorization.Operation=operation;
+                await CheckRuleRead((Task)readMethod.Invoke(service,[Transport.Id,key,operation,actor,authorization,CancellationToken.None])!,key,current:false);
+                Assert.Null(session.CurrentTransaction);
+            }
+            var buttonReader=serviceType.GetMethod("ReadRuleRecord201Async",BindingFlags.NonPublic|BindingFlags.Instance)!;
+            await session.InTransactionAsync(async()=>
+            {
+                await CheckRuleRead((Task)buttonReader.Invoke(service,[Transport.Id,"0007-Ab","86000",actor,true,true,CancellationToken.None])!,"0007-Ab",current:true);
+                return true;
+            });
+            Assert.Equal(4,transport.Commands.Count);
+
+            // 验证实际 SQL 与规则读回，SQL 替身只返回测试行，不冒充 MySQL 排序规则。
+            async Task CheckRuleRead(Task task,string key,bool current)
+            {
+                await task;
+                var result=Assert.IsAssignableFrom<IGeneratedRuleRecord>(task.GetType().GetProperty("Result")!.GetValue(task));
+                Assert.True(result.TryGetLoadedRuleValue("country_name",out var name));
+                Assert.True(ReadOnlyConditionRule.Compile(source.Extra["readOnlyCondition"].GetString()).IsReadOnly(new Dictionary<string,object?>{{"countryName",name}}));
+                var command=transport.Commands[^1];
+                Assert.Matches(@"BINARY \(.+\) IN \(BINARY @filter_\d+_0\)",command.Sql);
+                Assert.Contains(key,command.Values);
+                Assert.DoesNotContain(key,command.Sql);
+                if(current){Assert.Same(session.CurrentTransaction,command.Transaction);Assert.Contains("FOR SHARE",command.Sql,StringComparison.OrdinalIgnoreCase);}
+                else{Assert.Equal(System.Data.IsolationLevel.RepeatableRead,command.Isolation);Assert.DoesNotContain("FOR SHARE",command.Sql,StringComparison.OrdinalIgnoreCase);}
+            }
+        }
+        finally{if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
     /// <summary>共享跨表、短链和派生目标的全部父页面实际编译；无匹配记录也保留逻辑范围，不回退成根表宽查询。</summary>
     [Theory]
     [InlineData("string","string",false,false,false)][InlineData("string","int64",false,false,false)]

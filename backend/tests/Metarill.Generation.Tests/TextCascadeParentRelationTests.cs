@@ -3021,7 +3021,7 @@ public sealed class TextCascadeParentRelationTests
     }
 
     /// <summary>四种原控件都使用独立字典，父树和字典行可分别授权。</summary>
-    private static MetadataCatalog Catalog(int redundant,string import,string export)
+    internal static MetadataCatalog Catalog(int redundant,string import,string export)
     {
         var catalog=CrossTableExcelImportColumnsTests.Catalog("textrel","string");
         var cascade=catalog.ConfigColumns.Single(column=>column.Id=="25");

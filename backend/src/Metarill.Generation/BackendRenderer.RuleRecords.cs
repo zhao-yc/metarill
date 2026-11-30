@@ -148,7 +148,13 @@ internal static partial class BackendRenderer
         var fixedTextParent=UsesFixedTextParent(model,table,page);
         foreach(var(column,source)in fixedQuery.IdentityScopes)
         {
-            // 派生规则读取与普通行读取使用同一规范文本父键，不能用排序规则放宽原范围。
+            // 与详情沿用同一逻辑父范围，稀疏祖先的业务键保留原文本及大小写。
+            if(source=="parent"&&NonRedundantCrossParentCompilation.IsText(model,table,page,column))
+            {
+                result.AppendLine($"        filters.Add(FixedReadFilter.ForTextTree({Literal(column.Source.ColumnName)},[parentId!]));");
+                continue;
+            }
+            // 以字符串保存的普通数值父键继续使用已发布的规范整数协议。
             if(source=="parent"&&fixedTextParent&&column.Type=="string?")
             {
                 result.AppendLine($"        filters.Add(FixedReadFilter.ForTextParent({Literal(column.Source.ColumnName)},parentId!));");
