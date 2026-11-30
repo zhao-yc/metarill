@@ -1124,8 +1124,10 @@ public sealed class ExactDataManageGenerationTests
     [InlineData(1,true,true,"SelectPage",false,true)]
     [InlineData(0,false,false,"List",false,true)]
     [InlineData(1,true,true,"List",false,true)]
+    [InlineData(0,false,true,"List",false,false,true)]
+    [InlineData(1,false,true,"List",true,false,true)]
     public async Task Tree_exact_single_selection_uses_published_page(int storage,bool logicalParent,bool controlCondition,string controlKind,bool cached,
-        bool globalTarget=false)
+        bool globalTarget=false,bool mixedLegacyConditions=false)
     {
         const string ns="Example.SingleTreeExact";
         var catalog=RedundantMultiNameCacheTests.Published(
@@ -1149,6 +1151,7 @@ public sealed class ExactDataManageGenerationTests
             new(){Id="981",YzProjectId=project,TableName="single_tree_consumer",IsRongyu=storage}
         ]);
         var conditions=controlCondition?(list?"tree_name <> '候选排除' AND name = @formParameters.name":"tree_name <> '仅导入排除'"):"";
+        if(mixedLegacyConditions)conditions+=" AND region_name <> '控件区域排除'";
         catalog.ConfigColumns.AddRange([
             new(){Id="98001",ConfigTableId="980",YzProjectId=project,ColumnName="id",LogicalType="int64",IsDbNotNull=1},
             new(){Id="98002",ConfigTableId="980",YzProjectId=project,ColumnName="name",LogicalType="string"},
@@ -1187,6 +1190,28 @@ public sealed class ExactDataManageGenerationTests
             new(){Id="98112",ConfigPageId="9811",ConfigColumnId="98102",YzProjectId=project},
             new(){Id="98113",ConfigPageId="9811",ConfigColumnId="98103",YzProjectId=project}
         ]);
+
+        if(mixedLegacyConditions)
+        {
+            // 复用旧模板的树叶联接标记，另外保留一条带独立门店范围的真实联接。
+            targetPage.WhereSql+=" AND tree_name <> '页面树排除' AND region_name <> '页面区域排除'";
+            catalog.ConfigTables.Add(new(){Id="982",YzProjectId=project,TableName="single_tree_region",IsRongyu=0});
+            catalog.ConfigColumns.AddRange([
+                new(){Id="98008",ConfigTableId="2",YzProjectId=project,ColumnName="tree_name",LogicalType="string",
+                    Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1)}},
+                new(){Id="98201",ConfigTableId="982",YzProjectId=project,ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+                new(){Id="98202",ConfigTableId="982",YzProjectId=project,ColumnName="name",LogicalType="string"},
+                new(){Id="98203",ConfigTableId="982",YzProjectId=project,ColumnName="yz_project_id",LogicalType="int64"},
+                new(){Id="98204",ConfigTableId="982",YzProjectId=project,ColumnName="store_id",LogicalType="int64"},
+                new(){Id="98205",ConfigTableId="2",YzProjectId=project,ColumnName="region_id",LogicalType="int64",
+                    LinkConfigTableId="982",ControlKind="List",ControlDetail="""{"tableId":"982","pageId":"9821","nameField":"name"}"""},
+                new(){Id="98206",ConfigTableId="2",YzProjectId=project,ColumnName="region_name",LogicalType="string",
+                    Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("region.name")}}
+            ]);
+            catalog.ConfigPages.Add(new(){Id="9821",ConfigTableId="982",YzProjectId=project,YzAdminTypeId=admin,
+                WhereSql="yz_project_id=@current_yz_project_id AND store_id=@current_store_id AND name <> '区域字典停用'"});
+            catalog.ConfigPageColumns.Add(new(){Id="98212",ConfigPageId="9821",ConfigColumnId="98202",YzProjectId=project});
+        }
 
         if(globalTarget)
         {
@@ -1245,6 +1270,15 @@ public sealed class ExactDataManageGenerationTests
             }
             else Assert.Contains("`store_id`=@",expression);
             Assert.Contains("`delete_no` IS NULL",expression);
+            if(mixedLegacyConditions)
+            {
+                var region=Assert.IsType<string>(mysql.GetType().GetMethod("Expression",instanceFlags)!.Invoke(mysql,["region_name"]));
+                Assert.Contains(".`name`",region);
+                var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                    mysql.GetType().GetProperty("Constants",instanceFlags)!.GetValue(mysql));
+                Assert.Contains("区域字典停用",constants.Values);
+                Assert.Contains(actor.StoreId,constants.Values);
+            }
             if(globalTarget)
             {
                 var targetType=assembly.GetTypes().Single(service=>service.Name.EndsWith("Service",StringComparison.Ordinal)&&
@@ -1277,6 +1311,13 @@ public sealed class ExactDataManageGenerationTests
                 var predicate=Assert.IsType<FixedConditionSqlPlan>(result.Condition).BindConstants(command,session,"list_exact");
                 Assert.Contains("表单名称",command.Parameters.Cast<System.Data.Common.DbParameter>().Select(parameter=>parameter.Value));
                 Assert.Contains("候选排除",command.Parameters.Cast<System.Data.Common.DbParameter>().Select(parameter=>parameter.Value));
+                if(mixedLegacyConditions)
+                {
+                    var values=command.Parameters.Cast<System.Data.Common.DbParameter>().Select(parameter=>parameter.Value).ToArray();
+                    Assert.Contains("页面树排除",values);
+                    Assert.Contains("页面区域排除",values);
+                    Assert.Contains("控件区域排除",values);
+                }
                 Assert.DoesNotContain("表单名称",predicate);
             }
             var exact=Assert.Single(result.Filters,item=>item.Field=="tree_name");

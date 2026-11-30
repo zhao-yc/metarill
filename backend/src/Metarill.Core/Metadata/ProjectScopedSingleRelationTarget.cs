@@ -102,7 +102,10 @@ public static class ProjectScopedSingleRelationTarget
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var syntax=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
-        foreach(var column in columns.Where(column=>storage.Kind(column)==MetadataFieldStorage.Join))
+        // 旧模板的级联辅助字段可能带联接标记。仍沿实际级联路径验证，普通联接单独证明终点。
+        foreach(var column in columns.Where(column=>storage.Kind(column)==MetadataFieldStorage.Join&&
+            !CrossTableStorageColumns.IsLogicalPathField(target,columns,column.ColumnName)&&
+            !CascadeTreeStorageColumns.IsLogicalNameField(target,columns,column.ColumnName)))
             if((syntax.Fields.Contains(column.ColumnName)||conditionFields?.Contains(column.ColumnName)==true)&&
                 syntax.Terms.Where(term=>term.Field==column.ColumnName)
                     .All(term=>term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable)))
