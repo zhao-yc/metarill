@@ -109,9 +109,14 @@ public sealed class ExactDataManageGenerationTests
     public Task Global_nonredundant_exact_tree_leaf_with_attachments_builds_full_package() =>
         RunPhysicalSelfTreeScope(true,"int64",nonRedundant:true,"string",projectTree:true,leafMatch:true,attachments:true);
 
+    /// <summary>叶名精确条件不能改变原 List 父级已经发布的页面覆盖。</summary>
+    [Fact]
+    public Task Global_nonredundant_exact_tree_leaf_with_overridden_global_parent_builds_full_package() =>
+        RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,"int64",projectTree:true,leafMatch:true,attachments:true,globalParent:true);
+
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
-        bool projectTree=false,bool leafMatch=false,bool attachments=false)
+        bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
@@ -147,6 +152,30 @@ public sealed class ExactDataManageGenerationTests
             var project=catalog.ConfigColumns.Single(item=>item.ConfigTableId=="2"&&item.ColumnName=="yz_project_id");
             if(sourceScope=="shared")catalog.ConfigColumns.Remove(project);
             else project.LogicalType=sourceScope;
+        }
+        if(globalParent)
+        {
+            var owner=catalog.ConfigTables.Single(item=>item.Id=="4");
+            owner.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            catalog.ConfigColumns.RemoveAll(item=>item.ConfigTableId==owner.Id&&item.ColumnName=="yz_project_id");
+            var foreign=catalog.ConfigColumns.Single(item=>item.Id=="28");
+            foreign.ControlKind="List";
+            foreign.ControlDetail="""{"tableId":"4","pageId":"401","nameField":"name"}""";
+            foreach(var (id,where) in new[]{("401","name='默认父页'"),("402","name='当前父页'")})
+            {
+                catalog.ConfigPages.Add(new(){Id=id,ConfigTableId=owner.Id,YzProjectId=catalog.YzProjectId,YzAdminTypeId="5",WhereSql=where});
+                catalog.ConfigPageColumns.Add(new(){Id=id+"42",ConfigPageId=id,ConfigColumnId="42",
+                    YzProjectId=catalog.YzProjectId,IsShow=1});
+            }
+            foreach(var sourcePage in sourcePages)
+            {
+                sourcePage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+                catalog.ConfigPageColumns.Single(item=>item.ConfigColumnId==foreign.Id&&item.ConfigPageId==sourcePage.Id)
+                    .Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"pageId":"402"}""");
+                Assert.Equal("402",GlobalSingleRelationTarget.Require(catalog,catalog.ConfigTables.Single(item=>item.Id=="2"),
+                    foreign,owner,sourcePage).Page.Id);
+                Assert.Equal("402",NonRedundantReads.MultiGlobalParentPageId(catalog,"2",sourcePage.Id));
+            }
         }
         if(attachments)
         {

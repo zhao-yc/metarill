@@ -2404,7 +2404,9 @@ public sealed class FileCommandFactoryTests
     [InlineData("string","allowed")]
     [InlineData("int64","leaf-denied")]
     [InlineData("string","parent-deleted")]
-    public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario)
+    [InlineData("string","allowed",true)]
+    [InlineData("int64","outside-parent-page",true)]
+    public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false)
     {
         const long recordId=71;
         const long fileId=81;
@@ -2433,6 +2435,24 @@ public sealed class FileCommandFactoryTests
             new(){Id="27",ConfigTableId="2",ColumnName="parent_file_exact_leaf_country_id",LogicalType="int64",LinkConfigTableId="2",YzProjectId="1"}
         ]);
         catalog.ConfigPageColumns.Add(new(){Id="20127",ConfigPageId="201",ConfigColumnId="27",IsShow=1,YzProjectId="1"});
+        if(globalParent)
+        {
+            var parent=catalog.ConfigTables.Single(item=>item.Id=="3");
+            parent.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+            catalog.ConfigColumns.RemoveAll(item=>item.Id=="33");
+            catalog.ConfigPageColumns.RemoveAll(item=>item.ConfigColumnId=="33");
+            var foreign=catalog.ConfigColumns.Single(item=>item.Id=="18");
+            foreign.ControlKind="List";
+            foreign.ControlDetail="""{"tableId":"3","pageId":"301","nameField":"name"}""";
+            catalog.ConfigPages.Single(item=>item.Id=="301").WhereSql="name='默认父页'";
+            catalog.ConfigPages.Add(new(){Id="302",ConfigTableId="3",YzProjectId="1",YzAdminTypeId=admin.Id,WhereSql="name='当前父页'"});
+            catalog.ConfigPageColumns.AddRange([
+                new(){Id="30232",ConfigPageId="302",ConfigColumnId="32",IsShow=1,YzProjectId="1"},
+                new(){Id="10118",ConfigPageId=page.Id,ConfigColumnId=foreign.Id,YzProjectId="1",
+                    Extra=new(){["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement("""{"pageId":"302"}""")}}
+            ]);
+            Assert.Equal("302",NonRedundantReads.MultiGlobalParentPageId(catalog,source.Id,page.Id));
+        }
 
         var registry=new FileMetadataContext([catalog]);
         var frozen=Assert.Single(registry.Catalogs);
@@ -2448,6 +2468,25 @@ public sealed class FileCommandFactoryTests
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
         var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
+        var parentUnavailable=scenario is "parent-deleted" or "outside-parent-page";
+        if(globalParent)
+        {
+            var read=NonRedundantReads.CompileGlobalExactSingleCandidate(frozen,source.Id,page.Id,["id","attachments"],["owner_id"],
+                null,null,null,projectBusinessRows:true);
+            provider.Read=command=>
+            {
+                Assert.Same(session.CurrentTransaction,command.Transaction);
+                Assert.Contains("FROM `file_exact_leaf_area`",command.CommandText);
+                var parameters=command.Parameters.Cast<DbParameter>().ToArray();
+                Assert.Contains(parameters,parameter=>Equals(parameter.Value,"当前父页"));
+                Assert.DoesNotContain(parameters,parameter=>Equals(parameter.Value,"默认父页"));
+                return new DataTable().CreateDataReader();
+            };
+            var parentFilter=type=="string"?FixedReadFilter.ForTextParent("owner_id",parentId.ToString(System.Globalization.CultureInfo.InvariantCulture)):
+                new FixedReadFilter("owner_id",FixedReadComparison.Equal,parentId);
+            await session.InReadSnapshotAsync(()=>new NonRedundantReader(session).KeyRowsAsync(read.BindAccount(actor),
+                [parentFilter],[recordId],default,actor.ProjectId));
+        }
         var syncing=false;
         var scopeReads=0;
         var parents=0;
@@ -2465,9 +2504,15 @@ public sealed class FileCommandFactoryTests
             Assert.Contains("FROM `file_exact_leaf_area`",command.CommandText);
             Assert.Contains("`delete_no` IS NULL",command.CommandText);
             Assert.Equal(parentId,command.Parameters["parent_id"].Value);
-            Assert.Equal("1",command.Parameters["parent_project"].Value);
+            if(globalParent)
+            {
+                Assert.DoesNotContain("`yz_project_id`",command.CommandText);
+                Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"当前父页"));
+                Assert.DoesNotContain(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,"默认父页"));
+            }
+            else Assert.Equal("1",command.Parameters["parent_project"].Value);
             Assert.Equal(syncing,command.CommandText.EndsWith("FOR UPDATE",StringComparison.Ordinal));
-            return scenario=="parent-deleted"?null:parentId;
+            return parentUnavailable?null:parentId;
         };
         provider.Read=command=>
         {
@@ -2532,7 +2577,7 @@ public sealed class FileCommandFactoryTests
             parentId.ToString(System.Globalization.CultureInfo.InvariantCulture),field.ColumnName,["81"]);
         if(allowed)await service.SynchronizeReferencesAsync(request);
         else await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request));
-        Assert.Equal(scenario=="parent-deleted"?1:2,scopeReads);
+        Assert.Equal(parentUnavailable?1:2,scopeReads);
         Assert.Equal(scenario=="leaf-denied"?1:2,parents);
         Assert.Equal(allowed?1:0,writes);
         Assert.Equal(allowed?0:1,provider.Last!.Rollbacks);

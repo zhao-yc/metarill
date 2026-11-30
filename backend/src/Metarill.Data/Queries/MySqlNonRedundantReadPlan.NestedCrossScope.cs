@@ -630,7 +630,10 @@ public static partial class MySqlNonRedundantReadCompiler
         var checkbox=IsPublishedCheckboxTarget(catalog,table,page.Id);
         // 精确单选沿自己已发布的父级证明。冗余页的多个物理父键不属于普通多值范围。
         var exactSingle=GlobalCrossTableTarget.DeclaresExactSingle(table,page);
-        var independentParent=checkbox||exactSingle?null:IndependentGlobalParent(catalog,table,page);
+        // 带行项目的精确业务页仍按来源控件确定独立父页，精确范围保留自己的父键证明。
+        var exactBusinessParent=exactSingle&&table.IsRongyu==0&&(page.Extra.GetValueOrDefault("type").ToString() is "" or "0")&&
+            GlobalSingleRelationTarget.HasIndependentProjectParentPage(catalog,table,page);
+        var independentParent=checkbox||exactSingle&&!exactBusinessParent?null:IndependentGlobalParent(catalog,table,page);
         var parent=checkbox?MultiParent(catalog,page,checkbox:true):
             exactSingle?GlobalCrossTableTarget.ExactSingleParent(catalog,table,page):
             independentParent??
