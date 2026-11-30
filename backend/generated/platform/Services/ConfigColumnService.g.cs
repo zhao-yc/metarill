@@ -50,7 +50,7 @@ public partial class ConfigColumnService
         var parent1 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigTable>().Where(entity => entity.Id == long.Parse(parentId, CultureInfo.InvariantCulture)).Where(entity => entity.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
         parent1 = parent1.Where(entity => entity.DeleteNo == null);
         if (locking) parent1 = parent1.ForUpdate();
-        if ((await parent1.Limit(1).ToListAsync(entity => entity.Id, cancellationToken)).Count != 1) throw new InvalidOperationException("父记录不存在或不属于当前项目。");
+        if ((await parent1.Limit(1).ToListAsync(entity => entity.Id, cancellationToken)).Count != 1) throw locking ? new InvalidOperationException("父记录不存在或不属于当前项目。") : new global::Metarill.Core.Contracts.RecordParentScopeException("父记录不存在或不属于当前项目。");
     }
     /// <summary>固定页面范围先进入 SQL，再执行明细、数量或分页查询。</summary>
     private ISelect<global::Metarill.Platform.Generated.Entities.ConfigColumn> Scope6217715532627968(RuntimeActor actor, string? parentId)

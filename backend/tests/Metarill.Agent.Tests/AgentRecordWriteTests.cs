@@ -60,6 +60,46 @@ namespace Metarill.Agent.Tests
             var context=fixture.Context("Update","update","{\"id\":7}");if(scenario=="parent")context.Request.QueryString=new("?parentId=8");
             await new AgentTaskMiddleware(_=>throw new InvalidOperationException("不应调用")).InvokeAsync(context);Assert.Equal(403,context.Response.StatusCode);Assert.Equal(0,TaskCount(memory));
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Parent_scope_denial_returns_the_original_agent_error_without_creating_a_task(bool synchronous)
+        {
+            using var memory=new PrincipalRealmFixture();
+            using var fixture=new Fixture(memory,parentRequired:true);
+            fixture.Reader.ReadError=new RecordParentScopeException("父范围内部诊断。");
+            fixture.Reader.SynchronousError=synchronous;
+            var context=fixture.Context("Copy","copy","{}");
+            context.Request.QueryString=new("?parentId=9");
+            var writes=0;
+            await new AgentTaskMiddleware(_=>{writes++;return Task.CompletedTask;}).InvokeAsync(context);
+            Assert.Equal(403,context.Response.StatusCode);
+            Assert.Equal(0,writes);
+            Assert.Equal(0,TaskCount(memory));
+            Assert.Equal(1,fixture.Reader.Calls);
+            using var response=JsonDocument.Parse(((MemoryStream)context.Response.Body).ToArray());
+            var error=response.RootElement.GetProperty("map").GetProperty("agentError");
+            Assert.Equal("YZP_CAPABILITY_DENIED",error.GetProperty("code").GetString());
+            Assert.Equal("not_applied",error.GetProperty("outcome").GetString());
+            Assert.Equal("fix_request",error.GetProperty("recovery").GetString());
+            Assert.False(error.GetProperty("retryable").GetBoolean());
+            Assert.Equal("父记录不存在或当前写操作无权访问。",response.RootElement.GetProperty("msg").GetString());
+        }
+
+        [Fact]
+        public async Task Unexpected_parent_read_failure_is_not_reported_as_a_scope_denial()
+        {
+            using var memory=new PrincipalRealmFixture();
+            using var fixture=new Fixture(memory,parentRequired:true);
+            fixture.Reader.ReadError=new InvalidOperationException("测试查询故障。");
+            var context=fixture.Context("Copy","copy","{}");
+            context.Request.QueryString=new("?parentId=9");
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>
+                new AgentTaskMiddleware(_=>throw new Exception("不应调用写入。")).InvokeAsync(context));
+            Assert.Equal(1,fixture.Reader.Calls);
+            Assert.Equal(0,TaskCount(memory));
+        }
         [Fact]
         public async Task Required_parent_and_string_long_id_use_actual_mvc_sources()
         {
@@ -221,11 +261,22 @@ namespace Metarill.Agent.Tests
     public sealed class RecordWriteReader
     {
         internal bool Locked,Visible=true,RequireParent;internal long VisibleId=7,Id;internal string? Parent,Operation,RulePayload,SelectedIds;internal int Calls;
+        internal Exception? ReadError;internal bool SynchronousError;
         internal TimeSpan? OpensAt;
         internal DateTime? ExpiresAt,BillingMonth,BusinessDay;
         /// <summary>仅用返回行替身证明绑定/时序，真实范围SQL由生成包验证。</summary>
         public Task<RecordWriteEntity?> ReadAgentRecord41001Async(long id,string? parent,string operation,RuntimeActor actor,IRuntimeAuthorization authorization,CancellationToken token)
-        {Calls++;Id=id;Parent=parent;Operation=operation;Assert.Equal(authorization.RequireActor(),actor);authorization.RequirePagePermission("41001",operation);return Task.FromResult(Visible&&id==VisibleId&&(!RequireParent||parent=="9")?new RecordWriteEntity{Id=id,IsLocked=Locked,RulePayload=RulePayload,OpensAt=OpensAt,SelectedIds=SelectedIds,ExpiresAt=ExpiresAt,BillingMonth=BillingMonth,BusinessDay=BusinessDay}:null);}
+        {
+            Calls++;Id=id;Parent=parent;Operation=operation;
+            Assert.Equal(authorization.RequireActor(),actor);
+            authorization.RequirePagePermission("41001",operation);
+            if(ReadError is {} error)
+            {
+                if(SynchronousError)throw error;
+                return Task.FromException<RecordWriteEntity?>(error);
+            }
+            return Task.FromResult(Visible&&id==VisibleId&&(!RequireParent||parent=="9")?new RecordWriteEntity{Id=id,IsLocked=Locked,RulePayload=RulePayload,OpensAt=OpensAt,SelectedIds=SelectedIds,ExpiresAt=ExpiresAt,BillingMonth=BillingMonth,BusinessDay=BusinessDay}:null);
+        }
     }
     public sealed class RecordWriteEntity
     {

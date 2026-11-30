@@ -375,7 +375,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 // 只投影父ID。写入持有当前读锁，导出复用同一快照。
                 if(supportsReadOnlyParent)
                     result.AppendLine($"        if (locking) parent{number} = parent{number}.ForUpdate();");
-                result.AppendLine($"        if ((await parent{number}{(supportsReadOnlyParent?"":".ForUpdate()")}.Limit(1).ToListAsync(entity => entity.Id, cancellationToken)).Count != 1) throw new InvalidOperationException(\"父记录不存在或不属于当前项目。\");");
+                var failure=ParentScopeFailure("\"父记录不存在或不属于当前项目。\"",locking);
+                result.AppendLine($"        if ((await parent{number}{(supportsReadOnlyParent?"":".ForUpdate()")}.Limit(1).ToListAsync(entity => entity.Id, cancellationToken)).Count != 1) throw {failure};");
             }
         }
         if (!page.Scopes.Any(scope => scope.Source == "parent")) result.AppendLine("        await Task.CompletedTask;");

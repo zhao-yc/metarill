@@ -115,8 +115,9 @@ internal static class GlobalCachedParentCompilation
             if(binding.Target.Columns.Any(column=>column.Source.ColumnName=="delete_no"))result.AppendLine("        query=query.Where(entity=>entity.DeleteNo==null);");
             if(usesCondition)result.Append(FixedPageConditionCompilation.Apply(binding.Page,conditionName,
                 (usesTreeParent?"tree_parent_":"cached_parent_")+page.Source.Id));
-            result.AppendLine("        if(locking){if((await query.ForUpdate().Limit(1).ToListAsync(entity=>new{entity.Id},cancellationToken)).Count!=1)throw new InvalidOperationException(\"父记录不存在或已删除。\");}")
-                .AppendLine("        else if(!await query.AnyAsync(cancellationToken))throw new InvalidOperationException(\"父记录不存在或已删除。\");").AppendLine("    }");
+            const string missing="\"父记录不存在或已删除。\"";
+            result.AppendLine($"        if(locking){{if((await query.ForUpdate().Limit(1).ToListAsync(entity=>new{{entity.Id}},cancellationToken)).Count!=1)throw {BackendRenderer.ParentScopeFailure(missing,"true")};}}")
+                .AppendLine($"        else if(!await query.AnyAsync(cancellationToken))throw {BackendRenderer.ParentScopeFailure(missing,"false")};").AppendLine("    }");
         }
         return result.ToString();
     }

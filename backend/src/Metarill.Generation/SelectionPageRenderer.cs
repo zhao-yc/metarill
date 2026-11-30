@@ -59,7 +59,8 @@ internal static class SelectionPageRenderer
             result.AppendLine("        if (!long.TryParse(parentId, NumberStyles.None, CultureInfo.InvariantCulture, out var parentKey" + number + ") || parentKey" + number + " <= 0) throw new ArgumentException(\"当前多选页要求有效parentId。\");")
                 .AppendLine($"        var parent{number} = session.Select<{parent.EntityType}>().Where(row => row.Id == parentKey{number}).Where(row => row.{project.Property} == {(project.Type == "string?" ? "actor.ProjectId" : "long.Parse(actor.ProjectId, CultureInfo.InvariantCulture)")});");
             if (parent.Columns.Any(candidate => candidate.Source.ColumnName == "delete_no")) result.AppendLine($"        parent{number} = parent{number}.Where(row => row.DeleteNo == null);");
-            result.AppendLine($"        if (!await parent{number}.AnyAsync(cancellationToken)) throw new InvalidOperationException(\"多选页父记录不存在、已删除或不属于当前项目。\");");
+            var failure=BackendRenderer.ParentScopeFailure("\"多选页父记录不存在、已删除或不属于当前项目。\"","false");
+            result.AppendLine($"        if (!await parent{number}.AnyAsync(cancellationToken)) throw {failure};");
         }
         result.AppendLine("    }").AppendLine("    /// <summary>多选确认前重新读取本页完整可见行，任何失效项整体拒绝。</summary>")
             .AppendLine($"    public {(snapshot?"Task":"async Task")}<IReadOnlyList<{page.Name}Vo>> SelectionSelected{suffix}Async(SelectionRowsRequest request, RuntimeActor actor, CancellationToken cancellationToken){(snapshot?$" => {GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync<IReadOnlyList<{page.Name}Vo>>(async () =>":"")}")

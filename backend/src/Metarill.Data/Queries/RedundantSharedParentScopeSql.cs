@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using FreeSql;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 
@@ -43,7 +44,10 @@ public static class RedundantSharedParentScopeSql
             Add("r1_candidate_parent",parentId);
             foreach(var pair in clause.Parameters)Add(pair.Key,pair.Value);
             if(await command.ExecuteScalarAsync(token) is null or DBNull)
-                throw new InvalidOperationException("关联父记录不存在、已删除或不在当前可选范围。");
+            {
+                const string missing="关联父记录不存在、已删除或不在当前可选范围。";
+                throw locking?new InvalidOperationException(missing):new RecordParentScopeException(missing);
+            }
 
             void Add(string name,object? value)
             {

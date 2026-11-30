@@ -123,7 +123,7 @@ public sealed partial class DerivedRuleRecordGenerationTests
                 Assert.Empty(transport.Commands);
                 authorization.AllowParent=true;
                 transport.HasRow=false;
-                await Assert.ThrowsAsync<InvalidOperationException>(ReadAgent);
+                await Assert.ThrowsAsync<RecordParentScopeException>(ReadAgent);
                 var parent=Assert.Single(transport.Commands);
                 AssertParentQuery(parent.Sql,parent.Values);
                 Assert.Null(session.CurrentTransaction);

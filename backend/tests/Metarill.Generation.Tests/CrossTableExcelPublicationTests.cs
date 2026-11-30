@@ -1322,7 +1322,7 @@ public sealed class CrossTableExcelPublicationTests
                 var actor = new RuntimeActor(1, "导出回归", false, catalog.YzProjectId, page.Source.YzAdminTypeId);
                 using var runtime = new SharedExcelReadTransport(assembly, rootNamespace, table.Name,
                     actor: actor, authorization: new ScopedExportAuthorization(actor));
-                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.Export(new PageRequest { ParentId = "31" }));
+                var error = await Assert.ThrowsAsync<RecordParentScopeException>(() => runtime.Export(new PageRequest { ParentId = "31" }));
                 Assert.Contains("多选页父记录不存在、已删除或不属于当前项目", error.Message);
                 Assert.Equal(model.Tables.Single(target => target.Source.Id == "6").Name, Assert.Single(runtime.ReadCalls).Entity);
                 Assert.Equal(0, runtime.ExportLockCount);

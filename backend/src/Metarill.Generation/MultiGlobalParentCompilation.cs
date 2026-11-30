@@ -28,9 +28,13 @@ internal static class MultiGlobalParentCompilation
         return $"    private static readonly Metarill.Data.Queries.NonRedundantReadPlan {name}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileControlGlobalParent({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)},[{fields}]);\n";
     }
 
-    internal static string Check(string plan,string key,string currentRead,bool exact=false)=>
-        exact?$"        if(!await {plan}.ExistsAsync(session,{key},actor,relationAuthorization,{currentRead},cancellationToken))throw new InvalidOperationException(\"全局父记录不存在、已删除或不在固定父范围。\");":
-            $"        if((await new Metarill.Data.Queries.NonRedundantReader(session).KeyRowsAsync({plan}.BindAccount(actor),[],[{key}],cancellationToken,actor.ProjectId,currentRead:{currentRead})).Count!=1)throw new InvalidOperationException(\"全局父记录不存在、已删除或不在固定父范围。\");";
+    internal static string Check(string plan,string key,string currentRead,bool exact=false)
+    {
+        var failure=BackendRenderer.ParentScopeFailure("\"全局父记录不存在、已删除或不在固定父范围。\"",currentRead);
+        return exact
+            ?$"        if(!await {plan}.ExistsAsync(session,{key},actor,relationAuthorization,{currentRead},cancellationToken))throw {failure};"
+            :$"        if((await new Metarill.Data.Queries.NonRedundantReader(session).KeyRowsAsync({plan}.BindAccount(actor),[],[{key}],cancellationToken,actor.ProjectId,currentRead:{currentRead})).Count!=1)throw {failure};";
+    }
 
     /// <summary>只有专用授权入口识别精确 List 父级，其他关系继续使用原范围。</summary>
     internal static bool HasExactListParent(GenerationModel model,PageModel page)=>

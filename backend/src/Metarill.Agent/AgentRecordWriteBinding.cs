@@ -71,9 +71,11 @@ internal sealed record AgentRecordWriteBinding(AgentPublishedPage Page,string Op
         var services=context.RequestServices.GetServices(Access.ServiceType).ToArray();if(services.Length!=1||services[0] is null)throw new InvalidOperationException("记录写要求唯一的已发布生成Service。");
         Task task;
         try{task=(Task)Reader.Invoke(services[0],[id,parent,Operation,authorization.RequireActor(),authorization,context.RequestAborted])!;}
+        catch(TargetInvocationException error)when(error.InnerException is RecordParentScopeException){throw ParentDenied();}
         catch(TargetInvocationException error)when(error.InnerException is UnauthorizedAccessException or SecurityException){throw Denied();}
         catch(TargetInvocationException error)when(error.InnerException is ArgumentException){throw InvalidRequest();}
         try{await task;}
+        catch(RecordParentScopeException){throw ParentDenied();}
         catch(Exception error)when(error is UnauthorizedAccessException or SecurityException){throw Denied();}
         catch(ArgumentException){throw InvalidRequest();}
         var record=task.GetType().GetProperty("Result")?.GetValue(task);if(record is null)throw Denied();
@@ -110,4 +112,5 @@ internal sealed record AgentRecordWriteBinding(AgentPublishedPage Page,string Op
     }
     private static AgentTaskException InvalidRequest()=>new("YZP_INVALID_ACTION_REQUEST","记录写请求缺少有效ID或父上下文。",400,"not_applied","fix_request");
     private static AgentTaskException Denied()=>new("YZP_CAPABILITY_DENIED","原记录不存在或当前写操作无权访问。",403,"not_applied","fix_request");
+    private static AgentTaskException ParentDenied()=>new("YZP_CAPABILITY_DENIED","父记录不存在或当前写操作无权访问。",403,"not_applied","fix_request");
 }

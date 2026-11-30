@@ -15,6 +15,19 @@ internal static partial class BackendRenderer
         page.Source.IsCopy==1&&page.Scopes.Any(scope=>scope.Source=="parent"&&
             !NonRedundantCrossParentCompilation.Managed(model,table,page,scope.Column));
 
+    /// <summary>预检可识别正常的父范围拒绝。写事务保留原异常，查询失败继续由宿主处理。</summary>
+    internal static string ParentScopeFailure(string messageLiteral,string locking)
+    {
+        var writeFailure=$"new InvalidOperationException({messageLiteral})";
+        var readFailure=$"new global::Metarill.Core.Contracts.RecordParentScopeException({messageLiteral})";
+        return locking switch
+        {
+            "true"=>writeFailure,
+            "false"=>readFailure,
+            _=>$"{locking} ? {writeFailure} : {readFailure}"
+        };
+    }
+
     /// <summary>复用实际写入scope读取原实体，身份/操作权限在SQL前验证，不额外索取页面query权限。</summary>
     private static string AgentRecordAccess(GenerationModel model,TableModel table,PageModel page)
     {
