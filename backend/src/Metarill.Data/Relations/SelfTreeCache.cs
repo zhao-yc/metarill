@@ -30,9 +30,18 @@ public static class SelfTreeCache
                 !onlySelfTree&&CrossTableStorageColumns.IsLogicalPathField(table,fields,field));
     }
 
-    /// <summary>显式全局来源固定使用整条祖先链；普通来源兼容原有叶名路径。</summary>
+    /// <summary>已发布的物理名称副本可以限定每个节点的可见性。</summary>
+    public static bool HasStoredScope(MetadataCatalog catalog,string? pageId)
+    {
+        if(pageId is null)return false;
+        var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==pageId)??throw Invalid();
+        var target=catalog.ConfigTables.Single(item=>item.Id==page.ConfigTableId);
+        return GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page).Count>0;
+    }
+
+    /// <summary>全局来源和固定路径范围都要逐层检查祖先。</summary>
     public static bool UsesWholePath(MetadataCatalog catalog,TableMetadata source,string? pageId)=>
-        pageId is not null&&(GlobalCrossTableTarget.Declared(source)||HasScopedPage(catalog,pageId));
+        pageId is not null&&(GlobalCrossTableTarget.Declared(source)||HasScopedPage(catalog,pageId)||HasStoredScope(catalog,pageId));
 
     /// <summary>核对已发布页和物理归属；维护从来源行确定目标范围。</summary>
     public static RelationCacheDefinition Compile(MetadataCatalog catalog,string sourceTableId,string controlId,string? publishedPageId)
@@ -59,29 +68,31 @@ public static class SelfTreeCache
                     GlobalPhysicalRelationValue.IsScalar(storage,target,column))))throw Invalid();
         }
         var scoped=HasScopedPage(catalog,publishedPageId);
+        var stored=HasStoredScope(catalog,publishedPageId);
         var keyName=Text(tree,"idField","id");
         if(keyName!="id")
         {
             var key=CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
             if(key.Id==parent.Id||key.Id==value.Id)throw Invalid();
             if(key.LogicalType=="string"&&(foreign.LogicalType!="string"||parent.LogicalType!="string"))throw Invalid();
-            if(publishedPageId is not null&&!derived&&!scoped)
+            if(publishedPageId is not null&&!derived&&!scoped&&!stored)
             {
                 var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==publishedPageId&&item.ConfigTableId==target.Id)??throw Invalid();
                 _=MySqlPublishedRelationCondition.Compile(catalog,target,page,projectParent:!global);
             }
         }
-        if(global||scoped||globalSource||derived&&publishedPageId is not null)
+        if(global||scoped||stored||globalSource||derived&&publishedPageId is not null)
         {
             var page=catalog.ConfigPages.SingleOrDefault(p=>p.Id==publishedPageId&&p.ConfigTableId==target.Id)??throw Invalid();
             if(source.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
                 !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))throw Invalid();
-            if(scoped||globalSource||derived&&!global)
+            if(scoped||stored||globalSource||derived&&!global)
             {
                 var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true);
                 if(selected.Page.Id!=page.Id)throw Invalid();
-                if(!scoped&&globalSource&&selected.Condition?.Variables.Count>0)
-                    _=AccountScopedCrossCache.Compile(catalog,source,target,page,globalTreeSource:globalSource);
+                // 维护不能用发起者的账号代替记录所属账号，物理范围也要验证来源行归属。
+                if(!scoped&&(stored||globalSource)&&selected.Condition?.Variables.Count>0)
+                    _=AccountScopedCrossCache.Compile(catalog,source,target,page,globalTreeSource:globalSource,allowStoredPageCaches:stored);
             }
             if(scoped)
             {

@@ -12,7 +12,7 @@ internal static class RedundantSelfTreeSubset
     {
         if(!CascadeTreeReadCompilation.KeepsStoredTree(model,page,source))return false;
         var plan=CascadeTreeWriteCompilation.Resolve(model,table,page,source).Definition;if(plan is null||plan.Read.Target.Source.IsView!=0||plan.Read.Target.Source.IsFunctionTable!=0)return false;
-        Realm(model,plan.Read.Target,plan.Read.TargetPage);return SelfTreePropagationCompilation.ForTable(model,table).Any(binding=>binding.Foreign.Source.Id==source.Source.Id&&binding.Target.Source.Id==plan.Read.Target.Source.Id&&binding.Value.Source.Id==plan.Read.Name.Source.Id&&binding.Cache.Source.Id==plan.Name.Source.Id&&binding.SelfTreePageId==SelfTreePropagationCompilation.PageId(table,plan.Read));
+        Realm(model,plan.Read.Target,plan.Read.TargetPage);return SelfTreePropagationCompilation.ForTable(model,table).Any(binding=>binding.Foreign.Source.Id==source.Source.Id&&binding.Target.Source.Id==plan.Read.Target.Source.Id&&binding.Value.Source.Id==plan.Read.Name.Source.Id&&binding.Cache.Source.Id==plan.Name.Source.Id&&binding.SelfTreePageId==SelfTreePropagationCompilation.PageId(model,table,plan.Read));
     }
     /// <summary>完整包逐个证明自树、物理父、来源行精确范围及跨表同伴。</summary>
     internal static string? Reason(GenerationModel model,TableModel table,PageModel page)

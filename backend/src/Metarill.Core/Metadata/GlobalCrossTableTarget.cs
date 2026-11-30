@@ -493,7 +493,10 @@ public static class GlobalCrossTableTarget
 
     /// <summary>自树选项和缓存使用同一已发布的名称，按统一文本格式展示业务标量。</summary>
     public static void RequireSelfTreeName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)
-        =>RequirePublishedName(catalog,table,page,name,true,allowTyped:true);
+    {
+        var stored=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
+        RequirePublishedName(catalog,table,page,name,true,allowAccount:stored.Count>0,allowTyped:true,joinedFields:stored);
+    }
 
     /// <summary>实时自树候选的名称与固定级联范围均来自实际发布页。</summary>
     public static void RequireScopedSelfTreeName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)
