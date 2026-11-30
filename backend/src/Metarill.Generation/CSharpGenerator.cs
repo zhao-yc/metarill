@@ -198,7 +198,7 @@ internal sealed record TableModel(TableMetadata Source, string Name, IReadOnlyLi
     /// <summary>实体类型始终完整限定，业务表可与CLR、持久化或安全类型同名。</summary>
     internal string EntityType => "global::" + RootNamespace + ".Generated.Entities." + Name;
     internal string RootNamespace {get;init;} = "";
-    /// <summary>生成和维护共用已证明的全局单值缓存绑定，业务页据此约束实际行项目。</summary>
+    /// <summary>全局名称副本使用已证明的行项目，业务读写继续受该项目约束。</summary>
     internal bool HasScopedGlobalCache {get;init;}
     public bool IsGlobal => Source.Extra.TryGetValue("scopeKind", out var scope) && scope.ToString() == "global"; }
 internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace, IReadOnlyList<TableModel> Tables)
@@ -273,7 +273,12 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
                     throw new InvalidOperationException($"只读数据库视图的页面须关闭新增、修改、删除、复制和导入：{table.TableName}/{page.Id}");
                 pageModels.Add(compiledPage);
             }
-            result.Add(new TableModel(table, Pascal(table.TableName), columns, pageModels){RootNamespace=rootNamespace});
+            result.Add(new TableModel(table, Pascal(table.TableName), columns, pageModels)
+            {
+                RootNamespace=rootNamespace,
+                HasScopedGlobalCache=columns.Any(NonRedundantCrossTableSubset.Declared)&&
+                    GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,table)
+            });
         }
         if (result.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != result.Count) throw new InvalidOperationException("表在 C# 命名转换后冲突。");
         var model=FixedPageConditionCompilation.ValidateFinal(CrossTableFilterCompilation.Prepare(CrossTableWriteCompilation.Prepare(CascadeTreeWriteCompilation.Prepare(DatabaseCheckboxCompilation.Prepare(MultiSelectCompilation.Prepare(GlobalCachedSourceCompilation.AddReadAliases(new GenerationModel(catalog, rootNamespace, result))))))));

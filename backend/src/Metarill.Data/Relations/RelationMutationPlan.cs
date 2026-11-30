@@ -110,7 +110,8 @@ public sealed class RelationMutationPlan
             if(Enabled(cache)){var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();if(!(selfTree&&path.Length==0)&&path!=stem+"."+value.ColumnName&&path!=foreign.ColumnName+"."+value.ColumnName)throw new InvalidOperationException("传播缓存的联接路径不一致。");}
             foreach(var field in new[]{foreign,value,cache})if(field.YzProjectId.Length>0&&field.YzProjectId!=catalog.YzProjectId)throw new InvalidOperationException("传播字段超出发布项目。");
             var global=GlobalCrossTableTarget.Declared(target);
-            var rowProjectSource=false;
+            // 全局来源的跨表副本仍按物理行项目传播，须先证明其所有发布页都限定当前项目。
+            var rowProjectSource=cross&&CrossTableCacheProof.UsesProjectBoundSource(catalog,source,definition);
             MySqlPublishedRelationCondition? publishedCondition=null;
             if(!global&&definition.CheckboxTargetPageId is {} checkboxPage)
             {

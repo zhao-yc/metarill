@@ -8,6 +8,14 @@ namespace Metarill.Data.Relations;
 /// <summary>级联固定名称缓存使用控制列及层标识证明，不能把任意标量副本冒充普通名称辅助列。</summary>
 internal static class CrossTableCacheProof
 {
+    /// <summary>已限定行项目的全局来源可使用项目内物理层；完整路径仍由 Require 校验。</summary>
+    internal static bool UsesProjectBoundSource(MetadataCatalog catalog,TableMetadata source,RelationCacheDefinition binding)=>
+        binding.CrossTableColumnId is not null&&binding.CrossTableAccountPageId is null&&binding.CrossTableRecursivePageId is null&&
+        GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source)&&
+        catalog.ConfigTables.SingleOrDefault(table=>table.Id==binding.TargetTableId) is {} target&&
+        !GlobalCrossTableTarget.Declared(target)&&MetadataStoragePolicy.ForTable(catalog,target).PhysicalColumns
+            .Any(column=>column.Id==binding.ValueColumnId);
+
     /// <summary>递归缓存绑定和原跨表读取相同的唯一可读目标页，不能替换为同表其它页。</summary>
     internal static (PageMetadata Page,FixedConditionSqlPlan Condition,IReadOnlySet<string> SelfTreeFields)
         RequireRecursivePage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name,

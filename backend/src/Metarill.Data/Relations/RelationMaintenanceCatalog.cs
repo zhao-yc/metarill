@@ -73,6 +73,7 @@ public sealed class RelationMaintenanceCatalog
                     GlobalCachedRelationSource.RequireCacheMaintenance(catalog,table);
                     foreach(var field in fields.Where(field=>!bindings.Any(binding=>binding.CacheColumnId==field.Id&&
                         (SelfTreeCache.UsesWholePath(catalog,table,binding.SelfTreePageId)||
+                            CrossTableCacheProof.UsesProjectBoundSource(catalog,table,binding)||
                             DerivedMultipleCacheProof.IsStoredGlobalSource(catalog,table,binding)))))
                         GlobalCachedRelationSource.RequireCache(catalog,table,field);
                 }

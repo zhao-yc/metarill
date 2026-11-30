@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Metadata;
 namespace Metarill.Generation;
 
 /// <summary>R1完整用途逐项证明原UI、各级存储／缓存及包内权限身份，未证明的用途仍明确拒绝。</summary>
@@ -12,7 +13,9 @@ internal static class RedundantCrossTableSubset
         try
         {
             var companions=table.Columns.Where(column=>column.Source.ControlKind=="CascadeTree").ToArray();var trees=companions.Where(NonRedundantCrossTableSubset.Declared).ToArray();
-            if(table.Source.IsRongyu!=1||table.IsGlobal||trees.Length==0)return "冗余跨表完整用途要求普通R1来源。";
+            if(table.Source.IsRongyu!=1||trees.Length==0||table.IsGlobal&&
+                !GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,table.Source))
+                return "冗余跨表完整用途要求具备项目归属的R1来源。";
             if(companions.Where(tree=>!NonRedundantCrossTableSubset.Declared(tree)).Any(tree=>!RedundantSelfTreeSubset.FixedTarget(model,table,page,tree)))return "冗余跨表的自树同伴尚未取得固定物理缓存与传播证明。";
             if(ExactDataManageCompilation.Declared(page)&&ExactDataManageCompilation.Resolve(model,table,page) is not {Derived:false})
                 return "冗余跨表精确管理要求物理单值范围列。";

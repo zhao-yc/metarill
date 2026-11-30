@@ -269,9 +269,10 @@ public static partial class MySqlNonRedundantReadCompiler
             var sharedStoredTextParent=target.IsRongyu==1&&!global&&selectedScope is not null&&
                 pageParent is {Logical:false}&&sourceBinding is {LogicalPages.Count:>0}&&
                 UsesSharedStoredTextParent(table,sourceBinding,target,selectedScope,pageParent);
-            var sharedSparseTextParent=table.IsRongyu==1&&target.IsRongyu==0&&
-                !GlobalCrossTableTarget.Declared(table)&&selectedScope is not null&&
+            var sharedSparseTextParent=table.IsRongyu==1&&target.IsRongyu==0&&selectedScope is not null&&
                 (!global||GlobalCrossTableTarget.HasExactPageProjectScope(catalog,target,selectedScope))&&
+                (!GlobalCrossTableTarget.Declared(table)||global&&
+                    GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,table))&&
                 pageParent is {Logical:true,Global:false}&&
                 sourceBinding is {LogicalPages.Count:0}&&UsesSharedSparseTextParent(target,selectedScope,pageParent,table,sourceBinding);
             var storedTextPath=selectedScope is not null&&sourceBinding is not null&&pageParent is not null

@@ -61,7 +61,9 @@ internal static class SharedRedundantParentCompilation
         // 全局精确字典仅在本页显式限定真实项目时，才能与来源的项目内祖先路径共用文本键。
         var scopedGlobal=allowGlobalSparseTarget&&target.Source.IsRongyu==0&&
             GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,target.Source,targetPage.Source);
-        if(source.Source.IsRongyu!=1||target.Source.IsRongyu!=1&&(!allowSparseTarget||target.Source.IsRongyu!=0)||source.IsGlobal||target.IsGlobal&&!scopedGlobal||
+        if(source.Source.IsRongyu!=1||target.Source.IsRongyu!=1&&(!allowSparseTarget||target.Source.IsRongyu!=0)||
+            source.IsGlobal&&(!scopedGlobal||!GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,source.Source))||
+            target.IsGlobal&&!scopedGlobal||
             source.Source.YzProjectId!=model.Catalog.YzProjectId||target.Source.YzProjectId!=model.Catalog.YzProjectId||
             sourcePage.Source.YzProjectId!=model.Catalog.YzProjectId||targetPage.Source.YzProjectId!=model.Catalog.YzProjectId)
             return null;
@@ -80,7 +82,11 @@ internal static class SharedRedundantParentCompilation
     /// <summary>完整包逐个证明物理父字段，来源项目与后台必须明确发布。</summary>
     internal static void Require(GenerationModel model,TableModel table,PageModel page)
     {
-        if(!Enabled(model,table,page)||table.IsGlobal||table.Source.YzProjectId!=model.Catalog.YzProjectId||page.Source.YzProjectId!=model.Catalog.YzProjectId||!model.Catalog.YzAdminTypes.Any(admin=>admin.Id==page.Source.YzAdminTypeId&&admin.YzProjectId==model.Catalog.YzProjectId))throw new NotSupportedException("R1跨表父范围要求普通已发布来源及明确后台。");
+        if(!Enabled(model,table,page)||table.IsGlobal&&
+            !GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,table.Source)||
+            table.Source.YzProjectId!=model.Catalog.YzProjectId||page.Source.YzProjectId!=model.Catalog.YzProjectId||
+            !model.Catalog.YzAdminTypes.Any(admin=>admin.Id==page.Source.YzAdminTypeId&&admin.YzProjectId==model.Catalog.YzProjectId))
+            throw new NotSupportedException("R1跨表父范围要求已发布来源及明确项目和后台。");
         if(ExactDataManageCompilation.Declared(page)&&ExactDataManageCompilation.Resolve(model,table,page) is not {Derived:false})
             throw new NotSupportedException("R1跨表父范围的精确管理要求物理单值范围列。");
         var physical=MetadataStoragePolicy.ForTable(model.Catalog,table.Source).PhysicalColumns;

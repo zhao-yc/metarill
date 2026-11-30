@@ -6,6 +6,15 @@ namespace Metarill.Core.Metadata;
 /// <summary>显式全局R0单值路径的发布证明；只读取已声明关系的当前值，不把逻辑名称伪装成物理缓存。</summary>
 public static class GlobalDerivedRelationSource
 {
+    /// <summary>冗余来源的物理副本由同表页面共用，每个发布页都须用真实列限定当前项目。</summary>
+    public static bool HasRedundantRowProjectScope(MetadataCatalog catalog,TableMetadata source)
+    {
+        if(source.IsRongyu!=1||!GlobalCrossTableTarget.Declared(source))return false;
+        RequireTable(catalog,source);
+        return catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id)
+            .All(page=>GlobalCrossTableTarget.HasExplicitPageProjectScope(catalog,source,page));
+    }
+
     /// <summary>全局R0生产者必须真实属于当前目录；缺项目列本身不产生任何全局资格。</summary>
     public static void RequireSingle(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign)
     {

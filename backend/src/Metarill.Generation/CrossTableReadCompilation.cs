@@ -94,7 +94,10 @@ internal static class CrossTableReadCompilation
             // 全局字典沿实际发布路径使用文本键。普通业务字典须显式限定真实项目。
             var globalTextDictionary=table.Source.IsRongyu==0&&(SelectionPageRenderer.Enabled(page)||
                 table.IsGlobal&&GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,table.Source,page.Source));
-            if(plan.HasTextKeys&&(model.Catalog.DatabaseProvider!="mysql"||table.Source.IsView!=0||table.IsGlobal&&!globalTextDictionary||
+            var globalTextSource=plan.HasTextKeys&&table.IsGlobal&&
+                GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,table.Source);
+            if(plan.HasTextKeys&&(model.Catalog.DatabaseProvider!="mysql"||table.Source.IsView!=0||
+                table.IsGlobal&&!globalTextDictionary&&!globalTextSource||
                 result.Any(level=>level.Target.Source.IsView!=0)||
                 !functionForm&&!SupportsSourceParent(model,table,source,result)))
                 return Gap("文本业务键要求已发布的 MySQL 候选链，实体来源父范围须证明同一实际文本键。");

@@ -560,7 +560,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     var field=columns[root.Id][name];
                     if(refreshMultiples.Any(binding=>binding.CacheColumnId==field.Id&&
-                        DerivedMultipleCacheProof.IsStoredGlobalSource(catalog,root,binding)))continue;
+                        (CrossTableCacheProof.UsesProjectBoundSource(catalog,root,binding)||
+                            DerivedMultipleCacheProof.IsStoredGlobalSource(catalog,root,binding))))continue;
                     var tree=refreshMultiples.SingleOrDefault(binding=>binding.CacheColumnId==field.Id&&
                         SelfTreeCache.UsesWholePath(catalog,root,binding.SelfTreePageId));
                     if(tree is null)
@@ -709,7 +710,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     var joinedCross=joinedName&&refresh.CrossTableColumnId is not null;
                     var joinedTree=joinedName&&refresh.SelfTreePageId is not null&&!GlobalCrossTableTarget.Declared(target);
                     var crossRootList=refresh.CrossTableColumnId is not null&&foreign.ControlKind=="List";
-                    if(crossGlobal||joinedCross||crossRootList)_=CrossTableCacheProof.Require(catalog,table,foreign,target,value,column!,refresh,refreshMultiples);
+                    if(crossGlobal||joinedCross||crossRootList||CrossTableCacheProof.UsesProjectBoundSource(catalog,table,refresh))
+                        _=CrossTableCacheProof.Require(catalog,table,foreign,target,value,column!,refresh,refreshMultiples);
                     var pageId=refresh.SelfTreePageId??(crossGlobal&&(target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType))&&
                         refresh.CrossTableAccountPageId is null?refresh.CrossTablePageId:null);
                     var publishedPage=pageId is null?null:catalog.ConfigPages.Single(page=>page.Id==pageId);

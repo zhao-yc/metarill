@@ -21,7 +21,7 @@ internal static class GlobalCachedSourceCompilation
         var byTable=bindings.ToLookup(binding=>binding.Source.Source.Id,StringComparer.Ordinal);
         return model with{Tables=model.Tables.Select(table=>table with
         {
-            HasScopedGlobalCache=byTable[table.Source.Id].Any(binding=>binding.ScopedSingle),
+            HasScopedGlobalCache=table.HasScopedGlobalCache||byTable[table.Source.Id].Any(binding=>binding.ScopedSingle),
             Pages=table.Pages.Select(page=>page with
             {
                 Readable=page.Readable.Concat(byTable[table.Source.Id]

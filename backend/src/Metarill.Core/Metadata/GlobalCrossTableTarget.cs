@@ -22,9 +22,13 @@ public static class GlobalCrossTableTarget
         DeclaresExactSingle(table,page)&&HasExactPageProjectScope(catalog,table,page);
 
     /// <summary>业务页和选择页均从自己的发布条件证明物理项目归属。</summary>
-    public static bool HasExactPageProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    public static bool HasExactPageProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
+        DeclaresExactPage(table,page)&&HasExplicitPageProjectScope(catalog,table,page);
+
+    /// <summary>仅实际物理项目列与认证项目的等值可作为共享的行项目证明。</summary>
+    internal static bool HasExplicitPageProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
     {
-        if(!DeclaresExactPage(table,page)||page.ConfigTableId!=table.Id)return false;
+        if(page.ConfigTableId!=table.Id)return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var project=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
         return project is {LogicalType:"int64" or "string"}&&GlobalPhysicalRelationValue.IsScalar(storage,table,project)&&

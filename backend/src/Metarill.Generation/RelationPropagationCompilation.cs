@@ -37,7 +37,9 @@ internal static class RelationPropagationCompilation
                     .Where(binding=>binding.Source.Source.Id==table.Source.Id&&binding.ScopedSingle&&binding.Cache is not null)
                     .Select(binding=>new RelationPropagationBinding(table,binding.Foreign,binding.Target,binding.Name,binding.Cache!,false)
                         {ScopedSinglePageId=binding.Page.Source.Id}));
-                continue;
+                // 具备行项目证明的全局源可另有真实物理级联副本。
+                if(!table.Columns.Any(NonRedundantCrossTableSubset.Declared)||
+                    !GlobalDerivedRelationSource.HasRedundantRowProjectScope(model.Catalog,table.Source))continue;
             }
             var crossLists=new HashSet<string>(StringComparer.Ordinal);
             // 完整写入链定义各级ID／名称归属；不按字段后缀猜目标，也不接受页间冲突定义。
@@ -59,7 +61,7 @@ internal static class RelationPropagationCompilation
                 }
             }
             // 同一上级下拉已由固定级联计划维护，避免为同一物理名称副本登记第二份关系。
-            result.AddRange(ScopedSingleBindings(model,table,crossLists));
+            if(!table.IsGlobal)result.AddRange(ScopedSingleBindings(model,table,crossLists));
         }
         foreach(var group in result.GroupBy(binding=>(binding.Source.Source.Id,binding.Cache.Source.Id)))
             if(group.Select(binding=>(binding.Foreign.Source.Id,binding.Target.Source.Id,binding.Value.Source.Id,binding.Multiple,binding.CrossTableColumnId,binding.CrossTableLevelKey,binding.CrossTablePageId,binding.SelfTreePageId,binding.CrossTableAccountPageId,binding.CrossTableRecursivePageId,binding.ScopedSinglePageId,binding.CheckboxTargetPageId,binding.CheckboxSourceParentId,binding.TargetKey,PagesIdentity(binding.CrossTableGlobalPages))).Distinct().Count()!=1&&!group.All(binding=>SharedCrossTableCompilation.Equivalent(model,group.First(),binding)))throw new InvalidOperationException("同一名称缓存存在相互冲突的页面关系定义，未发布传播计划。");
@@ -126,6 +128,10 @@ internal static class RelationPropagationCompilation
         staticMultiPages=staticPages;
         foreach(var definition in definitions)
         {
+            // 冻结后仍从同表发布页重验全局物理级联的真实项目归属。
+            if(definition.CrossTableColumnId is not null&&
+                model.Catalog.ConfigTables.Any(table=>table.Id==definition.SourceTableId&&GlobalCrossTableTarget.Declared(table)))
+                pages.UnionWith(model.Catalog.ConfigPages.Where(page=>page.ConfigTableId==definition.SourceTableId).Select(page=>page.Id));
             if(definition.CheckboxTargetPageId is {} checkboxPage)pages.Add(checkboxPage);
             if(definition.Multiple&&model.Catalog.ConfigColumns.Single(column=>column.Id==definition.ForeignColumnId) is
                 {ControlKind:"MultiCheckBoxDatabase" or "MultiSelectPage"} multi&&

@@ -46,7 +46,12 @@ public static class RedundantSharedParents
         var branches=crossControls.Select(c=>CompileBranch(catalog,table,page,c,columns,crossControls)).ToArray();
         var remaining=branches.ToList();var groups=new List<Branch[]>();
         while(remaining.Count>0){var group=new List<Branch>{remaining[0]};remaining.RemoveAt(0);bool changed;do{changed=false;foreach(var other in remaining.ToArray())if(group.Any(b=>b.Ids.Any(id=>other.Ids.Any(candidate=>candidate.ColumnName==id.ColumnName)))){group.Add(other);remaining.Remove(other);changed=true;}}while(changed);groups.Add(group.ToArray());}
-        if(groups.Count==0)return Empty();Realm(catalog,table,page);var sourceProject=storage.PhysicalColumns.SingleOrDefault(c=>c.ColumnName=="yz_project_id");if(GlobalCrossTableTarget.Declared(table)||sourceProject is null||!Scalar(storage,table,sourceProject)||sourceProject.LogicalType is not("string" or "int64"))throw Unsupported();
+        if(groups.Count==0)return Empty();
+        Realm(catalog,table,page);
+        var sourceProject=storage.PhysicalColumns.SingleOrDefault(c=>c.ColumnName=="yz_project_id");
+        if(sourceProject is null||!Scalar(storage,table,sourceProject)||sourceProject.LogicalType is not("string" or "int64")||
+            GlobalCrossTableTarget.Declared(table)&&!GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,table))
+            throw Unsupported();
         if(Exact(page))
         {
             var field=ExactDataManageValues.Field(page.Extra["exactDataManageMatchField"].GetString());

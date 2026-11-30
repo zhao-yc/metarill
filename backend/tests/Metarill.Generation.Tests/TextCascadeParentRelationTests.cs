@@ -1563,9 +1563,19 @@ public sealed class TextCascadeParentRelationTests
     [InlineData("OverWriteByFirstColumn","edit")]
     [InlineData("OnlyNew","list",true)]
     [InlineData("OverWriteByFirstColumn","edit",true)]
-    public async Task Stored_source_sparse_multi_targets_share_text_parent(string import,string export,bool globalExact=false)
+    [InlineData("OnlyNew","list",true,true)]
+    [InlineData("OverWriteByFirstColumn","edit",true,true)]
+    public async Task Stored_source_sparse_multi_targets_share_text_parent(string import,string export,bool globalExact=false,bool globalSource=false)
     {
         var catalog=Catalog(1,import,export);
+        if(globalSource)
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            // 保留实际业务级联及两个多值控件，移除本用例不使用的单值关系。
+            string[] unused=["700","701","702","703"];
+            catalog.ConfigColumns.RemoveAll(column=>unused.Contains(column.Id));
+            catalog.ConfigPageColumns.RemoveAll(field=>unused.Contains(field.ConfigColumnId));
+        }
         foreach(var id in new[]{"83","84"})
         {
             ScopeTarget(catalog,id);
@@ -1605,6 +1615,16 @@ public sealed class TextCascadeParentRelationTests
         var read=source.GetType().GetProperty("Read")!.GetValue(source)!;
         var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(read.GetType().GetProperty("Reverse",flags)!.GetValue(read));
         var country=catalog.ConfigTables.Single(item=>item.Id=="3").TableName;
+        if(globalSource)
+        {
+            Assert.True(table.HasScopedGlobalCache);
+            var scope=Assert.IsType<string>(read.GetType().GetProperty("Scope",flags)!.GetValue(read));
+            Assert.Contains("b.`yz_project_id`=@project_scope_number",scope);
+            Assert.Contains(RelationPropagationCompilation.Bindings(model),binding=>
+                binding.Source.Source.Id==table.Source.Id&&binding.Cache.Source.ColumnName=="country_name"&&
+                binding.Target.Source.TableName==country&&binding.TargetKey=="business_key");
+            Assert.NotEmpty(Assert.IsType<string>(read.GetType().GetMethod("Expression",flags)!.Invoke(read,["country_name"])));
+        }
         foreach(var column in new[]{"multiitem_names","checkitem_names"})
         {
             var names=Assert.IsType<string>(read.GetType().GetMethod("Expression",flags)!.Invoke(read,[column]));
@@ -1637,6 +1657,7 @@ public sealed class TextCascadeParentRelationTests
             Assert.Contains("ApplyJsonArrayHasAnyId(session,query,entity=>entity.CheckitemIds",service);
             Assert.Contains("entity.MultiitemNames,",service);
             Assert.Contains("entity.CheckitemNames,",service);
+            if(globalSource)Assert.Contains("不能修改来源记录项目归属。",service);
             Assert.DoesNotContain("out var targetParentKey",service);
             var probe=NonRedundantApplicationFixture.Start("node",directory);
             probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"GeneratedMultiTextParentProbe.mjs"));
@@ -1646,6 +1667,19 @@ public sealed class TextCascadeParentRelationTests
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+
+        if(globalSource)
+        {
+            // 同表名称副本共用，另一发布页漏掉项目条件时，当前页也不能开放全局物理链。
+            catalog.ConfigPages.Add(new(){Id="205",ConfigTableId=table.Source.Id,YzProjectId=catalog.YzProjectId,
+                YzAdminTypeId=page.Source.YzAdminTypeId,Name="未限定项目的来源页",WhereSql="country_id=@parent_id"});
+            Assert.False(GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,table.Source));
+            var unscopedModel=GenerationModel.Create(catalog,model.Namespace);
+            var unscopedTable=unscopedModel.Tables.Single(item=>item.Source.Id==table.Source.Id);
+            var unscopedPage=unscopedTable.Pages.Single(item=>item.Source.Id==page.Source.Id);
+            var control=unscopedTable.Columns.Single(item=>item.Source.Id=="25");
+            Assert.Null(CrossTableReadCompilation.Resolve(unscopedModel,unscopedTable,unscopedPage,control).Definition);
+        }
     }
 
     /// <summary>执行固定读取计划，验证文本业务键和实际项目条件在快照及写事务内都进入查询。</summary>
