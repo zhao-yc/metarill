@@ -364,26 +364,77 @@ function readOnlyInteger(value) {
 	throw new Error('只读条件的整数值无效')
 }
 
-/** 两侧已由生成器确认为数值时，比较精确十进制和原空值语义。 */
-function compareReadOnlyNumbers(operation, left, right) {
-	const read = value => {
-		if (value === null || value === '') return readRuleDecimal('0')
+// 内部标记只为保留声明的数值类型，记录中的普通 JSON 对象不能冒充数值。
+const exactReadOnlyNumber = Symbol()
+const isReadOnlyNumber = value => typeof value === 'number' || Boolean(value?.[exactReadOnlyNumber])
+
+/** 对照服务端的数值转换。数值文本接受 Java trim 和 BMP 的十进制数字。 */
+function readReadOnlyNumber(value) {
+	const exact = value?.[exactReadOnlyNumber]
+	if (exact) return exact
+	if (value === null || typeof value === 'boolean') value = value ? '1' : '0'
+	if (typeof value !== 'string' && typeof value !== 'number') throw new Error('只读条件的数字字段无效')
+	const text = trimRuleText(String(value))
+	if (text.length > 65536) throw new Error('只读条件的数字字段无效')
+	const ascii = text.replace(/\p{Nd}/gu, digit => {
+		if (digit.length !== 1 || /^[0-9]$/.test(digit)) return digit
+		const code = digit.charCodeAt(0)
+		let start = code
+		while (/\p{Nd}/u.test(String.fromCharCode(start - 1))) start--
+		return String((code - start) % 10)
+	})
+	const parsed = readRuleDecimal(ascii || '0')
+	if (!parsed) throw new Error('只读条件的数字字段无效')
+	return parsed
+}
+
+function readOnlyNumberTruth(value) {
+	return value?.[exactReadOnlyNumber] ? value[exactReadOnlyNumber].sign !== 0 : Boolean(value)
+}
+
+/** 只读表达式中的精确数值保留类型。逻辑运算返回实际选中的操作数。 */
+const readOnlyNumbers = {
+	from(value, integer = false) {
+		if (integer) value = readOnlyInteger(value)
+		if (value === null) return null
 		if (typeof value !== 'string' && typeof value !== 'number') throw new Error('只读条件的数字字段无效')
-		const parsed = readRuleDecimal(String(value))
-		if (!parsed) throw new Error('只读条件的数字字段无效')
-		return parsed
+		return { [exactReadOnlyNumber]: readReadOnlyNumber(value) }
+	},
+	truth: readOnlyNumberTruth,
+	choose(value, next, whenTruthy) {
+		return readOnlyNumberTruth(value) === whenTruthy ? next() : value
+	},
+	compare(operation, left, right) {
+		if (left === undefined || right === undefined) throw new Error('只读条件的字段缺失')
+		const compareNumbers = () => compareRuleDecimals(readReadOnlyNumber(left), readReadOnlyNumber(right))
+		const equality = ['==', '===', '!=', '!=='].includes(operation)
+		if (equality) {
+			let equal
+			if (left === null || right === null) equal = left === right
+			else if (isReadOnlyNumber(left) && isReadOnlyNumber(right)) equal = compareNumbers() === 0
+			else if (typeof left === typeof right && (typeof left === 'string' || typeof left === 'boolean')) equal = left === right
+			else if (operation.length === 3) equal = false
+			else if (isReadOnlyNumber(left) || isReadOnlyNumber(right) || typeof left === 'boolean' || typeof right === 'boolean')
+				equal = compareNumbers() === 0
+			else throw new Error('只读条件的字段类型无法比较')
+			return operation.startsWith('!') ? !equal : equal
+		}
+		const comparison = typeof left === 'string' && typeof right === 'string'
+			? (left === right ? 0 : left < right ? -1 : 1)
+			: compareNumbers()
+		switch (operation) {
+			case '>': return comparison > 0
+			case '>=': return comparison >= 0
+			case '<': return comparison < 0
+			case '<=': return comparison <= 0
+			default: throw new Error('只读比较未发布')
+		}
 	}
-	const comparison = compareRuleDecimals(read(left), read(right))
-	const equal = left === null || right === null ? left === right : comparison === 0
-	switch (operation) {
-		case '==': case '===': return equal
-		case '!=': case '!==': return !equal
-		case '>': return comparison > 0
-		case '>=': return comparison >= 0
-		case '<': return comparison < 0
-		case '<=': return comparison <= 0
-		default: throw new Error('只读比较未发布')
-	}
+}
+
+/** 已生成的只读页面仍可使用原双数值接口。 */
+function compareReadOnlyNumbers(operation, left, right) {
+	return readOnlyNumbers.compare(operation, readOnlyNumbers.from(left), readOnlyNumbers.from(right))
 }
 
 /** 普通值沿用数字绑定，JSON 数字往返会丢位时改用等值的标准小数文本。 */
@@ -461,6 +512,7 @@ export {
 	evaluateRule,
 	readOnlyInteger,
 	compareReadOnlyNumbers,
+	readOnlyNumbers,
 	decimalFormValue,
 	readDecimalResponse
 }

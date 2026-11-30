@@ -3,6 +3,23 @@ import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {mountGenerated} from './GeneratedOriginalVueHarness.mjs'
 const source=await readFile(join(process.argv[2],'frontend/pages/yzp/customer-detail-101.vue'),'utf8')
+if (process.argv[3] === 'numeric-value') {
+ const { recordJson, expected } = JSON.parse(await readFile(join(process.argv[2], 'numeric-rule-probe.json'), 'utf8'))
+ const fixture = mountGenerated(source, {}, {id:'7'})
+ try {
+  await fixture.flush()
+  const detail = fixture.requests.find(request => request.options.url.includes('/detail/7'))
+  fixture.respondDecimalJson(detail, '{"code":200,"data":{"id":"7",' + recordJson.slice(1) + '}')
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition, expected, recordJson)
+  if (expected) {
+   fixture.state.saveEntity()
+   await fixture.flush()
+   assert.equal(fixture.writes().length, 0)
+  }
+ } finally { fixture.app.unmount() }
+ process.exit(0)
+}
 if (process.argv[3] === 'decimal') {
  const fixture = mountGenerated(source, {}, {id:'7'})
  try {

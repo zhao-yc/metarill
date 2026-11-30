@@ -185,6 +185,47 @@ public sealed class GeneratedReadOnlyConditionTests
         }
     }
 
+    /// <summary>复用同一批记录验证 C# 和实际生成详情对数值类型及逻辑运算的解释。</summary>
+    [Theory]
+    [InlineData("!amount && !ownerId", """{"amount":0,"ownerId":"0"}""", true)]
+    [InlineData("amount === name", """{"amount":9007199254740992.123456789,"name":"9007199254740992.123456789"}""", false)]
+    [InlineData("amount == name", """{"amount":9007199254740992.123456789,"name":" 9007199254740992.123456789 "}""", true)]
+    [InlineData("amount == locked", """{"amount":1,"locked":true}""", true)]
+    [InlineData("amount >= null && amount !== null", """{"amount":0}""", true)]
+    [InlineData("amount <= 0 && amount === null", """{"amount":null}""", true)]
+    [InlineData("(amount || ownerId) === 9007199254740993", """{"amount":0,"ownerId":"9007199254740993"}""", true)]
+    [InlineData("(amount && name) === '甲'", """{"amount":0,"name":"甲"}""", false)]
+    [InlineData("amount > name", """{"amount":9007199254740992.123456789,"name":"9007199254740992.123456788"}""", true)]
+    public async Task Exact_number_rules_keep_scalar_types_and_selected_operands(string expression, string recordJson, bool expected)
+    {
+        var catalog = Catalog();
+        catalog.ConfigColumns.Add(new() { Id = "18", ConfigTableId = "1", ColumnName = "amount", LogicalType = "decimal",
+            ControlKind = "ConstList", ControlDetail = "无|0,有|1" });
+        catalog.ConfigColumns.Add(new() { Id = "19", ConfigTableId = "1", ColumnName = "owner_id", LogicalType = "int64" });
+        foreach (var id in new[] { "18", "19" })
+            catalog.ConfigPageColumns.Add(new() { Id = "1" + id, ConfigPageId = "101", ConfigColumnId = id, IsEdit = 1 });
+        catalog.ConfigPages[0].Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement(expression);
+
+        using var record = JsonDocument.Parse(recordJson);
+        var stored = record.RootElement.EnumerateObject().ToDictionary(item => item.Name,
+            item => item.Name == "ownerId" ? (object?)long.Parse(item.Value.GetString()!, System.Globalization.CultureInfo.InvariantCulture) : item.Value);
+        Assert.Equal(expected, Metarill.Core.Metadata.ReadOnlyConditionRule.Compile(expression).IsReadOnly(stored));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-exact-number-rules");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, output, "Example.ExactNumberRules");
+            await File.WriteAllTextAsync(Path.Combine(output, "numeric-rule-probe.json"),
+                JsonSerializer.Serialize(new { recordJson, expected }));
+            await Probe(output, "numeric-value");
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+    }
+
     /// <summary>原布尔控件回显 0／1，详情只读规则仍按其声明的布尔类型求值。</summary>
     [Theory]
     [InlineData("CheckBox")]

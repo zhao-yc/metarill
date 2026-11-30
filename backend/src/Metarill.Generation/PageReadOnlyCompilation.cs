@@ -4,7 +4,7 @@ using Metarill.Core.Metadata;
 namespace Metarill.Generation;
 
 /// <summary>详情只读条件的静态表达式及最小字段依赖；不把原元数据文本直接插入Vue脚本。</summary>
-internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesNumberComparisons,bool UsesBooleanOptions,bool UsesArrayLengths)
+internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOnlyList<ColumnModel> Dependencies,bool UsesObjectPaths,bool UsesExactNumbers,bool UsesBooleanOptions,bool UsesArrayLengths)
 {
     /// <summary>只绑定本页真实可读字段。JSON 对象路径与已声明数组的长度分别解析。</summary>
     internal static PageReadOnlyCompilation? Compile(PageModel page)
@@ -44,14 +44,13 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
         bool IsExactField(string field) => field.Contains('.')
             ? paths.Any(path => path.Field == field && path.ArrayLength)
             : columns[field].Type is ("long" or "long?" or "decimal?");
-        var numbers=false;
-        var javascript=rule.ToJavaScript(BindField, IsExactField,
-            field => !field.Contains('.') && columns[field].Type is ("int" or "int?" or "double?"),
-            field => IsInt64(field) ? "yzp.readOnlyInteger(" + BindField(field) + ")" : BindField(field), (operation,left,right)=>
-        {
-            numbers=true;
-            return "yzp.compareReadOnlyNumbers("+JsonSerializer.Serialize(operation)+","+left+","+right+")";
-        });
+        var numbers = rule.Fields.Any(IsExactField);
+        const string numberRuntime = "yzp.readOnlyNumbers";
+        var javascript = numbers ? rule.ToJavaScript(BindField,
+            field => IsExactField(field)
+                ? $"{numberRuntime}.from({BindField(field)}{(IsInt64(field) ? ",true" : "")})"
+                : null,
+            numberRuntime) : rule.ToJavaScript(BindField);
         if(paths.Length>0)
         {
             // 已保存记录缺少条件值时维持只读；新增仍能输入对象，显式 null 保留原比较语义。

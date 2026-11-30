@@ -58,6 +58,56 @@ public sealed partial class ReadOnlyConditionRule
             _=>throw Invalid()
         };
     }
+
+    /// <summary>为确切数值保留类型和精度，并让逻辑表达式返回其选中的实际操作数。</summary>
+    public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime)
+    {
+        var expression = Render(root);
+        return ReturnsExact(root) ? $"{numberRuntime}.truth({expression})" : expression;
+
+        bool ReturnsExact(Node node, bool keepLiteral = false) => node switch
+        {
+            Field field => bindExactField(field.Name) is not null,
+            Literal { NumberText: not null } => keepLiteral,
+            Binary { Operation: "&&" or "||" } logical =>
+                ReturnsExact(logical.Left, keepLiteral) || ReturnsExact(logical.Right, keepLiteral),
+            _ => false
+        };
+
+        string Render(Node node, bool keepLiteral = false)
+        {
+            switch (node)
+            {
+                case Literal { NumberText: { } number }:
+                    var token = JavaScriptNumber(number);
+                    return keepLiteral ? $"{numberRuntime}.from({JsonSerializer.Serialize(token)})" : token;
+                case Literal literal:
+                    return JsonSerializer.Serialize(literal.Value);
+                case Field field:
+                    return bindExactField(field.Name) ?? bindField(field.Name);
+                case Not not:
+                    var operand = Render(not.Value);
+                    return ReturnsExact(not.Value) ? $"(!{numberRuntime}.truth({operand}))" : $"(!{operand})";
+                case Binary { Operation: "&&" or "||" } logical:
+                    var left = Render(logical.Left, keepLiteral);
+                    var right = Render(logical.Right, keepLiteral);
+                    if (ReturnsExact(logical.Left, keepLiteral))
+                    {
+                        // 按数值真假决定是否求右侧，并保留页面原来的短路顺序。
+                        var whenTruthy = logical.Operation == "&&" ? "true" : "false";
+                        return $"{numberRuntime}.choose({left},() => ({right}),{whenTruthy})";
+                    }
+                    return $"({left} {logical.Operation} {right})";
+                case Binary comparison when ReturnsExact(comparison.Left) || ReturnsExact(comparison.Right):
+                    return $"{numberRuntime}.compare({JsonSerializer.Serialize(comparison.Operation)},{Render(comparison.Left, true)},{Render(comparison.Right, true)})";
+                case Binary comparison:
+                    return $"({Render(comparison.Left)} {comparison.Operation} {Render(comparison.Right)})";
+                default:
+                    throw Invalid();
+            }
+        }
+    }
+
     /// <summary>普通十进制令牌归一为JS模块合法数字，去除旧式八进制前导零并映射Unicode十进制数字。</summary>
     private static string JavaScriptNumber(string source)
     {
