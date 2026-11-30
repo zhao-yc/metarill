@@ -19,6 +19,9 @@ public sealed class PageInitializationTests
         Add("19","flag","bool","0");
         Add("20","scheduled_at","datetime","2024-02-29 12:34:56.123","datetime(3)");
         Add("21","elapsed_time","time","-30:12:56.123456","time(6)");
+        Add("22","large_count","int64","9007199254740993");
+        Add("23","order_amount","decimal","123.45");
+        Add("24","coefficient","double","0.125");
         var model=GenerationModel.Create(catalog,"Example.FormInitializers");
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-page-init");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
@@ -33,6 +36,9 @@ public sealed class PageInitializationTests
             Assert.Contains("entity.Flag = false;",code);
             Assert.Contains($"entity.ScheduledAt = new DateTime({new DateTime(2024,2,29,12,34,56,123).Ticks}L, DateTimeKind.Unspecified);",code);
             Assert.Contains("entity.ElapsedTime = global::Metarill.Core.Contracts.SqlTimeValue.ParseText(\"-30:12:56.123456\");",code);
+            Assert.Contains("entity.LargeCount = 9007199254740993L;",code);
+            Assert.Contains("entity.OrderAmount = 123.45m;",code);
+            Assert.Contains("entity.Coefficient = JsonSerializer.Deserialize<double?>(\"0.125\", JsonOptions);",code);
             Assert.Equal(1,code.Split("entity.BookedAt = BusinessCalendar.Now.Date;",StringSplitOptions.None).Length-1);
             Assert.True(code.IndexOf("entity.BookedAt = BusinessCalendar.Now.Date;",StringComparison.Ordinal)<code.IndexOf("BeforeSave(entity, actor, true, submitted);",StringComparison.Ordinal));
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);

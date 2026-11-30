@@ -23,7 +23,7 @@ public sealed partial class ConfigurationMutationObserver
         if(context.IsCreate||context.SubmittedFields.ContainsKey("config_column_id"))
             ConfigurationMaterializedValues.RequirePageColumn(row,column);
         if (context.IsCreate || context.SubmittedFields.ContainsKey("init_value") || context.SubmittedFields.ContainsKey("config_column_id"))
-            ConfigurationPageInitialValueRules.RequireTemporalValue(MetadataRepository.DecodeRow<ColumnMetadata>(column),
+            ConfigurationPageInitialValueRules.RequireValue(MetadataRepository.DecodeRow<ColumnMetadata>(column),
                 SqlRowStore.Text(row, "init_value"));
         // 只验证实际编辑的覆盖，未触及明细继续沿用原保存值。
         if (!context.IsCreate && !context.SubmittedFields.ContainsKey("config_column_id") &&

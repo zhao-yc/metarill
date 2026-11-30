@@ -1639,14 +1639,21 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("", SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
     }
 
-    /// <summary>时间初始值沿原页面字段事务校验，小数秒和日期不能在发布后才发现会被舍入。</summary>
+    /// <summary>普通标量初始值在页面字段事务校验，合法输入和显式清空保留。</summary>
     [Theory]
     [InlineData("date", "date", "", "2024-02-29 12:34:56", "2024-02-29")]
     [InlineData("datetime", "datetime(3)", "", "2024-02-29 12:34:56.123456", "2024-02-29 12:34:56.123")]
     [InlineData("datetime", "datetime(6)", "", "2024-02-29 12:34:56.1234567", "2024-02-29T12:34:56.123456")]
     [InlineData("time", "time(3)", "time", "12:34:56.123456", "12:34:56.123")]
     [InlineData("time", "time(6)", "", "today", "-30:12:56.123456")]
-    public async Task Temporal_initializers_are_validated_when_saving_original_page_fields(
+    [InlineData("int32", "int", "Text", "2147483648", "2147483647")]
+    [InlineData("int64", "bigint", "Text", "9223372036854775808", "9007199254740993")]
+    [InlineData("decimal", "decimal", "Text", "0.1234567890123456789012345678901", "123.45")]
+    [InlineData("double", "double", "Text", "1e-400", "0.125")]
+    [InlineData("bool", "bool", "ConstList", "2", "0")]
+    [InlineData("bool", "bool", "ConstList", "current_admin_type_id", "false")]
+    [InlineData("string", "nvarchar", "Text", "today", "未开始")]
+    public async Task Initializers_are_validated_when_saving_original_page_fields(
         string logical, string physical, string control, string invalid, string valid)
     {
         using var f = new Fixture();
@@ -1674,13 +1681,15 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(valid, f.Get("config_page_column", 40)["init_value"]);
     }
 
-    /// <summary>时间列改型、降低精度和切换时钟控件都检查原来已保存的页面初始值。</summary>
+    /// <summary>标量列变更检查原来已保存的页面初始值。</summary>
     [Theory]
     [InlineData("datetime", "datetime(6)", "Text", "column_type", "datetime(3)", "2024-02-29 12:34:56.123456", "2024-02-29 12:34:56.123")]
     [InlineData("datetime", "datetime", "Text", "column_type", "date", "2024-02-29 12:34:56", "2024-02-29")]
     [InlineData("time", "time(6)", "Text", "control_kind", "time", "-30:12:56", "12:34:56")]
     [InlineData("string", "nvarchar", "Text", "column_type", "time(3)", "稍后设置", "12:34:56.123")]
-    public async Task Temporal_initializers_protect_column_shape_changes(string logical, string physical, string control,
+    [InlineData("int64", "bigint", "Text", "column_type", "int", "9007199254740993", "2147483647")]
+    [InlineData("datetime", "datetime", "Text", "column_type", "bool", "today", "1")]
+    public async Task Initializers_protect_column_shape_changes(string logical, string physical, string control,
         string key, string replacement, string invalid, string valid)
     {
         using var f = new Fixture();

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 
@@ -40,23 +41,21 @@ internal static partial class BackendRenderer
             NonRedundantCrossParentCompilation.IsSlot(model,table,column))
             throw new InvalidOperationException("页面初始值需要独立的非凭据物理字段："+column.Source.ColumnName);
 
-        if(raw=="current_yz_project_id")return ScopeValue(column,"actor.ProjectId");
-        if(AccountConditionVariables.IsSupported(raw))
-            return ScopeValue(column,"global::Metarill.Core.Security.AccountConditionVariables.Require(actor, "+Literal(raw)+")");
-        if(raw=="today")
-            return column.Type=="DateTime?"?"BusinessCalendar.Now.Date":throw new InvalidOperationException("today初始值需要日期或时间字段。");
-
-        // 数字、布尔和日期先在生成期校验，坏配置不延迟到用户保存时才报错。
-        return column.Type switch
+        // 管理端和发布使用同一标量规则，生成器只负责把已解析的值写入 C#。
+        return MetadataPageInitialValue.Parse(column.Source,raw) switch
         {
-            "bool?" when raw is "0" or "1"=>raw=="1"?"true":"false",
-            "bool?" when bool.TryParse(raw,out var flag)=>flag?"true":"false",
-            "int?" when int.TryParse(raw,NumberStyles.Integer,CultureInfo.InvariantCulture,out var integer)=>integer.ToString(CultureInfo.InvariantCulture),
-            "long?" when long.TryParse(raw,NumberStyles.Integer,CultureInfo.InvariantCulture,out var longInteger)=>longInteger.ToString(CultureInfo.InvariantCulture)+"L",
-            "DateTime?" => $"new DateTime({MetadataTemporalLiteral.Calendar(column.Source, raw).Ticks}L, DateTimeKind.Unspecified)",
-            "decimal?" when Metarill.Core.Contracts.ExactNumericValue.TryDecimal(raw,out var number)
-                =>number.ToString(CultureInfo.InvariantCulture)+"m",
-            "string?" or "double?" or "TimeSpan?"=>DefaultExpression(column,raw),
+            MetadataPageInitialValue.ContextValue { Name: "current_yz_project_id" } => ScopeValue(column,"actor.ProjectId"),
+            MetadataPageInitialValue.ContextValue { Name: "today" } => "BusinessCalendar.Now.Date",
+            MetadataPageInitialValue.ContextValue context =>
+                ScopeValue(column,"global::Metarill.Core.Security.AccountConditionVariables.Require(actor, "+Literal(context.Name)+")"),
+            bool flag => flag ? "true" : "false",
+            int integer => integer.ToString(CultureInfo.InvariantCulture),
+            long id => id.ToString(CultureInfo.InvariantCulture)+"L",
+            decimal money => money.ToString(CultureInfo.InvariantCulture)+"m",
+            double number => $"JsonSerializer.Deserialize<double?>({Literal(number == 0 ? "0" : ExactNumericValue.FormatDouble(number))}, JsonOptions)",
+            DateTime date => $"new DateTime({date.Ticks}L, DateTimeKind.Unspecified)",
+            MetadataPageInitialValue.TimeValue time => $"{TimeFieldCompilation.Value(column)}.ParseText({Literal(time.Text)})",
+            string text => Literal(text),
             _=>throw new InvalidOperationException("页面初始值与物理字段类型不一致："+column.Source.ColumnName)
         };
     }

@@ -173,7 +173,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
         var deleting = validation.Operation == RecordMutationOperation.Delete;
         if (!deleting && MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
-            await ValidateTimeInitializersAsync(validation, project, tableId, token);
+            await ValidateInitializersAsync(validation, project, tableId, token);
         if (!deleting && SqlRowStore.Id(current, "config_table_id") == tableId &&
             SqlRowStore.Text(current, "column_name") == name &&
             MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
@@ -202,7 +202,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
     }
 
     /// <summary>只在类型或日内时刻语义实际改变时校验，普通重存可继续维护历史配置。</summary>
-    private Task ValidateTimeInitializersAsync(RecordMutationValidation validation, long project, long tableId, CancellationToken token)
+    private Task ValidateInitializersAsync(RecordMutationValidation validation, long project, long tableId, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
@@ -222,7 +222,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             physical == SqlRowStore.Text(original, "column_type")) return Task.CompletedTask;
         var resolved = MetadataColumnTypePolicy.Resolve(name, logical, physical, false, logicalSubmitted,
             physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree");
-        return ConfigurationPageInitialValueRules.RequireCompatibleTimeAsync(store, project, tableId, validation.RecordId,
+        return ConfigurationPageInitialValueRules.RequireCompatibleAsync(store, project, tableId, validation.RecordId,
             new() { ColumnName = name, LogicalType = resolved, ColumnType = physical, ControlKind = kind }, token);
     }
 }
