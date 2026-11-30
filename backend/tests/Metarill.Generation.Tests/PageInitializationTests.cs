@@ -6,6 +6,78 @@ namespace Metarill.Generation.Tests;
 
 public sealed class PageInitializationTests
 {
+    /// <summary>项目和账号初始值采用实际认证值，新增与追加导入均在写入前校验物理容量。</summary>
+    [Fact]
+    public async Task Account_initializers_validate_actual_identity_on_generated_create_and_import()
+    {
+        var catalog = GeneratorTests.Catalog();
+        catalog.ConfigPages[0].IsImport = 1;
+        Add("91", "owner_display", "string", "varchar", "4", "current_yz_manager_id");
+        Add("92", "project_display", "string", "varchar", "3", "current_yz_project_id");
+        Add("93", "store_code", "int32", "int", "", "current_store_id");
+        var boundary = Path.Combine(Path.GetTempPath(), "mait");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.GuardContract");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var run = new GeneratedMutationGuardRun(assembly);
+            var service = run.Service([]);
+            var create = Metarill.Core.Persistence.RecordMutationOperation.Create;
+            var import = Metarill.Core.Persistence.RecordMutationOperation.Import;
+            var createRequest = run.Request(create, """{"name":"客户","ownerDisplay":"覆盖"}""");
+            var importRequest = run.Request(import, """{"requestJson":[{"名称":"客户一"},{"名称":"客户二"}]}""");
+            var actor = run.Actor with { StoreId = 17L };
+            foreach (var (badActor, field, privateNumber) in new[]
+            {
+                (actor with { AccountId = 9007199254740993L }, "owner_display", "9007199254740993"),
+                (actor with { ProjectId = "1234" }, "project_display", "1234"),
+                (actor with { StoreId = 2147483648L }, "store_code", "2147483648")
+            })
+            {
+                run.Actor = badActor;
+                foreach (var (operation, request) in new[] { (create, createRequest), (import, importRequest) })
+                {
+                    run.Trace.Clear();
+                    var error = await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(
+                        () => run.Invoke(service, operation, request));
+                    Assert.Contains(field, error.Message);
+                    Assert.DoesNotContain(privateNumber, error.Message);
+                    Assert.Contains("rollback", run.Trace);
+                    Assert.DoesNotContain("write:Insert", run.Trace);
+                    Assert.DoesNotContain("commit", run.Trace);
+                }
+            }
+            run.Trace.Clear();
+            run.Actor = actor;
+            var createTask = (Task)service.GetType().GetMethod("Create101Async")!
+                .Invoke(service, [createRequest, null, run.Actor, CancellationToken.None])!;
+            await createTask;
+            var result = createTask.GetType().GetProperty("Result")!.GetValue(createTask)!;
+            Assert.Equal("8015", result.GetType().GetProperty("OwnerDisplay")!.GetValue(result));
+            Assert.Equal("100", result.GetType().GetProperty("ProjectDisplay")!.GetValue(result));
+            Assert.Equal(17, result.GetType().GetProperty("StoreCode")!.GetValue(result));
+            await run.Invoke(service, import, importRequest);
+            Assert.Equal(3, run.Trace.Count(item => item == "write:Insert"));
+            Assert.Equal(2, run.Trace.Count(item => item == "commit"));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+
+        void Add(string id, string name, string logical, string physical, string length, string initializer)
+        {
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = id, ConfigTableId = "1", ColumnName = name, LogicalType = logical, ColumnType = physical,
+                Name = name, ColumnLength = length
+            });
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = "1" + id, ConfigPageId = "101", ConfigColumnId = id, IsShow = 1, IsEdit = 1,
+                Extra = new() { ["initValue"] = JsonSerializer.SerializeToElement(initializer) }
+            });
+        }
+    }
+
     /// <summary>普通 JSON 初始值拒绝坏文档，合法文档作为原文本传入实际生成的新增服务。</summary>
     [Fact]
     public async Task Json_initializers_are_validated_before_publish_and_preserved_at_create()

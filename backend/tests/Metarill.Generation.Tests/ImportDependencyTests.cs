@@ -171,6 +171,58 @@ public sealed class ImportDependencyTests
         finally { if (Directory.Exists(directory)) await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>首列匹配不读取无关的新增初始值，匹配旧记录后沿用锁定的原依赖。</summary>
+    [Fact]
+    public async Task Overwrite_key_only_skips_unrelated_account_page_initializer()
+    {
+        const string ns = "Example.ImportDependency";
+        var catalog = Fixture();
+        catalog.ConfigColumns.Single(column => column.ConfigTableId == "1" && column.ColumnName == "name").SortNo = -20;
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "130", ConfigTableId = "1", ColumnName = "scope_code", LogicalType = "int32" },
+            new() { Id = "230", ConfigTableId = "2", ColumnName = "scope_code", LogicalType = "int32" }
+        ]);
+        var relation = catalog.ConfigColumns.Single(column => column.Id == "15");
+        relation.ControlKind = "List";
+        relation.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("201");
+        relation.ControlDetail = """{"tableId":"2","nameField":"name","whereSql":"scope_code=@formParameters.scopeCode"}""";
+        catalog.ConfigPageColumns.Add(new() { Id = "201230", ConfigPageId = "201", ConfigColumnId = "230", IsShow = 1 });
+        foreach (var page in catalog.ConfigPages.Where(page => page.ConfigTableId == "1"))
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = page.Id + "130", ConfigPageId = page.Id, ConfigColumnId = "130", IsShow = 1, IsEdit = 1,
+                Extra = new() { ["initValue"] = JsonSerializer.SerializeToElement("current_store_id") }
+            });
+        var boundary = Path.Combine(Path.GetTempPath(), "maid");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var type = assembly.GetType(ns + ".Generated.Services.MtImportDepOrderService", true)!;
+            var constructor = type.GetConstructors().Single();
+            var arguments = new object?[constructor.GetParameters().Length];
+            foreach (var parameter in constructor.GetParameters())
+            {
+                if (parameter.ParameterType == typeof(IEnumerable<IRecordMutationObserver>)) arguments[parameter.Position] = Array.Empty<IRecordMutationObserver>();
+                if (parameter.ParameterType == typeof(IEnumerable<IRecordMutationGuard>)) arguments[parameter.Position] = Array.Empty<IRecordMutationGuard>();
+            }
+            var service = constructor.Invoke(arguments);
+            var parse = type.GetMethod("ParseImport105Async", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            var actor = new RuntimeActor(1, "覆盖导入", true, "54", "5") { StoreId = 2147483648L };
+            var existing = Activator.CreateInstance(assembly.GetType(ns + ".Generated.Entities.MtImportDepOrder", true)!)!;
+            existing.GetType().GetProperty("ScopeCode")!.SetValue(existing, 17);
+            var row = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["记录名"] = "匹配名称" });
+            Task<Dictionary<string, JsonElement>> Parse(object? stored, bool keyOnly) =>
+                (Task<Dictionary<string, JsonElement>>)parse.Invoke(service, [row, null, actor, stored, keyOnly, CancellationToken.None])!;
+            Assert.Equal("匹配名称", (await Parse(null, true))["name"].GetString());
+            Assert.Equal(new[] { "name" }, (await Parse(existing, false)).Keys);
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Parse(null, false));
+            Assert.Contains("scope_code", error.Message);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>固定夹具与实际MySQL专项相同，不手写业务CRUD。</summary>
     private static Metarill.Core.Metadata.MetadataCatalog Fixture()
     {var catalog=NonRedundantGeneratedFixture.Catalog("mt_import_dep");NonRedundantGeneratedFixture.EnableSingleSelection(catalog,true);NonRedundantGeneratedFixture.EnableImports(catalog);NonRedundantGeneratedFixture.AddMappedSinglePage(catalog);NonRedundantGeneratedFixture.EnableMappedImports(catalog);return catalog;}

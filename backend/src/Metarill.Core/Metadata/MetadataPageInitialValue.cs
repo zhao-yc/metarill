@@ -20,6 +20,8 @@ public static class MetadataPageInitialValue
         {
             if (logical is not ("id" or "long" or "bigint" or "int64" or "integer" or "int" or "int32" or "string" or "text" or "json" or "varchar"))
                 throw new InvalidOperationException(invalid);
+            if (logical is "string" or "text" or "varchar")
+                _ = StringColumnShape.FromLength(column.ColumnLength);
             return new ContextValue(value);
         }
         if (value == "today")
@@ -49,6 +51,25 @@ public static class MetadataPageInitialValue
         {
             throw new InvalidOperationException(invalid, error);
         }
+    }
+
+    /// <summary>新增及导入按真实认证值填写文本初始值，列宽不够时在持久化前报告字段。</summary>
+    public static string BindTextIdentity(string value, string field, string? length)
+    {
+        if (!long.TryParse(value, CultureInfo.InvariantCulture, out var id) || id <= 0)
+            throw new BusinessRuleException($"字段 {field} 的初始值缺少有效的身份标识。");
+        var text = id.ToString(CultureInfo.InvariantCulture);
+        if (!StringColumnShape.FromLength(length).CanStore(text))
+            throw new BusinessRuleException($"字段 {field} 的身份初始值超出文本长度。");
+        return text;
+    }
+
+    /// <summary>认证值须在目标整数列范围内，错误提示定位对应字段。</summary>
+    public static int BindInt32Identity(string value, string field)
+    {
+        if (!int.TryParse(value, CultureInfo.InvariantCulture, out var id) || id <= 0)
+            throw new BusinessRuleException($"字段 {field} 的身份初始值超出整数范围。");
+        return id;
     }
 
     /// <summary>按首版 MySQL JSON 嵌套深度校验文档，保留原字面值和数字文本。</summary>

@@ -207,13 +207,16 @@ public sealed partial class {{page.Name}}ImportRequest
                 .ToLookup(scope => scope.Column.Source.Id, scope => scope.Value, StringComparer.Ordinal);
             foreach(var parent in dependency.ContextValues)
             {
-                var fallback = BackendRenderer.PageInitialValue(model, table, page, parent)
+                var initializer = BackendRenderer.PageInitialValue(model, table, page, parent);
+                var fallback = initializer
                     ?? accountDefaults[parent.Source.Id].LastOrDefault()
                     ?? (BackendRenderer.HasColumnDefault(parent) ? BackendRenderer.DefaultExpression(parent) : $"default({parent.Type})");
                 var value="existing is null ? "+fallback+" : existing."+parent.Property;
                 if(parent.Source.ColumnName=="yz_project_id")value=ScopeValue(parent,"actor.ProjectId");
                 else if(page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==parent.Source.Id))value=ScopeValue(parent,"parentId!");
-                result.AppendLine($"        relationContext[{Literal(parent.JsonName)}] = JsonSerializer.SerializeToElement({value}, JsonOptions);");
+                // 覆盖首检不读取与匹配键无关的新增初始值，避免拦截本来可修改的旧记录。
+                var defer = overwrite && initializer is not null && !dependency.MatchFields.Contains(parent.Source.Id);
+                result.AppendLine($"        {(defer ? "if (!keyOnly) " : "")}relationContext[{Literal(parent.JsonName)}] = JsonSerializer.SerializeToElement({value}, JsonOptions);");
             }
             result.AppendLine("        // 先验证整行标题，再按固定拓扑顺序解析，JSON属性顺序不决定目标父。")
                 .AppendLine("        foreach (var header in row.EnumerateObject())")

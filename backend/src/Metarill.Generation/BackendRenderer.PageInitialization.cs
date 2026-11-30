@@ -44,10 +44,10 @@ internal static partial class BackendRenderer
         // 管理端和发布使用同一标量规则，生成器只负责把已解析的值写入 C#。
         return MetadataPageInitialValue.Parse(column.Source,raw) switch
         {
-            MetadataPageInitialValue.ContextValue { Name: "current_yz_project_id" } => ScopeValue(column,"actor.ProjectId"),
+            MetadataPageInitialValue.ContextValue { Name: "current_yz_project_id" } => PageInitialIdentity(column,"actor.ProjectId"),
             MetadataPageInitialValue.ContextValue { Name: "today" } => "BusinessCalendar.Now.Date",
             MetadataPageInitialValue.ContextValue context =>
-                ScopeValue(column,"global::Metarill.Core.Security.AccountConditionVariables.Require(actor, "+Literal(context.Name)+")"),
+                PageInitialIdentity(column,"global::Metarill.Core.Security.AccountConditionVariables.Require(actor, "+Literal(context.Name)+")"),
             bool flag => flag ? "true" : "false",
             int integer => integer.ToString(CultureInfo.InvariantCulture),
             long id => id.ToString(CultureInfo.InvariantCulture)+"L",
@@ -57,6 +57,20 @@ internal static partial class BackendRenderer
             MetadataPageInitialValue.TimeValue time => $"{TimeFieldCompilation.Value(column)}.ParseText({Literal(time.Text)})",
             string text => Literal(text),
             _=>throw new InvalidOperationException("页面初始值与物理字段类型不一致："+column.Source.ColumnName)
+        };
+    }
+
+    /// <summary>运行时只对页面初始值补充列容量检查，查询范围继续沿用身份绑定规则。</summary>
+    private static string PageInitialIdentity(ColumnModel column, string identity)
+    {
+        const string rules = "global::Metarill.Core.Metadata.MetadataPageInitialValue";
+        var field = Literal(column.Source.ColumnName);
+        return column.Type switch
+        {
+            "string?" when !column.Source.LogicalType.Equals("json", StringComparison.OrdinalIgnoreCase) =>
+                $"{rules}.BindTextIdentity({identity}, {field}, {Literal(column.Source.ColumnLength)})",
+            "int?" => $"{rules}.BindInt32Identity({identity}, {field})",
+            _ => ScopeValue(column, identity)
         };
     }
 }
