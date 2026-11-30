@@ -7,7 +7,18 @@ namespace Metarill.Generation;
 
 internal static partial class BackendRenderer
 {
-    private sealed record RequiredVisibilityPlan(string Name,string Definition,IReadOnlyDictionary<string,ColumnModel> Bindings,IReadOnlySet<string> ObjectRoots);
+    private sealed record RequiredVisibilityPlan(string Name,string Definition,IReadOnlyDictionary<string,ColumnModel> Bindings,
+        IReadOnlySet<string> ObjectRoots,IReadOnlySet<string> PreparedFields);
+
+    /// <summary>只有保存校验已经计算或清空的物理关联值才可用于条件必填。</summary>
+    private static bool IsPreparedRequiredValue(GenerationModel model,TableModel table,PageModel page,ColumnModel field)
+    {
+        if(table.Source.IsRongyu!=1||field.IsJsonArray)return false;
+        var fieldId=field.Source.Id;
+        return MaterializedDerivedWriteCompilation.ForTable(model,table).Any(binding=>binding.Storage.Source.Id==fieldId)||
+            field.IsManagedCascadeName&&(CascadeTreeWriteCompilation.ForService(model,table,page).Any(plan=>plan.Name.Source.Id==fieldId)||
+                CrossTableWriteCompilation.ForService(model,table,page).Any(plan=>plan.Levels.Any(level=>level.Name.Source.Id==fieldId)));
+    }
 
     /// <summary>页面必填只由显式可写字段声明；级联隐式辅助字段不继承页面规则。</summary>
     private static bool IsPageRequired(GenerationModel model,PageModel page,ColumnModel column) =>
@@ -25,6 +36,7 @@ internal static partial class BackendRenderer
         if(rule.Fields.Count==0)return null;
         var bindings=new Dictionary<string,ColumnModel>(StringComparer.Ordinal);
         var objectRoots=new HashSet<string>(StringComparer.Ordinal);
+        var preparedFields=new HashSet<string>(StringComparer.Ordinal);
         foreach(var path in rule.Fields)
         {
             var segments=path.Split('.');
@@ -32,11 +44,17 @@ internal static partial class BackendRenderer
                 throw new InvalidOperationException("必填显示条件包含无效的字段路径。");
             var root=segments[0];
             var field=OriginalVisibilityCompilation.ResolveField(page,root);
-            if(field is null||field.IsManagedCascadeName||field.Source.IsVirtualColumn!=0||
-                !NonRedundantReadCompilation.Physical(model,table,field)||GenerationModel.Enabled(field.Source.Extra,"isJoinColumn")||
+            if(field is null||field.Source.IsVirtualColumn!=0||
+                !NonRedundantReadCompilation.Physical(model,table,field)||
                 ManagerCredentialCompilation.IsCredential(table,field)||ExactDataManageValues.IsSensitiveField(field.Source.ColumnName)||
                 NonRedundantCrossParentCompilation.IsSlot(model,table,field))
                 throw new InvalidOperationException("必填显示条件必须引用本页真实可读字段："+root);
+            if(field.IsManagedCascadeName||GenerationModel.Enabled(field.Source.Extra,"isJoinColumn"))
+            {
+                if(!IsPreparedRequiredValue(model,table,page,field))
+                    throw new InvalidOperationException("必填显示条件缺少可验证的关联值："+root);
+                preparedFields.Add(field.Source.Id);
+            }
             if(field.IsJsonArray)
             {
                 if(segments.Length!=1||!rule.UsesOnlyBlankChecks(path))
@@ -49,7 +67,18 @@ internal static partial class BackendRenderer
             }
             bindings[root]=field;
         }
-        return new("RequiresVisible"+page.Source.Id+"_"+column.Source.Id,definition,bindings,objectRoots);
+        return new("RequiresVisible"+page.Source.Id+"_"+column.Source.Id,definition,bindings,objectRoots,preparedFields);
+    }
+
+    /// <summary>更新前保存窄快照，省略关联时使用锁定记录中实际保持的关联值。</summary>
+    private static string CaptureRequiredVisibilityValues(GenerationModel model,TableModel table,PageModel page)
+    {
+        var fields=page.Writable.Select(column=>RequiredVisibility(model,table,page,column)).OfType<RequiredVisibilityPlan>()
+            .SelectMany(rule=>rule.Bindings.Values.Where(field=>rule.PreparedFields.Contains(field.Source.Id)))
+            .DistinctBy(field=>field.Source.Id).ToArray();
+        if(fields.Length==0)return "";
+        var values=string.Join(", ",fields.Select(field=>$"[{Literal(field.Source.ColumnName)}] = entity.{field.Property}"));
+        return $"        var originalRequiredValues = new Dictionary<string,object?>(StringComparer.Ordinal) {{ {values} }};\n";
     }
 
     /// <summary>生成固定显示规则与窄字段读取，不从请求接收条件JSON或隐藏状态。</summary>
@@ -62,6 +91,11 @@ internal static partial class BackendRenderer
             var values=string.Join(", ",rule.Bindings.Select(pair =>
             {
                 var access = "entity." + pair.Value.Property;
+                if(rule.PreparedFields.Contains(pair.Value.Source.Id))
+                {
+                    var field=Literal(pair.Value.Source.ColumnName);
+                    return $"[{Literal(pair.Key)}] = original is not null && submitted is not null && !submitted.Contains({field}) ? original[{field}] : (object?){access}";
+                }
                 // 原附件坏文本沿回显按空处理，其他数组继续使用原必填数组的类型校验。
                 var value = pair.Value.IsLegacyMedia ? $"LegacyMediaValue.Project({access})"
                     : pair.Value.IsJsonArray ? $"RequiredFieldValue.VisibilityArray({access})"
@@ -76,8 +110,10 @@ internal static partial class BackendRenderer
                 .ToArray();
             var calendarArgument=calendars.Length==0 ? "" :
                 ", new Dictionary<string,bool>(StringComparer.Ordinal) { " + string.Join(", ",calendars) + " }";
+            var valueParameters=rule.PreparedFields.Count==0 ? "" :
+                ", IReadOnlyDictionary<string,object?>? original=null, ISet<string>? submitted=null";
             result.AppendLine($"    private static readonly global::Metarill.Core.Metadata.ButtonVisibilityRule {rule.Name}Rule=global::Metarill.Core.Metadata.ButtonVisibilityRule.Compile({Literal(rule.Definition)}{calendarArgument});");
-            result.AppendLine($"    private static bool {rule.Name}({table.EntityType} entity)=>{rule.Name}Rule.Matches(new Dictionary<string,object?>{{ {values} }});");
+            result.AppendLine($"    private static bool {rule.Name}({table.EntityType} entity{valueParameters})=>{rule.Name}Rule.Matches(new Dictionary<string,object?>{{ {values} }});");
         }
         return result.ToString();
     }

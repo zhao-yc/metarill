@@ -659,6 +659,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .Append(CrossTableWriteRenderer.CaptureAncestors(model,table,page))
                 .Append(RelationConditionsCompilation.CaptureMutation(model,table,page))
                 .Append(PlatformColumnTypeCompatibilityCompilation.Capture(model, table, page))
+                .Append(CaptureRequiredVisibilityValues(model,table,page))
                 .AppendLine("        var submitted = new HashSet<string>(StringComparer.Ordinal);");
             foreach (var column in ManagerCredentialCompilation.Writable(table,page))
             {
@@ -877,7 +878,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             var condition=required&&column.Type=="byte[]?"?$"entity.{column.Property} is null || entity.{column.Property}.Length==0":required&&column.IsJsonArray?$"Metarill.Core.Contracts.RequiredFieldValue.IsEmptyArray(entity.{column.Property})":required&&column.Type=="string?"?$"string.IsNullOrWhiteSpace(entity.{column.Property})":$"entity.{column.Property} is null";
             if(required&&RequiredVisibility(model,table,page,column) is {} visibility)
             {
-                condition=$"{visibility.Name}(entity) && ({condition})";
+                var storedValues=updating&&visibility.PreparedFields.Count>0 ? ", originalRequiredValues, submitted" : "";
+                condition=$"{visibility.Name}(entity{storedValues}) && ({condition})";
                 if(column.Source.IsDbNotNull==1)condition=$"entity.{column.Property} is null || ({condition})";
             }
             var compatibility = updating ? PlatformColumnTypeCompatibilityCompilation.Exception(model, table, page, column) : "";

@@ -20,6 +20,65 @@ namespace Metarill.Generation.Tests;
 /// <summary>执行真实生成Service和DTO；ORM执行由明确离线代理记录，不把它当成MySQL验收。</summary>
 public sealed partial class MaterializedDerivedWriteTests
 {
+    /// <summary>条件必填依赖实际生成的联接值。更新省略外键时沿用当前锁定行的已存值。</summary>
+    [Fact]
+    public async Task Conditional_required_uses_prepared_join_and_retains_unsubmitted_value()
+    {
+        var catalog=Catalog();
+        var name=catalog.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="name");
+        name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(
+            """{"conditions":[{"field":"config_table_table_name","operator":"eq","value":"required_table"}]}""");
+        catalog.ConfigPageColumns.Single(column=>column.ConfigPageId=="301"&&column.ConfigColumnId==name.Id).IsRequired=1;
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-required-join");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(root,"generated");
+            new CSharpGenerator().Generate(catalog,generated,"Example.Derived");
+            await File.WriteAllTextAsync(Path.Combine(generated,"Services/ConfigPageService.cs"),"""
+                using Example.Derived.Generated.Entities;
+                using Metarill.Core.Security;
+                namespace Example.Derived.Generated.Services;
+                public partial class ConfigPageService
+                {
+                    partial void BeforeSave(ConfigPage entity,RuntimeActor actor,bool creating,ISet<string> submittedFields)
+                    {
+                        if(!creating&&!submittedFields.Contains("config_table_id")) entity.ConfigTableTableName="unsubmitted_value";
+                    }
+                }
+                """);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var runtime=new RecordedOrm(assembly);
+            using var session=new DatabaseSession(new(){ExpectedDatabase="offline",ConnectionString=""},runtime.Orm,new OfflineProvider());
+            var actor=new RuntimeActor(8,"联接条件必填",true,"7","");
+            var service=runtime.Service("ConfigPage",session);
+            var options=new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            options.Converters.Add(new StringLongJsonConverter());
+            object Read(string operation,string json)=>JsonSerializer.Deserialize(json,
+                assembly.GetType($"Example.Derived.Generated.DTOs.ConfigPagePage301{operation}Request",true)!,options)!;
+            runtime.Set("ConfigTable",new(){["Id"]=10L,["YzProjectId"]=7L,["TableName"]="required_table"});
+            await Assert.ThrowsAsync<BusinessRuleException>(() =>
+                Invoke(service,"Create301Async",Read("Create","""{"configTableId":"10"}"""),null,actor,CancellationToken.None));
+            Assert.Empty(runtime.WrittenEntities);
+            await Invoke(service,"Create301Async",Read("Create","""{"configTableId":"10","name":"已填"}"""),null,actor,CancellationToken.None);
+            Assert.Single(runtime.WrittenEntities);
+            runtime.Set("ConfigPage",new(){["Id"]=11L,["YzProjectId"]=7L,["ConfigTableId"]=10L,
+                ["ConfigTableTableName"]="required_table"});
+            await Assert.ThrowsAsync<BusinessRuleException>(() =>
+                Invoke(service,"Update301Async",Read("Update","""{"id":"11"}"""),null,actor,CancellationToken.None));
+            Assert.Single(runtime.WrittenEntities);
+            runtime.Set("ConfigPage",new(){["Id"]=11L,["YzProjectId"]=7L,["ConfigTableId"]=10L,
+                ["ConfigTableTableName"]="required_table"});
+            runtime.Set("ConfigTable",new(){["Id"]=12L,["YzProjectId"]=7L,["TableName"]="optional_table"});
+            await Invoke(service,"Update301Async",Read("Update","""{"id":"11","configTableId":"12"}"""),null,actor,CancellationToken.None);
+            Assert.Equal("optional_table",Property(runtime.Current("ConfigPage"),"ConfigTableTableName"));
+        }
+        finally
+        {
+            if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);
+        }
+    }
+
     [Fact]
     public void Published_platform_has_exactly_three_proven_bindings_and_join_is_never_a_request_field()
     {

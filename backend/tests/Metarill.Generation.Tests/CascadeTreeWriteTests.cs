@@ -7,6 +7,44 @@ namespace Metarill.Generation.Tests;
 /// <summary>验证托管名称的严格DTO、原输入外观及实际生成编译，不以此代替实库事务。</summary>
 public sealed class CascadeTreeWriteTests
 {
+    /// <summary>自树及跨表的已存名称可驱动页面必填，省略选择值时由当前源行提供。</summary>
+    [Theory]
+    [InlineData(false,"tree_name","TreeName")]
+    [InlineData(true,"country_name","CountryName")]
+    public async Task Conditional_required_reads_a_prepared_redundant_cascade_name(bool cross,string field,string property)
+    {
+        const string ns="Example.RequiredCascade";
+        var catalog=cross ? CrossTableReadTests.Catalog("rule") : Catalog("rule");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");
+        page.IsSave=1;
+        var name=catalog.ConfigColumns.Single(item=>item.Id=="22");
+        name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
+        {
+            conditions=new[] { new { field, @operator="eq", value="需要填写" } }
+        });
+        var config=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId==page.Id&&item.ConfigColumnId==name.Id);
+        config.IsEdit=config.IsRequired=1;
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-required-cascade");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(root,"generated"),ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            using var fixture=new SharedExcelReadTransport(assembly,ns,"RuleSource",mysqlDialect:true);
+            fixture.Add("RuleSource",new Dictionary<string,object?>
+            {
+                ["Id"]=21L,["YzProjectId"]=catalog.YzProjectId,[property]="需要填写"
+            });
+            await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(()=>fixture.Update("""{"id":"21"}"""));
+            Assert.Equal(1,fixture.Transport.Rollbacks);
+            Assert.Equal(0,fixture.Transport.Commits);
+        }
+        finally
+        {
+            if(Directory.Exists(root))await TestDirectoryCleanup.DeleteAsync(root,boundary);
+        }
+    }
+
     /// <summary>两个物理ID模式交叉编译，原页面可回显名称，内部请求类型不开放名称。</summary>
     [Theory]
     [InlineData("string","string")]
