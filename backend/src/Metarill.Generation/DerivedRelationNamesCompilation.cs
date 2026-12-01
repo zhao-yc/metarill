@@ -255,7 +255,9 @@ internal static class DerivedRelationNamesCompilation
                 throw new InvalidOperationException("全局派生候选与固定名称或目标页不一致。");
         }
         if(!relation.FunctionForm&&owner.Source.IsRongyu==1&&(!NonRedundantReadCompilation.Physical(model,owner,relation.SourceColumn)||GenerationModel.Enabled(relation.SourceColumn.Source.Extra,"isJoinColumn")||relation.SourceColumn.Source.IsVirtualColumn!=0||relation.SourceColumn.Source.LogicalType is not("int64" or "string")))throw new InvalidOperationException("R1派生候选必须使用本表真实单值外键。");
-        if (typedName && owner.Source.IsRongyu == 1 && !relation.FunctionForm)
+        // 页级标量仅用于候选和工作簿时，副本按已证明的表级文本关系写入。
+        if (typedName && owner.Source.IsRongyu == 1 && !relation.FunctionForm &&
+            NonRedundantSelectionCompilation.StoredOverrideBinding(model,owner,page,relation.SourceColumn) is null)
         {
             var cache = SelectionDisplayFieldCompilation.Resolve(owner, relation.SourceColumn);
             // 共用下拉由完整级联写入和传播计划维护。级联 _name 缓存保存规范显示文本，字典仍按实际标量类型查询。

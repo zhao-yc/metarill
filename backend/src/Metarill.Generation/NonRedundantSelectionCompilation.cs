@@ -19,7 +19,8 @@ internal static class NonRedundantSelectionCompilation
         var labels=targetPage.Readable.Where(RequiresScalarReceipt).ToDictionary(column=>column.Source.ColumnName);
         if(labels.Count==0)return [];
         var fields=new HashSet<ColumnModel>();
-        foreach(var owner in model.Tables.Where(table=>table.Source.IsRongyu==0&&(!table.IsGlobal||target.IsGlobal)))
+        foreach(var owner in model.Tables.Where(table=>table.Source.IsRongyu is 0 or 1&&
+            table.Source.IsFunctionTable==0&&(!table.IsGlobal||target.IsGlobal)))
         foreach(var page in owner.Pages.Where(page=>OriginalDetailContext.EmitsPage(page.Source)))
         foreach(var source in page.DetailColumns.Where(column=>column.Source.ControlKind=="SelectPage"))
         {
@@ -27,7 +28,7 @@ internal static class NonRedundantSelectionCompilation
             if(settings is null||!settings.Extra.ContainsKey("controlDetail"))continue;
             var definition=SelectionControlDefinition.Resolve(source,settings);
             if(definition.PageId==targetPage.Source.Id&&labels.TryGetValue(definition.NameField,out var label)&&
-                NonRedundantReadCompilation.PageSingleDisplayOverride(model,owner,source,target,label) is not null)
+                PageDisplayOverride(model,owner,page,source,settings,target,label) is not null)
                 fields.Add(label);
         }
         return fields.OrderBy(column=>column.Source.ColumnName,StringComparer.Ordinal).ToArray();
@@ -55,8 +56,7 @@ internal static class NonRedundantSelectionCompilation
             (!table.IsGlobal||target.IsGlobal&&(table.Source.IsRongyu==0||globalCached));
         // 主键展示沿来源外键协议；即使覆盖表级名称也无需新的辅助名称列。
         var displayOverride=idLabel||definition.NameField==baseline.NameField?null:
-            (table.Source.IsRongyu==1?StoredPageNameOverride(model,table,page,source,field,target,name,baseline)?.Storage:
-                NonRedundantReadCompilation.PageSingleDisplayOverride(model,table,source,target,name))??
+            PageDisplayOverride(model,table,page,source,field,target,name,baseline)??
             throw new InvalidOperationException("单选页级名称须是同一目标已开放且可证明的标量，沿用原辅助属性。");
         var typedName = DerivedRelationNamesCompilation.IsTypedName(model, table, target, name);
         if (name.Type != "string?" && !typedName && !idLabel)
@@ -89,14 +89,23 @@ internal static class NonRedundantSelectionCompilation
         return selection;
     }
 
+    /// <summary>接线及选中回执共用实际页的显示证明。物理副本保留原文本字段。</summary>
+    internal static ColumnModel? PageDisplayOverride(GenerationModel model,TableModel table,PageModel page,
+        ColumnModel source,PageColumnMetadata? settings,TableModel target,ColumnModel name,SelectionControlDefinition? baseline=null) =>
+        table.Source.IsRongyu==1
+            ?StoredPageNameOverride(model,table,page,source,settings,target,name,baseline??SelectionControlDefinition.Resolve(source,null))?.Storage
+            :NonRedundantReadCompilation.PageSingleDisplayOverride(model,table,source,target,name);
+
     /// <summary>冗余模式保留原表级副本；页级名称只用于选择回执及基于实际目标页的 Excel。</summary>
     internal static MaterializedDerivedWriteBinding? StoredPageNameOverride(GenerationModel model,TableModel table,PageModel page,
         ColumnModel source,PageColumnMetadata? settings,TableModel target,ColumnModel name,SelectionControlDefinition baseline)
     {
-        if (source.IsSystem || source.Type != "long?" || !NonRedundantReadCompilation.Physical(model, table, source) ||
+        if (table.Source.IsView != 0 || table.Source.IsFunctionTable != 0 ||
+            source.IsSystem || source.Type != "long?" || !NonRedundantReadCompilation.Physical(model, table, source) ||
             name.IsJsonArray || name.Source.ControlKind == "FileLibrary" ||
             Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(name.Source.ColumnName) ||
-            ManagerCredentialCompilation.IsCredential(target, name) || name.Type != "string?" ||
+            ManagerCredentialCompilation.IsCredential(target, name) ||
+            name.Type != "string?" && !DerivedRelationNamesCompilation.IsTypedName(model,table,target,name) ||
             target.Source.YzProjectId != model.Catalog.YzProjectId ||
             target.Source.IsView != 0 || target.Source.IsFunctionTable != 0)
             return null;

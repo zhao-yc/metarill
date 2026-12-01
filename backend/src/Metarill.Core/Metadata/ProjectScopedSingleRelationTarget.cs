@@ -270,7 +270,7 @@ public static class ProjectScopedSingleRelationTarget
         {
             var match=TargetFor(catalog,sourcePage,foreign,definition,selected,nameField,pages,names,integerId,fixedList);
             if(foreign.ControlKind=="SelectPage"&&managedCache&&match.Name!=nameField&&match.Page is {} page&&page.Id==selected&&
-                PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name))
+                PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name,allowScalar:true))
                 return (match.Page,Name:nameField);
             return match;
         }).ToArray();

@@ -1582,6 +1582,17 @@ public sealed class NonRedundantGeneratedReadTests
         CheckGlobalSingleWithPhysicalParent(1,globalParent:true,globalSource,idLabel:false,excelOverride:false,storedTarget,
             textParent:false,managedTarget:false,textProject:false,alternateLabel:true);
 
+    /// <summary>全局有范围副本的页级标量仅用于回执及工作簿，维护仍取表级文本。</summary>
+    [Theory]
+    [InlineData(false,true,false,"datetime")]
+    [InlineData(true,false,true,"time")]
+    [InlineData(false,false,false,"double")]
+    [InlineData(true,false,true,"date")]
+    public Task Global_cached_single_uses_scalar_and_preserves_cache(bool globalSource,bool storedTarget,bool linkedLabel,string labelType)=>
+        CheckGlobalSingleWithPhysicalParent(1,globalParent:true,globalSource,idLabel:false,excelOverride:false,storedTarget,
+            textParent:false,managedTarget:false,textProject:false,alternateLabel:true,linkedLabel:linkedLabel,
+            storedTerminal:globalSource,terminalTableDeclared:globalSource,alternateType:labelType);
+
     /// <summary>非冗余来源的列表、详情与筛选实时读取同一字典页的简称，保留原名称键及物理父范围。</summary>
     [Theory]
     [InlineData(false,false)]
@@ -2013,10 +2024,18 @@ public sealed class NonRedundantGeneratedReadTests
                 {
                     var canonical=Assert.Single(RelationPropagationCompilation.DerivedBindings(model),item=>item.Foreign.Source.Id=="15");
                     Assert.Equal("name",canonical.Value.Source.ColumnName);
-                    Assert.Contains("ShortName",service);
+                    if(alternateType is null)Assert.Contains("ShortName",service);
                     var published=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
                         assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!.GetProperty("Catalog")!.GetValue(null));
                     Assert.Contains("customer_name",published.MixedSourceColumns[table.Source.TableName]);
+                    if(alternateType is not null)
+                    {
+                        var actualPage=table.Pages.Single(page=>page.Source.Id=="104");
+                        var filter=Assert.Single(SelectionNameFilterCompilation.ForPage(model,table,actualPage).Bindings);
+                        Assert.Equal("customerName",filter.FilterKey);
+                        Assert.Equal(SelectionNameFilterKind.ScalarLike,filter.Kind);
+                        AssertGlobalScalarSelectionPlans(serviceType,service,model,alternateType,realtime:false);
+                    }
                 }
                 if(projectScope)
                 {
@@ -2048,14 +2067,17 @@ public sealed class NonRedundantGeneratedReadTests
     }
 
     /// <summary>原名称键投影文本，工作簿按实际全局字典列绑定，回执保留精确值。</summary>
-    private static void AssertGlobalScalarSelectionPlans(Type serviceType,string service,GenerationModel model,string labelType)
+    private static void AssertGlobalScalarSelectionPlans(Type serviceType,string service,GenerationModel model,string labelType,bool realtime=true)
     {
         const BindingFlags statics=BindingFlags.NonPublic|BindingFlags.Static;
         const BindingFlags instance=BindingFlags.NonPublic|BindingFlags.Instance;
         foreach(var pageId in new[]{"104","105"})
         {
-            var read=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(serviceType.GetField("ReadPlan"+pageId,statics)!.GetValue(null));
-            Assert.Equal("string",read.OutputTypes["customer_name"]);
+            if(realtime)
+            {
+                var read=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(serviceType.GetField("ReadPlan"+pageId,statics)!.GetValue(null));
+                Assert.Equal("string",read.OutputTypes["customer_name"]);
+            }
             var candidate=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
                 serviceType.GetField("DerivedOptionsPlan"+pageId+"_15",statics)!.GetValue(null));
             Assert.Equal(labelType,candidate.OutputTypes["short_name"]);

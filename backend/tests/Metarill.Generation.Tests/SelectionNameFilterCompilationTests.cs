@@ -90,10 +90,12 @@ public sealed class SelectionNameFilterCompilationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Redundant_single_page_name_override_preserves_stored_list_and_matches_excel(bool overwrite)
+    public async Task Redundant_single_page_name_override_preserves_stored_list_and_matches_excel(bool overwrite,string labelType="string")
     {
         const string ns = "Example.StoredSinglePageName";
         var catalog = PublishedScalarCatalog();
+        if(labelType!="string")
+            catalog.ConfigColumns.Single(column=>column.ConfigTableId=="2"&&column.ColumnName=="id").IsDbNotNull=1;
         var sourcePage = catalog.ConfigPages.Single(page => page.Id == "101");
         sourcePage.IsImport = sourcePage.IsExport = 1;
         sourcePage.Extra["exportMethod"] = JsonSerializer.SerializeToElement(overwrite ? "edit" : "list");
@@ -101,13 +103,13 @@ public sealed class SelectionNameFilterCompilationTests
         var targetPage = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(catalog.ConfigPages.Single(page => page.Id == "201")))!;
         targetPage.Id = "202";
         catalog.ConfigPages.Add(targetPage);
-        catalog.ConfigColumns.Add(new() { Id = "205", ConfigTableId = "2", ColumnName = "short_name", LogicalType = "string",
+        catalog.ConfigColumns.Add(new() { Id = "205", ConfigTableId = "2", ColumnName = "short_name", LogicalType = labelType,
             YzProjectId = catalog.YzProjectId });
         catalog.ConfigPageColumns.Add(new() { Id = "2205", ConfigPageId = "202", ConfigColumnId = "205",
             YzProjectId = catalog.YzProjectId, IsShow = 1 });
         var settings = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == "21");
-        settings.Extra["controlDetail"] = JsonSerializer.SerializeToElement(
-            """{"pageId":"202","nameField":"short_name","whereSql":"short_name <> '停用'"}""");
+        settings.Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { pageId="202", nameField="short_name",
+            whereSql=labelType=="string"?"short_name <> '停用'":"short_name <> 0" });
 
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(table => table.Source.Id == "1");
@@ -133,12 +135,27 @@ public sealed class SelectionNameFilterCompilationTests
             var frontend = Path.Combine(directory, "frontend/pages/yzp");
             var detail = await File.ReadAllTextAsync(Path.Combine(frontend, "customer-detail-101.vue"));
             Assert.Contains("group_item-list-202.vue", detail);
-            Assert.Contains("this.entity.groupName=row.shortName;", detail);
+            Assert.Contains(labelType switch
+            {
+                "int32" => "this.entity.groupName=row.shortName==null?null:String(row.shortName);",
+                "decimal" => """this.entity.groupName=row.$selectionLabels?.["shortName"]??null;""",
+                _ => "this.entity.groupName=row.shortName;"
+            }, detail);
             var service = await File.ReadAllTextAsync(Path.Combine(directory, "backend/generated/Services/CustomerService.g.cs"));
             Assert.Contains("StringNameQuery.ApplyLike(session, query, entity => entity.GroupName, value)", service);
-            Assert.Contains("row.ShortName==label", service);
-            Assert.Contains("Name = entity.ShortName", service);
-            Assert.Contains("single_control_import_101_21", service);
+            if(labelType=="string")
+            {
+                Assert.Contains("row.ShortName==label", service);
+                Assert.Contains("Name = entity.ShortName", service);
+                Assert.Contains("single_control_import_101_21", service);
+            }
+            else
+            {
+                Assert.Contains("DerivedOptionsRows101_21Async",service);
+                Assert.Contains("query=query.Where(row=>row.ShortName==key);",service);
+                Assert.Contains(labelType=="int32"?"int.TryParse(label,":"""MultiValueLabel.Parse("decimal",cell.ToString().Trim())""",service);
+                Assert.Contains("SingleImportCondition101_21.BindVariables",service);
+            }
             Assert.Matches(@"entity\.GroupName = derivedRows\d+\[0\]\.Name", service);
             Assert.Contains("entity.GroupName = null; submitted.Add(\"group_name\")", service);
             Assert.Matches(@"var relationQuery\d+ = await OptionsScope101_21Async", service);
@@ -149,6 +166,13 @@ public sealed class SelectionNameFilterCompilationTests
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
+
+    /// <summary>改用整数或精确小数选择，保存仍重读同一项目字典的表级名称。</summary>
+    [Theory]
+    [InlineData(false,"int32")]
+    [InlineData(true,"decimal")]
+    public Task Redundant_single_scalar_override_preserves_stored_list_and_matches_excel(bool overwrite,string labelType) =>
+        Redundant_single_page_name_override_preserves_stored_list_and_matches_excel(overwrite,labelType);
 
     /// <summary>原单选仅在筛选区开放时，查询使用已有物理名称列且两列都不出现在页面响应。</summary>
     [Theory]
@@ -403,8 +427,16 @@ public sealed class SelectionNameFilterCompilationTests
         bool independentParent,bool targetHasParent,bool accountScope,bool exactTarget) =>
         VerifyStoredProjectCache(independentParent,targetHasParent,accountScope,exactTarget,alternateName:true);
 
+    /// <summary>固定页及精确数据范围的标量回执仍使用同一物理全称副本。</summary>
+    [Theory]
+    [InlineData(false,false,false,false,"bool")]
+    [InlineData(true,true,true,true,"int64")]
+    public Task Stored_project_selection_scalar_label_keeps_canonical_cache(
+        bool independentParent,bool targetHasParent,bool accountScope,bool exactTarget,string labelType) =>
+        VerifyStoredProjectCache(independentParent,targetHasParent,accountScope,exactTarget,alternateName:true,labelType:labelType);
+
     private static async Task VerifyStoredProjectCache(bool independentParent,bool targetHasParent,bool accountScope=false,
-        bool exactTarget=false,bool alternateName=false)
+        bool exactTarget=false,bool alternateName=false,string labelType="string")
     {
         const string ns = "Example.StoredSelectionFilter";
         var catalog = RedundantMultiNameCacheTests.Published(RelationOptionsContractTests.Catalog());
@@ -449,7 +481,7 @@ public sealed class SelectionNameFilterCompilationTests
         sourceField.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
         if(alternateName)
         {
-            catalog.ConfigColumns.Add(new(){Id="40",ConfigTableId="3",ColumnName="short_name",LogicalType="string",YzProjectId=catalog.YzProjectId});
+            catalog.ConfigColumns.Add(new(){Id="40",ConfigTableId="3",ColumnName="short_name",LogicalType=labelType,YzProjectId=catalog.YzProjectId});
             catalog.ConfigPageColumns.Add(new(){Id="30140",ConfigPageId="301",ConfigColumnId="40",YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
             const string overlay="""{"nameField":"short_name"}""";
             sourceField.Extra["controlDetail"]=JsonSerializer.SerializeToElement(overlay);
@@ -576,7 +608,9 @@ public sealed class SelectionNameFilterCompilationTests
             if(alternateName)
             {
                 var detail=await File.ReadAllTextAsync(Path.Combine(front,"frontend/pages/yzp/relation_source-detail-201.vue"));
-                Assert.Contains("this.entity.targetName=row.shortName;",detail);
+                Assert.Contains(labelType=="bool"
+                    ?"""this.entity.targetName=row.$selectionLabels?.["shortName"]??null;"""
+                    :"this.entity.targetName=row.shortName;",detail);
                 Assert.Contains("selected-name-field=\"shortName\"",detail);
             }
             await RunProbe(output,independentParent?"stored-independent":"stored-same");

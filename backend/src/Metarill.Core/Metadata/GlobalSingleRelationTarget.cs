@@ -169,13 +169,13 @@ public static class GlobalSingleRelationTarget
             throw new InvalidOperationException("全局单选名称覆盖必须使用原发布页和目标表。");
         if(effective.NameField==plan.Name.ColumnName||effective.NameField=="id")return plan;
         var display=(plan.RequiresScopedCache
-            ?CachedSelectionText(catalog,owner,foreign,target,plan.Page,plan.Name,effective.NameField,null):null)
-            ??throw new InvalidOperationException("全局单选简称必须是目标页已开放的文本，并使用原名称副本。");
+            ?CachedSelectionLabel(catalog,owner,foreign,target,plan.Page,plan.Name,effective.NameField,null):null)
+            ??throw new InvalidOperationException("全局单选名称必须是目标页已开放的标量，并使用原名称副本。");
         return plan with {Name=display};
     }
 
     /// <summary>只有真实名称副本才能共享原响应键，并且简称须按同一个已发布目标页证明。</summary>
-    private static ColumnMetadata? CachedSelectionText(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
+    private static ColumnMetadata? CachedSelectionLabel(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata page,ColumnMetadata original,string field,ISet<string>? resolving)
     {
         if(owner.IsRongyu!=1||foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"||
@@ -191,12 +191,7 @@ public static class GlobalSingleRelationTarget
         if((joined.ValueKind!=JsonValueKind.True&&joined.ToString()!="1")||
             path!=stem+"."+original.ColumnName&&path!=foreign.ColumnName+"."+original.ColumnName)
             return null;
-        var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
-        if(display is not {LogicalType:"string"}||!catalog.ConfigPageColumns.Any(item=>item.ConfigPageId==page.Id&&
-            item.ConfigColumnId==display.Id&&(item.IsVisibleInGrid()||item.IsVisibleInEdit())))
-            return null;
-        return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,MetadataStoragePolicy.ForTable(catalog,target),target,display,
-            resolving??new HashSet<string>(StringComparer.Ordinal),page,out _)?display:null;
+        return PublishedSelectionLabel(catalog,target,page,field,resolving);
     }
 
     /// <summary>实时简称沿同一已发布字典页验证，联接字段逐段证明实际目标及类型。</summary>
@@ -206,13 +201,19 @@ public static class GlobalSingleRelationTarget
         if(owner.IsRongyu!=0||foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"||
             page.Extra.GetValueOrDefault("type").ToString()!="1"||original.LogicalType!="string")
             return null;
+        return PublishedSelectionLabel(catalog,target,page,field,resolving);
+    }
+
+    /// <summary>读取和缓存模式使用同一候选证明。已有物理副本仍由表级名称决定。</summary>
+    private static ColumnMetadata? PublishedSelectionLabel(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
+        string field,ISet<string>? resolving)
+    {
         var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         if(display is null||display.ColumnName=="id"||display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType)||
             !catalog.ConfigPageColumns.Any(item=>
             item.ConfigPageId==page.Id&&item.ConfigColumnId==display.Id&&(item.IsVisibleInGrid()||item.IsVisibleInEdit())))
             return null;
-        // 表级全称在 RequirePublishedTarget 已独立证明；此处仅核对实际页面的替代名称。
         return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,storage,target,display,
             resolving??new HashSet<string>(StringComparer.Ordinal),page,out _)?display:null;
     }
@@ -527,7 +528,7 @@ public static class GlobalSingleRelationTarget
                     throw new InvalidOperationException("全局单值关系范围要求来源页使用已发布的目标和名称。");
                 var selectedField=ReadValue(scope,"nameField");
                 if(selectedField.Length==0||selectedField==name.ColumnName||allowsIdDisplay&&selectedField=="id")continue;
-                if(cacheControl&&CachedSelectionText(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
+                if(cacheControl&&CachedSelectionLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                     continue;
                 if(!cacheControl&&RealtimeSelectionLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                 {

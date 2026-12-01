@@ -65,7 +65,8 @@ internal static class OriginalUniappDetailSelection
             }
             var selectedName="row."+targetName.JsonName;
             // 页级标量继续写入原文本属性。精确小数和日历值从原分页回执读取。
-            if(NonRedundantReadCompilation.PageSingleDisplayOverride(c.Model,c.Table,f.Column,targetTable,targetName) is not null)
+            if(DerivedRelationNamesCompilation.IsTypedLabel(targetName)&&
+                NonRedundantSelectionCompilation.PageDisplayOverride(c.Model,c.Table,c.Page,f.Column,f.Settings,targetTable,targetName) is not null)
             {
                 if(targetName.Type=="int?")selectedName=$"{selectedName}==null?null:String({selectedName})";
                 else if(NonRedundantSelectionCompilation.RequiresScalarReceipt(targetName))
