@@ -61,15 +61,22 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
         IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> table, CancellationToken token) =>
         ReadCreatedAsync(ConfigurationMetadataKind.Page, store, id, projectId, project, table, token);
 
+    /// <summary>新增页面字段的回执沿用查详情时的父页和真实源字段投影。</summary>
+    internal static Task<Dictionary<string, object?>> ReadCreatedPageColumnAsync(SqlRowStore store, long id, long projectId,
+        IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> page,
+        Dictionary<string, object?> column, CancellationToken token) =>
+        ReadCreatedAsync(ConfigurationMetadataKind.PageColumn, store, id, projectId, project, page, token, column);
+
     private static async Task<Dictionary<string, object?>> ReadCreatedAsync(ConfigurationMetadataKind kind, SqlRowStore store,
-        long id, long projectId, IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> table, CancellationToken token)
+        long id, long projectId, IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> parent, CancellationToken token,
+        Dictionary<string, object?>? column = null)
     {
         var definition = Definitions[kind];
         var rows = await store.ReadProjectedAsync(definition.Table, definition.Fields, new Dictionary<string, object?>
-            { ["id"] = id, ["yz_project_id"] = projectId, ["config_table_id"] = SqlRowStore.Id(table) }, token);
+            { ["id"] = id, ["yz_project_id"] = projectId, [definition.ParentKey!] = SqlRowStore.Id(parent) }, token);
         var row = rows.Single();
         return ProjectRow(kind, row, SqlRowStore.Text(project, "name"),
-            new Parent(SqlRowStore.Text(table, "name"), SqlRowStore.Id(table)));
+            new Parent(SqlRowStore.Text(parent, "name"), SqlRowStore.Id(parent)), column);
     }
 
     /// <summary>列表先证明父配置归属，结果与父及字段名称取自同一读快照。</summary>
@@ -195,7 +202,7 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
             result["configPageName"] = parent!.Name;
             result["configColumnName"] = SqlRowStore.Text(column!, "name");
             result["configColumnColumnName"] = SqlRowStore.Text(column!, "column_name");
-            result["configColumnSortNo"] = column!["sort_no"];
+            result["configColumnSortNo"] = column!.GetValueOrDefault("sort_no");
         }
         return result;
     }
