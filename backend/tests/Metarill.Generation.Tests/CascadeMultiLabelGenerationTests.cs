@@ -450,6 +450,21 @@ public sealed class CascadeMultiLabelGenerationTests
             projectParentScope:true,storedDictionary:true,formParent:globalParent,
             compoundTargetParent:globalParent?"physical":null,alternateCheckboxName:true,checkboxConditions:true);
 
+    /// <summary>冗余全局字典的标量和简称共用已经发布的路由或表单父键。</summary>
+    [Theory]
+    [InlineData(0,false,false,true,"int64")]
+    [InlineData(1,false,true,false,"decimal")]
+    [InlineData(0,true,true,false,"date")]
+    [InlineData(1,true,false,true,"time")]
+    public Task Stored_global_checkbox_parent_keeps_page_specific_scalar_display(int mode,bool formParent,bool exact,
+        bool ordinarySource,string labelType)=>
+        CompileCascadeLabel("MultiCheckBoxDatabase",mode,selfTree:false,indirect:false,selectedPage:true,physical:true,globalRowProject:true,
+            parent:true,globalParent:formParent,parentWithoutProject:formParent,parentAccount:formParent&&mode==1,
+            globalBusinessSource:true,ordinaryBusinessSource:ordinarySource,onlyParent:true,
+            projectParentScope:true,storedDictionary:true,formParent:formParent,
+            compoundTargetParent:formParent?"physical":null,alternateCheckboxName:true,checkboxConditions:true,exact:exact,
+            checkboxLabelType:labelType);
+
     /// <summary>普通非冗余全局字典的物理父键与控件固定筛选和同行条件共同参与名称计算。</summary>
     [Theory]
     [InlineData(0,false)]
@@ -1494,8 +1509,8 @@ public sealed class CascadeMultiLabelGenerationTests
             foreach(var page in owner.Pages)
             {
                 var definition=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,owner,page));
-                Assert.Equal(joinedCheckboxLabel&&page.Source.Id=="902"?"string":checkboxLabelType,definition.Name.Source.LogicalType);
-                Assert.True(definition.HasNonRedundantGlobalPhysicalParentScope);
+                Assert.Equal(alternateCheckboxName&&page.Source.Id=="902"?"string":checkboxLabelType,definition.Name.Source.LogicalType);
+                Assert.True(storedDictionary?definition.HasStoredGlobalParentScope:definition.HasNonRedundantGlobalPhysicalParentScope);
                 Assert.Equal("source_scope_id",definition.SourceParent?.Source.ColumnName);
                 if(joinedCheckboxLabel&&(page.Source.Id=="901"||mode==1))Assert.True(definition.DerivedName);
             }
@@ -1592,7 +1607,8 @@ public sealed class CascadeMultiLabelGenerationTests
                     Assert.Contains("var targetParentId = logicalRelationParentId;",code);
                 else if(kind=="MultiCheckBoxDatabase"&&(exact||compoundTargetParent is not null))
                 {
-                    Assert.Contains(exact&&globalRowProject is not null?"CompileGlobalExactSingleCandidate":
+                    Assert.Contains(storedDictionary?"CompileScopedCheckboxLabel":
+                        exact&&globalRowProject is not null?"CompileGlobalExactSingleCandidate":
                         compoundTargetParent is not null?"CompileScopedCheckboxLabel":
                         globalRowProject is not null?"CompileGlobalExactSingleCandidate":
                         textBusinessParent?"CompileScopedCheckboxLabel":
