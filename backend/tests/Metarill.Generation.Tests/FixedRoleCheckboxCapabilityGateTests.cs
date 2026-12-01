@@ -39,7 +39,8 @@ public sealed class FixedRoleCheckboxCapabilityGateTests
     {
         var catalog=FixedRoleCheckboxTests.Catalog();HideRole(catalog);
         var source=catalog.ConfigColumns.Single(item=>item.Id==FixedRoleCheckboxCompilation.RoleColumn);
-        if(kind=="unknown")source.ControlDetail="unproved_roles;name;unknown_sql";
+        // 合法但未知的目标应进入角色能力门禁。损坏的三段配置由解析入口单独拒绝。
+        if(kind=="unknown")source.ControlDetail="unproved_roles";
         if(kind=="different-control")source.ControlKind="";
         if(kind=="hidden-selection")ManagerPage(catalog).Extra["type"]=JsonSerializer.SerializeToElement(2);
         if(kind=="removed")catalog.ConfigColumns.Remove(source);
@@ -68,6 +69,18 @@ public sealed class FixedRoleCheckboxCapabilityGateTests
             if(kind=="hidden-selection")Assert.NotNull(service.GetMethod("SelectionSelected6031906822946816Async"));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>损坏的三段角色配置不能作为缺省表范围继续生成。</summary>
+    [Fact]
+    public void Malformed_role_definition_is_rejected_before_generation()
+    {
+        var catalog=FixedRoleCheckboxTests.Catalog();
+        HideRole(catalog);
+        catalog.ConfigColumns.Single(item=>item.Id==FixedRoleCheckboxCompilation.RoleColumn)
+            .ControlDetail="unproved_roles;name;unknown_sql";
+        var error=Assert.Throws<InvalidOperationException>(()=>GenerationModel.Create(catalog,"Example.MalformedRoleDefinition"));
+        Assert.Contains("四段格式",error.Message);
     }
 
     /// <summary>选择端点真实编译补齐计算名称，但Runtime A独立门禁仍不能随用途完成取消。</summary>

@@ -485,6 +485,11 @@ public static class NonRedundantReads
 
     /// <summary>原数据库复选可绑定同项目普通冗余字典的物理账号等值范围。</summary>
     public static bool IsProjectStoredCheckboxAccountPage(MetadataCatalog metadata,TableMetadata target,PageMetadata page)=>
+        MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(metadata,target,page,checkboxAccount:true,
+            requireCheckboxAccountWithoutParent:true);
+
+    /// <summary>项目内显式复选页的固定条件可以仅有物理常量，也可以叠加原账号范围。</summary>
+    public static bool IsProjectStoredCheckboxPage(MetadataCatalog metadata,TableMetadata target,PageMetadata page)=>
         MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(metadata,target,page,checkboxAccount:true);
 
     /// <summary>原多选可绑定只受当前项目限制的冗余候选页。</summary>

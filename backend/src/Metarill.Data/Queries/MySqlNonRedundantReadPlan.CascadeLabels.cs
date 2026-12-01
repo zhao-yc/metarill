@@ -251,7 +251,8 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>项目内多选字典保留物理常量、实际父键和冗余字典的原账号等值条件。</summary>
     internal static bool IsProjectFixedMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
-        bool checkboxAccount=false,bool allowStoredTextParent=false,bool exactCompoundGlobalParent=false)
+        bool checkboxAccount=false,bool allowStoredTextParent=false,bool exactCompoundGlobalParent=false,
+        bool requireCheckboxAccountWithoutParent=false)
     {
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
         if(GlobalCrossTableTarget.Declared(table)||table.IsRongyu is not(0 or 1)||table.IsView!=0||table.IsFunctionTable!=0||
@@ -288,7 +289,9 @@ public static partial class MySqlNonRedundantReadCompiler
         var usesDictionaryAccount=syntax.Terms.Any(IsStoredAccount);
         if(exactCompoundGlobalParent&&parents.Length<2)
             return false;
-        if(parents.Length==0)return (exact.Length==0||table.IsRongyu==0)&&(!checkboxAccount||usesDictionaryAccount);
+        // 无父复选可以只声明物理常量。旧账号探测入口仍按原合同要求账号等值。
+        if(parents.Length==0)return (exact.Length==0||table.IsRongyu==0)&&
+            (!checkboxAccount||!requireCheckboxAccountWithoutParent||usesDictionaryAccount);
         var binding=checkboxAccount
             ?MultiTargetParentScope.CompileCheckboxPage(catalog,table,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)
             :MultiTargetParentScope.CompileSelectionPage(catalog,table,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true);
@@ -342,7 +345,9 @@ public static partial class MySqlNonRedundantReadCompiler
         var members=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
         var declared=RelationStorageColumns.Expand(table,members);
         var syntax=FixedConditionPlan.Compile(page.WhereSql,declared.Select(column=>column.ColumnName));
-        return (!checkbox||CrossTableStorageColumns.DeclaresStoredTextParent(catalog,table,page))&&
+        // 显式无父字典的常量必须进入回显和维护。带父字典仍由原父键证明接管。
+        return (!checkbox||!syntax.Variables.Any(MultiTargetParentScope.IsParameter)||
+            CrossTableStorageColumns.DeclaresStoredTextParent(catalog,table,page))&&
             IsProjectFixedMultiPage(catalog,table,page,checkboxAccount:checkbox,allowStoredTextParent:true)||
             GlobalMultipleRelationTarget.IsProjectPage(table,page,syntax,checkbox,allowExact:true)||
             GlobalMultipleRelationTarget.IsProjectParentPage(table,page,syntax,checkbox,allowExact:true)||

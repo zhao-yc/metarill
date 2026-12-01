@@ -49,14 +49,14 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             global is {UsesStoredExactCheckboxPage:true}&&(global.UsesStoredAccountPage||global.UsesStoredStaticPage)||
             GlobalCrossTableTarget.Declared(source)&&global is {UsesStoredStaticPage:true} or {UsesNonRedundantAccountPage:true};
         var staticCondition=storedStatic?FixedConditionPlan.Compile(page.WhereSql,fields):null;
-        var projectAccount=global is null&&MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
-        var baselineExtra=projectAccount?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
+        var projectFixedScope=global is null&&MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
+        var baselineExtra=projectFixedScope?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
         var ordinaryForm=global is null?baseline.AdditionalPhysicalFormConditions(catalog,target,page):null;
         // 复用精确字典的两份副本都必须有已证明的物理终点，维护按来源行绑定。
         var exactPhysical=global is {UsesStoredPhysicalParentPage:true} or {UsesStoredExactCheckboxPage:true}&&
             storage.IsPhysical(original)&&storage.IsPhysical(value);
         if(relation.ControlKind!="MultiCheckBoxDatabase"||page.Id!=pageId||
-            !storedAccount&&!projectAccount&&ordinaryForm is null&&
+            !storedAccount&&!projectFixedScope&&ordinaryForm is null&&
                 (staticCondition is null?!string.IsNullOrWhiteSpace(baseline.WhereSql):!baseline.IsCoveredByStaticPage(staticCondition,fields))||
             page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0&&!exactPhysical&&!exactNonRedundant||
             !PublishedText(original)||!PublishedText(value))
@@ -77,7 +77,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         bool SameRange(DatabaseCheckboxDefinition definition)=>
             (storedAccount?baseline.HasSameCondition(definition,fields):
                 staticCondition is not null?definition.IsCoveredByStaticPage(staticCondition,fields):
-                projectAccount?baselineExtra==definition.AdditionalProjectConditions(page.WhereSql,fields):
+                projectFixedScope?baselineExtra==definition.AdditionalProjectConditions(page.WhereSql,fields):
                 ordinaryForm is not null?ordinaryForm==definition.AdditionalPhysicalFormConditions(catalog,target,page):
                 string.IsNullOrWhiteSpace(definition.WhereSql))&&
             (definition.TableId.Length==0||definition.TableId==target.Id)&&
@@ -110,14 +110,14 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var page=RequireProjectCheckboxPage(catalog,source,relation,target,pageId);
         var fields=MetadataStoragePolicy.ForTable(catalog,target).PhysicalColumns;
         var syntax=FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName));
-        var projectStoredAccount=MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
-        var parent=projectStoredAccount
+        var projectStoredScope=MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
+        var parent=projectStoredScope
             ?MultiTargetParentScope.CompileCheckboxPage(catalog,target,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)
             :MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,target,page);
-        var projectGlobalParent=projectStoredAccount&&parent is {Global:true,Logical:false};
+        var projectGlobalParent=projectStoredScope&&parent is {Global:true,Logical:false};
         if(parent is null||parent.Global&&!projectGlobalParent||parent.Logical||syntax.Variables.Any(variable=>
             !MultiTargetParentScope.IsParameter(variable)&&!variable.Equals("current_yz_project_id",StringComparison.OrdinalIgnoreCase))&&
-            !projectStoredAccount)
+            !projectStoredScope)
             throw new InvalidOperationException("复选多名称要求实际普通物理目标父键。");
         // 重证所有来源页的完整物理父键集合，维护不能把复合范围降成第一个外键。
         var sourceKey=parent.CheckboxSource(catalog,source,relation,allowProjectPhysicalColumns:true);

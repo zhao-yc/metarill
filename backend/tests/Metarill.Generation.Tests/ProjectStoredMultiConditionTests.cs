@@ -19,17 +19,26 @@ public sealed class ProjectStoredMultiConditionTests
     [InlineData(1, false, true)]
     [InlineData(0, true, true)]
     [InlineData(1, true, true)]
-    public async Task Project_array_uses_the_published_stored_name_filter(int mode, bool checkbox, bool account)
+    [InlineData(0, true, false)]
+    [InlineData(1, true, false)]
+    [InlineData(0, true, false, false)]
+    [InlineData(1, true, false, false)]
+    public async Task Project_array_uses_the_published_stored_name_filter(int mode, bool checkbox, bool account,
+        bool storedFilter = true)
     {
         const string application = "Example.ProjectStoredMultiCondition";
         const string output = "target_names";
-        var catalog = Catalog(mode, checkbox, account);
+        var catalog = Catalog(mode, checkbox, account, storedFilter);
         var target = catalog.ConfigTables.Single(table => table.Id == "3");
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
-        Assert.Contains("company_name", GlobalPhysicalRelationValue.StoredPageConditionFields(catalog, target, dictionary));
+        if (storedFilter)
+            Assert.Contains("company_name", GlobalPhysicalRelationValue.StoredPageConditionFields(catalog, target, dictionary));
+        var conditionField = storedFilter ? "company_name" : "status";
         Assert.True(checkbox
-            ? NonRedundantReads.IsProjectStoredCheckboxAccountPage(catalog, target, dictionary)
+            ? NonRedundantReads.IsProjectStoredCheckboxPage(catalog, target, dictionary)
             : NonRedundantReads.IsProjectFixedMultiSelectTarget(catalog, target, dictionary));
+        if (checkbox)
+            Assert.Equal(account, NonRedundantReads.IsProjectStoredCheckboxAccountPage(catalog, target, dictionary));
         var model = GenerationModel.Create(catalog, application);
         var table = model.Tables.Single(item => item.Source.Id == "2");
         var page = table.Pages.Single(item => item.Source.Id == "201");
@@ -57,7 +66,8 @@ public sealed class ProjectStoredMultiConditionTests
             Assert.Contains("Export201Async", code);
             if (checkbox)
             {
-                Assert.Contains("CheckboxTargetCondition201_25.BindAccount(actor)", code);
+                Assert.Contains(account ? "CheckboxTargetCondition201_25.BindAccount(actor)" :
+                    "CheckboxTargetCondition201_25.ApplyConstants", code);
                 Assert.Contains("CheckboxOptions201_25Async", code);
                 Assert.Contains("ValidateCheckbox201_25Async", code);
             }
@@ -92,16 +102,16 @@ public sealed class ProjectStoredMultiConditionTests
                     item.GetType().GetProperty("TargetTable")!.GetValue(item) as string == target.TableName &&
                     Assert.IsAssignableFrom<IReadOnlyDictionary<string, IReadOnlySet<string>>>(
                         item.GetType().GetProperty("Outputs")!.GetValue(item)).TryGetValue(output, out var fields) &&
-                    fields.Contains("company_name"));
+                    fields.Contains(conditionField));
             }
             var sql = Assert.IsType<string>(mysql.GetType().GetMethod("Expression", hidden)!.Invoke(mysql, [output]));
             Assert.Contains("multi_value.`yz_project_id`=@project_scope_number", sql);
-            Assert.Contains("multi_value.`company_name` LIKE", sql);
+            Assert.Contains(storedFilter ? "multi_value.`company_name` LIKE" : "multi_value.`status`=@", sql);
             Assert.DoesNotContain("可见%", sql);
             if (mode == 0)
                 Assert.Equal(account, sql.Contains("multi_value.`store_id`=@", StringComparison.Ordinal));
 
-            if (mode == 1 && account)
+            if (mode == 1 && checkbox && !account && storedFilter)
             {
                 var packaged = Path.Combine(directory, "full");
                 new ApplicationPackager().Create(catalog, packaged, application, NonRedundantApplicationFixture.Root());
@@ -127,12 +137,12 @@ public sealed class ProjectStoredMultiConditionTests
             JsonSerializer.SerializeToElement("company.id");
         Assert.Empty(GlobalPhysicalRelationValue.StoredPageConditionFields(catalog, target, dictionary));
         Assert.False(checkbox
-            ? NonRedundantReads.IsProjectStoredCheckboxAccountPage(catalog, target, dictionary)
+            ? NonRedundantReads.IsProjectStoredCheckboxPage(catalog, target, dictionary)
             : NonRedundantReads.IsProjectFixedMultiSelectTarget(catalog, target, dictionary));
     }
 
     /// <summary>沿原控件目录增加真实项目内名称副本，所有保存来源页共用账号证据。</summary>
-    private static MetadataCatalog Catalog(int mode, bool checkbox, bool account)
+    private static MetadataCatalog Catalog(int mode, bool checkbox, bool account, bool storedFilter = true)
     {
         var catalog = checkbox
             ? DerivedCheckboxNamesTests.Catalog("project_stored_multi", false)
@@ -146,7 +156,8 @@ public sealed class ProjectStoredMultiConditionTests
             JsonSerializer.Serialize(new { tableId = "3", pageId = "301", nameField = "name" });
 
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
-        dictionary.WhereSql = "yz_project_id=@current_yz_project_id AND company_name LIKE '可见%'";
+        dictionary.WhereSql = "yz_project_id=@current_yz_project_id AND " +
+            (storedFilter ? "company_name LIKE '可见%'" : "status=41");
         if (checkbox)
             dictionary.Extra.Remove("type");
         catalog.ConfigColumns.Add(new() { Id = "3990", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,

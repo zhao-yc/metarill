@@ -24,11 +24,11 @@ public static class DerivedCrossTableCaches
                     throw new InvalidOperationException("复选父级缓存缺少实际发布的多值目标页。");
                 var targetValue=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
                     .Single(column=>column.Id==d.ValueColumnId);
-                var storedAccount=checkboxPage is not null&&Metarill.Data.Queries.NonRedundantReads
-                    .IsProjectStoredCheckboxAccountPage(catalog,target,checkboxPage);
+                var storedScope=checkboxPage is not null&&Metarill.Data.Queries.NonRedundantReads
+                    .IsProjectStoredCheckboxPage(catalog,target,checkboxPage);
                 var relation=catalog.ConfigColumns.Single(column=>column.Id==d.ForeignColumnId&&column.ConfigTableId==source.Id);
                 var scoped=Metarill.Data.Queries.NonRedundantReads.HasScopedMultiPage(catalog,target,relation);
-                if(MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(targetValue)&&!storedAccount&&!scoped&&!projectForm)
+                if(MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(targetValue)&&!storedScope&&!scoped&&!projectForm)
                 {
                     // 普通物理副本沿用原列证明；已带固定范围的副本走下方完整维护计划。
                     _=RelationMutationPlan.Compile(catalog,[d with{CheckboxTargetPageId=null,CheckboxSourceParentId=null}]);
@@ -92,7 +92,7 @@ public static class DerivedCrossTableCaches
             var projectCheckboxControl=d.Multiple&&foreign.ControlKind=="MultiCheckBoxDatabase"&&
                 !string.IsNullOrWhiteSpace(Metarill.Core.Metadata.DatabaseCheckboxDefinition.Parse(foreign.ControlDetail).WhereSql)&&
                 Metarill.Data.Queries.MySqlNonRedundantReadCompiler.MultiTargetLogicalPage(catalog,target,foreign) is {} controlPage&&
-                Metarill.Data.Queries.NonRedundantReads.IsProjectStoredCheckboxAccountPage(catalog,target,controlPage);
+                Metarill.Data.Queries.NonRedundantReads.IsProjectStoredCheckboxPage(catalog,target,controlPage);
             if(d.CheckboxSourceParentId is not null||projectCheckboxControl||projectForm||
                 multiPage is not null&&(target.IsRongyu==0||CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,multiPage)))
                 _=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[cache.ColumnName],[d]);

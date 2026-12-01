@@ -92,7 +92,7 @@ internal static partial class OriginalUniappListRenderer
                     if(kind=="MultiCheckBoxDatabase"&&DatabaseCheckboxCompilation.Resolve(model,table,page,column).Definition is {} checkbox&&
                         (checkbox.Conditions is { Forms.Count: > 0 }||checkbox.FormParentField is not null||
                             checkbox.HasStoredIdentityScope||checkbox.HasStoredStaticScope||
-                            checkbox.HasProjectStoredAccountScope||checkbox.HasStoredGlobalParentScope||checkbox.HasExactPhysicalParentScope||
+                            checkbox.HasProjectStoredScope||checkbox.HasStoredGlobalParentScope||checkbox.HasExactPhysicalParentScope||
                             checkbox.ProjectFormScope||checkbox.SharedTextParent is not null||
                             checkbox.IndependentSourceParent&&textPageParent))
                     {

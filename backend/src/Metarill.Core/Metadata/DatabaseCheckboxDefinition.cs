@@ -61,7 +61,7 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
         return FixedConditionPlan.Compile(WhereSql,fields).Terms.All(term=>conditions.Contains(term.ToDefinition()));
     }
 
-    /// <summary>普通账号字典的项目与发布页条件已执行，只保留控件独立追加的条件供候选和回填共用。</summary>
+    /// <summary>项目与发布字典页的固定条件已经执行，此处仅保留控件追加条件供候选和回填共用。</summary>
     public string AdditionalProjectConditions(string publishedWhere,IEnumerable<string> fields)
     {
         var allowed=fields.ToArray();

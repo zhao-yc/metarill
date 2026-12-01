@@ -405,7 +405,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             definition is { LogicalSourceParent:false, FormParentField:null, GlobalParent:false }&&
             definition.SourceParents is [{ IsGlobal:false }]&&
             (definition.CompoundPhysicalSource||definition.SourceScopeColumns.Any(column=>column.Type=="string?")&&
-                (definition.HasProjectStoredAccountScope||definition.Scopes.Any(scope=>scope.Source=="parent"))));
+                (definition.HasProjectStoredScope||definition.Scopes.Any(scope=>scope.Source=="parent"))));
 
     /// <summary>已发布的文本父键按规范 ID 二进制比较。</summary>
     private static bool UsesFixedTextParent(GenerationModel model,TableModel table,PageModel page)=>

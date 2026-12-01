@@ -44,7 +44,7 @@ internal static class DerivedCheckboxNamesCompilation
                 CheckboxSourceParentId=def.SharedDerivedPageScope||def.ProjectFormScope?DatabaseCheckboxCompilation.FixedCacheParent(def):null
             };
             // 无父级的固定常量页沿用原物理传播，具有持久父级的副本统一验证实际父范围。
-            if(def.SharedDerivedPageScope&&!def.SharedAccountScope&&!def.ProjectFormScope&&cache.CheckboxSourceParentId is null&&
+            if(def.SharedDerivedPageScope&&!def.SharedPublishedScope&&!def.ProjectFormScope&&cache.CheckboxSourceParentId is null&&
                 NonRedundantReadCompilation.Physical(model,def.Target,def.Name))
                 _=Metarill.Data.Relations.RelationMutationPlan.Compile(model.Catalog,[cache]);
             else Metarill.Data.Relations.DerivedCrossTableCaches.Validate(model.Catalog,[cache],[]);
