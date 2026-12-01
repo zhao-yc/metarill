@@ -36,24 +36,25 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var original=global?.Name??catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&column.ColumnName==baseline.NameField);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var exactNonRedundant=global is {UsesNonRedundantExactCheckboxPage:true};
-        var nonRedundantPhysicalParent=global is {UsesNonRedundantPhysicalParentPage:true};
-        bool PublishedText(ColumnMetadata label)=>exactNonRedundant||nonRedundantPhysicalParent
+        var globalConditions=global is null?null:baseline.AdditionalStoredGlobalConditions(catalog,target,page);
+        var nonRedundantPublishedScope=target.IsRongyu==0&&
+            (global is {UsesNonRedundantPhysicalParentPage:true}||globalConditions is not null);
+        bool PublishedText(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
             ?GlobalMultipleRelationTarget.IsPublishedCheckboxText(catalog,target,label,page)
             :label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
                 MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label));
         // 固定页的联接条件已由实际字典页证明，可参与控件条件覆盖核对。
         var fields=storage.PhysicalColumns.Select(column=>column.ColumnName)
-            .Concat(exactNonRedundant||nonRedundantPhysicalParent?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page):[])
+            .Concat(exactNonRedundant||nonRedundantPublishedScope?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page):[])
             .ToArray();
         var storedAccount=global is {UsesStoredAccountPage:true,UsesStoredExactCheckboxPage:false}&&sourceParentId is null;
-        var storedStatic=exactNonRedundant||nonRedundantPhysicalParent||global is {UsesProjectPage:true} or {UsesStoredPhysicalParentPage:true}||
+        var storedStatic=exactNonRedundant||nonRedundantPublishedScope||global is {UsesProjectPage:true} or {UsesStoredPhysicalParentPage:true}||
             global is {UsesStoredExactCheckboxPage:true}&&(global.UsesStoredAccountPage||global.UsesStoredStaticPage)||
             GlobalCrossTableTarget.Declared(source)&&global is {UsesStoredStaticPage:true} or {UsesNonRedundantAccountPage:true};
         var staticCondition=storedStatic?FixedConditionPlan.Compile(page.WhereSql,fields):null;
         var projectFixedScope=global is null&&MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
         var baselineExtra=projectFixedScope?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
         var ordinaryForm=global is null?baseline.AdditionalPhysicalFormConditions(catalog,target,page):null;
-        var globalConditions=global is null?null:baseline.AdditionalStoredGlobalConditions(catalog,target,page);
         // 复用精确字典的两份副本都必须有已证明的物理终点，维护按来源行绑定。
         var exactPhysical=global is {UsesStoredPhysicalParentPage:true} or {UsesStoredExactCheckboxPage:true}&&
             storage.IsPhysical(original)&&storage.IsPhysical(value);

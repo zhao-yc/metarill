@@ -35,6 +35,9 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal bool HasStoredGlobalParentScope => LogicalTargetPage is {} page&&
         FixedPageConditionCompilation.HasStoredGlobalMultiParentScope(Target,page);
     internal bool HasStoredStaticScope { get; init; }
+    /// <summary>无逻辑父级的全局非冗余字典可按持久的固定条件或身份范围计算物理名称。</summary>
+    internal bool HasNonRedundantGlobalFixedScope =>
+        Target.IsGlobal&&Target.Source.IsRongyu==0&&(HasStoredStaticScope||HasStoredIdentityScope);
     internal bool HasProjectStoredScope { get; init; }
     internal bool CompoundPhysicalSource { get; init; }
     internal bool ProjectFormScope { get; init; }
@@ -164,11 +167,11 @@ internal static class DatabaseCheckboxCompilation
                 storedAccountPage=proof.UsesStoredAccountPage;
                 storedProjectPage=proof.UsesProjectPage;
                 scopedGlobalExactPage=(table.IsGlobal||table.Source.IsRongyu==1)&&proof.UsesNonRedundantExactCheckboxPage;
-                scopedGlobalAccountPage=(table.IsGlobal||scopedGlobalExactPage)&&proof.UsesNonRedundantAccountPage;
+                scopedGlobalAccountPage=(table.IsGlobal||scopedGlobalExactPage||globalConditions is not null)&&proof.UsesNonRedundantAccountPage;
                 scopedGlobalParentPage=proof.UsesPhysicalParentPage;
                 storedExactPage=proof.UsesStoredExactCheckboxPage;
                 storedStaticPage=(table.IsGlobal||storedExactPage||scopedGlobalExactPage||globalConditions is not null)&&proof.UsesStoredStaticPage;
-                if(globalPageOverride||storedAccountPage||storedProjectPage||storedStaticPage||scopedGlobalParentPage||scopedGlobalExactPage||NonRedundantReadCompilation.HasGlobalRowProject(target)||FixedPageConditionCompilation.HasMultiTargetScope(model,target,publishedGlobalPage,includeProjectFixedScope:false)||
+                if(globalPageOverride||storedAccountPage||storedProjectPage||storedStaticPage||scopedGlobalAccountPage||scopedGlobalParentPage||scopedGlobalExactPage||NonRedundantReadCompilation.HasGlobalRowProject(target)||FixedPageConditionCompilation.HasMultiTargetScope(model,target,publishedGlobalPage,includeProjectFixedScope:false)||
                     GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,proof.Name)||
                     table.Source.IsRongyu==1&&publishedGlobalPage.Condition is not null)
                     globalPage=publishedGlobalPage;
@@ -261,16 +264,19 @@ internal static class DatabaseCheckboxCompilation
                     (target.Source.IsRongyu==0||storedIdentityPage||storedStaticPage||scopedGlobalParentPage)&&
                     (exactTarget is null||globalExactName||scopedGlobalParentPage&&target.Source.IsRongyu==1)&&
                     namePage is not null&&(namePage.Source.Id==fixedPage||globalPageOverride);
+                // 全称和简称共用实际字典页，已证明的联接标签也可以写入物理副本。
+                var publishedCacheName=table.Source.IsRongyu==1&&target.IsGlobal&&target.Source.IsRongyu==0&&
+                    globalConditions is not null&&(storedStaticPage||storedIdentityPage)&&namePage?.Source.Id==fixedPage;
                 var storage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
                 bool TextLabel(ColumnModel label,PageModel? labelPage)=>target.IsGlobal&&
-                    (realtimeFixedName||scopedGlobalExactPage&&table.Source.IsRongyu==1)&&target.Source.IsRongyu==0
+                    (realtimeFixedName||publishedCacheName||scopedGlobalExactPage&&table.Source.IsRongyu==1)&&target.Source.IsRongyu==0
                     ?GlobalMultipleRelationTarget.IsPublishedCheckboxText(model.Catalog,target.Source,label.Source,labelPage?.Source)
                     :MultiSelectCompilation.PhysicalTextLabel(model,target,label)||
                         (sharedLogicalParentScope||sharedDerivedPageScope||realtimeFixedName)&&
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,storage,label.Source);
                 var baseName=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==baseline.NameField);
                 // 表级全称和页级简称允许各自使用已发布的不同固定联接。
-                if(functionForm||target.IsGlobal&&table.Source.IsRongyu!=1&&!realtimeFixedName||baseName is null||!TextLabel(baseName,defaultGlobalPage??namePage)||
+                if(functionForm||target.IsGlobal&&table.Source.IsRongyu!=1&&!realtimeFixedName&&!publishedCacheName||baseName is null||!TextLabel(baseName,defaultGlobalPage??namePage)||
                     !TextLabel(name,namePage)||namePage is not null&&!namePage.Readable.Any(column=>column.Source.Id==name.Source.Id))
                     return Gap("页级名称须沿用同一固定文本关系，显式目标页必须已开放该字段。");
             }
@@ -668,6 +674,7 @@ internal static class DatabaseCheckboxCompilation
                 (definition.SourceScopeColumns.Count==1||definition.FormParentField is not null);
         // 普通表单范围已有派生名称读写证明。只在实际物理字典页及原父键一致时共享副本。
         if (definition.DerivedName && !definition.SharedDerivedPageScope && !definition.HasStoredExactScope &&
+            !definition.HasNonRedundantGlobalFixedScope &&
             definition is not { ProjectFormScope: true, PhysicalTargetPage: not null }) return false;
         // 账号字典的全称和简称可共享控件显式声明的项目等值；各页的完整条件已与表级核对。
         return definition.Target.IsGlobal

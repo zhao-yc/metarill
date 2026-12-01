@@ -106,12 +106,16 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
         var storage = MetadataStoragePolicy.ForTable(catalog, target);
         var fields = storage.PhysicalColumns.Select(column => column.ColumnName).ToArray();
         // 非冗余字典已发布的联接项可用于去重，控件新增项仍须落到真实物理列。
-        var publishedFields = nonRedundant ? RelationStorageColumns.Expand(target,
-            catalog.ConfigColumns.Where(column => column.ConfigTableId == target.Id)).Select(column => column.ColumnName) : fields;
-        var published = FixedConditionPlan.Compile(page.WhereSql, publishedFields);
+        var declared = nonRedundant ? RelationStorageColumns.Expand(target,
+            catalog.ConfigColumns.Where(column => column.ConfigTableId == target.Id)) : storage.PhysicalColumns;
+        var published = FixedConditionPlan.Compile(page.WhereSql, declared.Select(column => column.ColumnName));
+        // 普通字典可使用固定联接条件。级联逻辑列仍须由专用的候选证明处理。
+        if (nonRedundant && !exactNonRedundant && published.Fields.Any(field =>
+            CrossTableStorageColumns.IsLogicalPathField(target, declared, field) ||
+            CascadeTreeStorageColumns.IsLogicalNameField(target, declared, field)))
+            return null;
         var physicalParent = nonRedundant && !exactNonRedundant &&
             GlobalMultipleRelationTarget.NonRedundantPhysicalParent(catalog, target, page, published, checkbox: true) is not null;
-        if (nonRedundant && !exactNonRedundant && !physicalParent) return null;
         // 精确字典仍须具备已发布的固定、项目、账号或父键范围，角色值只在请求时解析。
         if (!physicalParent && !GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true, allowExact: true) &&
             !GlobalMultipleRelationTarget.IsStoredAccountPage(target, page, published, checkbox: true) &&

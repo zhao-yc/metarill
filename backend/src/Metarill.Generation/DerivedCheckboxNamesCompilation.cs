@@ -40,7 +40,8 @@ internal static class DerivedCheckboxNamesCompilation
                 def.Target.Source.Id,def.Name.Source.Id,nameCache.Source.Id,true)
             {
                 CheckboxTargetPageId=def.SharedLogicalParentScope||def.SharedDerivedPageScope||def.ProjectFormScope||
-                    (def.HasStoredGlobalParentScope||def.HasStoredExactScope||def.HasNonRedundantGlobalPhysicalParentScope)&&
+                    (def.HasStoredGlobalParentScope||def.HasStoredExactScope||def.HasNonRedundantGlobalPhysicalParentScope||
+                     def.HasNonRedundantGlobalFixedScope)&&
                     def.UsesNameOverride?ScopedCheckboxPage(def).Source.Id:null,
                 CheckboxSourceParentId=def.SharedDerivedPageScope||def.ProjectFormScope?DatabaseCheckboxCompilation.FixedCacheParent(def):null
             };

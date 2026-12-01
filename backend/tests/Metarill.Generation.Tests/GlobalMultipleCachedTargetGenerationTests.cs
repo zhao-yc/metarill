@@ -1221,6 +1221,19 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,targetStorage:0,accountField:accountField,
             derivedName:joinedCondition,exactType:exactType,globalSource:globalSource,joinedCondition:joinedCondition,additionalConditions:true);
 
+    /// <summary>普通非冗余字典的固定、项目或账号条件与控件附加条件共用名称范围。</summary>
+    [Theory]
+    [InlineData(0,"int64",false,null,true,false)]
+    [InlineData(0,"string",true,"store_id",false,false)]
+    [InlineData(1,"int64",false,null,true,true)]
+    [InlineData(1,"string",true,null,false,false)]
+    [InlineData(1,"int64",false,"merchant_id",false,false)]
+    [InlineData(1,"string",true,"store_id",true,false)]
+    public Task Nonredundant_checkbox_uses_additional_conditions(int mode,string projectType,bool projectScoped,
+        string? accountField,bool globalSource,bool joinedCondition)=>
+        VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,targetStorage:0,accountField:accountField,
+            derivedName:joinedCondition,globalSource:globalSource,joinedCondition:joinedCondition,additionalConditions:true);
+
     /// <summary>非冗余精确字典的复选权限与冗余业务的两份名称副本共用实际发布页。</summary>
     [Theory]
     [InlineData("int64",0,false,null,false,true)]
@@ -1382,7 +1395,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 Assert.Contains("FixedConditionPlan.Compile("+JsonSerializer.Serialize("priority>=2 AND segment=@formParameters.segment"),code);
                 Assert.Contains("[\"formParameters.segment\"]=entity.Segment",code);
                 if(mode==0)Assert.Contains("relationContext[\"segment\"]",code);
-                if(targetStorage==0)
+                if(targetStorage==0&&(exactType>=0||derivedName))
                 {
                     Assert.Contains("CheckboxCondition30_38.BindVariables",code);
                     Assert.Contains("condition:condition,currentRead:locking",code);
