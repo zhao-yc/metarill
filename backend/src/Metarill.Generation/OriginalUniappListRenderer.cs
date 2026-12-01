@@ -40,7 +40,7 @@ internal static partial class OriginalUniappListRenderer
         var data = new StringBuilder().Append("page_sn:").Append(J(page.Source.Id)).Append(',')
             .Append("page_is_new:").Append(B(page.Source.IsNew == 1)).Append(',')
             .Append("page_is_update:").Append(B(ChildrenCompilation.CanUpdate(page))).Append(',')
-            .Append("page_is_edit:").Append(B(Flag(page.Source.Extra, "isEdit", true))).Append(',')
+            .Append("page_is_edit:").Append(B(page.Source.AllowsListDetail())).Append(',')
             .Append("page_is_filter:").Append(B(Flag(page.Source.Extra, "isSearch", filter.Count > 0) && filter.Count > 0)).Append(",permissionVersion:0,");
         if (canPopup) data.Append("childDetailPopupVisible:false,childDetailPopupId:'',childDetailPopupKey:0,");
         if (buttons.Batch && !selection) data.Append("selectedList:[],isSelectAll:false,showSelectedOnly:false,");

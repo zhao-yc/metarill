@@ -80,18 +80,8 @@ public sealed partial class SecurityIndexSeedIdentityTests
                 new() { ["id"] = long.Parse(shown.Id, CultureInfo.InvariantCulture),
                     ["yz_project_id"] = catalog.YzProjectId, ["is_in_edit"] = 0, ["is_in_grid"] = 0, ["is_must"] = 0 }
             ];
-            var backup = Directory.CreateTempSubdirectory("metarill-seed-flags-");
-            try
-            {
-                await new DevelopmentSeedSynchronizer(store, registry).SynchronizeAsync(backup.FullName);
-                Assert.Equal(2, backup.GetFiles("*.json").Length);
-                Assert.Contains(provider.Commands, sql => sql.StartsWith("UPDATE `config_page_column`", StringComparison.Ordinal));
-            }
-            finally
-            {
-                foreach (var file in backup.GetFiles("*.json")) file.Delete();
-                backup.Delete();
-            }
+            await SynchronizeDevelopmentSeedAsync(store, registry);
+            Assert.Contains(provider.Commands, sql => sql.StartsWith("UPDATE `config_page_column`", StringComparison.Ordinal));
         }
         else
         {
@@ -115,6 +105,58 @@ public sealed partial class SecurityIndexSeedIdentityTests
             Assert.Equal(visible, field.IsVisibleInEdit());
             Assert.Equal(visible, field.IsVisibleInGrid());
             Assert.Equal(required, field.IsRequired);
+        }
+    }
+
+    /// <summary>原列表打开详情和原修改开关各自持久化，允许旧开关空值沿用保存配置。</summary>
+    [Theory]
+    [InlineData(false, "null-update", false, true)]
+    [InlineData(true, "null-update", false, true)]
+    [InlineData(true, "legacy-save", true, true)]
+    [InlineData(false, "explicit-update", false, true)]
+    [InlineData(false, "explicit-edit-null", false, false)]
+    public async Task Published_page_actions_survive_seed_and_readback(bool developmentSync, string shape, bool canOpen, bool canUpdate)
+    {
+        var (registry, _) = Load();
+        var catalog = registry.Demo;
+        var page = Assert.Single(catalog.ConfigPages);
+        page.Extra.Remove("isEdit");
+        page.Extra.Remove("isUpdate");
+        page.IsSave = shape is "legacy-save" or "null-update" ? 1 : 0;
+        if (shape is "null-update" or "explicit-update") page.Extra["isEdit"] = JsonSerializer.SerializeToElement(false);
+        if (shape == "explicit-edit-null") page.Extra["isEdit"] = JsonSerializer.SerializeToElement<object?>(null);
+        if (shape == "null-update") page.Extra["isUpdate"] = JsonSerializer.SerializeToElement<object?>(null);
+        if (shape == "explicit-update") page.Extra["isUpdate"] = JsonSerializer.SerializeToElement("1");
+
+        var provider = new MemoryProvider();
+        using var session = Session(provider, developmentSync ? "metarill_test" : "offline");
+        var store = new SqlRowStore(session, registry.Platform);
+        var repository = new MetadataRepository(store, registry);
+        if (developmentSync) await SynchronizeDevelopmentSeedAsync(store, registry);
+        else await repository.SeedAsync(catalog);
+
+        var stored = provider.Rows["config_page"].Single(row => SqlRowStore.Text(row, "id") == page.Id);
+        Assert.Equal(canOpen ? 1 : 0, Assert.IsType<int>(stored["is_edit"]));
+        Assert.Equal(canUpdate ? 1 : 0, Assert.IsType<int>(stored["is_update"]));
+        var loaded = Assert.Single((await repository.LoadProjectAsync(catalog.YzProjectId)).ConfigPages);
+        Assert.Equal(canOpen ? 1 : 0, loaded.Extra["isEdit"].GetInt32());
+        Assert.Equal(canUpdate, PageUpdatePolicy.CanUpdate(loaded));
+        Assert.Equal(canUpdate ? 1 : 0, loaded.IsSave);
+    }
+
+    /// <summary>离线种子校正使用本轮专用备份目录，删除由测试自己生成的两个快照。</summary>
+    private static async Task SynchronizeDevelopmentSeedAsync(SqlRowStore store, MetadataRegistry registry)
+    {
+        var backup = Directory.CreateTempSubdirectory("metarill-seed-flags-");
+        try
+        {
+            await new DevelopmentSeedSynchronizer(store, registry).SynchronizeAsync(backup.FullName);
+            Assert.Equal(2, backup.GetFiles("*.json").Length);
+        }
+        finally
+        {
+            foreach (var file in backup.GetFiles("*.json")) file.Delete();
+            backup.Delete();
         }
     }
 

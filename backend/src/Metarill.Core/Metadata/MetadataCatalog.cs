@@ -77,6 +77,10 @@ public sealed class PageMetadata : MetadataRecord
     public int PageSize { get; set; } = 20;
     public string OrderBy { get; set; } = "";
     public string WhereSql { get; set; } = "";
+
+    /// <summary>原列表详情入口独立于修改开关。仅省略该设置时沿用默认开启。</summary>
+    public bool AllowsListDetail() =>
+        !Extra.TryGetValue("isEdit", out var value) || value.ValueKind == JsonValueKind.True || value.ToString() == "1";
 }
 public sealed class PageColumnMetadata : MetadataRecord
 {

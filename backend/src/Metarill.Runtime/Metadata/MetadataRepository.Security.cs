@@ -56,7 +56,8 @@ public sealed partial class MetadataRepository
             var clean=row.Where(p=>p.Value is not null).ToDictionary(p=>MetadataRegistry.Camel(p.Key),p=>p.Value);
             var record=JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(clean,JsonDefaults.Options),JsonDefaults.Options)!;
             // 物理配置沿用UI别名，加载时同步Core规范，避免显示开关与生成行为分离。
-            if(record is PageMetadata page)page.IsSave=MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_edit"))==1&&MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_update"))==1?1:0;
+            if(record is PageMetadata page)
+                page.IsSave=MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_update")??row.GetValueOrDefault("is_save"))==1?1:0;
             if(record is PageColumnMetadata field)
             {
                 if(row.TryGetValue("is_in_edit",out var edit))field.IsEdit=MetadataWorkbenchRules.StoredFlag(edit);

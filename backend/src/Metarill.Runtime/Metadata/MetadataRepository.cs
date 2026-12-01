@@ -38,7 +38,7 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
             if(!values.TryGetValue("id",out var idValue)||!long.TryParse(idValue?.ToString(),out var id))throw new InvalidOperationException("种子记录缺少合法标识。");
             if(existing.Contains(id))continue;
             if(record is ColumnMetadata)ConfigurationColumnDefaults.FillLayout(values);
-            if(record is PageMetadata page){values.TryAdd("is_edit",1);values.TryAdd("is_update",page.IsSave);}
+            if(record is PageMetadata page) SetPageSeedFlags(page,values);
             if(record is PageColumnMetadata field) SetPageColumnSeedFlags(field,values);
             values.TryAdd("insert_time",BusinessCalendar.Now);values.TryAdd("update_time",BusinessCalendar.Now);
             var physical=registry.Platform.ConfigTables.Single(t=>t.TableName==table);
@@ -48,7 +48,14 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
             await store.InsertAsync(table,values,cancellationToken);
         }
     }
-    /// <summary>显式种子入口将生成器采用的页面开关写入原物理列，避免读回时丢失发布配置。</summary>
+    /// <summary>原列表入口与原修改开关独立写入，空修改标志沿用发布的保存设置。</summary>
+    internal static void SetPageSeedFlags(PageMetadata page, Dictionary<string,object?> values)
+    {
+        values["is_edit"] = page.AllowsListDetail() ? 1 : 0;
+        values["is_update"] = PageUpdatePolicy.CanUpdate(page) ? 1 : 0;
+    }
+
+    /// <summary>显式种子入口将生成器采用的页面字段开关写入原物理列，避免读回时丢失发布配置。</summary>
     internal static void SetPageColumnSeedFlags(PageColumnMetadata field, Dictionary<string,object?> values)
     {
         values["is_in_edit"] = field.IsVisibleInEdit() ? 1 : 0;
