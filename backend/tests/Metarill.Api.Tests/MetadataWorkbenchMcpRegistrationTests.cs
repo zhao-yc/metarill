@@ -28,7 +28,21 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
             Assert.True(snapshot.Annotations?.ReadOnlyHint);Assert.NotEqual(true,save.Annotations?.ReadOnlyHint);
             Assert.Equal(new[]{"pageId"},snapshot.InputSchema.GetProperty("properties").EnumerateObject().Select(item=>item.Name));
             Assert.Equal(new[]{"request"},save.InputSchema.GetProperty("properties").EnumerateObject().Select(item=>item.Name));
-            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"})
+            var readTools=new Dictionary<string,string>
+            {
+                ["listTables"]="projectId",["getTable"]="tableId",
+                ["listColumns"]="tableId",["getColumn"]="columnId",["getColumnReferences"]="columnId",
+                ["listPages"]="tableId",["getPage"]="pageId",
+                ["listPageColumns"]="pageId",["getPageColumn"]="pageColumnId"
+            };
+            foreach(var (name,argument) in readTools)
+            {
+                var tool=Assert.Single(tools,tool=>tool.Name==name);
+                Assert.True(tool.Annotations?.ReadOnlyHint);
+                Assert.Equal(new[]{argument},tool.InputSchema.GetProperty("properties").EnumerateObject().Select(item=>item.Name));
+                Assert.Equal("string",tool.InputSchema.GetProperty("properties").GetProperty(argument).GetProperty("type").GetString());
+            }
+            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys))
             {
                 using var result=await client.PostAsJsonAsync("/api/mcp",new{jsonrpc="2.0",id=1,method="tools/call",@params=new{name,arguments=new{}}});
                 Assert.Equal(HttpStatusCode.Unauthorized,result.StatusCode);
