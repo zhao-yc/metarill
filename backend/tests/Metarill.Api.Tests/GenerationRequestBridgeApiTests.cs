@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Metarill.Api.Controllers;
+using Metarill.Api.GenerationAssistant;
 using Metarill.Core.Security;
 using Metarill.Generation;
 using Metarill.Runtime;
@@ -34,7 +35,7 @@ public sealed class GenerationRequestBoundaryTests
     public async Task Platform_backend_only_is_explicitly_rejected()
     {
         var controller = Controller(project: "1608097412978577409");
-        foreach (var call in new Func<Task>[] { () => controller.ProjectConfiguration(default), () => controller.Runtime(default), () => controller.Pages(default) }) { var error = await Assert.ThrowsAsync<InvalidOperationException>(call); Assert.Contains("BackendOnly", error.Message); Assert.Contains("未写入", error.Message); }
+        foreach (var call in new Func<Task>[] { () => controller.ProjectConfiguration(default), () => controller.Runtime(default), () => controller.Pages(default) }) { var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(call); Assert.Contains("BackendOnly", error.Message); Assert.Contains("未写入", error.Message); }
     }
 
     /// <summary>认证上下文明确绑定为测试身份；null仓储确保所有拒绝发生于读取前。</summary>
@@ -43,7 +44,8 @@ public sealed class GenerationRequestBoundaryTests
         var source = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "../../..")); var registry = new MetadataRegistry(Path.Combine(source, "backend/metadata/platform.json"), Path.Combine(source, "backend/metadata/demo.json"));
         var context = new DefaultHttpContext(); context.Request.Headers["X-Yzp-Agent-Confirm"]="true"; context.Request.Headers["X-Yzp-Agent-Request-Id"]=Guid.NewGuid().ToString("D"); context.Request.Headers["X-Metarill-Assistant-Binding"]=Guid.NewGuid().ToString("D");
         if (kind != "anonymous") { var identity = new AuthenticatedIdentity(new RuntimeActor(1, "测试身份", administrator, project, "1"), new HashSet<string>(), 1, kind == "agent" ? 1 : null); context.Items[typeof(AuthenticatedIdentity)] = identity; context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(identity, kind, identity.GrantId); }
-        return new GenerationRequestController(null!, registry, new HttpRuntimeAuthorization(new HttpContextAccessor { HttpContext = context }, registry), null!, null!) { ControllerContext = new ControllerContext { HttpContext = context } };
+        return new GenerationRequestController(new HttpRuntimeAuthorization(new HttpContextAccessor { HttpContext = context }, registry),
+            new GenerationAssistantProjectRequests(null!, null!, registry, null!)) { ControllerContext = new ControllerContext { HttpContext = context } };
     }
 }
 

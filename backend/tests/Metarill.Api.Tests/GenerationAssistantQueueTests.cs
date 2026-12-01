@@ -2,7 +2,17 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Metarill.Agent.Tests;
+using Metarill.Api.Controllers;
 using Metarill.Api.GenerationAssistant;
+using Metarill.Api.Mcp;
+using Metarill.Runtime.Agent;
+using Metarill.Runtime.Metadata;
+using Metarill.Runtime.Security;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol.Protocol;
 using Metarill.Core.Metadata;
 using Metarill.Generation;
 using Xunit;
@@ -20,6 +30,88 @@ public sealed class GenerationAssistantQueueTests : IDisposable
     private GenerationAssistantQueue Queue() => new(new GenerationAssistantOptions(root) { RequestTtlSeconds = 60, LeaseSeconds = 20 }, clock);
     private void Bind(GenerationAssistantQueue queue) => queue.Bind(agent, new(binding, "Example.Assistant", new string('a', 64)));
     private static GenerationUpdateRequest Snapshot(string action = "sync-runtime", [CallerFilePath] string file = "") => LocalGenerationUpdater.CreateRequest(JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "../../../backend/metadata/demo.json"))), new JsonSerializerOptions(JsonSerializerDefaults.Web))!, action);
+
+    /// <summary>用实际身份、元数据仓储和持久队列覆盖两种原 MCP 项目动作及既有 Web 接线。</summary>
+    [Fact]
+    public async Task Mcp_project_generation_uses_the_web_queue_and_only_reports_actual_application()
+    {
+        using var fixture = new PrincipalRealmFixture();
+        var metadata = new MetadataRepository(fixture.Store, fixture.Registry);
+        await metadata.SeedAsync(fixture.Registry.Demo);
+        var project = fixture.DemoProject;
+        var identity = await fixture.Identity(project);
+        const long grantId = 77;
+        fixture.Add("sys_agent_grant", ("id", grantId), ("account_id", identity.Actor.AccountId),
+            ("project_id", long.Parse(project)), ("client_id", AgentOAuthService.ClientId), ("status", "approved"),
+            ("refresh_expires_at", DateTime.UtcNow.AddHours(1)));
+        var owner = new AssistantOwner(identity.Actor.AccountId, project);
+        var helper = owner with { GrantId = grantId };
+        var queue = Queue();
+        queue.Bind(helper, new(binding, "Fixture.Assistant", new string('d', 64), "apply", ["generate-project-config", "sync-runtime"]));
+        var projects = new GenerationAssistantProjectRequests(queue, metadata, fixture.Registry, fixture.OAuth);
+        var context = new DefaultHttpContext();
+        context.Items[typeof(AuthenticatedIdentity)] = identity;
+        context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(identity, "web", null);
+        var accessor = new HttpContextAccessor { HttpContext = context };
+        var logger = NullLogger<ConfigurationMetadataMcpTools>.Instance;
+        var listed = Body(await ConfigurationMetadataMcpTools.ListGenerationAssistantBindings(projects, accessor, logger, default));
+        Assert.Equal(1, listed.GetProperty("data").GetProperty("count").GetInt32());
+        var item = listed.GetProperty("data").GetProperty("items")[0];
+        Assert.Equal(binding, item.GetProperty("bindingId").GetString());
+        Assert.False(item.TryGetProperty("localBindingSha256", out _));
+
+        var requestId = Guid.NewGuid().ToString("D");
+        var configId = Guid.NewGuid().ToString("D");
+        var refused = Body(await ConfigurationMetadataMcpTools.SyncRuntime(project, binding, requestId, false, projects, accessor, logger, default));
+        Assert.Equal("YZP_VALIDATION_FAILED", refused.GetProperty("error").GetProperty("code").GetString());
+        var crossProject = Body(await ConfigurationMetadataMcpTools.SyncRuntime(fixture.PlatformProject, binding, requestId, true, projects, accessor, logger, default));
+        Assert.Equal("YZP_FORBIDDEN", crossProject.GetProperty("error").GetProperty("code").GetString());
+        var invalid = Body(await ConfigurationMetadataMcpTools.GetGenerationTaskStatus("invalid", projects, accessor, logger));
+        Assert.Equal("YZP_INVALID_ARGUMENT", invalid.GetProperty("error").GetProperty("code").GetString());
+        Assert.Empty(Directory.GetFiles(root, "task-*.json"));
+
+        var runtime = Body(await ConfigurationMetadataMcpTools.SyncRuntime(project, binding, requestId, true, projects, accessor, logger, default));
+        Assert.False(runtime.GetProperty("ok").GetBoolean(), runtime.ToString());
+        Assert.Equal("queued", runtime.GetProperty("data").GetProperty("status").GetString());
+        Assert.Equal("sync-runtime", runtime.GetProperty("data").GetProperty("action").GetString());
+        var config = Body(await ConfigurationMetadataMcpTools.GenerateProjectConfig(project, binding, configId, true, projects, accessor, logger, default));
+        Assert.Equal("generate-project-config", config.GetProperty("data").GetProperty("action").GetString());
+
+        // 同一网页路由重放同一确认，只回读现有任务。
+        context.Request.Headers["X-Yzp-Agent-Confirm"] = "true";
+        context.Request.Headers["X-Yzp-Agent-Request-Id"] = configId;
+        context.Request.Headers["X-Metarill-Assistant-Binding"] = binding;
+        var original = new GenerationRequestController(new HttpRuntimeAuthorization(accessor, fixture.Registry), projects)
+        { ControllerContext = new ControllerContext { HttpContext = context } };
+        var bridged = await original.ProjectConfiguration(default);
+        Assert.Equal(configId, bridged.Data!.RequestId);
+        Assert.Equal(2, Directory.GetFiles(root, "task-*.json").Length);
+        var snapshot = queue.Claim(helper, binding)!.Snapshot;
+        var prepare = new AssistantAuthorizeRequest(binding, Guid.NewGuid().ToString("D"), snapshot.MetadataSha256,
+            [requestId, configId], ["sync-runtime", "generate-project-config"], new string('a', 64));
+        var ticket = queue.Authorize(helper, prepare, snapshot.MetadataSha256);
+        var awaiting = Body(await ConfigurationMetadataMcpTools.GetGenerationTaskStatus(requestId, projects, accessor, logger));
+        Assert.False(awaiting.GetProperty("ok").GetBoolean());
+        Assert.Equal("awaiting_application", awaiting.GetProperty("data").GetProperty("status").GetString());
+        queue.ReportApplication(helper, new(binding, ticket.GroupId, ticket.TicketSha256, ticket.PlanSha256, "applied", 2, 0, 3));
+        var applied = Body(await ConfigurationMetadataMcpTools.GetGenerationTaskStatus(requestId, projects, accessor, logger));
+        Assert.True(applied.GetProperty("ok").GetBoolean());
+        Assert.True(applied.GetProperty("data").GetProperty("applied").GetBoolean());
+        Assert.False(applied.GetProperty("data").GetProperty("application").TryGetProperty("ticketSha256", out _));
+
+        fixture.Row("sys_agent_grant", grantId)["status"] = "revoked";
+        var after = Body(await ConfigurationMetadataMcpTools.ListGenerationAssistantBindings(projects, accessor, logger, default));
+        Assert.Equal(0, after.GetProperty("data").GetProperty("count").GetInt32());
+        var denied = Body(await ConfigurationMetadataMcpTools.SyncRuntime(project, binding, Guid.NewGuid().ToString("D"), true, projects, accessor, logger, default));
+        Assert.Equal("YZP_FORBIDDEN", denied.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(2, Directory.GetFiles(root, "task-*.json").Length);
+        context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(identity with { GrantId = grantId }, "agent", grantId);
+        var agentRead = Body(await ConfigurationMetadataMcpTools.GetGenerationTaskStatus(requestId, projects, accessor, logger));
+        Assert.Equal("YZP_FORBIDDEN", agentRead.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    private static JsonElement Body(CallToolResult result) =>
+        JsonSerializer.Deserialize<JsonElement>(Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
 
     /// <summary>重启后同UUID仍指向原快照，claim重读同lease，不会创建第二份工作。</summary>
     [Fact]

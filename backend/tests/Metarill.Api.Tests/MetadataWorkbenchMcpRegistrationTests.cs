@@ -185,7 +185,24 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                         fields.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
                 }
             }
-            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys).Concat(customPageTools.Keys).Concat(associationTools.Keys))
+            var generationTools = new Dictionary<string, string[]>
+            {
+                ["generateProjectConfig"] = ["projectId", "bindingId", "requestId", "confirmed"],
+                ["syncRuntime"] = ["projectId", "bindingId", "requestId", "confirmed"],
+                ["listGenerationAssistantBindings"] = [],
+                ["getGenerationTaskStatus"] = ["requestId"]
+            };
+            foreach (var (name, arguments) in generationTools)
+            {
+                var tool = Assert.Single(tools, tool => tool.Name == name);
+                Assert.Equal(name is "listGenerationAssistantBindings" or "getGenerationTaskStatus", tool.Annotations?.ReadOnlyHint == true);
+                Assert.Equal(arguments.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("properties").EnumerateObject()
+                    .Select(property => property.Name).Order(StringComparer.Ordinal));
+                if (arguments.Length != 0)
+                    Assert.Equal(arguments.Order(StringComparer.Ordinal),
+                        tool.InputSchema.GetProperty("required").EnumerateArray().Select(value => value.GetString()).Order(StringComparer.Ordinal));
+            }
+            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys).Concat(customPageTools.Keys).Concat(associationTools.Keys).Concat(generationTools.Keys))
             {
                 using var result=await client.PostAsJsonAsync("/api/mcp",new{jsonrpc="2.0",id=1,method="tools/call",@params=new{name,arguments=new{}}});
                 Assert.Equal(HttpStatusCode.Unauthorized,result.StatusCode);

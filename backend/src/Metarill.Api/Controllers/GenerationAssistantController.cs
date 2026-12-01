@@ -12,20 +12,17 @@ namespace Metarill.Api.Controllers;
 /// <summary>在线助手只传固定动作与回执，源码写入仍由本机显式策略和短ticket约束，没有SQL或任意脚本入口。</summary>
 [ApiController, Route("api/admin/sys/generation-assistant"), RequestSizeLimit(32768)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class GenerationAssistantController(GenerationAssistantQueue queue, MetadataRepository metadata, MetadataRegistry registry, HttpRuntimeAuthorization authorization, AgentOAuthService oauth,GenerationAssistantDeviceScopeReader scopes,AgentAuthenticationService authentication,GenerationAssistantBatchEnqueuer batches) : ControllerBase
+public sealed class GenerationAssistantController(GenerationAssistantQueue queue, MetadataRepository metadata, MetadataRegistry registry, HttpRuntimeAuthorization authorization, AgentOAuthService oauth,GenerationAssistantDeviceScopeReader scopes,AgentAuthenticationService authentication,GenerationAssistantBatchEnqueuer batches, GenerationAssistantProjectRequests projects) : ControllerBase
 {
     /// <summary>网页人工确认固定action后入队，绑定与项目先鉴权再读取发布元数据。</summary>
     [HttpPost("requests")]
     public async Task<R<AssistantTaskView>> Enqueue(JsonElement body, CancellationToken token)
     {
-        var owner = Web(); var request = GenerationAssistantQueue.Parse<AssistantEnqueueRequest>(body);
-        var requestId = Header("X-Yzp-Agent-Request-Id"); AgentTaskStore.ValidateRequestId(requestId);
+        Web();
+        var request = GenerationAssistantQueue.Parse<AssistantEnqueueRequest>(body);
+        var requestId = Header("X-Yzp-Agent-Request-Id");
         if (Header("X-Yzp-Agent-Confirm") != "true") throw new InvalidOperationException("队列请求必须来自用户对本次固定动作的明确确认。");
-        var grant = queue.RequireBinding(owner, request.BindingId);
-        await oauth.RequireApprovedGrantAsync(grant, authorization.RequireIdentity(), token);
-        if (owner.ProjectId == registry.Platform.YzProjectId) throw new InvalidOperationException("在线助手首期只支持FullApplication业务工程，平台BackendOnly未应用。");
-        var snapshot = LocalGenerationUpdater.CreateRequest(await metadata.LoadProjectAsync(owner.ProjectId, token), request.Action);
-        return R<AssistantTaskView>.Success(queue.Enqueue(owner, requestId, request.BindingId, snapshot));
+        return R<AssistantTaskView>.Success(await projects.EnqueueAsync(authorization.RequireIdentity(), requestId, request.BindingId, request.Action, token));
     }
     /// <summary>原批量按钮的只读计划入口：枚举全部项目并逐项给出跳过/失败/待授权，不创建任务或应用源码。</summary>
     [HttpPost("runtime-batch/plan")]
@@ -77,7 +74,11 @@ public sealed class GenerationAssistantController(GenerationAssistantQueue queue
 
     /// <summary>只展示当前网页账号项目的任务状态和脱敏预览回执。</summary>
     [HttpGet("requests/{requestId}")]
-    public R<AssistantTaskView> Status(string requestId) => R<AssistantTaskView>.Success(queue.Get(Web(), requestId));
+    public R<AssistantTaskView> Status(string requestId)
+    {
+        Web();
+        return R<AssistantTaskView>.Success(projects.Status(authorization.RequireIdentity(), requestId));
+    }
     /// <summary>Agent注册显式本机绑定，只上传身份摘要，不能上传目录或命令。</summary>
     [HttpPost("helper/bind")]
     public R<AssistantBindingView> Bind(JsonElement body) => R<AssistantBindingView>.Success(queue.Bind(Agent(), GenerationAssistantQueue.Parse<AssistantBindRequest>(body)));
@@ -96,14 +97,8 @@ public sealed class GenerationAssistantController(GenerationAssistantQueue queue
     [HttpGet("bindings")]
     public async Task<R<AssistantBindingView[]>> Bindings(CancellationToken token)
     {
-        var owner = Web(); if (Request.Query.Count != 0) throw new InvalidOperationException("助手绑定列表不接受客户端项目或路径。");
-        var result = new List<AssistantBindingView>();
-        foreach (var binding in queue.Bindings(owner))
-        {
-            try { await oauth.RequireApprovedGrantAsync(queue.RequireBinding(owner, binding.BindingId), authorization.RequireIdentity(), token); result.Add(binding); }
-            catch (UnauthorizedAccessException) { /* 撤权绑定不再作为可选在线目标。 */ }
-        }
-        return R<AssistantBindingView[]>.Success(result.ToArray());
+        Web();
+        return R<AssistantBindingView[]>.Success(await projects.BindingsAsync(authorization.RequireIdentity(), token));
     }
     /// <summary>助手只读取同快照下真实确认集合，不能请求伪造action或目录。</summary>
     [HttpPost("helper/approvals")]
