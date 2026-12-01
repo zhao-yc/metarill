@@ -45,6 +45,16 @@ public sealed partial class ConfigurationMetadataReader
         return await ProjectButtonAsync(row, await ReadProjectName(projectId, token), projectId, token);
     }
 
+    /// <summary>在当前关系写入事务中按原查询投影回读真实项目及父子页面。</summary>
+    internal async Task<Dictionary<string, object?>> ReadChildWriteReceiptAsync(long id, long projectId, CancellationToken token)
+    {
+        const ConfigurationMetadataKind kind = ConfigurationMetadataKind.Child;
+        var definition = Definitions[kind];
+        var row = await ReadOwned(definition.Table, definition.Fields, id, projectId, token);
+        var parent = await ReadParent(kind, SqlRowStore.Id(row, "parent_config_page_id"), projectId, token);
+        return await ProjectStructure(kind, row, await ReadProjectName(projectId, token), parent, projectId, token);
+    }
+
     /// <summary>按钮可从标准页或自定义页读取。先验证实际父页，再回显各自归属。</summary>
     private async Task<Dictionary<string, object?>> ProjectButtonAsync(Dictionary<string, object?> row, string projectName,
         long projectId, CancellationToken token)

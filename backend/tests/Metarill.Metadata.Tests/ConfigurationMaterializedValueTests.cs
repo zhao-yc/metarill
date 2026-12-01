@@ -4109,6 +4109,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     {
         internal Dictionary<string,List<Dictionary<string,object?>>> Rows{get;set;}=new(StringComparer.Ordinal);internal List<string> Commands{get;}=[];internal List<(string Sql,Dictionary<string,object?> Values,DbTransaction? Transaction)> Reads{get;}=[];internal int Rollbacks;internal Func<string,DbParameterCollection,bool>? SkipWrite;
         public string Name=>"mysql";public DatabaseCapabilities Capabilities=>new("mysql",true,false);public void Validate(DatabaseOptions options){}public IFreeSql CreateOrm(DatabaseOptions options)=>new MySqlDatabaseProvider().CreateOrm(options);public DbConnection CreateConnection(DatabaseOptions options)=>new MemoryConnection(this);public string QuoteIdentifier(string id)=>new MySqlDatabaseProvider().QuoteIdentifier(id);public string ParameterPlaceholder(string name)=>"@"+name;public string BuildSelectForUpdate(string sql)=>new MySqlDatabaseProvider().BuildSelectForUpdate(sql);public string BuildTextSearchPredicate(string column,string parameter,bool numeric)=>new MySqlDatabaseProvider().BuildTextSearchPredicate(column,parameter,numeric);public string BuildBoundedRead(string sql,int maximum)=>new MySqlDatabaseProvider().BuildBoundedRead(sql,maximum);
+        /// <summary>单线程内存夹具用独立事务承载配置的只读回读。</summary>
+        public ValueTask<DbTransaction> BeginReadSnapshotAsync(DbConnection connection,CancellationToken token=default)=>
+            connection.BeginTransactionAsync(IsolationLevel.RepeatableRead,token);
         internal DbDataReader Read(string sql,DbParameterCollection parameters,DbTransaction? transaction)
         {
             Reads.Add((sql,parameters.Cast<DbParameter>().ToDictionary(parameter=>parameter.ParameterName,parameter=>parameter.Value),transaction));
@@ -4159,12 +4162,12 @@ public sealed partial class ConfigurationMaterializedValueTests
     }
     private sealed class MemoryConnection(MemoryProvider provider):DbConnection
     {
-        private ConnectionState state;[System.Diagnostics.CodeAnalysis.AllowNull]public override string ConnectionString{get;set;}="";public override string Database=>"offline";public override string DataSource=>"offline";public override string ServerVersion=>"offline";public override ConnectionState State=>state;public override void ChangeDatabase(string value)=>throw new NotSupportedException();public override void Open()=>state=ConnectionState.Open;public override void Close()=>state=ConnectionState.Closed;protected override DbTransaction BeginDbTransaction(IsolationLevel level)=>new MemoryTransaction(this,provider);protected override DbCommand CreateDbCommand()=>new MemoryCommand(provider,this);
+        private ConnectionState state;[System.Diagnostics.CodeAnalysis.AllowNull]public override string ConnectionString{get;set;}="";public override string Database=>"offline";public override string DataSource=>"offline";public override string ServerVersion=>"offline";public override ConnectionState State=>state;public override void ChangeDatabase(string value)=>throw new NotSupportedException();public override void Open()=>state=ConnectionState.Open;public override void Close()=>state=ConnectionState.Closed;protected override DbTransaction BeginDbTransaction(IsolationLevel level)=>new MemoryTransaction(this,provider,level);protected override DbCommand CreateDbCommand()=>new MemoryCommand(provider,this);
     }
-    private sealed class MemoryTransaction(MemoryConnection connection,MemoryProvider provider):DbTransaction
+    private sealed class MemoryTransaction(MemoryConnection connection,MemoryProvider provider,IsolationLevel level):DbTransaction
     {
         private readonly Dictionary<string,List<Dictionary<string,object?>>> before=provider.Rows.ToDictionary(pair=>pair.Key,pair=>pair.Value.Select(row=>new Dictionary<string,object?>(row,StringComparer.Ordinal)).ToList(),StringComparer.Ordinal);
-        public override IsolationLevel IsolationLevel=>IsolationLevel.ReadCommitted;protected override DbConnection DbConnection=>connection;public override void Commit(){}public override void Rollback(){provider.Rollbacks++;provider.Rows=before;}
+        public override IsolationLevel IsolationLevel=>level==IsolationLevel.Unspecified?IsolationLevel.ReadCommitted:level;protected override DbConnection DbConnection=>connection;public override void Commit(){}public override void Rollback(){provider.Rollbacks++;provider.Rows=before;}
     }
     private sealed class MemoryCommand(MemoryProvider provider,MemoryConnection connection):DbCommand
     {
