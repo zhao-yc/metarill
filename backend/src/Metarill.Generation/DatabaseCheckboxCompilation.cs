@@ -31,6 +31,7 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal bool HasStoredExactScope { get; init; }
     // 非冗余全局字典的物理父范围已经按实际发布字段和来源父键证明。
     internal bool HasNonRedundantGlobalPhysicalParentScope { get; init; }
+    internal bool HasPublishedGlobalScalarNames { get; init; }
     /// <summary>全称和简称使用实际发布的冗余字典项目及物理父范围。</summary>
     internal bool HasStoredGlobalParentScope => LogicalTargetPage is {} page&&
         FixedPageConditionCompilation.HasStoredGlobalMultiParentScope(Target,page);
@@ -144,6 +145,7 @@ internal static class DatabaseCheckboxCompilation
             var scopedGlobalAccountPage=false;
             var scopedGlobalParentPage=false;
             var scopedGlobalExactPage=false;
+            var publishedGlobalScalarNames=false;
             var storedExactPage=false;
             var globalPageOverride=false;
             string? globalConditions=null;
@@ -169,6 +171,7 @@ internal static class DatabaseCheckboxCompilation
                 storedAccountPage=proof.UsesStoredAccountPage;
                 storedProjectPage=proof.UsesProjectPage;
                 scopedGlobalExactPage=(table.IsGlobal||table.Source.IsRongyu==1)&&proof.UsesNonRedundantExactCheckboxPage;
+                publishedGlobalScalarNames=proof.AllowsCheckboxScalarNameOverrides;
                 scopedGlobalAccountPage=(table.IsGlobal||scopedGlobalExactPage||globalConditions is not null)&&proof.UsesNonRedundantAccountPage;
                 scopedGlobalParentPage=proof.UsesPhysicalParentPage;
                 storedExactPage=proof.UsesStoredExactCheckboxPage;
@@ -269,7 +272,7 @@ internal static class DatabaseCheckboxCompilation
                 namePage!.Scopes.Any(scope=>scope.Source=="parent"&&NonRedundantCrossParentCompilation.Managed(model,target,namePage,scope.Column));
             if(usesNameOverride)
             {
-                // 非冗余精确复选沿实际发布页投影。标量显示必须沿用同一物理父范围。
+                // 非冗余精确复选沿实际发布页投影。标量显示必须沿用同一固定范围。
                 var globalExactName=target.IsGlobal&&(target.Source.IsRongyu==0||storedExactPage)&&exactTarget is not null;
                 var realtimeFixedName=table.Source.IsRongyu==0&&
                     (target.Source.IsRongyu==0||storedIdentityPage||storedStaticPage||scopedGlobalParentPage)&&
@@ -283,7 +286,7 @@ internal static class DatabaseCheckboxCompilation
                 bool PublishedLabel(ColumnModel label,PageModel? labelPage)=>target.IsGlobal&&
                     (realtimeFixedName||publishedCacheName||scopedGlobalExactPage&&table.Source.IsRongyu==1)&&target.Source.IsRongyu==0
                     ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(model.Catalog,target.Source,label.Source,labelPage?.Source,
-                        allowTyped:nonRedundantGlobalPhysicalParent&&namePage?.Source.Id==fixedPage)
+                        allowTyped:publishedGlobalScalarNames&&namePage?.Source.Id==fixedPage)
                     :MultiSelectCompilation.PhysicalTextLabel(model,target,label)||
                         (sharedLogicalParentScope||sharedDerivedPageScope||realtimeFixedName)&&
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,storage,label.Source);
@@ -633,6 +636,7 @@ internal static class DatabaseCheckboxCompilation
                 HasStoredIdentityScope=storedIdentityPage,
                 HasStoredExactScope=storedExactPage||table.Source.IsRongyu==1&&scopedGlobalExactPage,
                 HasNonRedundantGlobalPhysicalParentScope=nonRedundantGlobalPhysicalParent,
+                HasPublishedGlobalScalarNames=publishedGlobalScalarNames,
                 HasStoredStaticScope=storedStaticPage,
                 HasProjectStoredScope=projectStoredScope,
                 HasJoinedLabelScope=joinedLabelPage is not null,
@@ -687,8 +691,8 @@ internal static class DatabaseCheckboxCompilation
         var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasNonRedundantGlobalPhysicalParentScope;
         // 单个根显示字段可复用固定联接范围，各页的不同名称仍沿原文本副本规则。
         var fixedProjectScalar=definition.HasProjectJoinedScope&&definition.TypedLabel&&!definition.Name.IsId&&!definition.UsesNameOverride;
-        var fixedGlobalParentScalar=definition.HasNonRedundantGlobalPhysicalParentScope&&definition.TypedLabel;
-        if(definition.Name.Type!="string?"&&!fixedProjectScalar&&!fixedGlobalParentScalar||definition.ExactTarget is not null&&
+        var fixedGlobalScalar=definition.HasPublishedGlobalScalarNames&&definition.TypedLabel;
+        if(definition.Name.Type!="string?"&&!fixedProjectScalar&&!fixedGlobalScalar||definition.ExactTarget is not null&&
             !fixedPhysicalParent&&!definition.HasStoredExactScope||
             definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasStoredStaticScope&&
                 !definition.HasProjectStoredScope&&!definition.ProjectFormScope&&!fixedPhysicalParent)

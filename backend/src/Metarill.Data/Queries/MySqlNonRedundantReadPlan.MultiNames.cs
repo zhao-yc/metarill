@@ -70,7 +70,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 pageId=definition.PageId;
                 string? globalPageId=null;
                 PageMetadata? defaultGlobalPage=null;
-                var globalPhysicalParent=false;
+                var globalScalarNames=false;
                 if(binding.ApplyControlScope)
                 {
                     var fields=columns[target.Id].Keys;
@@ -90,7 +90,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     // 非冗余备用页从实际来源字段重证，旧配置仍沿唯一默认页。
                     var published=GlobalMultipleRelationTarget.Require(catalog,table,relation,target);
                     defaultGlobalPage=published.Page;
-                    var defaultPhysicalParent=published.UsesNonRedundantPhysicalParentPage;
+                    var defaultScalarNames=published.AllowsCheckboxScalarNameOverrides;
                     if(pageId.Length>0&&pageId!=published.Page.Id||definition.NameField!=baseline.NameField)
                         published=GlobalMultipleRelationTarget.RequirePage(catalog,table,relation,target,source);
                     if(pageId.Length>0&&pageId!=published.Page.Id||selected?.Id!=published.Page.Id||
@@ -100,12 +100,12 @@ public static partial class MySqlNonRedundantReadCompiler
                     storedGlobalStatic=(GlobalCrossTableTarget.Declared(table)||published.UsesStoredExactCheckboxPage)&&published.UsesStoredStaticPage;
                     globalAccountPage=published.UsesNonRedundantAccountPage||published.UsesPhysicalParentPage;
                     globalExactCheckboxPage=published.UsesNonRedundantExactCheckboxPage||published.UsesStoredExactCheckboxPage;
-                    globalPhysicalParent=defaultPhysicalParent&&published.UsesNonRedundantPhysicalParentPage&&
+                    globalScalarNames=defaultScalarNames&&published.AllowsCheckboxScalarNameOverrides&&
                         published.Page.Id==defaultGlobalPage.Id;
                     // 项目范围由实际发布证明。即使固定筛选还使用联接列，项目归属仍由物理列限定。
                     globalProjectPage=published.UsesProjectPage;
                 }
-                name=CheckboxPageNameOverride(table,relation,target,selected,baseline,definition,globalPageId,defaultGlobalPage,storedGlobalStatic,globalPhysicalParent);
+                name=CheckboxPageNameOverride(table,relation,target,selected,baseline,definition,globalPageId,defaultGlobalPage,storedGlobalStatic,globalScalarNames);
             }
             else
             {
@@ -156,7 +156,7 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>原非冗余复选沿当前来源指定的字典页读取同一父范围内已开放的显示字段。</summary>
         private string? CheckboxPageNameOverride(TableMetadata table,ColumnMetadata relation,TableMetadata target,
             PageMetadata? selected,DatabaseCheckboxDefinition baseline,DatabaseCheckboxDefinition definition,string? globalPageId,
-            PageMetadata? defaultGlobalPage,bool storedGlobalStatic,bool globalPhysicalParent)
+            PageMetadata? defaultGlobalPage,bool storedGlobalStatic,bool globalScalarNames)
         {
             if(definition.NameField==baseline.NameField)return null;
             var original=Column(target,baseline.NameField);
@@ -175,7 +175,7 @@ public static partial class MySqlNonRedundantReadCompiler
             bool PublishedLabel(ColumnMetadata column,PageMetadata? labelPage)=>storedGlobal
                 ?PhysicalTextMultiLabel(target,column)
                 :globalPageId is not null
-                    ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,column,labelPage,allowTyped:globalPhysicalParent)
+                    ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,column,labelPage,allowTyped:globalScalarNames)
                     :PhysicalTextMultiLabel(target,column)||MultiNameStorageColumns.IsDerivedCheckboxText(target,storage[target.Id],column);
             if(table.IsRongyu!=0||target.IsRongyu!=0&&!storedGlobal||selected is null||
                 selected.Id!=fixedPage||exactPage&&!storedParent&&!globalExact||

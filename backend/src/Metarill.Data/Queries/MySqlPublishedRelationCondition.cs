@@ -36,12 +36,12 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var original=global?.Name??catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&column.ColumnName==baseline.NameField);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var exactNonRedundant=global is {UsesNonRedundantExactCheckboxPage:true};
-        var globalPhysicalParent=global is {UsesNonRedundantPhysicalParentPage:true};
+        var globalScalarNames=global is {AllowsCheckboxScalarNameOverrides:true};
         var globalConditions=global is null?null:baseline.AdditionalStoredGlobalConditions(catalog,target,page);
         var nonRedundantPublishedScope=target.IsRongyu==0&&
             (global is {UsesNonRedundantPhysicalParentPage:true}||globalConditions is not null);
         bool PublishedLabel(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
-            ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,label,page,allowTyped:globalPhysicalParent)
+            ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,label,page,allowTyped:globalScalarNames)
             :label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
                 MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label));
         // 固定页的联接条件已由实际字典页证明，可参与控件条件覆盖核对。
@@ -78,7 +78,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             if(scoped is null)_=Compile(catalog,target,page,projectParent:global is null);
             else if(scoped.Id!=page.Id)throw new InvalidOperationException("复选名称与实际目标页范围不一致。");
         }
-        if(value.Id==original.Id&&ordinaryForm is null&&globalConditions is null&&!scalarProjectLabel&&!globalPhysicalParent)return page;
+        if(value.Id==original.Id&&ordinaryForm is null&&globalConditions is null&&!scalarProjectLabel&&!globalScalarNames)return page;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&page.YzProjectId==catalog.YzProjectId)
             .Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         var overrides=catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==relation.Id&&sourcePages.Contains(field.ConfigPageId)&&
@@ -94,7 +94,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             (definition.TableId.Length==0||definition.TableId==target.Id)&&
             (definition.Table.Length==0||definition.Table==target.TableName)&&
             (definition.PageId.Length==0||definition.PageId==pageId);
-        if((ordinaryForm is not null||globalConditions is not null||projectFixedScope&&projectJoins?.Count>0||globalPhysicalParent)&&
+        if((ordinaryForm is not null||globalConditions is not null||projectFixedScope&&projectJoins?.Count>0||globalScalarNames)&&
             overrides.Any(definition=>!SameRange(definition)||scalarProjectLabel&&definition.NameField!=baseline.NameField))
             throw new InvalidOperationException("复选名称副本各来源页须使用同一附加条件。");
         if(value.Id==original.Id)return page;

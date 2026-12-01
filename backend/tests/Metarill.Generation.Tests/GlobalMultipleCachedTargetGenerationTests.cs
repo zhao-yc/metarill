@@ -1258,6 +1258,16 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,targetStorage:0,accountField:accountField,
             derivedName:true,globalSource:globalSource,joinedCondition:true,additionalConditions:true,labelType:labelType,joinedLabel:joinedLabel);
 
+    /// <summary>无父级的非冗余全局字典以联接标量和文本简称显示时沿用实际精确角色。</summary>
+    [Theory]
+    [InlineData(0,"int64",0,false,null,true,"int64")]
+    [InlineData(1,"string",2,true,"merchant_id",false,"time")]
+    public Task Nonredundant_exact_checkbox_typed_display_keeps_join_scope(int mode,string projectType,int exactType,
+        bool projectScoped,string? accountField,bool globalSource,string labelType)=>
+        VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,targetStorage:0,accountField:accountField,
+            derivedName:true,exactType:exactType,globalSource:globalSource,joinedCondition:true,additionalConditions:true,
+            labelType:labelType,joinedLabel:true);
+
     /// <summary>非冗余精确字典的复选权限与冗余业务的两份名称副本共用实际发布页。</summary>
     [Theory]
     [InlineData("int64",0,false,null,false,true)]
@@ -1384,17 +1394,19 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         overwrite.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
         overwrite.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
         catalog.ConfigPages.Add(overwrite);
+        // 精确字典的两个原业务页面分别选择联接显示字段和字典本身的简称。
+        var alternateName=labelType is null||exactType>=0;
         foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId=="30").ToArray())
         {
-            if(mode==1&&labelType is null&&field.ConfigColumnId=="40")continue;
+            if(mode==1&&alternateName&&field.ConfigColumnId=="40")continue;
             var copy=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
             copy.Id="31"+copy.ConfigColumnId;
             copy.ConfigPageId="31";
-            if(copy.ConfigColumnId=="38"&&!idLabel&&labelType is null)
+            if(copy.ConfigColumnId=="38"&&!idLabel&&alternateName)
                 copy.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"short_caption"}""");
             catalog.ConfigPageColumns.Add(copy);
         }
-        if(mode==1&&!idLabel&&labelType is null)
+        if(mode==1&&!idLabel&&alternateName)
         {
             catalog.ConfigColumns.Add(new(){Id="41",ConfigTableId="3",YzProjectId="100",ColumnName="selected_global_source_short_captions",
                 LogicalType="string",ColumnLength="max",Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
@@ -1414,7 +1426,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             var pageField=catalog.ConfigPageColumns.Single(field=>field.Id=="3138");
             var original=pageField.Extra.GetValueOrDefault("controlDetail");
             // 各来源页共用同一物理副本条件，范围冲突时不能生成一份含义不明确的缓存。
-            pageField.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new {nameField=labelType is null?"short_caption":"label_value",
+            pageField.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new {nameField=alternateName?"short_caption":"label_value",
                 whereSql=additionalConditions?"status=17 AND priority>=3 AND segment=@formParameters.segment":"status=18"});
             Assert.Contains(GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog,app)),gap=>
                 gap.PageId=="31"&&(gap.Reason.Contains("必须沿用表级复选",StringComparison.Ordinal)||
@@ -1588,7 +1600,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 else
                 {
                     CheckName(MySql("ReadPlan30"),fullNames,fullField);
-                    CheckName(MySql("ReadPlan31"),fullNames,labelType is null?"short_caption":fullField);
+                    CheckName(MySql("ReadPlan31"),fullNames,alternateName?"short_caption":fullField);
                 }
             }
             else
@@ -1633,12 +1645,12 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                     Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
                     var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
                     CheckName(read,fullNames,fullField);
-                    if(labelType is null)CheckName(read,shortNames,"short_caption");
+                    if(alternateName)CheckName(read,shortNames,"short_caption");
                     if(additionalConditions)
                     {
                         var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
                             read.GetType().GetProperty("Reverse",BindingFlags.Instance|hidden)!.GetValue(read));
-                        foreach(var cache in labelType is null?new[]{fullNames,shortNames}:new[]{fullNames})
+                        foreach(var cache in alternateName?new[]{fullNames,shortNames}:new[]{fullNames})
                             Assert.Contains(reverse.Cast<object>(),item=>
                                 Equals("global_source",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
                                 item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&

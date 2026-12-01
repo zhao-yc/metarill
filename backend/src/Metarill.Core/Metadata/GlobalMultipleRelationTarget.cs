@@ -14,6 +14,7 @@ public sealed record GlobalMultipleRelationPlan(PageMetadata Page,ColumnMetadata
     public bool UsesExactLogicalProjectParentPage { get; init; }
     public bool UsesStoredPhysicalParentPage { get; init; }
     public bool UsesPhysicalParentPage=>UsesNonRedundantPhysicalParentPage||UsesStoredPhysicalParentPage;
+    public bool AllowsCheckboxScalarNameOverrides { get; init; }
 }
 
 /// <summary>全局多值关系分别证明普通R0实时读取与普通R1缓存消费者，目标名称必须为明确发布的物理值、R1缓存或已证明的R0单值名称。</summary>
@@ -58,7 +59,7 @@ public static class GlobalMultipleRelationTarget
     public static bool IsPublishedCheckboxText(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,PageMetadata? page)
         =>IsPublishedCheckboxLabel(catalog,target,value,page,allowTyped:false);
 
-    /// <summary>已有物理父范围证明的复选可以使用同一发布字典页的标量显示字段。</summary>
+    /// <summary>已证明固定范围的复选可以使用同一发布字典页的标量显示字段。</summary>
     public static bool IsPublishedCheckboxLabel(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,
         PageMetadata? page,bool allowTyped)
     {
@@ -382,9 +383,12 @@ public static class GlobalMultipleRelationTarget
         var key=columns.SingleOrDefault(column=>column.ColumnName=="id");if(key is null||key.LogicalType!="int64"||key.IsDbNotNull!=1||!Scalar(key))throw new InvalidOperationException("全局多值目标必须使用非空int64物理主键。");
         if(!scoped&&condition.Fields.Any(field=>!joinedFields.Contains(field)&&!Scalar(columns.Single(column=>column.ColumnName==field))))
             throw new NotSupportedException("全局多值目标页条件必须为非凭据物理标量。");
+        var nonRedundantExactCheckbox=checkbox&&(exactRealtime||
+            cachedNonRedundantExact&&(storedStatic||projectPage||nonRedundantAccountPage||physicalParentPage||logicalProjectParentPage));
+        // 多个显示字段共用已证明的同一物理父范围，或无需父键的精确字典范围。
+        var scalarNameOverrides=checkbox&&(physicalParentPage||nonRedundantExactCheckbox&&exactParent is null&&!scoped);
         return new(page,name){UsesStoredStaticPage=storedStatic,UsesProjectPage=projectPage,UsesNonRedundantAccountPage=nonRedundantAccountPage,
-            UsesNonRedundantExactCheckboxPage=checkbox&&(exactRealtime||
-                cachedNonRedundantExact&&(storedStatic||projectPage||nonRedundantAccountPage||physicalParentPage||logicalProjectParentPage)),
+            UsesNonRedundantExactCheckboxPage=nonRedundantExactCheckbox,AllowsCheckboxScalarNameOverrides=scalarNameOverrides,
             UsesStoredExactCheckboxPage=checkbox&&storedExact&&(storedStatic||storedAccount||projectPage),
             UsesStoredAccountPage=storedAccount,UsesNonRedundantPhysicalParentPage=physicalParentPage,
             UsesStoredPhysicalParentPage=storedParent is not null,UsesExactLogicalProjectParentPage=logicalProjectParentPage};
