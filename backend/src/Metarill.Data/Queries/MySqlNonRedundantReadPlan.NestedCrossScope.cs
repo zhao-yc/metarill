@@ -1561,12 +1561,12 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(global)
                     {
                         // 全局简称只能从冻结的实际来源页恢复，绑定标识本身不授予列可见性。
-                        if(!GlobalCrossTableTarget.Declared(target)||foreign.ControlKind!="SelectPage"||
+                        if(!GlobalCrossTableTarget.Declared(target)||
                             SingleSourcePage(owner!,table,foreign) is not {} sourcePage)
-                            throw new InvalidOperationException("全局单选简称缺少实际发布的来源页。");
+                            throw new InvalidOperationException("全局关系名称缺少实际发布的来源页。");
                         var proof=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,table,foreign,target,sourcePage);
                         if(proof.Page.Id!=binding.PageId||proof.Name.Id!=column.Id)
-                            throw new InvalidOperationException("全局单选简称与同一发布页的可读列不一致。");
+                            throw new InvalidOperationException("全局关系名称与同一发布页的可读列不一致。");
                     }
                     else if(scalar)
                     {

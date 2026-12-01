@@ -353,7 +353,7 @@ internal static partial class NonRedundantReadCompilation
     internal static ColumnModel? PageSingleDisplayOverride(GenerationModel model,TableModel table,ColumnModel source,TableModel target,ColumnModel name)
     {
         if(source.Source.ControlKind is not ("List" or "SelectPage")||table.Source.IsRongyu!=0||
-            (table.IsGlobal||target.IsGlobal)&&(source.Source.ControlKind!="SelectPage"||!target.IsGlobal)||
+            table.IsGlobal&&!target.IsGlobal||
             source.IsSystem||!Physical(model,table,source)||ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id||
             !(NameShape(name)||SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
             return null;
@@ -366,12 +366,12 @@ internal static partial class NonRedundantReadCompilation
         return !declared.IsJsonArray&&MetadataStoragePolicy.IsTextSingleDisplayJoin(source.Source,declared.Source,baseline.Source.ColumnName)
             ?declared:null;
 
-        // 原单选的逻辑文本由实际发布页的证明收口；普通下拉的页级覆盖沿用物理名称。
+        // 单选和全局下拉的逻辑文本由实际发布页证明；普通下拉的原文本名称是物理列。
         bool SafeName(ColumnModel column)=>!column.IsJsonArray&&
             column.Source.ControlKind!="FileLibrary"&&
             !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.Source.ColumnName);
         bool NameShape(ColumnModel column)=>column.Type=="string?"&&SafeName(column)&&
-            (Physical(model,target,column)||source.Source.ControlKind=="SelectPage"&&target.Source.IsRongyu==0&&
+            (Physical(model,target,column)||(source.Source.ControlKind=="SelectPage"||target.IsGlobal)&&target.Source.IsRongyu==0&&
                 MetadataStoragePolicy.ForTable(model.Catalog,target.Source).Kind(column.Source)==MetadataFieldStorage.Join);
     }
 

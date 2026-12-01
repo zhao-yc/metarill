@@ -123,15 +123,16 @@ public static class GlobalSingleRelationTarget
         ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage)
     {
         var plan=Require(catalog,owner,foreign,target,sourcePage);
-        if(foreign.ControlKind!="SelectPage")return plan;
+        if(foreign.ControlKind is not ("List" or "SelectPage"))return plan;
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==sourcePage.Id&&field.ConfigColumnId==foreign.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
         if(string.IsNullOrWhiteSpace(overlay))return plan;
-        var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay,
-            foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString());
-        if(effective.NameField==plan.Name.ColumnName||effective.NameField=="id")return plan;
-        var alternate=RealtimeSelectionLabel(catalog,owner,foreign,target,plan.Page,plan.Name,effective.NameField)
-            ??throw new InvalidOperationException("全局实时单选名称须是实际字典页已开放的单值标量。");
+        // 发布证明已核对覆盖对象和目标。这里只读取两个控件共用的名称键。
+        using var detail=JsonDocument.Parse(overlay);
+        var selected=ReadValue(detail.RootElement,"nameField");
+        if(selected.Length==0||selected==plan.Name.ColumnName||selected=="id")return plan;
+        var alternate=RealtimePageLabel(catalog,owner,foreign,target,plan.Page,plan.Name,selected)
+            ??throw new InvalidOperationException("全局实时名称须是实际字典页已开放的单值标量。");
         return plan with{Name=alternate};
     }
 
@@ -191,21 +192,21 @@ public static class GlobalSingleRelationTarget
         if((joined.ValueKind!=JsonValueKind.True&&joined.ToString()!="1")||
             path!=stem+"."+original.ColumnName&&path!=foreign.ColumnName+"."+original.ColumnName)
             return null;
-        return PublishedSelectionLabel(catalog,target,page,field,resolving);
+        return PublishedPageLabel(catalog,target,page,field,resolving);
     }
 
     /// <summary>实时简称沿同一已发布字典页验证，联接字段逐段证明实际目标及类型。</summary>
-    private static ColumnMetadata? RealtimeSelectionLabel(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
+    private static ColumnMetadata? RealtimePageLabel(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata page,ColumnMetadata original,string field,ISet<string>? resolving=null)
     {
-        if(owner.IsRongyu!=0||foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"||
-            page.Extra.GetValueOrDefault("type").ToString()!="1"||original.LogicalType!="string")
+        if(owner.IsRongyu!=0||original.LogicalType!="string"||foreign.ControlKind is not ("List" or "SelectPage")||
+            foreign.ControlKind=="SelectPage"&&(foreign.LogicalType!="int64"||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             return null;
-        return PublishedSelectionLabel(catalog,target,page,field,resolving);
+        return PublishedPageLabel(catalog,target,page,field,resolving);
     }
 
     /// <summary>读取和缓存模式使用同一候选证明。已有物理副本仍由表级名称决定。</summary>
-    private static ColumnMetadata? PublishedSelectionLabel(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
+    private static ColumnMetadata? PublishedPageLabel(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
         string field,ISet<string>? resolving)
     {
         var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
@@ -328,15 +329,17 @@ public static class GlobalSingleRelationTarget
         return JsonDocument.Parse(linkedOnly?"{}":foreign.ControlDetail);
     }
 
+    /// <summary>表、页和名称只从已经保存的固定标量读取。</summary>
+    private static string ReadValue(JsonElement scope,string key)=>!scope.TryGetProperty(key,out var value)||value.ValueKind==JsonValueKind.Null
+        ?"":value.ValueKind is JsonValueKind.String or JsonValueKind.Number?value.ToString():
+            throw new InvalidOperationException("全局关系标识必须是固定标量。");
+
     /// <summary>单值路径共用完整目标证明；来源资格由各自R0实时或R1缓存入口先行核对。</summary>
     internal static GlobalSingleRelationPlan RequirePublishedTarget(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target,ISet<string>? resolving,bool projectParent=false,bool allowScopedRowProject=false,bool cacheControl=false,PageMetadata? sourcePage=null)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,owner);
         if(foreign.ConfigTableId!=owner.Id||foreign.ControlKind is not("List" or "SelectPage")||!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal)||foreign.LogicalType is not("int64" or "string")||!storage.IsPhysical(foreign)||foreign.IsVirtualColumn!=0)throw new NotSupportedException("全局单值关系必须使用本表物理List或SelectPage外键。");
         using var document=ParseDefinition(foreign);var definition=document.RootElement;if(definition.ValueKind!=JsonValueKind.Object||definition.EnumerateObject().Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=definition.EnumerateObject().Count())throw new InvalidOperationException("全局关系定义必须为无重复键对象。");
-        static string ReadValue(JsonElement scope,string key)=>!scope.TryGetProperty(key,out var value)||value.ValueKind==JsonValueKind.Null
-            ?"":value.ValueKind is JsonValueKind.String or JsonValueKind.Number?value.ToString():
-                throw new InvalidOperationException("全局关系标识必须是固定标量。");
         string Value(string key)=>ReadValue(definition,key);
         string Extra(string key)=>foreign.Extra.TryGetValue(key,out var value)&&value.ValueKind!=JsonValueKind.Null?value.ToString():"";
         var tableId=Value("tableId");
@@ -530,7 +533,7 @@ public static class GlobalSingleRelationTarget
                 if(selectedField.Length==0||selectedField==name.ColumnName||allowsIdDisplay&&selectedField=="id")continue;
                 if(cacheControl&&CachedSelectionLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                     continue;
-                if(!cacheControl&&RealtimeSelectionLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
+                if(!cacheControl&&RealtimePageLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                 {
                     realtimeNameOverride|=field.ConfigPageId==sourcePage?.Id;
                     continue;
@@ -548,7 +551,7 @@ public static class GlobalSingleRelationTarget
             Parent=fixedParent,SourceParent=sourceParent,
             CacheControl=control,NestedCacheScope=nestedScope,
             AlternateListPage=alternateListPage,PageOnlyList=pageOnlyList,StoredListAccount=storedListAccount,
-            FixedListPage=fixedListPage||exactListProject||scopedExactProject&&foreign.ControlKind=="List",
+            FixedListPage=fixedListPage||exactListProject||foreign.ControlKind=="List"&&(scopedExactProject||realtimeNameOverride),
             UsesSelectionPageScope=usesSelectionPageScope};
         if(owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&foreign.ControlKind=="SelectPage"&&
             (!plan.RequiresScopedCache||page.Extra.GetValueOrDefault("type").ToString()!="1"))
