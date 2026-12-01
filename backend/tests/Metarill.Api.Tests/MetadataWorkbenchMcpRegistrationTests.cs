@@ -167,7 +167,10 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                 ["deleteChildRelation"] = (["relationId"], ["relationId"]),
                 ["saveIndexConfig"] = (["tableId", "indexName", "indexType", "columns", "indexId", "isEnabled"],
                     ["tableId", "indexName", "indexType", "columns"]),
-                ["deleteIndexConfig"] = (["indexId"], ["indexId"])
+                ["deleteIndexConfig"] = (["indexId"], ["indexId"]),
+                ["createAdminType"] = (["projectId", "name", "userName", "password", "exactDataManageMatchField"], ["projectId", "name"]),
+                ["updateAdminType"] = (["adminTypeId", "name", "userName", "password", "exactDataManageMatchField"], ["adminTypeId"]),
+                ["deleteAdminType"] = (["adminTypeId"], ["adminTypeId"])
             };
             foreach (var (name, contract) in associationTools)
             {
@@ -177,7 +180,8 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                     .Select(property => property.Name).Order(StringComparer.Ordinal));
                 Assert.Equal(contract.Required.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("required").EnumerateArray()
                     .Select(item => item.GetString()).Order(StringComparer.Ordinal));
-                if (name is "deleteButton" or "deleteChildRelation" or "deleteIndexConfig") Assert.True(tool.Annotations?.DestructiveHint);
+                if (name is "deleteButton" or "deleteChildRelation" or "deleteIndexConfig" or "deleteAdminType")
+                    Assert.True(tool.Annotations?.DestructiveHint);
                 if (name == "saveIndexConfig")
                 {
                     var fields = tool.InputSchema.GetProperty("properties").GetProperty("columns").GetProperty("items").GetProperty("properties");

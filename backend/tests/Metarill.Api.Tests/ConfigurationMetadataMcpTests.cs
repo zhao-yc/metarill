@@ -243,8 +243,54 @@ public sealed class ConfigurationMetadataMcpTests
         Assert.Equal(0, fixture.Provider.Reads);
     }
 
-    /// <summary>检验生成服务的真实准备及合并输入，夹具在读目标或写数据库前终止。</summary>
-    private sealed class TableWriteProbe : IRecordMutationGuard
+    /// <summary>三项原工具传入已认证项目及真实配置 ID，工具拒绝不能到达生成服务的事务。</summary>
+    [Fact]
+    public async Task Original_admin_type_tools_use_generated_security_mutation_with_current_project()
+    {
+        using var fixture = new ReadFixture();
+        var auth = fixture.Authorization;
+        var probe = new TableWriteProbe(stopBeforeCreate: true);
+        var service = fixture.AdminTypeService(probe);
+        var token = CancellationToken.None;
+
+        Forbidden(await ConfigurationMetadataMcpTools.CreateAdminType(Id(Project + 1), "业务后台", service, auth, Logger, token));
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.CreateAdminType(Id(Project), " ", service, auth, Logger, token));
+        Error("YZP_INVALID_ARGUMENT", await ConfigurationMetadataMcpTools.UpdateAdminType("1e3", service, auth, Logger, token));
+        fixture.Context.Items[typeof(AuthenticatedIdentity)] = fixture.Identity with { GrantId = 5 };
+        Forbidden(await ConfigurationMetadataMcpTools.DeleteAdminType(Id(Admin), service, auth, Logger, token));
+        fixture.Context.Items[typeof(AuthenticatedIdentity)] = fixture.Identity with { SessionId = 0 };
+        Error("YZP_UNAUTHENTICATED", await ConfigurationMetadataMcpTools.CreateAdminType(Id(Project), "业务后台", service, auth, Logger, token));
+        fixture.Context.Items[typeof(AuthenticatedIdentity)] = fixture.Identity with { Actor = fixture.Identity.Actor with { IsAdministrator = false } };
+        Forbidden(await ConfigurationMetadataMcpTools.UpdateAdminType(Id(Admin), service, auth, Logger, token, name: "更新"));
+        Assert.Empty(probe.Preparations);
+        fixture.Context.Items[typeof(AuthenticatedIdentity)] = fixture.Identity;
+
+        const string fixturePassword = "fixture-admin-init-only";
+        var created = await ConfigurationMetadataMcpTools.CreateAdminType(Id(Project), "业务后台", service, auth, Logger, token,
+            userName: "fixture-user", password: fixturePassword, exactDataManageMatchField: "dealer_id");
+        Error("YZP_VALIDATION_FAILED", created);
+        Assert.DoesNotContain(fixturePassword, Assert.Single(created.Content.OfType<TextContentBlock>()).Text);
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.UpdateAdminType(Id(Admin), service, auth, Logger, token,
+            exactDataManageMatchField: ""));
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.DeleteAdminType(Id(Admin), service, auth, Logger, token));
+
+        Assert.Collection(probe.Preparations,
+            item => { Assert.Equal(RecordMutationOperation.Create, item.Operation); Assert.Null(item.TargetId); },
+            item => { Assert.Equal(RecordMutationOperation.Update, item.Operation); Assert.Equal(Admin, item.TargetId); },
+            item => { Assert.Equal(RecordMutationOperation.Delete, item.Operation); Assert.Equal(Admin, item.TargetId); });
+        Assert.All(probe.Preparations, item =>
+        {
+            Assert.Equal("1696799309006348290", item.PageId);
+            Assert.Equal("yz_admin_type", item.TableName);
+            Assert.Equal(fixture.Identity.Actor, item.Actor);
+            Assert.Equal(Project, item.ScopeValues["yz_project_id"]);
+        });
+        Assert.Empty(probe.Writes);
+        Assert.Equal(0, fixture.Provider.Reads);
+    }
+
+    /// <summary>检验生成服务的真实准备及合并输入，夹具按目标在读取或写入数据库前终止。</summary>
+    private sealed class TableWriteProbe(bool stopBeforeCreate = false) : IRecordMutationGuard
     {
         public List<RecordMutationPreparation> Preparations { get; } = [];
         public List<RecordMutationValidation> Writes { get; } = [];
@@ -255,7 +301,7 @@ public sealed class ConfigurationMetadataMcpTests
             Assert.NotNull(preparation.Transaction);
             Preparations.Add(preparation);
             if (ForceUnknown) throw new InvalidOperationException("fixture-internal-write-message");
-            if (preparation.Operation != RecordMutationOperation.Create)
+            if (stopBeforeCreate || preparation.Operation != RecordMutationOperation.Create)
                 throw new BusinessRuleException("测试已观察目标标识。");
             return Task.CompletedTask;
         }
@@ -314,6 +360,9 @@ public sealed class ConfigurationMetadataMcpTests
 
         public ConfigTableService TableService(IRecordMutationGuard guard) =>
             new(session, new ConfigTableMapper(session), new SnowflakeIdGenerator(1), [], [guard], Authorization);
+
+        public YzAdminTypeService AdminTypeService(IRecordMutationGuard guard) =>
+            new(session, new YzAdminTypeMapper(session), new SnowflakeIdGenerator(1), [], [guard], Authorization);
     }
 
     /// <summary>沿测试当前仓库查找平台源目录，确保投影字段实际存在。</summary>
