@@ -8,7 +8,7 @@ const parentSource=await read('customer-detail-101.vue'),listSource=await read('
 const lastPage=f=>f.pages().at(-1),lastWrite=f=>f.writes().at(-1)
 const finishPage=(f,entry=lastPage(f),rows=[{id:childId,name:'当前子记录'}])=>f.respond(entry,{records:rows,pages:3,total:6})
 /** 用原saveEntity和完整entity创建父记录，不能用手动赋id冒充保存闭环。 */
-async function createParent(){const f=mountGenerated(parentSource,{},{});assert.equal(f.state.originalChildrenReady,false);f.state.change('name','新父记录');f.state.saveEntity();await f.flush();assert.ok(lastWrite(f));assert.strictEqual(lastWrite(f).options.data,f.state.entity);f.respond(lastWrite(f),{id:parentId,name:'新父记录',locked:false});await f.flush();assert.equal(f.state.originalChildrenReady,true);return f}
+async function createParent(options){const f=mountGenerated(parentSource,{},{},options);assert.equal(f.state.originalChildrenReady,false);f.state.change('name','新父记录');f.state.saveEntity();await f.flush();assert.ok(lastWrite(f));assert.strictEqual(lastWrite(f).options.data,f.state.entity);f.respond(lastWrite(f),{id:parentId,name:'新父记录',locked:false});await f.flush();assert.equal(f.state.originalChildrenReady,true);return f}
 const childList=(parent,extra={})=>mountGenerated(listSource,{parent_id:parent.state.id,parent_page_sn:'101',is_son_page:true,child_page_open_type:2,parentReadOnlyCondition:parent.state.readOnlyCondition,...extra})
 
 {
@@ -19,6 +19,37 @@ const childList=(parent,extra={})=>mountGenerated(listSource,{parent_id:parent.s
   assert.equal(parent.state.currentSonItem,2);assert.equal(parent.writes().length,before);assert.equal(parent.state.entity.name,'父表未保存字段');assert.equal(refreshes,3)
  }finally{parent.app.unmount()}
  console.log('通过：原父表单实际保存、子页排序/Tab与刷新不写父脏字段')
+}
+{
+ const project={detailPageMixins:{
+  '101':{
+   data(){return{projectHiddenChildPages:['203']}},
+   computed:{hiddenChildPageIds(){return this.projectHiddenChildPages}}
+  },
+  '201':{created(){throw new Error('不能加载其他详情页的项目扩展')}}
+ }}
+ const parent=await createParent({project})
+ try{
+  const {state}=parent
+  assert.ok(Array.isArray(state.sonPageIds),'原详情必须公布子页 ID 顺序')
+  assert.deepEqual(plain(state.sonPageIds),['203','202','201'])
+  assert.deepEqual(plain(state.visibleSonIndices),[1,2]);assert.equal(state.activeSonItem,1)
+  assert.ok(!parent.text().includes('子页203'));assert.ok(parent.text().includes('子页202'))
+  assert.equal(parent.targets.length,2);assert.equal(state.$refs.ChildListcZ.parent_id,parentId)
+  state.entity.locked=true;await parent.flush();assert.equal(state.$refs.ChildListcZ.parentReadOnlyCondition,true)
+  state.onClickSonItem({currentIndex:2});await parent.flush();assert.equal(state.activeSonItem,2)
+  state.projectHiddenChildPages=['203','201'];await parent.flush()
+  assert.equal(state.activeSonItem,1);assert.ok(!state.$refs.ChildListcB)
+  let refreshes=0;state.$refs.ChildListcZ.refreshData=()=>refreshes++
+  state.refreshSonsData();await parent.flush();assert.equal(refreshes,1)
+  state.projectHiddenChildPages=['203','202','201'];await parent.flush()
+  assert.deepEqual(plain(state.visibleSonIndices),[]);assert.equal(state.activeSonItem,undefined)
+  assert.ok(!parent.text().includes('子页202'));state.refreshSonsData();assert.equal(refreshes,1)
+  state.projectHiddenChildPages=[];await parent.flush()
+  assert.equal(state.activeSonItem,2);assert.equal(state.$refs.ChildListcB.parent_id,parentId)
+  assert.equal(parent.writes().length,1)
+ }finally{parent.app.unmount()}
+ console.log('通过：原项目扩展按子页 ID 隐藏、恢复和选择页签，父键与只读状态保留')
 }
 {
  const child=mountGenerated(listSource,{parent_id:'',parent_page_sn:'101',is_son_page:true,child_page_open_type:2})
@@ -59,10 +90,16 @@ const childList=(parent,extra={})=>mountGenerated(listSource,{parent_id:parent.s
  const detail=mountGenerated(detailSource,{is_props:true,props_id:childId,props_parent_id:parentId,props_parent_page_sn:'101',parentReadOnlyCondition:true})
  try{
   detail.respond(detail.requests.at(-1),{id:childId,name:'只读子项',remark:'<p>原文</p>'});await detail.flush();assert.equal(detail.state.readOnlyCondition,true)
-  detail.state.change('name','不应写入');detail.state.saveEntity();detail.state.copyEntity();detail.state.deleteEntity();await detail.flush();assert.equal(detail.writes().length,0);assert.equal(detail.state.entity.name,'只读子项');assert.equal(detail.dialogs.length,0)
+  detail.state.change('name','不应写入');detail.state.saveEntity();detail.state.deleteEntity();await detail.flush();assert.equal(detail.writes().length,0);assert.equal(detail.state.entity.name,'只读子项');assert.equal(detail.dialogs.length,0)
+  // 复制有独立页权。只读详情仍可打开已有授权的复制确认，取消不发送请求。
+  const beforeCopy=detail.requests.length
+  detail.state.copyEntity();assert.equal(detail.dialogs.length,1)
+  const copy=detail.dialogs.pop();assert.equal(copy.title,'确定要复制吗？');copy.success({confirm:false})
+  assert.equal(detail.requests.length,beforeCopy)
   detail.state.remarkRtfDo('edit');assert.equal(detail.navigations.length,0);detail.state.remarkRtfDo('review');assert.equal(detail.navigations.length,1)
+  detail.setPermission(false);detail.state.copyEntity();assert.equal(detail.dialogs.length,0)
  }finally{detail.app.unmount()}
- console.log('通过：原只读子页允许预览，所有写入/复制/删除/编辑入口均拒绝')
+ console.log('通过：原只读子页允许预览，保存和删除受限，复制独立鉴权')
 }
 if(detailSource.includes("@blur='saveOriginalListEdit()'")){
  // 原行内详情的失焦保存仍必须带当前父记录，并禁止继承只读时发写入请求。

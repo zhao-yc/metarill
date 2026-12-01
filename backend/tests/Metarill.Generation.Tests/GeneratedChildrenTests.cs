@@ -27,7 +27,7 @@ public sealed class GeneratedChildrenTests
             var path = Path.Combine(output, "frontend/pages/yzp/customer-detail-101.vue"); var before = File.ReadAllText(path);
             Assert.Single(System.Text.RegularExpressions.Regex.Matches(before, "<uni-forms "));
             Assert.True(before.IndexOf("</uni-forms>", StringComparison.Ordinal) < before.IndexOf("<ChildList", StringComparison.Ordinal));
-            Assert.Contains("v-show=\"currentSonItem === 0\"", before); Assert.Contains(":parent_id='id'", before); Assert.Contains(":parentReadOnlyCondition='readOnlyCondition'", before);
+            Assert.Contains("v-if=\"visibleSonIndices.includes(0)\" v-show=\"activeSonItem === 0\"", before); Assert.Contains(":parent_id='id'", before); Assert.Contains(":parentReadOnlyCondition='readOnlyCondition'", before);
             catalog.ConfigChildren.Reverse(); new CSharpGenerator().Generate(catalog, output, "Example.Children"); Assert.Equal(before, File.ReadAllText(path));
             if (inlineEdit)
             {
@@ -54,7 +54,7 @@ public sealed class GeneratedChildrenTests
             var catalog = Catalog(); catalog.ConfigPages[0].Extra["childPlace"] = JsonSerializer.SerializeToElement(place);
             new CSharpGenerator().Generate(catalog, output, "Example.Children");
             var detail = File.ReadAllText(Path.Combine(output, "frontend/pages/yzp/customer-detail-101.vue"));
-            Assert.DoesNotContain("v-show=\"currentSonItem", detail); Assert.Contains(":child_page_open_type='1'", detail);
+            Assert.DoesNotContain("visibleSonIndices", detail); Assert.DoesNotContain("project.detailPageMixins", detail); Assert.Contains(":child_page_open_type='1'", detail);
             Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(detail, "<ChildList").Count);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }

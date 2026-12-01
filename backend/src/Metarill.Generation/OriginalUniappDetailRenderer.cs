@@ -210,7 +210,29 @@ if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
     private static string Children(OriginalDetailContext c)
     {
         if(c.Children.Count==0)return "";var tabs=ChildrenCompilation.Tabs(c.Page);var output=new StringBuilder("<view v-if=\"originalChildrenReady\">");
-        if(tabs){c.Data.Append("sonItems:").Append(Js(c.Children.Select(child=>child.Page.Source.Name))).Append(",currentSonItem:0,");c.Methods.AppendLine("onClickSonItem(e) { if(this.currentSonItem!==e.currentIndex)this.currentSonItem=e.currentIndex; },");output.Append("<view class=\"yzp-child-tabs\"><scroll-view class=\"yzp-child-tabs__scroll\" scroll-x><view class=\"yzp-child-tabs__inner\"><view v-for=\"(item,index) in sonItems\" :key=\"index\" class=\"yzp-child-tabs__item\" :class=\"{'is-active':currentSonItem===index}\" @click=\"onClickSonItem({currentIndex:index})\"><text class=\"yzp-child-tabs__text\">{{item}}</text></view></view></scroll-view></view><view class=\"yzp-child-content\">");}
+        if (tabs)
+        {
+            // 原项目扩展只控制页签的呈现。子页继续绑定已确认的父记录及原读写范围。
+            c.Mixins.Add("project.detailPageMixins?.[" + Js(c.Page.Source.Id) + "] || {}");
+            c.Data.Append("sonItems:").Append(Js(c.Children.Select(child => child.Page.Source.Name)))
+                .Append(",sonPageIds:").Append(Js(c.Children.Select(child => child.Page.Source.Id))).Append(",currentSonItem:0,");
+            c.Computed.AppendLine("""
+visibleSonIndices() {
+  const configured = 'hiddenChildPageIds' in this ? this.hiddenChildPageIds : null;
+  const hidden = Array.isArray(configured) ? configured : [];
+  return this.sonPageIds.map((_, index) => index).filter(index => !hidden.includes(this.sonPageIds[index]));
+},
+activeSonItem() {
+  return this.visibleSonIndices.includes(this.currentSonItem) ? this.currentSonItem : this.visibleSonIndices[0];
+},
+""");
+            c.Methods.AppendLine("onClickSonItem(e) { if(this.currentSonItem!==e.currentIndex)this.currentSonItem=e.currentIndex; },");
+            output.Append("""
+<view class="yzp-child-tabs"><scroll-view class="yzp-child-tabs__scroll" scroll-x><view class="yzp-child-tabs__inner">
+<template v-for="index in visibleSonIndices" :key="index"><view class="yzp-child-tabs__item" :class="{'is-active':activeSonItem===index}" @click="onClickSonItem({currentIndex:index})"><text class="yzp-child-tabs__text">{{sonItems[index]}}</text></view></template>
+</view></scroll-view></view><view class="yzp-child-content">
+""");
+        }
         if (c.Children.Any(child => child.ParentBusinessKey is not null))
             c.Data.Append("originalChildParentKeys:{},");
         for (var index=0;index<c.Children.Count;index++)
@@ -223,7 +245,7 @@ if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
                 var value=$"originalChildParentKeys['{businessKey.JsonName}']";
                 binding=$"v-if=\"{value}\" :parent_id=\"{value}\"";
             }
-            output.Append(tabs?$"<view v-show=\"currentSonItem === {index}\">":"")
+            output.Append(tabs?$"<view v-if=\"visibleSonIndices.includes({index})\" v-show=\"activeSonItem === {index}\">":"")
                 .Append($"<{child.Component} :key=\"id + ':{child.Id}'\" {binding} :parentReadOnlyCondition='readOnlyCondition' :parent_page_sn='page_sn' :is_son_page='true' :child_page_open_type='{child.OpenType}' ref='{child.Component}' />")
                 .Append(tabs?"</view>":"");
         }

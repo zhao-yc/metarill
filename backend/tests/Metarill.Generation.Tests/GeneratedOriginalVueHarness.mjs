@@ -9,7 +9,7 @@ const Vue=require('vue'),{parse}=require('@vue/compiler-sfc')
 const defaultRuntime=path.join(sourceRoot,'frontend/metarill_uni_admin/common/yzp_runtime')
 export const plain=value=>JSON.parse(JSON.stringify(value))
 /** 真实Vue3解析、编译并挂载生成页面；仅网络和外部控件底层渲染受控，不复制生成逻辑。 */
-export function mountGenerated(source,props={},route,{components={},runtimeDirectory=defaultRuntime,storage={loginStateId:'测试身份',sysParams:{yzProjectId:'100'}}}={}){
+export function mountGenerated(source,props={},route,{components={},runtimeDirectory=defaultRuntime,storage={loginStateId:'测试身份',sysParams:{yzProjectId:'100'}},project={}}={}){
  const runtime=runtimeDirectory // 完整包探针可使用包内原运行时，既有探针保持原默认路径。
  const requests=[],dialogs=[],navigations=[],events=[],toasts=[],targets=[],subscriptions=new Map(),inputProps=Vue.reactive({...props})
  let permission=true,valid=true,validationCount=0
@@ -28,7 +28,7 @@ export function mountGenerated(source,props={},route,{components={},runtimeDirec
  const createOriginalSelectionPageMixin=exported('originalSelectionPageMixin.js','createOriginalSelectionPageMixin',{uni,createSelectionPageMixin})
  const createDetailLayoutMixin=exported('detailLayoutRuntime.js','createDetailLayoutMixin',{uni})
  const createMultiSelectFieldMixin=exported('multiSelectFieldMixin.js','createMultiSelectFieldMixin',{uni})
- const imports={'@/common/utils':utils,'@/common/project':{},'@/common/yzp_runtime/yzp-runtime':yzp,'@/common/yzp_runtime/menuRuntime':{menuBoolean:value=>value===true||value==='true'},'@/common/yzp_runtime/listPageRuntime':{createListPageMixin},'@/common/yzp_runtime/originalListOptionsMixin':{createOriginalListOptionsMixin},'@/common/yzp_runtime/originalRemoteOptionsMixin':{createOriginalRemoteOptionsMixin},'@/common/yzp_runtime/originalSelectionPageMixin':{createOriginalSelectionPageMixin},'@/common/yzp_runtime/detailLayoutRuntime':{createDetailLayoutMixin},'@/common/yzp_runtime/multiSelectFieldMixin':{createMultiSelectFieldMixin}}
+ const imports={'@/common/utils':utils,'@/common/project':project,'@/common/yzp_runtime/yzp-runtime':yzp,'@/common/yzp_runtime/menuRuntime':{menuBoolean:value=>value===true||value==='true'},'@/common/yzp_runtime/listPageRuntime':{createListPageMixin},'@/common/yzp_runtime/originalListOptionsMixin':{createOriginalListOptionsMixin},'@/common/yzp_runtime/originalRemoteOptionsMixin':{createOriginalRemoteOptionsMixin},'@/common/yzp_runtime/originalSelectionPageMixin':{createOriginalSelectionPageMixin},'@/common/yzp_runtime/detailLayoutRuntime':{createDetailLayoutMixin},'@/common/yzp_runtime/multiSelectFieldMixin':{createMultiSelectFieldMixin}}
  const {descriptor,errors}=parse(source);assert.deepEqual(errors,[])
  for(const match of descriptor.script.content.matchAll(/from\s+['"](@\/pages\/yzp[^'"]+)['"]/g))imports[match[1]]={props:['selectedIds','selectedNames','selectedNameField','parent_id','parentReadOnlyCondition','parent_page_sn','is_son_page','child_page_open_type'],emits:['onPopSelect','onPopClose'],mounted(){targets.push(this)},methods:{confirm(rows){this.$emit('onPopSelect',rows);this.$emit('onPopClose')},cancel(){this.$emit('onPopClose')},refreshData(){}},render(){return Vue.h('linked-page')}}
  const script=descriptor.script.content.replace(/import\s+(.+?)\s+from\s+(['"])([^'"]+)\2\s*;/g,(_,name,q,id)=>`const ${name}=imports[${JSON.stringify(id)}];`).replace('export default','return')
