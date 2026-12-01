@@ -257,6 +257,7 @@
       "route": "/admin/auto/config_button/1870796062470516738",
       "createFields": [
         "actionType",
+        "configCustomPageId",
         "configPageId",
         "configPageName",
         "configTableName",
@@ -276,6 +277,7 @@
       ],
       "updateFields": [
         "actionType",
+        "configCustomPageId",
         "configPageId",
         "configPageName",
         "configTableName",
@@ -1030,6 +1032,7 @@
       "route": "/admin/auto/config_button/7097193256583168",
       "createFields": [
         "actionType",
+        "configCustomPageId",
         "configPageName",
         "configTableName",
         "confirmMsg",
@@ -1048,6 +1051,7 @@
       ],
       "updateFields": [
         "actionType",
+        "configCustomPageId",
         "configPageName",
         "configTableName",
         "confirmMsg",

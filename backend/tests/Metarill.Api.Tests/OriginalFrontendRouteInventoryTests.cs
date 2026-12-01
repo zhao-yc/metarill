@@ -102,6 +102,16 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
                 Assert.Equal(HttpStatusCode.NoContent, scoped.StatusCode);
                 Assert.Equal("supported", Assert.Single(scoped.Headers.GetValues("X-Original-Route-Probe")));
             }
+            // 原按钮关联的旧字段标识与已发布物理标识都应命中同一固定候选入口。
+            foreach (var page in new[] { "1870796062470516738", "7097193256583168" })
+                foreach (var field in new[] { "2122976756578258944", "2300000000013020001" })
+                    foreach (var suffix in new[] { "", "/page", "/selected" })
+                    {
+                        using var option = await client.PostAsync("/api/admin/auto/config_button/" + page +
+                            "/findNameIdConfigCustomPage" + field + suffix, null);
+                        Assert.Equal(HttpStatusCode.NoContent, option.StatusCode);
+                        Assert.Equal("supported", Assert.Single(option.Headers.GetValues("X-Original-Route-Probe")));
+                    }
             Assert.True(failures.Count==0,"原固定请求未接通实际动作或旧按钮白名单：\n"+string.Join("\n",failures));
         }
         finally{Environment.SetEnvironmentVariable("METARILL_SETTINGS",previous);File.Delete(settings);Directory.Delete(directory);}

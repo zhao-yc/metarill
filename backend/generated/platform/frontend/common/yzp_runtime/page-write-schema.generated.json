@@ -257,6 +257,7 @@
       "route": "/admin/auto/config_button/1870796062470516738",
       "createFields": [
         "name",
+        "configCustomPageId",
         "actionType",
         "sql",
         "place",
@@ -277,6 +278,7 @@
       "updateFields": [
         "id",
         "name",
+        "configCustomPageId",
         "actionType",
         "sql",
         "place",
@@ -1014,6 +1016,7 @@
       "route": "/admin/auto/config_button/7097193256583168",
       "createFields": [
         "name",
+        "configCustomPageId",
         "actionType",
         "sql",
         "place",
@@ -1033,6 +1036,7 @@
       "updateFields": [
         "id",
         "name",
+        "configCustomPageId",
         "actionType",
         "sql",
         "place",

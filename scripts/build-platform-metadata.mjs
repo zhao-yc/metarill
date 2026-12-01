@@ -223,8 +223,24 @@ function preserveCustomPermissionColumn(tableName,columnName,fieldId,label,sortN
   logicalType,columnType,isDbNotNull:flag?1:0,columnLength:'',defaultValue:flag?'0':''};
  if(flag)field.controlKind='CheckBox';
  columns.splice(index+1,0,field);
+ return field;
 }
-preserveCustomPermissionColumn('config_button','config_custom_page_id','2300000000013020001','自定义页面',85,'config_page_id','int64','bigint');
+const buttonCustomPage=preserveCustomPermissionColumn('config_button','config_custom_page_id','2300000000013020001',
+ '自定义页面',85,'config_page_id','int64','bigint');
+Object.assign(buttonCustomPage,{controlKind:'List',joinTable:customPageTable.tableName,
+ linkConfigTableId:customPageTable.id,linkConfigPageId:customPageId,
+ controlDetail:JSON.stringify({table:customPageTable.tableName,tableId:customPageTable.id,nameField:'name',
+  whereSql:'yz_project_id=@current_yz_project_id',orderBy:'sort_no asc,id asc'})});
+for(const [pageId,fieldId] of [['7097193256583168','2122976756965326849'],['1870796062470516738','2122976756994686977']]){
+ const key='pagefield:'+pageId+':'+buttonCustomPage.id;
+ if(identifiers[key]!==undefined&&identifiers[key]!==fieldId||
+  Object.entries(identifiers).some(([other,value])=>other!==key&&value===fieldId))
+  throw new Error('原按钮页自定义页面控件标识不一致。');
+ identifiers[key]=fieldId;
+ pageColumns.push({id:fieldId,name:buttonCustomPage.name,configPageId:pageId,configColumnId:buttonCustomPage.id,
+  columnName:buttonCustomPage.columnName,yzProjectId:projectId,sortNo:25,
+  isInEdit:1,isInGrid:1,isEdit:1,isShow:1,isRequired:0});
+}
 const customActions=[
  ['is_query','查看','2122976772341645313'],['is_new','新建','2122976772647829505'],
  ['is_update','修改','2122976772874321921'],['is_delete','删除','2122976773155340289'],

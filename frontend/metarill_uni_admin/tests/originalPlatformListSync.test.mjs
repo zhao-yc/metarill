@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url'
 import {parse} from '@vue/compiler-sfc'
 import {planOriginalPlatformLists,syncOriginalPlatformLists} from '../scripts/sync-original-list-options.mjs'
 
-/** 小样本覆盖同步保护；真实十二页另外由冻结旧摘要核对，不更新黄金值迎合新输出。 */
+/** 小样本覆盖同步保护；真实原页面按历史摘要及明确恢复过的原控件逐页核对。 */
 function fixture({endpoint='/admin/auto/source/201/findNameIdTarget25',oldEndpoint=endpoint,id='25',extra='',callbackExtra='',short=false,tag='zxz-uni-data-select',duplicate=false}={}){
  const definition={id,field:'targetId',list:'target_list',endpoint,requireParent:false,requireTargetParent:false,sameParent:false,targetParentField:null,readonlyField:'targetIdReadOnly'}
  const state='originalRemoteOptions['+JSON.stringify(id)+']'
@@ -71,13 +71,16 @@ test('所有原页先通过保护再写入，一个未知页不会导致其它�
   assert.equal((await syncOriginalPlatformLists(root)).changed,2);assert.equal((await syncOriginalPlatformLists(root,{check:true})).changed,0)
  }finally{if(path.dirname(path.resolve(root))!==base)throw Error('临时目录越界，拒绝清理');await rm(root,{recursive:true,force:true})}
 })
-test('真实十二原配置页去掉精确新增属性后符合28a57a2冻结DOM和样式',async()=>{
+test('真实原配置页去掉分页属性后符合冻结和已恢复的原DOM及样式',async()=>{
  const frontend=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),root=path.resolve(frontend,'../..')
  const baseline=JSON.parse(await readFile(new URL('./fixtures/original-platform-list-baseline.json',import.meta.url),'utf8'))
  assert.equal(baseline.baseline,'28a57a2f771e0a1190271f938a6ad4ae5eff27e0');assert.equal(baseline.pages.length,12)
+ const expected=new Map(baseline.pages.map(entry=>[entry.page,entry]))
+ for(const restoration of baseline.restorations) expected.set(restoration.page,restoration)
+ assert.equal(expected.size,14)
  const hash=value=>createHash('sha256').update(value.replaceAll('\r\n','\n')).digest('hex')
  let columns=0
- for(const item of baseline.pages){
+ for(const item of expected.values()){
   const original=await readFile(path.join(frontend,'pages/yzp',item.page),'utf8'),generated=await readFile(path.join(root,'backend/generated/platform/frontend/pages/yzp',item.page),'utf8')
   const plan=planOriginalPlatformLists(original,generated);assert.deepEqual(plan.columns,item.columns);columns+=plan.columns.length
   const {descriptor}=parse(plan.content);let template=descriptor.template.content
@@ -91,7 +94,7 @@ test('真实十二原配置页去掉精确新增属性后符合28a57a2冻结DOM�
   visit(descriptor.template.ast);assert.equal(hash(template),item.templateSha256,item.page+'原DOM/事件变化')
   assert.equal(hash(JSON.stringify(descriptor.styles.map(style=>({attrs:style.attrs,content:style.content.replaceAll('\r\n','\n')})))),item.styleSha256,item.page+'原样式变化')
  }
- assert.equal(columns,16)
+ assert.equal(columns,19)
 })
 
 test('请求或数据的重复键、自定义参数求值均拒绝，不删除潜在手写副作用',()=>{

@@ -14,6 +14,7 @@ internal static class LegacyPageRequestRenderer
         if (FixedRoleCheckboxCompilation.ForPage(model,table,page) is not null) echo = echo.Append(FixedRoleCheckboxModel.Alias);
         if (FixedRoleAdminNameCompilation.ForPage(model,table,page) is not null) echo = echo.Append(FixedRoleAdminNameModel.Alias);
         if (CustomPageMenuDisplayRenderer.Applies(table,page)) echo = echo.Append(CustomPageMenuDisplayRenderer.Alias);
+        if (CustomButtonPageDisplayRenderer.Applies(table,page)) echo = echo.Append(CustomButtonPageDisplayRenderer.Alias);
         echo=echo.Concat(CascadeTreeViewRenderer.ForPage(model,table,page).Where(plan=>page.Readable.Any(column=>column.Source.Id==plan.Source.Source.Id)).Select(plan=>plan.Source.JsonName+"DisplayText"));
         echo=echo.Concat(MultiNameStorageCompilation.ImplicitNames(model,table,page).Select(name=>name.JsonName));
         echo=echo.Concat(CascadeTreeViewRenderer.ImplicitNames(model,table,page).Select(name=>name.JsonName));

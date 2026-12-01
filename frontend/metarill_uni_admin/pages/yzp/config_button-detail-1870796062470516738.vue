@@ -15,6 +15,10 @@
 <text v-if='nameReadOnly'>{{entity.name}}</text>
 </uni-forms-item>
 
+<uni-forms-item label='自定义页面' name='configCustomPageId' v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
+<text v-if='configCustomPageIdReadOnly'>{{readonlyDisplayText(entity.configCustomPageName)}}</text><template v-if='!configCustomPageIdReadOnly'><zxz-uni-data-select v-model='entity.configCustomPageId' :localdata='config_custom_page_list' filterable :disabled='configCustomPageIdReadOnly' dataKey='name' dataValue='id' @change='config_custom_pageSelectChange'  remote :key="'original-options-2300000000013020001-'+originalRemoteOptions['2300000000013020001'].revision" :remote-selected="originalRemoteOptions['2300000000013020001'].selected" :remote-loading="originalRemoteOptions['2300000000013020001'].loading" :remote-has-more="originalRemoteOptions['2300000000013020001'].hasMore" @open="openOriginalRemoteOptions('2300000000013020001')" @inputChange="searchOriginalRemoteOptions('2300000000013020001',$event)" @loadMore="moreOriginalRemoteOptions('2300000000013020001')"/></template>
+</uni-forms-item>
+
 <uni-forms-item label='行为类型' name='actionType' required v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
 <text v-if='actionTypeReadOnly'>{{entity.actionTypeShow}}</text><template v-if='!actionTypeReadOnly'><uni-data-checkbox :disabled='actionTypeReadOnly' v-model='entity.actionType' :localdata='actionTypeRange' /></template>
 </uni-forms-item>
@@ -95,11 +99,15 @@
   </view>
 </template>
 <script>
+import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin'; // 元数据同步的原List接线
+
 import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 import config_page_1869016706289577986 from '@/pages/yzp/config_page-list-1869016706289577986.vue';
 export default {
+  // 原List分页由当前元数据同步；不覆盖原页面与事件。
+  mixins:[createOriginalRemoteOptionsMixin([{"id":"2300000000013020001","field":"configCustomPageId","list":"config_custom_page_list","endpoint":"/admin/auto/config_button/1870796062470516738/findNameIdConfigCustomPage2122976756578258944","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configCustomPageIdReadOnly"}],"entity",{originalHost:true})],
   components: {
     config_page_1869016706289577986,
   },
@@ -115,10 +123,13 @@ export default {
       page_is_update:  true ,page_is_delete:  true ,page_is_new:  true ,page_is_copy:  true ,page_is_function_table:  false ,detailGridColumns: 2,permissionVersion: 0,
 
       actionTypeRange:[{"value":1,"text":"调接口"},{"value":2,"text":"页面跳转"},{"value":3,"text":"页面跳转(新页面)"},{"value":4,"text":"自定义方法"}], placeRange:[{"value":"Edit","text":"编辑界面"},{"value":"List","text":"列表上"},{"value":"EditAndGrid","text":"编辑界面及表格"},{"value":"Grid","text":"表格"}], visibleSchemeRange:[{"value":"Normal","text":"显示"},{"value":"Hidden","text":"隐藏"},{"value":"AlwaysVisible","text":"总是可见"},{"value":"VisibleWhenWritable","text":"可写显示只读隐藏"},{"value":"OnlyDeve","text":"仅开发用户可见"}], saveOptionRange:[{"value":"Save","text":"保存"},{"value":"NotSave","text":"不保存"}], typeRange:[{"value":0,"text":"default"},{"value":1,"text":"primary"},{"value":2,"text":"warn"}],
+      config_custom_page_list: [],
       entity: {
+        configCustomPageId:null,configCustomPageName:'',
         id:'',name:'',actionType:'',sql:'',insertTime:'',place:'',configPageId:'',visibleScheme:'',visibleRuleJson:'null',sortNo:'',saveOption:'',isNeedConfirm:'',confirmMsg:'',type:'',isBatchSelectButton:0,isAutoCloseAfterAction:0,
       },
       entity_column_readonly: {
+        configCustomPageId:false,
         id:true,name:false,actionType:false,sql:false,insertTime:true,place:false,configPageId:false,visibleScheme:false,visibleRuleJson:false,sortNo:false,saveOption:false,isNeedConfirm:false,confirmMsg:false,type:false,isBatchSelectButton:false,isAutoCloseAfterAction:false,
       },
       entity_rules: {
@@ -130,6 +141,7 @@ export default {
 
   },
   computed: {
+    configCustomPageIdReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.configCustomPageId; },
     readOnlyCondition() {    this.permissionVersion;    if (this.page_is_function_table) {        if (!this.page_is_update || this.parentReadOnlyCondition) {            return true;        }        if (!yzp.hasPagePermission(this.page_sn, 'is_update')) {            return true;        }        return false;    }    var pageAllowsWrite = this.id ? this.page_is_update : this.page_is_new;    if (!pageAllowsWrite || this.parentReadOnlyCondition) {        return true;    }    var writePermissionValue = this.id ? 'is_update' : 'is_new';    if (!yzp.hasPagePermission(this.page_sn, writePermissionValue)) {        return true;    }    return false;},idReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.id;},nameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.name;},actionTypeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.actionType;},sqlReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sql;},insertTimeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.insertTime;},placeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.place;},configPageIdReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.configPageId;},visibleSchemeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.visibleScheme;},visibleRuleJsonReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.visibleRuleJson;},sortNoReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sortNo;},saveOptionReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.saveOption;},isNeedConfirmReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isNeedConfirm;},confirmMsgReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.confirmMsg;},typeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.type;},isBatchSelectButtonReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isBatchSelectButton;},isAutoCloseAfterActionReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isAutoCloseAfterAction;},
     hasVisibleCustomerButtons() {this.permissionVersion;return false;},
   },
@@ -230,13 +242,17 @@ export default {
 
 
     openSelect1675765996607209473() {this.$refs.selectPageDialog1675765996607209473.open();},onPopClose1675765996607209473() {this.$refs.selectPageDialog1675765996607209473.close();},onPopSelect1675765996607209473(e) {this.entity.configPageId=e.id;this.entity.configPageName=e.name;this.$refs.selectPageDialog1675765996607209473.close();},
+    config_custom_pageSelectChange: function(item) {
+      this.entity.configCustomPageId = item ? item.id : null;
+      this.entity.configCustomPageName = item ? item.name : '';
+    },
     initLists: function () {
       // 整页只读时只展示详情数据，不加载编辑候选项接口。
       if (this.readOnlyCondition && !this.page_is_function_table) {
         return;
       }
       var that = this;
-
+      that.loadOriginalRemoteOptions("2300000000013020001");
     },
     refreshSonsData: function () {
       // this.getEntity();

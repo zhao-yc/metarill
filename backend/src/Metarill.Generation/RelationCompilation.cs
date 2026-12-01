@@ -47,7 +47,8 @@ internal sealed record RelationModel(ColumnModel SourceColumn, TableModel Target
             var name = SourceColumn.Property;
             if (name.EndsWith("Ids", StringComparison.Ordinal)) name = name[..^3];
             else if (name.EndsWith("Id", StringComparison.Ordinal)) name = name[..^2];
-            return "findNameId" + name + SourceColumn.Source.Id;
+            var id = CustomButtonPageDisplayRenderer.LegacyColumnId(SourceColumn, Target);
+            return "findNameId" + name + id;
         }
     }
 }

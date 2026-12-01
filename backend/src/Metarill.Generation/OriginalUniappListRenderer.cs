@@ -174,6 +174,7 @@ internal static partial class OriginalUniappListRenderer
     private static string RelationName(GenerationModel model,PageModel page,TableModel table,ColumnModel column)
     {
         if (CustomPageMenuDisplayRenderer.Displays(table,page,column)) return CustomPageMenuDisplayRenderer.Alias;
+        if (CustomButtonPageDisplayRenderer.Displays(table,page,column)) return CustomButtonPageDisplayRenderer.Alias;
         return FixedOptionCatalogCompilation.Resolve(model,page,column).Definition?.JsonName ?? (FixedRoleAdminNameCompilation.Resolve(model,table,page,column).Definition is not null ? FixedRoleAdminNameModel.Alias : column.Source.ControlKind=="MultiCheckBoxDatabase" && FixedRoleCheckboxCompilation.Resolve(model,table,page,column).Definition is not null ? FixedRoleCheckboxModel.Alias : DatabaseCheckboxCompilation.Generic(table,column)&&DatabaseCheckboxCompilation.Resolve(model,table,page,column).Definition is{} checkbox ? checkbox.Names?.JsonName??column.JsonName : NonRedundantSelectionCompilation.DisplaysId(model,page,column) || RelationCompilation.ListDisplaysId(model,page,column) ? column.JsonName : column.Source.ControlKind=="MultiSelectPage" && MultiSelectCompilation.Resolve(model,table,page,column).Definition is{} multi ? multi.Names?.JsonName??column.JsonName : (SelectionDisplayFieldCompilation.AutomaticSingle(model,table,page,column)??SelectionDisplayFieldCompilation.Resolve(table,column)).JsonName);
     }
     /// <summary>页级控件设置按原规则覆盖字段，空值继承基础配置。</summary>

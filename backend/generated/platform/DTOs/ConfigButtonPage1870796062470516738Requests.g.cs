@@ -9,6 +9,8 @@ public sealed partial class ConfigButtonPage1870796062470516738CreateRequest
 {
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
+    [JsonPropertyName("configCustomPageId")]
+    public Optional<long?> ConfigCustomPageId { get; set; }
     [JsonPropertyName("actionType")]
     public Optional<int?> ActionType { get; set; }
     [JsonPropertyName("sql")]
@@ -48,6 +50,8 @@ public sealed partial class ConfigButtonPage1870796062470516738UpdateRequest
     public long Id { get; set; }
     [JsonPropertyName("name")]
     public Optional<string?> Name { get; set; }
+    [JsonPropertyName("configCustomPageId")]
+    public Optional<long?> ConfigCustomPageId { get; set; }
     [JsonPropertyName("actionType")]
     public Optional<int?> ActionType { get; set; }
     [JsonPropertyName("sql")]

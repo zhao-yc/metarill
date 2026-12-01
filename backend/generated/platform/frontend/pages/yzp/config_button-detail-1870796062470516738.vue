@@ -7,6 +7,9 @@
           <uni-forms-item label='名称' name='name' required v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
 <uni-easyinput primaryColor="#0ab3ad" v-if='!nameReadOnly' v-model='entity.name' maxlength='50'   /><text v-if='nameReadOnly'>{{entity.name}}</text>
 </uni-forms-item>
+<uni-forms-item label='自定义页面' name='configCustomPageId'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
+<text v-if='configCustomPageIdReadOnly'>{{readonlyDisplayText(entity.configCustomPageName)}}</text><template v-if='!configCustomPageIdReadOnly'><zxz-uni-data-select v-model='entity.configCustomPageId' :localdata='config_custom_page_list' filterable :disabled='configCustomPageIdReadOnly' dataKey='name' dataValue='id' remote :key="'original-options-2300000000013020001-'+originalRemoteOptions['2300000000013020001'].revision" :remote-selected="originalRemoteOptions['2300000000013020001'].selected" :remote-loading="originalRemoteOptions['2300000000013020001'].loading" :remote-has-more="originalRemoteOptions['2300000000013020001'].hasMore" @open="openOriginalRemoteOptions('2300000000013020001')" @inputChange="searchOriginalRemoteOptions('2300000000013020001',$event)" @loadMore="moreOriginalRemoteOptions('2300000000013020001')" @change='configCustomPageIdDetailChange' /></template>
+</uni-forms-item>
 <uni-forms-item label='行为类型' name='actionType' required v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
 <text v-if='actionTypeReadOnly'>{{entity.actionTypeShow}}</text><template v-if='!actionTypeReadOnly'><uni-data-checkbox :disabled='actionTypeReadOnly' v-model='entity.actionType' :localdata='actionTypeRange' /></template>
 </uni-forms-item>
@@ -80,11 +83,12 @@ import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 import OriginalSelection1675765996607209473 from "@/pages/yzp/config_page-list-1869016706289577986.vue";
+import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin';
 
 const originalRecordId=value=>typeof value==='string' && !['null','undefined'].includes(value.trim())?value.trim():'';
 
 export default {
-  
+  mixins:[createOriginalRemoteOptionsMixin([{"id":"2300000000013020001","field":"configCustomPageId","list":"config_custom_page_list","endpoint":"/admin/auto/config_button/1870796062470516738/findNameIdConfigCustomPage2122976756578258944","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configCustomPageIdReadOnly"}])],
   components: {
     OriginalSelection1675765996607209473,
   },
@@ -98,17 +102,17 @@ export default {
       parent_page_sn: '',
       formParametersName: 'formParameters1870796062470516738',
       loadEntitySuccess: false,
-      actionTypeRange:[{"text":"\u8C03\u63A5\u53E3","value":1},{"text":"\u9875\u9762\u8DF3\u8F6C","value":2},{"text":"\u9875\u9762\u8DF3\u8F6C(\u65B0\u9875\u9762)","value":3},{"text":"\u81EA\u5B9A\u4E49\u65B9\u6CD5","value":4}],placeRange:[{"text":"\u7F16\u8F91\u754C\u9762","value":"Edit"},{"text":"\u5217\u8868\u4E0A","value":"List"},{"text":"\u7F16\u8F91\u754C\u9762\u53CA\u8868\u683C","value":"EditAndGrid"},{"text":"\u8868\u683C","value":"Grid"}],originalSelection1675765996607209473:false,visibleSchemeRange:[{"text":"\u663E\u793A","value":"Normal"},{"text":"\u9690\u85CF","value":"Hidden"},{"text":"\u603B\u662F\u53EF\u89C1","value":"AlwaysVisible"},{"text":"\u53EF\u5199\u663E\u793A\u53EA\u8BFB\u9690\u85CF","value":"VisibleWhenWritable"},{"text":"\u4EC5\u5F00\u53D1\u7528\u6237\u53EF\u89C1","value":"OnlyDeve"}],saveOptionRange:[{"text":"\u4FDD\u5B58","value":"Save"},{"text":"\u4E0D\u4FDD\u5B58","value":"NotSave"}],typeRange:[{"text":"default","value":0},{"text":"primary","value":1},{"text":"warn","value":2}],originalButtons:[],page_is_update:true,page_is_save:true,page_is_delete:true,page_is_new:true,page_is_copy:true,page_is_function_table:false,detailGridColumns:2,permissionVersion:0,permissionsReady:false,recordReady:false,saving:false,routeReadOnly:false,changes:{},
+      config_custom_page_list:[],actionTypeRange:[{"text":"\u8C03\u63A5\u53E3","value":1},{"text":"\u9875\u9762\u8DF3\u8F6C","value":2},{"text":"\u9875\u9762\u8DF3\u8F6C(\u65B0\u9875\u9762)","value":3},{"text":"\u81EA\u5B9A\u4E49\u65B9\u6CD5","value":4}],placeRange:[{"text":"\u7F16\u8F91\u754C\u9762","value":"Edit"},{"text":"\u5217\u8868\u4E0A","value":"List"},{"text":"\u7F16\u8F91\u754C\u9762\u53CA\u8868\u683C","value":"EditAndGrid"},{"text":"\u8868\u683C","value":"Grid"}],originalSelection1675765996607209473:false,visibleSchemeRange:[{"text":"\u663E\u793A","value":"Normal"},{"text":"\u9690\u85CF","value":"Hidden"},{"text":"\u603B\u662F\u53EF\u89C1","value":"AlwaysVisible"},{"text":"\u53EF\u5199\u663E\u793A\u53EA\u8BFB\u9690\u85CF","value":"VisibleWhenWritable"},{"text":"\u4EC5\u5F00\u53D1\u7528\u6237\u53EF\u89C1","value":"OnlyDeve"}],saveOptionRange:[{"text":"\u4FDD\u5B58","value":"Save"},{"text":"\u4E0D\u4FDD\u5B58","value":"NotSave"}],typeRange:[{"text":"default","value":0},{"text":"primary","value":1},{"text":"warn","value":2}],originalButtons:[],page_is_update:true,page_is_save:true,page_is_delete:true,page_is_new:true,page_is_copy:true,page_is_function_table:false,detailGridColumns:2,permissionVersion:0,permissionsReady:false,recordReady:false,saving:false,routeReadOnly:false,changes:{},
       
       
       entity: {
-        name:"",actionType:"",sql:"",insertTime:"",place:"",configPageId:"",visibleScheme:"",visibleRuleJson:"",sortNo:"",saveOption:"",isNeedConfirm:"",configTableName:"",configPageName:"",importNo:"",confirmMsg:"",yzProjectName:"",type:"",isBatchSelectButton:0,isAutoCloseAfterAction:0,
+        name:"",configCustomPageId:"",actionType:"",sql:"",insertTime:"",place:"",configPageId:"",visibleScheme:"",visibleRuleJson:"",sortNo:"",saveOption:"",isNeedConfirm:"",configTableName:"",configPageName:"",importNo:"",confirmMsg:"",yzProjectName:"",type:"",isBatchSelectButton:0,isAutoCloseAfterAction:0,
       },
       entity_column_readonly: {
-        name:false,actionType:false,sql:false,insertTime:true,place:false,configPageId:false,visibleScheme:false,visibleRuleJson:false,sortNo:false,saveOption:false,isNeedConfirm:false,configTableName:false,configPageName:false,importNo:false,confirmMsg:false,yzProjectName:true,type:false,isBatchSelectButton:false,isAutoCloseAfterAction:false,
+        name:false,configCustomPageId:false,actionType:false,sql:false,insertTime:true,place:false,configPageId:false,visibleScheme:false,visibleRuleJson:false,sortNo:false,saveOption:false,isNeedConfirm:false,configTableName:false,configPageName:false,importNo:false,confirmMsg:false,yzProjectName:true,type:false,isBatchSelectButton:false,isAutoCloseAfterAction:false,
       },
       entity_rules: {
-        name:{rules:[{"required":true,"errorMessage":"\u540D\u79F0\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},actionType:{rules:[{"required":true,"errorMessage":"\u884C\u4E3A\u7C7B\u578B\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},sql:{rules:[{"required":true,"errorMessage":"sql\u4E3A\u5FC5\u586B\u9879"},{"maxLength":500,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},insertTime:{rules:[]},place:{rules:[{"required":true,"errorMessage":"\u4F4D\u7F6E\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},configPageId:{rules:[{"required":true,"errorMessage":"\u89C6\u56FE\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},visibleScheme:{rules:[{"required":true,"errorMessage":"\u663E\u793A\u65B9\u6848\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},visibleRuleJson:{rules:[{"maxLength":2000,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},sortNo:{rules:[{"required":true,"errorMessage":"\u6392\u5E8F\u53F7\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},saveOption:{rules:[{"required":true,"errorMessage":"\u4FDD\u5B58\u9009\u9879\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},isNeedConfirm:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},configTableName:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},configPageName:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},importNo:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},confirmMsg:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},yzProjectName:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},type:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isBatchSelectButton:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isAutoCloseAfterAction:{rules:[{"required":true,"errorMessage":"\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},
+        name:{rules:[{"required":true,"errorMessage":"\u540D\u79F0\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},configCustomPageId:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},actionType:{rules:[{"required":true,"errorMessage":"\u884C\u4E3A\u7C7B\u578B\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},sql:{rules:[{"required":true,"errorMessage":"sql\u4E3A\u5FC5\u586B\u9879"},{"maxLength":500,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},insertTime:{rules:[]},place:{rules:[{"required":true,"errorMessage":"\u4F4D\u7F6E\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},configPageId:{rules:[{"required":true,"errorMessage":"\u89C6\u56FE\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},visibleScheme:{rules:[{"required":true,"errorMessage":"\u663E\u793A\u65B9\u6848\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},visibleRuleJson:{rules:[{"maxLength":2000,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},sortNo:{rules:[{"required":true,"errorMessage":"\u6392\u5E8F\u53F7\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},saveOption:{rules:[{"required":true,"errorMessage":"\u4FDD\u5B58\u9009\u9879\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},isNeedConfirm:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},configTableName:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},configPageName:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},importNo:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},confirmMsg:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},yzProjectName:{rules:[{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},type:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isBatchSelectButton:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isAutoCloseAfterAction:{rules:[{"required":true,"errorMessage":"\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},
       }
     }
   },
@@ -119,6 +123,7 @@ export default {
   },
   computed: {
     nameReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.name; },
+configCustomPageIdReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.configCustomPageId; },
 actionTypeReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.actionType; },
 sqlReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.sql; },
 insertTimeReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.insertTime; },
@@ -256,7 +261,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
     },
     /** 页面/弹层进入使用同一实例边界，旧回调不能写到下一条记录。 */
 beginOriginalDetail(options) {
- this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={name:"",actionType:"",sql:"",insertTime:"",place:"",configPageId:"",visibleScheme:"",visibleRuleJson:"",sortNo:"",saveOption:"",isNeedConfirm:"",configTableName:"",configPageName:"",importNo:"",confirmMsg:"",yzProjectName:"",type:"",isBatchSelectButton:0,isAutoCloseAfterAction:0,};this.changes={};this.loadEntitySuccess=false;this.recordReady=false;this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
+ this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={name:"",configCustomPageId:"",actionType:"",sql:"",insertTime:"",place:"",configPageId:"",visibleScheme:"",visibleRuleJson:"",sortNo:"",saveOption:"",isNeedConfirm:"",configTableName:"",configPageName:"",importNo:"",confirmMsg:"",yzProjectName:"",type:"",isBatchSelectButton:0,isAutoCloseAfterAction:0,};this.changes={};this.loadEntitySuccess=false;this.recordReady=false;this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
 },
 /** 卸载只取消本详情的任务与订阅，不触发保存或父表刷新。 */
 disposeOriginalDetail() {this._alive=false;this._detailEpoch=(this._detailEpoch||0)+1;(this._detailTasks||[]).forEach(task=>task?.abort?.());this._detailTasks=[];this.disposeMultiSelections?.();},
@@ -284,7 +289,7 @@ applyOriginalServerForm(entity) {
 /** 保留原300ms候选/控件准备时序，只有实际VO标识一致才开放子表。 */
 markOriginalRecordReady() {this.recordReady=Boolean(this.id&&originalRecordId(this.entity.id)===this.id);const current=this.originalContext();setTimeout(()=>{if(current())this.loadEntitySuccess=true;},300);},
 /** 已验证多选桥接使用原实体；changes仅用于内部选择状态，不替换整entity请求。 */
-change(field,value) {if(this.readOnlyCondition||!["name","actionType","sql","place","configPageId","visibleScheme","visibleRuleJson","sortNo","saveOption","isNeedConfirm","configTableName","configPageName","importNo","confirmMsg","type","isBatchSelectButton","isAutoCloseAfterAction"].includes(field))return;this.entity[field]=value;this.changes[field]=value;},
+change(field,value) {if(this.readOnlyCondition||!["name","configCustomPageId","actionType","sql","place","configPageId","visibleScheme","visibleRuleJson","sortNo","saveOption","isNeedConfirm","configTableName","configPageName","importNo","confirmMsg","type","isBatchSelectButton","isAutoCloseAfterAction"].includes(field))return;this.entity[field]=value;this.changes[field]=value;},
 /** 原权限刷新始终完成回调；子页复用快照仍由readOnlyCondition核对自身操作。 */
 refreshCurrentPermissions(done) {const epoch=this._detailEpoch,identity=this.currentIdentity();const finish=()=>{if(this._alive&&epoch===this._detailEpoch&&identity===this.currentIdentity()){this.permissionVersion++;done?.();}};yzp.refreshCurrentPermissions(finish,finish);},
 /** 复制沿用POST和原onChange/关闭行为，确认窗口的迟到回调不会写其他记录。 */
@@ -300,7 +305,9 @@ runOriginalButton(id) {
  const identity=this.currentIdentity();if(button.confirm)uni.showModal({content:button.confirmMsg||'您确定'+button.name+'吗？',success(modal){if(modal.confirm)execute();}});else execute();
 },
 
-    openSelect1675765996607209473() { if(this.configPageIdReadOnly)return; this._selection1675765996607209473=this.originalContext();this.originalSelection1675765996607209473=true;this.$nextTick(()=>{if(this._selection1675765996607209473?.())this.$refs.selectPageDialog1675765996607209473.open();}); },
+    loadOriginalOptions2300000000013020001() {this.loadOriginalRemoteOptions("2300000000013020001");},
+configCustomPageIdDetailChange(item) { if(this.configCustomPageIdReadOnly) return; this.entity.configCustomPageId=item ? item.id : ''; this.entity.configCustomPageName=item ? item.name : ''; },
+openSelect1675765996607209473() { if(this.configPageIdReadOnly)return; this._selection1675765996607209473=this.originalContext();this.originalSelection1675765996607209473=true;this.$nextTick(()=>{if(this._selection1675765996607209473?.())this.$refs.selectPageDialog1675765996607209473.open();}); },
 // 主动关闭与popup关闭事件分开，真实close会同步发change，不能回调自身形成递归。
 onPopClose1675765996607209473(closePopup=true) { const opened=this.originalSelection1675765996607209473;this.originalSelection1675765996607209473=false;this._selection1675765996607209473=null;if(closePopup&&opened)this.$refs.selectPageDialog1675765996607209473?.close(); },
 onPopSelect1675765996607209473(row) { this.permissionVersion++;if(this.configPageIdReadOnly || !this._selection1675765996607209473?.() || !row || !originalRecordId(row.id))return;this.entity.configPageId=row.id;this.entity.configPageName=row.name; this.onPopClose1675765996607209473(); },
@@ -316,7 +323,8 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
         return;
       }
       var that = this;
-      
+      that.loadOriginalOptions2300000000013020001();
+
     },
     refreshSonsData: function () {
       // this.getEntity();

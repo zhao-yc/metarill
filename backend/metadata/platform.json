@@ -1073,7 +1073,12 @@
       "columnType": "bigint",
       "isDbNotNull": 0,
       "columnLength": "",
-      "defaultValue": ""
+      "defaultValue": "",
+      "controlKind": "List",
+      "joinTable": "config_custom_page",
+      "linkConfigTableId": "2062361618091741184",
+      "linkConfigPageId": "2062361618137833473",
+      "controlDetail": "{\"table\":\"config_custom_page\",\"tableId\":\"2062361618091741184\",\"nameField\":\"name\",\"whereSql\":\"yz_project_id=@current_yz_project_id\",\"orderBy\":\"sort_no asc,id asc\"}"
     },
     {
       "colSpan": 1,
@@ -26794,6 +26799,34 @@
       "yzProjectId": "1608097412978577409",
       "isShow": 1,
       "isEdit": 0,
+      "isRequired": 0
+    },
+    {
+      "id": "2122976756965326849",
+      "name": "自定义页面",
+      "configPageId": "7097193256583168",
+      "configColumnId": "2300000000013020001",
+      "columnName": "config_custom_page_id",
+      "yzProjectId": "1608097412978577409",
+      "sortNo": 25,
+      "isInEdit": 1,
+      "isInGrid": 1,
+      "isEdit": 1,
+      "isShow": 1,
+      "isRequired": 0
+    },
+    {
+      "id": "2122976756994686977",
+      "name": "自定义页面",
+      "configPageId": "1870796062470516738",
+      "configColumnId": "2300000000013020001",
+      "columnName": "config_custom_page_id",
+      "yzProjectId": "1608097412978577409",
+      "sortNo": 25,
+      "isInEdit": 1,
+      "isInGrid": 1,
+      "isEdit": 1,
+      "isShow": 1,
       "isRequired": 0
     },
     {

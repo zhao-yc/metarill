@@ -172,12 +172,28 @@ test('自定义按钮原子表保持双范围、原字段和手写动作初值',
   assert.equal(fields.find(item=>item.columnName==='config_custom_page_id').configColumnId,'2300000000013020001');
 }));
 
+test('两张原按钮页使用已发布关联列及原自定义页面字段', () => withSandbox(workspace => {
+  const rebuilt = generate(workspace);
+  const column = rebuilt.configColumns.find(item=>item.id==='2300000000013020001');
+  assert.deepEqual([column.columnName,column.logicalType,column.columnType,column.controlKind,column.linkConfigPageId],
+    ['config_custom_page_id','int64','bigint','List','2062361618137833473']);
+  assert.equal(JSON.parse(column.controlDetail).whereSql, 'yz_project_id=@current_yz_project_id');
+  for(const [pageId,fieldId] of [['7097193256583168','2122976756965326849'],['1870796062470516738','2122976756994686977']]){
+    const field=rebuilt.configPageColumns.find(item=>item.id===fieldId);
+    assert.deepEqual([field.configPageId,field.configColumnId,field.isInEdit,field.isInGrid],
+      [pageId,column.id,1,1]);
+  }
+  const child=rebuilt.configPageColumns.find(item=>item.id==='2123324902006571010');
+  assert.equal(child.isInEdit,0);
+  assert.equal(child.isInGrid,0);
+}));
+
 // 恢复控件以追加方式进入已发布目录，既有数组顺序、三个完整对象和所有固定标识都不能漂移。
 test('原账号三凭据按已发布尾部顺序重建，保留完整对象和固定标识', () => withSandbox(workspace => {
   const restoredIds = ['1679698326770069506', '1679698328187744258', '1679698328317767682'];
   const identifiersPath = join(workspace, 'backend/metadata/identifiers.json');
   const beforeIdentifiers = JSON.parse(readFileSync(identifiersPath, 'utf8'));
-  assert.equal(Object.keys(beforeIdentifiers).length, 1488);
+  assert.equal(Object.keys(beforeIdentifiers).length, 1490);
   const rebuilt = generate(workspace);
   assert.deepEqual(rebuilt.configPageColumns.map(field => field.id), canonical.configPageColumns.map(field => field.id), '全目录页字段ID数组顺序必须保持');
   assert.deepEqual(rebuilt.configPageColumns.slice(-3).map(field => field.id), restoredIds);

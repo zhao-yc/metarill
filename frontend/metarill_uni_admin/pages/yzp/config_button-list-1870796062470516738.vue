@@ -26,6 +26,7 @@
 <!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 --><uni-th align="center" v-if="page_is_edit" width="90">操作</uni-th>
 <uni-th >id</uni-th>
 <uni-th >名称</uni-th>
+<uni-th >自定义页面</uni-th>
 <uni-th >行为类型</uni-th>
 <uni-th >sql</uni-th>
 <uni-th >创建时间</uni-th>
@@ -36,6 +37,7 @@
 </uni-td>
 <uni-td><text >{{item.name}}</text>
 </uni-td>
+<uni-td><text>{{$yzp.relationDisplayText(item.configCustomPageName)}}</text></uni-td>
 <uni-td>{{item.actionTypeShow}}</uni-td>
 <uni-td><text >{{item.sql}}</text>
 </uni-td>
@@ -63,7 +65,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>id</text><text >{{item.id}}</text></view><view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>行为类型</text>{{item.actionTypeShow}}</view><view class='row-item'><text>sql</text><text >{{item.sql}}</text></view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>视图</text><text>{{$yzp.relationDisplayText(item.configPageName)}}</text></view><view class='row-item'><text>多选按钮</text>{{(($checkboxRange || [])[item.isBatchSelectButton==null?0:item.isBatchSelectButton] || {}).text || ''}}</view>
+              <view class='row-item'><text>id</text><text >{{item.id}}</text></view><view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>自定义页面</text><text>{{$yzp.relationDisplayText(item.configCustomPageName)}}</text></view><view class='row-item'><text>行为类型</text>{{item.actionTypeShow}}</view><view class='row-item'><text>sql</text><text >{{item.sql}}</text></view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>视图</text><text>{{$yzp.relationDisplayText(item.configPageName)}}</text></view><view class='row-item'><text>多选按钮</text>{{(($checkboxRange || [])[item.isBatchSelectButton==null?0:item.isBatchSelectButton] || {}).text || ''}}</view>
             </view>
           </template>
         </uni-list-item>

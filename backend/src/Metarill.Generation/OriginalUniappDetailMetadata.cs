@@ -107,6 +107,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
         if (FixedOptionCatalogCompilation.Resolve(model, page, column).Definition is { } catalog) return catalog.JsonName;
         if (FixedRoleAdminNameCompilation.Resolve(model,table,page,column).Definition is not null) return FixedRoleAdminNameModel.Alias;
         if (CustomPageMenuDisplayRenderer.Displays(table,page,column)) return CustomPageMenuDisplayRenderer.Alias;
+        if (CustomButtonPageDisplayRenderer.Displays(table,page,column)) return CustomButtonPageDisplayRenderer.Alias;
         if (column.Source.ControlKind == "MultiCheckBoxDatabase" && FixedRoleCheckboxCompilation.Resolve(model,table,page,column).Definition is not null) return FixedRoleCheckboxModel.Alias;
         if (DatabaseCheckboxCompilation.Generic(table,column) &&
             DatabaseCheckboxCompilation.Resolve(model,table,page,column).Definition is { } checkbox)

@@ -1,5 +1,28 @@
 {
   "baseline": "28a57a2f771e0a1190271f938a6ad4ae5eff27e0",
+  "restorations": [
+    {
+      "item": "C150–C152",
+      "page": "config_custom_page-detail-2062361618137833473.vue",
+      "columns": ["2122976771870691328", "2200000000000101010"],
+      "templateSha256": "d229ab380888498a4eced697012d7414e2b333edb0a4bdffb7076dd0b5c1d0f2",
+      "styleSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "item": "C153",
+      "page": "config_button-detail-1870796062470516738.vue",
+      "columns": ["2300000000013020001"],
+      "templateSha256": "4d95fe3eab749d6c88ecf7bd28195815105c4b22e7437084237ba22def693549",
+      "styleSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "item": "C153",
+      "page": "config_button-detail-7097193256583168.vue",
+      "columns": ["2300000000013020001"],
+      "templateSha256": "d7c87b8c8d77f5dff99a746dc0f2ecb02bb116fd96f0a6d13c60696f56b4720b",
+      "styleSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    }
+  ],
   "pages": [
     {
       "page": "config_custom_page-detail-2062361618137833473.vue",

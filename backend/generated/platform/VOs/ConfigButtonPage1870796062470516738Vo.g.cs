@@ -8,6 +8,8 @@ public sealed partial class ConfigButtonPage1870796062470516738Vo
 {
     [JsonPropertyName("name")]
     public string? Name { get; init; }
+    [JsonPropertyName("configCustomPageId")]
+    public long? ConfigCustomPageId { get; init; }
     [JsonPropertyName("actionType")]
     public int? ActionType { get; init; }
     [JsonPropertyName("sql")]
@@ -60,6 +62,7 @@ public sealed partial class ConfigButtonPage1870796062470516738Vo
     public int? IsAutoCloseAfterAction { get; init; }
     [JsonPropertyName("id")]
     public long Id { get; init; }
+    [JsonPropertyName("configCustomPageName")] public string? ConfigCustomPageName { get; set; }
     [JsonPropertyName("actionTypeShow")]
     public string? ActionTypeShow { get; init; }
     [JsonPropertyName("placeShow")]
@@ -74,6 +77,7 @@ public sealed partial class ConfigButtonPage1870796062470516738Vo
     public static ConfigButtonPage1870796062470516738Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigButton entity) => new()
     {
         Name = entity.Name,
+        ConfigCustomPageId = entity.ConfigCustomPageId,
         ActionType = entity.ActionType,
         Sql = entity.Sql,
         InsertTime = entity.InsertTime,
