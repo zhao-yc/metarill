@@ -51,10 +51,13 @@ public sealed class NonRedundantMultiSelectionTests
     [InlineData(true, 0, "date", "string")]
     [InlineData(false, 1, "string", "decimal")]
     [InlineData(true, 0, "string", "time")]
+    [InlineData(false, 0, "string", "string", "baseline")]
+    [InlineData(false, 0, "string", "string", "display")]
+    [InlineData(true, 0, "string", "decimal", "display")]
     public async Task Multi_page_override_keeps_the_original_name_array(bool automatic,int targetStorage,
-        string baselineType,string displayType)
+        string baselineType,string displayType,string derived="")
     {
-        var catalog=Catalog();
+        var catalog=derived.Length==0?Catalog():DerivedLabelCatalog(derived);
         catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=targetStorage;
         catalog.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="name").LogicalType=baselineType;
         if(automatic)
@@ -62,8 +65,15 @@ public sealed class NonRedundantMultiSelectionTests
             catalog.ConfigColumns.RemoveAll(column=>column.Id=="27");
             catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="27");
         }
-        catalog.ConfigColumns.Add(new(){Id="39",ConfigTableId="3",ColumnName="short_name",Name="简称",LogicalType=displayType,
-            ColumnLength=displayType=="string"?"100":""});
+        var display=new ColumnMetadata{Id="39",ConfigTableId="3",ColumnName="short_name",Name="简称",LogicalType=displayType,
+            ColumnLength=displayType=="string"?"100":""};
+        if(derived=="display")
+        {
+            catalog.ConfigColumns.Add(new(){Id="45",ConfigTableId="4",ColumnName="reference_code",LogicalType=displayType});
+            display.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+            display.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.reference_code");
+        }
+        catalog.ConfigColumns.Add(display);
         catalog.ConfigPageColumns.Add(new(){Id="3009",ConfigPageId="301",ConfigColumnId="39",IsShow=1});
         var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId=="25");
         settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
@@ -74,7 +84,7 @@ public sealed class NonRedundantMultiSelectionTests
             source.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
             source.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
         }
-        catalog.YzAdminTypes.Add(new(){Id="5",Name="多选后台",YzProjectId=catalog.YzProjectId});
+        if(catalog.YzAdminTypes.Count==0)catalog.YzAdminTypes.Add(new(){Id="5",Name="多选后台",YzProjectId=catalog.YzProjectId});
         foreach(var page in catalog.ConfigPages)page.YzAdminTypeId="5";
         catalog.ConfigMenus.Add(new(){Id="9001",Name="来源",YzProjectId=catalog.YzProjectId,YzAdminTypeId="5",
             Kind="GENERATED_PAGE",ConfigPageId="201"});
@@ -82,6 +92,8 @@ public sealed class NonRedundantMultiSelectionTests
             record.YzProjectId=catalog.YzProjectId;
         var model=GenerationModel.Create(catalog,"Example.MultiPageLabel");
         var table=model.Tables.Single(table=>table.Source.Id=="2");var pageModel=table.Pages.Single();
+        var relation=MultiSelectCompilation.Resolve(model,table,pageModel,table.Columns.Single(column=>column.Source.Id=="25"));
+        Assert.True(relation.Definition is not null,relation.Reason);
         var filters=SelectionNameFilterCompilation.ForPage(model,table,pageModel);
         Assert.Empty(filters.Gaps);
         var filter=Assert.Single(filters.Bindings);
@@ -105,12 +117,44 @@ public sealed class NonRedundantMultiSelectionTests
             var plan=Assert.IsType<NonRedundantReadPlan>(
                 serviceType.GetField("MultiDerivedPlan201_25",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
             Assert.Equal(displayType,plan.OutputTypes["short_name"]);
+            if(derived=="display")
+            {
+                var read=Assert.IsType<NonRedundantReadPlan>(
+                    serviceType.GetField("ReadPlan201",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+                var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(read)!;
+                var filtersByColumn=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(mysql.GetType()
+                    .GetProperty("ArrayNamePredicates",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(mysql));
+                Assert.Contains("`reference_code`",filtersByColumn["target_names"]);
+            }
             var package=new ApplicationPackager().Create(catalog,Path.Combine(root,"application"),
                 model.Namespace,NonRedundantApplicationFixture.Root());
             Assert.Equal(ApplicationPackageMode.FullApplication,package.Mode);
             Assert.True(package.FrontendIncluded);
+            if(derived=="display")
+            {
+                var published=catalog.ConfigPageColumns.Single(field=>field.Id=="3009");
+                published.IsShow=0;
+                published.IsEdit=0;
+                Assert.Throws<InvalidOperationException>(()=>NonRedundantReads.CompileProjectPage(catalog,"2",["target_names"],
+                    [],[],[],[new("25","201","301",true)]));
+            }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
+    }
+
+    /// <summary>复用原固定联接字典，分别把联接字段放在表级名称或页级显示。</summary>
+    private static MetadataCatalog DerivedLabelCatalog(string derived)
+    {
+        var catalog=DerivedMultiNamesTests.Catalog("relation",false);
+        catalog.ConfigPages.RemoveAll(page=>page.Id=="202");
+        catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigPageId=="202");
+        if(derived=="display")
+        {
+            var baseline=catalog.ConfigColumns.Single(column=>column.Id=="32");
+            baseline.Extra.Remove("isJoinColumn");
+            baseline.Extra.Remove("columnFullName");
+        }
+        return catalog;
     }
 
     /// <summary>实际编译挂载原Vue模板，验证确认/取消/长ID和只读迟到；不是浏览器验收。</summary>

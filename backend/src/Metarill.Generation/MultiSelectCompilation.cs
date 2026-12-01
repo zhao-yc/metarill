@@ -277,11 +277,14 @@ internal static class MultiSelectCompilation
                 {
                     var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==root.NameField);
                     var targetStorage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
-                    bool PhysicalLabel(ColumnModel label)=>PhysicalTextLabel(model,target,label)||
-                        MultiNameStorageColumns.IsPhysicalScalarLabel(table.Source,source.Source,target.Source,label.Source,targetStorage);
+                    // 联接名称继续由已编译的实际字典页证明终点，表级名称数组仍由当前关系所有。
+                    bool PageLabel(ColumnModel label)=>PhysicalTextLabel(model,target,label)||
+                        MultiNameStorageColumns.IsPhysicalScalarLabel(table.Source,source.Source,target.Source,label.Source,targetStorage)||
+                        MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,targetStorage,label.Source)||
+                        MultiNameStorageColumns.IsDerivedScalarLabel(target.Source,label.Source,targetStorage);
                     if(names is null||baseline is null||
-                        !PhysicalLabel(baseline)||!PhysicalLabel(name))
-                        return Gap("页级名称必须为同一项目内目标的物理标量，沿用表级名称数组。");
+                        !PageLabel(baseline)||!PageLabel(name))
+                        return Gap("页级名称必须为同一项目内目标的物理标量或固定单值联接，沿用表级名称数组。");
                 }
                 if(!NonRedundantReadCompilation.Physical(model,table,source))return Gap("非冗余多选要求物理ID和标量名称。");
                 if(target.IsGlobal)

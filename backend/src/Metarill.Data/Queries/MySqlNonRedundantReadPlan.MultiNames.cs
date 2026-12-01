@@ -204,16 +204,18 @@ public static partial class MySqlNonRedundantReadCompiler
             string baseline,string label)
         {
             if(string.IsNullOrWhiteSpace(label)||label==baseline)return null;
-            bool PhysicalLabel(ColumnMetadata value)=>PhysicalTextMultiLabel(target,value)||
-                MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id]);
+            var targetStorage=storage[target.Id];
+            bool PageLabel(ColumnMetadata value)=>PhysicalTextMultiLabel(target,value)||
+                MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,targetStorage)||
+                MultiNameStorageColumns.IsDerivedCheckboxText(target,targetStorage,value)||
+                MultiNameStorageColumns.IsDerivedScalarLabel(target,value,targetStorage);
             var display=Column(target,label);
-            // 类型化字段必须在本次字典页明示开放，不能只依赖加载的读取绑定。
+            // 新增标量和联接字段必须在本次字典页明示开放，联接的终点由同一名称读取计划复核。
             if(GlobalCrossTableTarget.Declared(target)||
-                !PhysicalLabel(Column(target,baseline))||!PhysicalLabel(display)||
-                display.LogicalType!="string"&&(selected is null||
-                    !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==selected.Id&&field.ConfigColumnId==display.Id&&
-                        (field.IsVisibleInGrid()||field.IsVisibleInEdit()))))
-                throw new InvalidOperationException("页级多值名称必须是同一项目内目标页开放的物理标量。");
+                !PageLabel(Column(target,baseline))||!PageLabel(display)||
+                !PhysicalTextMultiLabel(target,display)&&(selected is null||
+                    !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,display.Id)))
+                throw new InvalidOperationException("页级多值名称必须是同一项目内目标页开放的物理标量或固定单值联接。");
             return label;
         }
 
