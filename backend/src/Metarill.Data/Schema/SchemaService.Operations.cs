@@ -2,7 +2,7 @@ using Metarill.Core.Metadata;
 
 namespace Metarill.Data.Schema;
 
-public enum SchemaOperationKind { CreateTable, AddColumn, ModifyColumn }
+public enum SchemaOperationKind { CreateTable, AddColumn, ModifyColumn, DropTable, DropColumn }
 
 /// <summary>定向计划绑定认证会话和稳定配置ID，物理名称及SQL由服务端解析。</summary>
 public sealed record SchemaOperationScope(string ProjectId, long AccountId, long SessionId, SchemaOperationKind Kind, string ObjectId);
@@ -23,6 +23,8 @@ public sealed partial class SchemaService
         RequireIndexDirectionSupport(connection, desired);
         var current = await ReadSchemaAsync(connection, [desired.Tables.Single().Name], token);
         var changes = CompareOperation(scope.Kind, current, desired);
+        if (scope.Kind is SchemaOperationKind.DropTable or SchemaOperationKind.DropColumn)
+            await ValidateDropAsync(connection, identity, scope.Kind, desired.Tables.Single(), changes.SingleOrDefault(), token);
         var pending = RegisterPlan(current, desired, changes, identity, scope);
         return new(pending.Plan, pending.Signature);
     }
@@ -54,8 +56,8 @@ public sealed partial class SchemaService
             MySqlSchemaPlanner.ValidateTarget(catalog, database);
             var column = scope.Kind switch
             {
-                SchemaOperationKind.CreateTable => null,
-                SchemaOperationKind.AddColumn or SchemaOperationKind.ModifyColumn =>
+                SchemaOperationKind.CreateTable or SchemaOperationKind.DropTable => null,
+                SchemaOperationKind.AddColumn or SchemaOperationKind.ModifyColumn or SchemaOperationKind.DropColumn =>
                     catalog.ConfigColumns.SingleOrDefault(item => item.Id == scope.ObjectId)
                         ?? throw new SchemaOperationRejectedException("指定字段不属于当前项目。"),
                 _ => throw new SchemaOperationRejectedException("结构操作无效。")
@@ -67,10 +69,14 @@ public sealed partial class SchemaService
             if (catalog.ConfigTables.Any(item => item.Id != table.Id && item.IsView == 0 && item.IsFunctionTable == 0 &&
                 string.Equals(item.TableName, table.TableName, StringComparison.OrdinalIgnoreCase)))
                 throw new SchemaOperationRejectedException("目标物理表对应多条配置，请先核对表配置。");
+            if (scope.Kind == SchemaOperationKind.DropTable) return new(database, [new(table.TableName, [])]);
             if (column is null) return new(database, [MySqlSchemaPlanner.CompileTable(catalog, table)]);
             var physical = MetadataStoragePolicy.ForTable(catalog, table).PhysicalColumns.SingleOrDefault(item => item.Id == column.Id);
             if (physical is null) throw new SchemaOperationRejectedException("指定字段不是该表的实际存储字段。");
-            if (physical.ColumnName == "id") throw new SchemaOperationRejectedException("主键变更需要独立迁移方案。");
+            if (physical.ColumnName.Equals("id", StringComparison.OrdinalIgnoreCase))
+                throw new SchemaOperationRejectedException("主键变更需要独立迁移方案。");
+            if (scope.Kind == SchemaOperationKind.DropColumn && ProtectedDropColumns.Contains(physical.ColumnName))
+                throw new SchemaOperationRejectedException("系统字段不能通过定向工具删除。");
             return new(database, [new(table.TableName, [MySqlSchemaPlanner.CompileColumn(physical)])]);
         }
         catch (InvalidOperationException error) when (error is not SchemaOperationRejectedException)
@@ -84,8 +90,11 @@ public sealed partial class SchemaService
     {
         var expected = desired.Tables.Single();
         var actual = current.Tables.SingleOrDefault();
+        if (kind == SchemaOperationKind.DropTable)
+            return actual is null ? [] : [new("dropTable", expected.Name, null, $"DROP TABLE {MySqlSchemaPlanner.Quote(expected.Name)}")];
         if (kind != SchemaOperationKind.CreateTable && actual is null)
             throw new SchemaOperationRejectedException("目标实体表不存在，请先按表配置建表。");
+        if (kind == SchemaOperationKind.DropColumn) return PlanDropColumn(actual!, expected.Columns.Single().Name);
         if (kind == SchemaOperationKind.ModifyColumn && !actual!.Columns.Any(column => column.Name == expected.Columns.Single().Name))
             throw new SchemaOperationRejectedException("目标字段尚未创建，请先使用增列入口。");
         IReadOnlyList<SchemaChange> changes;
@@ -110,7 +119,8 @@ public sealed partial class SchemaService
         {
             Tables = value.Tables.Select(table => table with
             {
-                SnapshotDefinition = null, Columns = table.Columns.Where(column => column.Name != target).ToArray()
+                SnapshotDefinition = null, Columns = table.Columns.Where(column =>
+                    !column.Name.Equals(target, StringComparison.OrdinalIgnoreCase)).ToArray()
             }).ToArray()
         };
         // 物理索引特征不进入旧公开 JSON，核验时额外比较，避免遗漏前缀或不可见等变化。

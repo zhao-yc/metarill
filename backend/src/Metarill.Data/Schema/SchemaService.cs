@@ -10,7 +10,8 @@ using MySqlConnector;
 namespace Metarill.Data.Schema;
 
 /// <summary>显式结构变更入口。预览令牌绑定当前实例、连接目标和结构快照，SQL 不由 HTTP 调用者决定。</summary>
-public sealed partial class SchemaService(DatabaseSession session, ISchemaChangeJournal? journal = null, string? expectedServerUuid = null)
+public sealed partial class SchemaService(DatabaseSession session, ISchemaChangeJournal? journal = null, string? expectedServerUuid = null,
+    Func<CancellationToken, Task<DatabaseTargetIdentity>>? protectedDropTableTarget = null)
 {
     private sealed record PendingPlan(SchemaChangePlan Plan, DatabaseSchema Desired, string Identity, string Signature,
         DateTimeOffset ExpiresAt, SchemaOperationScope? Operation, DatabaseSchema Before);
@@ -82,6 +83,10 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             var names = pending.Desired.Tables.Select(t => t.Name).ToArray();
             var snapshot = await ReadSchemaAsync(connection, names, cancellationToken);
             if (MySqlSchemaPlanner.Fingerprint(snapshot) != pending.Plan.BeforeFingerprint) throw new InvalidOperationException("结构在预览后发生变化，必须重新预览。");
+            var isDrop = pending.Operation is { Kind: SchemaOperationKind.DropTable or SchemaOperationKind.DropColumn };
+            if (isDrop)
+                await ValidateDropAsync(connection, pending.Identity, pending.Operation!.Kind, pending.Desired.Tables.Single(),
+                    plan.Changes.SingleOrDefault(), cancellationToken);
             foreach (var change in pending.Plan.Changes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -91,7 +96,9 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 applied++;
             }
             var actual = await ReadSchemaAsync(connection, names, cancellationToken);
-            if (MySqlSchemaPlanner.Compare(actual, pending.Desired).Count != 0)
+            if (isDrop)
+                VerifyDrop(pending, actual);
+            else if (MySqlSchemaPlanner.Compare(actual, pending.Desired).Count != 0)
                 throw new InvalidOperationException("DDL 执行后的结构与预期不符。");
             if (pending.Operation is { Kind: SchemaOperationKind.AddColumn or SchemaOperationKind.ModifyColumn })
                 VerifyOutsideColumn(pending.Before, actual, pending.Desired.Tables.Single().Columns.Single().Name);

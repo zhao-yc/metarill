@@ -33,6 +33,20 @@ public sealed partial class ConfigurationMetadataMcpTools
         string? planId = null, string? confirmation = null, bool confirmed = false) =>
         RunSchemaOperation(SchemaOperationKind.ModifyColumn, configColumnId, metadata, schemas, auth, logger, token, planId, confirmation, confirmed);
 
+    [McpServerTool(Name = "dbDeleteTable", ReadOnly = false, Destructive = true),
+     Description("按当前项目的表配置预览物理删表。确认执行将删除该业务表及数据，必须使用同一会话和原计划。")]
+    public static Task<CallToolResult> DbDeleteTable(string configTableId, MetadataRepository metadata, ProjectSchemaService schemas,
+        HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
+        string? planId = null, string? confirmation = null, bool confirmed = false) =>
+        RunSchemaOperation(SchemaOperationKind.DropTable, configTableId, metadata, schemas, auth, logger, token, planId, confirmation, confirmed);
+
+    [McpServerTool(Name = "dbDropColumn", ReadOnly = false, Destructive = true),
+     Description("按当前项目的字段配置预览物理删列。确认执行将删除该实际列及数据，必须使用同一会话和原计划。")]
+    public static Task<CallToolResult> DbDropColumn(string configColumnId, MetadataRepository metadata, ProjectSchemaService schemas,
+        HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
+        string? planId = null, string? confirmation = null, bool confirmed = false) =>
+        RunSchemaOperation(SchemaOperationKind.DropColumn, configColumnId, metadata, schemas, auth, logger, token, planId, confirmation, confirmed);
+
     /// <summary>保留原配置标识入口，计划只从当前网页登录会话解析项目和数据库。</summary>
     private static Task<CallToolResult> RunSchemaOperation(SchemaOperationKind kind, string objectId, MetadataRepository metadata,
         ProjectSchemaService schemas, HttpRuntimeAuthorization auth, ILogger logger, CancellationToken token,

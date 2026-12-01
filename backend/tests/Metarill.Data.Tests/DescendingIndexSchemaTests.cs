@@ -240,6 +240,10 @@ public sealed partial class DescendingIndexSchemaTests
         internal bool ExtraColumnExists;
         internal string ValueStoreType = "varchar(64)";
         internal Action<string>? ApplyDdl;
+        internal string? CreateDefinition;
+        internal int ForeignKeyChecks = 1;
+        internal bool ForeignKeyDependency, ViewDependency;
+        internal int DropDependencyReads;
         internal bool HasVisibilityColumn = true;
         internal int? PrefixLength;
         internal string IndexType = "BTREE";
@@ -274,6 +278,21 @@ public sealed partial class DescendingIndexSchemaTests
         public override object? ExecuteScalar()
         {
             if(CommandText=="SELECT @@lower_case_table_names")return provider.CaseMode;if(CommandText=="SELECT DATABASE()")return "direction_offline";if(CommandText=="SELECT @@server_uuid")return provider.Uuid;
+            if (CommandText == "SELECT @@SESSION.foreign_key_checks") return provider.ForeignKeyChecks;
+            if (CommandText.Contains("information_schema.KEY_COLUMN_USAGE", StringComparison.Ordinal))
+            {
+                Assert.Equal(provider.PhysicalName, DbParameterCollection["@table"].Value);
+                if (CommandText.Contains("@column", StringComparison.Ordinal))
+                    Assert.Equal("caption", DbParameterCollection["@column"].Value);
+                provider.DropDependencyReads++;
+                return provider.ForeignKeyDependency ? 1 : 0;
+            }
+            if (CommandText.Contains("information_schema.VIEW_TABLE_USAGE", StringComparison.Ordinal))
+            {
+                Assert.Equal(provider.PhysicalName, DbParameterCollection["@table"].Value);
+                provider.DropDependencyReads++;
+                return provider.ViewDependency ? 1 : 0;
+            }
             if(CommandText.StartsWith("SELECT TABLE_TYPE",StringComparison.Ordinal))return provider.ViewExists ? "VIEW" : provider.TableExists ? "BASE TABLE" : null;if(CommandText.StartsWith("SELECT ENGINE",StringComparison.Ordinal))return "InnoDB";
             if(CommandText.Contains("GET_LOCK",StringComparison.Ordinal)){provider.Locks++;return 1;}if(CommandText.Contains("RELEASE_LOCK",StringComparison.Ordinal))return 1;throw new InvalidOperationException("未声明离线SQL。");
         }
@@ -328,7 +347,7 @@ public sealed partial class DescendingIndexSchemaTests
                 Columns("name","prefix","direction","type","visible");table.Rows.Add("yzp_idx_desc",DBNull.Value,"D","BTREE","YES");table.Rows.Add("PRIMARY",DBNull.Value,"D","BTREE","YES");table.Rows.Add("prefix",10,"D","BTREE","YES");table.Rows.Add("hidden",DBNull.Value,"D","BTREE","NO");table.Rows.Add("hash",DBNull.Value,DBNull.Value,"HASH","YES");table.Rows.Add("unknown",DBNull.Value,"Q","BTREE","YES");
             }
             else if(CommandText.StartsWith("SELECT CONSTRAINT_NAME",StringComparison.Ordinal)){Columns("name","type");}
-            else if(CommandText.StartsWith("SHOW CREATE",StringComparison.Ordinal)){Columns("name","ddl");table.Rows.Add(provider.PhysicalName,$"CREATE TABLE {provider.PhysicalName} (id bigint, value varchar(64))");}
+            else if(CommandText.StartsWith("SHOW CREATE",StringComparison.Ordinal)){Columns("name","ddl");table.Rows.Add(provider.PhysicalName,provider.CreateDefinition??$"CREATE TABLE {provider.PhysicalName} (id bigint, value varchar(64))");}
             else throw new InvalidOperationException("未声明离线反查SQL。");
             return table.CreateDataReader();
         }

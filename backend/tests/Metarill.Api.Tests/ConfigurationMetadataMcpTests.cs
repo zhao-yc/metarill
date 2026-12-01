@@ -108,7 +108,12 @@ public sealed class ConfigurationMetadataMcpTests
         Error("YZP_VALIDATION_FAILED",
             await ConfigurationMetadataMcpTools.DbCreateTable(Id(Table), null!, null!, auth, Logger, token, plan, "wrong", true));
 
+        Error("YZP_VALIDATION_FAILED",
+            await ConfigurationMetadataMcpTools.DbDeleteTable(Id(Table), null!, null!, auth, Logger, token, planId: plan, confirmation: confirmation));
+        Error("YZP_VALIDATION_FAILED",
+            await ConfigurationMetadataMcpTools.DbDropColumn(Id(Column), null!, null!, auth, Logger, token, confirmed: true));
         context.Items[typeof(AuthenticatedIdentity)] = identity with { GrantId = 5 };
+        Forbidden(await ConfigurationMetadataMcpTools.DbDeleteTable(Id(Table), null!, null!, auth, Logger, token, plan, confirmation, true));
         Forbidden(await ConfigurationMetadataMcpTools.DbAddColumn(Id(Column), null!, null!, auth, Logger, token, plan, confirmation, true));
         context.Items[typeof(AuthenticatedIdentity)] = identity with { Actor = identity.Actor with { IsAdministrator = false } };
         Forbidden(await ConfigurationMetadataMcpTools.DbModifyColumn(Id(Column), null!, null!, auth, Logger, token, plan, confirmation, true));

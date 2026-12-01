@@ -124,13 +124,15 @@ public sealed partial class ConfigurationMetadataMcpTools
         }
         catch (SchemaApplyException error)
         {
+            var rejected = error.Result.AppliedStatements == 0 ? error.InnerException as SchemaOperationRejectedException : null;
             return Response(new
             {
                 ok = false,
                 error = new
                 {
-                    code = "YZP_STRUCTURE_APPLY_FAILED", message = error.Message,
-                    retryable = false, outcome = "unknown", recovery = "read_back_before_retry",
+                    code = rejected is null ? "YZP_STRUCTURE_APPLY_FAILED" : "YZP_VALIDATION_FAILED",
+                    message = rejected?.Message ?? error.Message, retryable = false,
+                    outcome = rejected is null ? "unknown" : "not_applied", recovery = "read_back_before_retry",
                     traceId = Guid.NewGuid().ToString("D"), details = error.Result
                 }
             }, true);

@@ -189,13 +189,15 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
             {
                 ["dbCreateTable"] = "configTableId",
                 ["dbAddColumn"] = "configColumnId",
-                ["dbModifyColumn"] = "configColumnId"
+                ["dbModifyColumn"] = "configColumnId",
+                ["dbDeleteTable"] = "configTableId",
+                ["dbDropColumn"] = "configColumnId"
             };
             foreach (var (name, configKey) in schemaTools)
             {
                 var tool = Assert.Single(tools, tool => tool.Name == name);
                 Assert.False(tool.Annotations?.ReadOnlyHint);
-                Assert.False(tool.Annotations?.DestructiveHint);
+                Assert.Equal(name is "dbDeleteTable" or "dbDropColumn", tool.Annotations?.DestructiveHint);
                 Assert.Equal(new[] { "confirmation", "confirmed", configKey, "planId" }.Order(StringComparer.Ordinal),
                     tool.InputSchema.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
                 Assert.Equal(configKey, Assert.Single(tool.InputSchema.GetProperty("required").EnumerateArray()).GetString());
