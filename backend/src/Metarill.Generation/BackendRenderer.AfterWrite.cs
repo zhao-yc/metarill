@@ -4,7 +4,7 @@ namespace Metarill.Generation;
 
 internal static partial class BackendRenderer
 {
-    /// <summary>事务内钩子共享本次实体副本；可变二进制列也与持久实体隔离。</summary>
+    /// <summary>事务内钩子使用独立实体快照；可变二进制列也与持久实体隔离。</summary>
     private static string AfterWriteSnapshot(TableModel table)
     {
         var binary = table.Columns.Where(column => column.Type == "byte[]?").ToArray();
@@ -23,20 +23,29 @@ internal static partial class BackendRenderer
     /// <summary>可选 partial 用完成任务承载异步副作用，生成 Service 等待后再提交。</summary>
     private static string AfterWriteDeclarations(GenerationModel model, TableModel table)
     {
+        var flags = "global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic";
+        var entity = $"typeof({table.EntityType})";
+        var trailing = "typeof(CancellationToken), typeof(Task).MakeByRefType()";
         var result = new StringBuilder().AppendLine("    /// <summary>新行写入后调用，异步处理通过 work 返回。</summary>")
             .AppendLine($"    partial void AfterAdd(string pageId, {table.EntityType} entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);")
             .AppendLine("    /// <summary>新增或修改成功后调用，异步处理通过 work 返回。</summary>")
             .AppendLine($"    partial void AfterSave(string pageId, {table.EntityType} entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);")
             .AppendLine("    /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>")
-            .AppendLine($"    partial void AfterDelete(string pageId, {table.EntityType} entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);");
+            .AppendLine($"    partial void AfterDelete(string pageId, {table.EntityType} entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);")
+            .AppendLine("    /// <summary>有旧值的保存前规则可比较旧快照，并将派生列明确加入写入集合。</summary>")
+            .AppendLine($"    partial void BeforeSave({table.EntityType} entity, {table.EntityType}? originalEntity, RuntimeActor actor, bool creating, ISet<string> submittedFields);")
+            .AppendLine("    /// <summary>有旧值的保存后规则可比较独立快照，异步处理通过 work 返回。</summary>")
+            .AppendLine($"    partial void AfterSave(string pageId, {table.EntityType} entity, {table.EntityType}? originalEntity, RuntimeActor actor, bool creating, IReadOnlySet<string> writtenFields, CancellationToken cancellationToken, ref Task? work);")
+            .AppendLine("    // 可选 partial 未实现时会被编译器移除，普通更新无需提前复制原行。")
+            .AppendLine("    private static readonly bool HasSaveHooksWithOriginal =")
+            .AppendLine($"        typeof({table.Name}Service).GetMethod(\"BeforeSave\", {flags}, null, new[] {{ {entity}, {entity}, typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }}, null) is not null ||")
+            .AppendLine($"        typeof({table.Name}Service).GetMethod(\"AfterSave\", {flags}, null, new[] {{ typeof(string), {entity}, {entity}, typeof(RuntimeActor), typeof(bool), typeof(IReadOnlySet<string>), {trailing} }}, null) is not null;");
         if (table.Pages.Any(page => GlobalCachedParentCompilation.ForAppendRecheck(model, table, page) is not null))
         {
-            var flags = "global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic";
-            var arguments = $"typeof(string), typeof({table.EntityType}), typeof(RuntimeActor)";
-            var trailing = "typeof(CancellationToken), typeof(Task).MakeByRefType()";
+            var arguments = $"typeof(string), {entity}, typeof(RuntimeActor)";
             result.AppendLine("    // 保留需要逐行执行的手写规则。未实现的可选 partial 在编译后不存在。")
                 .AppendLine("    private static readonly bool HasAfterSaveHooks =")
-                .AppendLine($"        typeof({table.Name}Service).GetMethod(\"AfterAdd\", {flags}, null, new[] {{ {arguments}, {trailing} }}, null) is not null ||")
+                .AppendLine($"        HasSaveHooksWithOriginal || typeof({table.Name}Service).GetMethod(\"AfterAdd\", {flags}, null, new[] {{ {arguments}, {trailing} }}, null) is not null ||")
                 .AppendLine($"        typeof({table.Name}Service).GetMethod(\"AfterSave\", {flags}, null, new[] {{ {arguments}, typeof(bool), {trailing} }}, null) is not null;");
         }
         return result.ToString();
@@ -61,6 +70,10 @@ internal static partial class BackendRenderer
                     work = null;
                 }
                 AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+                if (work is not null) await work;
+                work = null;
+                AfterSave(pageId, entity.CopyForAfterWrite(), originalEntity, actor, allFields,
+                    new HashSet<string>(submitted, StringComparer.Ordinal), cancellationToken, ref work);
             }
             if (work is not null) await work;
         }

@@ -40,6 +40,14 @@ public partial class YzFileRefService
     partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.YzFileRef entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);
     /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>
     partial void AfterDelete(string pageId, global::Metarill.Platform.Generated.Entities.YzFileRef entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>有旧值的保存前规则可比较旧快照，并将派生列明确加入写入集合。</summary>
+    partial void BeforeSave(global::Metarill.Platform.Generated.Entities.YzFileRef entity, global::Metarill.Platform.Generated.Entities.YzFileRef? originalEntity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
+    /// <summary>有旧值的保存后规则可比较独立快照，异步处理通过 work 返回。</summary>
+    partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.YzFileRef entity, global::Metarill.Platform.Generated.Entities.YzFileRef? originalEntity, RuntimeActor actor, bool creating, IReadOnlySet<string> writtenFields, CancellationToken cancellationToken, ref Task? work);
+    // 可选 partial 未实现时会被编译器移除，普通更新无需提前复制原行。
+    private static readonly bool HasSaveHooksWithOriginal =
+        typeof(YzFileRefService).GetMethod("BeforeSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(global::Metarill.Platform.Generated.Entities.YzFileRef), typeof(global::Metarill.Platform.Generated.Entities.YzFileRef), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }, null) is not null ||
+        typeof(YzFileRefService).GetMethod("AfterSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(string), typeof(global::Metarill.Platform.Generated.Entities.YzFileRef), typeof(global::Metarill.Platform.Generated.Entities.YzFileRef), typeof(RuntimeActor), typeof(bool), typeof(IReadOnlySet<string>), typeof(CancellationToken), typeof(Task).MakeByRefType() }, null) is not null;
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.YzFileRef entity) => guards.Any()
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -69,7 +77,7 @@ public partial class YzFileRefService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyYzFileRefAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzFileRef entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken)
+    private async Task NotifyYzFileRefAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzFileRef entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.YzFileRef? originalEntity = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -108,6 +116,10 @@ public partial class YzFileRefService
                     work = null;
                 }
                 AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+                if (work is not null) await work;
+                work = null;
+                AfterSave(pageId, entity.CopyForAfterWrite(), originalEntity, actor, allFields,
+                    new HashSet<string>(submitted, StringComparer.Ordinal), cancellationToken, ref work);
             }
             if (work is not null) await work;
         }

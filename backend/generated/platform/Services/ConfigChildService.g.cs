@@ -40,6 +40,14 @@ public partial class ConfigChildService
     partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.ConfigChild entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);
     /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>
     partial void AfterDelete(string pageId, global::Metarill.Platform.Generated.Entities.ConfigChild entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>有旧值的保存前规则可比较旧快照，并将派生列明确加入写入集合。</summary>
+    partial void BeforeSave(global::Metarill.Platform.Generated.Entities.ConfigChild entity, global::Metarill.Platform.Generated.Entities.ConfigChild? originalEntity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
+    /// <summary>有旧值的保存后规则可比较独立快照，异步处理通过 work 返回。</summary>
+    partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.ConfigChild entity, global::Metarill.Platform.Generated.Entities.ConfigChild? originalEntity, RuntimeActor actor, bool creating, IReadOnlySet<string> writtenFields, CancellationToken cancellationToken, ref Task? work);
+    // 可选 partial 未实现时会被编译器移除，普通更新无需提前复制原行。
+    private static readonly bool HasSaveHooksWithOriginal =
+        typeof(ConfigChildService).GetMethod("BeforeSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(global::Metarill.Platform.Generated.Entities.ConfigChild), typeof(global::Metarill.Platform.Generated.Entities.ConfigChild), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }, null) is not null ||
+        typeof(ConfigChildService).GetMethod("AfterSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(string), typeof(global::Metarill.Platform.Generated.Entities.ConfigChild), typeof(global::Metarill.Platform.Generated.Entities.ConfigChild), typeof(RuntimeActor), typeof(bool), typeof(IReadOnlySet<string>), typeof(CancellationToken), typeof(Task).MakeByRefType() }, null) is not null;
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations1679390851298631682Async(global::Metarill.Platform.Generated.Entities.ConfigChild entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
@@ -202,6 +210,7 @@ break; }
         entity.InsertManagerRealName = actor.AccountRealName;
         entity.UpdateManagerRealName = actor.AccountRealName;
         BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations1679390851298631682Async(entity, actor, true, submitted, cancellationToken);
         if (entity.ParentConfigPageId is null) throw BusinessRuleException.RequiredField("\u7236\u9875\u9762");
         if (entity.ChildConfigPageId is null) throw BusinessRuleException.RequiredField("\u5B50\u9875\u9762");
@@ -221,6 +230,7 @@ break; }
         await PrepareMutationAsync("1679390851298631682", RecordMutationOperation.Update, actor, cancellationToken, request.Id, mutationScopeValues);
         var entity = await Scope1679390851298631682(actor, parentId).Where(row => row.Id == request.Id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
         if (request.ParentConfigPageId.IsSpecified) { entity.ParentConfigPageId = request.ParentConfigPageId.Value; submitted.Add("parent_config_page_id"); }
         if (request.ChildConfigPageId.IsSpecified) { entity.ChildConfigPageId = request.ChildConfigPageId.Value; submitted.Add("child_config_page_id"); }
@@ -236,6 +246,8 @@ break; }
         entity.UpdateManagerRealName = actor.AccountRealName;
         submitted.Add("update_manager_real_name");
         BeforeSave(entity, actor, false, submitted);
+        BeforeSave(entity, originalEntity?.CopyForAfterWrite(), actor, false, submitted);
+        if (entity.Id != request.Id) throw new InvalidOperationException("保存钩子不能修改当前记录的主键。");
         await ValidateRelations1679390851298631682Async(entity, actor, false, submitted, cancellationToken);
         if (entity.ParentConfigPageId is null) throw BusinessRuleException.RequiredField("\u7236\u9875\u9762");
         if (entity.ChildConfigPageId is null) throw BusinessRuleException.RequiredField("\u5B50\u9875\u9762");
@@ -243,7 +255,7 @@ break; }
         if (entity.ChildPageOpenType is null) throw BusinessRuleException.RequiredField("PC\u7AEF\u5B50\u9875\u9762\u6253\u5F00\u65B9\u5F0F");
         await ValidateMutationAsync("1679390851298631682", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyConfigChildAsync("1679390851298631682", entity, actor, submitted, false, false, cancellationToken);
+        await NotifyConfigChildAsync("1679390851298631682", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity);
         return ConfigChildPage1679390851298631682Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -303,7 +315,7 @@ break; }
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyConfigChildAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigChild entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken)
+    private async Task NotifyConfigChildAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigChild entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.ConfigChild? originalEntity = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -346,6 +358,10 @@ break; }
                     work = null;
                 }
                 AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+                if (work is not null) await work;
+                work = null;
+                AfterSave(pageId, entity.CopyForAfterWrite(), originalEntity, actor, allFields,
+                    new HashSet<string>(submitted, StringComparer.Ordinal), cancellationToken, ref work);
             }
             if (work is not null) await work;
         }

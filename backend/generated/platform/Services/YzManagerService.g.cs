@@ -40,6 +40,14 @@ public partial class YzManagerService
     partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.YzManager entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);
     /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>
     partial void AfterDelete(string pageId, global::Metarill.Platform.Generated.Entities.YzManager entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>有旧值的保存前规则可比较旧快照，并将派生列明确加入写入集合。</summary>
+    partial void BeforeSave(global::Metarill.Platform.Generated.Entities.YzManager entity, global::Metarill.Platform.Generated.Entities.YzManager? originalEntity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
+    /// <summary>有旧值的保存后规则可比较独立快照，异步处理通过 work 返回。</summary>
+    partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.YzManager entity, global::Metarill.Platform.Generated.Entities.YzManager? originalEntity, RuntimeActor actor, bool creating, IReadOnlySet<string> writtenFields, CancellationToken cancellationToken, ref Task? work);
+    // 可选 partial 未实现时会被编译器移除，普通更新无需提前复制原行。
+    private static readonly bool HasSaveHooksWithOriginal =
+        typeof(YzManagerService).GetMethod("BeforeSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(global::Metarill.Platform.Generated.Entities.YzManager), typeof(global::Metarill.Platform.Generated.Entities.YzManager), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }, null) is not null ||
+        typeof(YzManagerService).GetMethod("AfterSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(string), typeof(global::Metarill.Platform.Generated.Entities.YzManager), typeof(global::Metarill.Platform.Generated.Entities.YzManager), typeof(RuntimeActor), typeof(bool), typeof(IReadOnlySet<string>), typeof(CancellationToken), typeof(Task).MakeByRefType() }, null) is not null;
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations6031906822946816Async(global::Metarill.Platform.Generated.Entities.YzManager entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
@@ -286,6 +294,7 @@ public partial class YzManagerService
         entity.UpdateManagerRealName = actor.AccountRealName;
         entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
         BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
         ManagerCredentialValue.RequireDigest(entity.Password);
         await ValidateRelations6031906822946816Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u7528\u6237\u540D");
@@ -305,6 +314,7 @@ public partial class YzManagerService
         await PrepareMutationAsync("6031906822946816", RecordMutationOperation.Update, actor, cancellationToken, request.Id, mutationScopeValues);
         var entity = await Scope6031906822946816(actor, parentId).Where(row => row.Id == request.Id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.YzRoleIds.IsSpecified) { entity.YzRoleIds = RoleCheckboxValue.ReadWrite(request.YzRoleIds.Value); submitted.Add("yz_role_ids"); }
@@ -335,6 +345,8 @@ public partial class YzManagerService
         entity.UpdateManagerRealName = actor.AccountRealName;
         submitted.Add("update_manager_real_name");
         BeforeSave(entity, actor, false, submitted);
+        BeforeSave(entity, originalEntity?.CopyForAfterWrite(), actor, false, submitted);
+        if (entity.Id != request.Id) throw new InvalidOperationException("保存钩子不能修改当前记录的主键。");
         if (submitted.Contains("password")) ManagerCredentialValue.RequireDigest(entity.Password);
         await ValidateRelations6031906822946816Async(entity, actor, false, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u7528\u6237\u540D");
@@ -342,7 +354,7 @@ public partial class YzManagerService
         if (entity.YzAdminTypeId is null) throw BusinessRuleException.RequiredField("\u540E\u53F0\u7C7B\u578B");
         await ValidateMutationAsync("6031906822946816", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyYzManagerAsync("6031906822946816", entity, actor, submitted, false, false, cancellationToken);
+        await NotifyYzManagerAsync("6031906822946816", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity);
         return (await ProjectRoleNames6031906822946816Async([entity], actor, "update", cancellationToken))[0];
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -403,7 +415,7 @@ public partial class YzManagerService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyYzManagerAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzManager entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken)
+    private async Task NotifyYzManagerAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzManager entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.YzManager? originalEntity = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -462,6 +474,10 @@ public partial class YzManagerService
                     work = null;
                 }
                 AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+                if (work is not null) await work;
+                work = null;
+                AfterSave(pageId, entity.CopyForAfterWrite(), originalEntity, actor, allFields,
+                    new HashSet<string>(submitted, StringComparer.Ordinal), cancellationToken, ref work);
             }
             if (work is not null) await work;
         }

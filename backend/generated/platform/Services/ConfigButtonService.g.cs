@@ -40,6 +40,14 @@ public partial class ConfigButtonService
     partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.ConfigButton entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);
     /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>
     partial void AfterDelete(string pageId, global::Metarill.Platform.Generated.Entities.ConfigButton entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>有旧值的保存前规则可比较旧快照，并将派生列明确加入写入集合。</summary>
+    partial void BeforeSave(global::Metarill.Platform.Generated.Entities.ConfigButton entity, global::Metarill.Platform.Generated.Entities.ConfigButton? originalEntity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
+    /// <summary>有旧值的保存后规则可比较独立快照，异步处理通过 work 返回。</summary>
+    partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.ConfigButton entity, global::Metarill.Platform.Generated.Entities.ConfigButton? originalEntity, RuntimeActor actor, bool creating, IReadOnlySet<string> writtenFields, CancellationToken cancellationToken, ref Task? work);
+    // 可选 partial 未实现时会被编译器移除，普通更新无需提前复制原行。
+    private static readonly bool HasSaveHooksWithOriginal =
+        typeof(ConfigButtonService).GetMethod("BeforeSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(global::Metarill.Platform.Generated.Entities.ConfigButton), typeof(global::Metarill.Platform.Generated.Entities.ConfigButton), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }, null) is not null ||
+        typeof(ConfigButtonService).GetMethod("AfterSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(string), typeof(global::Metarill.Platform.Generated.Entities.ConfigButton), typeof(global::Metarill.Platform.Generated.Entities.ConfigButton), typeof(RuntimeActor), typeof(bool), typeof(IReadOnlySet<string>), typeof(CancellationToken), typeof(Task).MakeByRefType() }, null) is not null;
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations1870796062470516738Async(global::Metarill.Platform.Generated.Entities.ConfigButton entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
@@ -216,6 +224,7 @@ break; }
         entity.UpdateManagerRealName = actor.AccountRealName;
         entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
         BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations1870796062470516738Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.ActionType is null) throw BusinessRuleException.RequiredField("\u884C\u4E3A\u7C7B\u578B");
@@ -240,6 +249,7 @@ break; }
         await PrepareMutationAsync("1870796062470516738", RecordMutationOperation.Update, actor, cancellationToken, request.Id, mutationScopeValues);
         var entity = await Scope1870796062470516738(actor, parentId).Where(row => row.Id == request.Id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.ActionType.IsSpecified) { entity.ActionType = request.ActionType.Value; submitted.Add("action_type"); }
@@ -265,6 +275,8 @@ break; }
         entity.UpdateManagerRealName = actor.AccountRealName;
         submitted.Add("update_manager_real_name");
         BeforeSave(entity, actor, false, submitted);
+        BeforeSave(entity, originalEntity?.CopyForAfterWrite(), actor, false, submitted);
+        if (entity.Id != request.Id) throw new InvalidOperationException("保存钩子不能修改当前记录的主键。");
         await ValidateRelations1870796062470516738Async(entity, actor, false, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.ActionType is null) throw BusinessRuleException.RequiredField("\u884C\u4E3A\u7C7B\u578B");
@@ -277,7 +289,7 @@ break; }
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
         await ValidateMutationAsync("1870796062470516738", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyConfigButtonAsync("1870796062470516738", entity, actor, submitted, false, false, cancellationToken);
+        await NotifyConfigButtonAsync("1870796062470516738", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity);
         return ConfigButtonPage1870796062470516738Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -347,6 +359,7 @@ break; }
         entity.UpdateManagerRealName = actor.AccountRealName;
         entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
         BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations1870796062470516738Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.ActionType is null) throw BusinessRuleException.RequiredField("\u884C\u4E3A\u7C7B\u578B");
@@ -535,6 +548,7 @@ break; }
         if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException("当前页面要求 parentId。");
         entity.ConfigPageId = long.Parse(parentId, CultureInfo.InvariantCulture);
         BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations7097193256583168Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.ActionType is null) throw BusinessRuleException.RequiredField("\u884C\u4E3A\u7C7B\u578B");
@@ -558,6 +572,7 @@ break; }
         await PrepareMutationAsync("7097193256583168", RecordMutationOperation.Update, actor, cancellationToken, request.Id, mutationScopeValues);
         var entity = await Scope7097193256583168(actor, parentId).Where(row => row.Id == request.Id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.ActionType.IsSpecified) { entity.ActionType = request.ActionType.Value; submitted.Add("action_type"); }
@@ -582,6 +597,8 @@ break; }
         entity.UpdateManagerRealName = actor.AccountRealName;
         submitted.Add("update_manager_real_name");
         BeforeSave(entity, actor, false, submitted);
+        BeforeSave(entity, originalEntity?.CopyForAfterWrite(), actor, false, submitted);
+        if (entity.Id != request.Id) throw new InvalidOperationException("保存钩子不能修改当前记录的主键。");
         await ValidateRelations7097193256583168Async(entity, actor, false, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.ActionType is null) throw BusinessRuleException.RequiredField("\u884C\u4E3A\u7C7B\u578B");
@@ -594,7 +611,7 @@ break; }
         if (entity.ConfigPageId != long.Parse(parentId!, CultureInfo.InvariantCulture)) throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("7097193256583168", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyConfigButtonAsync("7097193256583168", entity, actor, submitted, false, false, cancellationToken);
+        await NotifyConfigButtonAsync("7097193256583168", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity);
         return ConfigButtonPage7097193256583168Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -664,6 +681,7 @@ break; }
         entity.UpdateManagerRealName = actor.AccountRealName;
         entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
         BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations7097193256583168Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.ActionType is null) throw BusinessRuleException.RequiredField("\u884C\u4E3A\u7C7B\u578B");
@@ -710,7 +728,7 @@ break; }
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyConfigButtonAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigButton entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken)
+    private async Task NotifyConfigButtonAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigButton entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.ConfigButton? originalEntity = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -766,6 +784,10 @@ break; }
                     work = null;
                 }
                 AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+                if (work is not null) await work;
+                work = null;
+                AfterSave(pageId, entity.CopyForAfterWrite(), originalEntity, actor, allFields,
+                    new HashSet<string>(submitted, StringComparer.Ordinal), cancellationToken, ref work);
             }
             if (work is not null) await work;
         }

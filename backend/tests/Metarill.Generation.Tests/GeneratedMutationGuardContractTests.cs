@@ -124,6 +124,94 @@ public sealed class GeneratedMutationGuardContractTests(GeneratedMutationGuardFi
             Assert.Equal(operation == RecordMutationOperation.Copy ? "原名称" : "持久名称", result?.GetType().GetProperty("Name")!.GetValue(result));
     }
 
+    /// <summary>保存前后用独立的旧值，并验证显式清空和手写派生字段进入实际写集合。</summary>
+    [Theory]
+    [InlineData(RecordMutationOperation.Create)]
+    [InlineData(RecordMutationOperation.Update)]
+    [InlineData(RecordMutationOperation.Copy)]
+    public async Task Save_hooks_can_compare_the_locked_original_without_mutating_it(RecordMutationOperation operation)
+    {
+        using var run = fixture.Run();
+        byte[] storedPayload = [7, 8];
+        run.SeedRow = row => row.GetType().GetProperty("Payload")!.SetValue(row, storedPayload);
+        var observer = new Observer(run);
+        var service = run.Service([], [observer]);
+        var updated = operation == RecordMutationOperation.Update;
+        DbTransaction? transaction = null;
+        var calls = new List<string>();
+
+        void VerifyOriginal(object? original, bool creating)
+        {
+            Assert.Equal(!updated, creating);
+            if (!updated)
+            {
+                Assert.Null(original);
+                return;
+            }
+            Assert.NotNull(original);
+            Assert.Equal("原名称", original.GetType().GetProperty("Name")!.GetValue(original));
+            Assert.Equal(90L, original.GetType().GetProperty("YzAdminTypeId")!.GetValue(original));
+            Assert.Equal(new byte[] { 7, 8 }, (byte[])original.GetType().GetProperty("Payload")!.GetValue(original)!);
+        }
+
+        void Before(object entity, object? original, bool creating, ISet<string> fields)
+        {
+            VerifyOriginal(original, creating);
+            transaction = Assert.IsAssignableFrom<DbTransaction>(run.Session.CurrentTransaction);
+            Assert.DoesNotContain(run.Trace, item => item.StartsWith("write:", StringComparison.Ordinal));
+            calls.Add("before");
+            if (original is null) return;
+            Assert.Null(entity.GetType().GetProperty("YzAdminTypeId")!.GetValue(entity));
+            Assert.Contains("yz_admin_type_id", fields);
+            Assert.DoesNotContain("payload", fields);
+            original.GetType().GetProperty("Name")!.SetValue(original, "不能污染随后读到的旧名称");
+            ((byte[])original.GetType().GetProperty("Payload")!.GetValue(original)!)[0] = 99;
+            entity.GetType().GetProperty("IsSuper")!.SetValue(entity, 1);
+            fields.Add("is_super");
+        }
+
+        async Task After(object entity, object? original, bool creating, IReadOnlySet<string> fields)
+        {
+            await Task.Yield();
+            Assert.Same(transaction, run.Session.CurrentTransaction);
+            VerifyOriginal(original, creating);
+            Assert.Contains(run.Trace, item => item.StartsWith("write:", StringComparison.Ordinal));
+            Assert.DoesNotContain("observer", run.Trace);
+            calls.Add("after");
+            if (!updated) return;
+            Assert.Equal(new[] { "is_super", "name", "yz_admin_type_id" }, fields.Order(StringComparer.Ordinal));
+            Assert.Equal(1, entity.GetType().GetProperty("IsSuper")!.GetValue(entity));
+            Assert.Equal("修改后的名称", entity.GetType().GetProperty("Name")!.GetValue(entity));
+            ((byte[])entity.GetType().GetProperty("Payload")!.GetValue(entity)!)[0] = 100;
+        }
+
+        service.GetType().GetProperty("BeforeSaveProbe")!.SetValue(service,
+            (Action<object, object?, bool, ISet<string>>)Before);
+        service.GetType().GetProperty("AfterSaveProbe")!.SetValue(service,
+            (Func<object, object?, bool, IReadOnlySet<string>, Task>)After);
+        var request = run.Request(operation, "{\"id\":1,\"name\":\"修改后的名称\",\"yzAdminTypeId\":null}");
+        await run.Invoke(service, operation, request);
+        Assert.Equal(new[] { "before", "after" }, calls);
+        Assert.Same(transaction, observer.Transaction);
+        Assert.Equal(new byte[] { 7, 8 }, storedPayload);
+        Assert.Equal("commit", run.Trace[^1]);
+    }
+
+    [Fact]
+    public async Task Save_hook_cannot_redirect_the_locked_update_to_another_id()
+    {
+        using var run = fixture.Run();
+        var service = run.Service([]);
+        service.GetType().GetProperty("BeforeSaveProbe")!.SetValue(service,
+            (Action<object, object?, bool, ISet<string>>)((entity, _, _, _) =>
+                entity.GetType().GetProperty("Id")!.SetValue(entity, 2L)));
+        var request = run.Request(RecordMutationOperation.Update, "{\"id\":1,\"name\":\"新名称\"}");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => run.Invoke(service, RecordMutationOperation.Update, request));
+        Assert.Contains("read:ForUpdate", run.Trace);
+        Assert.DoesNotContain("write:Update", run.Trace);
+        Assert.Equal("rollback", run.Trace[^1]);
+    }
+
     /// <summary>第二行保存后失败，原批次前一行的观察者虽已运行，所有写入仍由外层事务回滚。</summary>
     [Fact]
     public async Task Post_save_failure_rolls_back_the_whole_import_before_commit()
@@ -228,6 +316,7 @@ public sealed class GeneratedMutationGuardFixture : IAsyncLifetime
             catalog.ConfigColumns.Add(new() { Id = item.Item1, ConfigTableId = "1", ColumnName = item.Item2, LogicalType = item.Item3, Name = item.Item2 });
             catalog.ConfigPageColumns.Add(new() { Id = "1" + item.Item1, ConfigPageId = "101", ConfigColumnId = item.Item1, IsEdit = 1, IsShow = 1 });
         }
+        catalog.ConfigColumns.Add(new() { Id = "20", ConfigTableId = "1", ColumnName = "payload", Name = "二进制", LogicalType = "binary", ColumnType = "blob", ColumnLength = "4" });
         catalog.ConfigPages.Single().IsCopy = 1; catalog.ConfigPages.Single().IsImport = 1;
         new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.GuardContract");
         var generated = await File.ReadAllTextAsync(Path.Combine(directory, "generated/Services/CustomerService.g.cs"));
@@ -239,14 +328,20 @@ namespace Example.GuardContract.Generated.Services;
 public partial class CustomerService
 {
     public Func<string, object, Task>? AfterWriteProbe { get; set; }
+    public Action<object, object?, bool, ISet<string>>? BeforeSaveProbe { get; set; }
+    public Func<object, object?, bool, IReadOnlySet<string>, Task>? AfterSaveProbe { get; set; }
 
     // 测试专属手写规则，验证守卫拿到归一化后的值而非客户端原文。
     partial void BeforeSave(Customer entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
     { if (entity.Name == "手写归一") { entity.YzAdminTypeId = 88; submittedFields.Add("yz_admin_type_id"); } }
+    partial void BeforeSave(Customer entity, Customer? originalEntity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
+        => BeforeSaveProbe?.Invoke(entity, originalEntity, creating, submittedFields);
     partial void AfterAdd(string pageId, Customer entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work)
         => work = AfterWriteProbe?.Invoke("add", entity);
     partial void AfterSave(string pageId, Customer entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work)
         => work = AfterWriteProbe?.Invoke("save", entity);
+    partial void AfterSave(string pageId, Customer entity, Customer? originalEntity, RuntimeActor actor, bool creating, IReadOnlySet<string> writtenFields, CancellationToken cancellationToken, ref Task? work)
+        => work = AfterSaveProbe?.Invoke(entity, originalEntity, creating, writtenFields);
     partial void AfterDelete(string pageId, Customer entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work)
         => work = AfterWriteProbe?.Invoke("delete", entity);
 }

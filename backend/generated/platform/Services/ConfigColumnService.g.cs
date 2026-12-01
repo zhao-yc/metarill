@@ -40,6 +40,14 @@ public partial class ConfigColumnService
     partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.ConfigColumn entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);
     /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>
     partial void AfterDelete(string pageId, global::Metarill.Platform.Generated.Entities.ConfigColumn entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>有旧值的保存前规则可比较旧快照，并将派生列明确加入写入集合。</summary>
+    partial void BeforeSave(global::Metarill.Platform.Generated.Entities.ConfigColumn entity, global::Metarill.Platform.Generated.Entities.ConfigColumn? originalEntity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
+    /// <summary>有旧值的保存后规则可比较独立快照，异步处理通过 work 返回。</summary>
+    partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.ConfigColumn entity, global::Metarill.Platform.Generated.Entities.ConfigColumn? originalEntity, RuntimeActor actor, bool creating, IReadOnlySet<string> writtenFields, CancellationToken cancellationToken, ref Task? work);
+    // 可选 partial 未实现时会被编译器移除，普通更新无需提前复制原行。
+    private static readonly bool HasSaveHooksWithOriginal =
+        typeof(ConfigColumnService).GetMethod("BeforeSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(global::Metarill.Platform.Generated.Entities.ConfigColumn), typeof(global::Metarill.Platform.Generated.Entities.ConfigColumn), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }, null) is not null ||
+        typeof(ConfigColumnService).GetMethod("AfterSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(string), typeof(global::Metarill.Platform.Generated.Entities.ConfigColumn), typeof(global::Metarill.Platform.Generated.Entities.ConfigColumn), typeof(RuntimeActor), typeof(bool), typeof(IReadOnlySet<string>), typeof(CancellationToken), typeof(Task).MakeByRefType() }, null) is not null;
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations6217715532627968Async(global::Metarill.Platform.Generated.Entities.ConfigColumn entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
@@ -302,6 +310,7 @@ public partial class ConfigColumnService
         if(businessButtonId is not null)await ValidateParents6217715532627968Async(parentId,actor,cancellationToken);
         var entity = await (businessButtonId is null ? Scope6217715532627968(actor, parentId).Where(row => row.Id == request.Id).ForUpdate() : ButtonRecordQuery6217715532627968(request.Id,parentId,businessButtonId,actor,true)).FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         // 固定平台旧空物理类型仅兼容未编辑类型的局部更新。
         var originalColumnPhysicalType = entity.ColumnType;
         var originalColumnLogicalType = entity.LogicalType;
@@ -361,6 +370,8 @@ public partial class ConfigColumnService
         entity.UpdateManagerRealName = actor.AccountRealName;
         submitted.Add("update_manager_real_name");
         BeforeSave(entity, actor, false, submitted);
+        BeforeSave(entity, originalEntity?.CopyForAfterWrite(), actor, false, submitted);
+        if (entity.Id != request.Id) throw new InvalidOperationException("保存钩子不能修改当前记录的主键。");
         await ValidateRelations6217715532627968Async(entity, actor, false, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if ((string.IsNullOrWhiteSpace(entity.ColumnType)) && !(Metarill.Core.Metadata.MetadataColumnTypePolicy.CanPreserveLegacyEmptyPhysical(originalColumnPhysicalType, originalColumnLogicalType, submitted.Contains("column_type"), submitted.Contains("logical_type"), entity.ColumnType, entity.LogicalType))) throw BusinessRuleException.RequiredField("\u6570\u636E\u7C7B\u578B");
@@ -378,7 +389,7 @@ public partial class ConfigColumnService
         await ValidateMutationAsync("6217715532627968", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent6217715532627968Async(request.Id,businessButtonId,actor,cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyConfigColumnAsync("6217715532627968", entity, actor, submitted, false, false, cancellationToken, businessButtonId);
+        await NotifyConfigColumnAsync("6217715532627968", entity, actor, submitted, false, false, cancellationToken, businessButtonId, originalEntity: originalEntity);
         return ConfigColumnPage6217715532627968Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -449,7 +460,7 @@ public partial class ConfigColumnService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyConfigColumnAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigColumn entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, string? businessButtonId = null)
+    private async Task NotifyConfigColumnAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigColumn entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, string? businessButtonId = null, global::Metarill.Platform.Generated.Entities.ConfigColumn? originalEntity = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -537,6 +548,10 @@ public partial class ConfigColumnService
                     work = null;
                 }
                 AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+                if (work is not null) await work;
+                work = null;
+                AfterSave(pageId, entity.CopyForAfterWrite(), originalEntity, actor, allFields,
+                    new HashSet<string>(submitted, StringComparer.Ordinal), cancellationToken, ref work);
             }
             if (work is not null) await work;
         }

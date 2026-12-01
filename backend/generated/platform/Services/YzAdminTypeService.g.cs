@@ -40,6 +40,14 @@ public partial class YzAdminTypeService
     partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);
     /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>
     partial void AfterDelete(string pageId, global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>有旧值的保存前规则可比较旧快照，并将派生列明确加入写入集合。</summary>
+    partial void BeforeSave(global::Metarill.Platform.Generated.Entities.YzAdminType entity, global::Metarill.Platform.Generated.Entities.YzAdminType? originalEntity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
+    /// <summary>有旧值的保存后规则可比较独立快照，异步处理通过 work 返回。</summary>
+    partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.YzAdminType entity, global::Metarill.Platform.Generated.Entities.YzAdminType? originalEntity, RuntimeActor actor, bool creating, IReadOnlySet<string> writtenFields, CancellationToken cancellationToken, ref Task? work);
+    // 可选 partial 未实现时会被编译器移除，普通更新无需提前复制原行。
+    private static readonly bool HasSaveHooksWithOriginal =
+        typeof(YzAdminTypeService).GetMethod("BeforeSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(global::Metarill.Platform.Generated.Entities.YzAdminType), typeof(global::Metarill.Platform.Generated.Entities.YzAdminType), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }, null) is not null ||
+        typeof(YzAdminTypeService).GetMethod("AfterSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(string), typeof(global::Metarill.Platform.Generated.Entities.YzAdminType), typeof(global::Metarill.Platform.Generated.Entities.YzAdminType), typeof(RuntimeActor), typeof(bool), typeof(IReadOnlySet<string>), typeof(CancellationToken), typeof(Task).MakeByRefType() }, null) is not null;
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations1696799309006348290Async(global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
@@ -175,6 +183,7 @@ public partial class YzAdminTypeService
         entity.InsertManagerRealName = actor.AccountRealName;
         entity.UpdateManagerRealName = actor.AccountRealName;
         BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations1696799309006348290Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.UserName is { Length: > 50 }) throw new ArgumentException("\u7528\u6237\u540D\u957F\u5EA6\u4E0D\u80FD\u8D85\u8FC750\u4E2A\u5B57\u7B26\u3002");
@@ -205,6 +214,7 @@ public partial class YzAdminTypeService
         if(businessButtonId is not null)await RequireButtonCurrent1696799309006348290Async(request.Id,businessButtonId,actor,cancellationToken);
         var entity = await (businessButtonId is null ? Scope1696799309006348290(actor, parentId).Where(row => row.Id == request.Id).ForUpdate() : ButtonRecordQuery1696799309006348290(request.Id,parentId,businessButtonId,actor,true)).FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.UserName.IsSpecified) { entity.UserName = request.UserName.Value; submitted.Add("user_name"); }
@@ -218,6 +228,8 @@ public partial class YzAdminTypeService
         entity.UpdateManagerRealName = actor.AccountRealName;
         submitted.Add("update_manager_real_name");
         BeforeSave(entity, actor, false, submitted);
+        BeforeSave(entity, originalEntity?.CopyForAfterWrite(), actor, false, submitted);
+        if (entity.Id != request.Id) throw new InvalidOperationException("保存钩子不能修改当前记录的主键。");
         await ValidateRelations1696799309006348290Async(entity, actor, false, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (submitted.Contains("user_name") && entity.UserName is { Length: > 50 }) throw new ArgumentException("\u7528\u6237\u540D\u957F\u5EA6\u4E0D\u80FD\u8D85\u8FC750\u4E2A\u5B57\u7B26\u3002");
@@ -226,7 +238,7 @@ public partial class YzAdminTypeService
         await ValidateMutationAsync("1696799309006348290", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent1696799309006348290Async(request.Id,businessButtonId,actor,cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyYzAdminTypeAsync("1696799309006348290", entity, actor, submitted, false, false, cancellationToken, businessButtonId);
+        await NotifyYzAdminTypeAsync("1696799309006348290", entity, actor, submitted, false, false, cancellationToken, businessButtonId, originalEntity: originalEntity);
         return YzAdminTypePage1696799309006348290Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -287,7 +299,7 @@ public partial class YzAdminTypeService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyYzAdminTypeAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, string? businessButtonId = null)
+    private async Task NotifyYzAdminTypeAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, string? businessButtonId = null, global::Metarill.Platform.Generated.Entities.YzAdminType? originalEntity = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -328,6 +340,10 @@ public partial class YzAdminTypeService
                     work = null;
                 }
                 AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+                if (work is not null) await work;
+                work = null;
+                AfterSave(pageId, entity.CopyForAfterWrite(), originalEntity, actor, allFields,
+                    new HashSet<string>(submitted, StringComparer.Ordinal), cancellationToken, ref work);
             }
             if (work is not null) await work;
         }

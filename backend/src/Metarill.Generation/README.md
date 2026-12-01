@@ -65,6 +65,12 @@ B969 在生成 Controller 中验证了未授权和未找到记录、主键修改
 
 B970 的 31 项定向回归覆盖真实生成 Service 的执行顺序、异步等待、回执隔离、Excel 第二行失败后的整批回滚和二进制字段兼容。CLI 和 API 严格编译通过，平台与示例 215 个文件两轮生成逐字相同。专项 MySQL 实库待验。
 
+### 保存前后的旧记录
+
+手写 Service 可以为 `BeforeSave` 和 `AfterSave` 选择带 `originalEntity` 的 partial 重载。普通修改、业务按钮修改及标准 Excel 覆盖都从当前事务内经过授权并锁定的行取旧值。新增、复制及标准 Excel 追加的 `originalEntity` 为 `null`。同一 Service 同时实现两种签名时，先调用原签名。
+
+保存前可以修改当前待写实体，并用 `submittedFields` 明确追加需要落库的列。原记录的主键保持固定。保存后收到独立的新旧实体副本和本次纳入写入的列集合，`work` 仍由 Service 在同一事务中等待。旧值快照独立于待写实体，保存前后各自使用的副本也相互独立，包含可变二进制列。
+
 页级DTO/VO、Mapper、Controller保留`sealed`，`partial`只拆分同一个类型；手写文件不要重复生成属性、基类或主构造函数。Mapper/Controller的主构造函数仍仅由生成文件声明，其他分部可访问其参数及生成的private成员。Controller辅助方法加`[NonAction]`，公开业务动作仍需明确路由和权限；DTO/VO扩展属性会影响JSON协议，辅助值按需使用`[JsonIgnore]`，实体非持久化属性需明确`[Column(IsIgnore=true)]`。不通过手改生成属性调整数据库或标准接口。
 
 已生成工程跟进时更新生成器、重新生成并编译；无需SQL迁移或元数据回填。公开完整包的其他能力门槛不因partial声明解除。

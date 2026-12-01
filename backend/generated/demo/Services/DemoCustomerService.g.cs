@@ -40,6 +40,14 @@ public partial class DemoCustomerService
     partial void AfterSave(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);
     /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>
     partial void AfterDelete(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>有旧值的保存前规则可比较旧快照，并将派生列明确加入写入集合。</summary>
+    partial void BeforeSave(global::Metarill.Demo.Generated.Entities.DemoCustomer entity, global::Metarill.Demo.Generated.Entities.DemoCustomer? originalEntity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
+    /// <summary>有旧值的保存后规则可比较独立快照，异步处理通过 work 返回。</summary>
+    partial void AfterSave(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, global::Metarill.Demo.Generated.Entities.DemoCustomer? originalEntity, RuntimeActor actor, bool creating, IReadOnlySet<string> writtenFields, CancellationToken cancellationToken, ref Task? work);
+    // 可选 partial 未实现时会被编译器移除，普通更新无需提前复制原行。
+    private static readonly bool HasSaveHooksWithOriginal =
+        typeof(DemoCustomerService).GetMethod("BeforeSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(global::Metarill.Demo.Generated.Entities.DemoCustomer), typeof(global::Metarill.Demo.Generated.Entities.DemoCustomer), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }, null) is not null ||
+        typeof(DemoCustomerService).GetMethod("AfterSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(string), typeof(global::Metarill.Demo.Generated.Entities.DemoCustomer), typeof(global::Metarill.Demo.Generated.Entities.DemoCustomer), typeof(RuntimeActor), typeof(bool), typeof(IReadOnlySet<string>), typeof(CancellationToken), typeof(Task).MakeByRefType() }, null) is not null;
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations2200000000000100020Async(global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
@@ -321,6 +329,7 @@ public partial class DemoCustomerService
         entity.UpdateManagerRealName = actor.AccountRealName;
         entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
         BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations2200000000000100020Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
@@ -337,6 +346,7 @@ public partial class DemoCustomerService
         await PrepareMutationAsync("2200000000000100020", RecordMutationOperation.Update, actor, cancellationToken, request.Id, mutationScopeValues);
         var entity = await Scope2200000000000100020(actor, parentId).Where(row => row.Id == request.Id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.Notes.IsSpecified) { entity.Notes = request.Notes.Value; submitted.Add("notes"); }
@@ -349,11 +359,13 @@ public partial class DemoCustomerService
         entity.UpdateManagerRealName = actor.AccountRealName;
         submitted.Add("update_manager_real_name");
         BeforeSave(entity, actor, false, submitted);
+        BeforeSave(entity, originalEntity?.CopyForAfterWrite(), actor, false, submitted);
+        if (entity.Id != request.Id) throw new InvalidOperationException("保存钩子不能修改当前记录的主键。");
         await ValidateRelations2200000000000100020Async(entity, actor, false, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, false, cancellationToken);
+        await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity);
         return DemoCustomerPage2200000000000100020Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -407,6 +419,7 @@ public partial class DemoCustomerService
         entity.UpdateManagerRealName = actor.AccountRealName;
         entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
         BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations2200000000000100020Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
@@ -443,7 +456,7 @@ public partial class DemoCustomerService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyDemoCustomerAsync(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken)
+    private async Task NotifyDemoCustomerAsync(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Demo.Generated.Entities.DemoCustomer? originalEntity = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -482,6 +495,10 @@ public partial class DemoCustomerService
                     work = null;
                 }
                 AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+                if (work is not null) await work;
+                work = null;
+                AfterSave(pageId, entity.CopyForAfterWrite(), originalEntity, actor, allFields,
+                    new HashSet<string>(submitted, StringComparer.Ordinal), cancellationToken, ref work);
             }
             if (work is not null) await work;
         }
