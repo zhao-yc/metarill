@@ -262,6 +262,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var scalarLabel=storage[target.Id].IsPhysical(value)
                 ?MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id],
                     publishedGlobalCheckbox:dictionaryPage is not null)||
+                    global&&!checkbox&&dictionaryPage is not null&&
+                    GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,dictionaryPage)||
                     global&&GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,storage[target.Id],target,value)
                 :MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage[target.Id]);
             if(value.LogicalType!="string"&&!scalarLabel)throw new NotSupportedException("多值派生名称类型未支持。");

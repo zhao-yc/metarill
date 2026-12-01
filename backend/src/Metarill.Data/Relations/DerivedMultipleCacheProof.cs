@@ -104,8 +104,14 @@ internal static class DerivedMultipleCacheProof
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var scoped=sharedPage??MySqlNonRedundantReadCompiler.MultiTargetLogicalPage(catalog,target,foreign);
+        // 无附加过滤的全局字典也有固定发布页，标量回填须用同一个显示证明。
+        if(scoped is null&&foreign.ControlKind=="MultiSelectPage"&&GlobalCrossTableTarget.Declared(target)&&
+            Metarill.Core.Contracts.MultiValueLabel.IsTyped(value.LogicalType))
+            scoped=GlobalMultipleRelationTarget.RequireCachedName(catalog,source,foreign,target,value).Page;
         var typed=scoped is not null&&storage.IsPhysical(value)
-            ?MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,storage,publishedGlobalCheckbox:true)
+            ?MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,storage,publishedGlobalCheckbox:true)||
+                foreign.ControlKind=="MultiSelectPage"&&
+                GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,scoped)
             :MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage);
         if(value.LogicalType!="string"&&!typed)throw Invalid();
         // 验证也读取与实际名称副本相同的固定页及联接条件。

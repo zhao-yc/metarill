@@ -292,6 +292,17 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         VerifyPublishedGlobalMultiselect(1,targetStorage,false,"string",globalSource:true,projectScoped:projectScoped,
             accountField:accountField,shortName:"short_caption");
 
+    /// <summary>原多选与复选一样允许实际发布字典用物理标量或简称显示已选记录。</summary>
+    [Theory]
+    [InlineData(0,1,"int64","int64",null,false)]
+    [InlineData(0,0,"string","date","store_id",true)]
+    [InlineData(1,1,"string","time","merchant_id",false)]
+    [InlineData(1,0,"int64","decimal",null,true)]
+    public Task Published_global_multiselect_keeps_scalar_and_text_display(int mode,int targetStorage,string projectType,
+        string labelType,string? accountField,bool exact)=>
+        VerifyPublishedGlobalMultiselect(mode,targetStorage,false,projectType,globalSource:true,projectScoped:accountField is not null,
+            accountField:accountField,exact:exact,shortName:"short_caption",labelType:labelType);
+
     /// <summary>无父级精确字典按请求授权选择，持久化的两份名称按业务行归属传播和回填。</summary>
     [Theory]
     [InlineData("int64",false,null,true)]
@@ -332,12 +343,15 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
     /// <summary>从实际生成程序集核对名称、关联选档、项目隔离和数据维护计划。</summary>
     private static async Task VerifyPublishedGlobalMultiselect(int mode,int targetStorage,bool derivedName,string? projectType,
         bool unfiltered=false,bool globalSource=false,bool projectScoped=false,string? accountField=null,
-        bool exact=false,bool alternateDictionary=false,string? shortName=null,bool dictionaryProjectColumn=true)
+        bool exact=false,bool alternateDictionary=false,string? shortName=null,bool dictionaryProjectColumn=true,
+        string? labelType=null)
     {
         const string application="Example.GlobalTextDictionary";
         var names=derivedName?"global_source_global_target_names":"global_source_captions";
         var catalog=derivedName?GlobalMultipleDerivedTargetGenerationTests.Catalog(mode,false,"string"):PhysicalLabelCatalog(mode,false);
         catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=targetStorage;
+        if(labelType is not null)
+            catalog.ConfigColumns.Single(column=>column.ConfigTableId=="1"&&column.ColumnName=="caption").LogicalType=labelType;
         // 同一固定字典由原多选使用。独立复选不参与此样本，以免其发布逻辑替多选保留页面。
         catalog.ConfigColumns.RemoveAll(column=>column.Id is "38" or "40");
         catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId is "38" or "40");
@@ -690,11 +704,20 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 var predicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
                     alternate.GetType().GetProperty("ArrayNamePredicates",hidden)!.GetValue(alternate));
                 Assert.Contains(labelSql,predicates[names]);
-                var lookup=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(service.GetField("MultiDerivedPlan31_34",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
-                Assert.Contains(shortName,lookup.OutputTypes.Keys);
-                if(accountField is not null)
-                    _=BindDictionaryAccount(lookup,catalog,accountField);
-                Assert.Contains("new(\""+shortName+"\",FixedReadComparison.Equal",serviceCode);
+                if(fixedLookup||exact)
+                {
+                    var lookup=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                        service.GetField("MultiDerivedPlan31_34",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+                    Assert.Contains(shortName,lookup.OutputTypes.Keys);
+                    if(accountField is not null)
+                        _=BindDictionaryAccount(lookup,catalog,accountField);
+                    Assert.Contains("new(\""+shortName+"\",FixedReadComparison.Equal",serviceCode);
+                }
+                else
+                {
+                    // 纯物理字典沿原强类型查询锁定，比较列取当前页面选择的显示字段。
+                    Assert.Contains("query=query.Where(row=>row."+GenerationModel.Pascal(shortName)+"==name);",serviceCode);
+                }
                 var detail=await File.ReadAllTextAsync(Path.Combine(output,"frontend/pages/yzp/cached_consumer-detail-31.vue"));
                 Assert.Contains(shortName=="short_caption"?"selected-name-field=\"shortCaption\"":"selected-name-field=\"globalTargetName\"",detail);
                 Assert.Contains("selectedNames=\"entity.globalSourceCaptions\"",detail);

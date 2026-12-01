@@ -111,7 +111,10 @@ public sealed class RelationMutationPlan
             var storage=MetadataStoragePolicy.ForTable(catalog,source);var targetStorage=MetadataStoragePolicy.ForTable(catalog,target);
             if(!storage.IsPhysical(foreign)||Enabled(foreign)||!storage.IsPhysical(cache)||cache.IsVirtualColumn!=0||!targetStorage.IsPhysical(value)||value.IsVirtualColumn!=0)throw new InvalidOperationException("传播只写已声明物理缓存，关系ID与目标值不能虚构。");
             var typedCache=definition.Multiple&&GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,targetStorage,target,value);
-            var scalarLabel=definition.Multiple&&(typedCache||MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,targetStorage));
+            var scalarLabel=definition.Multiple&&(typedCache||MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,targetStorage)||
+                foreign.ControlKind=="MultiSelectPage"&&GlobalCrossTableTarget.Declared(target)&&MultiValueLabel.IsTyped(value.LogicalType)&&
+                GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,
+                    GlobalMultipleRelationTarget.RequireCachedName(catalog,source,foreign,target,value).Page));
             if(value.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase"||foreign.LogicalType is not("string" or "int64"))
                 throw new InvalidOperationException("传播缓存与目标值类型不一致。");
             if(target.TableName=="yz_manager"&&value.ColumnName is "password" or "salt" or "old_password")throw new InvalidOperationException("账号凭据不能成为名称传播值。");

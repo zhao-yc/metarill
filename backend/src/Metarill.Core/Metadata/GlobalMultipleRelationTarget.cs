@@ -77,7 +77,12 @@ public static class GlobalMultipleRelationTarget
     /// <summary>冗余字典的页级标量只能取实际发布页开放的物理列，联接缓存继续走原证明。</summary>
     public static bool IsPublishedStoredCheckboxScalar(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,
         PageMetadata page) =>
-        target.IsRongyu==1&&GlobalCrossTableTarget.Declared(target)&&
+        target.IsRongyu==1&&IsPublishedPhysicalMultiScalar(catalog,target,value,page);
+
+    /// <summary>只验证实际字典页开放的物理显示字段，字典记录范围仍由各入口单独证明。</summary>
+    public static bool IsPublishedPhysicalMultiScalar(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,
+        PageMetadata page) =>
+        target.IsRongyu is (0 or 1)&&GlobalCrossTableTarget.Declared(target)&&
         page.ConfigTableId==target.Id&&catalog.ConfigPages.Contains(page)&&
         value.ColumnName!="id"&&Contracts.MultiValueLabel.IsTyped(value.LogicalType)&&
         GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,target),target,value)&&
@@ -380,6 +385,7 @@ public static class GlobalMultipleRelationTarget
         var scalarLabel=name is not null&&(MultiNameStorageColumns.IsPhysicalScalarLabel(owner,foreign,target,name,physical,
                 publishedGlobalCheckbox:checkbox&&(joinedFields.Count>0||physicalParentPage))||
             storedScalarNames&&IsPublishedStoredCheckboxScalar(catalog,target,name,page)||
+            !checkbox&&IsPublishedPhysicalMultiScalar(catalog,target,name,page)||
             MultiNameStorageColumns.IsDerivedScalarLabel(target,name,physical)||
             GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,physical,target,name));
         // 逻辑层名必须来自该全局候选自身的固定级联，实际路径和可见性由数据层完成证明。

@@ -909,6 +909,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var storedExactMulti=table.IsRongyu==0&&target.IsRongyu==1&&relation.ControlKind=="MultiSelectPage";
             PageMetadata? publishedPage=null;
             PageMetadata? sharedCheckboxPage=null;
+            var publishedMultiScalar=false;
             if(global)
             {
                 if(checkboxPageId is {} sharedPage)
@@ -922,8 +923,10 @@ public static partial class MySqlNonRedundantReadCompiler
                     // 只读取表级关系或实际来源页证明的显示字段。
                     if(proof.Name.ColumnName!=display)
                         throw new NotSupportedException("全局多值显示必须与固定名称声明一致。");
+                    publishedMultiScalar=relation.ControlKind=="MultiSelectPage"&&
+                        GlobalMultipleRelationTarget.IsPublishedPhysicalMultiScalar(catalog,target,value,proof.Page);
                     // 名称副本的读取、筛选及回填使用同一发布候选范围。
-                    if(HasGlobalRowProject(target)||typedCache||!string.IsNullOrWhiteSpace(proof.Page.WhereSql)||
+                    if(HasGlobalRowProject(target)||typedCache||publishedMultiScalar||!string.IsNullOrWhiteSpace(proof.Page.WhereSql)||
                         storedExactMulti&&GlobalCrossTableTarget.DeclaresExactMulti(target,proof.Page))
                         publishedPage=proof.Page;
                 }
@@ -945,7 +948,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(control is not null||selectedScope is not null||!storage[target.Id].IsPhysical(value))
                 return DerivedMultiDisplay(table,owner,relation,target,value,publishedPage,selectedScope,namePage,sourcePage,control,
                     sharedCheckbox:checkboxPageId is not null);
-            var scalarLabel=typedCache||MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id]);
+            var scalarLabel=typedCache||publishedMultiScalar||MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id]);
             if(value.LogicalType!="string"&&!scalarLabel)throw new NotSupportedException("多值物理名称类型未支持。");
             Use(table,relation);
             if(scalarLabel||global&&checkboxPageId is not null)Use(target,value);
