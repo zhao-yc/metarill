@@ -5,6 +5,7 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Platform.Generated.DTOs;
 using Metarill.Platform.Generated.Services;
+using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Security;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -68,7 +69,16 @@ public sealed partial class ConfigurationMetadataMcpTools
         });
 
     /// <summary>真实网页登录身份与页面动作授权都通过后，才进入同一生成服务事务。</summary>
-    private static async Task<CallToolResult> WriteTable(string operation, string message, HttpRuntimeAuthorization auth,
+    private static Task<CallToolResult> WriteTable(string operation, string message, HttpRuntimeAuthorization auth,
+        ILogger logger, Func<RuntimeActor, Task<object>> write) =>
+        WriteMetadata("表", message, auth, logger, actor =>
+        {
+            auth.RequirePagePermission(TableConfigurationPage, operation);
+            return write(actor);
+        });
+
+    /// <summary>等待保存事务结束，再报告明确拒绝或需要回读确认的结果。</summary>
+    private static async Task<CallToolResult> WriteMetadata(string resource, string message, HttpRuntimeAuthorization auth,
         ILogger logger, Func<RuntimeActor, Task<object>> write)
     {
         AuthenticatedIdentity identity;
@@ -85,16 +95,27 @@ public sealed partial class ConfigurationMetadataMcpTools
         {
             if (identity.GrantId is not null) throw new UnauthorizedAccessException();
             var actor = auth.RequireAdministrator();
-            auth.RequirePagePermission(TableConfigurationPage, operation);
             return Response(new { ok = true, message, data = await write(actor) });
         }
         catch (UnauthorizedAccessException)
         {
-            return Failure("YZP_FORBIDDEN", "当前身份或项目无法修改该表配置。", "request_access");
+            return Failure("YZP_FORBIDDEN", $"当前身份或项目无法修改该{resource}配置。", "request_access");
         }
         catch (ArgumentException)
         {
-            return Failure("YZP_INVALID_ARGUMENT", "请检查表配置参数。", "correct_arguments");
+            return Failure("YZP_INVALID_ARGUMENT", $"请检查{resource}配置参数。", "correct_arguments");
+        }
+        catch (BatchColumnValidationException error)
+        {
+            return Response(new
+            {
+                ok = false,
+                error = new
+                {
+                    code = "YZP_INVALID_ARGUMENT", message = error.Message, retryable = false, outcome = "not_applied",
+                    recovery = "correct_arguments", traceId = Guid.NewGuid().ToString("D"), details = error.Preview
+                }
+            }, true);
         }
         catch (BusinessRuleException error)
         {
@@ -103,8 +124,8 @@ public sealed partial class ConfigurationMetadataMcpTools
         catch (Exception error)
         {
             var trace = Guid.NewGuid().ToString("D");
-            logger.LogWarning("MCP 表配置写入结果待确认。traceId={TraceId},exceptionType={ExceptionType}", trace, error.GetType().FullName);
-            return Failure("YZP_RESULT_UNKNOWN", "请先回读表配置，确认操作结果。", "read_back_before_retry", trace, "unknown");
+            logger.LogWarning("MCP {Resource}配置写入结果待确认。traceId={TraceId},exceptionType={ExceptionType}", resource, trace, error.GetType().FullName);
+            return Failure("YZP_RESULT_UNKNOWN", $"请先回读{resource}配置，确认操作结果。", "read_back_before_retry", trace, "unknown");
         }
     }
 

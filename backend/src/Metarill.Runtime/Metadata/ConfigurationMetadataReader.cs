@@ -51,6 +51,18 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
 
     private static string[] Fields(string names) => ["id", "yz_project_id", ..names.Split(' ')];
 
+    /// <summary>在新增事务内用原字段详情白名单回读，保存钩子的归一值同时进入 MCP 回执。</summary>
+    internal static async Task<Dictionary<string, object?>> ReadCreatedColumnAsync(SqlRowStore store, long id, long projectId,
+        IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> table, CancellationToken token)
+    {
+        var definition = Definitions[ConfigurationMetadataKind.Column];
+        var rows = await store.ReadProjectedAsync(definition.Table, definition.Fields, new Dictionary<string, object?>
+            { ["id"] = id, ["yz_project_id"] = projectId, ["config_table_id"] = SqlRowStore.Id(table) }, token);
+        var row = rows.Single();
+        return ProjectRow(ConfigurationMetadataKind.Column, row, SqlRowStore.Text(project, "name"),
+            new Parent(SqlRowStore.Text(table, "name"), SqlRowStore.Id(table)));
+    }
+
     /// <summary>列表先证明父配置归属，结果与父及字段名称取自同一读快照。</summary>
     public Task<IReadOnlyList<Dictionary<string, object?>>> ListAsync(ConfigurationMetadataKind kind, string parentId, CancellationToken token)
     {

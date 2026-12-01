@@ -24,13 +24,14 @@ public sealed class BatchColumnPreviewRow
     internal long? LinkTableId {get;set;}
     internal int Precision {get;set;}=18;
     internal int Scale {get;set;}=2;
+    internal Dictionary<string, object?>? McpOptions { get; set; }
 }
 public sealed record BatchColumnPreview(bool Valid,int ErrorCount,IReadOnlyList<BatchColumnPreviewRow> Rows);
 public sealed class BatchColumnValidationException(BatchColumnPreview preview):InvalidOperationException("字段配置未保存，请修正预检中的问题")
 {public BatchColumnPreview Preview {get;}=preview;}
 
 /// <summary>移植原两列文本与JSON白名单协议，只解析配置，不求值或执行SQL。</summary>
-internal static class BatchColumnParser
+internal static partial class BatchColumnParser
 {
     private static readonly HashSet<string> JsonFields=["name","columnName","columnType","columnLength","controlKind","controlDetail","joinTable"];
     /// <summary>保留原始行号；500行和1MB限制与原工作台一致。</summary>
@@ -59,9 +60,7 @@ internal static class BatchColumnParser
                         if(!seen.Add(property.Name)||!JsonFields.Contains(property.Name)){Error(row,property.Name,"UNSUPPORTED_FIELD","不支持的批量配置参数："+property.Name);continue;}
                         if(property.Value.ValueKind!=JsonValueKind.String&&!(property.Name=="controlDetail"&&property.Value.ValueKind==JsonValueKind.Object))Error(row,property.Name,"INVALID_FORMAT","配置参数须为文本；控件明细也可使用JSON对象");
                     }
-                    string Text(string key)=>item.TryGetProperty(key,out var value)&&value.ValueKind==JsonValueKind.String?value.GetString()!:"";
-                    row.Name=Text("name");row.ColumnName=Text("columnName");row.ColumnType=Text("columnType");row.ColumnLength=Text("columnLength");row.ControlKind=Text("controlKind");row.JoinTable=Text("joinTable");
-                    row.ControlDetail=item.TryGetProperty("controlDetail",out var detail)&&detail.ValueKind==JsonValueKind.Object?detail.GetRawText():Text("controlDetail");
+                    ReadJsonRow(row, item);
                     Validate(row, hasPhysicalSchema);
                 }
             }
@@ -79,9 +78,32 @@ internal static class BatchColumnParser
                 row.Name=values[0];row.ColumnName=values[1];ApplyTextDefaults(row);Validate(row, hasPhysicalSchema);
             }
         }
-        foreach(var group in rows.Where(row=>row.ColumnName.Length>0).GroupBy(row=>row.ColumnName,StringComparer.OrdinalIgnoreCase).Where(group=>group.Count()>1))
-            foreach(var row in group)Error(row,"columnName","DUPLICATE_IN_BATCH","数据库字段名在本批次重复");
+        MarkDuplicates(rows);
         return rows;
+    }
+
+    /// <summary>统一读取网页与 MCP 共享的字段与控件定义。</summary>
+    private static void ReadJsonRow(BatchColumnPreviewRow row, JsonElement item)
+    {
+        string Text(string key) => item.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()! : "";
+        row.Name = Text("name");
+        row.ColumnName = Text("columnName");
+        row.ColumnType = Text("columnType");
+        row.ColumnLength = Text("columnLength");
+        row.ControlKind = Text("controlKind");
+        row.JoinTable = Text("joinTable");
+        row.ControlDetail = item.TryGetProperty("controlDetail", out var detail) && detail.ValueKind == JsonValueKind.Object
+            ? detail.GetRawText() : Text("controlDetail");
+    }
+
+    /// <summary>调用方先按所属表分组，跨表同名字段可以在同一批次提交。</summary>
+    private static void MarkDuplicates(IEnumerable<BatchColumnPreviewRow> rows)
+    {
+        foreach (var group in rows.Where(row => row.ColumnName.Length > 0)
+            .GroupBy(row => row.ColumnName, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1))
+            foreach (var row in group)
+                Error(row, "columnName", "DUPLICATE_IN_BATCH", "数据库字段名在本批次重复");
     }
     /// <summary>命名约定沿用布尔、日期、排序、计数和关联字段；关联ID统一为64位整数。</summary>
     private static void ApplyTextDefaults(BatchColumnPreviewRow row)

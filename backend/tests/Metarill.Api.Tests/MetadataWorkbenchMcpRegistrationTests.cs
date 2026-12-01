@@ -64,7 +64,26 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                     .Select(item=>item.Name).Order(StringComparer.Ordinal));
                 if(name=="deleteTableConfig")Assert.True(tool.Annotations?.DestructiveHint);
             }
-            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys))
+            var columnTools = new Dictionary<string, string[]>
+            {
+                ["previewColumnConfigs"] = ["tableId", "columnsJson"],
+                ["createColumnConfigs"] = ["tableId", "columnsJson"],
+                ["createColumnConfig"] = ("tableId name columnName columnType controlKind controlDetail columnLength sortNo width controlWidth " +
+                    "defaultValue queryDefaultValue initValue matchType colSpan linkConfigTableId linkConfigPageId align visibleCondition " +
+                    "joinTable columnConstrain saveOption displayOption trimOption description developerRemarks filterControlKind isAutoPostBack " +
+                    "isAutoPostBackQuery isHideSelectGrid isJoinColumn isAutoUpdate isCopy isSort isVirtualColumn mobileListPageColSpan isDbNotNull").Split(' ')
+            };
+            foreach (var (name, arguments) in columnTools)
+            {
+                var tool = Assert.Single(tools, tool => tool.Name == name);
+                Assert.Equal(name == "previewColumnConfigs", tool.Annotations?.ReadOnlyHint == true);
+                Assert.Equal(arguments.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("properties").EnumerateObject()
+                    .Select(property => property.Name).Order(StringComparer.Ordinal));
+                var required = name == "createColumnConfig" ? arguments.Take(4) : arguments;
+                Assert.Equal(required.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("required").EnumerateArray()
+                    .Select(property => property.GetString()).Order(StringComparer.Ordinal));
+            }
+            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys))
             {
                 using var result=await client.PostAsJsonAsync("/api/mcp",new{jsonrpc="2.0",id=1,method="tools/call",@params=new{name,arguments=new{}}});
                 Assert.Equal(HttpStatusCode.Unauthorized,result.StatusCode);
