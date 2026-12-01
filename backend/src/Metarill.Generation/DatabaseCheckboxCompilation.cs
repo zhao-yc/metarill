@@ -211,7 +211,9 @@ internal static class DatabaseCheckboxCompilation
                 model.Catalog,target.Source,namePage!.Source).Count>0;
             // 发布页的联接条件必须进入固定读计划，即使显示值本身是物理标量。
             var joinedDictionary=publishedGlobalPage??(functionForm?namePage:null);
-            var joinedLabelPage=(functionForm||idLabel||scalarLabel&&publishedGlobalPage is not null)&&exactTarget is null&&
+            var joinedGlobalLabel=publishedGlobalPage is not null&&
+                (scalarLabel||usesNameOverride&&publishedGlobalScalarNames&&namePage?.Source.Id==fixedPage);
+            var joinedLabelPage=(functionForm||idLabel||joinedGlobalLabel)&&exactTarget is null&&
                 joinedDictionary is not null&&FixedPageConditionCompilation.HasJoinedFields(joinedDictionary)?joinedDictionary:null;
             // 普通项目字典的全局父仍按实际发布页核对，目标行继续按当前项目和账号限定。
             var projectStoredGlobalParent=projectStoredScope&&namePage!.Scopes.Any(scope=>scope.Source=="parent")&&
@@ -258,12 +260,12 @@ internal static class DatabaseCheckboxCompilation
                 (ordinaryCompoundParent is not null||namePage!.Scopes.Count(scope=>scope.Source=="parent")==1&&namePage.Scopes.Any(scope=>
                     scope.Source=="parent"&&NonRedundantReadCompilation.Physical(model,target,scope.Column)&&
                     !NonRedundantCrossParentCompilation.Managed(model,target,namePage,scope.Column)));
-            var sharedGlobalPhysicalParentScope=sharedNamesPage&&nonRedundantGlobalPhysicalParent&&exactTarget is null;
+            var sharedGlobalPublishedScope=sharedNamesPage&&publishedGlobalScalarNames&&exactTarget is null;
             if(sharedPublishedScope&&!sharedStoredAccountScope&&!projectStoredScope)
                 _=Metarill.Data.Queries.AccountScopedCrossCache.Compile(model.Catalog,table.Source,target.Source,namePage!.Source);
             // 任一副本来自联接时，各页的写入口都必须使用可以一次投影全部名称的计划。
             var sharedDerivedPageScope=(!sharedStoredAccountScope&&sharedPublishedScope||sharedLiteralScope||
-                sharedPhysicalParentScope||sharedGlobalPhysicalParentScope)&&
+                sharedPhysicalParentScope||sharedGlobalPublishedScope)&&
                 target.Columns.Any(label=>
                 (label.Source.ColumnName==baseline.NameField||pageNames.Contains(label.Source.ColumnName))&&
                 !NonRedundantReadCompilation.Physical(model,target,label));
@@ -280,7 +282,7 @@ internal static class DatabaseCheckboxCompilation
                     namePage is not null&&(namePage.Source.Id==fixedPage||globalPageOverride);
                 // 全称和简称共用实际字典页，已证明的联接标签也可以写入物理副本。
                 var publishedCacheName=table.Source.IsRongyu==1&&target.IsGlobal&&target.Source.IsRongyu==0&&
-                    (sharedGlobalPhysicalParentScope||globalConditions is not null&&(storedStaticPage||storedIdentityPage))&&
+                    (sharedGlobalPublishedScope||globalConditions is not null&&(storedStaticPage||storedIdentityPage))&&
                     namePage?.Source.Id==fixedPage;
                 var storage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
                 bool PublishedLabel(ColumnModel label,PageModel? labelPage)=>target.IsGlobal&&

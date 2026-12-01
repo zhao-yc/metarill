@@ -1258,6 +1258,17 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,targetStorage:0,accountField:accountField,
             derivedName:true,globalSource:globalSource,joinedCondition:true,additionalConditions:true,labelType:labelType,joinedLabel:joinedLabel);
 
+    /// <summary>无父级普通复选的两页显示共用同一实际字典和账号归属。</summary>
+    [Theory]
+    [InlineData(0,"int64",false,null,true,"int64")]
+    [InlineData(1,"int64",false,null,true,"date")]
+    [InlineData(1,"string",true,"merchant_id",false,"time")]
+    public Task Nonredundant_global_checkbox_mixed_display_keeps_join_scope(int mode,string projectType,bool projectScoped,
+        string? accountField,bool globalSource,string labelType)=>
+        VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,targetStorage:0,accountField:accountField,
+            derivedName:true,globalSource:globalSource,joinedCondition:true,additionalConditions:true,
+            labelType:labelType,joinedLabel:true,mixedNames:true);
+
     /// <summary>无父级的非冗余全局字典以联接标量和文本简称显示时沿用实际精确角色。</summary>
     [Theory]
     [InlineData(0,"int64",0,false,null,true,"int64")]
@@ -1295,7 +1306,8 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
     /// <summary>从同一实际生成代码验证字典候选、原筛选及非冗余和冗余名称。</summary>
     private static async Task VerifyGlobalBusinessCheckboxDictionary(int mode,string projectType,bool unfiltered,
         bool projectScoped=false,int targetStorage=1,string? accountField=null,bool derivedName=false,int exactType=-1,bool idLabel=false,
-        bool globalSource=true,bool joinedCondition=false,bool additionalConditions=false,string? labelType=null,bool joinedLabel=false)
+        bool globalSource=true,bool joinedCondition=false,bool additionalConditions=false,string? labelType=null,bool joinedLabel=false,
+        bool mixedNames=false)
     {
         const string app="Example.StaticGlobalCheckbox";
         var catalog=derivedName?GlobalMultipleDerivedTargetGenerationTests.Catalog(mode,false,"string"):PhysicalLabelCatalog(mode,false);
@@ -1394,8 +1406,8 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         overwrite.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
         overwrite.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
         catalog.ConfigPages.Add(overwrite);
-        // 精确字典的两个原业务页面分别选择联接显示字段和字典本身的简称。
-        var alternateName=labelType is null||exactType>=0;
+        // 同一实际字典的第二个业务页可单独使用简称。
+        var alternateName=labelType is null||exactType>=0||mixedNames;
         foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigPageId=="30").ToArray())
         {
             if(mode==1&&alternateName&&field.ConfigColumnId=="40")continue;
@@ -1628,7 +1640,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                         Assert.Contains(fullNames,maintenance.MixedSourceColumns["cached_consumer"]);
                         Assert.Contains("global_source",maintenance.MixedTargets);
                         if(joinedCondition)Assert.Contains("global_target",maintenance.MixedTargets);
-                        if(!derivedName||exactNonRedundant)Assert.Contains(shortNames,maintenance.MixedSourceColumns["cached_consumer"]);
+                        if(!derivedName||exactNonRedundant||mixedNames)Assert.Contains(shortNames,maintenance.MixedSourceColumns["cached_consumer"]);
                     }
                     if(!additionalConditions&&!exactNonRedundant&&(derivedName||!projectScoped&&accountField is null))
                     {

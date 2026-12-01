@@ -38,8 +38,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var exactNonRedundant=global is {UsesNonRedundantExactCheckboxPage:true};
         var globalScalarNames=global is {AllowsCheckboxScalarNameOverrides:true};
         var globalConditions=global is null?null:baseline.AdditionalStoredGlobalConditions(catalog,target,page);
-        var nonRedundantPublishedScope=target.IsRongyu==0&&
-            (global is {UsesNonRedundantPhysicalParentPage:true}||globalConditions is not null);
+        var nonRedundantPublishedScope=target.IsRongyu==0&&(globalScalarNames||globalConditions is not null);
         bool PublishedLabel(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
             ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,label,page,allowTyped:globalScalarNames)
             :label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||

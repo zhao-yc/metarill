@@ -385,8 +385,10 @@ public static class GlobalMultipleRelationTarget
             throw new NotSupportedException("全局多值目标页条件必须为非凭据物理标量。");
         var nonRedundantExactCheckbox=checkbox&&(exactRealtime||
             cachedNonRedundantExact&&(storedStatic||projectPage||nonRedundantAccountPage||physicalParentPage||logicalProjectParentPage));
-        // 多个显示字段共用已证明的同一物理父范围，或无需父键的精确字典范围。
-        var scalarNameOverrides=checkbox&&(physicalParentPage||nonRedundantExactCheckbox&&exactParent is null&&!scoped);
+        // 固定常量、项目和账号条件已经证明无父范围，可在同一发布字典使用不同显示字段。
+        var fixedWithoutParent=target.IsRongyu==0&&exactParent is null&&!scoped&&
+            (storedStatic||projectPage||nonRedundantAccountPage||nonRedundantExactCheckbox);
+        var scalarNameOverrides=checkbox&&(physicalParentPage||fixedWithoutParent);
         return new(page,name){UsesStoredStaticPage=storedStatic,UsesProjectPage=projectPage,UsesNonRedundantAccountPage=nonRedundantAccountPage,
             UsesNonRedundantExactCheckboxPage=nonRedundantExactCheckbox,AllowsCheckboxScalarNameOverrides=scalarNameOverrides,
             UsesStoredExactCheckboxPage=checkbox&&storedExact&&(storedStatic||storedAccount||projectPage),
