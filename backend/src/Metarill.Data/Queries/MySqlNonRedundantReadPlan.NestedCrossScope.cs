@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data.Relations;
@@ -1549,19 +1550,19 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     var target=Target(foreign);
                     var column=columns[target.Id].Values.SingleOrDefault(item=>item.Id==id);
-                    var integer=column?.LogicalType is "int32" or "int64";
+                    var scalar=column is not null&&MultiValueLabel.IsTyped(column.LogicalType);
                     var global=GlobalCrossTableTarget.Declared(table)||GlobalCrossTableTarget.Declared(target);
                     var page=catalog.ConfigPages.SingleOrDefault(page=>page.Id==binding.PageId&&page.ConfigTableId==target.Id);
                     if(foreign.ControlKind is not ("List" or "SelectPage")||
-                        column is null||column.LogicalType!="string"&&!integer||
+                        column is null||column.LogicalType!="string"&&!scalar||
                         Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.ColumnName)||
                         page is null)
-                        throw new InvalidOperationException("页级关系名称必须是同一目标已发布的文本或整数列。");
-                    if(integer)
+                        throw new InvalidOperationException("页级关系名称必须是同一目标已发布的文本或标量列。");
+                    if(scalar)
                     {
                         if(global||SingleSourcePage(owner!,table,foreign) is not {} sourcePage||
-                            !ProjectScopedSingleRelationTarget.HasRealtimeSelectionInteger(catalog,table,sourcePage,foreign,target,page,column))
-                            throw new InvalidOperationException("项目内单选编号与实际发布页的可读列不一致。");
+                            !ProjectScopedSingleRelationTarget.HasRealtimeSelectionScalar(catalog,table,sourcePage,foreign,target,page,column))
+                            throw new InvalidOperationException("项目内单选名称与实际发布页的可读列不一致。");
                     }
                     else if(global)
                     {

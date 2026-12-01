@@ -811,9 +811,14 @@ public static partial class MySqlNonRedundantReadCompiler
                     var target=Target(inferred.Foreign);
                     var joined=JoinSinglePath(table,alias,inferred.Foreign,target,singleCacheOwner);
                     var value=Resolve(target,joined.Alias,inferred.Display,joined.CacheOwner);
-                    // 页级编号映射到原文本名称属性，目标页原始编号及 Excel 匹配仍保持整数类型。
-                    if(value.Type is ("int32" or "int64")&&ExplicitSingleBinding(alias,inferred.Foreign)?.DisplayNameColumnId is not null)
+                    // 页级标量映射到原文本名称属性，字典列和 Excel 匹配仍保持实际类型。
+                    if(ExplicitSingleBinding(alias,inferred.Foreign)?.DisplayNameColumnId is not null&&
+                        columns[target.Id].TryGetValue(inferred.Display,out var display)&&MultiValueLabel.IsTyped(display.LogicalType))
+                    {
+                        if(value.Type!=display.LogicalType)
+                            throw new InvalidOperationException("原单选页级名称的联接终点类型与发布字段不一致。");
                         value=(MySqlMultiValueLabel.Text(value.Sql,value.Type),"string");
+                    }
                     return joined.Visibility is null?value:("CASE WHEN "+joined.Visibility+" THEN "+value.Sql+" END",value.Type);
                 }
                 if(column is not null)

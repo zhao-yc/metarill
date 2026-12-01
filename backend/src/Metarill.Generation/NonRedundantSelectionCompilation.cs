@@ -8,7 +8,32 @@ internal sealed record NonRedundantSelectionModel(TableModel Target,PageModel Ta
 /// <summary>单值选择页的固定目标、名称和候选范围证明；不解释客户端SQL或改变原弹层。</summary>
 internal static class NonRedundantSelectionCompilation
 {
-    /// <summary>页面覆盖沿原标量合并，已证明的文本仍使用同一目标和响应属性。</summary>
+    /// <summary>标量标签需要随原单选分页发送精确文本。整数已有原字段回执。</summary>
+    internal static bool RequiresScalarReceipt(ColumnModel name)=>
+        DerivedRelationNamesCompilation.IsTypedLabel(name)&&name.Source.LogicalType is not ("int32" or "int64");
+
+    /// <summary>只为实际详情中用到的本页显示字段生成回执，普通行仍返回原 VO。</summary>
+    internal static ColumnModel[] ScalarReceiptFields(GenerationModel model,TableModel target,PageModel targetPage)
+    {
+        if(target.IsGlobal||targetPage.Source.Extra.GetValueOrDefault("type").ToString()!="1")return [];
+        var labels=targetPage.Readable.Where(RequiresScalarReceipt).ToDictionary(column=>column.Source.ColumnName);
+        if(labels.Count==0)return [];
+        var fields=new HashSet<ColumnModel>();
+        foreach(var owner in model.Tables.Where(table=>!table.IsGlobal&&table.Source.IsRongyu==0))
+        foreach(var page in owner.Pages.Where(page=>OriginalDetailContext.EmitsPage(page.Source)))
+        foreach(var source in page.DetailColumns.Where(column=>column.Source.ControlKind=="SelectPage"))
+        {
+            var settings=model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==source.Source.Id);
+            if(settings is null||!settings.Extra.ContainsKey("controlDetail"))continue;
+            var definition=SelectionControlDefinition.Resolve(source,settings);
+            if(definition.PageId==targetPage.Source.Id&&labels.TryGetValue(definition.NameField,out var label)&&
+                NonRedundantReadCompilation.PageSingleDisplayOverride(model,owner,source,target,label) is not null)
+                fields.Add(label);
+        }
+        return fields.OrderBy(column=>column.Source.ColumnName,StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>页面覆盖沿原标量合并，已证明的页级显示列仍使用同一目标和响应属性。</summary>
     internal static NonRedundantSelectionModel Resolve(GenerationModel model,TableModel table,PageModel page,ColumnModel source)
     {
         var globalCached=table.IsGlobal&&table.Source.IsRongyu==1&&GlobalCachedSourceCompilation.ForModel(model)
@@ -32,7 +57,7 @@ internal static class NonRedundantSelectionCompilation
         var displayOverride=idLabel||definition.NameField==baseline.NameField?null:
             (table.Source.IsRongyu==1?StoredPageNameOverride(model,table,page,source,field,target,name,baseline)?.Storage:
                 NonRedundantReadCompilation.PageSingleDisplayOverride(model,table,source,target,name))??
-            throw new InvalidOperationException("单选页级名称须是同一目标已开放且可证明的文本，沿用原辅助属性。");
+            throw new InvalidOperationException("单选页级名称须是同一目标已开放且可证明的标量，沿用原辅助属性。");
         var typedName = DerivedRelationNamesCompilation.IsTypedName(model, table, target, name);
         if (name.Type != "string?" && !typedName && !idLabel)
             throw new InvalidOperationException("非冗余单选目标名称必须是已证明的单值标量。");

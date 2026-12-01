@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Security;
 
 namespace Metarill.Core.Metadata;
@@ -299,7 +300,7 @@ public static class ProjectScopedSingleRelationTarget
     /// <summary>同页简称只影响选择回执。副本继续用原目标页、原名称及行归属重算。</summary>
     private static bool PublishedSelectionOverride(MetadataCatalog catalog,PageMetadata sourcePage,ColumnMetadata foreign,
         TableMetadata target,PageMetadata targetPage,IReadOnlyList<ColumnMetadata> columns,string originalName,string alternateName,
-        bool samePage=true,bool allowInteger=false)
+        bool samePage=true,bool allowScalar=false)
     {
         if(targetPage.Extra.GetValueOrDefault("type").ToString()!="1"||foreign.LogicalType!="int64")
             return false;
@@ -320,33 +321,33 @@ public static class ProjectScopedSingleRelationTarget
             target.IsRongyu==0&&storage.Kind(column)==MetadataFieldStorage.Join&&
             column.ControlKind is ("" or "TextArea")&&!ExactDataManageValues.IsSensitiveField(column.ColumnName);
         bool PublishedDisplay(ColumnMetadata column)=>column.LogicalType=="string"?PublishedText(column):
-            allowInteger&&column.LogicalType is ("int32" or "int64")&&column.ColumnName!="id"&&
+            allowScalar&&MultiValueLabel.IsTyped(column.LogicalType)&&column.ColumnName!="id"&&
             (GlobalPhysicalRelationValue.IsScalar(storage,target,column)||MultiNameStorageColumns.IsDerivedScalarLabel(target,column,storage));
     }
 
     /// <summary>实时联接简称必须是实际单选页公开的文本，并沿已登记物理外键绑定同一项目。</summary>
     public static bool HasRealtimeSelectionText(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
         ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)=>
-        HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowInteger:false);
+        HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowScalar:false);
 
-    /// <summary>页面整数编号必须由实际项目字典页发布。保留表级文本属性和真实的来源外键。</summary>
-    public static bool HasRealtimeSelectionInteger(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
+    /// <summary>页面标量名称必须由实际项目字典页发布。保留表级文本属性和真实的来源外键。</summary>
+    public static bool HasRealtimeSelectionScalar(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
         ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)=>
-        display.LogicalType is ("int32" or "int64")&&
-        HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowInteger:true);
+        MultiValueLabel.IsTyped(display.LogicalType)&&
+        HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowScalar:true);
 
     private static bool HasRealtimeSelectionOverride(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
-        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display,bool allowInteger)
+        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display,bool allowScalar)
     {
-        if(foreign.ControlKind!="SelectPage"||target.IsRongyu!=0&&!(allowInteger&&target.IsRongyu==1)||
+        if(foreign.ControlKind!="SelectPage"||target.IsRongyu!=0&&!(allowScalar&&target.IsRongyu==1)||
             !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(item=>item.Id==sourcePage.Id),sourcePage)||
-            NestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:allowInteger)?.Page.Id!=page.Id)
+            NestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:allowScalar)?.Page.Id!=page.Id)
             return false;
         using var definition=Definition(foreign);
         var original=NameField(definition.RootElement);
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
         return original!=display.ColumnName&&PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,
-            columns,original,display.ColumnName,samePage:false,allowInteger:allowInteger);
+            columns,original,display.ColumnName,samePage:false,allowScalar:allowScalar);
     }
 
     /// <summary>沿中间记录的实际页面解析下一个目标，即使当前段没有额外范围也继续保留页归属。</summary>

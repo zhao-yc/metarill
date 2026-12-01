@@ -1061,7 +1061,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine($"        var record = await service.Detail{suffix}Async(id, parentId, Actor(\"detail\"), cancellationToken);")
             .AppendLine($"        return record is null ? R<{page.Name}Vo>.Error(\"数据不存在或无权限。\") : R<{page.Name}Vo>.Success(record);").AppendLine("    }")
             .AppendLine("    /// <summary>兼容现有分页响应与分页路由。</summary>").AppendLine("    [HttpPost(\"page\")]")
-            .Append(OriginalListStatisticsCompilation.Controller(page,OriginalListStatisticsCompilation.Snapshot(model,table,page)))
+            .Append(OriginalListStatisticsCompilation.Controller(page,OriginalListStatisticsCompilation.Snapshot(model,table,page),
+                NonRedundantSelectionCompilation.ScalarReceiptFields(model,table,page)))
             .AppendLine("    /// <summary>数量接口沿用相同页面范围。</summary>").AppendLine("    [HttpPost(\"count\")]")
             .AppendLine($"    public async Task<R<long>> Count([FromBody] PageRequest request, CancellationToken cancellationToken) => R<long>.Success(await service.Count{suffix}Async(request, Actor(\"count\"), cancellationToken));");
         if (page.Source.IsNew == 1)

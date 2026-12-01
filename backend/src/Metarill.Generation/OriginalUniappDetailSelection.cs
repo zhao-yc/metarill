@@ -64,9 +64,13 @@ internal static class OriginalUniappDetailSelection
                 release=$"this.{targetParent}='';";
             }
             var selectedName="row."+targetName.JsonName;
-            // 页级整数显示继续写入原文本属性。长整数从独立宿主已按精确字符串返回。
-            if(targetName.Type=="int?"&&NonRedundantReadCompilation.PageSingleDisplayOverride(c.Model,c.Table,f.Column,targetTable,targetName) is not null)
-                selectedName=$"{selectedName}==null?null:String({selectedName})";
+            // 页级标量继续写入原文本属性。精确小数和日历值从原分页回执读取。
+            if(NonRedundantReadCompilation.PageSingleDisplayOverride(c.Model,c.Table,f.Column,targetTable,targetName) is not null)
+            {
+                if(targetName.Type=="int?")selectedName=$"{selectedName}==null?null:String({selectedName})";
+                else if(NonRedundantSelectionCompilation.RequiresScalarReceipt(targetName))
+                    selectedName=$"row.$selectionLabels?.[{Js(targetName.JsonName)}]??null";
+            }
             c.Methods.AppendLine($$$"""
 openSelect{{{id}}}() { if(this.{{{ro}}})return; {{{capture}}}this.originalSelection{{{id}}}=true;this.$nextTick(()=>{if(this._selection{{{id}}}?.())this.$refs.selectPageDialog{{{id}}}.open();}); },
 // 主动关闭与popup关闭事件分开，真实close会同步发change，不能回调自身形成递归。

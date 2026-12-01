@@ -90,12 +90,15 @@ internal static class OriginalListStatisticsCompilation
         return source.AppendLine("        return statistics;").AppendLine(snapshot?"    }, cancellationToken);":"    }").ToString();
     }
 
-    /// <summary>原分页路由仍返回R和PageResult，statistics只放原map，不增加请求或暴露单独统计入口。</summary>
-    internal static string Controller(PageModel page,bool snapshot=false)
+    /// <summary>原分页仍返回 R 和 PageResult，附加的统计及精确选择标签均从当前授权页生成。</summary>
+    internal static string Controller(PageModel page,bool snapshot=false,IReadOnlyList<ColumnModel>? selectionLabels=null)
     {
         var suffix=page.Source.Id;
         var prepare=BackendRenderer.UsesBeforePageQuery(page)?$"        request=service.PreparePageQuery{suffix}(request,actor);\n":"";
         var pageMethod=BackendRenderer.PageQueryMethod(page);
+        var statistics=Enabled(page)?$"        response.Map[\"statistics\"]=await service.Statistics{suffix}Async(request,actor,page,cancellationToken);":"";
+        var labels=selectionLabels is {Count:>0}?"        response.Map[\"selectionLabels\"]=SelectionLabels(page.Records);":"";
+        var labelMethod=selectionLabels is {Count:>0}?SelectionLabels(page,selectionLabels):"";
         if(snapshot)return $$"""
     /// <summary>原分页与统计共享生成项目业务库的读取快照，授权先于读取。</summary>
     public Task<R<PageResult<{{page.Name}}Vo>>> Page([FromBody] PageRequest request,CancellationToken cancellationToken)
@@ -104,21 +107,37 @@ internal static class OriginalListStatisticsCompilation
 {{prepare}}        return service.InPageReadSnapshot{{suffix}}Async(actor,async()=>
         {
             var page=await service.{{pageMethod}}(request,actor,cancellationToken);var response=R<PageResult<{{page.Name}}Vo>>.Success(page);
-{{(Enabled(page)?$"            response.Map[\"statistics\"]=await service.Statistics{suffix}Async(request,actor,page,cancellationToken);":"")}}
-            return response;
+{{(statistics.Length>0?"    "+statistics:"")}}
+{{(labels.Length>0?"    "+labels+"\n":"")}}            return response;
         },cancellationToken);
     }
 
-""";
-        if(!Enabled(page))return $"    public async Task<R<PageResult<{page.Name}Vo>>> Page([FromBody] PageRequest request, CancellationToken cancellationToken) => R<PageResult<{page.Name}Vo>>.Success(await service.Page{suffix}Async(request, Actor(\"list\"), cancellationToken));\n";
+"""+labelMethod;
+        if(statistics.Length==0&&labels.Length==0)return $"    public async Task<R<PageResult<{page.Name}Vo>>> Page([FromBody] PageRequest request, CancellationToken cancellationToken) => R<PageResult<{page.Name}Vo>>.Success(await service.Page{suffix}Async(request, Actor(\"list\"), cancellationToken));\n";
         return $$"""
     public async Task<R<PageResult<{{page.Name}}Vo>>> Page([FromBody] PageRequest request,CancellationToken cancellationToken)
     {
         var actor=Actor("list");{{(prepare.Length==0?"":"\n"+prepare+"        ")}}var page=await service.{{pageMethod}}(request,actor,cancellationToken);
         var response=R<PageResult<{{page.Name}}Vo>>.Success(page);
-        response.Map["statistics"]=await service.Statistics{{suffix}}Async(request,actor,page,cancellationToken);
-        return response;
+{{statistics}}
+{{(labels.Length>0?labels+"\n":"")}}        return response;
     }
+
+"""+labelMethod;
+    }
+
+    /// <summary>沿用原标量名称格式，从已经授权的记录生成精确文本，不增查字典或改变行类型。</summary>
+    private static string SelectionLabels(PageModel page,IReadOnlyList<ColumnModel> labels)
+    {
+        var fields=string.Join(",\n",labels.Select(column=>"            ["+JsonSerializer.Serialize(column.JsonName)+"] = "+
+            MultiSelectExcelRenderer.LabelText(column,"row."+column.Property)));
+        return $$"""
+    /// <summary>只返回本页候选已发布的精确显示文本。</summary>
+    private static Dictionary<string,Dictionary<string,string?>> SelectionLabels(IReadOnlyList<{{page.Name}}Vo> records) =>
+        records.ToDictionary(row=>row.Id.ToString(global::System.Globalization.CultureInfo.InvariantCulture),row=>new Dictionary<string,string?>
+        {
+{{fields}}
+        });
 
 """;
     }

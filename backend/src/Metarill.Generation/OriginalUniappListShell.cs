@@ -32,7 +32,20 @@ internal static partial class OriginalUniappListRenderer
         result.Append("export default {mixins:[createOriginalListOptionsMixin({targetParentFields:").Append(J(optionParents)).Append(",optionFields:").Append(J(optionFields)).Append(checkboxScopes).Append("}),").Append(remoteOptions.Count==0?"":"createOriginalRemoteOptionsMixin(["+string.Join(',',remoteOptions)+"],'filters'),").Append("createListPageMixin({canLoad(){return !!uni.getStorageSync('loginStateId');},url:").Append(J(pageEndpoint)).Append(",pageSize:").Append(page.Source.PageSize).Append(",request(options){return yzp.request(").Append(listRequest).Append(");},onParentChanged(){");
         if (!selection) result.Append("if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}");
         if (importDetail) result.Append("if(this.closeChildDetailPopup)this.closeChildDetailPopup();");
-        result.Append("},onLoaded(){if(this.syncOriginalSelectionRows)this.syncOriginalSelectionRows();else if(this.selectedList){for(const item of this.list)item.isSelect=this.selectedList.some(row=>String(row.id)===String(item.id));this.checkIsAllSelect();}}");
+        if(NonRedundantSelectionCompilation.ScalarReceiptFields(model,table,page).Length>0)
+            result.AppendLine("""
+},onLoaded(res){
+    // 标签随本次加载的行进入原选择事件，不改变列表字段或其它响应。
+    const labels=res.map?.selectionLabels;
+    if(labels) {
+        for(const row of res.data.records) {
+            const label=labels[row.id];
+            if(label)Object.defineProperty(row,'$selectionLabels',{value:label,configurable:true});
+        }
+    }
+""");
+        else result.Append("},onLoaded(){");
+        result.Append("if(this.syncOriginalSelectionRows)this.syncOriginalSelectionRows();else if(this.selectedList){for(const item of this.list)item.isSelect=this.selectedList.some(row=>String(row.id)===String(item.id));this.checkIsAllSelect();}}");
         if (selection) result.Append(",additionalData(){return {selectedIds:this.showSelectedOnly?this.selectedDraftIds.slice():[]};},emptyResult(){return this.showSelectedOnly&&!this.selectedDraftIds.length;}");
         result.Append("}),");
         if (selection) result.Append("createOriginalSelectionPageMixin(").Append(J(endpoint)).Append(',').Append(B(child))

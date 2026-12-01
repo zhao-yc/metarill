@@ -334,7 +334,7 @@ internal static partial class NonRedundantReadCompilation
         var scoped=UsesProjectSingleRead(relation);
         var nested=DerivedRelationNamesCompilation.PublishedNameTargets(model,relation);
         if(scoped||UsesPageBoundGlobalSingle(relation)||nested.Count>0||
-            display is not null&&(!Physical(model,relation.Target,relation.NameColumn)||IsIntegerSelectionDisplay(relation.NameColumn)))
+            display is not null&&(!Physical(model,relation.Target,relation.NameColumn)||DerivedRelationNamesCompilation.IsTypedLabel(relation.NameColumn)))
         {
             // 表级名称和页级简称都沿实际字典页保留自己的下游范围。
             return ProjectTarget(model,table,page,relation) with
@@ -346,11 +346,8 @@ internal static partial class NonRedundantReadCompilation
 
     /// <summary>项目内派生简称与全局简称一样，须随固定计划下发实际来源页。</summary>
     internal static bool UsesProjectSelectionDisplay(GenerationModel model,TableModel table,RelationModel relation)=>
-        !relation.Target.IsGlobal&&(!Physical(model,relation.Target,relation.NameColumn)||IsIntegerSelectionDisplay(relation.NameColumn))&&
+        !relation.Target.IsGlobal&&(!Physical(model,relation.Target,relation.NameColumn)||DerivedRelationNamesCompilation.IsTypedLabel(relation.NameColumn))&&
         PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn) is not null;
-
-    /// <summary>同项目原单选可用发布的整数编号，辅助属性仍沿用原表级文本名。</summary>
-    private static bool IsIntegerSelectionDisplay(ColumnModel name)=>!name.IsId&&name.Source.LogicalType is ("int32" or "int64");
 
     /// <summary>按原稳定辅助属性覆盖同一目标的显示值，显式联接仍指向同一外键和表级文本名。</summary>
     internal static ColumnModel? PageSingleDisplayOverride(GenerationModel model,TableModel table,ColumnModel source,TableModel target,ColumnModel name)
@@ -359,7 +356,7 @@ internal static partial class NonRedundantReadCompilation
             (table.IsGlobal||target.IsGlobal)&&(source.Source.ControlKind!="SelectPage"||!target.IsGlobal)||
             source.IsSystem||!Physical(model,table,source)||ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id||
             !(NameShape(name)||source.Source.ControlKind=="SelectPage"&&!table.IsGlobal&&!target.IsGlobal&&
-                IsIntegerSelectionDisplay(name)&&SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
+                SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
             return null;
         var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
         if(baseline is null||baseline==name||!NameShape(baseline))return null;
