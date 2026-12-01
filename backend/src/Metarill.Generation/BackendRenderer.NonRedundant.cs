@@ -558,6 +558,7 @@ internal static class GeneratedNonRedundantReadCatalog
             .AppendLine("        "+ParentCheck("parentId","currentRead"))
             .AppendLine($"        var filters=ReadFilters{suffix}(new PageRequest{{ParentId=parentId}},actor{ExactDataManageCompilation.Argument(page,"\"detail\"")}{(detailUsesCandidate?",globalCandidate:true":"")});")
             .AppendLine($"        var rows=await new NonRedundantReader(session).KeyRowsAsync({(detailUsesCandidate?listPlan:readPlan)},filters,[id],cancellationToken,projectId:actor.ProjectId{(detailUsesCandidate?"":FixedPageConditionCompilation.ReadArgument(page,true))},currentRead:currentRead);")
+            .Append(UsesBeforePageReturn(page)?$"        if (!currentRead && rows.Count > 0) rows = new[] {{ PrepareDetailRow{suffix}(rows[0], actor, parentId) }};\n":"")
             .AppendLine($"        return rows.Count==0?null:{NonRedundantProjectionCall(model,table,page,"rows","currentRead",true)};").AppendLine("    }");
         if(ExactDataManageCompilation.Declared(page)||page.Condition is not null)
         {

@@ -32,6 +32,8 @@ public partial class YzAdminTypeService
     partial void BeforeDelete(global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor);
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
+    /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
+    partial void BeforePageReturn(string pageId, RuntimeActor actor, string? parentId, global::Metarill.Platform.Generated.Entities.YzAdminType entity);
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations1696799309006348290Async(global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {

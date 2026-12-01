@@ -295,10 +295,13 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine("    /// <summary>删除前规则在当前事务内执行。</summary>")
             .AppendLine($"    {(trustedSecurity ? "private " : "")}partial void BeforeDelete({table.EntityType} entity, RuntimeActor actor);");
         result.AppendLine("    /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>")
-            .AppendLine("    partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);");
+            .AppendLine("    partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);")
+            .AppendLine("    /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>")
+            .AppendLine($"    partial void BeforePageReturn(string pageId, RuntimeActor actor, string? parentId, {table.EntityType} entity);");
         foreach (var page in table.Pages)
         {
             result.Append(BeforePageQueryService(page));
+            result.Append(BeforePageReturnService(model,table,page));
             result.Append(RequiredVisibilityDeclarations(model,table,page));
             result.Append(ForeignValidationRenderer.Render(model, table, page)); result.Append(GlobalCachedParentCompilation.Service(model,table,page)); result.Append(ParentValidation(model, table, page)); result.Append(SharedRedundantParentCompilation.Service(model,table,page)); result.Append(Query(model, table, page)); result.Append(BusinessRecordAccess(model,table,page)); result.Append(AgentRecordAccess(model,table,page)); result.Append(RuleRecordAccess(model,table,page)); result.Append(OriginalListStatisticsCompilation.SnapshotService(model,table,page)); result.Append(OriginalListStatisticsCompilation.Service(model, table, page)); result.Append(Relations(model, page)); result.Append(SelectionPageRenderer.Service(model, page)); result.Append(MultiSelectFieldRenderer.Service(model, table, page)); result.Append(DatabaseCheckboxRenderer.Service(model,table,page));
             result.Append(CascadeTreeReadRenderer.Service(model,table,page));
@@ -589,7 +592,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine($"    public {(snapshot?"Task":"async Task")}<{page.Name}Vo?> Detail{suffix}Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken){(snapshot?$" => {GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync<{page.Name}Vo?>(async () =>":"")}").AppendLine("    {")
             .AppendLine(physicalParent||SelectionPageRenderer.HasParentScope(page)?"        "+ParentCheck("parentId"):"")
             .AppendLine($"        var entity = await Scope{suffix}(actor, parentId).Where(row => row.Id == id).ToOneAsync({PublishedReadProjectionCompilation.Expression(model, table, page)}, cancellationToken);")
-            .AppendLine($"        return entity is null ? null : {RoleResult(model,table,page,"detail")};").AppendLine(snapshot?"    }, cancellationToken);":"    }");
+            .AppendLine(UsesBeforePageReturn(page)
+                ? $"        if (entity is null) return null;\n        BeforePageReturn{suffix}(entity, actor, parentId);\n        return {RoleResult(model,table,page,"detail")};"
+                : $"        return entity is null ? null : {RoleResult(model,table,page,"detail")};").AppendLine(snapshot?"    }, cancellationToken);":"    }");
         return result.ToString();
     }
     /// <summary>生成新增、部分更新和逻辑删除事务。</summary>

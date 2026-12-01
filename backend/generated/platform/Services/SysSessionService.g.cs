@@ -32,6 +32,8 @@ public partial class SysSessionService
     partial void BeforeDelete(global::Metarill.Platform.Generated.Entities.SysSession entity, RuntimeActor actor);
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
+    /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
+    partial void BeforePageReturn(string pageId, RuntimeActor actor, string? parentId, global::Metarill.Platform.Generated.Entities.SysSession entity);
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.SysSession entity) => guards.Any()
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)

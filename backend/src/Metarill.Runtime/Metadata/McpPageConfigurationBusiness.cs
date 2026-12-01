@@ -22,7 +22,7 @@ public sealed class McpPageConfigurationBusiness(SqlRowStore store, HttpRuntimeA
     private static readonly HashSet<string> Switches =
         [..EnabledByDefault, "isLazyQuery", "isSum", "isPrintPreview", "isImport", "isExport", "isBatchDelete", "isMultiSelect",
          "isListEdit", "isExportEdit", "isCopy", "isAfterAdd", "isAfterDelete", "isAfterSave", "isBeforeSave", "isBeforeDelete",
-         "isRepeatPwd", "isNoCheck", "isAutoHide", "isBeforeQuery", "isNotGenerateDetailPage", "isAutoBackOnMobileSave"];
+         "isRepeatPwd", "isNoCheck", "isAutoHide", "isBeforeQuery", "isBeforeGet", "isNotGenerateDetailPage", "isAutoBackOnMobileSave"];
 
     /// <summary>原 MCP 普通建页只保存页面本身，保留手工配置字段的流程。</summary>
     public Task<Dictionary<string, object?>> CreateAsync(string tableId, string? projectId, string? firstMenuId, JsonElement options,
@@ -110,7 +110,6 @@ public sealed class McpPageConfigurationBusiness(SqlRowStore store, HttpRuntimeA
         values["order_by"] = "";
         values["exact_data_manage_match_field"] = "";
         values["child_place"] = "";
-        values["is_before_get"] = 0;
         values["type"] = 0;
         values["page_size"] = 20;
         values["cols"] = 2;

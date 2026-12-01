@@ -23,7 +23,7 @@ public sealed partial class ConfigurationMetadataMcpTools
         int? isAfterSave = null, int? isBeforeSave = null, int? isBeforeDelete = null, int? isRepeatPwd = null,
         int? isNoCheck = null, int? isAutoHide = null, int? isBeforeQuery = null,
         int? isNotGenerateDetailPage = null, int? isAutoBackOnMobileSave = null,
-        int? isUpdateEditColumnsOnly = null, int? detailPageButtonsPosition = null, string? detailLayout = null) =>
+        int? isUpdateEditColumnsOnly = null, int? detailPageButtonsPosition = null, string? detailLayout = null, int? isBeforeGet = null) =>
         WriteMetadata("页面", "页面配置创建成功", auth, logger, async _ =>
         {
             var options = JsonSerializer.SerializeToElement(new
@@ -33,7 +33,7 @@ public sealed partial class ConfigurationMetadataMcpTools
                 isBatchDelete, isMultiSelect, isListEdit, isExportEdit, isCopy, isAfterAdd, isAfterDelete,
                 isAfterSave, isBeforeSave, isBeforeDelete, isRepeatPwd, isNoCheck, isAutoHide, isBeforeQuery,
                 isNotGenerateDetailPage, isAutoBackOnMobileSave, isUpdateEditColumnsOnly, detailPageButtonsPosition,
-                detailLayout
+                detailLayout, isBeforeGet
             });
             return await pages.CreateAsync(tableId, projectId, firstMenuId, options, token);
         });
@@ -52,7 +52,7 @@ public sealed partial class ConfigurationMetadataMcpTools
         int? isNotGenerateDetailPage = null, string? pageSize = null, int? cols = null,
         string? exactDataManageMatchField = null, string? orderBy = null, string? whereSql = null,
         string? childPlace = null, int? isAutoBackOnMobileSave = null, int? isUpdateEditColumnsOnly = null,
-        int? mobileListPageStyleType = null, int? detailPageButtonsPosition = null, string? detailLayout = null) =>
+        int? mobileListPageStyleType = null, int? detailPageButtonsPosition = null, string? detailLayout = null, int? isBeforeGet = null) =>
         WriteMetadata("页面", "页面配置更新成功", auth, logger, async _ =>
         {
             var options = JsonSerializer.SerializeToElement(new
@@ -62,7 +62,7 @@ public sealed partial class ConfigurationMetadataMcpTools
                 isAfterAdd, isAfterDelete, isAfterSave, isBeforeSave, isBeforeDelete, isRepeatPwd, isNoCheck,
                 isAutoHide, isBeforeQuery, isNotGenerateDetailPage, pageSize, cols, exactDataManageMatchField,
                 orderBy, whereSql, childPlace, isAutoBackOnMobileSave, isUpdateEditColumnsOnly,
-                mobileListPageStyleType, detailPageButtonsPosition, detailLayout
+                mobileListPageStyleType, detailPageButtonsPosition, detailLayout, isBeforeGet
             });
             return new { id = await pages.UpdateAsync(pageId, options, token) };
         });

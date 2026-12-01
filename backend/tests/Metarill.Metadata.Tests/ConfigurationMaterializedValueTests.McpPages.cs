@@ -24,7 +24,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var business = McpPageWriter(f);
         var saved = await business.CreateAsync("10", "1", "9007199254740997",
             JsonSerializer.SerializeToElement(new { name = "选项页", type = 1, detailLayout = McpDetailTabs,
-                orderBy = "source_column desc", isListEdit = 1, isLazyQuery = 1 }), default);
+                orderBy = "source_column desc", isListEdit = 1, isLazyQuery = 1, isBeforeGet = 1 }), default);
         var id = SqlRowStore.Id(saved);
         var row = f.Get("config_page", id);
         Assert.Equal("选项页", saved["title"]);
@@ -36,6 +36,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(1, row["is_update_edit_columns_only"]);
         Assert.Equal(1, row["is_new"]);
         Assert.Equal(1, row["is_lazy_query"]);
+        Assert.Equal(1, row["is_before_get"]);
         Assert.Equal(2, row["mobile_list_page_style_type"]);
         Assert.Equal("source_column desc", row["order_by"]);
         Assert.Equal("tabs", JsonSerializer.Deserialize<JsonElement>(SqlRowStore.Text(row, "detail_layout")).GetProperty("mode").GetString());
@@ -58,6 +59,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Add("config_menu", Row(("id", 92L), ("yz_project_id", 1L), ("yz_admin_type_id", 90L), ("kind", "DIRECTORY"), ("parent_menu_id", 91L)));
         var row = f.Get("config_page", 30);
         row["title"] = "保留标题";
+        row["is_before_get"] = 1;
         row["detail_layout"] = McpDetailTabs;
         f.Get("config_page_column", 40)["detail_group_key"] = "more";
         var snapshot = f.Snapshot();
@@ -71,13 +73,16 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(snapshot, f.Snapshot());
         await Assert.ThrowsAsync<ArgumentException>(() => business.UpdateAsync("30", Patch("""{"pageSize":"1001"}"""), default));
         Assert.Equal(30L, await business.UpdateAsync("30",
-            Patch("""{"name":"新名称","detailLayout":null,"title":null,"pageSize":"25","mobileListPageStyleType":3}"""), default));
+            Patch("""{"name":"新名称","detailLayout":null,"title":null,"isBeforeGet":null,"pageSize":"25","mobileListPageStyleType":3}"""), default));
         row = f.Get("config_page", 30);
         Assert.Equal("新名称", row["name"]);
         Assert.Equal("保留标题", row["title"]);
         Assert.Equal(McpDetailTabs, row["detail_layout"]);
         Assert.Equal(25, row["page_size"]);
         Assert.Equal(3, row["mobile_list_page_style_type"]);
+        Assert.Equal(1, row["is_before_get"]);
+        await business.UpdateAsync("30", Patch("""{"isBeforeGet":0}"""), default);
+        Assert.Equal(0, f.Get("config_page", 30)["is_before_get"]);
     }
 
     /// <summary>页面、字段、按钮、菜单和主子配置在同一事务软删，从属写入失败后全部恢复。</summary>

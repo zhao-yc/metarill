@@ -15,7 +15,8 @@ internal sealed class TrustedSecurityMemoryProvider:IDatabaseProvider
     internal IFreeSql Orm{get;}=DispatchProxy.Create<IFreeSql,TrustedForbiddenOrm>();
     /// <summary>实际生成的固定投影可由测试提供列数据，未识别查询仍按原规则拒绝。</summary>
     internal Func<string,DbParameterCollection,DataTable?>? QueryRows { get; set; }
-    public string Name=>"offline";public DatabaseCapabilities Capabilities=>new("offline",true,false);public void Validate(DatabaseOptions options){}public IFreeSql CreateOrm(DatabaseOptions options)=>Orm;public DbConnection CreateConnection(DatabaseOptions options)=>new MemoryConnection(this);public string QuoteIdentifier(string name)=>new MySqlDatabaseProvider().QuoteIdentifier(name);public string ParameterPlaceholder(string name)=>"@"+name;public string BuildSelectForUpdate(string sql)=>new MySqlDatabaseProvider().BuildSelectForUpdate(sql);
+    public string Name { get; init; } = "offline";
+    public DatabaseCapabilities Capabilities=>new(Name,true,false);public void Validate(DatabaseOptions options){}public IFreeSql CreateOrm(DatabaseOptions options)=>Orm;public DbConnection CreateConnection(DatabaseOptions options)=>new MemoryConnection(this);public string QuoteIdentifier(string name)=>new MySqlDatabaseProvider().QuoteIdentifier(name);public string ParameterPlaceholder(string name)=>"@"+name;public string BuildSelectForUpdate(string sql)=>new MySqlDatabaseProvider().BuildSelectForUpdate(sql);
     private DbDataReader Read(string sql,DbParameterCollection parameters)
     {
         Commands.Add(sql);

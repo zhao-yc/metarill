@@ -298,6 +298,13 @@ public class StatisticsSelectProxy<T>:DispatchProxy where T:class
             return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(listType).Invoke(null,[list]);
         }
         if(name=="SumAsync"){Provider.Calls.Add((name,page));var selector=lambda!.Compile();return Task.FromResult(rows.Sum(row=>Convert.ToDecimal(selector.DynamicInvoke(row)??0,System.Globalization.CultureInfo.InvariantCulture)));}
+        if(name=="ToOneAsync")
+        {
+            Provider.Calls.Add((name,page));
+            var row=rows.FirstOrDefault();
+            var projection=Assert.IsAssignableFrom<Expression<Func<T,T>>>(lambda).Compile();
+            return Task.FromResult(row is null?null:projection(row));
+        }
         if(name=="ToListAsync")
         {
             Provider.Calls.Add((name,page));IOrderedEnumerable<T>? sorted=null;
