@@ -23,12 +23,18 @@ public sealed class ProjectStoredMultiConditionTests
     [InlineData(1, true, false)]
     [InlineData(0, true, false, false)]
     [InlineData(1, true, false, false)]
+    [InlineData(0, true, false, true, "route")]
+    [InlineData(1, true, false, true, "route")]
+    [InlineData(0, true, false, false, "compound")]
+    [InlineData(1, true, false, true, "compound")]
+    [InlineData(0, true, false, true, "form")]
+    [InlineData(1, true, false, true, "form")]
     public async Task Project_array_uses_the_published_stored_name_filter(int mode, bool checkbox, bool account,
-        bool storedFilter = true)
+        bool storedFilter = true, string parentScope = "")
     {
         const string application = "Example.ProjectStoredMultiCondition";
         const string output = "target_names";
-        var catalog = Catalog(mode, checkbox, account, storedFilter);
+        var catalog = Catalog(mode, checkbox, account, storedFilter, parentScope);
         var target = catalog.ConfigTables.Single(table => table.Id == "3");
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
         if (storedFilter)
@@ -46,6 +52,8 @@ public sealed class ProjectStoredMultiConditionTests
         if (checkbox)
         {
             var choice = DatabaseCheckboxCompilation.Resolve(model, table, page, column);
+            if (parentScope == "form")
+                Assert.Equal("26", choice.Definition?.FormParentField?.Source.Id);
             Assert.True(choice.Definition is not null, choice.Reason);
         }
         else
@@ -102,7 +110,8 @@ public sealed class ProjectStoredMultiConditionTests
                     item.GetType().GetProperty("TargetTable")!.GetValue(item) as string == target.TableName &&
                     Assert.IsAssignableFrom<IReadOnlyDictionary<string, IReadOnlySet<string>>>(
                         item.GetType().GetProperty("Outputs")!.GetValue(item)).TryGetValue(output, out var fields) &&
-                    fields.Contains(conditionField));
+                    fields.Contains(conditionField) && (parentScope.Length == 0 || fields.Contains("parent_id")) &&
+                    (parentScope != "compound" || fields.Contains("review_parent_id")));
             }
             var sql = Assert.IsType<string>(mysql.GetType().GetMethod("Expression", hidden)!.Invoke(mysql, [output]));
             Assert.Contains("multi_value.`yz_project_id`=@project_scope_number", sql);
@@ -111,7 +120,25 @@ public sealed class ProjectStoredMultiConditionTests
             if (mode == 0)
                 Assert.Equal(account, sql.Contains("multi_value.`store_id`=@", StringComparison.Ordinal));
 
-            if (mode == 1 && checkbox && !account && storedFilter)
+            if (parentScope.Length > 0)
+            {
+                Assert.Contains("b.`parent_id`", sql);
+                Assert.Contains("multi_value.`parent_id`", sql);
+                Assert.Equal(parentScope == "compound", sql.Contains("multi_value.`review_parent_id`", StringComparison.Ordinal));
+                if (parentScope == "form")
+                {
+                    if (mode == 0)
+                        Assert.Contains("var targetParentId=relationContext[\"parentId\"]", code);
+                    else
+                    {
+                        // 冗余 Excel 继续使用 ID。整行合并后以实际实体父字段做当前读校验。
+                        Assert.Contains("DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))", code);
+                        Assert.Contains("CheckboxScope201_25Async(entity.ParentId?.ToString(CultureInfo.InvariantCulture),actor", code);
+                        Assert.Contains("RecordMutationOperation.Import", code);
+                    }
+                }
+            }
+            if (mode == 1 && parentScope == "compound")
             {
                 var packaged = Path.Combine(directory, "full");
                 new ApplicationPackager().Create(catalog, packaged, application, NonRedundantApplicationFixture.Root());
@@ -122,6 +149,26 @@ public sealed class ProjectStoredMultiConditionTests
                 Assert.Equal(account, sql.Contains("b.`store_id`", StringComparison.Ordinal));
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>一个父参数只能校验同一真实父表，来源表单还须开放实际物理父字段。</summary>
+    [Fact]
+    public void Project_checkbox_fixed_parent_requires_matching_published_keys()
+    {
+        var compound = Catalog(1, checkbox: true, account: false, parentScope: "compound");
+        compound.ConfigColumns.Single(column => column.Id == "3993").LinkConfigTableId = "4";
+        var target = compound.ConfigTables.Single(table => table.Id == "3");
+        var dictionary = compound.ConfigPages.Single(page => page.Id == "301");
+        var error = Assert.Throws<InvalidOperationException>(() => NonRedundantReads.IsProjectStoredCheckboxPage(compound, target, dictionary));
+        Assert.Contains("同一真实父表", error.Message);
+
+        var form = Catalog(0, checkbox: true, account: false, parentScope: "form");
+        form.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "26");
+        var model = GenerationModel.Create(form, "Example.ProjectStoredCheckboxParent");
+        var source = model.Tables.Single(table => table.Source.Id == "2");
+        var page = source.Pages.Single(item => item.Source.Id == "201");
+        var control = source.Columns.Single(item => item.Source.Id == "25");
+        Assert.Null(DatabaseCheckboxCompilation.Resolve(model, source, page, control).Definition);
     }
 
     /// <summary>错误终点不能借独立显示字段取得项目内字典的筛选资格。</summary>
@@ -142,7 +189,7 @@ public sealed class ProjectStoredMultiConditionTests
     }
 
     /// <summary>沿原控件目录增加真实项目内名称副本，所有保存来源页共用账号证据。</summary>
-    private static MetadataCatalog Catalog(int mode, bool checkbox, bool account, bool storedFilter = true)
+    private static MetadataCatalog Catalog(int mode, bool checkbox, bool account, bool storedFilter = true, string parentScope = "")
     {
         var catalog = checkbox
             ? DerivedCheckboxNamesTests.Catalog("project_stored_multi", false)
@@ -175,6 +222,25 @@ public sealed class ProjectStoredMultiConditionTests
         }
         foreach(var page in catalog.ConfigPages.Where(page => page.ConfigTableId == "2"))
             page.WhereSql = "yz_project_id=@current_yz_project_id" + (account ? " AND store_id=@current_store_id" : "");
+        if (parentScope.Length > 0)
+        {
+            dictionary.WhereSql += " AND parent_id=@parentId";
+            if (parentScope == "compound")
+            {
+                catalog.ConfigColumns.Add(new() { Id = "3993", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
+                    ColumnName = "review_parent_id", LogicalType = "string", LinkConfigTableId = "1" });
+                dictionary.WhereSql += " AND review_parent_id=@parentId";
+            }
+            foreach (var sourcePage in catalog.ConfigPages.Where(page => page.ConfigTableId == "2"))
+            {
+                if (parentScope == "form")
+                    catalog.ConfigPageColumns.Add(new() { Id = sourcePage.Id + "26", ConfigPageId = sourcePage.Id,
+                        ConfigColumnId = "26", YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1,
+                        Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+                else
+                    sourcePage.WhereSql += " AND parent_id=@parentId";
+            }
+        }
         return catalog;
     }
 }

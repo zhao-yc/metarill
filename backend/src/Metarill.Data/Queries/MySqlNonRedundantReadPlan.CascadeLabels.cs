@@ -252,7 +252,7 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>项目内多选字典保留物理常量、实际父键和冗余字典的原账号等值条件。</summary>
     internal static bool IsProjectFixedMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
         bool checkboxAccount=false,bool allowStoredTextParent=false,bool exactCompoundGlobalParent=false,
-        bool requireCheckboxAccountWithoutParent=false)
+        bool requireCheckboxAccount=false)
     {
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
         if(GlobalCrossTableTarget.Declared(table)||table.IsRongyu is not(0 or 1)||table.IsView!=0||table.IsFunctionTable!=0||
@@ -291,7 +291,7 @@ public static partial class MySqlNonRedundantReadCompiler
             return false;
         // 无父复选可以只声明物理常量。旧账号探测入口仍按原合同要求账号等值。
         if(parents.Length==0)return (exact.Length==0||table.IsRongyu==0)&&
-            (!checkboxAccount||!requireCheckboxAccountWithoutParent||usesDictionaryAccount);
+            (!checkboxAccount||!requireCheckboxAccount||usesDictionaryAccount);
         var binding=checkboxAccount
             ?MultiTargetParentScope.CompileCheckboxPage(catalog,table,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)
             :MultiTargetParentScope.CompileSelectionPage(catalog,table,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true);
@@ -299,10 +299,12 @@ public static partial class MySqlNonRedundantReadCompiler
         if(exactCompoundGlobalParent)
             return binding is {Global:true,Logical:false,AdditionalTargets.Count:>0};
         // 冗余字典可由全局父页限定账号，实际父页在候选、读取和维护编译时重新验证。
+        var usesFixedCondition=syntax.Terms.Any(term=>term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable));
         return binding is {Logical:false} parent&&
             (exact.Length==0||table.IsRongyu==0||
                 !parent.Global&&parents.Length==1&&CrossTableStorageColumns.DeclaresStoredTextKey(catalog,table,parent.Target))&&
             (parent.Global?table.IsRongyu==1:!checkboxAccount||usesDictionaryAccount||
+                !requireCheckboxAccount&&usesFixedCondition||
                 allowStoredTextParent&&CrossTableStorageColumns.DeclaresStoredTextKey(catalog,table,parent.Target));
 
         // 请求通过认证快照绑定，冗余名称回填则由现有归属计划逐页证明来源物理字段。
@@ -345,10 +347,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var members=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
         var declared=RelationStorageColumns.Expand(table,members);
         var syntax=FixedConditionPlan.Compile(page.WhereSql,declared.Select(column=>column.ColumnName));
-        // 显式无父字典的常量必须进入回显和维护。带父字典仍由原父键证明接管。
-        return (!checkbox||!syntax.Variables.Any(MultiTargetParentScope.IsParameter)||
-            CrossTableStorageColumns.DeclaresStoredTextParent(catalog,table,page))&&
-            IsProjectFixedMultiPage(catalog,table,page,checkboxAccount:checkbox,allowStoredTextParent:true)||
+        // 显式固定字典的常量和已证明的物理父键一起进入回显及维护。
+        return IsProjectFixedMultiPage(catalog,table,page,checkboxAccount:checkbox,allowStoredTextParent:true)||
             GlobalMultipleRelationTarget.IsProjectPage(table,page,syntax,checkbox,allowExact:true)||
             GlobalMultipleRelationTarget.IsProjectParentPage(table,page,syntax,checkbox,allowExact:true)||
             (GlobalCrossTableTarget.Declared(table)
