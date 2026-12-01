@@ -277,10 +277,13 @@ internal static class DatabaseCheckboxCompilation
             {
                 // 非冗余精确复选沿实际发布页投影。标量显示必须沿用同一固定范围。
                 var globalExactName=target.IsGlobal&&(target.Source.IsRongyu==0||storedExactPage)&&exactTarget is not null;
+                // 项目内实时名称跟随本页实际发布的固定字典，备用页可使用自己开放的联接标量。
+                var projectFixedRealtimeName=table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!table.IsGlobal&&!target.IsGlobal&&
+                    projectStoredScope&&exactTarget is null;
                 var realtimeFixedName=table.Source.IsRongyu==0&&
                     (target.Source.IsRongyu==0||publishedGlobalScalarNames||storedIdentityPage||storedStaticPage||scopedGlobalParentPage)&&
                     (exactTarget is null||globalExactName||scopedGlobalParentPage&&target.Source.IsRongyu==1)&&
-                    namePage is not null&&(namePage.Source.Id==fixedPage||globalPageOverride);
+                    namePage is not null&&(namePage.Source.Id==fixedPage||globalPageOverride||projectFixedRealtimeName);
                 // 全称和简称共用实际字典页，已证明的联接标签也可以写入物理副本。
                 var publishedCacheName=table.Source.IsRongyu==1&&target.IsGlobal&&target.Source.IsRongyu==0&&
                     (sharedGlobalPublishedScope||globalConditions is not null&&(storedStaticPage||storedIdentityPage))&&
@@ -295,13 +298,16 @@ internal static class DatabaseCheckboxCompilation
                         GlobalMultipleRelationTarget.IsPublishedStoredCheckboxScalar(model.Catalog,target.Source,label.Source,labelPage.Source)||
                         (sharedLogicalParentScope||sharedDerivedPageScope||realtimeFixedName)&&
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,storage,label.Source)||
-                        (projectJoinedScope||projectStoredScope&&target.Source.IsRongyu==1)&&
-                        labelPage?.Source.Id==fixedPage&&labelPage.Readable.Contains(label)&&
+                        (projectFixedRealtimeName||
+                            (projectJoinedScope||projectStoredScope&&target.Source.IsRongyu==1)&&labelPage?.Source.Id==fixedPage)&&
+                        labelPage?.Readable.Contains(label)==true&&
                         MultiSelectCompilation.SupportsTypedLabel(model,table,source,target,label);
                 var baseName=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==baseline.NameField);
+                var baseNamePage=defaultGlobalPage??(projectFixedRealtimeName?
+                    target.Pages.SingleOrDefault(candidate=>candidate.Source.Id==fixedPage):namePage);
                 // 表级全称和页级简称允许各自使用已发布的不同固定联接。
                 if(functionForm||target.IsGlobal&&table.Source.IsRongyu!=1&&!realtimeFixedName&&!publishedCacheName||
-                    baseName is null||!PublishedLabel(baseName,defaultGlobalPage??namePage)||
+                    baseName is null||!PublishedLabel(baseName,baseNamePage)||
                     !PublishedLabel(name,namePage)||namePage is not null&&!namePage.Readable.Any(column=>column.Source.Id==name.Source.Id))
                     return Gap("页级名称须沿用同一固定关系，实际目标页必须开放并证明显示字段。");
             }

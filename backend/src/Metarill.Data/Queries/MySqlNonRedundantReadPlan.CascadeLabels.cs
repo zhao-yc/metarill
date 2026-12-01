@@ -701,17 +701,22 @@ public static partial class MySqlNonRedundantReadCompiler
                 return (published,effective.NameField);
             }
 
-            var definition=DatabaseCheckboxDefinition.Parse(relation.ControlDetail).WithPageOverride(overlay).ReadDefinition(relation);
+            var checkboxBase=DatabaseCheckboxDefinition.Parse(relation.ControlDetail);
+            var checkboxEffective=checkboxBase.WithPageOverride(overlay);
+            var definition=checkboxEffective.ReadDefinition(relation);
             var tableId=MultiDefinitionId(definition,"tableId");
             var tableName=Value(definition,"table");
             var nameOverride=Value(definition,"nameField");
-            if(tableId.Length>0&&tableId!=target.Id||tableName.Length>0&&tableName!=target.TableName||
-                nameOverride.Length>0&&nameOverride!=name)return null;
+            if(tableId.Length>0&&tableId!=target.Id||tableName.Length>0&&tableName!=target.TableName)return null;
             var pageId=MultiPageId(definition);
             if(pageId.Length==0)pageId=linkedPage;
             var selected=catalog.ConfigPages.SingleOrDefault(page=>page.ConfigTableId==target.Id&&page.Id==pageId&&
                 (page.YzProjectId.Length==0||page.YzProjectId==catalog.YzProjectId));
-            return selected is null?null:(selected,name);
+            if(selected is null)return null;
+            if(nameOverride.Length==0||nameOverride==name)return (selected,name);
+            var checkboxOwner=catalog.ConfigTables.Single(table=>table.Id==relation.ConfigTableId);
+            return ProjectCheckboxDisplayOverride(catalog,checkboxOwner,relation,target,selected,checkboxBase,checkboxEffective) is {} displayName
+                ?(selected,displayName):null;
         }
         catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
         {

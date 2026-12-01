@@ -25,6 +25,23 @@ public static partial class MySqlNonRedundantReadCompiler
         MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,value)||
         MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage);
 
+    /// <summary>项目内实时复选的显示列由实际字典页开放，默认页和备用页各自证明名称。</summary>
+    private static string? ProjectCheckboxDisplayOverride(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata relation,
+        TableMetadata target,PageMetadata page,DatabaseCheckboxDefinition baseline,DatabaseCheckboxDefinition effective)
+    {
+        if(owner.IsRongyu!=0||owner.IsFunctionTable!=0||target.IsRongyu!=0||
+            GlobalCrossTableTarget.Declared(owner)||GlobalCrossTableTarget.Declared(target)||
+            effective.TableId.Length>0&&effective.TableId!=target.Id||effective.Table.Length>0&&effective.Table!=target.TableName||
+            !IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true))return null;
+        var labels=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id);
+        var original=labels.SingleOrDefault(column=>column.ColumnName==baseline.NameField);
+        var display=labels.SingleOrDefault(column=>column.ColumnName==effective.NameField);
+        var storage=MetadataStoragePolicy.ForTable(catalog,target);
+        return original is not null&&display is not null&&IsProjectMultiLabel(owner,relation,target,storage,original)&&
+            IsProjectMultiLabel(owner,relation,target,storage,display)&&
+            MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,page.Id,display.Id)?display.ColumnName:null;
+    }
+
     private sealed partial class Builder
     {
         internal IReadOnlyDictionary<string,NonRedundantMultiTargetScope> ProjectMultiTargets { get; init; }=
@@ -168,6 +185,8 @@ public static partial class MySqlNonRedundantReadCompiler
             PageMetadata? defaultGlobalPage,bool storedGlobalStatic,bool globalScalarNames)
         {
             if(definition.NameField==baseline.NameField)return null;
+            if(selected is not null&&ProjectCheckboxDisplayOverride(catalog,table,relation,target,selected,baseline,definition) is {} projectDisplay)
+                return projectDisplay;
             var original=Column(target,baseline.NameField);
             var label=Column(target,definition.NameField);
             if(!GlobalCrossTableTarget.Declared(target)&&PhysicalTextMultiLabel(target,original)&&PhysicalTextMultiLabel(target,label))

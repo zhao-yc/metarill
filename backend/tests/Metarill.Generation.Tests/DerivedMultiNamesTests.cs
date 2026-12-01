@@ -720,6 +720,19 @@ public sealed class DerivedMultiNamesTests
         R0_array_page_override_uses_the_actual_target(false, true, true,
             dictionaryMode: detailExport ? "alternate-label-detail" : "alternate-label-list");
 
+    /// <summary>原复选默认字典仅用固定状态及父级，备用字典额外绑定当前账号。</summary>
+    [Fact]
+    public Task R0_checkbox_alternate_page_uses_only_its_declared_account_scope() =>
+        R0_array_page_override_uses_the_actual_target(true,true,true);
+
+    /// <summary>原复选切换到备用字典后，使用该页开放的单值联接简称。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task R0_checkbox_alternate_page_uses_its_published_join_label(bool detailExport) =>
+        R0_array_page_override_uses_the_actual_target(true,true,true,
+            dictionaryMode:detailExport?"alternate-checkbox-label-detail":"alternate-checkbox-label-list");
+
     /// <summary>同一 R0 名称数组在不同业务页按各自的候选页匹配、显示和导出。</summary>
     [Theory]
     [InlineData(false,false)]
@@ -727,7 +740,6 @@ public sealed class DerivedMultiNamesTests
     [InlineData(true,false)]
     [InlineData(true,true)]
     [InlineData(false,true,true)]
-    [InlineData(true,true,true)]
     [InlineData(false,true,false,true)]
     [InlineData(true,true,false,true)]
     [InlineData(false,false,false,false,"stored-dictionary")]
@@ -751,11 +763,13 @@ public sealed class DerivedMultiNamesTests
     {
         const string ns="Example.ArrayPageOverride";
         var catalog=Catalog("array_page_override",false);
-        var alternateLabel=dictionaryMode is "alternate-label-list" or "alternate-label-detail";
+        var alternateLabel=dictionaryMode is "alternate-label-list" or "alternate-label-detail" or
+            "alternate-checkbox-label-list" or "alternate-checkbox-label-detail";
         catalog.ConfigTables.Single(table=>table.Id=="4").IsRongyu=dictionaryMode=="stored-dictionary"?1:0;
         if(dictionaryMode=="stored-dictionary")catalog.ConfigPages.Single(page=>page.Id=="401").WhereSql+=" AND status>=18";
         var storedGlobalDictionary=dictionaryMode.StartsWith("global-stored-",StringComparison.Ordinal);
         var globalDictionary=storedGlobalDictionary||dictionaryMode is "global-dictionary" or "global-owner" or "global-business-page";
+        var projectCheckboxAccountOverride=checkbox&&overlayOnlyAccount&&!globalDictionary;
         if(storedGlobalDictionary)
         {
             var stored=catalog.ConfigTables.Single(table=>table.Id=="3");
@@ -842,7 +856,7 @@ public sealed class DerivedMultiNamesTests
             catalog.ConfigColumns.Add(shortName);
             catalog.ConfigPageColumns.Add(new(){Id="30240",ConfigPageId="302",ConfigColumnId="40",IsShow=1,IsEdit=0});
             field202.Extra["controlDetail"]=JsonSerializer.SerializeToElement("{\"pageId\":\"302\",\"nameField\":\"short_name\"}");
-            if(dictionaryMode=="alternate-label-detail")
+            if(dictionaryMode.EndsWith("-detail",StringComparison.Ordinal))
             {
                 sourcePage.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
                 sourcePage.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
@@ -902,8 +916,8 @@ public sealed class DerivedMultiNamesTests
         if(overlayOnlyAccount)
         {
             var target=catalog.ConfigTables.Single(item=>item.Id=="3");
-            // 原多选默认页也按物理条件和父级限定，账号参数只由实际选用的页引入。
-            Assert.Equal(!checkbox||globalDictionary,NonRedundantReads.IsScopedMultiTarget(catalog,target,"301"));
+            // 两种原控件都可用父级和固定状态限定默认页，只有备用页声明账号条件。
+            Assert.True(NonRedundantReads.IsScopedMultiTarget(catalog,target,"301"));
             Assert.True(NonRedundantReads.IsScopedMultiTarget(catalog,target,"302"));
         }
         if(checkbox)
@@ -920,7 +934,7 @@ public sealed class DerivedMultiNamesTests
         try
         {
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
-            if(alternateLabel)
+            if(alternateLabel&&!checkbox)
             {
                 var frontend=Path.Combine(directory,"generated","frontend","pages","yzp");
                 var baseDetail=await File.ReadAllTextAsync(Path.Combine(frontend,"array_page_override_source-detail-201.vue"));
@@ -932,6 +946,7 @@ public sealed class DerivedMultiNamesTests
             }
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var service=assembly.GetType(ns+".Generated.Services.ArrayPageOverrideSourceService",true)!;
+            var generatedService=await File.ReadAllTextAsync(Path.Combine(directory,"generated","Services","ArrayPageOverrideSourceService.g.cs"));
             var actor=new Metarill.Core.Security.RuntimeActor(7,"sample",false,catalog.YzProjectId,"5"){StoreId=23};
             foreach(var (page,condition,otherCondition,root) in new[]{("201",3,9,31),("202",9,3,32)})
             {
@@ -946,7 +961,8 @@ public sealed class DerivedMultiNamesTests
                 else Assert.DoesNotContain(page=="201"?32:31,values);
                 var usesAccount=account&&(!overlayOnlyAccount||page=="202");
                 Assert.Equal(usesAccount,values.Contains(23L));
-                if(usesAccount||!checkbox||storedGlobalDictionary)Assert.Contains(root,values);
+                if(usesAccount||!checkbox||storedGlobalDictionary||projectCheckboxAccountOverride)Assert.Contains(root,values);
+                if(projectCheckboxAccountOverride)Assert.DoesNotContain(page=="201"?32:31,values);
                 var predicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(read.GetType()
                     .GetProperty("ArrayNamePredicates",HiddenInstance)!.GetValue(read));
                 Assert.Contains(".`status`",predicates["target_names"]);
@@ -958,6 +974,13 @@ public sealed class DerivedMultiNamesTests
                         .GetProperty("ArrayNamePredicates",HiddenInstance)!.GetValue(export));
                     Assert.Equal(page=="202",exportPredicates["target_names"].Contains("`reference_code`",StringComparison.Ordinal));
                     Assert.Equal(page=="202",Parameters(export).Contains(23L));
+                    if(checkbox&&page=="202")
+                    {
+                        var candidate=Read("DerivedCheckboxPlan202_25");
+                        var expressions=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(candidate.GetType()
+                            .GetProperty("Expressions",HiddenInstance)!.GetValue(candidate));
+                        Assert.Contains("`reference_code`",expressions["short_name"]);
+                    }
                 }
                 if(dictionaryMode=="global-stored-parent-only")
                 {
@@ -993,7 +1016,33 @@ public sealed class DerivedMultiNamesTests
                     Assert.Contains(condition,Parameters(match!));
                     Assert.DoesNotContain(otherCondition,Parameters(match!));
                     if(!checkbox)Assert.Contains(condition,Parameters(Read("ExportReadPlan"+page)));
-                    if(alternateLabel)Assert.Equal(page=="202",Parameters(match!).Contains(23L));
+                    if(alternateLabel&&!checkbox)Assert.Equal(page=="202",Parameters(match!).Contains(23L));
+                    if(projectCheckboxAccountOverride)
+                    {
+                        // 复选候选和 Excel 名称反查可把物理范围作为独立条件和名称计划一起传入。
+                        var matchValues=Parameters(match!).ToList();
+                        var suffix=page+"_25";
+                        var scopeField=service.GetField("CheckboxTargetCondition"+suffix,
+                            System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+                        if(scopeField?.GetValue(null) is FixedConditionSqlPlan scope)
+                        {
+                            Assert.Contains("var publishedCondition=CheckboxTargetCondition"+suffix,generatedService);
+                            Assert.Contains(generatedService.Split('\n'),line=>
+                                line.Contains(".PageAsync(DerivedCheckboxPlan"+suffix+".BindAccount(actor)",StringComparison.Ordinal)&&
+                                line.Contains("condition:condition",StringComparison.Ordinal));
+                            using var command=new MySqlConnector.MySqlCommand();
+                            using var session=new Metarill.Data.DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+                                ConnectionString="Server=localhost;Database=offline;User ID=unused"});
+                            _=scope.BindAccount(actor).BindConstants(command,session,"checkboxScope");
+                            matchValues.AddRange(command.Parameters.Cast<MySqlConnector.MySqlParameter>().Select(parameter=>parameter.Value));
+                        }
+                        foreach(var scopedValues in new[]{matchValues.AsEnumerable(),Parameters(Read("ExportReadPlan"+page))})
+                        {
+                            Assert.Contains(root,scopedValues);
+                            Assert.DoesNotContain(page=="201"?32:31,scopedValues);
+                            Assert.Equal(usesAccount,scopedValues.Contains(23L));
+                        }
+                    }
                 }
                 else if(!checkbox)Assert.Contains(root,Parameters(Read("ExportReadPlan"+page)));
                 if(globalDictionary)
@@ -1047,6 +1096,9 @@ public sealed class DerivedMultiNamesTests
             }
             if(alternateLabel)
             {
+                if(checkbox)
+                    Assert.Throws<InvalidOperationException>(()=>NonRedundantReads.CompileProjectPage(catalog,"2",["target_names"],
+                        [],[],[],[new("25","202","301",true)]));
                 var published=catalog.ConfigPageColumns.Single(field=>field.Id=="30240");
                 published.IsShow=0;
                 var target=catalog.ConfigTables.Single(table=>table.Id=="3");
