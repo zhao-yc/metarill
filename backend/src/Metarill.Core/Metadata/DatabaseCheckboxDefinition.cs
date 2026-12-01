@@ -104,9 +104,11 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
         var storage = MetadataStoragePolicy.ForTable(catalog, target);
         var fields = storage.PhysicalColumns.Select(column => column.ColumnName).ToArray();
         var published = FixedConditionPlan.Compile(page.WhereSql, fields);
-        if (!GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true) &&
+        // 精确字典仍须具备已发布的固定、项目、账号或父键范围，角色值只在请求时解析。
+        if (!GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true, allowExact: true) &&
             !GlobalMultipleRelationTarget.IsStoredAccountPage(target, page, published, checkbox: true) &&
-            !GlobalMultipleRelationTarget.IsStoredStaticPage(target, page, published, checkbox: true) &&
+            !GlobalMultipleRelationTarget.IsStoredExactMultiAccountPage(target, page, published, checkbox: true) &&
+            !GlobalMultipleRelationTarget.IsStoredStaticPage(target, page, published, checkbox: true, allowExact: true) &&
             !GlobalMultipleRelationTarget.IsStoredParentPage(target, page, published, checkbox: true, allowExact: true))
             return null;
 

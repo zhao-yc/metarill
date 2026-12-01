@@ -1197,6 +1197,19 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         bool projectScoped,string? accountField)=>
         VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,accountField:accountField,exactType:exactType,globalSource:false);
 
+    /// <summary>无父级精确字典叠加固定筛选和同行条件，回填按来源行的物理值执行。</summary>
+    [Theory]
+    [InlineData(0,"int64",0,false,null,true)]
+    [InlineData(0,"string",2,true,"store_id",false)]
+    [InlineData(1,"int64",0,false,null,true)]
+    [InlineData(1,"string",2,true,null,false)]
+    [InlineData(1,"int64",2,false,"store_id",false)]
+    [InlineData(1,"string",0,true,"merchant_id",true)]
+    public Task Stored_exact_checkbox_uses_additional_conditions(int mode,string projectType,int exactType,
+        bool projectScoped,string? accountField,bool globalSource)=>
+        VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,accountField:accountField,
+            exactType:exactType,globalSource:globalSource,additionalConditions:true);
+
     /// <summary>非冗余精确字典的复选权限与冗余业务的两份名称副本共用实际发布页。</summary>
     [Theory]
     [InlineData("int64",0,false,null,false,true)]
@@ -1224,7 +1237,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
     /// <summary>从同一实际生成代码验证字典候选、原筛选及非冗余和冗余名称。</summary>
     private static async Task VerifyGlobalBusinessCheckboxDictionary(int mode,string projectType,bool unfiltered,
         bool projectScoped=false,int targetStorage=1,string? accountField=null,bool derivedName=false,int exactType=-1,bool idLabel=false,
-        bool globalSource=true,bool joinedCondition=false)
+        bool globalSource=true,bool joinedCondition=false,bool additionalConditions=false)
     {
         const string app="Example.StaticGlobalCheckbox";
         var catalog=derivedName?GlobalMultipleDerivedTargetGenerationTests.Catalog(mode,false,"string"):PhysicalLabelCatalog(mode,false);
@@ -1272,6 +1285,18 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             source.Extra["filterControlKind"]=JsonSerializer.SerializeToElement("CheckBox");
         if(mode==1&&!unfiltered&&projectType=="int64")
             source.ControlDetail=source.ControlDetail.Insert(1,"\"whereSql\":\"status = 17\",");
+        if(additionalConditions)
+        {
+            catalog.ConfigColumns.AddRange([
+                new(){Id="119",ConfigTableId="1",YzProjectId="100",ColumnName="segment",LogicalType="int32"},
+                new(){Id="120",ConfigTableId="1",YzProjectId="100",ColumnName="priority",LogicalType="int32"},
+                new(){Id="3990",ConfigTableId="3",YzProjectId="100",ColumnName="segment",LogicalType="int32"}
+            ]);
+            catalog.ConfigPageColumns.Add(new(){Id="303990",ConfigPageId="30",ConfigColumnId="3990",YzProjectId="100",
+                IsShow=1,IsEdit=1,Extra=new(){["isSearch"]=JsonSerializer.SerializeToElement(1)}});
+            source.ControlDetail=JsonSerializer.Serialize(new {tableId="1",pageId="10",nameField="caption",
+                whereSql="status=17 AND priority>=2 AND segment=@formParameters.segment"});
+        }
         if(unfiltered)
         {
             // 省略页面时仍须绑定唯一发布页，不能从其他页面借用名称。
@@ -1313,13 +1338,16 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         var consumer=model.Tables.Single(item=>item.Source.Id=="3");
         var vue=OriginalUniappListRenderer.Render(model,consumer,consumer.Pages.Single(page=>page.Source.Id=="30"));
         Assert.Contains("/admin/auto/cached_consumer/30/findNameIdSelectedGlobalSource38",vue);
-        if(mode==1&&!unfiltered&&projectType=="int64")
+        if(mode==1&&!unfiltered&&(projectType=="int64"||additionalConditions))
         {
             var pageField=catalog.ConfigPageColumns.Single(field=>field.Id=="3138");
             var original=pageField.Extra["controlDetail"];
-            pageField.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"short_caption","whereSql":"status=18"}""");
+            // 同一物理缓存的简称页不能改变表级范围，否则重算无法确定采用哪个条件。
+            pageField.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new {nameField="short_caption",
+                whereSql=additionalConditions?"status=17 AND priority>=3 AND segment=@formParameters.segment":"status=18"});
             Assert.Contains(GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog,app)),gap=>
-                gap.PageId=="31"&&gap.Reason.Contains("实际发布字典页覆盖",StringComparison.Ordinal));
+                gap.PageId=="31"&&(gap.Reason.Contains("必须沿用表级复选",StringComparison.Ordinal)||
+                    !additionalConditions&&gap.Reason.Contains("实际发布字典页覆盖",StringComparison.Ordinal)));
             pageField.Extra["controlDetail"]=original;
         }
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-static-global-checkbox");
@@ -1334,6 +1362,12 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 Assert.Contains($"CheckboxOptions{id}_38Async",code);
                 Assert.Contains($"ImportCheckbox{id}_38Async",code);
                 Assert.Contains($"Export{id}Async",code);
+            }
+            if(additionalConditions)
+            {
+                Assert.Contains("FixedConditionPlan.Compile("+JsonSerializer.Serialize("priority>=2 AND segment=@formParameters.segment"),code);
+                Assert.Contains("[\"formParameters.segment\"]=entity.Segment",code);
+                if(mode==0)Assert.Contains("relationContext[\"segment\"]",code);
             }
             if(exactType<0)
                 Assert.Equal(accountField is not null,code.Contains("CheckboxGlobalCondition30_38.BindAccount(actor)",StringComparison.Ordinal));
@@ -1377,7 +1411,9 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             var instance=Activator.CreateInstance(service,session,mapper,new SnowflakeIdGenerator(),
                 Array.Empty<Metarill.Core.Persistence.IRecordMutationObserver>(),null,auth)!;
             var candidate=service.GetMethod("CheckboxScope30_38Async",BindingFlags.Instance|hidden)!;
-            var task=Assert.IsAssignableFrom<Task>(candidate.Invoke(instance,[null,actor,new Dictionary<string,object?>(),false,CancellationToken.None]));
+            var formValues=new Dictionary<string,object?>();
+            if(additionalConditions)formValues["formParameters.segment"]=23;
+            var task=Assert.IsAssignableFrom<Task>(candidate.Invoke(instance,[null,actor,formValues,false,CancellationToken.None]));
             await task;
             var query=task.GetType().GetProperty("Result")!.GetValue(task);
             var sql=Assert.IsType<string>(typeof(GlobalMultipleCachedTargetGenerationTests).GetMethod(nameof(CheckboxSql),BindingFlags.Static|hidden)!
@@ -1403,6 +1439,11 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                     Assert.Contains("字典甲",parameters.Values);
                 }
             }
+            if(additionalConditions)
+            {
+                Assert.Contains("`priority`",scope);
+                Assert.Contains("`segment`",scope);
+            }
             Assert.Equal(!unfiltered,scope.Contains("`status`",StringComparison.Ordinal));
             Assert.Equal(projectScoped,scope.Contains("`yz_project_id`",StringComparison.Ordinal));
             if(accountField is not null)Assert.Contains("`"+accountField+"`",scope);
@@ -1419,6 +1460,11 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 Assert.Equal(projectScoped,expression.Contains(projectPredicate,StringComparison.Ordinal));
                 AssertDictionaryNameAccountScope(expression,mode,accountField);
                 if(exactType>=0)Assert.DoesNotContain("`scope_code`",expression);
+                if(additionalConditions)
+                {
+                    Assert.Contains("multi_value.`priority`",expression);
+                    Assert.Contains("multi_value.`segment`=b.`segment`",expression);
+                }
                 if(joinedCondition)
                 {
                     Assert.Contains("`name`",expression);
@@ -1455,14 +1501,15 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 }
                 var maintenance=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
                     assembly.GetType(app+".Generated.GeneratedRelationMaintenance",true)!.GetProperty("Catalog")!.GetValue(null));
-                if(derivedName||projectScoped||accountField is not null||exactNonRedundant)
+                // 附加条件需要来源行和目标行共同参与，必须注册到混合传播计划。
+                if(additionalConditions||derivedName||projectScoped||accountField is not null||exactNonRedundant)
                 {
                     Assert.Contains(fullNames,maintenance.MixedSourceColumns["cached_consumer"]);
                     Assert.Contains("global_source",maintenance.MixedTargets);
                     if(joinedCondition)Assert.Contains("global_target",maintenance.MixedTargets);
                     if(!derivedName||exactNonRedundant)Assert.Contains(shortNames,maintenance.MixedSourceColumns["cached_consumer"]);
                 }
-                if(!exactNonRedundant&&(derivedName||!projectScoped&&accountField is null))
+                if(!additionalConditions&&!exactNonRedundant&&(derivedName||!projectScoped&&accountField is null))
                 {
                     var propagation=maintenance.GetType().GetProperty("Propagation",BindingFlags.Instance|hidden)!.GetValue(maintenance)!;
                     var bindings=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
@@ -1478,6 +1525,16 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
                 CheckName(read,fullNames,fullField);
                 CheckName(read,shortNames,"short_caption");
+                if(additionalConditions)
+                {
+                    var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                        read.GetType().GetProperty("Reverse",BindingFlags.Instance|hidden)!.GetValue(read));
+                    foreach(var cache in new[]{fullNames,shortNames})
+                        Assert.Contains(reverse.Cast<object>(),item=>
+                            Equals("global_source",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
+                            item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&
+                            outputs.TryGetValue(cache,out var fields)&&fields.Contains("priority")&&fields.Contains("segment"));
+                }
                 if(accountField is not null)AssertDictionaryCacheWithoutOwnershipIsRejected(catalog,app,"38");
             }
             if(exactType>=0)
