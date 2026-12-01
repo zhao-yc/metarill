@@ -115,7 +115,9 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
             !GlobalMultipleRelationTarget.IsStoredExactMultiAccountPage(target, page, published, checkbox: true) &&
             !GlobalMultipleRelationTarget.IsNonRedundantAccountPage(target, page, published, checkbox: true, allowExact: true) &&
             !GlobalMultipleRelationTarget.IsStoredStaticPage(target, page, published, checkbox: true, allowExact: true) &&
-            !GlobalMultipleRelationTarget.IsStoredParentPage(target, page, published, checkbox: true, allowExact: true))
+            !GlobalMultipleRelationTarget.IsStoredParentPage(target, page, published, checkbox: true, allowExact: true) &&
+            !(exactNonRedundant && GlobalCrossTableTarget.ExactPageParent(catalog, target, page) is { Logical: false } parent &&
+                parent.AdditionalTargets.All(scope => !scope.Logical)))
             return null;
 
         var pageTerms = published.Terms.Select(ConditionIdentity).ToHashSet(StringComparer.Ordinal);

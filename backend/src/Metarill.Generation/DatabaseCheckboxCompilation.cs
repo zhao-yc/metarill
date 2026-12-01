@@ -655,12 +655,13 @@ internal static class DatabaseCheckboxCompilation
     private static bool CanSharePhysicalNames(DatabaseCheckboxModel definition)
     {
         // 精确权限由每次请求绑定。副本范围必须能用实际来源行重算。
+        var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasExactPhysicalParentScope;
         if(definition.Name.Type!="string?"||definition.ExactTarget is not null&&
-            !definition.HasStoredGlobalParentScope&&!definition.HasStoredExactScope||
+            !fixedPhysicalParent&&!definition.HasStoredExactScope||
             definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasStoredStaticScope&&
-                !definition.HasProjectStoredScope&&!definition.ProjectFormScope&&!definition.HasStoredGlobalParentScope)
+                !definition.HasProjectStoredScope&&!definition.ProjectFormScope&&!fixedPhysicalParent)
             return false;
-        if(definition.HasStoredGlobalParentScope||definition.HasExactPhysicalParentScope)
+        if(fixedPhysicalParent)
             return !definition.LogicalSourceParent&&definition.SourceParent is not null&&definition.SourceParents.Count==1;
         if(definition.SharedLogicalParentScope)
             return !definition.LogicalSourceParent&&definition.SourceParent is not null&&

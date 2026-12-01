@@ -1115,14 +1115,18 @@ public sealed class DerivedCheckboxNamesTests
     [InlineData(1,0,false,false,true,false,true)]
     [InlineData(1,2,true,false,true,false,true)]
     [InlineData(1,2,true,true,false,false,true)]
+    [InlineData(0,0,false,false,true,false,true,true)]
+    [InlineData(0,2,true,false,true,true,true,true)]
+    [InlineData(1,0,false,false,true,false,true,true)]
+    [InlineData(1,2,true,false,true,false,true,true)]
     public async Task Global_exact_stored_checkbox_keeps_the_actual_parent(int sourceStorage,int pageType,bool dictionaryProject,
-        bool idLabel=false,bool alternateName=false,bool differentTarget=false,bool additionalConditions=false)
+        bool idLabel=false,bool alternateName=false,bool differentTarget=false,bool additionalConditions=false,bool nonRedundantDictionary=false)
     {
         const string ns="Example.ExactStoredCheckbox";
         var catalog=Catalog("exact_stored_checkbox",false);
         catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=sourceStorage;
         var target=catalog.ConfigTables.Single(table=>table.Id=="3");
-        target.IsRongyu=1;
+        target.IsRongyu=nonRedundantDictionary?0:1;
         target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         var name=catalog.ConfigColumns.Single(column=>column.Id=="32");
         name.Extra.Remove("isJoinColumn");
