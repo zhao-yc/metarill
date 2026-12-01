@@ -54,8 +54,11 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         {
             if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction))
                 throw new InvalidOperationException("自定义页面授权检查必须加入当前事务。");
-            return ConfigurationCustomPageReferenceRules.RequireNoActionGrantAsync(store, validation.RecordId, null, cancellationToken);
+            return ConfigurationCustomPageReferenceRules.RequireMovablePageAsync(store, validation.RecordId, cancellationToken);
         }
+        if (validation.TableName == "config_button" && registry.Platform.ConfigPages.Any(page =>
+            page.Id == validation.PageId && page.ConfigTableId == "1675764388766908417"))
+            return ValidateCustomButtonAsync(validation, cancellationToken);
         if (validation.TableName == "config_page_column" &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6218035521716224") &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
@@ -97,6 +100,38 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, oldName, newName, cancellationToken);
         }
         return Task.CompletedTask;
+    }
+
+    /// <summary>配置页与 MCP 共用按钮归属保护，避免已有授权 ID 被改绑到另一入口。</summary>
+    private async Task ValidateCustomButtonAsync(RecordMutationValidation validation, CancellationToken token)
+    {
+        if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction) ||
+            !validation.ScopeValues.ContainsKey("config_custom_page_id") ||
+            ((validation.Operation is RecordMutationOperation.Update or RecordMutationOperation.Copy or RecordMutationOperation.Delete) &&
+             !validation.OriginalScopeValues.ContainsKey("config_custom_page_id")))
+            throw new InvalidOperationException("缺少同事务的按钮归属快照，请重新生成平台服务。");
+        var previous = SqlRowStore.Id(validation.OriginalScopeValues, "config_custom_page_id");
+        var current = SqlRowStore.Id(validation.ScopeValues, "config_custom_page_id");
+        if (validation.Operation == RecordMutationOperation.Update && previous != current)
+            throw new BusinessRuleException("已有按钮不能更换自定义页面关联，请新建按钮后调整授权。");
+        if (validation.Operation == RecordMutationOperation.Copy && previous != current && previous > 0)
+            throw new BusinessRuleException("复制自定义按钮必须保留原页面归属。");
+        if (current == 0) return;
+        var project = MetadataWorkbenchRules.ParseId(validation.Actor.ProjectId);
+        var filters = new Dictionary<string, object?> { ["id"] = current, ["yz_project_id"] = project };
+        if (validation.Operation == RecordMutationOperation.Delete)
+        {
+            await ConfigurationCustomPageReferenceRules.RequireDeletableButtonAsync(store, validation.RecordId, token);
+            return;
+        }
+        if (SqlRowStore.Id(validation.ScopeValues, "config_page_id") != 0 || SqlRowStore.Id(validation.ScopeValues, "config_table_id") != 0)
+            throw new BusinessRuleException("自定义按钮只能绑定一个自定义页面。");
+        var page = (await store.ReadForUpdateAsync("config_custom_page", filters, token)).SingleOrDefault();
+        if (page is null || SqlRowStore.Id(page, "yz_admin_type_id") == 0)
+            throw new BusinessRuleException("按钮必须关联当前项目已确定后台的自定义页面。");
+        filters["id"] = SqlRowStore.Id(page, "yz_admin_type_id");
+        if ((await store.ReadForUpdateAsync("yz_admin_type", filters, token)).Count != 1)
+            throw new BusinessRuleException("按钮关联的自定义页面后台无效。");
     }
 
     /// <summary>页面候选类型与查询范围同时改动时，两个检查都以同一事务的原有引用为准。</summary>

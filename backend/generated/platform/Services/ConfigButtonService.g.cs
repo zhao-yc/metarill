@@ -50,6 +50,14 @@ public partial class ConfigButtonService
             relationQuery2 = relationQuery2.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
             if (await relationQuery2.CountAsync(cancellationToken) != relationIds2.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A\u89C6\u56FE");
         }
+        if ((creating || submitted.Contains("config_custom_page_id")) && entity.ConfigCustomPageId is not null)
+        {
+            var relationIds3 = new[] { entity.ConfigCustomPageId.Value };
+            var relationQuery3 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigCustomPage>().Where(row => relationIds3.Contains(row.Id));
+            relationQuery3 = relationQuery3.Where(row => row.DeleteNo == null);
+            relationQuery3 = relationQuery3.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+            if (await relationQuery3.CountAsync(cancellationToken) != relationIds3.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A\u81EA\u5B9A\u4E49\u9875\u9762");
+        }
     }
     /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>
     private async Task ValidateParents1870796062470516738Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
@@ -307,6 +315,7 @@ break; }
         entity.Place = source.Place; submitted.Add("place");
         entity.ConfigTableId = source.ConfigTableId; submitted.Add("config_table_id");
         entity.ConfigPageId = source.ConfigPageId; submitted.Add("config_page_id");
+        entity.ConfigCustomPageId = source.ConfigCustomPageId; submitted.Add("config_custom_page_id");
         entity.VisibleScheme = source.VisibleScheme; submitted.Add("visible_scheme");
         entity.VisibleRuleJson = source.VisibleRuleJson; submitted.Add("visible_rule_json");
         entity.SortNo = source.SortNo; submitted.Add("sort_no");
@@ -362,6 +371,14 @@ break; }
             relationQuery2 = relationQuery2.Where(row => row.DeleteNo == null);
             relationQuery2 = relationQuery2.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
             if (await relationQuery2.CountAsync(cancellationToken) != relationIds2.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A\u89C6\u56FE");
+        }
+        if ((creating || submitted.Contains("config_custom_page_id")) && entity.ConfigCustomPageId is not null)
+        {
+            var relationIds3 = new[] { entity.ConfigCustomPageId.Value };
+            var relationQuery3 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigCustomPage>().Where(row => relationIds3.Contains(row.Id));
+            relationQuery3 = relationQuery3.Where(row => row.DeleteNo == null);
+            relationQuery3 = relationQuery3.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+            if (await relationQuery3.CountAsync(cancellationToken) != relationIds3.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A\u81EA\u5B9A\u4E49\u9875\u9762");
         }
     }
     /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>
@@ -615,6 +632,7 @@ break; }
         entity.Place = source.Place; submitted.Add("place");
         entity.ConfigTableId = source.ConfigTableId; submitted.Add("config_table_id");
         entity.ConfigPageId = source.ConfigPageId; submitted.Add("config_page_id");
+        entity.ConfigCustomPageId = source.ConfigCustomPageId; submitted.Add("config_custom_page_id");
         entity.VisibleScheme = source.VisibleScheme; submitted.Add("visible_scheme");
         entity.VisibleRuleJson = source.VisibleRuleJson; submitted.Add("visible_rule_json");
         entity.SortNo = source.SortNo; submitted.Add("sort_no");
@@ -654,8 +672,10 @@ break; }
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.ConfigButton entity) => guards.Any()
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["yz_project_id"] = entity.YzProjectId,
+            ["config_table_id"] = entity.ConfigTableId,
             ["config_page_id"] = entity.ConfigPageId,
+            ["config_custom_page_id"] = entity.ConfigCustomPageId,
+            ["yz_project_id"] = entity.YzProjectId,
         }) : EmptyMutationScope;
     private static readonly IReadOnlyDictionary<string, object?> EmptyMutationScope = new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>());
     /// <summary>身份先验证，归属值仅为提示，宿主必须在当前读中验证实际项目和后台。</summary>
@@ -692,6 +712,7 @@ break; }
             ["place"] = entity.Place,
             ["config_table_id"] = entity.ConfigTableId,
             ["config_page_id"] = entity.ConfigPageId,
+            ["config_custom_page_id"] = entity.ConfigCustomPageId,
             ["visible_scheme"] = entity.VisibleScheme,
             ["visible_rule_json"] = entity.VisibleRuleJson,
             ["sort_no"] = entity.SortNo,

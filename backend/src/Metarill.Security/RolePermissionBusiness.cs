@@ -39,7 +39,7 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
         return new{supported=true,mode="RESOURCE",roleId,roleName=SqlRowStore.Text(role,"name"),revision=Revision(role,catalog,rows),isSuper=SqlRowStore.Text(role,"is_super")=="1",issues=Array.Empty<string>(),
             catalog=new{issues=Array.Empty<string>(),menus=new{roots=Tree(null)},pages=catalog.ConfigPages.Select(p=>(object)new{p.Id,p.Name,tableId=p.ConfigTableId,tableName=catalog.TableNames[p.ConfigTableId],actions=PageActions(p,catalog.RecordTables.Contains(p.ConfigTableId))})
                 .Concat(catalog.CustomPages.Select(p=>(object)new{p.Id,p.Name,tableId="",tableName=p.PagePath,kind="CUSTOM_PAGE",actions=CustomPagePermissionPolicy.Actions(p)})),
-                buttons=catalog.ConfigButtons.Select(b=>new{id=b.GetProperty("id").ToString(),name=b.TryGetProperty("name",out var name)?name.ToString():"",pageId=b.TryGetProperty("configPageId",out var page)?page.ToString():""})},
+                buttons=catalog.ConfigButtons.Select(b=>new{id=b.GetProperty("id").ToString(),name=b.TryGetProperty("name",out var name)?name.ToString():"",pageId=ButtonOwner(b, "configCustomPageId") ?? ButtonOwner(b, "configPageId") ?? ""})},
             grants=new RolePermissionGrants(rows.Select(r=>SqlRowStore.Text(r,"config_menu_id")).Where(x=>x.Length>0).Distinct().ToArray(),pageGrants,rows.Select(r=>SqlRowStore.Text(r,"config_button_id")).Where(x=>x.Length>0).Distinct().ToArray())};
     }
     /// <summary>聚合锁与版本比较均在实际数据库事务内；先验证整份草稿再写入。</summary>
@@ -145,17 +145,33 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
         var pages=catalog.ConfigPages.Where(page=>page.YzAdminTypeId==principal.AdminTypeId&&page.YzProjectId==principal.ProjectId).ToArray();
         var pageIds=pages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         var generatedIds=catalog.ConfigPages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        var customPages=catalog.ConfigCustomPages.Where(page=>page.YzProjectId==principal.ProjectId&&page.YzAdminTypeId==principal.AdminTypeId&&
+            !generatedIds.Contains(page.Id)&&MetadataValidation.IsCustomPagePath(page.PagePath)).ToArray();
+        var customIds=customPages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        var buttons=catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&ButtonOwner(button,"id") is not null)
+            .Where(button=>
+            {
+                var generated=ButtonOwner(button,"configPageId");
+                var custom=ButtonOwner(button,"configCustomPageId");
+                return custom is null ? generated is not null&&pageIds.Contains(generated) :
+                    generated is null&&ButtonOwner(button,"configTableId") is null&&ButtonOwner(button,"yzProjectId")==principal.ProjectId&&customIds.Contains(custom);
+            }).ToArray();
+        var buttonPages=buttons.Select(button=>ButtonOwner(button,"configCustomPageId")).OfType<string>().ToHashSet(StringComparer.Ordinal);
         return new(catalog.ConfigMenus.Where(menu=>menu.YzAdminTypeId==principal.AdminTypeId&&menu.YzProjectId==principal.ProjectId).ToArray(),pages,
-            catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("configPageId",out var page)&&pageIds.Contains(page.ToString())).ToArray(),
+            buttons,
             catalog.ConfigTables.Where(table=>table.TableName=="yz_role").Select(table=>table.Id).ToHashSet(StringComparer.Ordinal),
             catalog.ConfigTables.ToDictionary(table=>table.Id,table=>table.TableName,StringComparer.Ordinal))
             {
                 RecordTables=catalog.ConfigTables.Where(PageExcelPolicy.SupportsRecordTransfer).Select(table=>table.Id).ToHashSet(StringComparer.Ordinal),
-                CustomPages=catalog.ConfigCustomPages.Where(page=>page.YzProjectId==principal.ProjectId&&page.YzAdminTypeId==principal.AdminTypeId&&
-                    !generatedIds.Contains(page.Id)&&MetadataValidation.IsCustomPagePath(page.PagePath)&&
-                    CustomPagePermissionPolicy.Actions(page).Length>0).ToArray()
+                CustomPages=customPages.Where(page=>CustomPagePermissionPolicy.Actions(page).Length>0||buttonPages.Contains(page.Id)).ToArray()
             };
     }
+
+    /// <summary>正整数关联才可作为工作台资源标识。无关联的历史按钮仍由各原入口独立处理。</summary>
+    private static string? ButtonOwner(JsonElement button, string key) =>
+        button.TryGetProperty(key, out var value) &&
+        long.TryParse(value.ToString(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) && id > 0
+            ? value.ToString() : null;
 
     /// <summary>角色语义、同后台目录及全部源授权共同组成版本；摘要不输出目录原文或SQL。</summary>
     private static string Revision(Dictionary<string,object?> role,RealmCatalog catalog,IEnumerable<Dictionary<string,object?>> rows)

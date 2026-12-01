@@ -30,6 +30,9 @@ public partial class ConfigButton
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "config_page_id", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("configPageId")]
     public long? ConfigPageId { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "config_custom_page_id", IsPrimary = false, IsIdentity = false, IsNullable = true)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("configCustomPageId")]
+    public long? ConfigCustomPageId { get; set; }
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "visible_scheme", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("visibleScheme")]
     public string? VisibleScheme { get; set; }

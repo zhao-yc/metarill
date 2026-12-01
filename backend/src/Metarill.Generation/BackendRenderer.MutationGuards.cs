@@ -61,7 +61,10 @@ internal static partial class BackendRenderer
             && table.Source.Id == "6218035521716224" && table.Source.TableName == "config_page_column";
         var platformColumn = model.Catalog.YzProjectId == "1608097412978577409"
             && table.Source.Id == "6217714881724416" && table.Source.TableName == "config_column";
+        var platformButton = model.Catalog.YzProjectId == "1608097412978577409"
+            && table.Source.Id == "1675764388766908417" && table.Source.TableName == "config_button";
         var columns = table.Columns.Where(column => SecurityValueNames.Contains(column.Source.ColumnName)
+            || platformButton && column.Source.ColumnName is ("config_custom_page_id" or "config_page_id" or "config_table_id")
             || platformTableConfig && column.Source.ColumnName is ("is_rongyu" or "table_name")
             || platformPageConfig && column.Source.ColumnName is ("type" or "where_sql" or "exact_data_manage_match_field")
             || platformPageColumn && column.Source.ColumnName is ("config_page_id" or "config_column_id" or "is_in_grid" or "is_in_edit")

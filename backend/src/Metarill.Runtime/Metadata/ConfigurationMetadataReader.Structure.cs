@@ -37,6 +37,40 @@ public sealed partial class ConfigurationMetadataReader
         return result;
     }
 
+    /// <summary>在已建立的写事务内回读按钮，避免提交后结果与保存内容分离。</summary>
+    internal async Task<Dictionary<string, object?>> ReadButtonWriteReceiptAsync(long id, long projectId, CancellationToken token)
+    {
+        var definition = Definitions[ConfigurationMetadataKind.Button];
+        var row = await ReadOwned(definition.Table, definition.Fields, id, projectId, token);
+        return await ProjectButtonAsync(row, await ReadProjectName(projectId, token), projectId, token);
+    }
+
+    /// <summary>按钮可从标准页或自定义页读取。先验证实际父页，再回显各自归属。</summary>
+    private async Task<Dictionary<string, object?>> ProjectButtonAsync(Dictionary<string, object?> row, string projectName,
+        long projectId, CancellationToken token)
+    {
+        var customId = SqlRowStore.Id(row, "config_custom_page_id");
+        var pageId = SqlRowStore.Id(row, "config_page_id");
+        if (customId == 0 && pageId != 0)
+        {
+            var parent = await ReadParent(ConfigurationMetadataKind.Button, pageId, projectId, token);
+            return await ProjectStructure(ConfigurationMetadataKind.Button, row, projectName, parent, projectId, token);
+        }
+        if (customId == 0)
+        {
+            var table = await ReadOwned("config_table", ["name"], SqlRowStore.Id(row, "config_table_id"), projectId, token);
+            var legacy = ProjectRow(ConfigurationMetadataKind.Button, row, projectName, null);
+            legacy["configTableName"] = SqlRowStore.Text(table, "name");
+            return legacy;
+        }
+        if (pageId != 0 || SqlRowStore.Id(row, "config_table_id") != 0) throw Unavailable();
+        var custom = await ReadOwned("config_custom_page", ["name", "yz_admin_type_id"], customId, projectId, token);
+        await ReadOwned("yz_admin_type", ["id"], SqlRowStore.Id(custom, "yz_admin_type_id"), projectId, token);
+        var result = ProjectRow(ConfigurationMetadataKind.Button, row, projectName, null);
+        result["configCustomPageName"] = SqlRowStore.Text(custom, "name");
+        return result;
+    }
+
     /// <summary>补原 DTO 的实际归属和子集合，索引字段从同一快照按定义顺序读取。</summary>
     private async Task<Dictionary<string, object?>> ProjectStructure(ConfigurationMetadataKind kind, Dictionary<string, object?> row,
         string projectName, Parent? parent, long projectId, CancellationToken token)

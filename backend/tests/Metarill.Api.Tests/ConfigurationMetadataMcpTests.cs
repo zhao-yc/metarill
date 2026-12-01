@@ -119,6 +119,14 @@ public sealed class ConfigurationMetadataMcpTests
         var button = Success(await ConfigurationMetadataMcpTools.GetButton(Id(Button), reader, auth, Logger, token));
         Assert.Equal(Id(Table), button.GetProperty("configTableId").GetString());
         Assert.Equal("合成页面", button.GetProperty("configPageName").GetString());
+        var customButton = Success(await ConfigurationMetadataMcpTools.GetButton(Id(Button + 1), reader, auth, Logger, token));
+        Assert.Equal(Id(Custom), customButton.GetProperty("configCustomPageId").GetString());
+        Assert.Equal("合成自定义页", customButton.GetProperty("configCustomPageName").GetString());
+        Assert.Equal(JsonValueKind.Null, customButton.GetProperty("configPageId").ValueKind);
+        Forbidden(await ConfigurationMetadataMcpTools.GetButton(Id(Button + 2), reader, auth, Logger, token));
+        var tableButton = Success(await ConfigurationMetadataMcpTools.GetButton(Id(Button + 3), reader, auth, Logger, token));
+        Assert.Equal(Id(Table), tableButton.GetProperty("configTableId").GetString());
+        Assert.Equal("合成表", tableButton.GetProperty("configTableName").GetString());
         var children = Success(await ConfigurationMetadataMcpTools.ListChildRelations(Id(Page), reader, auth, Logger, token));
         Assert.Equal("合成子页", One(children).GetProperty("childConfigPageName").GetString());
 
@@ -308,7 +316,12 @@ public sealed class ConfigurationMetadataMcpTests
             ["yz_admin_type"] = [Row(Admin, Project, ("name", "合成后台"), ("password", "合成初始化密码")),
                 Row(Admin + 1, Project + 1, ("name", "异项目后台"))],
             ["config_custom_page"] = [Row(Custom, Project, ("name", "合成自定义页"), ("page_path", "pages/custom/demo"), ("yz_admin_type_id", Admin))],
-            ["config_button"] = [Row(Button, Project, ("name", "合成按钮"), ("config_page_id", Page), ("config_table_id", Table + 1))],
+            ["config_button"] = [
+                Row(Button, Project, ("name", "合成按钮"), ("config_page_id", Page), ("config_table_id", Table + 1)),
+                Row(Button + 1, Project, ("name", "自定义按钮"), ("config_custom_page_id", Custom)),
+                Row(Button + 2, Project, ("name", "错误双归属"), ("config_page_id", Page), ("config_custom_page_id", Custom)),
+                Row(Button + 3, Project, ("name", "历史表级按钮"), ("config_table_id", Table))
+            ],
             ["config_child"] = [Row(Page + 5, Project, ("parent_config_page_id", Page), ("child_config_page_id", Page + 1), ("sort_no", 10))],
             ["config_index"] = [Row(Index, Project, ("config_table_id", Table), ("index_name", "idx_fixture"))],
             ["config_index_column"] = [Row(Index + 2, Project, ("config_index_id", Index), ("config_column_id", Column),

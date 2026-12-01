@@ -17,7 +17,8 @@ internal static class PlatformSecurityResourceProjection
             PageExcelPolicy.CanExport(page),recordTables.Contains(page.ConfigTableId)&&page.IsCopy==1,
             recordTables.Contains(page.ConfigTableId)&&PageExcelPolicy.CanImport(page))).ToArray(),
         catalog.ConfigMenus.Select(menu=>new SecurityMenuResource(menu.Id,menu.YzProjectId,menu.YzAdminTypeId)).ToArray(),
-        catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("id",out _))
+        catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("id",out _)&&
+            (!button.TryGetProperty("configCustomPageId",out var custom)||custom.ToString() is "" or "0"))
             .Select(button=>new SecurityButtonResource(button.GetProperty("id").ToString(),button.TryGetProperty("configPageId",out var page)?page.ToString():"")).ToArray()){Inheritance=inheritance??PagePermissionInheritance.Compile(catalog)};
     }
 }

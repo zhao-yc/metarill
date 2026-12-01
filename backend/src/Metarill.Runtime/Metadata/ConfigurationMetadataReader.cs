@@ -41,7 +41,7 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
             [ConfigurationMetadataKind.CustomPage] = new("config_custom_page", null,
                 Fields("name page_path yz_admin_type_id navigation_style enable_pull_down_refresh is_show_left is_show_top sort_no is_query is_new is_update is_delete is_export")),
             [ConfigurationMetadataKind.Button] = new("config_button", "config_page_id",
-                Fields("config_table_id config_page_id name place action_type sort_no type is_need_confirm confirm_msg sql visible_scheme " +
+                Fields("config_table_id config_page_id config_custom_page_id name place action_type sort_no type is_need_confirm confirm_msg sql visible_scheme " +
                     "visible_rule_json save_option after_action is_auto_close_after_action is_batch_select_button")),
             [ConfigurationMetadataKind.Child] = new("config_child", "parent_config_page_id",
                 Fields("parent_config_page_id child_config_page_id sort_no child_page_open_type")),
@@ -99,6 +99,8 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
             var filters = ProjectFilters(projectId);
             if (definition.ParentKey is not null) filters[definition.ParentKey] = id;
             var rows = await store.ReadProjectedAsync(definition.Table, definition.Fields, filters, token);
+            if (kind == ConfigurationMetadataKind.Button)
+                rows.RemoveAll(row => SqlRowStore.Id(row, "config_custom_page_id") != 0);
             if (kind == ConfigurationMetadataKind.PageColumn)
             {
                 var columns = await TableColumns(parent!.TableId, projectId, token);
@@ -132,6 +134,8 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
         {
             var projectName = await ReadProjectName(projectId, token);
             var row = await ReadOwned(definition.Table, definition.Fields, id, projectId, token);
+            if (kind == ConfigurationMetadataKind.Button)
+                return await ProjectButtonAsync(row, projectName, projectId, token);
             var parent = definition.ParentKey is null ? null : await ReadParent(kind, SqlRowStore.Id(row, definition.ParentKey), projectId, token);
             Dictionary<string, object?>? column = null;
             if (kind == ConfigurationMetadataKind.PageColumn)

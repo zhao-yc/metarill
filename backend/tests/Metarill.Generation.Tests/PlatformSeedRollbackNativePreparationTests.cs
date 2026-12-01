@@ -66,10 +66,16 @@ public sealed class PlatformSeedRollbackNativePreparationTests
             Assert.False(column.Nullable);
             Assert.Equal("0", column.DefaultSql);
         });
+        var buttonOwner = MySqlSchemaPlanner.CompileColumn(Assert.Single(platform.ConfigColumns,
+            column => column.ConfigTableId == "1675764388766908417" && column.Id == "2300000000013020001"));
+        Assert.Equal("config_custom_page_id", buttonOwner.Name);
+        Assert.Equal("bigint", buttonOwner.StoreType);
+        Assert.True(buttonOwner.Nullable);
+        Assert.Null(buttonOwner.DefaultSql);
         var first = PlatformSeedRollbackCheckpoint.For(platform); var second = PlatformSeedRollbackCheckpoint.For(demo);
-        Assert.Equal("config_index_column", first.Table); Assert.Equal(1510, first.PriorRows); Assert.Equal(platform.ConfigIndexColumns[^1].GetProperty("id").ToString(), first.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal("config_index_column", first.Table); Assert.Equal(1511, first.PriorRows); Assert.Equal(platform.ConfigIndexColumns[^1].GetProperty("id").ToString(), first.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal("config_menu", second.Table); Assert.Equal(24, second.PriorRows); Assert.Equal(demo.ConfigMenus[^1].Id, second.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Equal(1536, first.PriorRows + second.PriorRows + 2);
+        Assert.Equal(1537, first.PriorRows + second.PriorRows + 2);
         Assert.DoesNotContain(PlatformSeedRollbackCheckpoint.Rows(platform).SelectMany(x => x.Ids), id => id == second.LastId);
     }
 }

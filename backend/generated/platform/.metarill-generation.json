@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "731de9f258a4a2eea5223617f08e8119097084de1e2ad7ebc4fb69634c9ee15e",
+  "metadataSha256": "cf471afb382c235216588b8f96a1c79f168c219d22f360466dc63c55fa454781",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
@@ -166,7 +166,7 @@
     },
     {
       "path": "Entities/ConfigButton.g.cs",
-      "sha256": "17150b50fa69f4ce8b32bee0bc08b722fb6d648358d0a2ee52deea37871b2589"
+      "sha256": "ae7f248f83ae41cbe9781984d27ae2e5d0de87e5726628e8f1b48dbb987246a7"
     },
     {
       "path": "Entities/ConfigChild.g.cs",
@@ -258,7 +258,7 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "6aae040fe4479d212d3d25c6bb391b40ee22a956019e59b075165987fe72518f"
+      "sha256": "2bae703048b126d11bc006efa623a461a32164c00ee867d8aa8e9cdb59154391"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
@@ -358,7 +358,7 @@
     },
     {
       "path": "Services/ConfigButtonService.g.cs",
-      "sha256": "99355535f338ad6fd84ad3253dc4b05c140ca6189de077663312c5c9a5704363"
+      "sha256": "fdc277bdc70576f41f8bd3f30db4be7dfe48bb50cb8444f4eaf806133ca6c0b9"
     },
     {
       "path": "Services/ConfigChildService.g.cs",

@@ -1052,6 +1052,20 @@
       "logicalType": "int64"
     },
     {
+      "id": "2300000000013020001",
+      "configTableId": "1675764388766908417",
+      "configTableName": "按钮",
+      "columnName": "config_custom_page_id",
+      "name": "自定义页面",
+      "yzProjectId": "1608097412978577409",
+      "sortNo": 85,
+      "logicalType": "int64",
+      "columnType": "bigint",
+      "isDbNotNull": 0,
+      "columnLength": "",
+      "defaultValue": ""
+    },
+    {
       "colSpan": 1,
       "columnLength": "50",
       "columnName": "visible_scheme",

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "moduleId": "security-management-v1",
   "sources": {
-    "platformSha256": "cf70a92766fe3991fddfd6d232f6deb57c0b7135ed70e1722c80d744d99aa246",
+    "platformSha256": "be112b3bb30d86b561a3083e1696bd5323577b8d5699f2a979474988c5422af3",
     "securitySha256": "300e846f6afb97fd9c005d5da3ad426aac3e4c947f4fe6c7c29fb4c29e8ae1de",
     "filesSha256": "0f07b499c3bad6e2e11b9f57265c620531a26b9ce7fc6aba526f906d2fd5565c"
   },

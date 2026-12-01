@@ -19,6 +19,21 @@ internal static class ConfigurationCustomPageReferenceRules
         }
     }
 
+    /// <summary>存在活动按钮时，页面必须留在原后台，先处理按钮和关联角色。</summary>
+    internal static async Task RequireMovablePageAsync(SqlRowStore store, long pageId, CancellationToken token)
+    {
+        if ((await store.ReadForUpdateAsync("config_button", new Dictionary<string, object?> { ["config_custom_page_id"] = pageId }, token)).Count > 0)
+            throw new BusinessRuleException("自定义页面仍有按钮引用，请先处理关联按钮。");
+        await RequireNoActionGrantAsync(store, pageId, null, token);
+    }
+
+    /// <summary>注销按钮前必须从角色工作台撤销活动授权。</summary>
+    internal static async Task RequireDeletableButtonAsync(SqlRowStore store, long buttonId, CancellationToken token)
+    {
+        if ((await store.ReadForUpdateAsync("yz_role_permission", new Dictionary<string, object?> { ["config_button_id"] = buttonId }, token)).Count > 0)
+            throw new BusinessRuleException("自定义按钮仍有角色授权，请先在角色权限工作台撤销。");
+    }
+
     private static bool IncludesDisabledGrant(string value, IReadOnlySet<string> disabled)
     {
         try

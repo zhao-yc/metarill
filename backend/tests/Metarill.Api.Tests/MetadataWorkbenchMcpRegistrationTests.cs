@@ -154,7 +154,27 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                     .Select(item => item.GetString()).Order(StringComparer.Ordinal));
                 if (name == "deleteCustomPageConfig") Assert.True(tool.Annotations?.DestructiveHint);
             }
-            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys).Concat(customPageTools.Keys))
+            string[] buttonOptions = ["name", "place", "actionType", "sortNo", "type", "isNeedConfirm", "confirmMsg", "sql",
+                "visibleScheme", "visibleRuleJson", "saveOption", "isAutoCloseAfterAction"];
+            var buttonTools = new Dictionary<string, (string[] Properties, string[] Required)>
+            {
+                ["createCustomPageButton"] = (["customPageId", "name", "sortNo"], ["customPageId", "name"]),
+                ["createButton"] = (["pageId", ..buttonOptions, "configTableId", "projectId", "isBatchSelectButton"],
+                    ["pageId", "name", "place", "actionType"]),
+                ["updateButton"] = (["buttonId", ..buttonOptions], ["buttonId"]),
+                ["deleteButton"] = (["buttonId"], ["buttonId"])
+            };
+            foreach (var (name, contract) in buttonTools)
+            {
+                var tool = Assert.Single(tools, tool => tool.Name == name);
+                Assert.False(tool.Annotations?.ReadOnlyHint == true);
+                Assert.Equal(contract.Properties.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("properties").EnumerateObject()
+                    .Select(property => property.Name).Order(StringComparer.Ordinal));
+                Assert.Equal(contract.Required.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("required").EnumerateArray()
+                    .Select(item => item.GetString()).Order(StringComparer.Ordinal));
+                if (name == "deleteButton") Assert.True(tool.Annotations?.DestructiveHint);
+            }
+            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys).Concat(customPageTools.Keys).Concat(buttonTools.Keys))
             {
                 using var result=await client.PostAsJsonAsync("/api/mcp",new{jsonrpc="2.0",id=1,method="tools/call",@params=new{name,arguments=new{}}});
                 Assert.Equal(HttpStatusCode.Unauthorized,result.StatusCode);

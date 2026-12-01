@@ -42,6 +42,8 @@ public sealed partial class MetadataRepository
         var children=await store.ReadForUpdateByIdsAsync("config_child","parent_config_page_id",pageIds,project,token);
         if(fields.Count>50000||children.Count>10000)throw new InvalidOperationException("安全继承目录超过容量，请缩小后台配置后重试。");
         var buttons=await store.ReadForUpdateByIdsAsync("config_button","config_page_id",pageIds,project,token);
+        var customIds=customPages.Select(row=>SqlRowStore.Id(row)).Distinct().ToArray();
+        buttons.AddRange(await store.ReadForUpdateByIdsAsync("config_button","config_custom_page_id",customIds,project,token));
         if(buttons.Count>5000)throw new InvalidOperationException("安全按钮目录超过5000项，请缩小后台配置后重试。");
         return new(){YzProjectId=projectId.ToString(System.Globalization.CultureInfo.InvariantCulture),ConfigTables=tables.Select(DecodeRow<TableMetadata>).ToList(),
             ConfigPages=pages.Select(DecodeRow<PageMetadata>).ToList(),ConfigCustomPages=customPages.Select(DecodeRow<CustomPageMetadata>).ToList(),

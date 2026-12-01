@@ -19,7 +19,7 @@ public sealed class PlatformSecurityCurrentResources(SqlRowStore store,MetadataR
     {
         if(!ReferenceEquals(store.Session,session))throw new InvalidOperationException("角色工作台目录必须使用同一Session。");
         metadata.RequireSecuritySession(session);
-        return metadata.LoadProjectAsync(projectId,cancellationToken);
+        return metadata.LoadProjectForRolePermissionsAsync(projectId,cancellationToken);
     }
 
     /// <summary>跨程序集只开放必要目录合同，原CWT引用身份及实际事务证明保持不变。</summary>
