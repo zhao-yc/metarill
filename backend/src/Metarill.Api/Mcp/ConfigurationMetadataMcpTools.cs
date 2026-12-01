@@ -11,7 +11,7 @@ namespace Metarill.Api.Mcp;
 
 /// <summary>原配置发现工具使用相同名称、参数和 JSON 外层，具体读取仍受平台项目权限约束。</summary>
 [McpServerToolType]
-public sealed class ConfigurationMetadataMcpTools
+public sealed partial class ConfigurationMetadataMcpTools
 {
     [McpServerTool(Name = "listTables", ReadOnly = true), Description("读取当前授权项目下的表配置。")]
     public static Task<CallToolResult> ListTables(string projectId, ConfigurationMetadataReader reader,

@@ -4,13 +4,13 @@ using Metarill.Runtime.Security;
 
 namespace Metarill.Runtime.Metadata;
 
-public enum ConfigurationMetadataKind { Table, Column, Page, PageColumn }
+public enum ConfigurationMetadataKind { Table, Column, Page, PageColumn, AdminType, CustomPage, Button, Child, Index }
 
 /// <summary>按原配置层级读取当前项目，不加载整份生成目录，也不选择环境凭据或业务数据。</summary>
-public sealed class ConfigurationMetadataReader(SqlRowStore store, HttpRuntimeAuthorization authorization)
+public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpRuntimeAuthorization authorization)
 {
     private sealed record Definition(string Table, string? ParentKey, string[] Fields);
-    private sealed record Parent(string Name, long TableId);
+    private sealed record Parent(string Name, long TableId, string? TableName = null);
 
     // 这里只投影原工具的配置字段与 Metarill 对应的新字段。尤其不能读取表自带的连接配置。
     private static readonly IReadOnlyDictionary<ConfigurationMetadataKind, Definition> Definitions =
@@ -35,7 +35,18 @@ public sealed class ConfigurationMetadataReader(SqlRowStore store, HttpRuntimeAu
             [ConfigurationMetadataKind.PageColumn] = new("config_page_column", "config_page_id",
                 Fields("config_page_id config_column_id name is_important is_in_grid is_in_filter is_in_edit is_read_only is_must width " +
                     "default_value match_type control_detail init_value query_default_value default_save_value combine_cell hint is_print " +
-                    "is_auto_focus developer_remarks description sum_kind is_auto_save_after_change detail_group_key"))
+                    "is_auto_focus developer_remarks description sum_kind is_auto_save_after_change detail_group_key")),
+            [ConfigurationMetadataKind.AdminType] = new("yz_admin_type", null,
+                Fields("name user_name exact_data_manage_match_field insert_time")),
+            [ConfigurationMetadataKind.CustomPage] = new("config_custom_page", null,
+                Fields("name page_path yz_admin_type_id navigation_style enable_pull_down_refresh is_show_left is_show_top sort_no")),
+            [ConfigurationMetadataKind.Button] = new("config_button", "config_page_id",
+                Fields("config_table_id config_page_id name place action_type sort_no type is_need_confirm confirm_msg sql visible_scheme " +
+                    "visible_rule_json save_option after_action is_auto_close_after_action is_batch_select_button")),
+            [ConfigurationMetadataKind.Child] = new("config_child", "parent_config_page_id",
+                Fields("parent_config_page_id child_config_page_id sort_no child_page_open_type")),
+            [ConfigurationMetadataKind.Index] = new("config_index", "config_table_id",
+                Fields("config_table_id index_name index_type is_enabled is_unique"))
         };
 
     private static string[] Fields(string names) => ["id", "yz_project_id", ..names.Split(' ')];
@@ -62,10 +73,18 @@ public sealed class ConfigurationMetadataReader(SqlRowStore store, HttpRuntimeAu
                     .ThenBy(row => SqlRowStore.Id(row))
                     .Select(row => ProjectRow(kind, row, projectName, parent, columns[SqlRowStore.Id(row, "config_column_id")])).ToArray();
             }
-            var ordered = kind == ConfigurationMetadataKind.Column
-                ? rows.OrderBy(row => SqlRowStore.Id(row, "sort_no")).ThenBy(row => SqlRowStore.Id(row))
-                : rows.OrderByDescending(row => row.GetValueOrDefault("insert_time") as DateTime?).ThenByDescending(row => SqlRowStore.Id(row));
-            return ordered.Select(row => ProjectRow(kind, row, projectName, parent)).ToArray();
+            var ordered = kind switch
+            {
+                ConfigurationMetadataKind.Column or ConfigurationMetadataKind.CustomPage or ConfigurationMetadataKind.Button or ConfigurationMetadataKind.Child =>
+                    rows.OrderBy(row => SqlRowStore.Id(row, "sort_no")).ThenBy(row => SqlRowStore.Id(row)),
+                ConfigurationMetadataKind.Index =>
+                    rows.OrderBy(row => SqlRowStore.Text(row, "index_name"), StringComparer.Ordinal).ThenBy(row => SqlRowStore.Id(row)),
+                _ => rows.OrderByDescending(row => row.GetValueOrDefault("insert_time") as DateTime?).ThenByDescending(row => SqlRowStore.Id(row))
+            };
+            var results = new List<Dictionary<string, object?>>(rows.Count);
+            foreach (var row in ordered)
+                results.Add(await ProjectStructure(kind, row, projectName, parent, projectId, token));
+            return results;
         }, token);
     }
 
@@ -86,7 +105,9 @@ public sealed class ConfigurationMetadataReader(SqlRowStore store, HttpRuntimeAu
                 var columns = await TableColumns(parent!.TableId, projectId, token, SqlRowStore.Id(row, "config_column_id"));
                 if (!columns.TryGetValue(SqlRowStore.Id(row, "config_column_id"), out column)) throw Unavailable();
             }
-            return ProjectRow(kind, row, projectName, parent, column);
+            return kind == ConfigurationMetadataKind.PageColumn
+                ? ProjectRow(kind, row, projectName, parent, column)
+                : await ProjectStructure(kind, row, projectName, parent, projectId, token);
         }, token);
     }
 
@@ -119,12 +140,12 @@ public sealed class ConfigurationMetadataReader(SqlRowStore store, HttpRuntimeAu
     /// <summary>页面字段的父页面和基础字段必须来自同一个仍有效的配置表。</summary>
     private async Task<Parent> ReadParent(ConfigurationMetadataKind kind, long id, long projectId, CancellationToken token)
     {
-        if (kind == ConfigurationMetadataKind.PageColumn)
+        if (kind is ConfigurationMetadataKind.PageColumn or ConfigurationMetadataKind.Button or ConfigurationMetadataKind.Child)
         {
             var page = await ReadOwned("config_page", ["name", "config_table_id"], id, projectId, token);
             var tableId = SqlRowStore.Id(page, "config_table_id");
-            _ = await ReadOwned("config_table", ["id"], tableId, projectId, token);
-            return new(SqlRowStore.Text(page, "name"), tableId);
+            var owner = await ReadOwned("config_table", ["name"], tableId, projectId, token);
+            return new(SqlRowStore.Text(page, "name"), tableId, SqlRowStore.Text(owner, "name"));
         }
         var table = await ReadOwned("config_table", ["name"], id, projectId, token);
         return new(SqlRowStore.Text(table, "name"), id);

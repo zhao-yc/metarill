@@ -78,3 +78,20 @@ C12待授权的固定32bbce6包不含本轮MCP代码；新代码不能替换其�
 工具沿用 `ok`、`message`、`data` 回执，列表通过 `data.items` 和 `data.count` 返回结果。配置读取使用真实网页登录管理员的当前项目。页面字段回读同时核对父页面及基础字段所属表。表配置使用原字段白名单，字段引用由平台的引用查询业务提供。
 
 已验证实际宿主的工具注册、字符串参数 Schema 和匿名拒绝。本机使用平台物理模型及合成查询驱动验证读取快照、跨项目和已删除记录拒绝、无损 ID、显示名、连接字段投影边界及非法输入。正式身份与 MySQL 联调留到后续验收，C08 继续按进度表追踪其余配置工具。
+
+## C122 项目、菜单及关联配置查询
+
+C121 的表、字段与页面查询之外，平台 `/api/mcp` 继续提供以下原工具。
+
+| 范围 | 工具 |
+| --- | --- |
+| 项目与后台类型 | `listProjects`、`getProject`、`listAdminTypes`、`getAdminType` |
+| 自定义页面、按钮与主子关系 | `listCustomPages`、`getCustomPage`、`listButtons`、`getButton`、`listChildRelations` |
+| 索引及字段 | `listTableIndexes`、`getIndexConfig` |
+| 菜单 | `listFirstMenus`、`getFirstMenu`、`listSecondMenus`、`getSecondMenu` |
+
+项目列表与详情采用原平台项目选择器的管理员范围，回显实际模板版本。其余工具按认证管理员当前项目读取，关联名称来自同一读快照。项目和后台类型使用固定字段投影。
+
+旧一级菜单工具读单表树的根，二级菜单工具读根下后代，保留直接父级 `parentMenuId` 和根归属 `configFirstMenuId`。菜单归属及目标检查复用原工作台规则。索引按配置顺序返回字段及 `ASC`、`DESC` 方向。所有工具继续返回原 JSON 外层和字符串 ID。
+
+基线 `df4b963c` 未注册这15个工具。实际宿主注册及两组本机读回共3项通过，覆盖多层菜单、索引排序、跨项目及已删除配置拒绝、固定投影和凭据隔离。API 与 CLI 严格编译通过，两轮平台和示例的215个生成文件逐字一致。正式身份和 MySQL 实库联调留到后续，元数据写入及原生成、结构工具继续按 C08 跟踪。

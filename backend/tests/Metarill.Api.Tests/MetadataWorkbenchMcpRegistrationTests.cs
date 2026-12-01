@@ -33,14 +33,22 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                 ["listTables"]="projectId",["getTable"]="tableId",
                 ["listColumns"]="tableId",["getColumn"]="columnId",["getColumnReferences"]="columnId",
                 ["listPages"]="tableId",["getPage"]="pageId",
-                ["listPageColumns"]="pageId",["getPageColumn"]="pageColumnId"
+                ["listPageColumns"]="pageId",["getPageColumn"]="pageColumnId",
+                ["listProjects"]="",["getProject"]="projectId",
+                ["listAdminTypes"]="projectId",["getAdminType"]="adminTypeId",
+                ["listCustomPages"]="projectId",["getCustomPage"]="customPageId",
+                ["listButtons"]="pageId",["getButton"]="buttonId",["listChildRelations"]="parentPageId",
+                ["listTableIndexes"]="tableId",["getIndexConfig"]="indexId",
+                ["listFirstMenus"]="projectId",["getFirstMenu"]="firstMenuId",
+                ["listSecondMenus"]="firstMenuId",["getSecondMenu"]="secondMenuId"
             };
             foreach(var (name,argument) in readTools)
             {
                 var tool=Assert.Single(tools,tool=>tool.Name==name);
                 Assert.True(tool.Annotations?.ReadOnlyHint);
-                Assert.Equal(new[]{argument},tool.InputSchema.GetProperty("properties").EnumerateObject().Select(item=>item.Name));
-                Assert.Equal("string",tool.InputSchema.GetProperty("properties").GetProperty(argument).GetProperty("type").GetString());
+                var properties=tool.InputSchema.GetProperty("properties");
+                Assert.Equal(argument.Length==0?Array.Empty<string>():new[]{argument},properties.EnumerateObject().Select(item=>item.Name));
+                if(argument.Length>0)Assert.Equal("string",properties.GetProperty(argument).GetProperty("type").GetString());
             }
             foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys))
             {

@@ -6,8 +6,10 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Metarill.Api.Mcp;
+using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Runtime.Menus;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
@@ -27,19 +29,19 @@ public sealed class ConfigurationMetadataMcpTests
     private const long Column = 9007199254741011L;
     private const long Page = 9007199254741021L;
     private const long Field = 9007199254741031L;
+    private const long Admin = 9007199254741041L;
+    private const long Custom = 9007199254741051L;
+    private const long Button = 9007199254741061L;
+    private const long Index = 9007199254741071L;
+    private const long Menu = 9007199254741081L;
+    private static readonly NullLogger<ConfigurationMetadataMcpTools> Logger = NullLogger<ConfigurationMetadataMcpTools>.Instance;
 
     [Fact]
     public async Task Original_configuration_tools_read_scoped_records_and_keep_legacy_json_shape()
     {
-        var registry = Registry();
-        var provider = new ReadProvider();
-        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
-        var context = new DefaultHttpContext();
-        var identity = new AuthenticatedIdentity(new(1, "合成管理员", true, Id(Project), "9"), new HashSet<string>(), 2, null);
-        context.Items[typeof(AuthenticatedIdentity)] = identity;
-        var auth = new HttpRuntimeAuthorization(new HttpContextAccessor { HttpContext = context }, registry);
-        var reader = new ConfigurationMetadataReader(new SqlRowStore(session, registry.Platform), auth);
-        var logger = NullLogger<ConfigurationMetadataMcpTools>.Instance;
+        using var fixture = new ReadFixture();
+        var (provider, context, identity, auth, reader) = (fixture.Provider, fixture.Context, fixture.Identity, fixture.Authorization, fixture.Reader);
+        var logger = Logger;
         var token = CancellationToken.None;
 
         var tables = Success(await ConfigurationMetadataMcpTools.ListTables(Id(Project), reader, auth, logger, token));
@@ -56,7 +58,7 @@ public sealed class ConfigurationMetadataMcpTests
         Assert.Equal("List", column.GetProperty("controlKind").GetString());
 
         var pages = Success(await ConfigurationMetadataMcpTools.ListPages(Id(Table), reader, auth, logger, token));
-        Assert.Equal(1, pages.GetProperty("count").GetInt32());
+        Assert.Equal(2, pages.GetProperty("count").GetInt32());
         var page = Success(await ConfigurationMetadataMcpTools.GetPage(Id(Page), reader, auth, logger, token));
         Assert.Equal("23", page.GetProperty("pageSize").GetString());
         Assert.Equal("enabled=1", page.GetProperty("whereSql").GetString());
@@ -83,6 +85,61 @@ public sealed class ConfigurationMetadataMcpTests
         Assert.Equal(before, provider.Reads);
     }
 
+    [Fact]
+    public async Task Original_structure_tools_preserve_menu_ancestry_ordered_indexes_and_safe_project_reads()
+    {
+        using var fixture = new ReadFixture();
+        var (auth, reader, menus) = (fixture.Authorization, fixture.Reader, fixture.Menus);
+        var token = CancellationToken.None;
+        var projects = Success(await ConfigurationMetadataMcpTools.ListProjects(reader, auth, Logger, token));
+        Assert.Equal(2, projects.GetProperty("count").GetInt32());
+        var project = Success(await ConfigurationMetadataMcpTools.GetProject(Id(Project), reader, auth, Logger, token));
+        Assert.Equal(TemplateVersionCatalog.CurrentName, project.GetProperty("yzYzpVersionName").GetString());
+        Assert.Equal(TemplateVersionCatalog.CurrentId, project.GetProperty("yzYzpVersionId").GetString());
+        Assert.False(project.TryGetProperty("dbPassword", out _));
+        Forbidden(await ConfigurationMetadataMcpTools.GetProject(Id(Project + 2), reader, auth, Logger, token));
+
+        var admins = Success(await ConfigurationMetadataMcpTools.ListAdminTypes(Id(Project), reader, auth, Logger, token));
+        Assert.Equal(Id(Admin), One(admins).GetProperty("id").GetString());
+        var admin = Success(await ConfigurationMetadataMcpTools.GetAdminType(Id(Admin), reader, auth, Logger, token));
+        Assert.False(admin.TryGetProperty("password", out _));
+        Forbidden(await ConfigurationMetadataMcpTools.GetAdminType(Id(Admin + 1), reader, auth, Logger, token));
+
+        var pages = Success(await ConfigurationMetadataMcpTools.ListCustomPages(Id(Project), reader, auth, Logger, token));
+        Assert.Equal(Id(Custom), One(pages).GetProperty("id").GetString());
+        var page = Success(await ConfigurationMetadataMcpTools.GetCustomPage(Id(Custom), reader, auth, Logger, token));
+        Assert.Equal("pages/custom/demo", page.GetProperty("pagePath").GetString());
+
+        var buttons = Success(await ConfigurationMetadataMcpTools.ListButtons(Id(Page), reader, auth, Logger, token));
+        Assert.Equal(Id(Button), One(buttons).GetProperty("id").GetString());
+        var button = Success(await ConfigurationMetadataMcpTools.GetButton(Id(Button), reader, auth, Logger, token));
+        Assert.Equal(Id(Table), button.GetProperty("configTableId").GetString());
+        Assert.Equal("合成页面", button.GetProperty("configPageName").GetString());
+        var children = Success(await ConfigurationMetadataMcpTools.ListChildRelations(Id(Page), reader, auth, Logger, token));
+        Assert.Equal("合成子页", One(children).GetProperty("childConfigPageName").GetString());
+
+        var indexes = Success(await ConfigurationMetadataMcpTools.ListTableIndexes(Id(Table), reader, auth, Logger, token));
+        Assert.Equal(Id(Index), One(indexes).GetProperty("id").GetString());
+        var index = Success(await ConfigurationMetadataMcpTools.GetIndexConfig(Id(Index), reader, auth, Logger, token));
+        Assert.Equal(new[] { "DESC", "ASC" }, index.GetProperty("columns").EnumerateArray().Select(field => field.GetProperty("sortDirection").GetString()));
+
+        var roots = Success(await ConfigurationMetadataMcpTools.ListFirstMenus(Id(Project), menus, auth, Logger, token));
+        Assert.Equal(Id(Menu), One(roots).GetProperty("id").GetString());
+        var root = Success(await ConfigurationMetadataMcpTools.GetFirstMenu(Id(Menu), menus, auth, Logger, token));
+        Assert.Equal("合成后台", root.GetProperty("yzAdminTypeName").GetString());
+        var descendants = Success(await ConfigurationMetadataMcpTools.ListSecondMenus(Id(Menu), menus, auth, Logger, token));
+        Assert.Equal(new[] { Id(Menu + 1), Id(Menu + 2), Id(Menu + 3) },
+            descendants.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("id").GetString()));
+        var leaf = Success(await ConfigurationMetadataMcpTools.GetSecondMenu(Id(Menu + 2), menus, auth, Logger, token));
+        Assert.Equal(Id(Menu), leaf.GetProperty("configFirstMenuId").GetString());
+        Assert.Equal(Id(Menu + 1), leaf.GetProperty("parentMenuId").GetString());
+        Assert.Equal(Id(Page), leaf.GetProperty("configPageId").GetString());
+        Forbidden(await ConfigurationMetadataMcpTools.GetFirstMenu(Id(Menu + 2), menus, auth, Logger, token));
+        Forbidden(await ConfigurationMetadataMcpTools.GetSecondMenu(Id(Menu + 4), menus, auth, Logger, token));
+    }
+
+    private static JsonElement One(JsonElement list) => Assert.Single(list.GetProperty("items").EnumerateArray());
+
     private static JsonElement Success(CallToolResult reply)
     {
         var text = Assert.Single(reply.Content.OfType<TextContentBlock>()).Text;
@@ -104,6 +161,30 @@ public sealed class ConfigurationMetadataMcpTests
 
     private static string Id(long value) => value.ToString(CultureInfo.InvariantCulture);
 
+    private sealed class ReadFixture : IDisposable
+    {
+        private readonly DatabaseSession session;
+        public ReadProvider Provider { get; } = new();
+        public DefaultHttpContext Context { get; } = new();
+        public AuthenticatedIdentity Identity { get; } = new(new(1, "合成管理员", true, Id(Project), "9"), new HashSet<string>(), 2, null);
+        public HttpRuntimeAuthorization Authorization { get; }
+        public ConfigurationMetadataReader Reader { get; }
+        public MenuWorkbenchBusiness Menus { get; }
+
+        public ReadFixture()
+        {
+            var registry = Registry();
+            session = new(new() { ExpectedDatabase = "offline" }, null, Provider);
+            var store = new SqlRowStore(session, registry.Platform);
+            Context.Items[typeof(AuthenticatedIdentity)] = Identity;
+            Authorization = new(new HttpContextAccessor { HttpContext = Context }, registry);
+            Reader = new(store, Authorization);
+            Menus = new(store, new MetadataRepository(store, registry), Authorization, new SnowflakeIdGenerator(1));
+        }
+
+        public void Dispose() => session.Dispose();
+    }
+
     /// <summary>沿测试当前仓库查找平台源目录，确保投影字段实际存在。</summary>
     private static MetadataRegistry Registry([CallerFilePath] string sourceFile = "")
     {
@@ -121,16 +202,36 @@ public sealed class ConfigurationMetadataMcpTests
     {
         private readonly Dictionary<string, Dictionary<string, object?>[]> rows = new()
         {
-            ["yz_project"] = [Row(Project, Project, ("name", "合成项目"))],
+            ["yz_project"] = [Row(Project, Project, ("name", "合成项目"), ("yz_yzp_version_id", TemplateVersionCatalog.CurrentValue),
+                ("db_password", "合成数据库凭据")), Row(Project + 1, Project, ("name", "另一个可选项目")),
+                Row(Project + 2, Project, ("delete_no", "删除"))],
             ["config_table"] = [Row(Table, Project, ("name", "合成表"), ("conn_string", "合成凭据")),
                 Row(Table + 1, Project + 1, ("name", "异项目")), Row(Table + 2, Project, ("delete_no", "删除")),
                 Row(Table + 3, Project + 1)],
             ["config_column"] = [Row(Column, Project, ("config_table_id", Table), ("name", "合成字段"), ("column_name", "owner_id"),
                 ("control_kind", "List"), ("sort_no", 2)), Row(Column + 1, Project, ("config_table_id", Table), ("sort_no", -1)),
                 Row(Column + 2, Project + 1, ("config_table_id", Table + 3))],
-            ["config_page"] = [Row(Page, Project, ("config_table_id", Table), ("name", "合成页面"), ("page_size", 23), ("where_sql", "enabled=1"))],
+            ["config_page"] = [Row(Page, Project, ("config_table_id", Table), ("name", "合成页面"), ("page_size", 23),
+                ("where_sql", "enabled=1"), ("yz_admin_type_id", Admin)),
+                Row(Page + 1, Project, ("config_table_id", Table), ("name", "合成子页"), ("yz_admin_type_id", Admin))],
             ["config_page_column"] = [Row(Field, Project, ("config_page_id", Page), ("config_column_id", Column)),
-                Row(Field + 1, Project, ("config_page_id", Page), ("config_column_id", Column + 2))]
+                Row(Field + 1, Project, ("config_page_id", Page), ("config_column_id", Column + 2))],
+            ["yz_admin_type"] = [Row(Admin, Project, ("name", "合成后台"), ("password", "合成初始化密码")),
+                Row(Admin + 1, Project + 1, ("name", "异项目后台"))],
+            ["config_custom_page"] = [Row(Custom, Project, ("name", "合成自定义页"), ("page_path", "pages/custom/demo"), ("yz_admin_type_id", Admin))],
+            ["config_button"] = [Row(Button, Project, ("name", "合成按钮"), ("config_page_id", Page), ("config_table_id", Table + 1))],
+            ["config_child"] = [Row(Page + 5, Project, ("parent_config_page_id", Page), ("child_config_page_id", Page + 1), ("sort_no", 10))],
+            ["config_index"] = [Row(Index, Project, ("config_table_id", Table), ("index_name", "idx_fixture"))],
+            ["config_index_column"] = [Row(Index + 2, Project, ("config_index_id", Index), ("config_column_id", Column),
+                ("column_name", "owner_id"), ("sort_no", 2), ("sort_direction", "ASC")),
+                Row(Index + 3, Project, ("config_index_id", Index), ("config_column_id", Column + 1), ("sort_no", 1), ("sort_direction", "DESC"))],
+            ["config_menu"] = [Row(Menu, Project, ("yz_admin_type_id", Admin), ("name", "根"), ("kind", "DIRECTORY")),
+                Row(Menu + 1, Project, ("yz_admin_type_id", Admin), ("name", "中间分组"), ("kind", "DIRECTORY"), ("parent_menu_id", Menu), ("sort_no", 1)),
+                Row(Menu + 2, Project, ("yz_admin_type_id", Admin), ("name", "标准页"), ("kind", "GENERATED_PAGE"),
+                    ("parent_menu_id", Menu + 1), ("config_page_id", Page), ("sort_no", 2)),
+                Row(Menu + 3, Project, ("yz_admin_type_id", Admin), ("name", "自定义页"), ("kind", "CUSTOM_PAGE"),
+                    ("parent_menu_id", Menu), ("config_custom_page_id", Custom), ("sort_no", 3)),
+                Row(Menu + 4, Project + 1, ("yz_admin_type_id", Admin + 1), ("kind", "DIRECTORY"))]
         };
 
         public int Reads { get; private set; }
@@ -155,12 +256,13 @@ public sealed class ConfigurationMetadataMcpTests
         public DbDataReader Execute(string sql, DbParameterCollection parameters, DbTransaction? transaction)
         {
             Reads++;
-            Assert.Equal(IsolationLevel.RepeatableRead, transaction?.IsolationLevel);
             var shape = Regex.Match(sql, @"\ASELECT (.+) FROM `([a-z_]+)` WHERE (.+)\z");
             Assert.True(shape.Success, sql);
             var fields = shape.Groups[1].Value.Split(',').Select(value => value.Trim('`')).ToArray();
-            Assert.DoesNotContain("conn_string", fields);
+            Assert.DoesNotContain(fields, field => field is "conn_string" or "mysql_conn_str" or "db_url" or "db_username" or "db_password" or "password");
             var table = shape.Groups[2].Value;
+            if (table != "yz_project" || transaction is not null)
+                Assert.Equal(IsolationLevel.RepeatableRead, transaction?.IsolationLevel);
             var filters = shape.Groups[3].Value.Split(" AND ");
             Assert.Contains("`delete_no` IS NULL", filters);
             var where = new Dictionary<string, object?>();
@@ -170,7 +272,7 @@ public sealed class ConfigurationMetadataMcpTests
                 Assert.True(equality.Success, filter);
                 where.Add(equality.Groups[1].Value, parameters[equality.Groups[2].Value].Value);
             }
-            Assert.Equal(Project, where[table == "yz_project" ? "id" : "yz_project_id"]);
+            if (table != "yz_project") Assert.Equal(Project, where["yz_project_id"]);
             var data = new DataTable();
             foreach (var field in fields) data.Columns.Add(field, typeof(object));
             foreach (var row in rows[table].Where(row => row.GetValueOrDefault("delete_no") is null &&

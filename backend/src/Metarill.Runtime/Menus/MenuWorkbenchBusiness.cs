@@ -27,7 +27,7 @@ public sealed class MenuSaveRequest
     public string? VisibleScheme {get;set;}
 }
 /// <summary>菜单业务协调页面归属、树校验、版本冲突和同库事务，不属于表级 CRUD。</summary>
-public sealed class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepository metadata,HttpRuntimeAuthorization authorization,IIdGenerator ids)
+public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepository metadata,HttpRuntimeAuthorization authorization,IIdGenerator ids)
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,SemaphoreSlim> Gates=new();
     public async Task<object> SnapshotAsync(string projectId,string? adminTypeId,CancellationToken cancellationToken=default)
