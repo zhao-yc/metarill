@@ -44,6 +44,7 @@ public sealed class GlobalCachedSourceGenerationTests
         Assert.Contains("MySqlExactParentCandidate.TryRecheckAsync",rendered);
         Assert.Contains("MySqlExactParentCandidate.RequireCandidate(status)",rendered);
         Assert.Contains("HasBeforeSave81003 || HasAfterSaveHooks || ids is not SnowflakeIdGenerator",rendered);
+        Assert.Contains(">(RecordMutationOperation.Create) == true ? null : new Metarill.Data.Queries.MySqlExactParentCandidate.ImportRecheck()", rendered);
         Assert.Contains("GetMethod(\"AfterAdd\"",rendered);
         Assert.Contains("GetMethod(\"AfterSave\"",rendered);
         Assert.Contains("await ValidateParents81003Async(parentId, actor, cancellationToken);",rendered);

@@ -71,6 +71,22 @@ B970 的 31 项定向回归覆盖真实生成 Service 的执行顺序、异步�
 
 保存前可以修改当前待写实体，并用 `submittedFields` 明确追加需要落库的列。原记录的主键保持固定。保存后收到独立的新旧实体副本和本次纳入写入的列集合，`work` 仍由 Service 在同一事务中等待。旧值快照独立于待写实体，保存前后各自使用的副本也相互独立，包含可变二进制列。
 
+### 实体变更订阅
+
+手写 Business 可以实现 `IRecordChangeSubscriber<TEntity>`，在宿主配置中登记具体订阅类型和稳定 ID。注册在 `builder.Build()` 前完成，必要订阅声明由宿主独立维护。平台和独立包启动时均校验声明，业务订阅留到实际变更时才从当前作用域解析。
+
+```csharp
+builder.Services.AddScoped<CustomerChangeSubscriber>();
+builder.Services.AddSingleton(RecordChangeSubscription.For<Customer, CustomerChangeSubscriber>(
+    "customer.after-save", RecordMutationOperation.Create, RecordMutationOperation.Update));
+builder.Services.AddSingleton(new RequiredRecordChangeSubscription(
+    "customer.after-save", typeof(Customer), [RecordMutationOperation.Create, RecordMutationOperation.Update]));
+```
+
+标准新增、修改和删除在实际写入、表级钩子和文件引用等观察者完成后，提交前按实体类型和操作等待订阅。复制按新增通知，标准 Excel 逐行通知，任一行失败则整批回滚。旧值取自授权和锁定的原行，新值由同事务按主键回读。每次访问 `Before` 或 `After` 得到独立的元数据持久化字段副本，更新事件的 `UpdatedFields` 使用本次写入的数据库列名。只有匹配的操作才读取快照。
+
+同一订阅在当前调用链重复处理同一实体和主键会失败。确需派生回写时，在最小服务端范围调用 `RecordChangePublisher.WithoutSubscriberAsync` 指定稳定 ID。同事务中的其他订阅仍逐项执行。业务写入沿用原 Service 和授权，事件只供服务端使用。
+
 页级DTO/VO、Mapper、Controller保留`sealed`，`partial`只拆分同一个类型；手写文件不要重复生成属性、基类或主构造函数。Mapper/Controller的主构造函数仍仅由生成文件声明，其他分部可访问其参数及生成的private成员。Controller辅助方法加`[NonAction]`，公开业务动作仍需明确路由和权限；DTO/VO扩展属性会影响JSON协议，辅助值按需使用`[JsonIgnore]`，实体非持久化属性需明确`[Column(IsIgnore=true)]`。不通过手改生成属性调整数据库或标准接口。
 
 已生成工程跟进时更新生成器、重新生成并编译；无需SQL迁移或元数据回填。公开完整包的其他能力门槛不因partial声明解除。

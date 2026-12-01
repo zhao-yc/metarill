@@ -30,6 +30,31 @@ public partial class ConfigIndexColumnService
     partial void BeforeSave(global::Metarill.Platform.Generated.Entities.ConfigIndexColumn entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>
     partial void BeforeDelete(global::Metarill.Platform.Generated.Entities.ConfigIndexColumn entity, RuntimeActor actor);
+    internal RecordChangePublisher? RecordChanges { get; init; }
+    /// <summary>复制元数据声明的持久化值，供事务内变更订阅独立读取。</summary>
+    private static global::Metarill.Platform.Generated.Entities.ConfigIndexColumn CopyForRecordChange(global::Metarill.Platform.Generated.Entities.ConfigIndexColumn value) => new()
+    {
+        ConfigIndexId = value.ConfigIndexId,
+        ConfigColumnId = value.ConfigColumnId,
+        ColumnName = value.ColumnName,
+        SortNo = value.SortNo,
+        SortDirection = value.SortDirection,
+        Id = value.Id,
+        YzProjectId = value.YzProjectId,
+        ConfigIndexIndexName = value.ConfigIndexIndexName,
+        ConfigColumnName = value.ConfigColumnName,
+        YzProjectName = value.YzProjectName,
+        ImportNo = value.ImportNo,
+        DeleteNo = value.DeleteNo,
+        InsertTime = value.InsertTime,
+        UpdateTime = value.UpdateTime,
+        InsertManagerId = value.InsertManagerId,
+        UpdateManagerId = value.UpdateManagerId,
+        InsertManagerRealName = value.InsertManagerRealName,
+        UpdateManagerRealName = value.UpdateManagerRealName,
+        InsertUserName = value.InsertUserName,
+        UpdateUserName = value.UpdateUserName,
+    };
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
@@ -320,7 +345,7 @@ public partial class ConfigIndexColumnService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyConfigIndexColumnAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigIndexColumn entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.ConfigIndexColumn? originalEntity = null)
+    private async Task NotifyConfigIndexColumnAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigIndexColumn entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.ConfigIndexColumn? originalEntity = null, global::Metarill.Platform.Generated.Entities.ConfigIndexColumn? changeBefore = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -373,5 +398,16 @@ public partial class ConfigIndexColumnService
         }
         var context = new RecordMutationContext(pageId, "config_index_column", entity.Id, Convert.ToString(entity.YzProjectId, CultureInfo.InvariantCulture) ?? string.Empty, values, deleting, transaction, IsCreate: allFields && !deleting);
         foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);
+        if (RecordChanges is { } publisher && (deleting || allFields || submitted.Count > 0))
+        {
+            var operation = deleting ? RecordMutationOperation.Delete : allFields ? RecordMutationOperation.Create : RecordMutationOperation.Update;
+            if (publisher.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigIndexColumn>(operation))
+            {
+                var persisted = deleting ? null : await mapper.ReadMutationResultAsync(entity.Id, cancellationToken)
+                    ?? throw new InvalidOperationException("无法读回数据变更的持久化记录。");
+                await publisher.PublishAsync(transaction, entity.Id, pageId, actor, operation, changeBefore, persisted,
+                    submitted, CopyForRecordChange, cancellationToken);
+            }
+        }
     }
 }

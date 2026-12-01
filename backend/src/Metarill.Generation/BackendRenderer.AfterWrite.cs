@@ -79,4 +79,34 @@ internal static partial class BackendRenderer
         }
 
 """;
+
+    /// <summary>完成行写入和原观察者后，从同事务读取真实结果并通知匹配的订阅。</summary>
+    private static string RecordChangeDispatch(TableModel table) => table.Source.IsView != 0 ? "" : $$"""
+        if (RecordChanges is { } publisher && (deleting || allFields || submitted.Count > 0))
+        {
+            var operation = deleting ? RecordMutationOperation.Delete : allFields ? RecordMutationOperation.Create : RecordMutationOperation.Update;
+            if (publisher.HasSubscribers<{{table.EntityType}}>(operation))
+            {
+                var persisted = deleting ? null : await mapper.ReadMutationResultAsync(entity.Id, cancellationToken)
+                    ?? throw new InvalidOperationException("无法读回数据变更的持久化记录。");
+                await publisher.PublishAsync(transaction, entity.Id, pageId, actor, operation, changeBefore, persisted,
+                    submitted, CopyForRecordChange, cancellationToken);
+            }
+        }
+
+""";
+
+    /// <summary>订阅快照由实际持久化字段构成，隔离手写实体上的引用属性。</summary>
+    private static string RecordChangeSnapshot(GenerationModel model, TableModel table)
+    {
+        var sparse = NonRedundantReadCompilation.Requires(model, table);
+        var result = new StringBuilder()
+            .AppendLine("    /// <summary>复制元数据声明的持久化值，供事务内变更订阅独立读取。</summary>")
+            .AppendLine($"    private static {table.EntityType} CopyForRecordChange({table.EntityType} value) => new()")
+            .AppendLine("    {");
+        foreach (var column in table.Columns.Where(column => !column.IsLayoutOnly &&
+            (!sparse || NonRedundantReadCompilation.Physical(model, table, column))))
+            result.AppendLine($"        {column.Property} = value.{column.Property}{(column.Type == "byte[]?" ? "?.ToArray()" : "")},");
+        return result.AppendLine("    };").ToString();
+    }
 }

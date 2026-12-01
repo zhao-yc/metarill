@@ -30,6 +30,75 @@ public partial class ConfigColumnService
     partial void BeforeSave(global::Metarill.Platform.Generated.Entities.ConfigColumn entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>
     partial void BeforeDelete(global::Metarill.Platform.Generated.Entities.ConfigColumn entity, RuntimeActor actor);
+    internal RecordChangePublisher? RecordChanges { get; init; }
+    /// <summary>复制元数据声明的持久化值，供事务内变更订阅独立读取。</summary>
+    private static global::Metarill.Platform.Generated.Entities.ConfigColumn CopyForRecordChange(global::Metarill.Platform.Generated.Entities.ConfigColumn value) => new()
+    {
+        Name = value.Name,
+        JoinTable = value.JoinTable,
+        IsHideSelectGrid = value.IsHideSelectGrid,
+        IsJoinColumn = value.IsJoinColumn,
+        ColumnType = value.ColumnType,
+        ColumnConstrain = value.ColumnConstrain,
+        ColumnLength = value.ColumnLength,
+        ColumnFullName = value.ColumnFullName,
+        IsAutoPostBackQuery = value.IsAutoPostBackQuery,
+        SaveOption = value.SaveOption,
+        DisplayOption = value.DisplayOption,
+        TrimOption = value.TrimOption,
+        Description = value.Description,
+        DeveloperRemarks = value.DeveloperRemarks,
+        IsAutoUpdate = value.IsAutoUpdate,
+        IsCopy = value.IsCopy,
+        QueryDefaultValue = value.QueryDefaultValue,
+        ColumnName = value.ColumnName,
+        ConfigTableId = value.ConfigTableId,
+        MatchType = value.MatchType,
+        Width = value.Width,
+        Id = value.Id,
+        ConfigTableName = value.ConfigTableName,
+        IsInGrid = value.IsInGrid,
+        IsInFilter = value.IsInFilter,
+        IsInEdit = value.IsInEdit,
+        ControlKind = value.ControlKind,
+        IsReadOnly = value.IsReadOnly,
+        ControlDetail = value.ControlDetail,
+        IsMust = value.IsMust,
+        FilterControlKind = value.FilterControlKind,
+        LinkConfigTableName = value.LinkConfigTableName,
+        LinkConfigPageName = value.LinkConfigPageName,
+        SortNo = value.SortNo,
+        DefaultValue = value.DefaultValue,
+        YzProjectId = value.YzProjectId,
+        InitValue = value.InitValue,
+        YzProjectName = value.YzProjectName,
+        IsPrint = value.IsPrint,
+        ImportNo = value.ImportNo,
+        DeleteNo = value.DeleteNo,
+        LinkConfigTableId = value.LinkConfigTableId,
+        InsertTime = value.InsertTime,
+        LinkConfigPageId = value.LinkConfigPageId,
+        ControlWidth = value.ControlWidth,
+        UpdateTime = value.UpdateTime,
+        ColSpan = value.ColSpan,
+        InsertManagerId = value.InsertManagerId,
+        Align = value.Align,
+        UpdateManagerId = value.UpdateManagerId,
+        InsertManagerRealName = value.InsertManagerRealName,
+        IsAutoPostBack = value.IsAutoPostBack,
+        UpdateManagerRealName = value.UpdateManagerRealName,
+        VisibleCondition = value.VisibleCondition,
+        InsertUserName = value.InsertUserName,
+        UpdateUserName = value.UpdateUserName,
+        IsSort = value.IsSort,
+        SumKind = value.SumKind,
+        IsVirtualColumn = value.IsVirtualColumn,
+        LogicalType = value.LogicalType,
+        MobileListPageColSpan = value.MobileListPageColSpan,
+        Precision = value.Precision,
+        IsDbNotNull = value.IsDbNotNull,
+        Scale = value.Scale,
+    };
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
@@ -310,6 +379,7 @@ public partial class ConfigColumnService
         if(businessButtonId is not null)await ValidateParents6217715532627968Async(parentId,actor,cancellationToken);
         var entity = await (businessButtonId is null ? Scope6217715532627968(actor, parentId).Where(row => row.Id == request.Id).ForUpdate() : ButtonRecordQuery6217715532627968(request.Id,parentId,businessButtonId,actor,true)).FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigColumn>(RecordMutationOperation.Update) == true ? CopyForRecordChange(entity) : null;
         var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         // 固定平台旧空物理类型仅兼容未编辑类型的局部更新。
         var originalColumnPhysicalType = entity.ColumnType;
@@ -389,7 +459,7 @@ public partial class ConfigColumnService
         await ValidateMutationAsync("6217715532627968", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent6217715532627968Async(request.Id,businessButtonId,actor,cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyConfigColumnAsync("6217715532627968", entity, actor, submitted, false, false, cancellationToken, businessButtonId, originalEntity: originalEntity);
+        await NotifyConfigColumnAsync("6217715532627968", entity, actor, submitted, false, false, cancellationToken, businessButtonId, originalEntity: originalEntity, changeBefore: changeBefore);
         return ConfigColumnPage6217715532627968Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -413,11 +483,13 @@ public partial class ConfigColumnService
         await PrepareMutationAsync("6217715532627968", RecordMutationOperation.Delete, actor, cancellationToken, id, mutationScopeValues);
         var entity = await Scope6217715532627968(actor, parentId).Where(row => row.Id == id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigColumn>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
         BeforeDelete(entity, actor);
+        if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
         await ValidateMutationAsync("6217715532627968", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
-        await NotifyConfigColumnAsync("6217715532627968", entity, actor, new HashSet<string>(), true, true, cancellationToken);
+        await NotifyConfigColumnAsync("6217715532627968", entity, actor, new HashSet<string>(), true, true, cancellationToken, changeBefore: changeBefore);
         return true;
     }, cancellationToken);
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
@@ -460,7 +532,7 @@ public partial class ConfigColumnService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyConfigColumnAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigColumn entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, string? businessButtonId = null, global::Metarill.Platform.Generated.Entities.ConfigColumn? originalEntity = null)
+    private async Task NotifyConfigColumnAsync(string pageId, global::Metarill.Platform.Generated.Entities.ConfigColumn entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, string? businessButtonId = null, global::Metarill.Platform.Generated.Entities.ConfigColumn? originalEntity = null, global::Metarill.Platform.Generated.Entities.ConfigColumn? changeBefore = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -557,5 +629,16 @@ public partial class ConfigColumnService
         }
         var context = new RecordMutationContext(pageId, "config_column", entity.Id, Convert.ToString(entity.YzProjectId, CultureInfo.InvariantCulture) ?? string.Empty, values, deleting, transaction, IsCreate: allFields && !deleting) { BusinessButtonId = businessButtonId };
         foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);
+        if (RecordChanges is { } publisher && (deleting || allFields || submitted.Count > 0))
+        {
+            var operation = deleting ? RecordMutationOperation.Delete : allFields ? RecordMutationOperation.Create : RecordMutationOperation.Update;
+            if (publisher.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigColumn>(operation))
+            {
+                var persisted = deleting ? null : await mapper.ReadMutationResultAsync(entity.Id, cancellationToken)
+                    ?? throw new InvalidOperationException("无法读回数据变更的持久化记录。");
+                await publisher.PublishAsync(transaction, entity.Id, pageId, actor, operation, changeBefore, persisted,
+                    submitted, CopyForRecordChange, cancellationToken);
+            }
+        }
     }
 }

@@ -80,6 +80,8 @@ builder.Services.AddRateLimiter(options =>
 // 正式宿主在手写 partial 中替换认证、文件或按需扩展导出实现。
 HostCustomization.Configure(builder.Services, builder.Configuration, builder.Environment);
 var app = builder.Build();
+// 启动阶段只校验订阅声明，实际业务订阅留在请求事务内解析。
+app.Services.GetRequiredService<RecordChangeRegistry>();
 if (schemaCommand is not null)
 {
     // 只有显式结构命令进入此分支；普通Web启动不读取或修改数据库结构。

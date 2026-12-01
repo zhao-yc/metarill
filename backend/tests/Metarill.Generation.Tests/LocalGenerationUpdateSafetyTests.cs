@@ -75,6 +75,7 @@ public sealed partial class LocalGenerationUpdateTests
     [InlineData("src/Metarill.Files/FileObjectStorage.Direct.cs")]
     [InlineData("src/Metarill.Data/Schema/SchemaService.Operations.cs")]
     [InlineData("src/Metarill.Data/Schema/SchemaService.Drop.cs")]
+    [InlineData("src/Metarill.Core/Persistence/RecordChangePublisher.cs")]
     public void Current_candidate_must_contain_required_runtime_partials(string path)
     {
         var (target, candidate) = Packages(Catalog(), Catalog());

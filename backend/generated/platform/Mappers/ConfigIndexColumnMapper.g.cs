@@ -14,6 +14,9 @@ public sealed partial class ConfigIndexColumnMapper(DatabaseSession session)
     /// <summary>仅更新服务列出的提交字段，禁止实体全量覆盖。</summary>
     public Task<int> UpdateAsync(global::Metarill.Platform.Generated.Entities.ConfigIndexColumn entity, string[] columns, CancellationToken cancellationToken) =>
         session.Update<global::Metarill.Platform.Generated.Entities.ConfigIndexColumn>().SetSource(entity).UpdateColumns(columns).Where(row => row.Id == entity.Id).ExecuteAffrowsAsync(cancellationToken);
+    /// <summary>读回本事务已授权并成功写入的主键，供变更订阅获取持久化快照。</summary>
+    internal Task<global::Metarill.Platform.Generated.Entities.ConfigIndexColumn> ReadMutationResultAsync(long id, CancellationToken cancellationToken) =>
+        session.Select<global::Metarill.Platform.Generated.Entities.ConfigIndexColumn>().Where(entity => entity.Id == id).FirstAsync(cancellationToken);
     /// <summary>未声明逻辑删除字段的表执行物理删除。</summary>
     public Task<int> DeleteAsync(long id, CancellationToken cancellationToken) => session.Delete<global::Metarill.Platform.Generated.Entities.ConfigIndexColumn>().Where(entity => entity.Id == id).ExecuteAffrowsAsync(cancellationToken);
 }

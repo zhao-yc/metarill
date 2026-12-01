@@ -112,6 +112,8 @@ public sealed partial class LocalGenerationUpdater
         if (candidate) bootstrap = bootstrap.Concat(new[] { SchemaOperationsRuntime, SchemaDropRuntime });
         // Data接口直接引用物理身份类型，当前候选必须带适配源码。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Data/MySqlDatabaseIdentity.cs"});
+        // 本版生成的 Service 与两个宿主入口共用事务订阅运行时。
+        if (candidate) bootstrap = bootstrap.Append("src/Metarill.Core/Persistence/RecordChangePublisher.cs");
         // 当前全局证明直接引用R0路径类型，候选不能同时删源码和归属冒充完整运行时。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Core/Metadata/GlobalDerivedRelationSource.cs"});
         // 通用行存储引用二进制合同；当前候选必须带源，旧目标可显式同步后升级。

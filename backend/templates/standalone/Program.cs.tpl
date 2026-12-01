@@ -155,6 +155,8 @@ builder.Services.AddRateLimiter(options =>
 // 保留手写扩展；默认正式Web和显式开发模式的边界已由固定宿主实现。
 HostCustomization.Configure(builder.Services, builder.Configuration, builder.Environment);
 var app = builder.Build();
+// 启动阶段只校验订阅声明，实际业务订阅留在请求事务内解析。
+app.Services.GetRequiredService<RecordChangeRegistry>();
 if(initializeSecurity)
 {
     try

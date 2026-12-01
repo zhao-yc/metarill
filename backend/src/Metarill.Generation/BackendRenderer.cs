@@ -269,6 +269,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
     /// <summary>仅更新服务列出的提交字段，禁止实体全量覆盖。</summary>
     public Task<int> UpdateAsync({{table.EntityType}} entity, string[] columns, CancellationToken cancellationToken) =>
         session.Update<{{table.EntityType}}>().SetSource(entity).UpdateColumns(columns).Where(row => row.Id == entity.Id).ExecuteAffrowsAsync(cancellationToken);
+    /// <summary>读回本事务已授权并成功写入的主键，供变更订阅获取持久化快照。</summary>
+    internal Task<{{table.EntityType}}> ReadMutationResultAsync(long id, CancellationToken cancellationToken) =>
+        session.Select<{{table.EntityType}}>().Where(entity => entity.Id == id).FirstAsync(cancellationToken);
     /// <summary>未声明逻辑删除字段的表执行物理删除。</summary>
     public Task<int> DeleteAsync(long id, CancellationToken cancellationToken) => session.Delete<{{table.EntityType}}>().Where(entity => entity.Id == id).ExecuteAffrowsAsync(cancellationToken);
 }
@@ -295,6 +298,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine($"    {(trustedSecurity ? "private " : "")}partial void BeforeSave({table.EntityType} entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);")
             .AppendLine("    /// <summary>删除前规则在当前事务内执行。</summary>")
             .AppendLine($"    {(trustedSecurity ? "private " : "")}partial void BeforeDelete({table.EntityType} entity, RuntimeActor actor);");
+        if (table.Source.IsView == 0)
+            result.AppendLine("    internal RecordChangePublisher? RecordChanges { get; init; }")
+                .Append(RecordChangeSnapshot(model, table));
         result.AppendLine("    /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>")
             .AppendLine("    partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);")
             .AppendLine("    /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>")
@@ -689,6 +695,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                         ? $"        if(businessButtonId is not null)await ValidateParents{suffix}Async(parentId,actor,cancellationToken);\n":"")
                 .AppendLine($"        var entity = await {(buttonUpdate?$"(businessButtonId is null ? Scope{suffix}(actor, parentId{ExactDataManageCompilation.Argument(page,operationAwareImport?"authorizationOperation == RecordMutationOperation.Import ? \"import\" : \"update\"":"\"update\"")}{NonRedundantCrossParentCompilation.LockArgument(model,table,page)}).Where(row => row.Id == request.Id).ForUpdate() : ButtonRecordQuery{suffix}(request.Id,parentId,businessButtonId,actor,true))":$"Scope{suffix}(actor, parentId{ExactDataManageCompilation.Argument(page,operationAwareImport?"authorizationOperation == RecordMutationOperation.Import ? \"import\" : \"update\"":"\"update\"")}{NonRedundantCrossParentCompilation.LockArgument(model,table,page)}).Where(row => row.Id == request.Id).ForUpdate()")}.FirstAsync(cancellationToken) ?? throw new BusinessRuleException(\"数据不存在或无权限\");")
                 .AppendLine("        var originalScopeValues = MutationScopeValues(entity);")
+                .AppendLine($"        var changeBefore = RecordChanges?.HasSubscribers<{table.EntityType}>(RecordMutationOperation.Update) == true ? CopyForRecordChange(entity) : null;")
                 .Append(CapturePreviousRelationKeys(model,table))
                 .Append(SharedCrossTableRenderer.Capture(model,table,page))
                 .Append(NonRedundantCrossTableCompilation.HydrateCall(model,table,page,operationAwareImport||buttonUpdate))
@@ -716,7 +723,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             foreach (var (column, source) in page.Scopes.Where(x => x.Source == "parent"))
                 result.AppendLine($"        if ({NonRedundantCrossParentCompilation.SubmittedCondition(model,table,page,column)}entity.{column.Property} != {(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||SharedRedundantParentCompilation.IsText(model,table,page,column)?"parentId!":ScopeValue(column, "parentId!"))}) throw new InvalidOperationException(\"不能修改页面归属字段。\");");
             result.Append(CrossTableWriteRenderer.ScopeCheck(model,table,page)).Append(NonRedundantCrossTableCompilation.PackCall(model,table,page)).Append(buttonUpdate?$"        if(businessButtonId is not null)RequireButtonRecordAccess{suffix}(request.Id,businessButtonId,actor);\n":"").Append(AccountScopeCheck(table,page)).Append(KeepManagedGlobalProject(table)).Append(WriteCall(page, "Update", "originalScopeValues",businessButton:buttonUpdate?"businessButtonId":null)).Append(buttonUpdate?$"        if(businessButtonId is not null)await RequireButtonCurrent{suffix}Async(request.Id,businessButtonId,actor,cancellationToken);\n":"").AppendLine("        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);").Append(TimeFieldCompilation.AfterWrite(model,table,true)).Append(CrossTableWriteRenderer.After(model,table,page,false,ImportRenderer.RelationOperationAware(model,table,page))).Append(CascadeTreeWriteRenderer.After(model,table,page,false,ImportRenderer.RelationOperationAware(model,table,page)))
-                .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).Append(RequiredReceiptValidation(model,table,page,"update")).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, false, cancellationToken{(importFiles?", authorizationOperation":"")}{(buttonUpdate?(HasPhysicalFileColumns(model,table)&&!importFiles?", null":"")+", businessButtonId":"")}{PreviousRelationKeysArgument(model,table)}{RequiredPropagationArgument(model,table,page)}, originalEntity: originalEntity);").AppendLine($"        return {RoleResult(model,table,page,"update")};").AppendLine("    }, cancellationToken);");
+                .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).Append(RequiredReceiptValidation(model,table,page,"update")).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, false, cancellationToken{(importFiles?", authorizationOperation":"")}{(buttonUpdate?(HasPhysicalFileColumns(model,table)&&!importFiles?", null":"")+", businessButtonId":"")}{PreviousRelationKeysArgument(model,table)}{RequiredPropagationArgument(model,table,page)}, originalEntity: originalEntity, changeBefore: changeBefore);").AppendLine($"        return {RoleResult(model,table,page,"update")};").AppendLine("    }, cancellationToken);");
         }
         if (page.Source.IsDelete == 1)
         {
@@ -741,8 +748,10 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .Append(checkedParent?$"        await ValidateParents{suffix}Async(parentId,actor,cancellationToken);\n":"")
                 .AppendLine($"        var entity = await Scope{suffix}(actor, parentId{ExactDataManageCompilation.Argument(page,"\"delete\"")}{NonRedundantCrossParentCompilation.LockArgument(model,table,page)}).Where(row => row.Id == id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException(\"数据不存在或无权限\");")
                 .AppendLine("        var originalScopeValues = MutationScopeValues(entity);")
+                .AppendLine($"        var changeBefore = RecordChanges?.HasSubscribers<{table.EntityType}>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;")
                 .Append(CapturePreviousRelationKeys(model,table))
                 .Append(TrustedSecurityServiceCompilation.RequirePrepared(model,table,"false","true")).AppendLine("        BeforeDelete(entity, actor);")
+                .AppendLine("        if (entity.Id != id) throw new InvalidOperationException(\"删除钩子不能修改当前记录的主键。\");")
                 .Append(BoundRelationValidationRenderer.Call(model, table, page, true, true))
                 .Append(BoundRelationValidationRenderer.Call(model, table, page, true, false))
                 .Append(KeepManagedGlobalProject(table)).Append(WriteCall(page, "Delete", "originalScopeValues", "new HashSet<string>(StringComparer.Ordinal)" )).Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page));
@@ -755,7 +764,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                     .AppendLine("        foreach(var observer in observers)await observer.BeforePhysicalDeleteAsync(deletionContext,cancellationToken);");
                 result.AppendLine("        RecordWriteRejectedException.RequireOne(await mapper.DeleteAsync(id, cancellationToken), RecordMutationOperation.Delete);");
             }
-            result.AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, new HashSet<string>(), true, true, cancellationToken{PreviousRelationKeysArgument(model,table)});")
+            result.AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, new HashSet<string>(), true, true, cancellationToken{PreviousRelationKeysArgument(model,table)}, changeBefore: changeBefore);")
                 .AppendLine("        return true;");
             result.AppendLine("    }, cancellationToken);");
         }
@@ -868,7 +877,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var requiredPropagation=RequiredPropagationValidation(model,table);
         var sourceProperties=new List<string>();if(HasPhysicalFileColumns(model,table))sourceProperties.Add("AuthorizationOperation = authorizationOperation");if(business)sourceProperties.Add("BusinessButtonId = businessButtonId");
         var result = new StringBuilder().AppendLine("    /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>")
-            .AppendLine($"    private async Task Notify{table.Name}Async(string pageId, {table.EntityType} entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken{(HasPhysicalFileColumns(model,table)?", RecordMutationOperation? authorizationOperation = null":"")}{(business?", string? businessButtonId = null":"")}{(batchInsert?", IReadOnlyDictionary<string,object?>? insertedCache = null":"")}{(RelationPropagationRenderer.PreviousKeys(model,table).Count>0?", IReadOnlyDictionary<string,object?>? previousRelationKeys = null":"")}{(requiredPropagation.Length>0?", IReadOnlyDictionary<string,object?>? originalRequiredValues = null":"")}, {table.EntityType}? originalEntity = null)")
+            .AppendLine($"    private async Task Notify{table.Name}Async(string pageId, {table.EntityType} entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken{(HasPhysicalFileColumns(model,table)?", RecordMutationOperation? authorizationOperation = null":"")}{(business?", string? businessButtonId = null":"")}{(batchInsert?", IReadOnlyDictionary<string,object?>? insertedCache = null":"")}{(RelationPropagationRenderer.PreviousKeys(model,table).Count>0?", IReadOnlyDictionary<string,object?>? previousRelationKeys = null":"")}{(requiredPropagation.Length>0?", IReadOnlyDictionary<string,object?>? originalRequiredValues = null":"")}, {table.EntityType}? originalEntity = null{(table.Source.IsView == 0 ? $", {table.EntityType}? changeBefore = null" : "")})")
             .AppendLine("    {").Append(RelationPropagationRenderer.Notify(model,table,ProjectExpression(table),batchInsert)).Append(requiredPropagation).AppendLine("        var values = new Dictionary<string, object?>").AppendLine("        {");
         foreach (var column in table.Columns.Where(column => !column.IsLayoutOnly))
             result.AppendLine($"            [{Literal(column.Source.ColumnName)}] = entity.{column.Property},");
@@ -878,6 +887,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .Append(AfterWriteCalls(table))
             .AppendLine($"        var context = new RecordMutationContext(pageId, {Literal(table.Source.TableName)}, entity.Id, {ProjectExpression(table)}, values, deleting, transaction, IsCreate: allFields && !deleting){(sourceProperties.Count==0?"":" { "+string.Join(", ",sourceProperties)+" }")};")
             .AppendLine("        foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);")
+            .Append(RecordChangeDispatch(table))
             .AppendLine("    }");
         return result.ToString();
     }
@@ -1423,15 +1433,18 @@ public partial class {{table.Name}}Service
     /// <summary>生成可独立选择数据库会话的服务注册。</summary>
     private static string Registration(GenerationModel model)
     {
-        var result = new StringBuilder(CSharpGenerator.Header).AppendLine("using Microsoft.Extensions.DependencyInjection;").AppendLine("using Metarill.Data;").AppendLine("using Metarill.Core.Security;").AppendLine("using Metarill.Core.Persistence;")
+        var result = new StringBuilder(CSharpGenerator.Header).AppendLine("using Microsoft.Extensions.DependencyInjection;").AppendLine("using Microsoft.Extensions.DependencyInjection.Extensions;").AppendLine("using Metarill.Data;").AppendLine("using Metarill.Core.Security;").AppendLine("using Metarill.Core.Persistence;")
             .Append(RuleRecordAliases(model))
             .AppendLine($"namespace {model.Namespace}.Generated;").AppendLine("internal sealed record GeneratedDatabaseSession(DatabaseSession Value);").AppendLine("public static class GeneratedRegistration").AppendLine("{")
             .AppendLine("    /// <summary>不同生成项目选择独立业务库；工厂返回由宿主管理生命周期的连接会话。</summary>")
             .AppendLine("    public static IServiceCollection AddGeneratedServices(this IServiceCollection services, Func<IServiceProvider, DatabaseSession>? databaseFactory = null)").AppendLine("    {")
-            .AppendLine("        services.AddScoped<GeneratedDatabaseSession>(provider => new((databaseFactory ?? (sp => sp.GetRequiredService<DatabaseSession>()))(provider)));");
+            .AppendLine("        services.AddScoped<GeneratedDatabaseSession>(provider => new((databaseFactory ?? (sp => sp.GetRequiredService<DatabaseSession>()))(provider)));")
+            .AppendLine("        services.TryAddSingleton<RecordChangeRegistry>(provider => new(provider.GetServices<RecordChangeSubscription>(),")
+            .AppendLine("            provider.GetServices<RequiredRecordChangeSubscription>(), provider.GetRequiredService<IServiceProviderIsService>().IsService));")
+            .AppendLine("        services.TryAddScoped<RecordChangePublisher>();");
         foreach (var table in model.Tables.Where(table => table.Source.IsFunctionTable == 0))
             result.AppendLine($"        services.AddScoped<Mappers.{table.Name}Mapper>(provider => new(provider.GetRequiredService<GeneratedDatabaseSession>().Value));")
-                .AppendLine($"        services.AddScoped<Services.{table.Name}Service>(provider => new(provider.GetRequiredService<GeneratedDatabaseSession>().Value, provider.GetRequiredService<Mappers.{table.Name}Mapper>(), provider.GetRequiredService<IIdGenerator>(), provider.GetServices<IRecordMutationObserver>(), provider.GetServices<IRecordMutationGuard>(){(RequiresRelationAuthorization(model, table) ? ", provider.GetRequiredService<IRuntimeAuthorization>()" : "")}));");
+                .AppendLine($"        services.AddScoped<Services.{table.Name}Service>(provider => new(provider.GetRequiredService<GeneratedDatabaseSession>().Value, provider.GetRequiredService<Mappers.{table.Name}Mapper>(), provider.GetRequiredService<IIdGenerator>(), provider.GetServices<IRecordMutationObserver>(), provider.GetServices<IRecordMutationGuard>(){(RequiresRelationAuthorization(model, table) ? ", provider.GetRequiredService<IRuntimeAuthorization>()" : "")}){(table.Source.IsView == 0 ? " { RecordChanges = provider.GetRequiredService<RecordChangePublisher>() }" : "")});");
         foreach (var table in model.Tables.Where(table => table.Source.IsFunctionTable == 1 && HasFunctionOptions(model, table)))
             result.AppendLine($"        services.AddScoped<Services.{table.Name}Service>(provider => new(provider.GetRequiredService<GeneratedDatabaseSession>().Value, provider.GetRequiredService<IRuntimeAuthorization>()));");
         if(model.TrustedSecurityServices is not null)

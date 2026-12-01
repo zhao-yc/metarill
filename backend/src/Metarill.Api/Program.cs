@@ -140,6 +140,8 @@ builder.Services.ConfigureHttpJsonOptions(options=>JsonDefaults.CopyTo(options.S
 builder.Services.AddCors(options=>options.AddDefaultPolicy(policy=>policy.SetIsOriginAllowed(origin=>Uri.TryCreate(origin,UriKind.Absolute,out var uri)&&uri.IsLoopback).AllowAnyHeader().AllowAnyMethod()));
 builder.Services.AddRateLimiter(options=>options.AddPolicy("login",context=>RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString()??"local",_=>new FixedWindowRateLimiterOptions{PermitLimit=10,Window=TimeSpan.FromMinutes(1),QueueLimit=0})));
 var app=builder.Build();
+// 启动阶段只校验订阅声明，实际业务订阅留在请求事务内解析。
+app.Services.GetRequiredService<RecordChangeRegistry>();
 if(repairSeed)
 {
     var backup=await app.Services.GetRequiredService<DevelopmentSeedSynchronizer>().SynchronizeAsync(Path.Combine(root,".local","seed-backups"));

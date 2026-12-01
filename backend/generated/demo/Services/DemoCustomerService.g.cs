@@ -30,6 +30,26 @@ public partial class DemoCustomerService
     partial void BeforeSave(global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>
     partial void BeforeDelete(global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor);
+    internal RecordChangePublisher? RecordChanges { get; init; }
+    /// <summary>复制元数据声明的持久化值，供事务内变更订阅独立读取。</summary>
+    private static global::Metarill.Demo.Generated.Entities.DemoCustomer CopyForRecordChange(global::Metarill.Demo.Generated.Entities.DemoCustomer value) => new()
+    {
+        Id = value.Id,
+        InsertTime = value.InsertTime,
+        UpdateTime = value.UpdateTime,
+        InsertManagerId = value.InsertManagerId,
+        UpdateManagerId = value.UpdateManagerId,
+        InsertUserName = value.InsertUserName,
+        UpdateUserName = value.UpdateUserName,
+        InsertManagerRealName = value.InsertManagerRealName,
+        UpdateManagerRealName = value.UpdateManagerRealName,
+        DeleteNo = value.DeleteNo,
+        YzProjectId = value.YzProjectId,
+        Name = value.Name,
+        Notes = value.Notes,
+        Amount = value.Amount,
+        IsEnabled = value.IsEnabled,
+    };
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
@@ -346,6 +366,7 @@ public partial class DemoCustomerService
         await PrepareMutationAsync("2200000000000100020", RecordMutationOperation.Update, actor, cancellationToken, request.Id, mutationScopeValues);
         var entity = await Scope2200000000000100020(actor, parentId).Where(row => row.Id == request.Id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Demo.Generated.Entities.DemoCustomer>(RecordMutationOperation.Update) == true ? CopyForRecordChange(entity) : null;
         var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
@@ -365,7 +386,7 @@ public partial class DemoCustomerService
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity);
+        await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity, changeBefore: changeBefore);
         return DemoCustomerPage2200000000000100020Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -389,11 +410,13 @@ public partial class DemoCustomerService
         await PrepareMutationAsync("2200000000000100020", RecordMutationOperation.Delete, actor, cancellationToken, id, mutationScopeValues);
         var entity = await Scope2200000000000100020(actor, parentId).Where(row => row.Id == id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Demo.Generated.Entities.DemoCustomer>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
         BeforeDelete(entity, actor);
+        if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
-        await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, new HashSet<string>(), true, true, cancellationToken);
+        await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, new HashSet<string>(), true, true, cancellationToken, changeBefore: changeBefore);
         return true;
     }, cancellationToken);
     /// <summary>复制受限记录，创建规则和文件引用仍处于同一事务。</summary>
@@ -456,7 +479,7 @@ public partial class DemoCustomerService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyDemoCustomerAsync(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Demo.Generated.Entities.DemoCustomer? originalEntity = null)
+    private async Task NotifyDemoCustomerAsync(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Demo.Generated.Entities.DemoCustomer? originalEntity = null, global::Metarill.Demo.Generated.Entities.DemoCustomer? changeBefore = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -504,5 +527,16 @@ public partial class DemoCustomerService
         }
         var context = new RecordMutationContext(pageId, "demo_customer", entity.Id, Convert.ToString(entity.YzProjectId, CultureInfo.InvariantCulture) ?? string.Empty, values, deleting, transaction, IsCreate: allFields && !deleting);
         foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);
+        if (RecordChanges is { } publisher && (deleting || allFields || submitted.Count > 0))
+        {
+            var operation = deleting ? RecordMutationOperation.Delete : allFields ? RecordMutationOperation.Create : RecordMutationOperation.Update;
+            if (publisher.HasSubscribers<global::Metarill.Demo.Generated.Entities.DemoCustomer>(operation))
+            {
+                var persisted = deleting ? null : await mapper.ReadMutationResultAsync(entity.Id, cancellationToken)
+                    ?? throw new InvalidOperationException("无法读回数据变更的持久化记录。");
+                await publisher.PublishAsync(transaction, entity.Id, pageId, actor, operation, changeBefore, persisted,
+                    submitted, CopyForRecordChange, cancellationToken);
+            }
+        }
     }
 }

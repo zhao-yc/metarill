@@ -9,6 +9,7 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -323,6 +324,8 @@ public sealed class GeneratedMutationGuardFixture : IAsyncLifetime
         Assert.Contains("partial void AfterSave(", generated);
         await File.WriteAllTextAsync(Path.Combine(directory, "generated/Services/CustomerService.cs"), """
 using Metarill.Core.Security;
+using Metarill.Core.Persistence;
+using Microsoft.Extensions.DependencyInjection;
 using Example.GuardContract.Generated.Entities;
 namespace Example.GuardContract.Generated.Services;
 public partial class CustomerService
@@ -345,6 +348,39 @@ public partial class CustomerService
     partial void AfterDelete(string pageId, Customer entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work)
         => work = AfterWriteProbe?.Invoke("delete", entity);
 }
+
+// 订阅可依赖同一生成 Service，构造它时框架尚未解析订阅。
+public sealed class CustomerChanges(CustomerService service, Func<object, object, Task> receive)
+    : IRecordChangeSubscriber<Customer>
+{
+    public Task OnChangeAsync(RecordChangeEvent<Customer> change, CancellationToken token) => receive(service, change);
+}
+
+public sealed class SecondCustomerChanges(Func<object, Task> receive) : IRecordChangeSubscriber<Customer>
+{
+    public Task OnChangeAsync(RecordChangeEvent<Customer> change, CancellationToken token) => receive(change);
+}
+
+public static class TestCustomerSubscription
+{
+    public static void Register(IServiceCollection services, RecordMutationOperation[] operations)
+    {
+        services.AddScoped<CustomerChanges>();
+        services.AddScoped<SecondCustomerChanges>();
+        services.AddSingleton(RecordChangeSubscription.For<Customer, CustomerChanges>("customer.first", operations));
+        services.AddSingleton(RecordChangeSubscription.For<Customer, SecondCustomerChanges>("customer.second", operations));
+        services.AddSingleton(new RequiredRecordChangeSubscription("customer.first", typeof(Customer), operations));
+    }
+}
+""");
+        await File.WriteAllTextAsync(Path.Combine(directory, "generated/Entities/Customer.Extension.cs"), """
+namespace Example.GuardContract.Generated.Entities;
+
+public partial class Customer
+{
+    [FreeSql.DataAnnotations.Column(IsIgnore = true)]
+    public List<string> TransientTags { get; set; } = [];
+}
 """);
         assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
     }
@@ -361,6 +397,7 @@ public sealed class GeneratedMutationGuardRun : IDisposable
     public string? ParentId { get; set; }
     // 专项可为真实查询返回行补充初值，不代替Service处理省略字段。
     public Action<object>? SeedRow { get; set; }
+    public Action<object>? SeedMutationResult { get; set; }
     public Action<System.Linq.Expressions.LambdaExpression>? ObserveWhere { get; set; }
     public GeneratedMutationGuardRun(Assembly assembly,Action<TimeSpan>? validateTime=null,Func<string,TimeSpan?,TimeSpan?>? persistedTime=null)
     {
@@ -376,6 +413,28 @@ public sealed class GeneratedMutationGuardRun : IDisposable
         object?[] args=[Session,mapper,new SnowflakeIdGenerator(841),observers??[],guards];
         return Activator.CreateInstance(type,type.GetConstructors().Single().GetParameters().Length==6?[..args,authorization]:args)!;
     }
+
+    /// <summary>使用真实生成注册入口装配订阅及其 Service 依赖，只替换数据库传输。</summary>
+    internal ServiceProvider ChangeHost(Func<object, object, Task> first, Func<object, Task> second,
+        RecordMutationOperation[] operations, bool register = true)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Session);
+        services.AddSingleton<IIdGenerator>(new SnowflakeIdGenerator(841));
+        services.AddSingleton(first);
+        services.AddSingleton(second);
+        assembly.GetType("Example.GuardContract.Generated.GeneratedRegistration", true)!
+            .GetMethod("AddGeneratedServices")!.Invoke(null, [services, null]);
+        if (register)
+            assembly.GetType("Example.GuardContract.Generated.Services.TestCustomerSubscription", true)!
+                .GetMethod("Register")!.Invoke(null, [services, operations]);
+        else
+            services.AddSingleton(new RequiredRecordChangeSubscription("customer.first", entityType, operations));
+        return services.BuildServiceProvider(validateScopes: true);
+    }
+
+    internal object ChangeService(IServiceProvider provider) =>
+        provider.GetRequiredService(assembly.GetType("Example.GuardContract.Generated.Services.CustomerService", true)!);
     public object? Request(RecordMutationOperation operation, string json)
     {
         if (operation is RecordMutationOperation.Delete or RecordMutationOperation.Copy) return null;
@@ -394,15 +453,25 @@ public sealed class GeneratedMutationGuardRun : IDisposable
     }
     private object Select(Type type)
     {
+        var forUpdate = false;
         object? query = null; query = Proxy(typeof(ISelect<>).MakeGenericType(type), (method, args) =>
         {
             if (method.Name == "Where" && args is [System.Linq.Expressions.LambdaExpression predicate]) ObserveWhere?.Invoke(predicate);
-            if (method.Name == "ForUpdate") Trace.Add("read:ForUpdate");
+            if (method.Name == "ForUpdate") { forUpdate = true; Trace.Add("read:ForUpdate"); }
             if (method.Name == "FirstAsync")
             {
                 Trace.Add("read:First"); var row = Activator.CreateInstance(type)!;
-                foreach (var pair in new Dictionary<string, object?> { ["Id"] = 1L, ["Name"] = "原名称", ["YzProjectId"] = 100L, ["YzAdminTypeId"] = 90L, ["YzRoleIds"] = "[]", ["IsSuper"] = 0, ["Pwd"] = "原密码不得传入" }) type.GetProperty(pair.Key)?.SetValue(row, pair.Value);
-                SeedRow?.Invoke(row);
+                if (!forUpdate && lastWrittenEntity is not null && type == entityType && SeedMutationResult is { } copy)
+                {
+                    Trace.Add("read:PersistedChange");
+                    foreach (var property in entityType.GetProperties()) property.SetValue(row, property.GetValue(lastWrittenEntity));
+                    copy(row);
+                }
+                else
+                {
+                    foreach (var pair in new Dictionary<string, object?> { ["Id"] = 1L, ["Name"] = "原名称", ["YzProjectId"] = 100L, ["YzAdminTypeId"] = 90L, ["YzRoleIds"] = "[]", ["IsSuper"] = 0, ["Pwd"] = "原密码不得传入" }) type.GetProperty(pair.Key)?.SetValue(row, pair.Value);
+                    SeedRow?.Invoke(row);
+                }
                 return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(type).Invoke(null, [row]);
             }
             // 父归属只读取主键，替身执行真实生成选择器，保留其他完整锁读。

@@ -30,6 +30,34 @@ public partial class SysAgentGrantService
     partial void BeforeSave(global::Metarill.Platform.Generated.Entities.SysAgentGrant entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>
     partial void BeforeDelete(global::Metarill.Platform.Generated.Entities.SysAgentGrant entity, RuntimeActor actor);
+    internal RecordChangePublisher? RecordChanges { get; init; }
+    /// <summary>复制元数据声明的持久化值，供事务内变更订阅独立读取。</summary>
+    private static global::Metarill.Platform.Generated.Entities.SysAgentGrant CopyForRecordChange(global::Metarill.Platform.Generated.Entities.SysAgentGrant value) => new()
+    {
+        Id = value.Id,
+        InsertTime = value.InsertTime,
+        UpdateTime = value.UpdateTime,
+        InsertManagerId = value.InsertManagerId,
+        UpdateManagerId = value.UpdateManagerId,
+        InsertUserName = value.InsertUserName,
+        UpdateUserName = value.UpdateUserName,
+        InsertManagerRealName = value.InsertManagerRealName,
+        UpdateManagerRealName = value.UpdateManagerRealName,
+        DeleteNo = value.DeleteNo,
+        AccountId = value.AccountId,
+        ProjectId = value.ProjectId,
+        DeviceCodeHash = value.DeviceCodeHash,
+        UserCode = value.UserCode,
+        ClientName = value.ClientName,
+        Status = value.Status,
+        ExpiresAt = value.ExpiresAt,
+        RefreshHash = value.RefreshHash,
+        ClientId = value.ClientId,
+        LastPollAt = value.LastPollAt,
+        PollIntervalSeconds = value.PollIntervalSeconds,
+        DeviceRedeemedAt = value.DeviceRedeemedAt,
+        RefreshExpiresAt = value.RefreshExpiresAt,
+    };
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
@@ -77,7 +105,7 @@ public partial class SysAgentGrantService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifySysAgentGrantAsync(string pageId, global::Metarill.Platform.Generated.Entities.SysAgentGrant entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.SysAgentGrant? originalEntity = null)
+    private async Task NotifySysAgentGrantAsync(string pageId, global::Metarill.Platform.Generated.Entities.SysAgentGrant entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.SysAgentGrant? originalEntity = null, global::Metarill.Platform.Generated.Entities.SysAgentGrant? changeBefore = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -133,5 +161,16 @@ public partial class SysAgentGrantService
         }
         var context = new RecordMutationContext(pageId, "sys_agent_grant", entity.Id, actor.ProjectId, values, deleting, transaction, IsCreate: allFields && !deleting);
         foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);
+        if (RecordChanges is { } publisher && (deleting || allFields || submitted.Count > 0))
+        {
+            var operation = deleting ? RecordMutationOperation.Delete : allFields ? RecordMutationOperation.Create : RecordMutationOperation.Update;
+            if (publisher.HasSubscribers<global::Metarill.Platform.Generated.Entities.SysAgentGrant>(operation))
+            {
+                var persisted = deleting ? null : await mapper.ReadMutationResultAsync(entity.Id, cancellationToken)
+                    ?? throw new InvalidOperationException("无法读回数据变更的持久化记录。");
+                await publisher.PublishAsync(transaction, entity.Id, pageId, actor, operation, changeBefore, persisted,
+                    submitted, CopyForRecordChange, cancellationToken);
+            }
+        }
     }
 }

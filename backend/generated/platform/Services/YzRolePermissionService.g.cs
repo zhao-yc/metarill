@@ -30,6 +30,27 @@ public partial class YzRolePermissionService
     partial void BeforeSave(global::Metarill.Platform.Generated.Entities.YzRolePermission entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>
     partial void BeforeDelete(global::Metarill.Platform.Generated.Entities.YzRolePermission entity, RuntimeActor actor);
+    internal RecordChangePublisher? RecordChanges { get; init; }
+    /// <summary>复制元数据声明的持久化值，供事务内变更订阅独立读取。</summary>
+    private static global::Metarill.Platform.Generated.Entities.YzRolePermission CopyForRecordChange(global::Metarill.Platform.Generated.Entities.YzRolePermission value) => new()
+    {
+        Id = value.Id,
+        InsertTime = value.InsertTime,
+        UpdateTime = value.UpdateTime,
+        InsertManagerId = value.InsertManagerId,
+        UpdateManagerId = value.UpdateManagerId,
+        InsertUserName = value.InsertUserName,
+        UpdateUserName = value.UpdateUserName,
+        InsertManagerRealName = value.InsertManagerRealName,
+        UpdateManagerRealName = value.UpdateManagerRealName,
+        DeleteNo = value.DeleteNo,
+        YzProjectId = value.YzProjectId,
+        ConfigPageId = value.ConfigPageId,
+        ConfigButtonId = value.ConfigButtonId,
+        ConfigMenuId = value.ConfigMenuId,
+        YzRoleId = value.YzRoleId,
+        PermissionValues = value.PermissionValues,
+    };
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
@@ -278,7 +299,7 @@ public partial class YzRolePermissionService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyYzRolePermissionAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzRolePermission entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.YzRolePermission? originalEntity = null)
+    private async Task NotifyYzRolePermissionAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzRolePermission entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, global::Metarill.Platform.Generated.Entities.YzRolePermission? originalEntity = null, global::Metarill.Platform.Generated.Entities.YzRolePermission? changeBefore = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -327,5 +348,16 @@ public partial class YzRolePermissionService
         }
         var context = new RecordMutationContext(pageId, "yz_role_permission", entity.Id, Convert.ToString(entity.YzProjectId, CultureInfo.InvariantCulture) ?? string.Empty, values, deleting, transaction, IsCreate: allFields && !deleting);
         foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);
+        if (RecordChanges is { } publisher && (deleting || allFields || submitted.Count > 0))
+        {
+            var operation = deleting ? RecordMutationOperation.Delete : allFields ? RecordMutationOperation.Create : RecordMutationOperation.Update;
+            if (publisher.HasSubscribers<global::Metarill.Platform.Generated.Entities.YzRolePermission>(operation))
+            {
+                var persisted = deleting ? null : await mapper.ReadMutationResultAsync(entity.Id, cancellationToken)
+                    ?? throw new InvalidOperationException("无法读回数据变更的持久化记录。");
+                await publisher.PublishAsync(transaction, entity.Id, pageId, actor, operation, changeBefore, persisted,
+                    submitted, CopyForRecordChange, cancellationToken);
+            }
+        }
     }
 }

@@ -30,6 +30,28 @@ public partial class YzAdminTypeService
     partial void BeforeSave(global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>
     partial void BeforeDelete(global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor);
+    internal RecordChangePublisher? RecordChanges { get; init; }
+    /// <summary>复制元数据声明的持久化值，供事务内变更订阅独立读取。</summary>
+    private static global::Metarill.Platform.Generated.Entities.YzAdminType CopyForRecordChange(global::Metarill.Platform.Generated.Entities.YzAdminType value) => new()
+    {
+        Name = value.Name,
+        YzProjectId = value.YzProjectId,
+        Id = value.Id,
+        UserName = value.UserName,
+        Password = value.Password,
+        YzProjectName = value.YzProjectName,
+        ImportNo = value.ImportNo,
+        DeleteNo = value.DeleteNo,
+        InsertTime = value.InsertTime,
+        UpdateTime = value.UpdateTime,
+        InsertManagerId = value.InsertManagerId,
+        UpdateManagerId = value.UpdateManagerId,
+        InsertManagerRealName = value.InsertManagerRealName,
+        UpdateManagerRealName = value.UpdateManagerRealName,
+        InsertUserName = value.InsertUserName,
+        UpdateUserName = value.UpdateUserName,
+        ExactDataManageMatchField = value.ExactDataManageMatchField,
+    };
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
@@ -214,6 +236,7 @@ public partial class YzAdminTypeService
         if(businessButtonId is not null)await RequireButtonCurrent1696799309006348290Async(request.Id,businessButtonId,actor,cancellationToken);
         var entity = await (businessButtonId is null ? Scope1696799309006348290(actor, parentId).Where(row => row.Id == request.Id).ForUpdate() : ButtonRecordQuery1696799309006348290(request.Id,parentId,businessButtonId,actor,true)).FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.YzAdminType>(RecordMutationOperation.Update) == true ? CopyForRecordChange(entity) : null;
         var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
         var submitted = new HashSet<string>(StringComparer.Ordinal);
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
@@ -238,7 +261,7 @@ public partial class YzAdminTypeService
         await ValidateMutationAsync("1696799309006348290", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent1696799309006348290Async(request.Id,businessButtonId,actor,cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
-        await NotifyYzAdminTypeAsync("1696799309006348290", entity, actor, submitted, false, false, cancellationToken, businessButtonId, originalEntity: originalEntity);
+        await NotifyYzAdminTypeAsync("1696799309006348290", entity, actor, submitted, false, false, cancellationToken, businessButtonId, originalEntity: originalEntity, changeBefore: changeBefore);
         return YzAdminTypePage1696799309006348290Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
@@ -262,11 +285,13 @@ public partial class YzAdminTypeService
         await PrepareMutationAsync("1696799309006348290", RecordMutationOperation.Delete, actor, cancellationToken, id, mutationScopeValues);
         var entity = await Scope1696799309006348290(actor, parentId).Where(row => row.Id == id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
+        var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.YzAdminType>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
         BeforeDelete(entity, actor);
+        if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
         await ValidateMutationAsync("1696799309006348290", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
-        await NotifyYzAdminTypeAsync("1696799309006348290", entity, actor, new HashSet<string>(), true, true, cancellationToken);
+        await NotifyYzAdminTypeAsync("1696799309006348290", entity, actor, new HashSet<string>(), true, true, cancellationToken, changeBefore: changeBefore);
         return true;
     }, cancellationToken);
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
@@ -299,7 +324,7 @@ public partial class YzAdminTypeService
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, cancellationToken);
     }
     /// <summary>文件引用和平台元数据联动加入本次实际事务。</summary>
-    private async Task NotifyYzAdminTypeAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, string? businessButtonId = null, global::Metarill.Platform.Generated.Entities.YzAdminType? originalEntity = null)
+    private async Task NotifyYzAdminTypeAsync(string pageId, global::Metarill.Platform.Generated.Entities.YzAdminType entity, RuntimeActor actor, ISet<string> submitted, bool deleting, bool allFields, CancellationToken cancellationToken, string? businessButtonId = null, global::Metarill.Platform.Generated.Entities.YzAdminType? originalEntity = null, global::Metarill.Platform.Generated.Entities.YzAdminType? changeBefore = null)
     {
         var values = new Dictionary<string, object?>
         {
@@ -349,5 +374,16 @@ public partial class YzAdminTypeService
         }
         var context = new RecordMutationContext(pageId, "yz_admin_type", entity.Id, Convert.ToString(entity.YzProjectId, CultureInfo.InvariantCulture) ?? string.Empty, values, deleting, transaction, IsCreate: allFields && !deleting) { BusinessButtonId = businessButtonId };
         foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);
+        if (RecordChanges is { } publisher && (deleting || allFields || submitted.Count > 0))
+        {
+            var operation = deleting ? RecordMutationOperation.Delete : allFields ? RecordMutationOperation.Create : RecordMutationOperation.Update;
+            if (publisher.HasSubscribers<global::Metarill.Platform.Generated.Entities.YzAdminType>(operation))
+            {
+                var persisted = deleting ? null : await mapper.ReadMutationResultAsync(entity.Id, cancellationToken)
+                    ?? throw new InvalidOperationException("无法读回数据变更的持久化记录。");
+                await publisher.PublishAsync(transaction, entity.Id, pageId, actor, operation, changeBefore, persisted,
+                    submitted, CopyForRecordChange, cancellationToken);
+            }
+        }
     }
 }
