@@ -141,8 +141,8 @@ internal static class DatabaseCheckboxCompilation
             var scopedGlobalExactPage=false;
             var storedExactPage=false;
             var globalPageOverride=false;
-            string? globalForm=null;
-            string? baselineGlobalForm=null;
+            string? globalConditions=null;
+            string? baselineGlobalConditions=null;
             if(target.IsGlobal&&!functionForm)
             {
                 var proof=table.Source.IsRongyu==1?GlobalMultipleRelationTarget.RequireCached(model.Catalog,table.Source,source.Source,target.Source):GlobalMultipleRelationTarget.Require(model.Catalog,table.Source,source.Source,target.Source);
@@ -158,8 +158,8 @@ internal static class DatabaseCheckboxCompilation
                 }
                 // 复选的搜索、回读与 Excel 必须沿已发布缓存目标页的同一固定范围。
                 publishedGlobalPage=target.Pages.Single(page=>page.Source.Id==proof.Page.Id);
-                globalForm=definition.AdditionalStoredGlobalFormConditions(model.Catalog,target.Source,publishedGlobalPage.Source);
-                baselineGlobalForm=baseline.AdditionalStoredGlobalFormConditions(model.Catalog,target.Source,defaultGlobalPage.Source);
+                globalConditions=definition.AdditionalStoredGlobalConditions(model.Catalog,target.Source,publishedGlobalPage.Source);
+                baselineGlobalConditions=baseline.AdditionalStoredGlobalConditions(model.Catalog,target.Source,defaultGlobalPage.Source);
                 // 物理字典的账号条件直接进入复选查询，名称副本仍沿同一发布页重算。
                 storedAccountPage=proof.UsesStoredAccountPage;
                 storedProjectPage=proof.UsesProjectPage;
@@ -167,7 +167,7 @@ internal static class DatabaseCheckboxCompilation
                 scopedGlobalAccountPage=(table.IsGlobal||scopedGlobalExactPage)&&proof.UsesNonRedundantAccountPage;
                 scopedGlobalParentPage=proof.UsesPhysicalParentPage;
                 storedExactPage=proof.UsesStoredExactCheckboxPage;
-                storedStaticPage=(table.IsGlobal||storedExactPage||scopedGlobalExactPage||globalForm is not null)&&proof.UsesStoredStaticPage;
+                storedStaticPage=(table.IsGlobal||storedExactPage||scopedGlobalExactPage||globalConditions is not null)&&proof.UsesStoredStaticPage;
                 if(globalPageOverride||storedAccountPage||storedProjectPage||storedStaticPage||scopedGlobalParentPage||scopedGlobalExactPage||NonRedundantReadCompilation.HasGlobalRowProject(target)||FixedPageConditionCompilation.HasMultiTargetScope(model,target,publishedGlobalPage,includeProjectFixedScope:false)||
                     GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,proof.Name)||
                     table.Source.IsRongyu==1&&publishedGlobalPage.Condition is not null)
@@ -289,10 +289,10 @@ internal static class DatabaseCheckboxCompilation
             if(explicitPage!=fixedPage&&!pageRead&&(logicalPage is not null||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate,includeProjectFixedScope:false))))
                 return Gap("复选不能用页覆盖替换表级固定范围。");
             var whereSql=definition.WhereSql;
-            if(table.Source.IsRongyu==1&&globalForm!=baselineGlobalForm)
-                return Gap("同一全局名称副本的页面必须沿用表级复选表单条件。");
-            if(globalForm is not null)
-                whereSql=globalForm;
+            if(table.Source.IsRongyu==1&&globalConditions!=baselineGlobalConditions)
+                return Gap("同一全局名称副本的页面必须沿用表级复选附加条件。");
+            if(globalConditions is not null)
+                whereSql=globalConditions;
             else if((storedProjectPage||storedStaticPage||storedExactPage||scopedGlobalAccountPage||
                 scopedGlobalParentPage&&(target.Source.IsRongyu==1||scopedGlobalExactPage))&&table.Source.IsRongyu==1)
             {
@@ -325,7 +325,7 @@ internal static class DatabaseCheckboxCompilation
                 !(table.Source.IsRongyu==0&&target.Source.IsRongyu==1&&namePage!.Scopes.Contains(scope))))
                 return Gap("复选的控件父范围必须与发布的文本父字段一致。");
             // 发布字典的账号范围不能替代原列表向复选候选传递的同行表单值。
-            if((projectStoredScope||projectForm is not null||globalForm is not null)&&page.Searchable.Contains(source)&&
+            if((projectStoredScope||projectForm is not null||globalConditions is not null)&&page.Searchable.Contains(source)&&
                 conditions is {} controlCondition&&controlCondition.Forms.Any(binding=>
                 !sourceScopeColumns.Contains(binding.Column)&&!ControlRenderer.HasScalarSourceFilter(model,page,binding.Column)))
                 return Gap("启用复选列表筛选时须开启表单依赖字段的标量筛选。");

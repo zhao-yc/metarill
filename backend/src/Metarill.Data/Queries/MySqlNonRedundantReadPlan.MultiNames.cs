@@ -72,7 +72,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(binding.ApplyControlScope)
                 {
                     var where=selected is null?definition.WhereSql:
-                        definition.AdditionalStoredGlobalFormConditions(catalog,target,selected)??definition.WhereSql;
+                        definition.AdditionalStoredGlobalConditions(catalog,target,selected)??definition.WhereSql;
                     control=FixedConditionPlan.Compile(where,columns[target.Id].Keys);
                     if(control.Terms.Count==0)
                         throw new InvalidOperationException("复选名称读取缺少实际发布的附加条件。");
@@ -210,16 +210,16 @@ public static partial class MySqlNonRedundantReadCompiler
             var ordinaryForm=checkbox&&refreshFields is not null&&selectedScope is not null&&(sharedCheckbox||fixedParent is not null)
                 ?DatabaseCheckboxDefinition.Parse(relation.ControlDetail).AdditionalPhysicalFormConditions(catalog,target,selectedScope)
                 :null;
-            var globalForm=refreshFields is not null&&selectedScope is not null
-                ?StoredGlobalCheckboxForm(catalog,target,selectedScope,relation):null;
-            var storedCheckboxOwner=(storedIdentity||projectFixedScope||ordinaryForm is not null||globalForm is not null)&&checkbox&&refreshFields is not null
+            var globalConditions=refreshFields is not null&&selectedScope is not null
+                ?StoredGlobalCheckboxConditions(catalog,target,selectedScope,relation):null;
+            var storedCheckboxOwner=(storedIdentity||projectFixedScope||ordinaryForm is not null||globalConditions is not null)&&checkbox&&refreshFields is not null
                 ?new CascadeCacheOwner(table,owner,GlobalSingleSource:GlobalCrossTableTarget.Declared(table)):null;
             if(storedCheckboxOwner is not null)
             {
                 // 回填从表级条件和来源实际行重算，与候选和锁读使用同一门店、表单及常量。
                 var definition=DatabaseCheckboxDefinition.Parse(relation.ControlDetail);
                 var fields=columns[target.Id].Keys;
-                var where=ordinaryForm??globalForm??
+                var where=ordinaryForm??globalConditions??
                     (projectFixedScope?definition.AdditionalProjectConditions(selectedScope!.WhereSql,fields):definition.WhereSql);
                 var syntax=FixedConditionPlan.Compile(where,fields);
                 if(syntax.Terms.Count>0)control=syntax;

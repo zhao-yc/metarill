@@ -314,7 +314,7 @@ public static class GlobalMultipleRelationTarget
             cachedNonRedundantExact&&(storedStatic||nonRedundantAccountPage||logicalProjectParentPage)||
             GlobalCrossTableTarget.Declared(owner)&&(storedStatic||nonRedundantAccountPage))&&
             !checkboxDefinition!.IsCoveredByStaticPage(condition,expanded.Select(column=>column.ColumnName))&&
-            checkboxDefinition.AdditionalStoredGlobalFormConditions(catalog,target,page) is null)
+            checkboxDefinition.AdditionalStoredGlobalConditions(catalog,target,page) is null)
             throw new NotSupportedException("全局复选的冗余名称要求控件条件由实际发布字典页覆盖。");
         if(!exactPage)
         {

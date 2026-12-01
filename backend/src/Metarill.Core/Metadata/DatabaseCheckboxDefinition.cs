@@ -94,11 +94,10 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
             ?additional:null;
     }
 
-    /// <summary>冗余全局字典可叠加同行表单条件。实际发布页独立证明项目、账号及已存名称筛选。</summary>
-    public string? AdditionalStoredGlobalFormConditions(MetadataCatalog catalog, TableMetadata target, PageMetadata page)
+    /// <summary>复选可在冗余全局字典上叠加物理固定条件和同行表单条件。</summary>
+    public string? AdditionalStoredGlobalConditions(MetadataCatalog catalog, TableMetadata target, PageMetadata page)
     {
-        if (!WhereSql.Contains("@" + RelationConditionForm.Prefix, StringComparison.Ordinal) ||
-            target.IsRongyu != 1 || !GlobalCrossTableTarget.Declared(target))
+        if (string.IsNullOrWhiteSpace(WhereSql) || target.IsRongyu != 1 || !GlobalCrossTableTarget.Declared(target))
             return null;
 
         var storage = MetadataStoragePolicy.ForTable(catalog, target);
@@ -114,9 +113,8 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
             .Where(term => !pageTerms.Contains(term.ToDefinition())).ToArray();
         var scalarFields = storage.PhysicalColumns.Where(column => GlobalPhysicalRelationValue.IsScalar(storage, target, column))
             .Select(column => column.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // 只有实际物理字段可绑定表单值。新增项目、账号和父范围须由发布页证明。
+        // 叠加条件使用实际物理字段。项目、账号和父变量由发布页单独证明。
         if (additional.Length == 0 || additional.Any(term => !scalarFields.Contains(term.Field) ||
-            !term.Values.Any(value => value.Kind == FixedConditionValueKind.Variable) ||
             term.Values.Any(value => value.Kind == FixedConditionValueKind.Variable &&
                 !value.Text.StartsWith(RelationConditionForm.Prefix, StringComparison.Ordinal))))
             return null;
