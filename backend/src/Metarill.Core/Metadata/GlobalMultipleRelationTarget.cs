@@ -354,8 +354,9 @@ public static class GlobalMultipleRelationTarget
         var nameField=pageName??Value("nameField");if(nameField.Length==0)nameField="name";
         var name=columns.SingleOrDefault(column=>column.ColumnName==nameField);
         var idLabel=name is not null&&name.ColumnName=="id"&&name.LogicalType=="int64"&&name.IsDbNotNull==1&&Scalar(name);
-        // 物理列或固定联接名称由发布证明验证实际终点。
-        var scalarLabel=name is not null&&(MultiNameStorageColumns.IsPhysicalScalarLabel(owner,foreign,target,name,physical)||
+        // 全局业务来源的物理标量与此处已证明的非冗余联接字典共用同一范围。
+        var scalarLabel=name is not null&&(MultiNameStorageColumns.IsPhysicalScalarLabel(owner,foreign,target,name,physical,
+                publishedGlobalCheckbox:checkbox&&joinedFields.Count>0)||
             MultiNameStorageColumns.IsDerivedScalarLabel(target,name,physical)||
             GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,physical,target,name));
         // 逻辑层名必须来自该全局候选自身的固定级联，实际路径和可见性由数据层完成证明。

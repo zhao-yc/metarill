@@ -62,6 +62,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var storedGlobalStatic=false;
             var globalAccountPage=false;
             var globalExactCheckboxPage=false;
+            var globalProjectPage=false;
             if(relation.ControlKind=="MultiCheckBoxDatabase")
             {
                 var baseline=DatabaseCheckboxDefinition.Parse(relation.ControlDetail);
@@ -97,6 +98,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     storedGlobalStatic=(GlobalCrossTableTarget.Declared(table)||published.UsesStoredExactCheckboxPage)&&published.UsesStoredStaticPage;
                     globalAccountPage=published.UsesNonRedundantAccountPage||published.UsesPhysicalParentPage;
                     globalExactCheckboxPage=published.UsesNonRedundantExactCheckboxPage||published.UsesStoredExactCheckboxPage;
+                    // 项目范围由实际发布证明。即使固定筛选还使用联接列，项目归属仍由物理列限定。
+                    globalProjectPage=published.UsesProjectPage;
                 }
                 name=CheckboxPageNameOverride(table,relation,target,selected,baseline,definition,globalPageId,defaultGlobalPage,storedGlobalStatic);
             }
@@ -133,7 +136,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     IsProjectOnlyStoredMultiSelectPage(catalog,target,selected));
             var physicalNameOverride=name is not null&&target.IsRongyu==1&&!binding.ApplyPageScope;
             var globalOwnedCheckbox=checkbox&&binding.ApplyPageScope&&selected is not null&&
-                (storedGlobalStatic||globalAccountPage||globalExactCheckboxPage||StoredIdentityMultiPage(catalog,target,selected,checkbox:true)||
+                (storedGlobalStatic||globalAccountPage||globalExactCheckboxPage||globalProjectPage||StoredIdentityMultiPage(catalog,target,selected,checkbox:true)||
                     IsNonRedundantProjectMultiPage(catalog,target,selected,checkbox:true));
             if(table.IsRongyu!=0||target.IsRongyu!=0&&!scopedPhysicalCheckbox&&!storedMultiSelect&&!physicalNameOverride||
                 GlobalCrossTableTarget.Declared(table)&&!globalOwnedCheckbox||
@@ -242,7 +245,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var physicalGlobalPage=global&&physicalScope&&storedParent is null?selectedScope:null;
             var selectedPage=physicalGlobalPage is null?selectedScope:null;
             var scalarLabel=storage[target.Id].IsPhysical(value)
-                ?MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id])||
+                ?MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id],
+                    publishedGlobalCheckbox:dictionaryPage is not null)||
                     global&&GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,storage[target.Id],target,value)
                 :MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage[target.Id]);
             if(value.LogicalType!="string"&&!scalarLabel)throw new NotSupportedException("多值派生名称类型未支持。");

@@ -333,11 +333,12 @@ internal static class MultiSelectCompilation
         NonRedundantReadCompilation.Physical(model,target,label);
 
     /// <summary>生成与数据层使用同一标量终点证明，范围仍由固定目标页证明。</summary>
-    internal static bool SupportsTypedLabel(GenerationModel model,TableModel table,ColumnModel source,TableModel target,ColumnModel name)
+    internal static bool SupportsTypedLabel(GenerationModel model,TableModel table,ColumnModel source,TableModel target,
+        ColumnModel name,bool publishedGlobalCheckbox=false)
     {
         if(name.IsId||!Metarill.Core.Contracts.MultiValueLabel.IsTyped(name.Source.LogicalType))return false;
         var storage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
-        return MultiNameStorageColumns.IsPhysicalScalarLabel(table.Source,source.Source,target.Source,name.Source,storage)||
+        return MultiNameStorageColumns.IsPhysicalScalarLabel(table.Source,source.Source,target.Source,name.Source,storage,publishedGlobalCheckbox)||
             MultiNameStorageColumns.IsDerivedScalarLabel(target.Source,name.Source,storage)||
             GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,storage,target.Source,name.Source);
     }

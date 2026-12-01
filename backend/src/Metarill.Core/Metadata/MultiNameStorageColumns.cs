@@ -26,10 +26,12 @@ public static class MultiNameStorageColumns
         return result;
     }
     /// <summary>多值名称可使用真实标量列。全局目标须另经固定发布证明。</summary>
-    public static bool IsPhysicalScalarLabel(TableMetadata source,ColumnMetadata relation,TableMetadata target,ColumnMetadata value,MetadataStoragePlan targetStorage)=>
+    public static bool IsPhysicalScalarLabel(TableMetadata source,ColumnMetadata relation,TableMetadata target,
+        ColumnMetadata value,MetadataStoragePlan targetStorage,bool publishedGlobalCheckbox=false)=>
         relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase")&&value.ColumnName!="id"&&Contracts.MultiValueLabel.IsTyped(value.LogicalType)&&
         source.IsRongyu is (0 or 1)&&target.IsRongyu is (0 or 1)&&
-        !GlobalCrossTableTarget.Declared(source)&&
+        (!GlobalCrossTableTarget.Declared(source)||publishedGlobalCheckbox&&relation.ControlKind=="MultiCheckBoxDatabase"&&
+            target.IsRongyu==0&&GlobalCrossTableTarget.Declared(target)&&GlobalPhysicalRelationValue.IsScalar(targetStorage,target,value))&&
         value.IsVirtualColumn==0&&!Enabled(value,"isJoinColumn")&&targetStorage.IsPhysical(value)&&
         value.ControlKind is not ("FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "MultiList" or "CheckBoxList")&&
         !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(value.ColumnName);

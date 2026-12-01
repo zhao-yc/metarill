@@ -40,7 +40,7 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
         Target.IsGlobal&&Target.Source.IsRongyu==0&&(HasStoredStaticScope||HasStoredIdentityScope);
     internal bool HasProjectStoredScope { get; init; }
     internal bool HasProjectJoinedScope => HasProjectStoredScope&&Target.Source.IsRongyu==0&&LogicalTargetPage is not null;
-    internal bool HasJoinedIdScope { get; init; }
+    internal bool HasJoinedLabelScope { get; init; }
     internal bool CompoundPhysicalSource { get; init; }
     internal bool ProjectFormScope { get; init; }
 
@@ -187,7 +187,8 @@ internal static class DatabaseCheckboxCompilation
             var usesNameOverride=definition.NameField!=baseline.NameField;
             var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==definition.NameField);
             var idLabel=name is not null&&name.IsId&&name.Type=="long"&&NonRedundantReadCompilation.Physical(model,target,name);
-            var scalarLabel=name is not null&&MultiSelectCompilation.SupportsTypedLabel(model,table,source,target,name);
+            var scalarLabel=name is not null&&MultiSelectCompilation.SupportsTypedLabel(model,table,source,target,name,
+                publishedGlobalCheckbox:publishedGlobalPage is not null);
             if(name is null||!idLabel&&name.Type!="string?"&&!scalarLabel||name.IsJsonArray||ManagerCredentialCompilation.IsCredential(target,name))
                 return Gap("名称必须为已声明的非凭据且已证明的标量。");
             var derived=!NonRedundantReadCompilation.Physical(model,target,name);if(!derived&&GenerationModel.Enabled(name.Source.Extra,"isJoinColumn")&&(!target.IsGlobal||!GlobalPhysicalRelationValue.IsPublishedScalar(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source)))return Gap("物理Join名称仍需独立缓存证明。");
@@ -205,10 +206,10 @@ internal static class DatabaseCheckboxCompilation
             var projectStoredScope=namePage is not null&&UsesProjectStoredScope(namePage);
             var projectJoinedScope=projectStoredScope&&ProjectScopedSingleRelationTarget.JoinedPageFields(
                 model.Catalog,target.Source,namePage!.Source).Count>0;
-            // 全局业务字典和功能表的主键显示均使用已发布的联接；功能表由当前字段指定实际页面。
-            var joinedIdDictionary=publishedGlobalPage??(functionForm?namePage:null);
-            var joinedIdPage=idLabel&&exactTarget is null&&joinedIdDictionary is not null&&
-                FixedPageConditionCompilation.HasJoinedFields(joinedIdDictionary)?joinedIdDictionary:null;
+            // 发布页的联接条件必须进入固定读计划，即使显示值本身是物理标量。
+            var joinedDictionary=publishedGlobalPage??(functionForm?namePage:null);
+            var joinedLabelPage=(idLabel||scalarLabel&&publishedGlobalPage is not null)&&exactTarget is null&&
+                joinedDictionary is not null&&FixedPageConditionCompilation.HasJoinedFields(joinedDictionary)?joinedDictionary:null;
             // 普通项目字典的全局父仍按实际发布页核对，目标行继续按当前项目和账号限定。
             var projectStoredGlobalParent=projectStoredScope&&namePage!.Scopes.Any(scope=>scope.Source=="parent")&&
                 MultiTargetParentScope.CompileCheckboxPage(model.Catalog,target.Source,
@@ -292,7 +293,7 @@ internal static class DatabaseCheckboxCompilation
             var compoundTargetParents=!functionForm&&target.Source.IsRongyu==0&&
                 namePage?.Scopes.Count(scope=>scope.Source=="parent")>1;
             // 固定联接条件和名称由同一候选计划计算，纯物理字典沿原物理页绑定账号。
-            var logicalPage=joinedIdPage??(projectJoinedScope||
+            var logicalPage=joinedLabelPage??(projectJoinedScope||
                 (sharedTextParent is null||target.Source.IsRongyu==0)&&ordinaryCompoundParent is null&&!sharedPublishedScope&&!storedIdentityPage&&namePage is not null&&
                 !(projectStoredScope&&target.Source.IsRongyu==0)&&
                 (compoundTargetParents||FixedPageConditionCompilation.HasMultiTargetScope(model,target,namePage,includeProjectFixedScope:false))&&
@@ -329,11 +330,11 @@ internal static class DatabaseCheckboxCompilation
                     return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
                 whereSql=projectForm;
             }
-            if(projectJoinedScope||projectStoredScope&&table.Source.IsRongyu==1||functionForm&&joinedIdPage is not null)
+            if(projectJoinedScope||projectStoredScope&&table.Source.IsRongyu==1||functionForm&&joinedLabelPage is not null)
             {
                 // 已发布的重复条件由字典执行；持久名称副本还须核对与表级条件等价。
                 var targetFields=target.Columns.Select(column=>column.Source.ColumnName);
-                var publishedWhere=(joinedIdPage??namePage!).Source.WhereSql;
+                var publishedWhere=(joinedLabelPage??namePage!).Source.WhereSql;
                 whereSql=definition.AdditionalProjectConditions(publishedWhere,targetFields);
                 if(!functionForm&&table.Source.IsRongyu==1&&whereSql!=baseline.AdditionalProjectConditions(publishedWhere,targetFields))
                     return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
@@ -628,7 +629,7 @@ internal static class DatabaseCheckboxCompilation
                 HasNonRedundantGlobalPhysicalParentScope=nonRedundantGlobalPhysicalParent,
                 HasStoredStaticScope=storedStaticPage,
                 HasProjectStoredScope=projectStoredScope,
-                HasJoinedIdScope=joinedIdPage is not null,
+                HasJoinedLabelScope=joinedLabelPage is not null,
                 CompoundPhysicalSource=ordinaryCompoundSource||compoundPublishedSource&&!logicalSource||
                     (projectStoredScope||storedPaths.Count>0||sharedTextParent is not null&&table.Source.IsRongyu==1)&&
                     sourceScopeColumns.Length>1,

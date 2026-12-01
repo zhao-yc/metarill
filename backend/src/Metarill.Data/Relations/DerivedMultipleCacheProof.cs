@@ -105,7 +105,7 @@ internal static class DerivedMultipleCacheProof
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var scoped=sharedPage??MySqlNonRedundantReadCompiler.MultiTargetLogicalPage(catalog,target,foreign);
         var typed=scoped is not null&&storage.IsPhysical(value)
-            ?MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,storage)
+            ?MultiNameStorageColumns.IsPhysicalScalarLabel(source,foreign,target,value,storage,publishedGlobalCheckbox:true)
             :MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage);
         if(value.LogicalType!="string"&&!typed)throw Invalid();
         // 验证也读取与实际名称副本相同的固定页及联接条件。
