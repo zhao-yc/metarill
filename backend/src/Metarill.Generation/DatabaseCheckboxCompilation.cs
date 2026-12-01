@@ -292,7 +292,8 @@ internal static class DatabaseCheckboxCompilation
                     :MultiSelectCompilation.PhysicalTextLabel(model,target,label)||
                         (sharedLogicalParentScope||sharedDerivedPageScope||realtimeFixedName)&&
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,storage,label.Source)||
-                        projectJoinedScope&&labelPage?.Source.Id==fixedPage&&labelPage.Readable.Contains(label)&&
+                        (projectJoinedScope||projectStoredScope&&target.Source.IsRongyu==1)&&
+                        labelPage?.Source.Id==fixedPage&&labelPage.Readable.Contains(label)&&
                         MultiSelectCompilation.SupportsTypedLabel(model,table,source,target,label);
                 var baseName=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==baseline.NameField);
                 // 表级全称和页级简称允许各自使用已发布的不同固定联接。
@@ -694,7 +695,8 @@ internal static class DatabaseCheckboxCompilation
         // 精确权限由每次请求绑定。副本范围必须能用实际来源行重算。
         var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasNonRedundantGlobalPhysicalParentScope;
         // 固定项目内字典的标量和文本显示可共用实际发布页与来源条件。
-        var fixedProjectScalar=definition.HasProjectJoinedScope&&definition.TypedLabel&&!definition.Name.IsId;
+        var fixedProjectScalar=(definition.HasProjectJoinedScope||
+            definition.HasProjectStoredScope&&definition.Target.Source.IsRongyu==1)&&definition.TypedLabel&&!definition.Name.IsId;
         var fixedGlobalScalar=definition.HasPublishedGlobalScalarNames&&definition.TypedLabel;
         if(definition.Name.Type!="string?"&&!fixedProjectScalar&&!fixedGlobalScalar||definition.ExactTarget is not null&&
             !fixedPhysicalParent&&!definition.HasStoredExactScope||

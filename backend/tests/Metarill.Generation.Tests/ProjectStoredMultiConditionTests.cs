@@ -158,6 +158,16 @@ public sealed class ProjectStoredMultiConditionTests
             parentScope: parentScope, controlForm: true, targetStorage: 0, labelType: labelType,
             joinedLabel: true, mixedNames: true);
 
+    /// <summary>已发布物理字典在不同页面可用标量和文本简称显示，实际账号和表单范围相同。</summary>
+    [Theory]
+    [InlineData(0, "int64", "")]
+    [InlineData(1, "date", "")]
+    [InlineData(1, "time", "form")]
+    public Task Project_checkbox_mixed_physical_labels_use_the_same_account_dictionary(int mode, string labelType, string parentScope) =>
+        Project_array_uses_the_published_stored_name_filter(mode, checkbox: true, account: true,
+            storedFilter: false, parentScope: parentScope, controlForm: true, targetStorage: 1,
+            labelType: labelType, mixedNames: true);
+
     /// <summary>运行维护目录重新校验各页条件，禁止同一标量副本持有两个候选范围。</summary>
     [Fact]
     public void Project_checkbox_typed_cache_rejects_another_page_range()
@@ -344,7 +354,7 @@ public sealed class ProjectStoredMultiConditionTests
             var service = assembly.GetType(application + ".Generated.Services.ProjectStoredMultiSourceService", true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
-            if (labelType != "string")
+            if (labelType != "string" && targetStorage == 0)
             {
                 var labelPlan = Assert.IsType<NonRedundantReadPlan>(service.GetField("DerivedCheckboxPlan201_25",
                     BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
@@ -370,7 +380,7 @@ public sealed class ProjectStoredMultiConditionTests
                     var alternateSql = Assert.IsType<string>(scoped.GetType().GetMethod("Expression", hidden)!.Invoke(scoped, [output]));
                     Assert.Contains("multi_value.`short_name`", alternateSql);
                     Assert.Contains("multi_value.`store_id`", alternateSql);
-                    Assert.Contains("`project_stored_multi_company`", alternateSql);
+                    Assert.Contains(joinedFilter ? "`project_stored_multi_company`" : "multi_value.`status`", alternateSql);
                 }
             }
             else
@@ -390,7 +400,7 @@ public sealed class ProjectStoredMultiConditionTests
                         .Invoke(mysql, ["target_short_names"]));
                     Assert.Contains("multi_value.`short_name`", alternateSql);
                     Assert.Contains("b.`store_id`", alternateSql);
-                    Assert.Contains("`project_stored_multi_company`", alternateSql);
+                    Assert.Contains(joinedFilter ? "`project_stored_multi_company`" : "multi_value.`status`", alternateSql);
                 }
                 var reverse = Assert.IsAssignableFrom<System.Collections.IEnumerable>(
                     mysql.GetType().GetProperty("Reverse", hidden)!.GetValue(mysql));

@@ -53,7 +53,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var projectFixedScope=global is null&&MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
         // 固定项目内字典允许相同范围的两份显示副本。候选和回填继续核对每列的真实类型。
         var projectJoinedScope=projectFixedScope&&projectJoins?.Count>0;
-        bool ProjectScalarLabel(ColumnMetadata label)=>projectJoinedScope&&
+        bool ProjectScalarLabel(ColumnMetadata label)=>(projectJoinedScope||projectFixedScope&&target.IsRongyu==1)&&
             (MultiNameStorageColumns.IsPhysicalScalarLabel(source,relation,target,label,storage)||
                 MultiNameStorageColumns.IsDerivedScalarLabel(target,label,storage));
         bool PublishedLabel(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
@@ -94,7 +94,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             (definition.TableId.Length==0||definition.TableId==target.Id)&&
             (definition.Table.Length==0||definition.Table==target.TableName)&&
             (definition.PageId.Length==0||definition.PageId==pageId);
-        if((ordinaryForm is not null||globalConditions is not null||projectJoinedScope||globalScalarNames)&&
+        if((ordinaryForm is not null||globalConditions is not null||projectJoinedScope||globalScalarNames||
+                ProjectScalarLabel(original)||ProjectScalarLabel(value))&&
             overrides.Any(definition=>!SameRange(definition)))
             throw new InvalidOperationException("复选名称副本各来源页须使用同一附加条件。");
         if(value.Id==original.Id)return page;
