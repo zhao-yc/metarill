@@ -31,12 +31,16 @@ public static partial class MySqlNonRedundantReadCompiler
         var field=Metarill.Core.Security.ExactDataManageValues.Field(page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString());
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var column=catalog.ConfigColumns.Single(item=>item.ConfigTableId==tableId&&item.ColumnName==field);
-        if(table.IsRongyu!=0||GlobalCrossTableTarget.Declared(table)||storage.Kind(column)!=MetadataFieldStorage.Join||
+        var global=GlobalCrossTableTarget.Declared(table);
+        if(table.IsRongyu!=0||global&&!HasExactProjectBusinessIdentity(table,page,storage.PhysicalColumns)||
+            storage.Kind(column)!=MetadataFieldStorage.Join||
             !dependencies.Contains(field,StringComparer.Ordinal))
-            throw new NotSupportedException("附件精确联接必须使用已发布的项目内单值字段。");
+            throw new NotSupportedException("附件精确联接必须使用已发布的单值字段，全局业务页须具有真实行项目。");
 
-        // 精确终点按匹配模式验证。根记录另用普通模式读取共享槽，其逻辑值依旧由已发布路径解析。
-        var match=new Builder(catalog,tableId,matching:true){MultiNamePathPage=page,PublishedExactJoinField=field}.Compile([field],[]);
+        // 全局业务沿相同发布页重证精确终点。当前读取还须锁住该联接及其字典的可见范围。
+        if(global)GlobalDerivedRelationSource.RequireTable(catalog,table);
+        var match=global?CompileGlobalExactSingleMatch(catalog,tableId,pageId,field,null):
+            new Builder(catalog,tableId,matching:true){MultiNamePathPage=page,PublishedExactJoinField=field}.Compile([field],[]);
         if(match.Types[field]!=column.LogicalType)throw new NotSupportedException("附件精确联接的实际类型不一致。");
         var builder=new Builder(catalog,tableId,crossTables:crossTables)
         {

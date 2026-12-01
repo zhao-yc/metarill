@@ -2431,10 +2431,12 @@ public sealed class FileCommandFactoryTests
     [InlineData("int64","outside-source-tree",true,false,true,true,"nested",true,true,false,false,true,true)]
     [InlineData("string","allowed",true,true,true,false,"flat",false,true,true,true,true,false,true)]
     [InlineData("int64","outside-parent-tree",true,false,true,true,"nested",true,true,true,true,true,false,true)]
+    [InlineData("string","allowed",true,true,true,false,"flat",false,true,false,false,true,false,false,true)]
+    [InlineData("int64","leaf-denied",true,false,true,true,"nested",true,true,false,false,true,true,false,true)]
     public async Task File_exact_project_tree_leaf_scopes_read_and_reference_sync(string type,string scenario,bool globalParent=false,
         bool implicitProject=false,bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,
         bool exactParent=false,bool derivedParent=false,bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false,
-        bool parentTreeCondition=false)
+        bool parentTreeCondition=false,bool sourceMatchJoin=false)
     {
         const long recordId=71;
         const long fileId=81;
@@ -2449,7 +2451,7 @@ public sealed class FileCommandFactoryTests
         var page=catalog.ConfigPages.Single(item=>item.Id=="101");
         page.WhereSql=implicitProject?"owner_id=@parentId":"owner_id=@parentId AND yz_project_id=@current_yz_project_id";
         page.YzAdminTypeId="900";
-        page.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("treeName");
+        page.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement(sourceMatchJoin?"regionName":"treeName");
         var admin=new AdminTypeMetadata{Id="900",YzProjectId="1"};
         admin.Extra["exactDataManageMatchField"]=System.Text.Json.JsonSerializer.SerializeToElement("realName");
         catalog.YzAdminTypes.Add(admin);
@@ -2534,10 +2536,17 @@ public sealed class FileCommandFactoryTests
             var publishedSource=frozen.ConfigTables.Single(item=>item.Id==source.Id);
             var publishedPage=frozen.ConfigPages.Single(item=>item.Id==page.Id);
             Assert.NotNull(FileReferenceScope.CompilePage(frozen,publishedSource,publishedPage).LogicalConditionPlan);
-            Assert.Contains("tree_name",NonRedundantReads.CompileGlobalExactSingleMatch(frozen,source.Id,page.Id,"tree_name").OutputTypes.Keys);
+            if(!sourceMatchJoin)
+                Assert.Contains("tree_name",NonRedundantReads.CompileGlobalExactSingleMatch(frozen,source.Id,page.Id,"tree_name").OutputTypes.Keys);
         }
         var projection=Assert.IsType<NonRedundantReadPlan>(registry.DerivedExactPlan(frozen,
             frozen.ConfigPages.Single(item=>item.Id==page.Id),frozen.ConfigColumns.Single(item=>item.Id==field.Id)));
+        if(sourceMatchJoin)
+        {
+            // 文件投影和生成业务页使用同一个实际来源页的区域联接。
+            var business=NonRedundantReads.CompileGlobalExactSingleMatch(frozen,source.Id,page.Id,"region_name");
+            Assert.Equal("string",business.OutputTypes["region_name"]);
+        }
         var fields=new List<string>{"attachments","id","owner_id","yz_project_id"};
         if(hasUpper)fields.Add("division_id");
         if(formSlot is not null)fields.Add("scope_label");
@@ -2660,7 +2669,8 @@ public sealed class FileCommandFactoryTests
             var sql=command.CommandText;
             if(sql.Contains("FROM `file_exact_leaf_source`",StringComparison.Ordinal))
             {
-                if(joinedParent&&sql.Contains("JOIN `file_exact_leaf_region`",StringComparison.Ordinal))
+                var matchProjection=sourceMatchJoin&&sql.Contains("AS `attachments`",StringComparison.Ordinal);
+                if(joinedParent&&!matchProjection&&sql.Contains("JOIN `file_exact_leaf_region`",StringComparison.Ordinal))
                 {
                     joinedScopeReads++;
                     var projectParameter="project_scope_"+(type=="string"?"text":"number");
@@ -2674,16 +2684,29 @@ public sealed class FileCommandFactoryTests
                     Assert.Equal(syncing,sql.EndsWith("FOR SHARE",StringComparison.Ordinal));
                     return sourceConditionDenied?data.CreateDataReader():Row(("id",recordId));
                 }
-                var exact=sql.Contains("WITH RECURSIVE",StringComparison.Ordinal);
+                var exact=matchProjection||sql.Contains("WITH RECURSIVE",StringComparison.Ordinal);
                 var includeRow=true;
                 if(exact)
                 {
                     scopeReads++;
-                    Assert.Contains("`file_exact_leaf_country`",sql);
                     Assert.Contains("b.`yz_project_id`=@",sql);
-                    Assert.Contains(".`yz_project_id`=@project_scope_number",sql);
                     Assert.Contains(".`delete_no` IS NULL",sql);
-                    Assert.DoesNotContain("AS `tree_name`",sql);
+                    if(matchProjection)
+                    {
+                        Assert.Contains("JOIN `file_exact_leaf_region`",sql);
+                        Assert.Matches(@"\.`name`(?: END)?\)* IN \(",sql);
+                        var values=command.Parameters.Cast<DbParameter>().Select(parameter=>parameter.Value).ToArray();
+                        Assert.Contains("实际区域页",values);
+                        Assert.DoesNotContain("默认区域页",values);
+                        Assert.Contains(actor.StoreId,values);
+                        Assert.DoesNotContain("AS `region_name`",sql);
+                    }
+                    else
+                    {
+                        Assert.Contains("`file_exact_leaf_country`",sql);
+                        Assert.Contains(".`yz_project_id`=@project_scope_number",sql);
+                        Assert.DoesNotContain("AS `tree_name`",sql);
+                    }
                     Assert.DoesNotContain(allowedLeaf,sql);
                     var selected=command.Parameters["@filter_1_0"].Value;
                     Assert.Equal(syncing,sql.EndsWith("FOR SHARE",StringComparison.Ordinal));
@@ -2768,7 +2791,7 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(sourceConditionDenied?0:parentUnavailable?1:2,scopeReads);
         Assert.Equal(joinedParent?(parentUnavailable?1:2):0,joinedScopeReads);
         Assert.Equal(upperUnavailable?0:scenario=="leaf-denied"||sourceConditionDenied?1:2,parents);
-        Assert.Equal(hasUpper?(sourceConditionDenied?1:2):0,upperReads);
+        Assert.Equal(hasUpper?(scenario=="leaf-denied"||sourceConditionDenied?1:2):0,upperReads);
         Assert.Equal(allowed?1:0,writes);
         Assert.Equal(allowed?0:1,provider.Last!.Rollbacks);
 

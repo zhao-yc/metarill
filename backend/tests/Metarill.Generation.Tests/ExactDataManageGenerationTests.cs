@@ -137,17 +137,36 @@ public sealed class ExactDataManageGenerationTests
             controlUpper:controlUpper,exactParent:exactParent,projectTreeParent:projectTreeParent,joinedParent:joinedParent,
             sourceTreeCondition:sourceTreeCondition,parentTreeCondition:parentTreeCondition);
 
+    /// <summary>派生匹配的全局业务页仍可生成原附件和 Excel 入口。</summary>
+    [Theory]
+    [InlineData(true,"string")]
+    [InlineData(false,"int64")]
+    public Task Global_nonredundant_exact_join_with_attachments_builds_full_package(bool implicitProject,string sourceScope) =>
+        RunPhysicalSelfTreeScope(true,"string",nonRedundant:true,sourceScope,projectTree:true,leafMatch:true,attachments:true,
+            globalParent:true,implicitProject:implicitProject,parentControl:true,parentUpper:!implicitProject,
+            formSlot:implicitProject?"flat":"nested",exactParent:true,joinedParent:true,sourceMatchJoin:true);
+
     /// <summary>两个存储模式共用目录和原 Excel 入口，分别核对物理锁定与非冗余读取。</summary>
     private static async Task RunPhysicalSelfTreeScope(bool parented,string type,bool nonRedundant,string? sourceScope=null,
         bool projectTree=false,bool leafMatch=false,bool attachments=false,bool globalParent=false,bool implicitProject=false,
         bool parentControl=false,bool parentUpper=false,string? formSlot=null,bool controlUpper=false,bool exactParent=false,
-        bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false,bool parentTreeCondition=false)
+        bool projectTreeParent=false,bool joinedParent=false,bool sourceTreeCondition=false,bool parentTreeCondition=false,
+        bool sourceMatchJoin=false)
     {
         var prefix = nonRedundant ? "r0_exact_tree" : "r1_exact_tree";
         var catalog = RedundantMultiNameCacheTests.Published(parented
             ? CascadeTreeSourceParentTests.Catalog(prefix,type)
             : CascadeTreeExcelTests.Catalog(prefix,type,type));
-        var match = leafMatch ? "tree_name" : sourceScope is not null ? "scope_key" : nonRedundant ? "scope_code" : "name";
+        if(sourceMatchJoin)
+        {
+            // 附件模型只验证独立父级与联接精确匹配，去掉原树控件的候选配置。
+            catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigPageId=="301"||field.ConfigColumnId is "25" or "26");
+            catalog.ConfigPages.RemoveAll(page=>page.ConfigTableId=="3");
+            catalog.ConfigColumns.RemoveAll(column=>column.ConfigTableId=="3"||column.Id is "25" or "26");
+            catalog.ConfigTables.RemoveAll(candidate=>candidate.Id=="3");
+        }
+        var match = sourceMatchJoin ? "region_name" : leafMatch ? "tree_name" :
+            sourceScope is not null ? "scope_key" : nonRedundant ? "scope_code" : "name";
         if (nonRedundant)
         {
             catalog.ConfigTables.Single(candidate=>candidate.Id=="2").IsRongyu=0;
@@ -268,7 +287,7 @@ public sealed class ExactDataManageGenerationTests
         var directory = Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
-            if(projectTree)
+            if(projectTree&&!sourceMatchJoin)
                 Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileGlobalExactSingleCandidate(catalog,"2","201",["id","tree_id"],[]));
             if(parentTreeCondition)
                 foreach(var sourcePage in table.Pages)
@@ -287,16 +306,38 @@ public sealed class ExactDataManageGenerationTests
             var code=await File.ReadAllTextAsync(Path.Combine(generated,"Services",table.Name+"Service.g.cs"));
             Assert.Contains(joinedParent?"Scope202(actor, request.ParentId, \"import\",locking:true)":
                 "Scope202(actor, request.ParentId, \"import\")",code);
-            Assert.Contains("ImportCascade201_25Async",code);
-            Assert.Contains("ImportCascade202_25Async",code);
-            Assert.Contains("ExcelCascadeTreeId(entity)",code);
-            Assert.Contains("relationAuthorization.RequirePagePermission(\"301\",\"list\")",code);
             var view=await File.ReadAllTextAsync(Path.Combine(app,"frontend","pages","yzp",prefix+"_source-detail-201.vue"));
-            Assert.Contains("yzp-cascade-tree",view);
+            if(!sourceMatchJoin)
+            {
+                Assert.Contains("ImportCascade201_25Async",code);
+                Assert.Contains("ImportCascade202_25Async",code);
+                Assert.Contains("ExcelCascadeTreeId(entity)",code);
+                Assert.Contains("relationAuthorization.RequirePagePermission(\"301\",\"list\")",code);
+                Assert.Contains("yzp-cascade-tree",view);
+            }
             if(attachments)
             {
                 Assert.Contains("<yzp-file-library v-model='entity.attachments'",view);
                 Assert.Contains("attachments",code);
+                if(sourceMatchJoin)
+                {
+                    Assert.Contains("CompileGlobalExactSingleMatch(\"2\",\"201\",\"region_name\"",code);
+                    // 用完整包实际下发的目录重建附件计划，精确匹配列只参与权限计算。
+                    var metadata=await File.ReadAllTextAsync(Path.Combine(app,"backend/metadata/project.json"));
+                    var published=JsonSerializer.Deserialize<MetadataCatalog>(metadata,new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                    var fileContext=new Metarill.Runtime.Files.FileMetadataContext([published]);
+                    var frozen=Assert.Single(fileContext.Catalogs);
+                    var attachment=frozen.ConfigColumns.Single(column=>column.Id=="291");
+                    var compile=fileContext.GetType().GetMethod("DerivedExactPlan",BindingFlags.Instance|BindingFlags.NonPublic)!;
+                    foreach(var sourcePage in frozen.ConfigPages.Where(page=>page.ConfigTableId=="2"))
+                    {
+                        var plan=Assert.IsType<NonRedundantReadPlan>(compile.Invoke(fileContext,[frozen,sourcePage,attachment]));
+                        Assert.Equal(sourceScope,plan.OutputTypes["yz_project_id"]);
+                        Assert.Contains("attachments",plan.OutputTypes.Keys);
+                        Assert.DoesNotContain("region_name",plan.OutputTypes.Keys);
+                        Assert.True(plan.RequiresAccount);
+                    }
+                }
                 if(parentControl)
                 {
                     Assert.Contains("CandidateReadPlan201.BindAccount(actor)",code);
