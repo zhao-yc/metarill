@@ -63,11 +63,12 @@ public sealed class GlobalMultipleDerivedTargetGenerationTests
     [InlineData(0,false,"int64","int32",false)]
     [InlineData(0,true,"string","int64",true)]
     [InlineData(1,false,"string","int64",false)]
+    [InlineData(1,false,"int64","int64",false,true)]
     [InlineData(1,true,"int64","int32",true)]
     [InlineData(1,false,"string","datetime",false)]
     [InlineData(0,true,"int64","time",true)]
     [InlineData(1,false,"string","double",true)]
-    public async Task Published_global_derived_scalars_keep_original_array_controls(int mode,bool automatic,string inner,string type,bool projectColumn)
+    public async Task Published_global_derived_scalars_keep_original_array_controls(int mode,bool automatic,string inner,string type,bool projectColumn,bool staticFilter=false)
     {
         var catalog=Catalog(mode,automatic,inner);
         if(projectColumn)catalog.ConfigColumns.Add(new(){Id="18",ConfigTableId="1",YzProjectId=catalog.YzProjectId,ColumnName="yz_project_id",LogicalType="int64"});
@@ -75,6 +76,8 @@ public sealed class GlobalMultipleDerivedTargetGenerationTests
             Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement("global_target.reference_code")}});
         catalog.ConfigColumns.Add(new(){Id="25",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="reference_code",LogicalType=type});
         catalog.ConfigPageColumns.Add(new(){Id="1017",ConfigPageId="10",ConfigColumnId="17",YzProjectId=catalog.YzProjectId,IsShow=1});
+        if(staticFilter)
+            catalog.ConfigPages.Single(page=>page.Id=="10").WhereSql="status=27";
         foreach(var control in catalog.ConfigColumns.Where(item=>item.Id is "34" or "38"))
             control.ControlDetail=control.ControlDetail.Replace("global_target_name","display_code",StringComparison.Ordinal);
         foreach(var cache in catalog.ConfigColumns.Where(item=>item.Id is "35" or "40"))
@@ -104,6 +107,31 @@ public sealed class GlobalMultipleDerivedTargetGenerationTests
             var service=assembly.GetType(ns+".Generated.Services.CachedConsumerService",true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             Assert.NotNull(service.GetMethod("Import30Async"));Assert.NotNull(service.GetMethod("Export30Async"));
+            if(mode==1)
+            {
+                // 生成的宿主从精简目录重载维护计划，确保回填不会在实际入口再次丢失字典证明。
+                var generated=assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!;
+                var maintenance=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
+                    generated.GetProperty("Catalog")!.GetValue(null));
+                Assert.Contains("global_source_display_codes",maintenance.MixedSourceColumns["cached_consumer"]);
+                Assert.Contains("global_target",maintenance.MixedTargets);
+                var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType()
+                    .GetProperty("Plans",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(maintenance));
+                var ownerPlan=plans["3"]!;
+                Assert.Null(ownerPlan.GetType().GetProperty("Error")!.GetValue(ownerPlan));
+                var read=ownerPlan.GetType().GetProperty("Read")!.GetValue(ownerPlan);
+                Assert.NotNull(read);
+                if(staticFilter)
+                {
+                    const System.Reflection.BindingFlags hidden=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                    var expressions=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
+                        read.GetType().GetProperty("Expressions",hidden)!.GetValue(read));
+                    Assert.Contains("multi_value.`status`",expressions["global_source_display_codes"]);
+                    var parameters=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                        read.GetType().GetProperty("Constants",hidden)!.GetValue(read));
+                    Assert.Contains(27,parameters.Values);
+                }
+            }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }

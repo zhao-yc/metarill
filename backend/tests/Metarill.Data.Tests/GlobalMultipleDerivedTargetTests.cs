@@ -25,14 +25,20 @@ public sealed class GlobalMultipleDerivedTargetTests
     [InlineData(0,"MultiSelectPage","int32","string")]
     [InlineData(0,"MultiCheckBoxDatabase","int64","int64")]
     [InlineData(1,"MultiSelectPage","int64","int64")]
+    [InlineData(1,"MultiSelectPage","int64","int64",true)]
     [InlineData(1,"MultiCheckBoxDatabase","int32","string")]
-    public void Global_derived_integer_plan_preserves_text_and_authority(int mode,string kind,string type,string inner)
+    public void Global_derived_integer_plan_preserves_text_and_authority(int mode,string kind,string type,string inner,bool fixedCondition=false)
     {
         var catalog=Catalog(mode,kind,inner);
         var alias=catalog.ConfigColumns.Single(item=>item.Id=="14");alias.LogicalType=type;
         alias.Extra["columnFullName"]=JsonSerializer.SerializeToElement("global_target.reference_code");
         var terminal=new ColumnMetadata{Id="25",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="reference_code",LogicalType=type};
         catalog.ConfigColumns.Add(terminal);
+        if(fixedCondition)
+        {
+            catalog.ConfigColumns.Add(new(){Id="18",ConfigTableId="1",YzProjectId=catalog.YzProjectId,ColumnName="status",LogicalType="int32"});
+            catalog.ConfigPages.Single(page=>page.Id=="10").WhereSql="status=27";
+        }
         var binding=new RelationCacheDefinition("3","34","1","14","35",true);
         const string field="global_source_global_target_names";
         if(mode==0)
@@ -48,6 +54,18 @@ public sealed class GlobalMultipleDerivedTargetTests
             var read=MySqlNonRedundantReadCompiler.CompileRefresh(catalog,"3",[field],[binding]);
             Assert.True(read.RequiresPublishedProjectIdentity);
             Assert.Contains(read.Reverse,item=>item.TargetTable=="global_target"&&item.Outputs[field].Contains("reference_code"));
+            var label=Assert.IsType<string>(read.MultiProjections[field].NameExpression);
+            Assert.StartsWith("CAST(",label);
+            Assert.Contains("`reference_code`",label);
+            Assert.EndsWith(" AS CHAR)",label);
+            if(fixedCondition)
+            {
+                // 公开字典的固定条件随正式刷新计划保留，并登记条件列变更的反查。
+                Assert.Contains("multi_value.`status`",read.Expressions[field]);
+                Assert.Contains(27,read.Constants.Values);
+                Assert.Contains(read.PhysicalReferences,item=>item.Table=="global_source"&&item.Column.Name=="status");
+                Assert.Contains(read.Reverse,item=>item.TargetTable=="global_source"&&item.Outputs[field].Contains("status"));
+            }
         }
         terminal.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
         if(mode==0)Assert.Throws<NotSupportedException>(()=>MySqlNonRedundantReadCompiler.Compile(catalog,"3",[field]));
