@@ -3618,7 +3618,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("nvarchar","string")] [InlineData("varchar","string")] [InlineData("text","string")] [InlineData("longtext","string")]
     [InlineData("bigint","int64")] [InlineData("int","int32")] [InlineData("decimal","decimal")] [InlineData("double","decimal")]
     [InlineData("date","date")] [InlineData("time","time")] [InlineData("datetime","datetime")] [InlineData("bool","bool")]
-    [InlineData("json","json")] [InlineData("blob","binary")] [InlineData("binary","binary")]
+    [InlineData("json","json")] [InlineData("blob","binary")] [InlineData("binary","binary")] [InlineData("point","point")]
     public async Task Explicit_known_physical_edit_retains_existing_metadata_mapping(string physical,string expected)
     {
         using var f=new Fixture();
@@ -3632,14 +3632,14 @@ public sealed partial class ConfigurationMaterializedValueTests
 
     [Theory]
     [InlineData("logical-null")] [InlineData("logical-empty")] [InlineData("logical-invalid")] [InlineData("logical-name-conflict")] [InlineData("logical-id-int32")] [InlineData("logical-sort-conflict")]
-    [InlineData("physical-unknown")] [InlineData("physical-point")] [InlineData("physical-varbinary")] [InlineData("physical-null")] [InlineData("both-unknown")]
+    [InlineData("physical-unknown")] [InlineData("physical-geometry")] [InlineData("physical-varbinary")] [InlineData("physical-null")] [InlineData("both-unknown")]
     public async Task Invalid_explicit_types_and_identifier_conflicts_roll_back_the_whole_mutation(string scenario)
     {
         using var f=new Fixture();var before=f.Snapshot();var values=new Dictionary<string,object?>();
-        if(scenario.StartsWith("logical",StringComparison.Ordinal))values["logical_type"]=scenario switch{"logical-null"=>null,"logical-empty"=>"","logical-invalid"=>"point","logical-id-int32"=>"int32","logical-sort-conflict"=>"int64",_=>"string"};
+        if(scenario.StartsWith("logical",StringComparison.Ordinal))values["logical_type"]=scenario switch{"logical-null"=>null,"logical-empty"=>"","logical-invalid"=>"geometry","logical-id-int32"=>"int32","logical-sort-conflict"=>"int64",_=>"string"};
         if(scenario is "logical-name-conflict" or "logical-id-int32")values["column_name"]="account_id";
         if(scenario=="logical-sort-conflict")values["column_name"]="sort_no";
-        if(scenario.StartsWith("physical",StringComparison.Ordinal)||scenario=="both-unknown")values["column_type"]=scenario switch{"physical-point"=>"point","physical-varbinary"=>"varbinary","physical-null"=>null,_=>"unknown"};
+        if(scenario.StartsWith("physical",StringComparison.Ordinal)||scenario=="both-unknown")values["column_type"]=scenario switch{"physical-geometry"=>"geometry","physical-varbinary"=>"varbinary","physical-null"=>null,_=>"unknown"};
         if(scenario=="both-unknown")values["logical_type"]="string";
         await Assert.ThrowsAsync<ArgumentException>(()=>f.Session.InTransactionAsync(async()=>
         {
@@ -3687,7 +3687,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var snapshot=f.Snapshot();
         await Assert.ThrowsAsync<ArgumentException>(()=>f.Session.InTransactionAsync(async()=>
         {
-            await f.Store.UpdateAsync("config_column",20,new Dictionary<string,object?>{{"logical_type",null},{"column_type","point"}});
+            await f.Store.UpdateAsync("config_column",20,new Dictionary<string,object?>{{"logical_type",null},{"column_type","geometry"}});
             await f.Observer.BeforeCommitAsync(f.Context("config_column",20,new(),true));return true;
         }));Assert.Equal(snapshot,f.Snapshot());
     }

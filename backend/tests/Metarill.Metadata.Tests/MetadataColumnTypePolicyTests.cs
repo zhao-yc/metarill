@@ -9,9 +9,9 @@ public sealed class MetadataColumnTypePolicyTests
     [Fact]
     public void Metadata_types_include_existing_time_binary_and_double_without_assuming_generation_support()
     {
-        foreach(var type in new[]{"int64","int32","string","decimal","double","date","time","datetime","bool","json","binary"})
+        foreach(var type in new[]{"int64","int32","string","decimal","double","date","time","datetime","bool","json","binary","point"})
         {Assert.True(MetadataColumnTypePolicy.IsSupportedLogicalType(type));Assert.Equal(type,MetadataColumnTypePolicy.Resolve("amount",type,"",false,false,false));}
-        foreach(var type in new string?[]{null,""," ","int","Int64","point","varbinary"})Assert.False(MetadataColumnTypePolicy.IsSupportedLogicalType(type));
+        foreach(var type in new string?[]{null,""," ","int","Int64","geometry","varbinary"})Assert.False(MetadataColumnTypePolicy.IsSupportedLogicalType(type));
         Assert.Equal("decimal",MetadataColumnTypePolicy.Resolve("amount",null,"decimal",true,false,false));
         Assert.Throws<ArgumentException>(()=>MetadataColumnTypePolicy.Resolve("amount",null,"decimal",true,true,false));
         Assert.Throws<ArgumentException>(()=>MetadataColumnTypePolicy.Resolve("amount",null,"",true,false,false));
@@ -23,6 +23,17 @@ public sealed class MetadataColumnTypePolicyTests
         Assert.Throws<ArgumentException>(()=>MetadataColumnTypePolicy.Resolve("client_id","int32","int",false,true,true));
         Assert.Throws<ArgumentException>(()=>MetadataColumnTypePolicy.Resolve("client_id","int32","int",false,false,false));
         foreach(var physical in new[]{"unknown","point","varbinary"})Assert.Throws<ArgumentException>(()=>MetadataColumnTypePolicy.Resolve("client_id",null,physical,true,false,true));
+    }
+
+    /// <summary>普通空间点沿原物理类型推导，类型混用及固定SRID声明不会被转换。</summary>
+    [Fact]
+    public void Point_is_inferred_and_requires_a_matching_bare_type()
+    {
+        Assert.Equal("point", MetadataColumnTypePolicy.Resolve("location", null, "POINT", true, false, true));
+        Assert.Equal("point", MetadataColumnTypePolicy.Resolve("location", "point", "point", false, true, false));
+        Assert.Throws<ArgumentException>(() => MetadataColumnTypePolicy.Resolve("location", "point", "varchar", false, true, false));
+        Assert.Throws<ArgumentException>(() => MetadataColumnTypePolicy.Resolve("location", "string", "point", false, true, true));
+        Assert.Throws<ArgumentException>(() => MetadataColumnTypePolicy.Resolve("location", null, "point SRID 4326", true, false, true));
     }
 
     /// <summary>物理时间精度参与类型推导，遗留长度不参与；坏语法不能借显式逻辑类型绕过物理白名单。</summary>

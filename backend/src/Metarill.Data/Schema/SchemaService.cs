@@ -205,6 +205,8 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                     columns.Add(new ColumnSchema(reader.GetString(0), type, reader.GetString(2) == "YES", reader.GetString(3) == "PRI", defaultSql,generated));
                 }
             }
+            if (columns.Any(column => column.StoreType == "point"))
+                await ReadPointReferencesAsync(connection, transaction, name, columns, token);
             var indexes = await ReadIndexesAsync(connection, transaction, name, token);
             await using var ddlCommand = session.Provider.CreateCommand(connection);
             ddlCommand.Transaction = transaction;
@@ -223,6 +225,29 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             tables.Add(new TableSchema(name, columns, ddl, indexes));
         }
         return new DatabaseSchema(session.Options.ExpectedDatabase, tables);
+    }
+
+    /// <summary>只为含 POINT 的表读取空间约束，保留未指定与显式 SRID 0 的区别。</summary>
+    private async Task ReadPointReferencesAsync(DbConnection connection, DbTransaction? transaction, string table,
+        List<ColumnSchema> columns, CancellationToken token)
+    {
+        var remaining = columns.Select((column, index) => (column, index))
+            .Where(item => item.column.StoreType == "point").ToDictionary(item => item.column.Name, item => item.index, StringComparer.Ordinal);
+        await using var command = session.Provider.CreateCommand(connection);
+        command.Transaction = transaction;
+        command.CommandText = "SELECT COLUMN_NAME,SRS_ID FROM information_schema.COLUMNS " +
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table AND DATA_TYPE='point'";
+        AddParameters(command, [("@table", table)]);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token))
+        {
+            if (!remaining.Remove(reader.GetString(0), out var index))
+                throw new InvalidOperationException("读取空间约束期间 POINT 列定义已变化。");
+            if (!reader.IsDBNull(1))
+                columns[index] = columns[index] with { SpatialReferenceId = Convert.ToUInt32(reader.GetValue(1), CultureInfo.InvariantCulture) };
+        }
+        if (remaining.Count != 0)
+            throw new InvalidOperationException("读取空间约束期间 POINT 列定义已变化。");
     }
 
     /// <summary>反查索引的物理属性。旧 MySQL 的 SHOW INDEX 没有可见性列，此时索引均可见。</summary>

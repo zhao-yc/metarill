@@ -93,6 +93,7 @@ public sealed class McpColumnMutationBusiness(SqlRowStore store, HttpRuntimeAuth
         var newLogical = MetadataColumnTypePolicy.Resolve(name, explicitDouble ? "double" : logical, physical,
             creating: false, logicalSubmitted: explicitDouble,
             physicalSubmitted, allowTextCascadeLeaf: SqlRowStore.Text(merged, "control_kind") == "CascadeTree");
+        MetadataColumnTypePolicy.RequirePointDefault(newLogical, SqlRowStore.Text(merged, "default_value"));
         if (DecimalColumnShape.FromSubmission(physical, SqlRowStore.Text(merged, "column_length"), null, null,
             creating: false, lengthSubmitted: lengthSubmitted || physicalSubmitted, precisionSubmitted: false, scaleSubmitted: false) is { } shape)
         {

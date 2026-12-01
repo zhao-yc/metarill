@@ -29,12 +29,31 @@ public sealed class BatchColumnParserTests
         var rows=BatchColumnParser.Parse(42,"标题 title\n名称 TITLE\n无效三列 too many\n恶意 bad;drop");
         Assert.Equal(4,rows.Count);Assert.False(BatchColumnParser.Preview(rows).Valid);Assert.Contains(rows[0].Errors,error=>error.Code=="DUPLICATE_IN_BATCH");Assert.Contains(rows[1].Errors,error=>error.Code=="DUPLICATE_IN_BATCH");Assert.Contains(rows[3].Errors,error=>error.Code=="INVALID_IDENTIFIER");
     }
-    /// <summary>限制与原服务一致，且不接受未知或当前无法生成的数据类型。</summary>
+    /// <summary>原 Web 和 MCP 批量共用 POINT 类型预检，关系 ID 及默认值错误会定位到字段。</summary>
+    [Fact]
+    public void Point_batch_rows_are_supported_with_no_default_or_identifier_conflicts()
+    {
+        const string point = """[{"name":"位置","columnName":"location","columnType":"point"}]""";
+        var web = BatchColumnParser.Parse(42, point);
+        Assert.True(BatchColumnParser.Preview(web).Valid);
+        Assert.Equal("point", Assert.Single(web).LogicalType);
+        var mcp = BatchColumnParser.ParseMcp(42, point);
+        BatchColumnParser.ValidateMcpRows(mcp, true);
+        Assert.True(BatchColumnParser.Preview(mcp).Valid);
+        var badDefault = BatchColumnParser.ParseMcp(42,
+            """[{"name":"位置","columnName":"location","columnType":"point","defaultValue":"POINT(1 2)"}]""");
+        BatchColumnParser.ValidateMcpRows(badDefault, true);
+        Assert.Contains(Assert.Single(badDefault).Errors, error => error.Field == "defaultValue" && error.Code == "INVALID_DEFAULT");
+        var invalidId = BatchColumnParser.Parse(42, point.Replace("location", "location_id", StringComparison.Ordinal));
+        Assert.Contains(Assert.Single(invalidId).Errors, error => error.Code == "INVALID_TYPE");
+    }
+
+    /// <summary>限制与原服务一致，且不接受未知或无法配置的数据类型。</summary>
     [Fact]
     public void Size_count_and_type_validation_are_explicit()
     {
         Assert.False(BatchColumnParser.Preview(BatchColumnParser.Parse(42,new string('x',1024*1024+1))).Valid);
         Assert.False(BatchColumnParser.Preview(BatchColumnParser.Parse(42,string.Join('\n',Enumerable.Range(0,501).Select(index=>"字段 field_"+index)))).Valid);
-        var rows=BatchColumnParser.Parse(42,"[{\"name\":\"位置\",\"columnName\":\"location\",\"columnType\":\"point\"}]");Assert.Contains(rows[0].Errors,error=>error.Code=="INVALID_TYPE");
+        var rows=BatchColumnParser.Parse(42,"[{\"name\":\"位置\",\"columnName\":\"location\",\"columnType\":\"geometry\"}]");Assert.Contains(rows[0].Errors,error=>error.Code=="INVALID_TYPE");
     }
 }

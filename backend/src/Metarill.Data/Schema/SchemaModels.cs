@@ -2,7 +2,12 @@ using System.Text.Json.Serialization;
 
 namespace Metarill.Data.Schema;
 
-public sealed record ColumnSchema(string Name, string StoreType, bool Nullable, bool PrimaryKey = false, string? DefaultSql = null, bool Generated = false);
+public sealed record ColumnSchema(string Name, string StoreType, bool Nullable, bool PrimaryKey = false, string? DefaultSql = null, bool Generated = false)
+{
+    // MySQL 的无约束列为 null。显式 SRID 0 仍是约束，必须进入快照与指纹。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? SpatialReferenceId { get; init; }
+}
 /// <summary>索引方向逐列绑定；null沿用全ASC，旧快照JSON及摘要不因新增能力改变。</summary>
 public sealed record IndexSchema(string Name, bool Unique, IReadOnlyList<string> Columns)
 {

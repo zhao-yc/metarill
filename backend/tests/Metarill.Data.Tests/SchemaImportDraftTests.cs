@@ -29,6 +29,7 @@ public sealed class SchemaImportDraftTests
     [InlineData("time(2)", "time", null)]
     [InlineData("time(6)", "time", null)]
     [InlineData("json", "json", null)]
+    [InlineData("point", "point", null)]
     [InlineData("varbinary(16)", "binary", null)]
     [InlineData("longblob", "binary", null)]
     public void Supported_columns_roundtrip_without_allocating_real_ids(string type, string logical, string? value)
@@ -42,6 +43,21 @@ public sealed class SchemaImportDraftTests
             Assert.Equal(type["decimal(".Length..^1], column.ColumnLength);
         Assert.Empty(draft.LogicalMetadata.ConfigPages); Assert.Empty(draft.LogicalMetadata.ConfigMenus); Assert.True(draft.UsesDraftIdentifiers);
         Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(input));
+    }
+
+    /// <summary>反查不能丢掉固定 SRID 或旧有空间默认表达式。</summary>
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(4326, null)]
+    [InlineData(null, "(POINT(1, 2))")]
+    public void Point_constraints_are_reported_as_not_representable(int? srid, string? defaultSql)
+    {
+        var physical = new ColumnSchema("location", "point", true, DefaultSql: defaultSql)
+            { SpatialReferenceId = (uint?)srid };
+        var draft = SchemaImportDraftCompiler.Compile(Source(physical), "123");
+        Assert.False(draft.ColumnsAndIndexesRepresentable);
+        Assert.Contains(draft.Issues, issue => issue.Member == "location" && issue.Code == "COLUMN_UNREPRESENTABLE");
+        Assert.DoesNotContain(draft.LogicalMetadata.ConfigColumns, column => column.ColumnName == "location");
     }
 
     /// <summary>VARCHAR 和 TEXT 的空白字面量进入元数据草案时保留全部空格。</summary>

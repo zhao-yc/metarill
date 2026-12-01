@@ -53,6 +53,8 @@ public static class MySqlSchemaPlanner
         MetadataValidation.RequireIdentifier(column.ColumnName);
         if (string.IsNullOrWhiteSpace(column.LogicalType)) throw new InvalidOperationException("必须明确指定字段逻辑类型。");
         var logical = column.LogicalType.ToLowerInvariant();
+        MetadataColumnTypePolicy.RequirePointPhysicalType(logical, column.ColumnType);
+        MetadataColumnTypePolicy.RequirePointDefault(logical, column.DefaultValue);
         var sqlType = logical switch
         {
             "string" => StringType(column.ColumnLength),
@@ -64,6 +66,7 @@ public static class MySqlSchemaPlanner
             "date" => "date",
             "datetime" or "time" => TemporalType(column),
             "json" => "json",
+            "point" => "point",
             "binary" => BinaryType(column.ColumnLength),
             _ => throw new InvalidOperationException($"不支持的逻辑类型：{column.LogicalType}。")
         };
@@ -93,6 +96,8 @@ public static class MySqlSchemaPlanner
         var changes = new List<SchemaChange>();
         foreach (var expectedTable in desired.Tables)
         {
+            if (expectedTable.Columns.Any(column => column.SpatialReferenceId is not null))
+                throw new NotSupportedException("当前逻辑模型不生成带 SRID 约束的空间列。");
             var actual = current.Tables.SingleOrDefault(t => t.Name == expectedTable.Name);
             if (actual is null)
             {
@@ -112,6 +117,8 @@ public static class MySqlSchemaPlanner
                 }
                 else if (!Equivalent(found, column))
                 {
+                    if (found.SpatialReferenceId != column.SpatialReferenceId || column.StoreType == "point" && found.DefaultSql is not null)
+                        throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 的空间约束或默认值需要独立迁移。");
                     if (found.Generated || found.PrimaryKey != column.PrimaryKey || (!column.Nullable && found.Nullable) || !CanWiden(found.StoreType, column.StoreType))
                         throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 涉及不支持或可能破坏数据的结构变化。");
                     changes.Add(new SchemaChange("widenColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} {AlterColumnClause("widenColumn", column)}"));
@@ -150,7 +157,7 @@ public static class MySqlSchemaPlanner
 
     internal static bool Equivalent(ColumnSchema actual, ColumnSchema expected) =>
         CanonicalTemporalType(actual.StoreType) == CanonicalTemporalType(expected.StoreType) && actual.Nullable == expected.Nullable && actual.PrimaryKey == expected.PrimaryKey
-        && CanonicalDefault(actual) == CanonicalDefault(expected) && !actual.Generated;
+        && actual.SpatialReferenceId == expected.SpatialReferenceId && CanonicalDefault(actual) == CanonicalDefault(expected) && !actual.Generated;
 
     /// <summary>仅归一物理快照的零精度别名；不改变元数据裸时间类型沿用六位的兼容规则。</summary>
     private static string CanonicalTemporalType(string type)=>type switch{"datetime(0)"=>"datetime","time(0)"=>"time",_=>type};

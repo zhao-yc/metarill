@@ -115,7 +115,7 @@ internal static partial class BatchColumnParser
         else if(row.ColumnName.EndsWith("_time",StringComparison.Ordinal)){row.ColumnType="datetime";row.ColumnLength="";row.ControlKind="date_time";}
         else if(row.ColumnName=="sort_no"||row.ColumnName.EndsWith("count",StringComparison.Ordinal)||row.ColumnName.EndsWith("status",StringComparison.Ordinal)){row.ColumnType="int";row.ColumnLength="";}
     }
-    /// <summary>只接受当前C#生成器支持的类型，长度错误在预览中逐行返回。</summary>
+    /// <summary>使用平台字段类型词表，逐行返回类型、容量及声明错误。</summary>
     private static void Validate(BatchColumnPreviewRow row, bool hasPhysicalSchema)
     {
         if(string.IsNullOrWhiteSpace(row.Name)||row.Name.Length>50)Error(row,"name","INVALID_NAME","字段名称不能为空且不能超过50字符");
@@ -127,14 +127,14 @@ internal static partial class BatchColumnParser
         {
             row.LogicalType = row.ColumnType switch
             {
-                "date" or "time" or "double" or "json" => row.ColumnType,
+                "date" or "time" or "double" or "json" or "point" => row.ColumnType,
                 "bool" or "boolean" => "bool",
                 "blob" or "binary" => "binary",
                 _ when MetadataColumnTypePolicy.TryTemporalPhysicalType(row.ColumnType, out var temporal, out _) => temporal,
                 _ => ""
             };
             if (row.LogicalType.Length == 0)
-                Error(row, "columnType", "INVALID_TYPE", "当前C#生成器不支持此数据类型");
+                Error(row, "columnType", "INVALID_TYPE", "当前平台不支持此数据类型");
             else if (row.ControlKind == "List")
                 Error(row, "columnType", "INVALID_TYPE", "下拉关联字段使用整数 ID。");
         }
@@ -180,6 +180,12 @@ internal static partial class BatchColumnParser
         {
             Error(row, "columnType", "INVALID_TYPE", error.Message);
             return;
+        }
+
+        if (row.LogicalType == "point" && row.McpOptions?.GetValueOrDefault("default_value") is string value)
+        {
+            try { MetadataColumnTypePolicy.RequirePointDefault(row.LogicalType, value); }
+            catch (InvalidOperationException error) { Error(row, "defaultValue", "INVALID_DEFAULT", error.Message); }
         }
 
         if (row.LogicalType != "binary") return;

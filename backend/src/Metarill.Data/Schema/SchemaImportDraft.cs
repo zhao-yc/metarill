@@ -92,6 +92,8 @@ public static class SchemaImportDraftCompiler
         if (source.Generated) throw new NotSupportedException("自动递增、生成列或未证明的EXTRA属性不能无损映射。");
         var column = new ColumnMetadata { Name = source.Name, ColumnName = source.Name, IsDbNotNull = source.Nullable ? 0 : 1 };
         var type = source.StoreType;
+        if (type == "point" && (source.SpatialReferenceId is not null || source.DefaultSql is not null))
+            throw new NotSupportedException("带 SRID 约束或数据库默认值的 POINT 暂不能反查为普通点字段。");
         var sized = Regex.Match(type, "^(varchar|varbinary)\\(([0-9]+)\\)$", RegexOptions.CultureInvariant);
         var decimalType = Regex.Match(type, "^decimal\\(([0-9]+),([0-9]+)\\)$", RegexOptions.CultureInvariant);
         if (sized.Success) { column.LogicalType = sized.Groups[1].Value == "varchar" ? "string" : "binary"; column.ColumnType = sized.Groups[1].Value; column.ColumnLength = sized.Groups[2].Value; }
@@ -110,7 +112,7 @@ public static class SchemaImportDraftCompiler
         }
         else
         {
-            column.LogicalType = type switch { "int" => "int32", "bigint" => "int64", "double" => "double", "tinyint(1)" => "bool", "text" or "longtext" => "string", "date" => "date", "datetime(6)" => "datetime", "time(6)" => "time", "json" => "json", "longblob" => "binary", _ => throw new NotSupportedException("当前逻辑类型不能无损表达物理类型：" + type) };
+            column.LogicalType = type switch { "int" => "int32", "bigint" => "int64", "double" => "double", "tinyint(1)" => "bool", "text" or "longtext" => "string", "date" => "date", "datetime(6)" => "datetime", "time(6)" => "time", "point" => "point", "json" => "json", "longblob" => "binary", _ => throw new NotSupportedException("当前逻辑类型不能无损表达物理类型：" + type) };
             column.ColumnType = type switch { "tinyint(1)" => "tinyint", "datetime(6)" => "datetime", "time(6)" => "time", _ => type };
             if (type is "text" or "longtext") column.ColumnLength = type;
         }

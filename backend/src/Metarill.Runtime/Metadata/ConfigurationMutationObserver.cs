@@ -154,6 +154,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
                 if (scale != decimalShape.Scale) normalization["scale"] = decimalShape.Scale;
             }
         }
+        MetadataColumnTypePolicy.RequirePointDefault(type, SqlRowStore.Text(row, "default_value"));
         await ValidateCascadeColumnAsync(context, project, tables[0], row, type, cascade, token);
         var controlKind = SqlRowStore.Text(row, "control_kind");
         var bindingChanged = context.IsCreate || context.SubmittedFields.Keys.Any(key =>

@@ -128,3 +128,11 @@ HTTP、MCP 和 CLI 返回的草案通过 `pendingChecks` 指向现有 `import/pr
 视图的列投影不能证明 ID 唯一且稳定。草案会提示是否存在非空、有符号的 `bigint id`，方便管理员在原表配置登记之前核对。视图预览保持 `executable:false` 和 `canImport:false`。实体审核及确认保存只接受实体表。混合预览后如需保存实体，请单独选择实体表进行审核。
 
 本地 84 项定向回归通过，覆盖视图列投影、普通表结构往返及实体审核入口拒绝视图。更新后的 HTTP 实库用例严格构建通过。真实 MySQL 和浏览器验收待做。
+
+## A42 MySQL POINT 配置和结构
+
+原字段详情的 Point 选项沿用 `point`，普通编辑、批量预检和 MCP 共用同一逻辑类型映射。MySQL 结构服务编译标准 `POINT NULL` 或 `POINT NOT NULL`。点字段沿原 DDL 使用无默认值声明。普通索引工作台排除点字段。
+
+实体表反查从实际数据库读取 `INFORMATION_SCHEMA.COLUMNS.SRS_ID`。未声明约束与显式 SRID 0 分别反映在结构快照及指纹中。已带 SRID 或数据库默认值的列需要独立迁移，普通反向草案给出原因，结构同步不会覆盖既有约束。 [MySQL 空间类型](https://dev.mysql.com/doc/refman/8.4/en/spatial-type-overview.html) [MySQL COLUMNS 目录](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html)
+
+146 项数据层及 563 项元数据定向回归通过，6 项实库用例跳过。生成应用的坐标合同、持久化及原页面映射由 A41 继续跟踪。

@@ -4,7 +4,7 @@ namespace Metarill.Core.Metadata;
 public static class MetadataColumnTypePolicy
 {
     /// <summary>保持既有元数据类型，并允许生成器原已接受的double；不在此决定代码生成能力。</summary>
-    public static bool IsSupportedLogicalType(string? value) => value is "int64" or "int32" or "string" or "decimal" or "double" or "date" or "time" or "datetime" or "bool" or "json" or "binary";
+    public static bool IsSupportedLogicalType(string? value) => value is "int64" or "int32" or "string" or "decimal" or "double" or "date" or "time" or "datetime" or "bool" or "json" or "binary" or "point";
 
     /// <summary>只为未编辑类型的旧空物理值提供局部更新兼容；null、空白或钩子改值均不符合。</summary>
     public static bool CanPreserveLegacyEmptyPhysical(string? originalPhysical,string? originalLogical,bool physicalSubmitted,bool logicalSubmitted,string? currentPhysical,string? currentLogical)
@@ -34,7 +34,22 @@ public static class MetadataColumnTypePolicy
         if(IsIdentifierField(columnName) && result!="int64" && !textCascade)
             throw new ArgumentException("标识字段的逻辑类型必须为int64。");
         if(columnName=="sort_no" && result!="int32") throw new ArgumentException("排序字段的逻辑类型必须为int32。");
+        RequirePointPhysicalType(result, physicalType);
         return result;
+    }
+
+    /// <summary>POINT 的物理声明和逻辑存储须一致，空物理声明仍可沿用逻辑类型。</summary>
+    public static void RequirePointPhysicalType(string logical, string? physical)
+    {
+        if (!string.IsNullOrEmpty(physical) && (logical == "point") != physical.Equals("point", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("POINT 的逻辑类型与物理类型必须一致。");
+    }
+
+    /// <summary>沿原 POINT DDL 使用无默认值的声明，避免将坐标文本或表达式静默写成数据库默认值。</summary>
+    public static void RequirePointDefault(string logical, string? value)
+    {
+        if (logical == "point" && !string.IsNullOrEmpty(value))
+            throw new Metarill.Core.Contracts.BusinessRuleException("POINT 字段暂不支持数据库默认值。");
     }
 
     private static bool IsIdentifierField(string columnName) => columnName == "id" || columnName.EndsWith("_id",StringComparison.Ordinal);
@@ -69,7 +84,7 @@ public static class MetadataColumnTypePolicy
         "decimal" or "numeric" or "double" or "float" => "decimal",
         "nvarchar" or "varchar" or "char" or "nchar" or "text" or "tinytext" or "mediumtext" or "longtext" or "string" => "string",
         "date" => "date", "time" => "time", "datetime" or "timestamp" => "datetime",
-        "bool" or "boolean" => "bool", "json" => "json", "blob" or "binary" => "binary",
+        "bool" or "boolean" => "bool", "json" => "json", "blob" or "binary" => "binary", "point" => "point",
         _ when TryTemporalPhysicalType(value,out var logical,out _) => logical,
         _ => throw new ArgumentException("字段物理类型无已知逻辑映射。")
     };

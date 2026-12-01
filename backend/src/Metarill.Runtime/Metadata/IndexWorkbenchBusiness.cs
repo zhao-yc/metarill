@@ -153,7 +153,8 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
     internal static IReadOnlyList<Dictionary<string,object?>> CompileIndexableColumns(Dictionary<string,object?> table,IReadOnlyList<Dictionary<string,object?>> rows)
     {
         var definition=MetadataRepository.DecodeRow<TableMetadata>(table);var columns=rows.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();var storage=MetadataStoragePolicy.Compile(definition,columns);var physical=storage.PhysicalColumns.Select(column=>column.Id).ToHashSet(StringComparer.Ordinal);
-        return rows.Where(row=>IsPhysical(row)&&physical.Contains(SqlRowStore.Text(row,"id"))).ToArray();
+        return rows.Where(row=>IsPhysical(row)&&physical.Contains(SqlRowStore.Text(row,"id"))&&
+            SqlRowStore.Text(row,"logical_type")!="point").ToArray();
     }
     private static bool IsManaged(Dictionary<string, object?> row) => IndexWorkbenchRules.Managed(SqlRowStore.Text(row, "index_name"));
     private static bool Flag(IReadOnlyDictionary<string, object?> row, string field) => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault(field)) != 0;

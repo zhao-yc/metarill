@@ -33,6 +33,8 @@ internal static class MetadataIndexes
                 var column = catalog.ConfigColumns.SingleOrDefault(c => c.Id == Text(reference, "configColumnId"));
                 if (column is null || column.ConfigTableId != table.Id || !columns.Any(c => c.Name == column.ColumnName))
                     throw new InvalidOperationException("索引字段必须引用同一实体表中的物理字段。");
+                if (columns.Any(item => item.Name == column.ColumnName && item.StoreType == "point"))
+                    throw new InvalidOperationException("普通索引不能包含 POINT 字段。空间索引需要独立迁移。");
                 return column.ColumnName;
             }).ToArray();
             if (names.Length is < 1 or > 16 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)

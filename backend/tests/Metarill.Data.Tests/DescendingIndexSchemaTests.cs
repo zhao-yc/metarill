@@ -247,6 +247,9 @@ public sealed partial class DescendingIndexSchemaTests
         internal readonly List<string> DropColumnsChecked = [];
         internal readonly Dictionary<string, string> RelatedColumns = new(StringComparer.Ordinal);
         internal string? ForeignKeyColumn;
+        internal uint? PointReference;
+        internal bool OmitPointReference;
+        internal int PointReferenceReads;
         internal bool HasVisibilityColumn = true;
         internal int? PrefixLength;
         internal string IndexType = "BTREE";
@@ -325,6 +328,16 @@ public sealed partial class DescendingIndexSchemaTests
             {
                 Assert.NotNull(DbTransaction);Assert.Single(DbParameterCollection.Cast<DbParameter>());
                 Columns("name","count");table.Rows.Add(provider.PhysicalName,2L);
+            }
+            else if (CommandText.StartsWith("SELECT COLUMN_NAME,SRS_ID", StringComparison.Ordinal))
+            {
+                Assert.Equal(provider.PhysicalName, DbParameterCollection["@table"].Value);
+                Assert.EndsWith("AND DATA_TYPE='point'", CommandText);
+                provider.PointReferenceReads++;
+                Columns("column", "srs");
+                if (!provider.OmitPointReference)
+                    foreach (var (name, type) in provider.RelatedColumns.Where(item => item.Value == "point"))
+                        table.Rows.Add(name, (object?)provider.PointReference ?? DBNull.Value);
             }
             else if (CommandText.StartsWith("SELECT COLUMN_NAME", StringComparison.Ordinal))
             {
