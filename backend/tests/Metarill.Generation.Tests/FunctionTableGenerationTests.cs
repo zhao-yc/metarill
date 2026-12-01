@@ -1471,7 +1471,25 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData(true, true, false)]
     [InlineData(false, true, true)]
     [InlineData(false, false, true)]
-    public async Task Function_form_checkbox_id_display_uses_joined_dictionary(bool parent, bool account, bool global)
+    public Task Function_form_checkbox_id_display_uses_joined_dictionary(bool parent, bool account, bool global) =>
+        VerifyFunctionCheckboxJoinedDictionary(parent,account,global);
+
+    /// <summary>功能表标量显示与主键显示沿用实际字典、表单父键和账号范围。</summary>
+    [Theory]
+    [InlineData(false, false, false, "int64", false, false)]
+    [InlineData(true, true, false, "bool", true, false)]
+    [InlineData(false, true, true, "decimal", false, false)]
+    [InlineData(false, false, true, "date", true, false)]
+    [InlineData(true, true, true, "time", true, false)]
+    [InlineData(false, false, false, "string", true, false)]
+    [InlineData(true, true, false, "int32", false, true)]
+    public Task Function_form_checkbox_scalar_display_uses_joined_dictionary(bool parent, bool account, bool global,
+        string labelType, bool joinedLabel, bool exact) =>
+        VerifyFunctionCheckboxJoinedDictionary(parent,account,global,labelType,joinedLabel,exact);
+
+    /// <summary>使用原功能表和实际发布字典生成候选，并从编译后的服务核对读取计划。</summary>
+    private async Task VerifyFunctionCheckboxJoinedDictionary(bool parent, bool account, bool global,
+        string? labelType=null, bool joinedLabel=false, bool exact=false)
     {
         const string application = "Example.FunctionForm";
         var catalog = WithScopedCheckbox(WithCascades(Catalog()), 0);
@@ -1482,9 +1500,12 @@ public sealed class FunctionTableGenerationTests : IDisposable
             column.Id is "24" or "25" or "26" or "27" or "28" or "29").Select(column => column.Id).ToHashSet(StringComparer.Ordinal);
         catalog.ConfigColumns.RemoveAll(column => removedColumns.Contains(column.Id));
         catalog.ConfigPageColumns.RemoveAll(field => removedColumns.Contains(field.ConfigColumnId));
-        catalog.ConfigPages.Single(page => page.Id == "103").Extra.Remove("exactDataManageMatchField");
-        catalog.YzAdminTypes.Single(admin => admin.Id == "70").Extra.Remove("exactDataManageMatchField");
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "103");
+        if(!exact)
+        {
+            dictionary.Extra.Remove("exactDataManageMatchField");
+            catalog.YzAdminTypes.Single(admin => admin.Id == "70").Extra.Remove("exactDataManageMatchField");
+        }
         dictionary.WhereSql = "yz_project_id=@current_yz_project_id AND country_label LIKE '业务%'" +
             (parent ? " AND country_id=@parent_id" : "") + (account ? " AND store_id=@current_store_id" : "");
         if (global)
@@ -1493,16 +1514,44 @@ public sealed class FunctionTableGenerationTests : IDisposable
                 table.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
             catalog.ConfigPages.Single(page => page.Id == "301").WhereSql = "";
         }
-        catalog.ConfigColumns.Single(column => column.Id == "38").ControlDetail =
-            """{"pageId":"103","nameField":"id","whereSql":"remark=@formParameters.summaryForm.title AND country_label LIKE '业务%'"}""";
+        var labelField=labelType is null?"id":"display_value";
+        if(labelType is not null)
+        {
+            var label = new ColumnMetadata { Id="181", ConfigTableId="1", YzProjectId="100",
+                ColumnName=labelField, LogicalType=labelType };
+            if(joinedLabel)
+            {
+                label.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+                label.Extra["columnFullName"]=JsonSerializer.SerializeToElement("country.display_value");
+                catalog.ConfigColumns.Add(new(){Id="182",ConfigTableId="4",YzProjectId="100",
+                    ColumnName=labelField,LogicalType=labelType});
+            }
+            catalog.ConfigColumns.Add(label);
+            catalog.ConfigPageColumns.Add(new(){Id="103181",ConfigPageId="103",ConfigColumnId="181",IsShow=1});
+        }
+        var source=catalog.ConfigColumns.Single(column => column.Id == "38");
+        string ControlDetail(string prefix) => JsonSerializer.Serialize(new
+        {
+            pageId="103",nameField=labelField,
+            whereSql=$"remark=@formParameters.summaryForm.title AND country_label LIKE '{prefix}%'"
+        });
 
+        source.ControlDetail=ControlDetail("业务");
+        if(labelType=="int64")
+        {
+            // 不同的联接比较不能声称与发布页等价，从而绕过固定候选范围。
+            source.ControlDetail=ControlDetail("其它");
+            Assert.Contains(GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog,application)),gap=>
+                gap.PageId=="102"&&gap.Reason.Contains("关系固定条件",StringComparison.Ordinal));
+            source.ControlDetail=ControlDetail("业务");
+        }
         var model = GenerationModel.Create(catalog, application);
         var form = model.Tables.Single(table => table.Source.Id == "2");
         var page = form.Pages.Single(item => item.Source.Id == "102");
         var choice = DatabaseCheckboxCompilation.Resolve(model, form, page, form.Columns.Single(column => column.Source.Id == "38"));
         Assert.True(choice.Definition is not null, choice.Reason);
-        Assert.True(choice.Definition!.Name.IsId);
-        Assert.Null(choice.Definition.Names);
+        Assert.Equal(labelType is null,choice.Definition!.Name.IsId);
+        Assert.Equal(labelType is null?null:"scoped_display_values",choice.Definition.Names?.Source.ColumnName);
         Assert.Equal(parent ? "94" : null, choice.Definition.FunctionParentField?.Source.Id);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
 
@@ -1512,7 +1561,14 @@ public sealed class FunctionTableGenerationTests : IDisposable
         var controller = await File.ReadAllTextAsync(Path.Combine(generated, "Controllers/SummaryFormPage102Controller.g.cs"));
         Assert.Contains("RelationOptionAuthorization.Require(authorization,\"102\",false,true)", controller);
         Assert.Contains("DerivedCheckboxPlan102_38.BindAccount(actor)", code);
-        Assert.Contains("row.Name.ToString(CultureInfo.InvariantCulture)", code);
+        Assert.Contains(labelType switch
+        {
+            null => "row.Name.ToString(CultureInfo.InvariantCulture)",
+            "int32" or "int64" => "row.Name?.ToString(CultureInfo.InvariantCulture)",
+            "string" => "var label=row.Name;",
+            _ => "MultiValueLabel.Text("+JsonSerializer.Serialize(labelType)+",row.Name)"
+        }, code);
+        if(exact)Assert.Contains("ResolveExactDataManage(\"103\", \"list\", \"real_name\")",code);
         Assert.Contains("formParameters.summaryForm.title", code);
         Assert.False(File.Exists(Path.Combine(generated, "Mappers/SummaryFormMapper.g.cs")));
 
@@ -1521,20 +1577,38 @@ public sealed class FunctionTableGenerationTests : IDisposable
         const BindingFlags hidden = BindingFlags.NonPublic;
         var plan = Assert.IsType<NonRedundantReadPlan>(
             service.GetField("DerivedCheckboxPlan102_38", BindingFlags.Static | hidden)!.GetValue(null));
-        Assert.Equal(new KeyValuePair<string, string>("id", "int64"), Assert.Single(plan.OutputTypes));
-        Assert.Equal(account, plan.RequiresAccount);
+        Assert.Equal("int64",plan.OutputTypes["id"]);
+        Assert.Equal(labelType??"int64",plan.OutputTypes[labelField]);
+        Assert.Equal(labelType is null?1:2,plan.OutputTypes.Count);
         var actor = new RuntimeActor(7, "表单账号", false, catalog.YzProjectId, "70");
-        if (account)
-            Assert.Throws<UnauthorizedAccessException>(() => plan.BindAccount(actor));
-        var bound = plan.BindAccount(actor with { StoreId = 13 });
-        var mysql = bound.GetType().GetProperty("MySql", BindingFlags.Instance | hidden)!.GetValue(bound)!;
-        var scope = Assert.IsType<string>(mysql.GetType().GetProperty("Scope", BindingFlags.Instance | hidden)!.GetValue(mysql));
-        Assert.Contains("LIKE @", scope);
-        Assert.DoesNotContain("`country_label`", scope);
-        Assert.Equal(account, scope.Contains(".`store_id`", StringComparison.Ordinal));
+        var accountActor=actor with { StoreId=13 };
+        var bound=plan.BindAccount(accountActor);
+        var mysql=bound.GetType().GetProperty("MySql",BindingFlags.Instance|hidden)!.GetValue(bound)!;
+        if(exact)
+        {
+            // 精确字典把角色筛选和账号页条件在读取时绑定，联接表达式由已发布读取计划解析。
+            var condition=Assert.IsType<FixedConditionSqlPlan>(
+                service.GetField("CheckboxTargetCondition102_38",BindingFlags.Static|hidden)!.GetValue(null));
+            Assert.Contains("current_store_id",condition.Variables);
+            Assert.Throws<UnauthorizedAccessException>(()=>condition.BindAccount(actor));
+            Assert.Empty(condition.BindAccount(accountActor).Variables);
+            Assert.Contains("var publishedCondition=CheckboxTargetCondition102_38.BindAccount(actor)",code);
+            var expression=Assert.IsType<string>(mysql.GetType().GetMethod("Expression",BindingFlags.Instance|hidden)!
+                .Invoke(mysql,["country_label"]));
+            Assert.Contains(".`name`",expression);
+        }
+        else
+        {
+            Assert.Equal(account,plan.RequiresAccount);
+            if(account)Assert.Throws<UnauthorizedAccessException>(()=>plan.BindAccount(actor));
+            var scope=Assert.IsType<string>(mysql.GetType().GetProperty("Scope",BindingFlags.Instance|hidden)!.GetValue(mysql));
+            Assert.Contains("LIKE @",scope);
+            Assert.DoesNotContain("`country_label`",scope);
+            Assert.Equal(account,scope.Contains(".`store_id`",StringComparison.Ordinal));
+        }
         if (parent)
         {
-            Assert.Equal("country_id", mysql.GetType().GetProperty("RequiredMultiParent",
+            if(!exact)Assert.Equal("country_id", mysql.GetType().GetProperty("RequiredMultiParent",
                 BindingFlags.Instance | hidden)!.GetValue(mysql));
             var packaged = Path.Combine(output, "full");
             Assert.True(new ApplicationPackager().Create(catalog, packaged, application, SourceRoot()).FrontendIncluded);

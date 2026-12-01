@@ -208,7 +208,7 @@ internal static class DatabaseCheckboxCompilation
                 model.Catalog,target.Source,namePage!.Source).Count>0;
             // 发布页的联接条件必须进入固定读计划，即使显示值本身是物理标量。
             var joinedDictionary=publishedGlobalPage??(functionForm?namePage:null);
-            var joinedLabelPage=(idLabel||scalarLabel&&publishedGlobalPage is not null)&&exactTarget is null&&
+            var joinedLabelPage=(functionForm||idLabel||scalarLabel&&publishedGlobalPage is not null)&&exactTarget is null&&
                 joinedDictionary is not null&&FixedPageConditionCompilation.HasJoinedFields(joinedDictionary)?joinedDictionary:null;
             // 普通项目字典的全局父仍按实际发布页核对，目标行继续按当前项目和账号限定。
             var projectStoredGlobalParent=projectStoredScope&&namePage!.Scopes.Any(scope=>scope.Source=="parent")&&
@@ -330,11 +330,12 @@ internal static class DatabaseCheckboxCompilation
                     return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
                 whereSql=projectForm;
             }
-            if(projectJoinedScope||projectStoredScope&&table.Source.IsRongyu==1||functionForm&&joinedLabelPage is not null)
+            if(projectJoinedScope||projectStoredScope&&table.Source.IsRongyu==1||
+                functionForm&&logicalPage is not null&&FixedPageConditionCompilation.HasJoinedFields(logicalPage))
             {
                 // 已发布的重复条件由字典执行；持久名称副本还须核对与表级条件等价。
                 var targetFields=target.Columns.Select(column=>column.Source.ColumnName);
-                var publishedWhere=(joinedLabelPage??namePage!).Source.WhereSql;
+                var publishedWhere=(logicalPage??namePage!).Source.WhereSql;
                 whereSql=definition.AdditionalProjectConditions(publishedWhere,targetFields);
                 if(!functionForm&&table.Source.IsRongyu==1&&whereSql!=baseline.AdditionalProjectConditions(publishedWhere,targetFields))
                     return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
