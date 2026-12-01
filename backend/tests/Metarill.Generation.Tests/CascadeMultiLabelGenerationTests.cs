@@ -473,7 +473,20 @@ public sealed class CascadeMultiLabelGenerationTests
         CompileCascadeLabel("MultiCheckBoxDatabase",mode,selfTree:false,indirect:false,selectedPage:true,physical:true,globalRowProject:true,
             parent:true,globalParent:formParent,parentWithoutProject:formParent,parentAccount:formParent&&mode==1,
             globalBusinessSource:true,onlyParent:true,projectParentScope:true,formParent:formParent,
-            compoundTargetParent:formParent?"physical":null,checkboxConditions:true,physicalCheckboxLabelType:labelType);
+            compoundTargetParent:formParent?"physical":null,checkboxConditions:true,checkboxLabelType:labelType);
+
+    /// <summary>复选沿物理父范围读取固定联接的标量，也须追踪联接终点的变化。</summary>
+    [Theory]
+    [InlineData(0,"int64",false)]
+    [InlineData(0,"date",true)]
+    [InlineData(1,"decimal",false)]
+    [InlineData(1,"time",true)]
+    public Task Global_checkbox_physical_parent_keeps_joined_scalar_labels(int mode,string labelType,bool formParent)=>
+        CompileCascadeLabel("MultiCheckBoxDatabase",mode,selfTree:false,indirect:false,selectedPage:true,physical:true,globalRowProject:true,
+            parent:true,globalParent:formParent,parentWithoutProject:formParent,parentAccount:formParent&&mode==1,
+            globalBusinessSource:true,onlyParent:true,projectParentScope:true,formParent:formParent,
+            compoundTargetParent:formParent?"physical":null,checkboxConditions:mode==0||formParent,checkboxLabelType:labelType,
+            joinedCheckboxLabel:true,alternateCheckboxName:true);
 
     /// <summary>普通项目来源与有行项目的全局来源共用显式项目和真实父范围。</summary>
     [Theory]
@@ -917,7 +930,7 @@ public sealed class CascadeMultiLabelGenerationTests
         string? customCheckboxParentType=null,bool customCheckboxTypeTwo=false,string? repeatDictionaryWhere=null,bool storedDictionary=false,
         bool alternateCheckboxName=false,bool alternateMultiName=false,bool businessParent=false,bool textBusinessParent=false,
         bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false,int? targetPageType=2,
-        bool projectLogicalParent=false,bool checkboxConditions=false,string? physicalCheckboxLabelType=null)
+        bool projectLogicalParent=false,bool checkboxConditions=false,string? checkboxLabelType=null,bool joinedCheckboxLabel=false)
     {
         const string ns="Example.CascadeLabels";
         var exactGlobalPhysicalDictionary=exact&&globalRowProject is not null&&physical&&parent&&!storedDictionary&&!logicalParent;
@@ -937,8 +950,28 @@ public sealed class CascadeMultiLabelGenerationTests
             catalog.ConfigPageColumns.Add(new(){Id="20129",ConfigPageId="201",ConfigColumnId="29",IsEdit=0});
         }
         if(physical)display="name";
-        if(physicalCheckboxLabelType is not null)
-            catalog.ConfigColumns.Single(column=>column.ConfigTableId=="2"&&column.ColumnName==display).LogicalType=physicalCheckboxLabelType;
+        if(checkboxLabelType is not null)
+        {
+            var label=catalog.ConfigColumns.Single(column=>column.ConfigTableId=="2"&&column.ColumnName==display);
+            label.LogicalType=checkboxLabelType;
+            if(joinedCheckboxLabel)
+            {
+                // 只借已发布的单值外键读取终点；父键仍由实际字典页独立约束。
+                label.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+                label.Extra["columnFullName"]=JsonSerializer.SerializeToElement("label_terminal.display_value");
+                catalog.ConfigTables.Add(new(){Id="72",TableName="label_terminal",IsRongyu=1,
+                    Extra=new(){["scopeKind"]=JsonSerializer.SerializeToElement("global")}});
+                catalog.ConfigColumns.AddRange([
+                    new(){Id="7201",ConfigTableId="72",ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+                    new(){Id="7202",ConfigTableId="72",ColumnName="display_value",LogicalType=checkboxLabelType},
+                    new(){Id="7203",ConfigTableId="72",ColumnName="delete_no",LogicalType="datetime"},
+                    new(){Id="225",ConfigTableId="2",ColumnName="label_terminal_id",LogicalType="int64",ControlKind="List",
+                        LinkConfigTableId="72",ControlDetail="""{"tableId":"72","pageId":"721","nameField":"display_value"}"""}
+                ]);
+                catalog.ConfigPages.Add(new(){Id="721",ConfigTableId="72"});
+                catalog.ConfigPageColumns.Add(new(){Id="7217202",ConfigPageId="721",ConfigColumnId="7202",IsShow=1});
+            }
+        }
         if(storedDictionary)
         {
             // 冗余字典只测试实际物理父键，移除夹具中与本用例无关的稀疏级联。
@@ -1442,15 +1475,16 @@ public sealed class CascadeMultiLabelGenerationTests
                 _=NonRedundantReadCompilation.ForPage(model,sourceModel,sourcePage);
         }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
-        if(physicalCheckboxLabelType is not null)
+        if(checkboxLabelType is not null)
         {
             var owner=model.Tables.Single(item=>item.Source.Id=="9");
             foreach(var page in owner.Pages)
             {
                 var definition=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,owner,page));
-                Assert.Equal(physicalCheckboxLabelType,definition.Name.Source.LogicalType);
+                Assert.Equal(joinedCheckboxLabel&&page.Source.Id=="902"?"string":checkboxLabelType,definition.Name.Source.LogicalType);
                 Assert.True(definition.HasNonRedundantGlobalPhysicalParentScope);
                 Assert.Equal("source_scope_id",definition.SourceParent?.Source.ColumnName);
+                if(joinedCheckboxLabel&&(page.Source.Id=="901"||mode==1))Assert.True(definition.DerivedName);
             }
         }
         if(storedDictionary&&formParent&&kind=="MultiCheckBoxDatabase")
@@ -1560,7 +1594,8 @@ public sealed class CascadeMultiLabelGenerationTests
                     // 无行项目列的全局复选沿实际发布字典编译固定名称范围。
                     var publishedGlobalCheckbox=mode==0&&globalParent&&globalRowProject==false&&sourceLogicalParent&&!physical;
                     var compiler=exact?"CompileExactMultiLabel":
-                        kind=="MultiCheckBoxDatabase"&&(storedDictionary||mode==0&&logicalParent||customCheckboxParentType is not null||publishedGlobalCheckbox)
+                        kind=="MultiCheckBoxDatabase"&&(storedDictionary||mode==0&&logicalParent||customCheckboxParentType is not null||
+                            publishedGlobalCheckbox||mode==1&&joinedCheckboxLabel)
                             ?"CompileScopedCheckboxLabel":"CompileScopedMultiLabel";
                     Assert.Contains(compiler+"(\"2\",\"201\",\""+display+"\"",code);
                     if(exact)
@@ -1980,7 +2015,7 @@ public sealed class CascadeMultiLabelGenerationTests
                 projectTargetGlobalParent&&compoundTargetParent=="independent"&&kind=="MultiCheckBoxDatabase"||
                 customCheckboxParentType=="int32"&&projectParentScope&&globalParent||alternateMultiName||
                 exactGlobalPhysicalCheckbox&&compoundTargetParent is not null&&!ordinaryBusinessSource||
-                physicalCheckboxLabelType is not null&&formParent)
+                checkboxLabelType is not null&&formParent)
             {
                 // 独立包编译使用实际发布目录，原页面继续带原控件及候选参数。
                 foreach(var configPage in catalog.ConfigPages)
@@ -2266,7 +2301,7 @@ public sealed class CascadeMultiLabelGenerationTests
                 var prefix=alternateMultiName?"MultiDerivedPlan":"DerivedCheckboxPlan";
                 var primary=Assert.IsType<NonRedundantReadPlan>(consumer.GetField(prefix+"901_95",staticPlan)!.GetValue(null));
                 var alternate=Assert.IsType<NonRedundantReadPlan>(consumer.GetField(prefix+"902_95",staticPlan)!.GetValue(null));
-                Assert.Equal("string",primary.OutputTypes["name"]);
+                Assert.Equal(checkboxLabelType??"string",primary.OutputTypes["name"]);
                 Assert.Equal("string",alternate.OutputTypes["short_name"]);
                 const System.Reflection.BindingFlags instancePlan=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
                 string Scope(NonRedundantReadPlan plan)
@@ -2332,7 +2367,8 @@ public sealed class CascadeMultiLabelGenerationTests
                     try
                     {
                         config.Extra["controlDetail"]=JsonSerializer.SerializeToElement(new
-                            {nameField="short_name",whereSql="name <> '另一个范围'"});
+                            {nameField="short_name",whereSql=joinedCheckboxLabel
+                                ?"priority>=3 AND segment=@formParameters.segment":"name <> '另一个范围'"});
                         var table=model.Tables.Single(item=>item.Source.Id=="9");
                         var page=table.Pages.Single(item=>item.Source.Id=="902");
                         var column=table.Columns.Single(item=>item.Source.Id=="95");
@@ -2423,6 +2459,16 @@ public sealed class CascadeMultiLabelGenerationTests
                                 Equals("label_cross_source",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
                                 item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&
                                 outputs.TryGetValue("selected_names",out var fields)&&fields.Contains("priority")&&fields.Contains("segment"));
+                        }
+                        if(joinedCheckboxLabel)
+                        {
+                            Assert.Contains("`label_terminal`",sql);
+                            var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                                read.GetType().GetProperty("Reverse",hidden)!.GetValue(read));
+                            Assert.Contains(reverse.Cast<object>(),item=>
+                                Equals("label_terminal",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
+                                item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> fields&&
+                                fields.TryGetValue("selected_names",out var changed)&&changed.Contains("display_value"));
                         }
                         if(!onlyParent||parentAccount)Assert.Contains("`store_id`",sql);
                         else Assert.DoesNotContain("`store_id`",sql);

@@ -56,12 +56,20 @@ public static class GlobalMultipleRelationTarget
 
     /// <summary>用复选实际发布页证明文本联接及同类型终点，不借用同表其它发布页。</summary>
     public static bool IsPublishedCheckboxText(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,PageMetadata? page)
+        =>IsPublishedCheckboxLabel(catalog,target,value,page,allowTyped:false);
+
+    /// <summary>已有物理父范围证明的复选可以使用同一发布字典页的标量显示字段。</summary>
+    public static bool IsPublishedCheckboxLabel(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,
+        PageMetadata? page,bool allowTyped)
     {
-        if(value.LogicalType!="string"||target.IsRongyu!=0||!GlobalCrossTableTarget.Declared(target)||
+        var text=value.LogicalType=="string";
+        if(!text&&(!allowTyped||!Contracts.MultiValueLabel.IsTyped(value.LogicalType))||
+            target.IsRongyu!=0||!GlobalCrossTableTarget.Declared(target)||
             page is not null&&(page.ConfigTableId!=target.Id||!catalog.ConfigPages.Contains(page)))return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         return GlobalPhysicalRelationValue.IsScalar(storage,target,value)||
-            MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,value)&&
+            (text?MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,value):
+                MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage))&&
             GlobalPhysicalRelationValue.IsPublishedScalar(catalog,storage,target,value,page);
     }
 

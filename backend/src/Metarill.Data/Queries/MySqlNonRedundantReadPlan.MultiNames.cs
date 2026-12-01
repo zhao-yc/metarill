@@ -70,6 +70,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 pageId=definition.PageId;
                 string? globalPageId=null;
                 PageMetadata? defaultGlobalPage=null;
+                var globalPhysicalParent=false;
                 if(binding.ApplyControlScope)
                 {
                     var fields=columns[target.Id].Keys;
@@ -89,6 +90,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     // 非冗余备用页从实际来源字段重证，旧配置仍沿唯一默认页。
                     var published=GlobalMultipleRelationTarget.Require(catalog,table,relation,target);
                     defaultGlobalPage=published.Page;
+                    var defaultPhysicalParent=published.UsesNonRedundantPhysicalParentPage;
                     if(pageId.Length>0&&pageId!=published.Page.Id||definition.NameField!=baseline.NameField)
                         published=GlobalMultipleRelationTarget.RequirePage(catalog,table,relation,target,source);
                     if(pageId.Length>0&&pageId!=published.Page.Id||selected?.Id!=published.Page.Id||
@@ -98,10 +100,12 @@ public static partial class MySqlNonRedundantReadCompiler
                     storedGlobalStatic=(GlobalCrossTableTarget.Declared(table)||published.UsesStoredExactCheckboxPage)&&published.UsesStoredStaticPage;
                     globalAccountPage=published.UsesNonRedundantAccountPage||published.UsesPhysicalParentPage;
                     globalExactCheckboxPage=published.UsesNonRedundantExactCheckboxPage||published.UsesStoredExactCheckboxPage;
+                    globalPhysicalParent=defaultPhysicalParent&&published.UsesNonRedundantPhysicalParentPage&&
+                        !globalExactCheckboxPage&&published.Page.Id==defaultGlobalPage.Id;
                     // 项目范围由实际发布证明。即使固定筛选还使用联接列，项目归属仍由物理列限定。
                     globalProjectPage=published.UsesProjectPage;
                 }
-                name=CheckboxPageNameOverride(table,relation,target,selected,baseline,definition,globalPageId,defaultGlobalPage,storedGlobalStatic);
+                name=CheckboxPageNameOverride(table,relation,target,selected,baseline,definition,globalPageId,defaultGlobalPage,storedGlobalStatic,globalPhysicalParent);
             }
             else
             {
@@ -149,10 +153,10 @@ public static partial class MySqlNonRedundantReadCompiler
             return(source,selected,binding.ApplyPageScope,control,name);
         }
 
-        /// <summary>原非冗余复选从当前来源指定的实际发布页读取已开放的显示文本。</summary>
+        /// <summary>原非冗余复选沿当前来源指定的字典页读取同一父范围内已开放的显示字段。</summary>
         private string? CheckboxPageNameOverride(TableMetadata table,ColumnMetadata relation,TableMetadata target,
             PageMetadata? selected,DatabaseCheckboxDefinition baseline,DatabaseCheckboxDefinition definition,string? globalPageId,
-            PageMetadata? defaultGlobalPage,bool storedGlobalStatic)
+            PageMetadata? defaultGlobalPage,bool storedGlobalStatic,bool globalPhysicalParent)
         {
             if(definition.NameField==baseline.NameField)return null;
             var original=Column(target,baseline.NameField);
@@ -168,18 +172,18 @@ public static partial class MySqlNonRedundantReadCompiler
                 (StoredIdentityMultiPage(catalog,target,selected,checkbox:true)||storedParent));
             var globalExact=globalPageId is not null&&selected is not null&&(target.IsRongyu==0||storedGlobal)&&
                 GlobalCrossTableTarget.DeclaresExactPage(target,selected);
-            bool TextLabel(ColumnMetadata column,PageMetadata? labelPage)=>storedGlobal
+            bool PublishedLabel(ColumnMetadata column,PageMetadata? labelPage)=>storedGlobal
                 ?PhysicalTextMultiLabel(target,column)
                 :globalPageId is not null
-                    ?GlobalMultipleRelationTarget.IsPublishedCheckboxText(catalog,target,column,labelPage)
+                    ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,column,labelPage,allowTyped:globalPhysicalParent)
                     :PhysicalTextMultiLabel(target,column)||MultiNameStorageColumns.IsDerivedCheckboxText(target,storage[target.Id],column);
             if(table.IsRongyu!=0||target.IsRongyu!=0&&!storedGlobal||selected is null||
                 selected.Id!=fixedPage||exactPage&&!storedParent&&!globalExact||
                 definition.TableId.Length>0&&definition.TableId!=target.Id||
                 definition.Table.Length>0&&definition.Table!=target.TableName||
-                !TextLabel(original,defaultGlobalPage??selected)||!TextLabel(label,selected)||
+                !PublishedLabel(original,defaultGlobalPage??selected)||!PublishedLabel(label,selected)||
                 !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,label.Id))
-                throw new InvalidOperationException("复选页级文本必须沿用实际固定目标页和已发布的单值名称。");
+                throw new InvalidOperationException("复选页级名称必须沿用实际固定目标页和已发布的单值名称。");
             return label.ColumnName;
         }
 

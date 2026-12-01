@@ -24,7 +24,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         return page;
     }
 
-    /// <summary>固定目标页核对已发布的名称及来源条件，标量缓存须使用表级显示字段。</summary>
+    /// <summary>固定目标页核对各显示字段及真实来源条件，页级名称须有发布声明。</summary>
     internal static PageMetadata RequireSharedCheckboxCachePage(MetadataCatalog catalog,TableMetadata source,ColumnMetadata relation,
         TableMetadata target,ColumnMetadata value,string pageId,string? sourceParentId=null)
     {
@@ -36,11 +36,13 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var original=global?.Name??catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&column.ColumnName==baseline.NameField);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var exactNonRedundant=global is {UsesNonRedundantExactCheckboxPage:true};
+        var globalPhysicalParent=global is {UsesNonRedundantPhysicalParentPage:true};
+        var sharedTypedLabels=globalPhysicalParent&&!exactNonRedundant;
         var globalConditions=global is null?null:baseline.AdditionalStoredGlobalConditions(catalog,target,page);
         var nonRedundantPublishedScope=target.IsRongyu==0&&
             (global is {UsesNonRedundantPhysicalParentPage:true}||globalConditions is not null);
-        bool PublishedText(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
-            ?GlobalMultipleRelationTarget.IsPublishedCheckboxText(catalog,target,label,page)
+        bool PublishedLabel(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
+            ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,label,page,allowTyped:sharedTypedLabels)
             :label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
                 MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label));
         // 固定页的联接条件已由实际字典页证明，可参与控件条件覆盖核对。
@@ -59,9 +61,10 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var scalarProjectLabel=projectFixedScope&&projectJoins?.Count>0&&value.Id==original.Id&&
             (MultiNameStorageColumns.IsPhysicalScalarLabel(source,relation,target,value,storage)||
                 MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage));
-        var scalarGlobalParentLabel=global is {UsesNonRedundantPhysicalParentPage:true}&&value.Id==original.Id&&
+        var scalarExactLabel=globalPhysicalParent&&exactNonRedundant&&value.Id==original.Id&&
             MultiNameStorageColumns.IsPhysicalScalarLabel(source,relation,target,value,storage,publishedGlobalCheckbox:true);
-        var scalarLabel=scalarProjectLabel||scalarGlobalParentLabel;
+        // 精确字典沿用表级标量和已有角色范围，普通字典才允许发布多个显示字段。
+        var rootScalarOnly=scalarProjectLabel||scalarExactLabel;
         var baselineExtra=projectFixedScope?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
         var ordinaryForm=global is null?baseline.AdditionalPhysicalFormConditions(catalog,target,page):null;
         // 复用精确字典的两份副本都必须有已证明的物理终点，维护按来源行绑定。
@@ -71,7 +74,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             !storedAccount&&!projectFixedScope&&ordinaryForm is null&&globalConditions is null&&
                 (staticCondition is null?!string.IsNullOrWhiteSpace(baseline.WhereSql):!baseline.IsCoveredByStaticPage(staticCondition,fields))||
             page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0&&!exactPhysical&&!exactNonRedundant||
-            !scalarLabel&&(!PublishedText(original)||!PublishedText(value)))
+            !rootScalarOnly&&(!PublishedLabel(original)||!PublishedLabel(value)))
             throw new InvalidOperationException("复选名称副本必须使用固定目标页已证明的显示字段。");
         if(sourceParentId is null&&(!storage.IsPhysical(original)||!storage.IsPhysical(value)))
         {
@@ -80,7 +83,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             if(scoped is null)_=Compile(catalog,target,page,projectParent:global is null);
             else if(scoped.Id!=page.Id)throw new InvalidOperationException("复选名称与实际目标页范围不一致。");
         }
-        if(value.Id==original.Id&&ordinaryForm is null&&globalConditions is null&&!scalarLabel)return page;
+        if(value.Id==original.Id&&ordinaryForm is null&&globalConditions is null&&!rootScalarOnly&&!sharedTypedLabels)return page;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&page.YzProjectId==catalog.YzProjectId)
             .Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         var overrides=catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==relation.Id&&sourcePages.Contains(field.ConfigPageId)&&
@@ -96,8 +99,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             (definition.TableId.Length==0||definition.TableId==target.Id)&&
             (definition.Table.Length==0||definition.Table==target.TableName)&&
             (definition.PageId.Length==0||definition.PageId==pageId);
-        if((ordinaryForm is not null||globalConditions is not null||projectFixedScope&&projectJoins?.Count>0||scalarGlobalParentLabel)&&
-            overrides.Any(definition=>!SameRange(definition)||scalarLabel&&definition.NameField!=baseline.NameField))
+        if((ordinaryForm is not null||globalConditions is not null||projectFixedScope&&projectJoins?.Count>0||globalPhysicalParent)&&
+            overrides.Any(definition=>!SameRange(definition)||rootScalarOnly&&definition.NameField!=baseline.NameField))
             throw new InvalidOperationException("复选名称副本各来源页须使用同一附加条件。");
         if(value.Id==original.Id)return page;
         if(!CheckboxLabelPublished(catalog,pageId,value.Id)||

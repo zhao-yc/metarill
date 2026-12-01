@@ -255,10 +255,12 @@ internal static class DatabaseCheckboxCompilation
                 (ordinaryCompoundParent is not null||namePage!.Scopes.Count(scope=>scope.Source=="parent")==1&&namePage.Scopes.Any(scope=>
                     scope.Source=="parent"&&NonRedundantReadCompilation.Physical(model,target,scope.Column)&&
                     !NonRedundantCrossParentCompilation.Managed(model,target,namePage,scope.Column)));
+            var sharedGlobalPhysicalParentScope=sharedNamesPage&&nonRedundantGlobalPhysicalParent&&exactTarget is null;
             if(sharedPublishedScope&&!sharedStoredAccountScope&&!projectStoredScope)
                 _=Metarill.Data.Queries.AccountScopedCrossCache.Compile(model.Catalog,table.Source,target.Source,namePage!.Source);
             // 任一副本来自联接时，各页的写入口都必须使用可以一次投影全部名称的计划。
-            var sharedDerivedPageScope=(!sharedStoredAccountScope&&sharedPublishedScope||sharedLiteralScope||sharedPhysicalParentScope)&&
+            var sharedDerivedPageScope=(!sharedStoredAccountScope&&sharedPublishedScope||sharedLiteralScope||
+                sharedPhysicalParentScope||sharedGlobalPhysicalParentScope)&&
                 target.Columns.Any(label=>
                 (label.Source.ColumnName==baseline.NameField||pageNames.Contains(label.Source.ColumnName))&&
                 !NonRedundantReadCompilation.Physical(model,target,label));
@@ -275,19 +277,22 @@ internal static class DatabaseCheckboxCompilation
                     namePage is not null&&(namePage.Source.Id==fixedPage||globalPageOverride);
                 // 全称和简称共用实际字典页，已证明的联接标签也可以写入物理副本。
                 var publishedCacheName=table.Source.IsRongyu==1&&target.IsGlobal&&target.Source.IsRongyu==0&&
-                    globalConditions is not null&&(storedStaticPage||storedIdentityPage)&&namePage?.Source.Id==fixedPage;
+                    (sharedGlobalPhysicalParentScope||globalConditions is not null&&(storedStaticPage||storedIdentityPage))&&
+                    namePage?.Source.Id==fixedPage;
                 var storage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
-                bool TextLabel(ColumnModel label,PageModel? labelPage)=>target.IsGlobal&&
+                bool PublishedLabel(ColumnModel label,PageModel? labelPage)=>target.IsGlobal&&
                     (realtimeFixedName||publishedCacheName||scopedGlobalExactPage&&table.Source.IsRongyu==1)&&target.Source.IsRongyu==0
-                    ?GlobalMultipleRelationTarget.IsPublishedCheckboxText(model.Catalog,target.Source,label.Source,labelPage?.Source)
+                    ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(model.Catalog,target.Source,label.Source,labelPage?.Source,
+                        allowTyped:nonRedundantGlobalPhysicalParent&&exactTarget is null&&namePage?.Source.Id==fixedPage)
                     :MultiSelectCompilation.PhysicalTextLabel(model,target,label)||
                         (sharedLogicalParentScope||sharedDerivedPageScope||realtimeFixedName)&&
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,storage,label.Source);
                 var baseName=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==baseline.NameField);
                 // 表级全称和页级简称允许各自使用已发布的不同固定联接。
-                if(functionForm||target.IsGlobal&&table.Source.IsRongyu!=1&&!realtimeFixedName&&!publishedCacheName||baseName is null||!TextLabel(baseName,defaultGlobalPage??namePage)||
-                    !TextLabel(name,namePage)||namePage is not null&&!namePage.Readable.Any(column=>column.Source.Id==name.Source.Id))
-                    return Gap("页级名称须沿用同一固定文本关系，显式目标页必须已开放该字段。");
+                if(functionForm||target.IsGlobal&&table.Source.IsRongyu!=1&&!realtimeFixedName&&!publishedCacheName||
+                    baseName is null||!PublishedLabel(baseName,defaultGlobalPage??namePage)||
+                    !PublishedLabel(name,namePage)||namePage is not null&&!namePage.Readable.Any(column=>column.Source.Id==name.Source.Id))
+                    return Gap("页级名称须沿用同一固定关系，实际目标页必须开放并证明显示字段。");
             }
             // 功能表没有持久化来源值。纯物理条件直接使用已绑定的账号和当前表单父键。
             var compoundTargetParents=!functionForm&&target.Source.IsRongyu==0&&
@@ -682,7 +687,8 @@ internal static class DatabaseCheckboxCompilation
         var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasNonRedundantGlobalPhysicalParentScope;
         // 单个根显示字段可复用固定联接范围，各页的不同名称仍沿原文本副本规则。
         var fixedProjectScalar=definition.HasProjectJoinedScope&&definition.TypedLabel&&!definition.Name.IsId&&!definition.UsesNameOverride;
-        if(definition.Name.Type!="string?"&&!fixedProjectScalar||definition.ExactTarget is not null&&
+        var fixedGlobalParentScalar=definition.HasNonRedundantGlobalPhysicalParentScope&&definition.ExactTarget is null&&definition.TypedLabel;
+        if(definition.Name.Type!="string?"&&!fixedProjectScalar&&!fixedGlobalParentScalar||definition.ExactTarget is not null&&
             !fixedPhysicalParent&&!definition.HasStoredExactScope||
             definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasStoredStaticScope&&
                 !definition.HasProjectStoredScope&&!definition.ProjectFormScope&&!fixedPhysicalParent)
