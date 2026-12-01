@@ -316,7 +316,8 @@ internal static class DatabaseCheckboxCompilation
             if(sharedTextParent is not null&&scopes.Any(scope=>scope.Source=="parent"&&scope.Column!=sharedTextParent&&
                 !(table.Source.IsRongyu==0&&target.Source.IsRongyu==1&&namePage!.Scopes.Contains(scope))))
                 return Gap("复选的控件父范围必须与发布的文本父字段一致。");
-            if(projectForm is not null&&page.Searchable.Contains(source)&&conditions!.Forms.Any(binding=>
+            // 发布字典的账号范围不能替代原列表向复选候选传递的同行表单值。
+            if((projectStoredScope||projectForm is not null)&&page.Searchable.Contains(source)&&conditions is {} controlCondition&&controlCondition.Forms.Any(binding=>
                 !sourceScopeColumns.Contains(binding.Column)&&!ControlRenderer.HasScalarSourceFilter(model,page,binding.Column)))
                 return Gap("启用复选列表筛选时须开启表单依赖字段的标量筛选。");
             var realtimeRead=table.Source.IsRongyu==0&&!functionForm;

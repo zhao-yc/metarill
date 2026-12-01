@@ -33,6 +33,10 @@ public sealed class ProjectStoredMultiConditionTests
     [InlineData(1, true, false, true, "", true)]
     [InlineData(0, true, false, true, "form", true)]
     [InlineData(1, true, false, true, "form", true)]
+    [InlineData(0, true, true, true, "", true)]
+    [InlineData(1, true, true, true, "", true)]
+    [InlineData(0, true, true, true, "form", true)]
+    [InlineData(1, true, true, true, "form", true)]
     public async Task Project_array_uses_the_published_stored_name_filter(int mode, bool checkbox, bool account,
         bool storedFilter = true, string parentScope = "", bool controlForm = false)
     {
@@ -56,7 +60,7 @@ public sealed class ProjectStoredMultiConditionTests
         if (checkbox)
         {
             var choice = DatabaseCheckboxCompilation.Resolve(model, table, page, column);
-            if (controlForm && mode == 1)
+            if (controlForm && mode == 1 && !account)
                 Assert.True(choice.Definition?.ProjectFormScope, choice.Reason);
             if (parentScope == "form")
                 Assert.Equal("26", choice.Definition?.FormParentField?.Source.Id);
@@ -196,6 +200,32 @@ public sealed class ProjectStoredMultiConditionTests
         var rejected = DatabaseCheckboxCompilation.Resolve(model, source, page, control);
         Assert.Null(rejected.Definition);
         Assert.Contains("表单依赖字段的标量筛选", rejected.Reason);
+    }
+
+    /// <summary>账号限定的字典仍需要从来源列表取得实际表单筛选值，详情可以独立开放。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Project_account_checkbox_requires_list_form_input_only_when_searchable(int mode)
+    {
+        var catalog = Catalog(mode, checkbox: true, account: true, controlForm: true);
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "28")
+            .Extra.Remove("isSearch");
+        var controlField = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "25");
+        var rejected = Resolve();
+        Assert.Null(rejected.Definition);
+        Assert.Contains("表单依赖字段的标量筛选", rejected.Reason);
+
+        controlField.Extra.Remove("isSearch");
+        Assert.NotNull(Resolve().Definition);
+
+        DatabaseCheckboxResult Resolve()
+        {
+            var model = GenerationModel.Create(catalog, "Example.ProjectAccountCheckboxForm");
+            var source = model.Tables.Single(table => table.Source.Id == "2");
+            return DatabaseCheckboxCompilation.Resolve(model, source, source.Pages.Single(page => page.Source.Id == "201"),
+                source.Columns.Single(column => column.Source.Id == "25"));
+        }
     }
 
     /// <summary>一个父参数只能校验同一真实父表，来源表单还须开放实际物理父字段。</summary>
