@@ -89,6 +89,66 @@ public sealed class GeneratedMutationGuardContractTests(GeneratedMutationGuardFi
         Assert.Contains("write:Insert", second.Trace); Assert.Equal("commit", second.Trace[^1]);
     }
 
+    /// <summary>使用真实生成写入口验证异步后置规则、观察者和提交顺序及回执隔离。</summary>
+    [Theory]
+    [InlineData(RecordMutationOperation.Create, "add,save")]
+    [InlineData(RecordMutationOperation.Update, "save")]
+    [InlineData(RecordMutationOperation.Copy, "add,save")]
+    [InlineData(RecordMutationOperation.Delete, "delete")]
+    public async Task Post_write_hooks_run_after_persistence_and_before_observers(RecordMutationOperation operation, string expected)
+    {
+        using var run = fixture.Run();
+        var observer = new Observer(run);
+        var service = run.Service([], [observer]);
+        var calls = new List<string>();
+        DbTransaction? transaction = null;
+        async Task Probe(string name, object snapshot)
+        {
+            Assert.Contains(run.Trace, item => item.StartsWith("write:", StringComparison.Ordinal));
+            Assert.DoesNotContain("observer", run.Trace);
+            transaction ??= Assert.IsAssignableFrom<DbTransaction>(run.Session.CurrentTransaction);
+            await Task.Yield();
+            Assert.Same(transaction, run.Session.CurrentTransaction);
+            calls.Add(name);
+            var field = snapshot.GetType().GetProperty("Name")!;
+            if (name == "save" && operation is RecordMutationOperation.Create or RecordMutationOperation.Copy)
+                Assert.Equal("仅修改钩子快照", field.GetValue(snapshot));
+            field.SetValue(snapshot, "仅修改钩子快照");
+        }
+        service.GetType().GetProperty("AfterWriteProbe")!.SetValue(service, (Func<string, object, Task>)Probe);
+        var result = await run.Invoke(service, operation, run.Request(operation, "{\"id\":1,\"name\":\"持久名称\"}"));
+        Assert.Equal(expected.Split(','), calls);
+        Assert.Same(transaction, observer.Transaction);
+        Assert.Equal("commit", run.Trace[^1]);
+        if (operation != RecordMutationOperation.Delete)
+            Assert.Equal(operation == RecordMutationOperation.Copy ? "原名称" : "持久名称", result?.GetType().GetProperty("Name")!.GetValue(result));
+    }
+
+    /// <summary>第二行保存后失败，原批次前一行的观察者虽已运行，所有写入仍由外层事务回滚。</summary>
+    [Fact]
+    public async Task Post_save_failure_rolls_back_the_whole_import_before_commit()
+    {
+        using var run = fixture.Run();
+        var observer = new Observer(run);
+        var service = run.Service([], [observer]);
+        var calls = new List<string>();
+        Task Probe(string name, object snapshot)
+        {
+            Assert.NotNull(run.Session.CurrentTransaction);
+            calls.Add(name);
+            return name == "save" && Equals(snapshot.GetType().GetProperty("Name")!.GetValue(snapshot), "乙")
+                ? Task.FromException(new InvalidOperationException("第二行后置故障")) : Task.CompletedTask;
+        }
+        service.GetType().GetProperty("AfterWriteProbe")!.SetValue(service, (Func<string, object, Task>)Probe);
+        var request = run.Request(RecordMutationOperation.Import, "{\"requestJson\":[{\"名称\":\"甲\"},{\"名称\":\"乙\"}]}");
+        await Assert.ThrowsAsync<PageImportException>(() => run.Invoke(service, RecordMutationOperation.Import, request));
+        Assert.Equal(new[] { "add", "save", "add", "save" }, calls);
+        Assert.Equal(2, run.Trace.Count(item => item == "write:Insert"));
+        Assert.Single(run.Trace, item => item == "observer");
+        Assert.DoesNotContain("commit", run.Trace);
+        Assert.Equal("rollback", run.Trace[^1]);
+    }
+
     [Fact]
     public async Task Import_outer_preparation_and_each_real_row_share_the_same_transaction()
     {
@@ -170,15 +230,25 @@ public sealed class GeneratedMutationGuardFixture : IAsyncLifetime
         }
         catalog.ConfigPages.Single().IsCopy = 1; catalog.ConfigPages.Single().IsImport = 1;
         new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.GuardContract");
+        var generated = await File.ReadAllTextAsync(Path.Combine(directory, "generated/Services/CustomerService.g.cs"));
+        Assert.Contains("partial void AfterSave(", generated);
         await File.WriteAllTextAsync(Path.Combine(directory, "generated/Services/CustomerService.cs"), """
 using Metarill.Core.Security;
 using Example.GuardContract.Generated.Entities;
 namespace Example.GuardContract.Generated.Services;
 public partial class CustomerService
 {
+    public Func<string, object, Task>? AfterWriteProbe { get; set; }
+
     // 测试专属手写规则，验证守卫拿到归一化后的值而非客户端原文。
     partial void BeforeSave(Customer entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
     { if (entity.Name == "手写归一") { entity.YzAdminTypeId = 88; submittedFields.Add("yz_admin_type_id"); } }
+    partial void AfterAdd(string pageId, Customer entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work)
+        => work = AfterWriteProbe?.Invoke("add", entity);
+    partial void AfterSave(string pageId, Customer entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work)
+        => work = AfterWriteProbe?.Invoke("save", entity);
+    partial void AfterDelete(string pageId, Customer entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work)
+        => work = AfterWriteProbe?.Invoke("delete", entity);
 }
 """);
         assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
@@ -220,10 +290,12 @@ public sealed class GeneratedMutationGuardRun : IDisposable
         if (operation == RecordMutationOperation.Create) json = JsonSerializer.Serialize(document.RootElement.EnumerateObject().Where(item => item.Name != "id").ToDictionary(item => item.Name, item => item.Value));
         return JsonSerializer.Deserialize(json, type, options);
     }
-    public async Task Invoke(object service, RecordMutationOperation operation, object? request)
+    public async Task<object?> Invoke(object service, RecordMutationOperation operation, object? request)
     {
         var arguments = operation switch { RecordMutationOperation.Delete or RecordMutationOperation.Copy => new object?[] { 1L, ParentId, Actor, CancellationToken.None }, RecordMutationOperation.Import => [request, Actor, CancellationToken.None], _ => [request, ParentId, Actor, CancellationToken.None] };
-        await (Task)service.GetType().GetMethod(operation + "101Async")!.Invoke(service, arguments)!;
+        var task = (Task)service.GetType().GetMethod(operation + "101Async")!.Invoke(service, arguments)!;
+        await task;
+        return task.GetType().GetProperty("Result")?.GetValue(task);
     }
     private object Select(Type type)
     {

@@ -43,7 +43,9 @@ public sealed class GlobalCachedSourceGenerationTests
         Assert.Equal(2,rendered.Split("lockedParentId: parentId",StringSplitOptions.None).Length-1);
         Assert.Contains("MySqlExactParentCandidate.TryRecheckAsync",rendered);
         Assert.Contains("MySqlExactParentCandidate.RequireCandidate(status)",rendered);
-        Assert.Contains("HasBeforeSave81003 || ids is not SnowflakeIdGenerator",rendered);
+        Assert.Contains("HasBeforeSave81003 || HasAfterSaveHooks || ids is not SnowflakeIdGenerator",rendered);
+        Assert.Contains("GetMethod(\"AfterAdd\"",rendered);
+        Assert.Contains("GetMethod(\"AfterSave\"",rendered);
         Assert.Contains("await ValidateParents81003Async(parentId, actor, cancellationToken);",rendered);
         Assert.Contains("HoldsSharedImportParent",rendered);
         Assert.Contains("TryLockSharedAppendParentAsync",rendered);

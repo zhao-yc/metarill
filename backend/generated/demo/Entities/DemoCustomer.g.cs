@@ -51,4 +51,6 @@ public partial class DemoCustomer
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_enabled", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isEnabled")]
     public int? IsEnabled { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Demo.Generated.Entities.DemoCustomer CopyForAfterWrite() => (global::Metarill.Demo.Generated.Entities.DemoCustomer)MemberwiseClone();
 }

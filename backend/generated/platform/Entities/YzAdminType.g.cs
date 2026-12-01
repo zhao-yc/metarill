@@ -57,4 +57,6 @@ public partial class YzAdminType
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "exact_data_manage_match_field", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("exactDataManageMatchField")]
     public string? ExactDataManageMatchField { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.YzAdminType CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.YzAdminType)MemberwiseClone();
 }

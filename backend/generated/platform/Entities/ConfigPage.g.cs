@@ -210,4 +210,6 @@ public partial class ConfigPage
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "detail_layout", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("detailLayout")]
     public string? DetailLayout { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.ConfigPage CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.ConfigPage)MemberwiseClone();
 }

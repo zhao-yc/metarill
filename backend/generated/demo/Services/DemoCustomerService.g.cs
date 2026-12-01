@@ -34,6 +34,12 @@ public partial class DemoCustomerService
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
     partial void BeforePageReturn(string pageId, RuntimeActor actor, string? parentId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity);
+    /// <summary>新行写入后调用，异步处理通过 work 返回。</summary>
+    partial void AfterAdd(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>新增或修改成功后调用，异步处理通过 work 返回。</summary>
+    partial void AfterSave(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>
+    partial void AfterDelete(string pageId, global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations2200000000000100020Async(global::Metarill.Demo.Generated.Entities.DemoCustomer entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
@@ -459,6 +465,26 @@ public partial class DemoCustomerService
         };
         if (!allFields) values = values.Where(item => item.Key == "id" || submitted.Contains(item.Key)).ToDictionary(item => item.Key, item => item.Value);
         var transaction = session.CurrentTransaction ?? throw new InvalidOperationException("写入观察者要求当前事务。");
+        if (deleting || allFields || submitted.Count > 0)
+        {
+            Task? work = null;
+            if (deleting)
+            {
+                AfterDelete(pageId, entity.CopyForAfterWrite(), actor, cancellationToken, ref work);
+            }
+            else
+            {
+                global::Metarill.Demo.Generated.Entities.DemoCustomer? snapshot = null;
+                if (allFields)
+                {
+                    AfterAdd(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, cancellationToken, ref work);
+                    if (work is not null) await work;
+                    work = null;
+                }
+                AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+            }
+            if (work is not null) await work;
+        }
         var context = new RecordMutationContext(pageId, "demo_customer", entity.Id, Convert.ToString(entity.YzProjectId, CultureInfo.InvariantCulture) ?? string.Empty, values, deleting, transaction, IsCreate: allFields && !deleting);
         foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);
     }

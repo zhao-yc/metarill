@@ -133,7 +133,7 @@ public sealed partial class {{page.Name}}ImportRequest
             .Append(BackendRenderer.PrepareCall(model, table, page, "Import", "null", null, "request.ParentId"))
             .AppendLine("        if (request.RequestJson.ValueKind != JsonValueKind.Array) throw PageImportException.Input(PageImportError.RowsArray);")
             .Append(packedAppend?"":$"        await ValidateParents{page.Source.Id}Async(request.ParentId, actor, cancellationToken{NonRedundantCrossParentCompilation.ParentArgument(model,table,page)});\n")
-            .Append(mergeParent?$"        var parentRecheck = HasBeforeSave{page.Source.Id} || ids is not SnowflakeIdGenerator ? null : new Metarill.Data.Queries.MySqlExactParentCandidate.ImportRecheck();\n":"")
+            .Append(mergeParent?$"        var parentRecheck = HasBeforeSave{page.Source.Id} || HasAfterSaveHooks || ids is not SnowflakeIdGenerator ? null : new Metarill.Data.Queries.MySqlExactParentCandidate.ImportRecheck();\n":"")
             .Append(packedAppend?PackedAppendRenderer.ImportSetup(model,table,page,appendParent!):"")
             .AppendLine("        var rowBuffer = new global::System.Buffers.ArrayBufferWriter<byte>();")
             .AppendLine("        using var rowWriter = new Utf8JsonWriter(rowBuffer, new JsonWriterOptions { MaxDepth = 64 });")

@@ -75,4 +75,6 @@ public partial class SysAgentGrant
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "refresh_expires_at", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("refreshExpiresAt")]
     public global::System.DateTime? RefreshExpiresAt { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.SysAgentGrant CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.SysAgentGrant)MemberwiseClone();
 }

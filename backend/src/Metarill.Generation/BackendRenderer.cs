@@ -84,6 +84,7 @@ internal static partial class BackendRenderer
         }
         if (hasRuleRecord) result.Append(RuleRecordEntityState(model,table));
         if (displays.Length > 0) result.Append(RuleRecordDisplayConversion(displays));
+        result.Append(AfterWriteSnapshot(table));
         return result.AppendLine("}").ToString();
     }
     /// <summary>生成只接受页面可写字段的请求。</summary>
@@ -297,7 +298,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         result.AppendLine("    /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>")
             .AppendLine("    partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);")
             .AppendLine("    /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>")
-            .AppendLine($"    partial void BeforePageReturn(string pageId, RuntimeActor actor, string? parentId, {table.EntityType} entity);");
+            .AppendLine($"    partial void BeforePageReturn(string pageId, RuntimeActor actor, string? parentId, {table.EntityType} entity);")
+            .Append(AfterWriteDeclarations(model,table));
         foreach (var page in table.Pages)
         {
             result.Append(BeforePageQueryService(page));
@@ -870,6 +872,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         result.AppendLine("        };")
             .AppendLine("        if (!allFields) values = values.Where(item => item.Key == \"id\" || submitted.Contains(item.Key)).ToDictionary(item => item.Key, item => item.Value);")
             .AppendLine("        var transaction = session.CurrentTransaction ?? throw new InvalidOperationException(\"写入观察者要求当前事务。\");")
+            .Append(AfterWriteCalls(table))
             .AppendLine($"        var context = new RecordMutationContext(pageId, {Literal(table.Source.TableName)}, entity.Id, {ProjectExpression(table)}, values, deleting, transaction, IsCreate: allFields && !deleting){(sourceProperties.Count==0?"":" { "+string.Join(", ",sourceProperties)+" }")};")
             .AppendLine("        foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);")
             .AppendLine("    }");

@@ -57,6 +57,14 @@ B968 在基线 `6f8b1da7` 复现冗余和非冗余分页缺少钩子。修复后
 
 B969 在生成 Controller 中验证了未授权和未找到记录、主键修改拒绝、常量标签变化、隐藏字段隔离和手写文件保护。23 项生成与 15 项元数据回归通过，包含非冗余的固定联接和 MCP 新建／更新。CLI 和 API 严格编译通过，平台与示例 215 个文件两轮生成逐字相同。专项 MySQL 实库待验。
 
+### 表级写后钩子
+
+原 v8 表级生命周期在 C# 中对应手写 Service partial 的 `AfterAdd`、`AfterSave` 和 `AfterDelete`。新增和复制先执行 `AfterAdd`，再执行 `AfterSave`。修改有实际写入时执行 `AfterSave`，删除成功后执行 `AfterDelete`。标准 Excel 的新增及覆盖沿用同一流程。钩子收到页面、真实账号和本次写入的强类型实体副本，新增的两个钩子共用副本。内存调整不会改变标准回执和文件引用观察者的输入。
+
+钩子参数中的 `ref Task? work` 用于返回异步处理任务。生成 Service 等待该任务后才继续观察者和事务提交。异步读写同库时复用当前 Service 的 `session`，由同一事务负责回滚。实现 `AfterAdd` 或 `AfterSave` 的表在追加导入时逐行执行钩子。
+
+B970 的 31 项定向回归覆盖真实生成 Service 的执行顺序、异步等待、回执隔离、Excel 第二行失败后的整批回滚和二进制字段兼容。CLI 和 API 严格编译通过，平台与示例 215 个文件两轮生成逐字相同。专项 MySQL 实库待验。
+
 页级DTO/VO、Mapper、Controller保留`sealed`，`partial`只拆分同一个类型；手写文件不要重复生成属性、基类或主构造函数。Mapper/Controller的主构造函数仍仅由生成文件声明，其他分部可访问其参数及生成的private成员。Controller辅助方法加`[NonAction]`，公开业务动作仍需明确路由和权限；DTO/VO扩展属性会影响JSON协议，辅助值按需使用`[JsonIgnore]`，实体非持久化属性需明确`[Column(IsIgnore=true)]`。不通过手改生成属性调整数据库或标准接口。
 
 已生成工程跟进时更新生成器、重新生成并编译；无需SQL迁移或元数据回填。公开完整包的其他能力门槛不因partial声明解除。

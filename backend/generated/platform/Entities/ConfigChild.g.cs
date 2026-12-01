@@ -63,4 +63,6 @@ public partial class ConfigChild
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "update_user_name", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("updateUserName")]
     public string? UpdateUserName { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.ConfigChild CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.ConfigChild)MemberwiseClone();
 }

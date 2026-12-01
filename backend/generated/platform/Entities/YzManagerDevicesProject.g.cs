@@ -57,4 +57,6 @@ public partial class YzManagerDevicesProject
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "delete_no", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("deleteNo")]
     public global::System.DateTime? DeleteNo { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.YzManagerDevicesProject CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.YzManagerDevicesProject)MemberwiseClone();
 }

@@ -78,4 +78,6 @@ public partial class ConfigCustomPage
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_export", IsPrimary = false, IsIdentity = false, IsNullable = false)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isExport")]
     public int? IsExport { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.ConfigCustomPage CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.ConfigCustomPage)MemberwiseClone();
 }

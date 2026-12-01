@@ -75,4 +75,6 @@ public partial class ConfigMenu
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "visible_scheme", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("visibleScheme")]
     public string? VisibleScheme { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.ConfigMenu CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.ConfigMenu)MemberwiseClone();
 }

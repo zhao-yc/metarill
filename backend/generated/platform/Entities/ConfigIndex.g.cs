@@ -63,4 +63,6 @@ public partial class ConfigIndex
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_unique", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isUnique")]
     public int? IsUnique { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.ConfigIndex CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.ConfigIndex)MemberwiseClone();
 }

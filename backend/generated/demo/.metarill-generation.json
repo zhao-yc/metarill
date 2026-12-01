@@ -14,7 +14,7 @@
     },
     {
       "path": "Entities/DemoCustomer.g.cs",
-      "sha256": "7778635cb6122e78aaf91cae5ec70a63b3429a377c1948a1a75f60cd29069cce"
+      "sha256": "396ac8f963872f827e22e3c89ba39d6bb9ee34979960ca1c269065434b67541a"
     },
     {
       "path": "GeneratedRegistration.g.cs",
@@ -30,7 +30,7 @@
     },
     {
       "path": "Services/DemoCustomerService.g.cs",
-      "sha256": "aea4ab6dc65d711b93bff5573180a903fd5b4b28fb33d9874e9014241a5a27ee"
+      "sha256": "bf9f401f8bda69fad134a71104589cde3c8d2246f1b0934393e1620dec124b7d"
     },
     {
       "path": "VOs/DemoCustomerPage2200000000000100020Vo.g.cs",

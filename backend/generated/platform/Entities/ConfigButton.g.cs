@@ -102,4 +102,6 @@ public partial class ConfigButton
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_auto_close_after_action", IsPrimary = false, IsIdentity = false, IsNullable = false)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isAutoCloseAfterAction")]
     public int? IsAutoCloseAfterAction { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.ConfigButton CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.ConfigButton)MemberwiseClone();
 }

@@ -54,4 +54,6 @@ public partial class YzRolePermission
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "permission_values", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("permissionValues")]
     public string? PermissionValues { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.YzRolePermission CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.YzRolePermission)MemberwiseClone();
 }

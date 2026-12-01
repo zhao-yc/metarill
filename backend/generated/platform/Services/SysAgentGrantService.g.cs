@@ -34,6 +34,12 @@ public partial class SysAgentGrantService
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>普通详情读取成功后调用，可为本页调整返回值。</summary>
     partial void BeforePageReturn(string pageId, RuntimeActor actor, string? parentId, global::Metarill.Platform.Generated.Entities.SysAgentGrant entity);
+    /// <summary>新行写入后调用，异步处理通过 work 返回。</summary>
+    partial void AfterAdd(string pageId, global::Metarill.Platform.Generated.Entities.SysAgentGrant entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>新增或修改成功后调用，异步处理通过 work 返回。</summary>
+    partial void AfterSave(string pageId, global::Metarill.Platform.Generated.Entities.SysAgentGrant entity, RuntimeActor actor, bool creating, CancellationToken cancellationToken, ref Task? work);
+    /// <summary>删除成功后调用，异步处理通过 work 返回。</summary>
+    partial void AfterDelete(string pageId, global::Metarill.Platform.Generated.Entities.SysAgentGrant entity, RuntimeActor actor, CancellationToken cancellationToken, ref Task? work);
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.SysAgentGrant entity) => guards.Any()
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -93,6 +99,26 @@ public partial class SysAgentGrantService
         };
         if (!allFields) values = values.Where(item => item.Key == "id" || submitted.Contains(item.Key)).ToDictionary(item => item.Key, item => item.Value);
         var transaction = session.CurrentTransaction ?? throw new InvalidOperationException("写入观察者要求当前事务。");
+        if (deleting || allFields || submitted.Count > 0)
+        {
+            Task? work = null;
+            if (deleting)
+            {
+                AfterDelete(pageId, entity.CopyForAfterWrite(), actor, cancellationToken, ref work);
+            }
+            else
+            {
+                global::Metarill.Platform.Generated.Entities.SysAgentGrant? snapshot = null;
+                if (allFields)
+                {
+                    AfterAdd(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, cancellationToken, ref work);
+                    if (work is not null) await work;
+                    work = null;
+                }
+                AfterSave(pageId, snapshot ??= entity.CopyForAfterWrite(), actor, allFields, cancellationToken, ref work);
+            }
+            if (work is not null) await work;
+        }
         var context = new RecordMutationContext(pageId, "sys_agent_grant", entity.Id, actor.ProjectId, values, deleting, transaction, IsCreate: allFields && !deleting);
         foreach (var observer in observers) await observer.BeforeCommitAsync(context, cancellationToken);
     }

@@ -69,4 +69,6 @@ public partial class SysAgentTask
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "expires_at", IsPrimary = false, IsIdentity = false, IsNullable = false)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("expiresAt")]
     public global::System.DateTime? ExpiresAt { get; set; }
+    /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
+    internal global::Metarill.Platform.Generated.Entities.SysAgentTask CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.SysAgentTask)MemberwiseClone();
 }
