@@ -40,7 +40,7 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
         Target.IsGlobal&&Target.Source.IsRongyu==0&&(HasStoredStaticScope||HasStoredIdentityScope);
     internal bool HasProjectStoredScope { get; init; }
     internal bool HasProjectJoinedScope => HasProjectStoredScope&&Target.Source.IsRongyu==0&&LogicalTargetPage is not null;
-    internal bool HasGlobalJoinedIdScope { get; init; }
+    internal bool HasJoinedIdScope { get; init; }
     internal bool CompoundPhysicalSource { get; init; }
     internal bool ProjectFormScope { get; init; }
 
@@ -205,10 +205,10 @@ internal static class DatabaseCheckboxCompilation
             var projectStoredScope=namePage is not null&&UsesProjectStoredScope(namePage);
             var projectJoinedScope=projectStoredScope&&ProjectScopedSingleRelationTarget.JoinedPageFields(
                 model.Catalog,target.Source,namePage!.Source).Count>0;
-            // 普通全局字典以主键显示时仍须执行发布页的真实联接和账号范围。
-            var globalJoinedIdPage=idLabel&&exactTarget is null&&publishedGlobalPage is {} joinedDictionary&&
-                GlobalCrossTableTarget.PageJoinedConditionFields(model.Catalog,target.Source,joinedDictionary.Source).Count>0
-                ?joinedDictionary:null;
+            // 全局业务字典和功能表的主键显示均使用已发布的联接；功能表由当前字段指定实际页面。
+            var joinedIdDictionary=publishedGlobalPage??(functionForm?namePage:null);
+            var joinedIdPage=idLabel&&exactTarget is null&&joinedIdDictionary is not null&&
+                FixedPageConditionCompilation.HasJoinedFields(joinedIdDictionary)?joinedIdDictionary:null;
             // 普通项目字典的全局父仍按实际发布页核对，目标行继续按当前项目和账号限定。
             var projectStoredGlobalParent=projectStoredScope&&namePage!.Scopes.Any(scope=>scope.Source=="parent")&&
                 MultiTargetParentScope.CompileCheckboxPage(model.Catalog,target.Source,
@@ -292,7 +292,7 @@ internal static class DatabaseCheckboxCompilation
             var compoundTargetParents=!functionForm&&target.Source.IsRongyu==0&&
                 namePage?.Scopes.Count(scope=>scope.Source=="parent")>1;
             // 固定联接条件和名称由同一候选计划计算，纯物理字典沿原物理页绑定账号。
-            var logicalPage=globalJoinedIdPage??(projectJoinedScope||
+            var logicalPage=joinedIdPage??(projectJoinedScope||
                 (sharedTextParent is null||target.Source.IsRongyu==0)&&ordinaryCompoundParent is null&&!sharedPublishedScope&&!storedIdentityPage&&namePage is not null&&
                 !(projectStoredScope&&target.Source.IsRongyu==0)&&
                 (compoundTargetParents||FixedPageConditionCompilation.HasMultiTargetScope(model,target,namePage,includeProjectFixedScope:false))&&
@@ -329,12 +329,13 @@ internal static class DatabaseCheckboxCompilation
                     return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
                 whereSql=projectForm;
             }
-            if(projectJoinedScope||projectStoredScope&&table.Source.IsRongyu==1)
+            if(projectJoinedScope||projectStoredScope&&table.Source.IsRongyu==1||functionForm&&joinedIdPage is not null)
             {
-                // 缓存只能重现表级候选与物理记录条件。重复项由实际字典页执行，等价页可独立选择显示名称。
+                // 已发布的重复条件由字典执行；持久名称副本还须核对与表级条件等价。
                 var targetFields=target.Columns.Select(column=>column.Source.ColumnName);
-                whereSql=definition.AdditionalProjectConditions(namePage!.Source.WhereSql,targetFields);
-                if(table.Source.IsRongyu==1&&whereSql!=baseline.AdditionalProjectConditions(namePage.Source.WhereSql,targetFields))
+                var publishedWhere=(joinedIdPage??namePage!).Source.WhereSql;
+                whereSql=definition.AdditionalProjectConditions(publishedWhere,targetFields);
+                if(!functionForm&&table.Source.IsRongyu==1&&whereSql!=baseline.AdditionalProjectConditions(publishedWhere,targetFields))
                     return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
             }
             var (scopes,conditions)=RelationConditionsCompilation.Compile(model,table,page,target,whereSql);
@@ -627,7 +628,7 @@ internal static class DatabaseCheckboxCompilation
                 HasNonRedundantGlobalPhysicalParentScope=nonRedundantGlobalPhysicalParent,
                 HasStoredStaticScope=storedStaticPage,
                 HasProjectStoredScope=projectStoredScope,
-                HasGlobalJoinedIdScope=globalJoinedIdPage is not null,
+                HasJoinedIdScope=joinedIdPage is not null,
                 CompoundPhysicalSource=ordinaryCompoundSource||compoundPublishedSource&&!logicalSource||
                     (projectStoredScope||storedPaths.Count>0||sharedTextParent is not null&&table.Source.IsRongyu==1)&&
                     sourceScopeColumns.Length>1,

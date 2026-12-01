@@ -18,11 +18,33 @@ public sealed class ProjectStoredMultiConditionTests
     [InlineData(0, true, "route")]
     [InlineData(0, true, "form")]
     [InlineData(1, true, "form")]
-    public async Task Project_checkbox_id_display_keeps_published_join_scope(int mode, bool account, string parentScope)
+    public Task Project_checkbox_id_display_keeps_published_join_scope(int mode, bool account, string parentScope) =>
+        VerifyCheckboxIdDisplay(mode, account, parentScope, globalDictionary: false);
+
+    /// <summary>全局字典按主键显示时，候选和保存须沿路由或详情父外键限制。</summary>
+    [Theory]
+    [InlineData(0, false, "route")]
+    [InlineData(1, true, "route")]
+    [InlineData(0, true, "form")]
+    [InlineData(1, false, "form")]
+    public Task Global_checkbox_id_display_uses_physical_parent_and_join(int mode, bool account, string parentScope) =>
+        VerifyCheckboxIdDisplay(mode, account, parentScope, globalDictionary: true);
+
+    /// <summary>同一原复选项目承载项目内及全局字典的实际生成合同。</summary>
+    private static async Task VerifyCheckboxIdDisplay(int mode, bool account, string parentScope, bool globalDictionary)
     {
         const string application = "Example.ProjectCheckboxId";
         var catalog = Catalog(mode, checkbox: true, account, storedFilter: true, parentScope, controlForm: true,
             targetStorage: 0);
+        if (globalDictionary)
+        {
+            // 终点单选使用实际发布的全局公司字典，父表仍须按原业务项目查证。
+            foreach (var globalTable in catalog.ConfigTables.Where(table => table.Id is "3" or "4"))
+                globalTable.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            catalog.ConfigPages.Single(page => page.Id == "401").WhereSql = "";
+            catalog.ConfigColumns.Single(column => column.Id == "37").ControlDetail =
+                JsonSerializer.Serialize(new { tableId = "4", pageId = "401", nameField = "name" });
+        }
         var source = catalog.ConfigColumns.Single(column => column.Id == "25");
         source.ControlDetail = JsonSerializer.Serialize(new { tableId = "3", pageId = "301", nameField = "id",
             whereSql = "segment=@formParameters.segment AND company_name LIKE '可见%'" });
@@ -37,6 +59,11 @@ public sealed class ProjectStoredMultiConditionTests
         Assert.True(choice.Definition is not null, choice.Reason);
         Assert.True(choice.Definition!.Name.IsId);
         Assert.Null(choice.Definition.Names);
+        if (parentScope.Length > 0)
+        {
+            Assert.Equal("26", choice.Definition.SourceParent?.Source.Id);
+            Assert.Equal(parentScope == "form", choice.Definition.FormParentField is not null);
+        }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-project-checkbox-id");
@@ -79,6 +106,8 @@ public sealed class ProjectStoredMultiConditionTests
             Assert.Contains("LIKE @", scope);
             Assert.DoesNotContain("`company_name`", scope);
             Assert.Equal(account, scope.Contains(".`store_id`", StringComparison.Ordinal));
+            if (parentScope.Length > 0)
+                Assert.Equal("parent_id", mysql.GetType().GetProperty("RequiredMultiParent", hidden)!.GetValue(mysql));
             if (mode == 0 && parentScope == "form")
             {
                 var packaged = Path.Combine(directory, "full");

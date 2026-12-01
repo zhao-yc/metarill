@@ -1,8 +1,11 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
+using Metarill.Data.Queries;
 using Metarill.Data.Schema;
 using Xunit;
 
@@ -1460,6 +1463,84 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.Contains("CheckboxOptions102_26Async", service);
         Assert.Contains("RelationOptionAuthorization.Require(relationAuthorization,\"102\",false,true)", service);
         Assert.DoesNotContain("CheckboxTargetCondition102_26", service);
+    }
+
+    /// <summary>功能表按主键展示时，候选仍使用实际发布的联接、账号及表单条件。</summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, true)]
+    public async Task Function_form_checkbox_id_display_uses_joined_dictionary(bool parent, bool account, bool global)
+    {
+        const string application = "Example.FunctionForm";
+        var catalog = WithScopedCheckbox(WithCascades(Catalog()), 0);
+        // 本用例只保留国家字典和实际复选字段，避免同时改变其它控件的来源归属。
+        catalog.ConfigTables.RemoveAll(table => table.Id is "3" or "5" or "6");
+        catalog.ConfigPages.RemoveAll(page => page.ConfigTableId is "3" or "5" or "6");
+        var removedColumns = catalog.ConfigColumns.Where(column => column.ConfigTableId is "3" or "5" or "6" ||
+            column.Id is "24" or "25" or "26" or "27" or "28" or "29").Select(column => column.Id).ToHashSet(StringComparer.Ordinal);
+        catalog.ConfigColumns.RemoveAll(column => removedColumns.Contains(column.Id));
+        catalog.ConfigPageColumns.RemoveAll(field => removedColumns.Contains(field.ConfigColumnId));
+        catalog.ConfigPages.Single(page => page.Id == "103").Extra.Remove("exactDataManageMatchField");
+        catalog.YzAdminTypes.Single(admin => admin.Id == "70").Extra.Remove("exactDataManageMatchField");
+        var dictionary = catalog.ConfigPages.Single(page => page.Id == "103");
+        dictionary.WhereSql = "yz_project_id=@current_yz_project_id AND country_label LIKE '业务%'" +
+            (parent ? " AND country_id=@parent_id" : "") + (account ? " AND store_id=@current_store_id" : "");
+        if (global)
+        {
+            foreach (var table in catalog.ConfigTables.Where(table => table.Id is "1" or "4"))
+                table.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            catalog.ConfigPages.Single(page => page.Id == "301").WhereSql = "";
+        }
+        catalog.ConfigColumns.Single(column => column.Id == "38").ControlDetail =
+            """{"pageId":"103","nameField":"id","whereSql":"remark=@formParameters.summaryForm.title AND country_label LIKE '业务%'"}""";
+
+        var model = GenerationModel.Create(catalog, application);
+        var form = model.Tables.Single(table => table.Source.Id == "2");
+        var page = form.Pages.Single(item => item.Source.Id == "102");
+        var choice = DatabaseCheckboxCompilation.Resolve(model, form, page, form.Columns.Single(column => column.Source.Id == "38"));
+        Assert.True(choice.Definition is not null, choice.Reason);
+        Assert.True(choice.Definition!.Name.IsId);
+        Assert.Null(choice.Definition.Names);
+        Assert.Equal(parent ? "94" : null, choice.Definition.FunctionParentField?.Source.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var generated = Path.Combine(output, "generated");
+        new CSharpGenerator().Generate(catalog, generated, application);
+        var code = await File.ReadAllTextAsync(Path.Combine(generated, "Services/SummaryFormService.g.cs"));
+        var controller = await File.ReadAllTextAsync(Path.Combine(generated, "Controllers/SummaryFormPage102Controller.g.cs"));
+        Assert.Contains("RelationOptionAuthorization.Require(authorization,\"102\",false,true)", controller);
+        Assert.Contains("DerivedCheckboxPlan102_38.BindAccount(actor)", code);
+        Assert.Contains("row.Name.ToString(CultureInfo.InvariantCulture)", code);
+        Assert.Contains("formParameters.summaryForm.title", code);
+        Assert.False(File.Exists(Path.Combine(generated, "Mappers/SummaryFormMapper.g.cs")));
+
+        var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(output);
+        var service = assembly.GetType(application + ".Generated.Services.SummaryFormService", true)!;
+        const BindingFlags hidden = BindingFlags.NonPublic;
+        var plan = Assert.IsType<NonRedundantReadPlan>(
+            service.GetField("DerivedCheckboxPlan102_38", BindingFlags.Static | hidden)!.GetValue(null));
+        Assert.Equal(new KeyValuePair<string, string>("id", "int64"), Assert.Single(plan.OutputTypes));
+        Assert.Equal(account, plan.RequiresAccount);
+        var actor = new RuntimeActor(7, "表单账号", false, catalog.YzProjectId, "70");
+        if (account)
+            Assert.Throws<UnauthorizedAccessException>(() => plan.BindAccount(actor));
+        var bound = plan.BindAccount(actor with { StoreId = 13 });
+        var mysql = bound.GetType().GetProperty("MySql", BindingFlags.Instance | hidden)!.GetValue(bound)!;
+        var scope = Assert.IsType<string>(mysql.GetType().GetProperty("Scope", BindingFlags.Instance | hidden)!.GetValue(mysql));
+        Assert.Contains("LIKE @", scope);
+        Assert.DoesNotContain("`country_label`", scope);
+        Assert.Equal(account, scope.Contains(".`store_id`", StringComparison.Ordinal));
+        if (parent)
+        {
+            Assert.Equal("country_id", mysql.GetType().GetProperty("RequiredMultiParent",
+                BindingFlags.Instance | hidden)!.GetValue(mysql));
+            var packaged = Path.Combine(output, "full");
+            Assert.True(new ApplicationPackager().Create(catalog, packaged, application, SourceRoot()).FrontendIncluded);
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(packaged, operation);
+        }
     }
 
     /// <summary>虚拟表单值只能绑定当前来源页开放的确切字段。</summary>

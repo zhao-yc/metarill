@@ -11,7 +11,7 @@ internal static class DerivedCheckboxNamesCompilation
         IReadOnlyList<ColumnModel>? cachedLabels=null)
     {
         // 主键显示也要用固定查询核对已发布的联接或精确范围，保存时只写原 ID 数组。
-        var scopedId=def.Name.IsId&&(def.HasProjectJoinedScope||def.HasGlobalJoinedIdScope||def.ExactTarget is not null&&
+        var scopedId=def.Name.IsId&&(def.HasProjectJoinedScope||def.HasJoinedIdScope||def.ExactTarget is not null&&
             (def.HasStoredGlobalParentScope||UsesGlobalExactPage(def)));
         if(def.Names is null&&!scopedId)
             throw new InvalidOperationException("按主键显示的复选缺少已证明的固定候选计划。");
@@ -151,7 +151,7 @@ internal static class DerivedCheckboxNamesCompilation
     /// <summary>文本父键与精确权限共用目标候选计划，由同一查询核对父键与当前角色匹配值。</summary>
     internal static bool UsesScopedCheckboxLabel(GenerationModel model,DatabaseCheckboxModel def)=>
         def.HasStoredGlobalParentScope||def.HasProjectJoinedScope||
-        !UsesGlobalExactPage(def)&&(UsesPublishedGlobalScope(def)||def.HasGlobalJoinedIdScope||def.GlobalRealtimeNameOverride||def.SharedDerivedPageScope||def.SharedLogicalParentScope||def.ProjectFormScope||
+        !UsesGlobalExactPage(def)&&(UsesPublishedGlobalScope(def)||def.HasJoinedIdScope||def.GlobalRealtimeNameOverride||def.SharedDerivedPageScope||def.SharedLogicalParentScope||def.ProjectFormScope||
             def.RealtimeLogicalParentScope||def.CompoundTargetParents||
             def is {SharedTextParent:not null,LogicalTargetPage:not null,ExactTarget:not null}||
             def.LogicalTargetPage?.Scopes.Any(scope=>scope.Source=="parent"&&
