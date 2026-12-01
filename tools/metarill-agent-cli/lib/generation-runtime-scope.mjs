@@ -1,6 +1,8 @@
 import { CliError } from './errors.mjs';
 const hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const id=value=>typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value)&&BigInt(value)<=9223372036854775807n;
+export const SINGLE_PAGE = 'generate-single-page';
+export const validConfigPageId = id;
 const keys=(value,names)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...names].sort().join(',');
 /** 两端必须明确bool，不把缺省值、未知字段或真值转换解释成范围。 */
 export function runtimePartsEqual(left,right){return [left,right].every(value=>keys(value,['backend','frontend'])&&typeof value.backend==='boolean'&&typeof value.frontend==='boolean'&&(value.backend||value.frontend))&&left.backend===right.backend&&left.frontend===right.frontend}
@@ -13,13 +15,27 @@ export function validateRuntimeOrigin(origin,binding){
 }
 /** v1无范围/来源，v2只接受固定来源的单运行时；不能借协议升级混入原配置或页面动作。 */
 export function validateRuntimeSnapshot(snapshot,origin,binding){
+ if(snapshot?.schemaVersion===3){
+  if(origin!=null||snapshot.runtimeParts!=null||snapshot.action!==SINGLE_PAGE||!validConfigPageId(snapshot.configPageId))
+   throw new CliError('单页任务需要明确的页面和独立范围。','helper_invalid_work');
+  return null;
+ }
+ if(snapshot?.configPageId!=null||snapshot?.action===SINGLE_PAGE)
+  throw new CliError('单页范围需要v3任务。','helper_invalid_work');
  if(snapshot?.schemaVersion===1){if(origin!=null||snapshot.runtimeParts!=null)throw new CliError('普通任务不能带分端来源或范围。','helper_invalid_runtime_origin');return null}
  validateRuntimeOrigin(origin,binding);
  if(snapshot?.schemaVersion!==2||snapshot.action!=='sync-runtime'||!runtimePartsEqual(snapshot.runtimeParts,origin.device.parts))throw new CliError('v2任务只允许原设备启用端的运行时范围。','helper_invalid_runtime_origin');
  return origin;
 }
 /** 固定准备计划必须保留v2单范围；无来源计划沿原v1，禁止降级后重新做全端preview。 */
-export function validateRuntimePlan(plan,origin){
+export function validateRuntimePlan(plan,origin,configPageId=null){
+ if(configPageId!=null){
+  if(origin!=null||!validConfigPageId(configPageId)||plan?.configPageId!==configPageId||plan.schemaVersion!==3||
+     plan.runtimeParts!=null||!Array.isArray(plan.actions)||plan.actions.length!==1||plan.actions[0]!==SINGLE_PAGE)
+   throw new CliError('单页应用必须沿用已预览的页面和计划。','helper_invalid_plan');
+  return;
+ }
+ if(plan?.configPageId!=null)throw new CliError('普通应用计划不能混入单页范围。','helper_invalid_plan');
  if(origin==null){if(plan?.schemaVersion!==1||plan.runtimeParts!=null)throw new CliError('普通应用计划版本或范围无效。','helper_invalid_plan');return}
  if(plan?.schemaVersion!==2||!Array.isArray(plan.actions)||plan.actions.length!==1||plan.actions[0]!=='sync-runtime'||!runtimePartsEqual(plan.runtimeParts,origin.device.parts))throw new CliError('分端应用必须沿原v2计划，不能扩大端范围。','helper_invalid_plan');
 }

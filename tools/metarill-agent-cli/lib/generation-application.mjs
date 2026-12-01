@@ -2,14 +2,15 @@ import { readFile, readdir, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CliError } from './errors.mjs';
-import { validateRuntimeOrigin,validateRuntimeSnapshot,validateRuntimePlan } from './generation-runtime-scope.mjs';
+import { SINGLE_PAGE,validConfigPageId,validateRuntimeOrigin,validateRuntimeSnapshot,validateRuntimePlan } from './generation-runtime-scope.mjs';
 import { verifyGenerationRuntimeDevice } from './generation-device.mjs';
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const ACTIONS = ['generate-project-config', 'sync-runtime', 'generate-all-page'];
 const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
-const proof = work => ({ requestId: work.requestId, action: work.snapshot.action, requestSha256: work.snapshot.requestSha256, metadataSha256: work.snapshot.metadataSha256 });
+const proof = work => ({ requestId: work.requestId, action: work.snapshot.action, requestSha256: work.snapshot.requestSha256,
+ metadataSha256: work.snapshot.metadataSha256, ...(work.snapshot.configPageId?{configPageId:work.snapshot.configPageId}:{}) });
 const terminal = receipt => ({ status: receipt.status.replaceAll('-', '_'), applied: receipt.status === 'applied', outcome: receipt.status === 'applied' ? 'applied' : receipt.status === 'rolled-back' ? 'rolled_back' : 'unknown' });
 
 /** 应用回执只有本机结果摘要；错误和未知状态绝不伪装为应用成功。 */
@@ -18,7 +19,7 @@ function receipt(state, status, errorCode = null, counts = {}) {
 }
 /** 固定plan必须恰好对应真实确认动作并集；禁止在本机偷偷追加scope。 */
 function planValid(plan, binding, state) {
- validateRuntimePlan(plan,state.runtimeOrigin);
+ validateRuntimePlan(plan,state.runtimeOrigin,state.configPageId);
  if (!plan || plan.targetDirectory !== binding.target || plan.candidateDirectory !== state.candidate || plan.projectId !== binding.projectId || plan.rootNamespace !== binding.rootNamespace || !equal(plan.actions, state.authorization.actions) || !HASH.test(plan.planSha256 || '') || plan.planSha256 !== state.authorization.planSha256 || !plan.canApply || !Array.isArray(plan.requiredActions) || plan.requiredActions.length || !Array.isArray(plan.files)) throw new CliError('应用计划与确认集合或本机归属不一致，保留现场。', 'helper_invalid_plan');
 }
 /** ticket只认可本机刚请求的UUID、原请求hash、同快照和短时限，不接任何服务器路径。 */
@@ -54,7 +55,8 @@ async function execute(context, binding, io, state, statePath) {
  }
  if (state.phase === 'authorized') {
   ticketValid(state.ticket, state);
-  const ticket = await context.rpc('/admin/sys/generation-assistant/helper/verify-ticket', { bindingId: binding.bindingId, groupId: state.groupId, ticketSha256: state.ticket.ticketSha256, planSha256: state.authorization.planSha256 }); ticketValid(ticket, state);
+  const ticket = await context.rpc('/admin/sys/generation-assistant/helper/verify-ticket', { bindingId: binding.bindingId, groupId: state.groupId, ticketSha256: state.ticket.ticketSha256, planSha256: state.authorization.planSha256,
+   ...(state.configPageId?{configPageId:state.configPageId}:{}) }); ticketValid(ticket, state);
   if (!equal(ticket, state.ticket)) throw new CliError('应用前ticket已变化。', 'helper_invalid_ticket');
   await io.safePath(state.planPath); const plan = JSON.parse(await readFile(state.planPath, 'utf8')); planValid(plan, binding, state);
   if(state.runtimeOrigin)await verifyGenerationRuntimeDevice(binding,io,state.runtimeOrigin);
@@ -82,8 +84,15 @@ export async function resumeApplications(context, binding, io, recoveryOnly = fa
   const task = join(binding.workRoot, entry.name); await io.safePath(task); if (!entry.isDirectory()) throw new CliError('助手任务目录类型无效。', 'helper_invalid_state');
   const statePath = join(task, 'application.json'); let state;
   try { await io.safePath(statePath); const info = await lstat(statePath); if (!info.isFile() || info.size > 131072) throw new CliError('应用状态无效。', 'helper_invalid_state'); state = JSON.parse(await readFile(statePath, 'utf8')); } catch(error) { if (error.code === 'ENOENT') continue; throw error; }
-  if (state.schemaVersion !== (state.runtimeOrigin?2:1) || state.bindingId !== binding.bindingId || state.localBindingSha256 !== binding.localBindingSha256 || state.requestId !== entry.name || state.task !== task || state.candidate !== join(task,'candidate') || state.planPath !== join(task,state.runtimeOrigin?'plan.json':'application-plan.json') || !UUID.test(state.groupId || '') || !state.authorization || state.authorization.groupId !== state.groupId || state.authorization.bindingId !== binding.bindingId || !equal(state.authorization.actions,[...state.authorization.actions].sort()) || state.authorization.actions.some(action => !binding.allowedActions.includes(action)) || !['authorizing','authorized','applying','reporting','reported'].includes(state.phase)) throw new CliError('持久应用与本机绑定不一致，保留现场。', 'helper_invalid_state');
+  if (state.schemaVersion !== (state.configPageId!=null?3:state.runtimeOrigin?2:1) || state.bindingId !== binding.bindingId || state.localBindingSha256 !== binding.localBindingSha256 || state.requestId !== entry.name || state.task !== task || state.candidate !== join(task,'candidate') || state.planPath !== join(task,state.runtimeOrigin||state.configPageId?'plan.json':'application-plan.json') || !UUID.test(state.groupId || '') || !state.authorization || state.authorization.groupId !== state.groupId || state.authorization.bindingId !== binding.bindingId || !equal(state.authorization.actions,[...state.authorization.actions].sort()) || state.authorization.actions.some(action => !binding.allowedActions.includes(action)) || !['authorizing','authorized','applying','reporting','reported'].includes(state.phase)) throw new CliError('持久应用与本机绑定不一致，保留现场。', 'helper_invalid_state');
   if(state.runtimeOrigin){validateRuntimeOrigin(state.runtimeOrigin,binding);if(state.authorization.actions.length!==1||state.authorization.actions[0]!=='sync-runtime'||state.approvals?.length!==1||state.approvals[0].requestId!==state.requestId)throw new CliError('持久分端应用确认范围无效。','helper_invalid_state')}
+  if (state.configPageId!=null || state.authorization.actions.includes(SINGLE_PAGE)){
+   if(!validConfigPageId(state.configPageId)||state.runtimeOrigin!=null||state.authorization.configPageId!==state.configPageId||
+      !equal(state.authorization.actions,[SINGLE_PAGE])||!equal(state.authorization.requestIds,[state.requestId])||
+      state.approvals?.length!==1||state.approvals[0].requestId!==state.requestId||state.approvals[0].configPageId!==state.configPageId||
+      state.approvals[0].action!==SINGLE_PAGE)
+    throw new CliError('持久应用的页面和原确认不一致。','helper_invalid_state');
+  }
   if (state.phase === 'reported') continue;
   if (recoveryOnly && !['applying','reporting'].includes(state.phase)) continue;
   if (state.ticket) ticketValid(state.ticket, state, false);
@@ -95,9 +104,11 @@ export async function resumeApplications(context, binding, io, recoveryOnly = fa
 export async function attemptApplication(context, binding, io, work, task, preview) {
  if (binding.mode !== 'apply') return null;
  validateRuntimeSnapshot(work.snapshot,work.runtimeOrigin,binding);
- if(work.runtimeOrigin)return attemptRuntimeApplication(context,binding,io,work,task,preview);
+ if(work.runtimeOrigin)await verifyGenerationRuntimeDevice(binding,io,work.runtimeOrigin);
+ if(work.runtimeOrigin || work.snapshot.configPageId!=null)
+  return attemptRecordedPlan(context,binding,io,work,task,preview);
  const received = await context.rpc('/admin/sys/generation-assistant/helper/approvals', { bindingId: binding.bindingId, metadataSha256: work.snapshot.metadataSha256 });
- if (!Array.isArray(received) || received.length > 3 || received.some(item => !UUID.test(item.requestId || '') || !ACTIONS.includes(item.action) || !HASH.test(item.requestSha256 || '') || item.metadataSha256 !== work.snapshot.metadataSha256) || new Set(received.map(item => item.action)).size !== received.length) throw new CliError('确认集合身份无效。', 'helper_invalid_work');
+ if (!Array.isArray(received) || received.length > 3 || received.some(item => item.configPageId!=null || !UUID.test(item.requestId || '') || !ACTIONS.includes(item.action) || !HASH.test(item.requestSha256 || '') || item.metadataSha256 !== work.snapshot.metadataSha256) || new Set(received.map(item => item.action)).size !== received.length) throw new CliError('确认集合身份无效。', 'helper_invalid_work');
  const approvals = [...received.filter(item => item.action !== work.snapshot.action), proof(work)].filter(item => binding.allowedActions.includes(item.action)).sort((left,right) => left.action.localeCompare(right.action));
  const actions = approvals.map(item => item.action);
  if (!actions.includes(work.snapshot.action) || preview.requiredActions.some(action => !actions.includes(action))) return { requestId: work.requestId, status: 'dependencies_required', requiredActions: preview.requiredActions, applied: false, outcome: 'not_applied' };
@@ -111,15 +122,17 @@ export async function attemptApplication(context, binding, io, work, task, previ
  return execute(context,binding,io,state,statePath);
 }
 
-/** 分端不请求/合并旧approvals，不重新preview；只读取本次prepare落盘并已回传摘要的原plan.json。 */
-async function attemptRuntimeApplication(context,binding,io,work,task,preview){
- await verifyGenerationRuntimeDevice(binding,io,work.runtimeOrigin);
+/** 分端和单页均沿用已提交摘要的原预览计划和唯一确认。 */
+async function attemptRecordedPlan(context,binding,io,work,task,preview){
+ const { action, configPageId, metadataSha256, schemaVersion } = work.snapshot;
+ if(!binding.allowedActions.includes(action))return null;
  if(preview.requiredActions.length)return {requestId:work.requestId,status:'dependencies_required',requiredActions:preview.requiredActions,applied:false,outcome:'not_applied'};
  const planPath=join(task,'plan.json'),candidate=join(task,'candidate');await io.safePath(planPath);const info=await lstat(planPath);
- if(!info.isFile()||info.size>4*1024*1024)throw new CliError('原分端准备计划无效，保留现场。','helper_invalid_plan');
- const plan=JSON.parse(await readFile(planPath,'utf8'));const approvals=[proof(work)],actions=['sync-runtime'];
- if(plan.planSha256!==preview.planSha256)throw new CliError('原分端准备计划摘要已变化，不能重新预览替代。','helper_invalid_plan');
- const groupId=randomUUID();const authorization={bindingId:binding.bindingId,groupId,metadataSha256:work.snapshot.metadataSha256,requestIds:[work.requestId],actions,planSha256:plan.planSha256};
- const state={schemaVersion:2,runtimeOrigin:work.runtimeOrigin,bindingId:binding.bindingId,localBindingSha256:binding.localBindingSha256,requestId:work.requestId,groupId,task,candidate,planPath,approvals,authorization,phase:'authorizing'};
+ if(!info.isFile()||info.size>4*1024*1024)throw new CliError('原准备计划无效，保留现场。','helper_invalid_plan');
+ const plan=JSON.parse(await readFile(planPath,'utf8'));const approvals=[proof(work)],actions=[action];
+ if(plan.planSha256!==preview.planSha256)throw new CliError('原准备计划摘要已变化，不能重新预览替代。','helper_invalid_plan');
+ const groupId=randomUUID();const authorization={bindingId:binding.bindingId,groupId,metadataSha256,requestIds:[work.requestId],actions,planSha256:plan.planSha256,
+  ...(configPageId?{configPageId}:{})};
+ const state={schemaVersion,...(work.runtimeOrigin?{runtimeOrigin:work.runtimeOrigin}:{}),...(configPageId?{configPageId}:{}),bindingId:binding.bindingId,localBindingSha256:binding.localBindingSha256,requestId:work.requestId,groupId,task,candidate,planPath,approvals,authorization,phase:'authorizing'};
  planValid(plan,binding,state);const statePath=join(task,'application.json');await io.atomicJson(statePath,state);return execute(context,binding,io,state,statePath);
 }

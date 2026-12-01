@@ -12,7 +12,7 @@ public sealed class GenerationAssistantProjectRequests(GenerationAssistantQueue 
 {
     /// <summary>已认证当前项目的固定动作只入队，实际预览和应用仍走本机助手。</summary>
     public async Task<AssistantTaskView> EnqueueAsync(AuthenticatedIdentity identity, string requestId, string bindingId,
-        string action, CancellationToken token)
+        string action, CancellationToken token, string? configPageId = null)
     {
         var owner = Owner(identity);
         AgentTaskStore.ValidateRequestId(requestId);
@@ -20,7 +20,10 @@ public sealed class GenerationAssistantProjectRequests(GenerationAssistantQueue 
         if (owner.ProjectId == registry.Platform.YzProjectId)
             throw new BusinessRuleException("平台BackendOnly不能通过业务工程助手入口应用，请使用平台专用自举流程。未写入源码。");
         await oauth.RequireApprovedGrantAsync(queue.RequireBinding(owner, bindingId), identity, token);
-        var snapshot = LocalGenerationUpdater.CreateRequest(await metadata.LoadProjectAsync(owner.ProjectId, token), action);
+        var catalog = await metadata.LoadProjectAsync(owner.ProjectId, token);
+        if (configPageId is not null && !catalog.ConfigPages.Any(page => page.Id == configPageId))
+            throw new UnauthorizedAccessException("指定页面不属于当前项目。");
+        var snapshot = LocalGenerationUpdater.CreateRequest(catalog, action, configPageId: configPageId);
         return queue.Enqueue(owner, requestId, bindingId, snapshot);
     }
 

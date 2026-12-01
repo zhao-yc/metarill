@@ -87,8 +87,8 @@ public sealed class GenerationAssistantController(GenerationAssistantQueue queue
     public async Task<R<AssistantWork?>> Claim(JsonElement body,CancellationToken token)
     {
         var owner=Agent();var request=GenerationAssistantQueue.Parse<AssistantClaimRequest>(body);
-        var prepared=queue.PrepareClaim(owner,request.BindingId);
-        return R<AssistantWork?>.Success(prepared.PendingOrigin is null?prepared.Work:queue.Claim(owner,request.BindingId,await CurrentOrigin(prepared.PendingOrigin,token)));
+        var prepared=queue.PrepareClaim(owner,request.BindingId,request.SupportsSinglePage);
+        return R<AssistantWork?>.Success(prepared.PendingOrigin is null?prepared.Work:queue.Claim(owner,request.BindingId,await CurrentOrigin(prepared.PendingOrigin,token),request.SupportsSinglePage));
     }
     /// <summary>只接收preview或失败，不提供伪造本机应用成功的状态。</summary>
     [HttpPost("helper/report")]
@@ -108,14 +108,14 @@ public sealed class GenerationAssistantController(GenerationAssistantQueue queue
     public async Task<R<AssistantApplyTicket>> Authorize(JsonElement body, CancellationToken token)
     {
         var owner = Agent(); var request = GenerationAssistantQueue.Parse<AssistantAuthorizeRequest>(body);
-        return R<AssistantApplyTicket>.Success(queue.Authorize(owner, request, await CurrentMetadata(owner, token),await CurrentOrigin(queue.PendingAuthorizeOrigin(owner,request),token)));
+        return R<AssistantApplyTicket>.Success(queue.Authorize(owner, request, await CurrentMetadata(owner, request.ConfigPageId, token),await CurrentOrigin(queue.PendingAuthorizeOrigin(owner,request),token)));
     }
     /// <summary>紧邻本机写入再次通过真实grant和当前hash复核，不能拿领取时授权替代。</summary>
     [HttpPost("helper/verify-ticket")]
     public async Task<R<AssistantApplyTicket>> VerifyTicket(JsonElement body, CancellationToken token)
     {
         var owner=Agent();var request=GenerationAssistantQueue.Parse<AssistantTicketRequest>(body);
-        return R<AssistantApplyTicket>.Success(queue.VerifyTicket(owner,request,await CurrentMetadata(owner,token),await CurrentOrigin(queue.PendingTicketOrigin(owner,request),token)));
+        return R<AssistantApplyTicket>.Success(queue.VerifyTicket(owner,request,await CurrentMetadata(owner, request.ConfigPageId, token),await CurrentOrigin(queue.PendingTicketOrigin(owner,request),token)));
     }
     /// <summary>只有独立应用回执能表达applied，preview状态继续明确未应用。</summary>
     [HttpPost("helper/application-report")]
@@ -145,10 +145,11 @@ public sealed class GenerationAssistantController(GenerationAssistantQueue queue
         return null;
     }
     /// <summary>服务端以同一发布脱敏规则计算摘要，不接收客户端声称的最新hash。</summary>
-    private async Task<string> CurrentMetadata(AssistantOwner owner, CancellationToken token)
+    private async Task<string> CurrentMetadata(AssistantOwner owner, string? configPageId, CancellationToken token)
     {
         if (owner.ProjectId == registry.Platform.YzProjectId) throw new InvalidOperationException("平台BackendOnly不能进入在线FullApplication应用流程。");
-        return LocalGenerationUpdater.CreateRequest(await metadata.LoadProjectAsync(owner.ProjectId, token), "sync-runtime").MetadataSha256;
+        return LocalGenerationUpdater.CreateRequest(await metadata.LoadProjectAsync(owner.ProjectId, token),
+            configPageId is null ? "sync-runtime" : GenerationAssistantQueue.SinglePageAction, configPageId: configPageId).MetadataSha256;
     }
     /// <summary>网页角色只从已认证会话读取。</summary>
     private AssistantOwner Web() { if (Request.Query.Count != 0) throw new InvalidOperationException("助手入口不接受query参数。"); var identity = AgentRequestAuthentication.RequireWeb(HttpContext); authorization.RequireAdministrator(); return new(identity.Identity.Actor.AccountId, identity.Identity.Actor.ProjectId); }

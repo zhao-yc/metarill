@@ -9,7 +9,7 @@ public sealed record GenerationUpdateRequest(string Type, int SchemaVersion, str
     string MetadataSha256, MetadataCatalog Metadata, string RequestSha256,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GenerationRuntimeParts? RuntimeParts=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId=null);
-public sealed record GenerationTargetIdentity(string ProjectId, string RootNamespace, string DatabaseProvider);
+public sealed record GenerationTargetIdentity(string ProjectId, string RootNamespace, string DatabaseProvider, int SinglePageProtocol = 3);
 public sealed record GenerationRequestPreparation(string Status, string RequestSha256, string CandidateDirectory, string PlanPath, GenerationUpdatePlan Plan);
 
 public sealed partial class LocalGenerationUpdater

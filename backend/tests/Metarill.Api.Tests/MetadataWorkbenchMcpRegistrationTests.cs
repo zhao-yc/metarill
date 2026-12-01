@@ -188,6 +188,7 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
             var generationTools = new Dictionary<string, string[]>
             {
                 ["generateProjectConfig"] = ["projectId", "bindingId", "requestId", "confirmed"],
+                ["generateJavaAll"] = ["configPageId", "bindingId", "requestId", "confirmed"],
                 ["syncRuntime"] = ["projectId", "bindingId", "requestId", "confirmed"],
                 ["listGenerationAssistantBindings"] = [],
                 ["getGenerationTaskStatus"] = ["requestId"]

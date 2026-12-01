@@ -4,16 +4,16 @@ namespace Metarill.Api.GenerationAssistant;
 public sealed partial class GenerationAssistantQueue
 {
     /// <summary>兼容原v1单次扫描领取；只有确需查库的v2才先返回来源，随后按精确请求ID再次持锁领取。</summary>
-    public AssistantClaimPreparation PrepareClaim(AssistantOwner owner,string bindingId)=>Locked<AssistantClaimPreparation>(()=>
+    public AssistantClaimPreparation PrepareClaim(AssistantOwner owner,string bindingId,bool supportsSinglePage=false)=>Locked<AssistantClaimPreparation>(()=>
     {
-        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var task=NextClaimable(owner,bindingId);
+        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var task=NextClaimable(owner,bindingId,supportsSinglePage);
         if(task is null)return new(null,null);
         return task.RuntimeOrigin is{} origin?new(null,new(task.RequestId,origin)):new(LeaseWork(task),null);
     });
     /// <summary>真实控制器先取得下一项固定设备来源；并发改变领取项时Claim会拒绝旧请求ID证明。</summary>
-    public AssistantPendingRuntimeOrigin? PendingClaimOrigin(AssistantOwner owner,string bindingId)=>Locked<AssistantPendingRuntimeOrigin?>(()=>
+    public AssistantPendingRuntimeOrigin? PendingClaimOrigin(AssistantOwner owner,string bindingId,bool supportsSinglePage=false)=>Locked<AssistantPendingRuntimeOrigin?>(()=>
     {
-        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var task=NextClaimable(owner,bindingId);
+        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var task=NextClaimable(owner,bindingId,supportsSinglePage);
         return task?.RuntimeOrigin is{} origin?new(task.RequestId,origin):null;
     });
     /// <summary>只能读取本grant/绑定真实任务的来源；普通三动作返回null，分端确认不能与其他动作合并。</summary>
@@ -35,7 +35,7 @@ public sealed partial class GenerationAssistantQueue
     /// <summary>结构与摘要范围是持久协议的一部分；普通入口仅v1，分端只能v2运行时且与真实设备启用端一致。</summary>
     private static void ValidateRuntimeSnapshot(AssistantOwner owner,GenerationUpdateRequest snapshot,AssistantRuntimeOrigin? origin)
     {
-        if(origin is null){if(snapshot.SchemaVersion!=1||snapshot.RuntimeParts is not null)throw new InvalidOperationException("分端任务缺少固定设备来源，不能走普通入口。");return;}
+        if(origin is null){if(snapshot.SchemaVersion is not (1 or 3)||snapshot.RuntimeParts is not null)throw new InvalidOperationException("分端任务缺少固定设备来源，不能走普通入口。");return;}
         ArgumentNullException.ThrowIfNull(origin.Device);DeviceScope(owner,origin.Device);RequireHash(origin.AssociationSha256);
         if(snapshot.SchemaVersion!=2||snapshot.Action!="sync-runtime"||snapshot.RuntimeParts!=origin.Device.Parts)throw new InvalidOperationException("分端任务范围与固定设备来源不符。");
     }

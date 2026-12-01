@@ -53,6 +53,10 @@ var catalog = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.
 if(managed)new ApplicationPackager().CreateManagement(catalog,Path.Combine(args[0],"target"),"Example.Assistant",args[1],catalog.YzAdminTypes[0].Id);
 else new ApplicationPackager().Create(catalog, Path.Combine(args[0], "target"), "Example.Assistant", args[1]);
 File.WriteAllText(Path.Combine(args[0],"runtime-snapshots.json"),JsonSerializer.Serialize(new[]{new GenerationRuntimeParts(true,false),new GenerationRuntimeParts(false,true),new GenerationRuntimeParts(true,true)}.Select(parts=>LocalGenerationUpdater.CreateRequest(catalog,"sync-runtime",parts)),json));
+var page=catalog.ConfigPages.Single();page.Name="指定页面助手验收";page.PageSize=73;
+File.WriteAllText(Path.Combine(args[0],"single-page-snapshot.json"),JsonSerializer.Serialize(
+ LocalGenerationUpdater.CreateRequest(catalog,"generate-single-page",configPageId:page.Id),json));
+page.Name="示例客户";page.PageSize=20;
 catalog.YzProjectName = "在线助手预览"; catalog.ConfigColumns.First(c => c.ColumnName == "name").Name = "助手验收名称";
 File.WriteAllText(Path.Combine(args[0],"snapshots.json"),JsonSerializer.Serialize(new[]{"generate-project-config","sync-runtime","generate-all-page"}.Select(action => LocalGenerationUpdater.CreateRequest(catalog,action)),json));
 File.WriteAllText(Path.Combine(args[0], "snapshot.json"), JsonSerializer.Serialize(LocalGenerationUpdater.CreateRequest(catalog, "generate-project-config"), json));`);
@@ -101,6 +105,32 @@ async function fixture(t, managed=false) {
  t.after(async () => { await new Promise(done => server.close(done)); assert.ok(root.startsWith(tmpdir())); await rm(root, { recursive: true }); });
  return { root, state, store, run, bind };
 }
+test('真实CLI v3确认和续传固定在原页面计划', { timeout: 300000 }, async t => {
+ const f=await fixture(t);
+ f.state.snapshot=JSON.parse(await readFile(join(f.root,'single-page-snapshot.json'),'utf8'));
+ const page=f.state.snapshot.configPageId, action='generate-single-page', target=join(f.root,'target');
+ assert.equal((await f.bind(['--mode','apply','--allow-actions',action,'--confirm'])).code,0);
+ f.state.approvals=[{requestId:f.state.requestId,action,requestSha256:f.state.snapshot.requestSha256,
+  metadataSha256:f.state.snapshot.metadataSha256,configPageId:page}];
+ f.state.failApplicationReport=true;
+ const first=await f.run(['helper','poll','--once']);assert.equal(first.code,1,first.stderr);
+ const folder=join(f.root,'work',f.state.requestId), planPath=join(folder,'plan.json');
+ const plan=JSON.parse(await readFile(planPath,'utf8'));
+ assert.equal(plan.configPageId,page);assert.deepEqual(plan.actions,[action]);assert.equal(plan.schemaVersion,3);
+ const applied=await fingerprint(target);
+ const second=await f.run(['helper','poll','--once']);assert.equal(second.code,0,second.stderr);assert.equal(second.data.applied,true);
+ assert.equal(await fingerprint(target),applied);
+ assert.deepEqual(f.state.applications[0],f.state.applications[1]);
+ assert.equal(f.state.applications[0].planSha256,plan.planSha256);
+ const released=JSON.parse(await readFile(join(target,'backend/metadata/project.json'),'utf8'));
+ assert.equal(released.configPages.find(row=>row.id===page).name,'指定页面助手验收');
+ assert.equal(released.yzProjectName,'示例项目');
+ assert.ok(f.state.requests.some(request=>request.path.endsWith('/helper/claim')&&request.body.supportsSinglePage===true));
+ assert.ok(f.state.requests.some(request=>request.path.endsWith('/helper/verify-ticket')&&request.body.configPageId===page));
+ assert.equal(f.state.requests.filter(request=>request.path.endsWith('/helper/approvals')).length,0);
+ await assert.rejects(stat(join(folder,'application-plan.json')),{code:'ENOENT'});
+});
+
 async function fingerprint(root) {
  const files = []; async function walk(path) { for (const item of await readdir(path, { withFileTypes: true })) { const full = join(path, item.name); if (item.isDirectory()) await walk(full); else files.push(full + ':' + createHash('sha256').update(await readFile(full)).digest('hex')); } } await walk(root); return files.sort().join('\n');
 }

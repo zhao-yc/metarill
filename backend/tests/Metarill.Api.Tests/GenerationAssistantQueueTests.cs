@@ -113,6 +113,70 @@ public sealed class GenerationAssistantQueueTests : IDisposable
     private static JsonElement Body(CallToolResult result) =>
         JsonSerializer.Deserialize<JsonElement>(Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
 
+    /// <summary>原工具、持久队列和短期票据必须对应同一份已回报的单页预览。</summary>
+    [Fact]
+    public async Task Mcp_single_page_requires_matching_preview_and_separate_application()
+    {
+        using var fixture = new PrincipalRealmFixture();
+        var metadata = new MetadataRepository(fixture.Store, fixture.Registry);
+        await metadata.SeedAsync(fixture.Registry.Demo);
+        var project = fixture.DemoProject;
+        var pageId = fixture.Registry.Demo.ConfigPages.Single().Id;
+        var identity = await fixture.Identity(project);
+        const long grantId = 77;
+        fixture.Add("sys_agent_grant", ("id", grantId), ("account_id", identity.Actor.AccountId),
+            ("project_id", long.Parse(project)), ("client_id", AgentOAuthService.ClientId), ("status", "approved"),
+            ("refresh_expires_at", DateTime.UtcNow.AddHours(1)));
+        var owner = new AssistantOwner(identity.Actor.AccountId, project);
+        var helper = owner with { GrantId = grantId };
+        var queue = Queue();
+        const string single = "generate-single-page";
+        queue.Bind(helper, new(binding, "Fixture.Assistant", new string('d', 64), "apply", [single, "sync-runtime"]));
+        var projects = new GenerationAssistantProjectRequests(queue, metadata, fixture.Registry, fixture.OAuth);
+        var context = new DefaultHttpContext();
+        context.Items[typeof(AuthenticatedIdentity)] = identity;
+        context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(identity, "web", null);
+        var accessor = new HttpContextAccessor { HttpContext = context };
+        var logger = NullLogger<ConfigurationMetadataMcpTools>.Instance;
+        var requestId = Guid.NewGuid().ToString("D");
+        var outside = Body(await ConfigurationMetadataMcpTools.GenerateJavaAll("1", binding, requestId, true, projects, accessor, logger, default));
+        Assert.Equal("YZP_FORBIDDEN", outside.GetProperty("error").GetProperty("code").GetString());
+        var queued = Body(await ConfigurationMetadataMcpTools.GenerateJavaAll(pageId, binding, requestId, true, projects, accessor, logger, default));
+        Assert.False(queued.GetProperty("ok").GetBoolean());
+        Assert.Equal(pageId, queued.GetProperty("data").GetProperty("configPageId").GetString());
+        Assert.Null(queue.Claim(helper, binding));
+
+        var work = Queue().PrepareClaim(helper, binding, supportsSinglePage: true).Work!;
+        Assert.Equal(requestId, work.RequestId);
+        Assert.Equal(3, work.Snapshot.SchemaVersion);
+        Assert.Equal(pageId, work.Snapshot.ConfigPageId);
+        Assert.Empty(queue.Approvals(helper, new(binding, work.Snapshot.MetadataSha256)));
+
+        var confirmed = new AssistantAuthorizeRequest(binding, Guid.NewGuid().ToString("D"), work.Snapshot.MetadataSha256,
+            [requestId], [single], new string('a', 64), pageId);
+        Assert.Throws<UnauthorizedAccessException>(() => queue.Authorize(helper, confirmed, work.Snapshot.MetadataSha256));
+        queue.Report(helper, new(binding, requestId, work.LeaseId, work.Snapshot.RequestSha256, "preview-ready",
+            confirmed.PlanSha256, [], 1, 1, 0, 5));
+        Assert.Throws<UnauthorizedAccessException>(() => queue.Authorize(helper, confirmed with { ConfigPageId = "1" }, work.Snapshot.MetadataSha256));
+        Assert.Throws<UnauthorizedAccessException>(() => queue.Authorize(helper, confirmed with { PlanSha256 = new string('b', 64) }, work.Snapshot.MetadataSha256));
+
+        var runtimeId = Guid.NewGuid().ToString("D");
+        await projects.EnqueueAsync(identity, runtimeId, binding, "sync-runtime", default);
+        Assert.Throws<UnauthorizedAccessException>(() => queue.Authorize(helper,
+            confirmed with { RequestIds = [requestId, runtimeId], Actions = [single, "sync-runtime"] }, work.Snapshot.MetadataSha256));
+        Assert.Equal(runtimeId, queue.Claim(helper, binding)!.RequestId);
+        var ticket = queue.Authorize(helper, confirmed, work.Snapshot.MetadataSha256);
+        Assert.Equal(pageId, Assert.Single(ticket.Approvals).ConfigPageId);
+        var verify = new AssistantTicketRequest(binding, ticket.GroupId, ticket.TicketSha256, ticket.PlanSha256, pageId);
+        Assert.Throws<UnauthorizedAccessException>(() => Queue().VerifyTicket(helper, verify with { ConfigPageId = null }, work.Snapshot.MetadataSha256));
+        Assert.Equal(ticket.TicketSha256, Queue().VerifyTicket(helper, verify, work.Snapshot.MetadataSha256).TicketSha256);
+        Queue().ReportApplication(helper, new(binding, ticket.GroupId, ticket.TicketSha256, ticket.PlanSha256, "applied", 2, 0, 5));
+        var applied = Body(await ConfigurationMetadataMcpTools.GetGenerationTaskStatus(requestId, projects, accessor, logger));
+        Assert.True(applied.GetProperty("ok").GetBoolean());
+        Assert.Equal(pageId, applied.GetProperty("data").GetProperty("configPageId").GetString());
+        Assert.False(queue.Get(owner, runtimeId).Applied);
+    }
+
     /// <summary>重启后同UUID仍指向原快照，claim重读同lease，不会创建第二份工作。</summary>
     [Fact]
     public void Restart_retains_binding_snapshot_and_exact_single_lease()

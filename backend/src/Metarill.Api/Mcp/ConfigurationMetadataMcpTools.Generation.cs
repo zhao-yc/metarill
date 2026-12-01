@@ -24,6 +24,21 @@ public sealed partial class ConfigurationMetadataMcpTools
         GenerationAssistantProjectRequests projects, IHttpContextAccessor http, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token) =>
         SubmitGeneration(projectId, bindingId, requestId, confirmed, "sync-runtime", projects, http, logger, token);
 
+    /// <summary>保留原工具和页面参数，单次只投递指定页面的 C# 和 Web 生成。</summary>
+    [McpServerTool(Name = "generateJavaAll", ReadOnly = false, Destructive = false),
+     Description("沿用原工具名，确认后生成当前项目指定页面的 C# 和 Web 代码。使用原任务编号核对应用结果。")]
+    public static Task<CallToolResult> GenerateJavaAll(string configPageId, string bindingId, string requestId, bool confirmed,
+        GenerationAssistantProjectRequests projects, IHttpContextAccessor http, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token) =>
+        RunGenerationTool(http, logger, async identity =>
+        {
+            _ = TableId(configPageId);
+            if (!confirmed) throw new BusinessRuleException("请先确认本次单页生成。");
+            _ = RequireGenerationId(bindingId);
+            _ = RequireGenerationId(requestId);
+            return GenerationReceipt(await projects.EnqueueAsync(identity, requestId, bindingId,
+                GenerationAssistantQueue.SinglePageAction, token, configPageId));
+        });
+
     /// <summary>只返回当前账号项目中仍获真实批准的绑定，不回显本机配置摘要或目录。</summary>
     [McpServerTool(Name = "listGenerationAssistantBindings", ReadOnly = true),
      Description("列出当前网页登录管理员可选的助手绑定、模式与允许应用的固定动作。")]
@@ -77,7 +92,7 @@ public sealed partial class ConfigurationMetadataMcpTools
         }
         catch (ArgumentException)
         {
-            return Failure("YZP_INVALID_ARGUMENT", "助手请求编号和绑定编号必须使用小写 UUID。", "correct_arguments");
+            return Failure("YZP_INVALID_ARGUMENT", "请核对页面标识和助手编号，助手编号须为小写 UUID。", "correct_arguments");
         }
         catch (BusinessRuleException error)
         {
@@ -104,7 +119,7 @@ public sealed partial class ConfigurationMetadataMcpTools
             message = task.Applied ? "本机助手已应用。" : "本机尚无已应用回执，请查看任务状态。",
             data = new
             {
-                task.RequestId, task.BindingId, task.ProjectId, task.Action, task.Status, task.Applied, task.Outcome,
+                task.RequestId, task.BindingId, task.ProjectId, task.Action, task.ConfigPageId, task.Status, task.Applied, task.Outcome,
                 task.CreatedAt, task.ExpiresAt,
                 preview = task.Preview is null ? null : new { task.Preview.RequiredActions, task.Preview.CreatedFiles,
                     task.Preview.ReplacedFiles, task.Preview.DeletedFiles, task.Preview.PreservedFiles, task.Preview.ErrorCode },

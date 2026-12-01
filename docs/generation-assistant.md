@@ -13,6 +13,8 @@ metarill-agent helper poll
 
 此默认绑定只有 `preview`，明确无法写入。若开发者希望原按钮应用到工程，绑定时必须明确选择 `--mode apply --allow-actions generate-project-config,sync-runtime,generate-all-page --confirm`。可以只允许其中一项或两项；未列入的动作没有源码写权限。该确认也仅允许对同一已批准本机事务执行原严格恢复，不能执行其他命令。
 
+单页 MCP `generateJavaAll` 使用 `generate-single-page` 策略。升级 Node 助手和固定 C# CLI 后，应用单页需在新绑定的 `--allow-actions` 中明确加入该动作。预览、短期票据与应用回执沿用同一页面及原计划。项目级按钮继续使用已有三项策略。
+
 target必须是三层归属验证通过的FullApplication；namespace从目标读取。target、可信源码、独立工作区必须互不包含，路径逐层拒绝链接。固定CLI/dotnet文件摘要每次执行前复核；生成器源码必须由开发者审阅。绑定不是框架签名、版本兼容证明或生产发布许可。
 
 绑定将API地址、真实account/project/grant、本机target/namespace、可信源码、固定CLI/dotnet、工作区、mode/allow-actions和摘要存入受保护profile。线上只注册bindingId、namespace、策略和不可逆摘要，永远不上传目录、token、连接或本机日志。原编号和策略不可改绑；更换工程/策略须使用新的明确授权profile和新binding，不能手工修改摘要放宽权限。
