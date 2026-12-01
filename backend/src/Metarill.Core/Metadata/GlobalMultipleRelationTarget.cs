@@ -141,7 +141,7 @@ public static class GlobalMultipleRelationTarget
         IsNonRedundantAccountPage(table,page,condition,checkbox,allowExact:false);
 
     /// <summary>精确字典的角色在原选择时校验，缓存只能使用可从业务行重算的账号条件。</summary>
-    private static bool IsNonRedundantAccountPage(TableMetadata table,PageMetadata page,FixedConditionPlan condition,bool checkbox,bool allowExact)=>
+    internal static bool IsNonRedundantAccountPage(TableMetadata table,PageMetadata page,FixedConditionPlan condition,bool checkbox,bool allowExact)=>
         table.IsRongyu==0&&IsPublishedMultiPage(table,page,checkbox,allowExact)&&condition.Variables.Count>0&&condition.Terms.All(term=>
             term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable)||
             term.Field!="yz_project_id"&&term is {Comparison:FixedConditionComparison.Equal,Values:[{Kind:FixedConditionValueKind.Variable} value]}&&

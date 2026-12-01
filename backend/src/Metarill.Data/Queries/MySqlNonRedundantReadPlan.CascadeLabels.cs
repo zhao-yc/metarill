@@ -382,7 +382,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>实际表级复选绑定决定静态字典是否还须执行控件附加条件。</summary>
     private static string? StoredGlobalCheckboxConditions(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
-        ColumnMetadata relation)=>relation.ControlKind=="MultiCheckBoxDatabase"&&table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)
+        ColumnMetadata relation)=>relation.ControlKind=="MultiCheckBoxDatabase"&&GlobalCrossTableTarget.Declared(table)
         ?DatabaseCheckboxDefinition.Parse(relation.ControlDetail).AdditionalStoredGlobalConditions(catalog,table,page):null;
 
     /// <summary>原发布元数据的页面 ID 可为精确整数或字符串。</summary>

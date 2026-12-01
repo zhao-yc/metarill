@@ -1210,6 +1210,17 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,accountField:accountField,
             exactType:exactType,globalSource:globalSource,additionalConditions:true);
 
+    /// <summary>非冗余精确复选字典同时保留发布联接、角色、控件常量及同行比较。</summary>
+    [Theory]
+    [InlineData(0,"int64",0,false,null,true,false)]
+    [InlineData(0,"string",2,true,"store_id",false,true)]
+    [InlineData(1,"int64",0,false,null,true,true)]
+    [InlineData(1,"string",2,true,"merchant_id",false,false)]
+    public Task Nonredundant_exact_checkbox_uses_additional_conditions(int mode,string projectType,int exactType,
+        bool projectScoped,string? accountField,bool globalSource,bool joinedCondition)=>
+        VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,targetStorage:0,accountField:accountField,
+            derivedName:joinedCondition,exactType:exactType,globalSource:globalSource,joinedCondition:joinedCondition,additionalConditions:true);
+
     /// <summary>非冗余精确字典的复选权限与冗余业务的两份名称副本共用实际发布页。</summary>
     [Theory]
     [InlineData("int64",0,false,null,false,true)]
@@ -1294,8 +1305,11 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             ]);
             catalog.ConfigPageColumns.Add(new(){Id="303990",ConfigPageId="30",ConfigColumnId="3990",YzProjectId="100",
                 IsShow=1,IsEdit=1,Extra=new(){["isSearch"]=JsonSerializer.SerializeToElement(1)}});
-            source.ControlDetail=JsonSerializer.Serialize(new {tableId="1",pageId="10",nameField="caption",
-                whereSql="status=17 AND priority>=2 AND segment=@formParameters.segment"});
+            var nameField=DatabaseCheckboxDefinition.Parse(source.ControlDetail).NameField;
+            // 重复声明的发布联接条件沿用字典查询，附加条件仅对物理列求值。
+            var whereSql="status=17 AND priority>=2 AND segment=@formParameters.segment";
+            if(joinedCondition)whereSql+=" AND global_target_name='字典甲'";
+            source.ControlDetail=JsonSerializer.Serialize(new {tableId="1",pageId="10",nameField,whereSql});
         }
         if(unfiltered)
         {
@@ -1368,6 +1382,11 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 Assert.Contains("FixedConditionPlan.Compile("+JsonSerializer.Serialize("priority>=2 AND segment=@formParameters.segment"),code);
                 Assert.Contains("[\"formParameters.segment\"]=entity.Segment",code);
                 if(mode==0)Assert.Contains("relationContext[\"segment\"]",code);
+                if(targetStorage==0)
+                {
+                    Assert.Contains("CheckboxCondition30_38.BindVariables",code);
+                    Assert.Contains("condition:condition,currentRead:locking",code);
+                }
             }
             if(exactType<0)
                 Assert.Equal(accountField is not null,code.Contains("CheckboxGlobalCondition30_38.BindAccount(actor)",StringComparison.Ordinal));
@@ -1441,8 +1460,8 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             }
             if(additionalConditions)
             {
-                Assert.Contains("`priority`",scope);
-                Assert.Contains("`segment`",scope);
+                Assert.Contains("`priority`",sql);
+                Assert.Contains("`segment`",sql);
             }
             Assert.Equal(!unfiltered,scope.Contains("`status`",StringComparison.Ordinal));
             Assert.Equal(projectScoped,scope.Contains("`yz_project_id`",StringComparison.Ordinal));
