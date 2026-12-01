@@ -28,13 +28,22 @@ public sealed class GenerationRequestController(HttpRuntimeAuthorization authori
         var identity = AgentRequestAuthentication.RequireWeb(HttpContext).Identity;
         authorization.RequireAdministrator();
         if (Request.Query.Count != 0 || Request.ContentLength > 0 || Request.Headers.TransferEncoding.Count != 0) throw new InvalidOperationException("生成入口不接受项目、路径、命令或请求参数，请使用当前授权项目。");
-        if (Header("X-Yzp-Agent-Confirm") != "true") throw new InvalidOperationException("请先确认本次原按钮动作。");
-        var requestId = Header("X-Yzp-Agent-Request-Id");
-        var binding = Header("X-Metarill-Assistant-Binding");
+        var (requestId, binding) = ReadConfirmation(Request);
         var task = await projects.EnqueueAsync(identity, requestId, binding, action, token);
         Response.Headers.CacheControl = "private, no-store";
         return R<AssistantTaskView>.Success(task);
     }
     /// <summary>固定头只允许唯一有界值，不从query选择身份、设备或本机目录。</summary>
-    private string Header(string name) { var values = Request.Headers[name]; if (values.Count != 1 || values[0] is not { Length: > 0 and <= 100 } value) throw new InvalidOperationException("生成助手确认头缺失或重复。"); return value; }
+    internal static (string RequestId, string Binding) ReadConfirmation(HttpRequest request)
+    {
+        string Header(string name)
+        {
+            var values = request.Headers[name];
+            if (values.Count != 1 || values[0] is not { Length: > 0 and <= 100 } value)
+                throw new InvalidOperationException("生成助手确认头缺失或重复。");
+            return value;
+        }
+        if (Header("X-Yzp-Agent-Confirm") != "true") throw new InvalidOperationException("请先确认本次原按钮动作。");
+        return (Header("X-Yzp-Agent-Request-Id"), Header("X-Metarill-Assistant-Binding"));
+    }
 }

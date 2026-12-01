@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import vm from 'node:vm'
 import { readFile } from 'node:fs/promises'
+import { getOriginalPageGenerationId } from '../common/generationAssistantBridge.js'
 
 const definitions = await Promise.all([
  ['平台', new URL('../common/yzp.js', import.meta.url)],
@@ -16,7 +17,7 @@ function fixture(source, session = '会话甲') {
  const uni = { getStorageSync: key => storage[key], showModal: value => dialogs.push(value),
   $emit: value => events.push(value), reLaunch: value => navigation.push(value.url) }
  const yzp = { request: value => requests.push(value), clearLoginStorage: clear, customButtonHandler() {} }
- const context = vm.createContext({ uni, yzp, clearLoginStorageWithWorkspaceSelection: clear })
+ const context = vm.createContext({ uni, yzp, clearLoginStorageWithWorkspaceSelection: clear, getOriginalPageGenerationId })
  vm.runInContext(source.replace(/^import[^\n]*\n/gm, '').replace(/export default yzp;?/, ''), context)
  const confirm = value => dialogs[0].success({ confirm: value })
  const respond = code => { const r = requests.at(-1); if (r.isCurrent()) r.success({ code }) }

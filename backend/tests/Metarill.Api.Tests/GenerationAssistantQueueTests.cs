@@ -6,11 +6,14 @@ using Metarill.Agent.Tests;
 using Metarill.Api.Controllers;
 using Metarill.Api.GenerationAssistant;
 using Metarill.Api.Mcp;
+using Metarill.Core.Persistence;
+using Metarill.Runtime.Compatibility;
 using Metarill.Runtime.Agent;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Protocol;
 using Metarill.Core.Metadata;
@@ -141,6 +144,39 @@ public sealed class GenerationAssistantQueueTests : IDisposable
         var requestId = Guid.NewGuid().ToString("D");
         var outside = Body(await ConfigurationMetadataMcpTools.GenerateJavaAll("1", binding, requestId, true, projects, accessor, logger, default));
         Assert.Equal("YZP_FORBIDDEN", outside.GetProperty("error").GetProperty("code").GetString());
+
+        // 原首页直调、详情中央按钮和 MCP 共用同一单页快照及原编号。
+        const string pageButtonId = "1675705392114606082";
+        fixture.Add("config_button", ("id", long.Parse(pageButtonId)), ("yz_project_id", long.Parse(fixture.PlatformProject)),
+            ("action_type", 1), ("config_page_id", 6191175925956608L), ("sql", "/admin/custom/config_page/generate_all"));
+        var auth = new HttpRuntimeAuthorization(accessor, fixture.Registry);
+        var execution = new InlineButtonGuard();
+        using var services = new ServiceCollection().AddSingleton(projects).BuildServiceProvider();
+        context.RequestServices = services;
+        var compatibility = new CompatibilityButtonBusiness(fixture.Store, auth, fixture.Registry, null!, execution);
+        var buttons = new OriginalBusinessButtonExecutor(null!, auth, services, null!, [], execution);
+        var controller = new CompatibilityButtonController(compatibility, buttons)
+        { ControllerContext = new ControllerContext { HttpContext = context } };
+        context.Request.QueryString = new QueryString("?id=" + pageId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.GeneratePage(default));
+        Assert.Empty(Directory.GetFiles(root, "task-*.json"));
+        context.Request.Headers["X-Yzp-Agent-Confirm"] = "true";
+        context.Request.Headers["X-Yzp-Agent-Request-Id"] = requestId;
+        context.Request.Headers["X-Metarill-Assistant-Binding"] = binding;
+        context.Request.QueryString = new QueryString("?id=" + pageId + "&projectId=1");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.GeneratePage(default));
+        context.Request.QueryString = new QueryString("?id=" + pageId);
+        var legacy = Assert.IsType<AssistantTaskView>((await controller.GeneratePage(default)).Data);
+        var central = Assert.IsType<AssistantTaskView>(Assert.IsType<Metarill.Core.Contracts.R<AssistantTaskView>>(
+            Assert.IsType<OkObjectResult>(await controller.Execute(new(pageButtonId, pageId), default)).Value).Data);
+        Assert.Equal(pageId, legacy.ConfigPageId);
+        Assert.Equal("queued", legacy.Status);
+        Assert.False(legacy.Applied);
+        Assert.Equal(legacy.RequestSha256, central.RequestSha256);
+        Assert.Equal(requestId, central.RequestId);
+        Assert.Equal("private, no-store", context.Response.Headers.CacheControl.ToString());
+        Assert.Single(Directory.GetFiles(root, "task-*.json"));
+
         var queued = Body(await ConfigurationMetadataMcpTools.GenerateJavaAll(pageId, binding, requestId, true, projects, accessor, logger, default));
         Assert.False(queued.GetProperty("ok").GetBoolean());
         Assert.Equal(pageId, queued.GetProperty("data").GetProperty("configPageId").GetString());
@@ -175,6 +211,12 @@ public sealed class GenerationAssistantQueueTests : IDisposable
         Assert.True(applied.GetProperty("ok").GetBoolean());
         Assert.Equal(pageId, applied.GetProperty("data").GetProperty("configPageId").GetString());
         Assert.False(queue.Get(owner, runtimeId).Applied);
+    }
+
+    /// <summary>模拟已取得按钮互斥，完整执行仓储、授权、快照及持久队列。</summary>
+    private sealed class InlineButtonGuard : IBusinessButtonExecutionGuard
+    {
+        public Task<T> ExecuteAsync<T>(string projectId, string buttonId, Func<Task<T>> action, CancellationToken token) => action();
     }
 
     /// <summary>重启后同UUID仍指向原快照，claim重读同lease，不会创建第二份工作。</summary>

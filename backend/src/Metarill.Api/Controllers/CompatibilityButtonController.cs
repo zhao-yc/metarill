@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Metarill.Api.GenerationAssistant;
 using Metarill.Core.Contracts;
 using Metarill.Runtime;
 using Metarill.Runtime.Compatibility;
@@ -36,7 +37,14 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
             return Ok(R<string>.Success(await business.ClearControlDetailAsync(request.EntityId, candidates, cancellationToken)));
         }
         if(buttons.IsRegistered(request.ButtonId))return await buttons.ExecuteAsync(new(request.ButtonId,request.EntityId,request.Entity,request.VisibleScheme,request.VisibleRuleJson),HttpContext,cancellationToken);
-        return Ok(R<CompatibilityButtonResult>.Success(await business.ExecuteAsync(request.ButtonId,request.EntityId,cancellationToken)));
+        var result = await business.ExecuteAsync(request.ButtonId, request.EntityId, cancellationToken);
+        if (result.GenerationPageId is { } pageId)
+        {
+            var identity = AgentRequestAuthentication.RequireWeb(HttpContext).Identity;
+            var confirmation = GenerationRequestController.ReadConfirmation(Request);
+            return Ok(await EnqueuePage(identity, confirmation, pageId, cancellationToken));
+        }
+        return Ok(R<CompatibilityButtonResult>.Success(result));
     }
 
     // 首页沿用这些直调入口；具体动作仍必须由数据库按钮及服务端白名单共同确认。
@@ -46,6 +54,40 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
     [HttpPost("api/admin/custom/config_column/{operation}")]
     [HttpPost("api/admin/custom/index/init_database")]
     public async Task<R<CompatibilityButtonResult>> Legacy(CancellationToken cancellationToken)
+    {
+        var id = await ReadLegacyId(cancellationToken);
+        var route = Request.Path.Value![4..]; // 固定移除 /api，不能由请求体传入动作地址。
+        return R<CompatibilityButtonResult>.Success(await business.ExecuteLegacyAsync(route, id, cancellationToken));
+    }
+
+    /// <summary>首页旧按钮沿原 POST 入口处理所选页面，绑定和回读沿用在线助手。</summary>
+    [HttpPost("api/admin/custom/config_page/generate_all"), RequestSizeLimit(4096)]
+    public async Task<R<AssistantTaskView>> GeneratePage(CancellationToken cancellationToken)
+    {
+        var identity = AgentRequestAuthentication.RequireWeb(HttpContext).Identity;
+        if (!identity.Actor.IsAdministrator || identity.GrantId is not null || identity.SessionId <= 0)
+            throw new UnauthorizedAccessException("单页生成需要真实网页登录管理员。");
+        var confirmation = GenerationRequestController.ReadConfirmation(Request);
+        if (Request.Query.Keys.Any(key => key != "id")) throw new InvalidOperationException("生成代码入口只接受页面标识。");
+        var id = await ReadLegacyId(cancellationToken);
+        var result = await business.ExecuteLegacyAsync("/admin/custom/config_page/generate_all", id, cancellationToken);
+        var pageId = result.GenerationPageId ?? throw new InvalidOperationException("原单页生成按钮配置已变化。");
+        return await EnqueuePage(identity, confirmation, pageId, cancellationToken);
+    }
+
+    /// <summary>只传真实配置页、点击请求号及已批准绑定，生成助手负责冻结项目快照。</summary>
+    private async Task<R<AssistantTaskView>> EnqueuePage(AuthenticatedIdentity identity,
+        (string RequestId, string Binding) confirmation, string pageId, CancellationToken token)
+    {
+        var projects = HttpContext.RequestServices.GetRequiredService<GenerationAssistantProjectRequests>();
+        var task = await projects.EnqueueAsync(identity, confirmation.RequestId, confirmation.Binding,
+            GenerationAssistantQueue.SinglePageAction, token, pageId);
+        Response.Headers.CacheControl = "private, no-store";
+        return R<AssistantTaskView>.Success(task);
+    }
+
+    /// <summary>旧 query、表单和 JSON 只解析对象 ID，保持原按钮输入约定。</summary>
+    private async Task<string> ReadLegacyId(CancellationToken cancellationToken)
     {
         var id = Request.Query["id"].ToString();
         if (Request.HasFormContentType)
@@ -58,11 +100,12 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
         else if (Request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) == true)
         {
             using var json = await JsonDocument.ParseAsync(Request.Body, cancellationToken: cancellationToken);
-            if (json.RootElement.ValueKind != JsonValueKind.Object || json.RootElement.EnumerateObject().Any(p => p.Name != "id")) throw new InvalidOperationException("按钮别名只接受 id。");
+            if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                json.RootElement.EnumerateObject().Any(p => p.Name != "id") || json.RootElement.EnumerateObject().Count() > 1)
+                throw new InvalidOperationException("按钮别名只接受唯一 id。");
             if (json.RootElement.TryGetProperty("id", out var field)) id = SelectId(id, field.ValueKind == JsonValueKind.String ? field.GetString() ?? "" : field.GetRawText());
         }
-        var route = Request.Path.Value![4..]; // 固定移除 /api，不能由请求体传入动作地址。
-        return R<CompatibilityButtonResult>.Success(await business.ExecuteLegacyAsync(route, id, cancellationToken));
+        return id;
     }
 
     /// <summary>原初始化别名使用与中央按钮相同的唯一ID解析、真实Web身份及跨库领域事务。</summary>

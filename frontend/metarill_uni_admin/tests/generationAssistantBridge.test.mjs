@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import {readFile} from 'node:fs/promises'
-import {createGenerationAssistantBridge,generationAssistantActions} from '../common/generationAssistantBridge.js'
+import {createGenerationAssistantBridge,generationAssistantActions,getOriginalPageGenerationId} from '../common/generationAssistantBridge.js'
 
 const binding='11111111-1111-4111-8111-111111111111', id='22222222-2222-4222-8222-222222222222'
 const turn=async()=>{for(let i=0;i<8;i++) await Promise.resolve()}
@@ -15,7 +15,7 @@ function fixture(mode='apply') {
  const yzp={request:value=>requests.push(value),showErrorModal:value=>errors.push(value)}
  const options={uni,yzp,projectId:'777',isCurrent:()=>current,schedule:callback=>{timers.push(callback);return timers.length},cancelSchedule:()=>{},newRequestId:()=>id}
  const helper=createGenerationAssistantBridge(options)
- return {storage,requests,dialogs,errors,toasts,timers,uni,yzp,options,helper,leave:()=>current=false,bindings:()=>requests.at(-1).success({code:200,data:[{bindingId:binding,projectId:'777',rootNamespace:'Example.Assistant',mode,allowedActions:mode==='apply'?Object.keys(generationAssistantActions):[]} ]})}
+ return {storage,requests,dialogs,errors,toasts,timers,uni,yzp,options,helper,leave:()=>current=false,bindings:()=>requests.at(-1).success({code:200,data:[{bindingId:binding,projectId:'777',rootNamespace:'Example.Assistant',mode,allowedActions:mode==='apply'?[...Object.keys(generationAssistantActions),'generate-single-page']:[]} ]})}
 }
 
 test('原三个按钮保留原确认和各自GET，仅应用回执显示完成',async()=>{
@@ -70,4 +70,56 @@ test('首页在HBuilderX按需API编译后仍可恢复和投递原按钮',async(
   f.requests.at(-1).success({code:200,data:view(action,'applied')});await turn()
   assert.equal(f.errors.length,0);assert.equal(f.toasts.filter(item=>item.icon==='success').length,1)
  }
+})
+
+test('原首页和详情的生成代码请求按点击页面投递，应用前不显示成功',async()=>{
+ const source=await readFile(new URL('../common/yzp.js',import.meta.url),'utf8')
+ const page='9007199254740993'
+ for(const original of [
+  {method:'POST',url:'/admin/custom/config_page/generate_all?id='+page},
+  {method:'POST',url:'/admin/sys/config_button/execute',data:{buttonId:'1675705392114606082',entityId:page,entity:{id:'2'}}}
+ ]) {
+  const f=fixture()
+  const yzp={...f.yzp,customButtonHandler:()=>assert.fail('助手任务不能交给通用成功回调')}
+  vm.runInNewContext(source.replace(/^import .*;?\s*$/gm,'').replace('export default yzp',''),{
+   yzp,uni:f.uni,clearLoginStorageWithWorkspaceSelection(){},getOriginalPageGenerationId,
+   createGenerationAssistantBridge:options=>createGenerationAssistantBridge({
+    ...options,schedule:f.options.schedule,cancelSchedule:f.options.cancelSchedule,newRequestId:()=>id
+   })
+  })
+  assert.equal(getOriginalPageGenerationId(original),page)
+  yzp.request(original)
+  assert.equal(f.requests[0].url,'/admin/sys/generation-assistant/bindings')
+  if(original.data)original.data.entityId='42'
+  f.bindings(); await turn()
+  const submitted=f.requests.at(-1)
+  assert.equal(submitted.url,original.url)
+  assert.equal(submitted.method,'POST')
+  assert.equal(submitted.header['X-Yzp-Agent-Request-Id'],id)
+  if(original.data)assert.deepEqual(submitted.data,{buttonId:'1675705392114606082',entityId:page})
+  submitted.success({code:200,data:view('generate-single-page','queued',{configPageId:page})})
+  await turn()
+  assert.equal(f.toasts.some(item=>item.icon==='success'),false)
+  f.timers.shift()(); await turn()
+  assert.equal(f.requests.at(-1).url,'/admin/sys/generation-assistant/requests/'+id)
+  f.requests.at(-1).success({code:200,data:view('generate-single-page','applied',{configPageId:page})})
+  await turn()
+  assert.equal(f.toasts.filter(item=>item.icon==='success').length,1)
+ }
+})
+
+test('单页响应丢失保留原页和请求号，恢复时拒绝错误页面回执',async()=>{
+ const f=fixture(), page='9007199254740993'
+ f.helper.start('generate-single-page',{method:'POST',url:'/admin/custom/config_page/generate_all?id='+page})
+ f.bindings(); await turn(); f.requests.at(-1).fail(); await turn()
+ assert.equal(f.storage['metarill-generation-pending-v1'][0].configPageId,page)
+ assert.equal(f.requests.at(-1).url,'/admin/sys/generation-assistant/requests/'+id)
+ f.helper.stop()
+ const resumed=createGenerationAssistantBridge(f.options)
+ resumed.resume(task=>task.action==='generate-single-page'); await turn()
+ assert.equal(f.requests.filter(item=>item.method==='POST').length,1)
+ f.requests.at(-1).success({code:200,data:view('generate-single-page','applied',{configPageId:'42'})})
+ await turn()
+ assert.equal(f.toasts.some(item=>item.icon==='success'),false)
+ assert.match(f.errors.at(-1),/回执与当前任务不一致/)
 })
