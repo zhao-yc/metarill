@@ -18,7 +18,7 @@ function exported(name, symbol, globals = {}) {
 }
 
 /** 原完整template由Vue编译并挂载；uni组件仅替换底层渲染宿主。 */
-function fixture(page, props = {}) {
+function fixture(page, props = {}, isPc = true) {
  const requests = [], events = [], dialogs = [], subscriptions = new Map(), navigations = []
  const uni = { getStorageSync: key => key === 'loginStateId' ? '真实测试会话' : {}, $on(name,fn) { if(!subscriptions.has(name))subscriptions.set(name,new Set());subscriptions.get(name).add(fn) }, $off(name,fn) {subscriptions.get(name)?.delete(fn)}, $emit: (...args)=>events.push(args), showModal: value=>dialogs.push(value), navigateTo: value=>navigations.push(value), stopPullDownRefresh() {} }
  const yzp = { request(options){const request={options,aborted:false};requests.push(request);return{abort(){request.aborted=true}}}, hasPagePermission(){return true}, refreshCurrentPermissions(success){success()}, back(){}, showDetailPageSuccessToast(){}, hasButtonPermission(){return true} }
@@ -28,7 +28,8 @@ function fixture(page, props = {}) {
  const createSelectionPageMixin=exported('selectionPageMixin.js','createSelectionPageMixin',{uni,yzp})
  const createOriginalSelectionPageMixin=exported('originalSelectionPageMixin.js','createOriginalSelectionPageMixin',{uni,createSelectionPageMixin})
  const imports={'@/common/yzp_runtime/originalListOptionsMixin':{createOriginalListOptionsMixin},'@/common/utils':utils,'@/common/project':{},'@/common/yzp_runtime/yzp-runtime':yzp,'@/common/yzp_runtime/menuRuntime':{menuBoolean:v=>v===true||v==='true'},'@/common/yzp_runtime/listPageRuntime':{createListPageMixin},'@/common/yzp_runtime/originalSelectionPageMixin':{createOriginalSelectionPageMixin}}
- const source=readFileSync(path.join(output,`frontend/pages/yzp/customer-list-${page}.vue`),'utf8'), {descriptor,errors}=parse(source)
+ const sourcePath=path.isAbsolute(page)?page:path.join(output,`frontend/pages/yzp/customer-list-${page}.vue`)
+ const source=readFileSync(sourcePath,'utf8'), {descriptor,errors}=parse(source)
  assert.deepEqual(errors,[])
  const template=compile(descriptor.template.content,{mode:'function',onError:error=>{throw error}})
  let script=descriptor.script.content.replace(/import\s+(.+?)\s+from\s+(['"])([^'"]+)\2\s*;/g,(_,name,q,id)=>`const ${name}=imports[${JSON.stringify(id)}]||{};`).replace('export default','return')
@@ -38,12 +39,13 @@ function fixture(page, props = {}) {
  const renderer=Vue.createRenderer({createElement:tag=>element(tag),createText:text=>element('#text',text),createComment:text=>element('#comment',text),setElementText(node,text){node.text=text;node.children=[]},setText(node,text){node.text=text},patchProp(node,key,previous,value){node.props[key]=value},insert(node,parent,anchor){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);const i=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(i<0?parent.children.length:i,0,node);node.parent=parent},remove(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);node.parent=null},parentNode:node=>node.parent,nextSibling:node=>node.parent?.children[node.parent.children.indexOf(node)+1]||null})
  const app=renderer.createApp(component,props);app.config.warnHandler=message=>{if(!message.includes('Property undefined')&&!message.includes('Failed to resolve component')&&!message.includes('is not defined on instance'))throw new Error(message)}
  app.component('yzp-popup',{setup(props,{slots,expose}){expose({open(){},close(){}});return()=>Vue.h('yzp-popup',{},slots.default?.())}});
- app.config.globalProperties.$deviceInfo={is_pc:true};app.config.globalProperties.$yzp=yzp
+ app.config.globalProperties.$deviceInfo={is_pc:isPc};app.config.globalProperties.$yzp=yzp
  const host=element('root'),vm=app.mount(host)
  return{vm,app,requests,events,dialogs,navigations,host,source}
 }
-const success=(request,data)=>{request.options.success({code:200,data});request.options.complete?.()}
+const success=(request,data)=>{request.options.success({code:200,data,map:{}});request.options.complete?.()}
 const pageRequests=f=>f.requests.filter(r=>r.options.url.endsWith('/page'))
+const findElement=(node,match)=>match(node)?node:node.children.map(child=>findElement(child,match)).find(Boolean)
 
 const normal=fixture('101')
 try{
@@ -62,6 +64,24 @@ try{
  normal.vm.selectThis({id:longId,name:'原选择'});await Vue.nextTick()
  console.log('通过：原完整Vue模板编译挂载、冻结筛选、PC翻页、取消排序与原详情导航')
 }finally{normal.app.unmount()}
+
+// 从移动模板挂载后点击实际行，验证上层选择弹窗收到原记录。
+async function verifyMobileSelection(page, record) {
+ const single=fixture(page,{onOnPopSelect:row=>single.events.push(['onPopSelect',row])},false)
+ try {
+  success(pageRequests(single)[0],{records:[record],total:1,pages:1});await Vue.nextTick()
+  const mobile=findElement(single.host,node=>node.props.class==='list-page-mobile')
+  assert.ok(mobile)
+  const row=findElement(mobile,node=>node.tag==='uni-list-item'||['yz-row','yz-row3'].includes(node.props.class))
+  assert.equal(typeof row?.props.onClick,'function','原移动单选行必须可点击')
+  row.props.onClick()
+  assert.deepEqual(plain(single.events.filter(event=>event[0]==='onPopSelect')),[['onPopSelect',record]])
+  assert.deepEqual(single.navigations,[])
+ }finally{single.app.unmount()}
+}
+await verifyMobileSelection('103',{id:longId,name:'移动单选'})
+const platformPage=path.join(root,'frontend/metarill_uni_admin/pages/yzp/config_page-list-1869016706289577986.vue')
+await verifyMobileSelection(platformPage,{id:longId,name:'移动选择配置页'})
 
 const selected=fixture('102',{selectedIds:[longId],selectedNames:['过期名称'],onOnPopSelect:rows=>selected.events.push(['onPopSelect',rows])})
 try{

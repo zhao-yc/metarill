@@ -38,6 +38,8 @@ internal static partial class OriginalUniappListRenderer
         var nav = child || kind != 0 ? "" : "<uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar :border=\"false\" title=\"" + Html(page.Source.Name) + "\"></uni-nav-bar>";
         var mobileNav = child || kind != 0 ? "" : nav.Replace("></uni-nav-bar>", (Flag(page.Source.Extra, "isSearch", filter.Count > 0) ? " rightText=\"筛选\" @clickRight=\"openFilterPopup('bottom')\"" : "") + "></uni-nav-bar>");
         var section = child || kind != 0;
+        // 原单选页在移动端点整行即回填，复用桌面选择按钮发出的事件。
+        var mobileRowAction = kind == 1 || menuPicker ? " @click='selectThis(item)'" : emitsDetail ? " @click='toDetail(item.id)'" : "";
         var data = new StringBuilder().Append("page_sn:").Append(J(page.Source.Id)).Append(',')
             .Append("page_is_new:").Append(B(page.Source.IsNew == 1)).Append(',')
             .Append("page_is_update:").Append(B(ChildrenCompilation.CanUpdate(page))).Append(',')
@@ -63,8 +65,8 @@ internal static partial class OriginalUniappListRenderer
             ["list_main"] = desktop,
             ["mobile_list"] = Template("original-list-mobile-" + layout + ".vue.tpl")
                 .Replace("##list_columns##", mobile, StringComparison.Ordinal)
-                .Replace("##row_clickable##", emitsDetail || menuPicker ? " clickable" : "", StringComparison.Ordinal)
-                .Replace("##row_detail_click##", menuPicker ? " @click='selectThis(item)'" : emitsDetail ? " @click='toDetail(item.id)'" : "", StringComparison.Ordinal),
+                .Replace("##row_clickable##", mobileRowAction.Length > 0 ? " clickable" : "", StringComparison.Ordinal)
+                .Replace("##row_detail_click##", mobileRowAction, StringComparison.Ordinal),
             ["multi_select_buttons"] = selection ? "<view class=\"multi-select-page-buttons\"><button size=\"mini\" @click=\"toggleSelectedOnly\">{{ showSelectedOnly ? '查看全部' : '仅看已选' }}</button><button type=\"primary\" size=\"mini\" @click=\"sureSelect\">选好了（{{ selectedList.length }}）</button><button size=\"mini\" @click=\"sureClose\">关闭</button></view>" : "",
             ["child_detail_popup"] = canPopup ? Popup(page, detail) : "",
             ["script_top"] = ScriptTop(model, table, page, detail, canPopup || listEdit, selection, child, filter.OptionFields, filter.RemoteOptions, filter.CheckboxOptions),

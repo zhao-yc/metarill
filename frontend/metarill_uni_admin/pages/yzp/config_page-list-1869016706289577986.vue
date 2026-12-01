@@ -58,7 +58,7 @@
           <view class="filter-btn" @click="openFilterPopup('bottom')" v-if="page_is_filter">筛选</view>
       </view>-->
       <uni-list>
-        <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
+        <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='selectThis(item)'>
           <template v-slot:body>
             <view class='row'>
               <view class='row-item'><text>id</text><text >{{item.id}}</text></view><view class='row-item'><text>后台类型</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view><view class='row-item'><text>名称</text><text class='list-column-important'>{{item.name}}</text></view><view class='row-item'><text>Where</text><text >{{item.whereSql}}</text></view><view class='row-item'><text>精确数据管理匹配字段</text><text >{{item.exactDataManageMatchField}}</text></view><view class='row-item'><text>页面类型</text>{{item.typeShow}}</view>

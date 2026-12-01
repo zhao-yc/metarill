@@ -63,15 +63,21 @@ public sealed class OriginalUniappListTests
         Assert.Throws<InvalidOperationException>(()=>Metarill.Core.Metadata.MetadataValidation.Validate(catalog));
     }
 
-    /// <summary>同一页配置生成普通与多选两页；两页仍使用原字段与原可视操作。</summary>
+    /// <summary>从相同字段生成普通、单选与多选列表，区分各自的原行操作。</summary>
     private static MetadataCatalog Catalog(int layout)
     {
         var catalog=GeneratorTests.Catalog();catalog.ConfigPages[0].Extra["isUpdate"]=JsonSerializer.SerializeToElement(0);catalog.ConfigPages[0].Extra["mobileListPageStyleType"]=JsonSerializer.SerializeToElement(layout);
         var selection=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(catalog.ConfigPages[0]))!;selection.Id="102";selection.IsNew=0;selection.Extra["type"]=JsonSerializer.SerializeToElement(2);
+        var single=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(selection))!;single.Id="103";single.Extra["type"]=JsonSerializer.SerializeToElement(1);
         catalog.ConfigColumns.Add(new() { Id="billing",ConfigTableId="1",ColumnName="billing_month",LogicalType="datetime",ControlKind="month",Name="账单月" });
         catalog.ConfigPageColumns.Add(new() { Id="billing-field",ConfigPageId="101",ConfigColumnId="billing",Extra=new(){["isSearch"]=JsonSerializer.SerializeToElement(1)} });
-        catalog.ConfigPages.Add(selection);
-        foreach(var field in catalog.ConfigPageColumns.ToArray()){var copy=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;copy.Id+="s";copy.ConfigPageId="102";catalog.ConfigPageColumns.Add(copy);}
+        catalog.ConfigPages.AddRange([selection,single]);
+        foreach(var field in catalog.ConfigPageColumns.ToArray())
+        foreach(var page in new[]{selection,single})
+        {
+            var copy=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+            copy.Id+=page.Id;copy.ConfigPageId=page.Id;catalog.ConfigPageColumns.Add(copy);
+        }
         return catalog;
     }
     private static async Task Probe(string output,[CallerFilePath]string source="")
