@@ -1,4 +1,7 @@
 using System.IO.Compression;
+using System.Globalization;
+using System.Text.Json.Serialization;
+using Metarill.Runtime.Agent;
 using Metarill.Core.Contracts;
 using Metarill.Data.Schema;
 using Metarill.Generation;
@@ -11,6 +14,10 @@ using Microsoft.AspNetCore.Mvc;
 namespace Metarill.Api.Controllers;
 public sealed record SchemaPreviewRequest(string ProjectId,string? TableId);
 public sealed record SchemaApplyRequest(string ProjectId,SchemaChangePlan Plan);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SchemaOperationPreviewRequest(string ProjectId, string Operation, string ObjectId);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SchemaOperationApplyRequest(string ProjectId, string Operation, string ObjectId, string PlanId, string Confirmation);
 public sealed record GenerateRequest(string ProjectId,string? RootNamespace);
 [ApiController,Route("api/admin/sys/database")]
 public sealed class DatabaseController(MetadataRepository metadata,HttpRuntimeAuthorization authorization,ProjectSchemaService schemas,ProjectPhysicalModels physicalModels):ControllerBase
@@ -33,6 +40,51 @@ public sealed class DatabaseController(MetadataRepository metadata,HttpRuntimeAu
     }
     [HttpPost("apply")]public async Task<R<SchemaApplyResult>> Apply(SchemaApplyRequest request,CancellationToken cancellationToken)
     {authorization.RequireAdministrator();return R<SchemaApplyResult>.Success(await Resolve(request.ProjectId).ApplyAsync(request.Plan,cancellationToken));}
+
+    /// <summary>从原按钮选中的配置生成只读计划，SQL 和数据库目标由服务端推导。</summary>
+    [HttpPost("operation/preview"), RequestSizeLimit(4096)]
+    public async Task<R<SchemaOperationPreview>> PreviewOperation(SchemaOperationPreviewRequest request, CancellationToken token)
+    {
+        var scope = RequireOperation(request.ProjectId, request.Operation, request.ObjectId);
+        var catalog = await metadata.LoadProjectAsync(scope.ProjectId, token);
+        var preview = await Resolve(scope.ProjectId).PreviewOperationAsync(scope, catalog, token);
+        return R<SchemaOperationPreview>.Success(preview);
+    }
+
+    /// <summary>确认只领取同一网页登录会话的原计划，执行前重新核对当前对象定义。</summary>
+    [HttpPost("operation/apply"), RequestSizeLimit(4096)]
+    public async Task<R<SchemaApplyResult>> ApplyOperation(SchemaOperationApplyRequest request, CancellationToken token)
+    {
+        var scope = RequireOperation(request.ProjectId, request.Operation, request.ObjectId);
+        if (!Guid.TryParseExact(request.PlanId, "N", out var id) || id == Guid.Empty || request.PlanId != id.ToString("N") ||
+            request.Confirmation is not { Length: 64 } || request.Confirmation.Any(c => c is not (>= '0' and <= '9' or >= 'A' and <= 'F')))
+            throw new InvalidOperationException("确认执行需要原计划编号和确认摘要。");
+        var catalog = await metadata.LoadProjectAsync(scope.ProjectId, token);
+        var result = await Resolve(scope.ProjectId).ApplyOperationAsync(scope, catalog, request.PlanId, request.Confirmation, token);
+        return R<SchemaApplyResult>.Success(result);
+    }
+
+    /// <summary>网页会话只可在当前项目内使用明确的表或字段配置标识。</summary>
+    private SchemaOperationScope RequireOperation(string projectId, string operation, string objectId)
+    {
+        var identity = AgentRequestAuthentication.RequireWeb(HttpContext).Identity;
+        var actor = identity.Actor;
+        if (!actor.IsAdministrator || projectId != actor.ProjectId || identity.GrantId is not null || identity.SessionId <= 0)
+            throw new UnauthorizedAccessException("需要当前项目的网页登录会话。");
+        if (!long.TryParse(objectId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0 ||
+            objectId != id.ToString(CultureInfo.InvariantCulture))
+            throw new InvalidOperationException("结构操作的配置标识无效。");
+        var kind = operation switch
+        {
+            "createTable" => SchemaOperationKind.CreateTable,
+            "dropTable" => SchemaOperationKind.DropTable,
+            "addColumn" => SchemaOperationKind.AddColumn,
+            "modifyColumn" => SchemaOperationKind.ModifyColumn,
+            "dropColumn" => SchemaOperationKind.DropColumn,
+            _ => throw new InvalidOperationException("结构操作类型无效。")
+        };
+        return new(actor.ProjectId, actor.AccountId, identity.SessionId, kind, objectId);
+    }
 }
 [ApiController,Route("api/admin/sys/generation")]
 public sealed class GenerationController(MetadataRepository metadata,ApplicationPackager packager,MetadataRegistry registry,HttpRuntimeAuthorization authorization):ControllerBase

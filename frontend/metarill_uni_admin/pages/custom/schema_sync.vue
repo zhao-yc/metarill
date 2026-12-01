@@ -1,7 +1,7 @@
 <template>
  <view class="schema-sync">
   <text class="heading">数据库结构预览</text>
-  <text class="note">项目：{{projectId}}　范围：{{tableId || '全部受管表'}}。先预览，再确认执行，完成后重新读取数据库核验。</text>
+  <text class="note">项目：{{projectId}}　范围：{{scopeText}}。先预览，再确认执行，完成后重新读取数据库核验。</text>
   <view class="actions"><button size="mini" :disabled="busy" @click="preview">重新预览</button><button size="mini" type="primary" :disabled="!canApply" @click="apply">确认执行此计划</button></view>
   <text v-if="busy" class="note">{{phaseText}}</text>
   <text v-if="state.message" class="note">{{state.message}}</text><text v-if="state.error" class="error">{{state.error}}</text>
@@ -17,10 +17,12 @@
 <script>
 import yzp from '@/common/yzp_runtime/yzp-runtime'
 import { createSchemaSyncWorkbench } from '@/common/schemaSyncWorkbench'
+const operationLabels = {createTable:'创建表',dropTable:'删除表',addColumn:'新增列',modifyColumn:'修改列',dropColumn:'删除列'}
 /** 仅提供预览、明确确认及执行后核验；不修改原计划，也不触发循环结构同步。 */
 export default {
- data() { return { projectId:'', tableId:'', state:{phase:'idle',plan:null,journal:null,verification:null,message:'',error:''} } },
+ data() { return { projectId:'', tableId:'', operation:'', objectId:'', state:{phase:'idle',plan:null,journal:null,verification:null,message:'',error:''} } },
  computed:{
+  scopeText() { return this.operation ? (operationLabels[this.operation] || '定向结构操作') + ' · ' + this.objectId : this.tableId || '全部受管表' },
   busy() { return ['previewing','confirming','applying','verifying'].includes(this.state.phase) },
   canApply() { return this.state.phase==='ready' && this.state.plan && this.state.plan.changes.length>0 },
   phaseText() { return {previewing:'正在读取结构差异…',confirming:'请确认执行…',applying:'正在执行计划，请勿重复操作…',verifying:'正在重新读取数据库核验…'}[this.state.phase] || '' },
@@ -30,11 +32,12 @@ export default {
   const context = () => JSON.stringify([uni.getStorageSync('loginStateId'),uni.getStorageSync('sysParams')])
   const original = context(), params=uni.getStorageSync('sysParams') || {}
   this.projectId=String(options.projectId || params.yzProjectId || ''); this.tableId=String(options.tableId || '')
+  this.operation=String(options.operation || ''); this.objectId=String(options.objectId || '')
   if(this.projectId!==String(params.yzProjectId || '')) { this.state.error='当前项目已变化，请从当前项目重新打开结构预览。';return }
   try {
-   this.workbench=createSchemaSyncWorkbench({projectId:this.projectId,tableId:this.tableId,isCurrent:()=>context()===original,
+   this.workbench=createSchemaSyncWorkbench({projectId:this.projectId,tableId:this.tableId,operation:this.operation,objectId:this.objectId,isCurrent:()=>context()===original,
     request:(url,data)=>new Promise((resolve,reject)=>yzp.request({url,data,method:'POST',sendSessionId:true,showError:false,isCurrent:()=>context()===original,success:resolve,fail:()=>reject(new Error('网络请求失败，执行结果可能未知'))})),
-    confirm:plan=>new Promise(resolve=>uni.showModal({title:'确认执行数据库结构计划',content:'目标：'+plan.provider+' / '+plan.database+'，共 '+plan.changes.length+' 项变更。MySQL DDL 可能部分生效，执行失败后须根据记录重新预览。',success:result=>resolve(result.confirm===true),fail:()=>resolve(false)})),
+    confirm:plan=>new Promise(resolve=>uni.showModal({title:'确认执行数据库结构计划',content:'目标：'+plan.provider+' / '+plan.database+'，共 '+plan.changes.length+' 项变更。'+(this.operation==='dropTable'||this.operation==='dropColumn'?'确认后将删除预览列出的结构及数据。':'')+'MySQL DDL 可能部分生效，执行失败后须根据记录重新预览。',success:result=>resolve(result.confirm===true),fail:()=>resolve(false)})),
     onChange:state=>{this.state=state}})
    this.preview()
   } catch(error) { this.state.error=error.message }

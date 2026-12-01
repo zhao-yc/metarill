@@ -49,3 +49,41 @@ test('执行中的预览/重复点击被隔离，核验有差异必须显式重�
  await workbench.preview();const applying=workbench.apply();await Promise.resolve();await workbench.preview();await workbench.apply();finish(ok(journal));await applying
  assert.equal(calls.length,3);assert.equal(workbench.getState().phase,'error');await workbench.apply();assert.equal(calls.length,3)
 })
+
+test('定向删除只确认所选字段的原计划，执行后按相同范围核验',async()=>{
+ const requests=[]
+ const scope={projectId:'777',operation:'dropColumn',objectId:'9007199254740993'}
+ const drop={...plan,id:'8'.repeat(32),changes:[{kind:'dropColumn',table:'test',column:'name',sql:'ALTER TABLE test DROP COLUMN name'}]}
+ const confirmation='0A'.repeat(32)
+ const workbench=createSchemaSyncWorkbench({...scope,tableId:'888',
+  confirm:async shown=>{shown.id='9'.repeat(32);shown.changes[0].sql='展示副本';return true},
+  request:async(url,body)=>{
+   requests.push({url,body:copy(body)})
+   if(url.endsWith('/apply'))return ok({...journal,planId:drop.id})
+   return ok({plan:requests.length===1?drop:{...drop,changes:[]},confirmation})
+  }})
+ await workbench.preview()
+ assert.deepEqual(workbench.getState().plan,drop)
+ assert.equal(JSON.stringify(workbench.getState()).includes(confirmation),false)
+ await Promise.all([workbench.apply(),workbench.apply()])
+ assert.deepEqual(requests,[
+  {url:'/admin/sys/database/operation/preview',body:scope},
+  {url:'/admin/sys/database/operation/apply',body:{...scope,planId:drop.id,confirmation}},
+  {url:'/admin/sys/database/operation/preview',body:scope}
+ ])
+ assert.equal(workbench.getState().phase,'complete')
+ assert.match(workbench.getState().message,/所选操作已无差异/)
+})
+
+test('缺少定向范围或服务端确认信息时不退回整表同步',async()=>{
+ assert.throws(()=>createSchemaSyncWorkbench({projectId:'777',operation:'dropTable'}),/定向结构操作/)
+ assert.throws(()=>createSchemaSyncWorkbench({projectId:'777',objectId:'8'}),/定向结构操作/)
+ assert.throws(()=>createSchemaSyncWorkbench({projectId:'777',operation:'unknown',objectId:'8'}),/定向结构操作/)
+ const calls=[]
+ const workbench=createSchemaSyncWorkbench({projectId:'777',operation:'dropTable',objectId:'8',
+  confirm:()=>assert.fail('无合法确认信息，不允许弹确认'),
+  request:async url=>{calls.push(url);return ok({plan:{...plan,id:'8'.repeat(32)}})}})
+ await workbench.preview();await workbench.apply()
+ assert.deepEqual(calls,['/admin/sys/database/operation/preview'])
+ assert.equal(workbench.getState().phase,'error')
+})

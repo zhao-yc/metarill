@@ -35,7 +35,6 @@ public sealed class CompatibilityButtonTests
     [InlineData("/admin/custom/config_table/config_columns_sort","/pages/custom/config_columns_sort?config_table_id=888")]
     [InlineData("/admin/custom/config_table/add_join_columns","/pages/custom/add_join_columns?config_table_id=888")]
     [InlineData("/admin/custom/config_table/batch_create_columns","/pages/custom/batch_create_columns?config_table_id=888")]
-    [InlineData("/admin/custom/config_table/create_table","/pages/custom/schema_sync?projectId=777&tableId=888")]
     public void Registered_navigation_uses_database_entity(string route,string expected)
     {
         var registry=Registry(); var action=CompatibilityButtonPolicy.RequireAction(Actor(),registry,Button(registry,route));
@@ -71,14 +70,35 @@ public sealed class CompatibilityButtonTests
         Assert.Throws<InvalidOperationException>(()=>CompatibilityButtonPolicy.RequireAction(Actor(),registry,Button(registry,route,"config_page")));
     }
 
+    /// <summary>原表和字段按钮只返回所选对象的预览入口，字段仍复核实际关联表。</summary>
+    [Theory]
+    [InlineData("config_table", "create_table", "createTable", "888")]
+    [InlineData("config_table", "delete_table", "dropTable", "888")]
+    [InlineData("config_column", "add_column_to_db", "addColumn", "999")]
+    [InlineData("config_column", "modify_column_to_db", "modifyColumn", "999")]
+    [InlineData("config_column", "drop_column_to_db", "dropColumn", "999")]
+    public void Registered_schema_buttons_preserve_the_selected_configuration(string type, string route, string operation, string tableId)
+    {
+        var registry = Registry();
+        var button = Button(registry, "/admin/custom/" + type + "/" + route, type);
+        var action = CompatibilityButtonPolicy.RequireAction(Actor(), registry, button);
+        var parent = type == "config_column" ? Entity("999") : null;
+        var result = CompatibilityButtonPolicy.Resolve(Actor(), action, Entity(), parent);
+        Assert.Equal(new CompatibilityButtonResult("path",
+            $"/pages/custom/schema_sync?projectId=777&tableId={tableId}&operation={operation}&objectId=888"), result);
+        Assert.Throws<UnauthorizedAccessException>(() => CompatibilityButtonPolicy.Resolve(Actor(), action, Entity(project: "778"), parent));
+        if (parent is not null)
+            Assert.Throws<UnauthorizedAccessException>(() => CompatibilityButtonPolicy.Resolve(Actor(), action, Entity(), Entity("999", "778")));
+    }
+
     [Theory]
     [InlineData("SELECT * FROM yz_manager")]
     [InlineData("/admin/custom/config_table/create_table?other=1")]
     [InlineData("https://example.test/execute")]
     [InlineData("/admin/custom/config_table/copy_page")]
-    [InlineData("/admin/custom/config_table/delete_table")]
+    [InlineData("/admin/custom/config_column/drop_column_to_db")] // 字段动作登记在表页时仍拒绝。
     [InlineData("/admin/custom/index/init_admin")]
-    public void Sql_urls_unknown_and_destructive_actions_are_refused(string route)
+    public void Sql_urls_unknown_and_wrong_page_actions_are_refused(string route)
     {
         var registry=Registry();Assert.Throws<InvalidOperationException>(()=>CompatibilityButtonPolicy.RequireAction(Actor(),registry,Button(registry,route)));
     }

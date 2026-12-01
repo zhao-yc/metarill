@@ -22,7 +22,8 @@ public static class CompatibilityButtonPolicy
         ["/admin/custom/config_table/create_page"] = new("", "config_table", "createPage"),
         ["/admin/custom/config_page/copy_page"] = new("", "config_page", "copyPage"),
         ["/admin/custom/config_page/create_menu"] = new("", "config_page", "createMenu"),
-        ["/admin/custom/config_table/create_table"] = new("", "config_table", "schema"),
+        ["/admin/custom/config_table/create_table"] = new("", "config_table", "createTable"),
+        ["/admin/custom/config_table/delete_table"] = new("", "config_table", "dropTable"),
         ["/admin/custom/config_table/generate_all"] = new("", "config_table", "generate"),
         ["/admin/custom/config_page/config_page_columns"] = new("", "config_page", "fields"),
         ["/admin/custom/config_page/batch_create_columns"] = new("", "config_page", "batch"),
@@ -30,7 +31,9 @@ public static class CompatibilityButtonPolicy
         ["/admin/custom/config_page/to_config_table"] = new("", "config_page", "table"),
         ["/admin/custom/config_page/detail_layout"] = new("", "config_page", "layout"),
         ["/admin/custom/config_page/generate_all"] = new("", "config_page", "generate"),
-        ["/admin/custom/config_column/add_column_to_db"] = new("", "config_column", "schema"),
+        ["/admin/custom/config_column/add_column_to_db"] = new("", "config_column", "addColumn"),
+        ["/admin/custom/config_column/modify_column_to_db"] = new("", "config_column", "modifyColumn"),
+        ["/admin/custom/config_column/drop_column_to_db"] = new("", "config_column", "dropColumn"),
         ["/admin/custom/config_column/clear_view_control_detail"] = new("", "config_column", "clearControlDetail"),
         ["/admin/custom/config_column/clear_page_control_detail"] = new("", "config_column", "clearControlDetail"),
         ["/admin/custom/index/init_database"] = new("", "yz_project", "schema"),
@@ -48,8 +51,6 @@ public static class CompatibilityButtonPolicy
             ?? throw new InvalidOperationException("按钮所属配置页面未登记。");
         var table = registry.Platform.ConfigTables.Single(t => t.Id == page.ConfigTableId);
         var route = SqlRowStore.Text(button, "sql");
-        if (route is "/admin/custom/config_table/delete_table" or "/admin/custom/config_column/drop_column_to_db")
-            throw new InvalidOperationException("暂不支持删除数据库表或字段；该按钮不会执行任何结构操作。");
         if (route == "/admin/custom/index/init_admin")
             throw new InvalidOperationException("账号初始化只允许通过原Web专用事务入口执行。");
         if (!Actions.TryGetValue(route, out var action)) throw new InvalidOperationException("该按钮动作尚未移植或未登记在安全白名单中，未执行任何操作。");
@@ -82,6 +83,9 @@ public static class CompatibilityButtonPolicy
             "layout" => new("path", "/pages/custom/page_detail_layout?" + Query("pageId", entityId)),
             "table" => new("path", "/pages/yzp/config_table-detail-6191083005411328?" + Query("id", tableId)),
             "schema" => new("path", "/pages/custom/schema_sync?" + Query("projectId", actor.ProjectId) + (tableId.Length == 0 ? "" : "&" + Query("tableId", tableId))),
+            "createTable" or "dropTable" or "addColumn" or "modifyColumn" or "dropColumn" => new("path",
+                "/pages/custom/schema_sync?" + Query("projectId", actor.ProjectId) + "&" + Query("tableId", tableId)
+                + "&" + Query("operation", action.Operation) + "&" + Query("objectId", entityId)),
             "generate" => new("metarillGenerate", ProjectId: actor.ProjectId),
             "copyPage" or "createPage" or "createMenu" => new("metarillRefresh", ProjectId: actor.ProjectId),
             _ => throw new InvalidOperationException("该按钮动作尚未移植，未执行任何操作。")

@@ -96,6 +96,12 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
             {Assert.Equal(HttpStatusCode.MethodNotAllowed,wrong.StatusCode);Assert.False(wrong.Headers.Contains("X-Original-Route-Probe"));}
             using(var unsupported=await client.PostAsync("/api/admin/custom/config_table/__original_route_probe_unknown__",null))
             {Assert.Equal(HttpStatusCode.NoContent,unsupported.StatusCode);Assert.Equal("unsupported-legacy",Assert.Single(unsupported.Headers.GetValues("X-Original-Route-Probe")));}
+            foreach (var operation in new[] { "preview", "apply" })
+            {
+                using var scoped = await client.PostAsync("/api/admin/sys/database/operation/" + operation, null);
+                Assert.Equal(HttpStatusCode.NoContent, scoped.StatusCode);
+                Assert.Equal("supported", Assert.Single(scoped.Headers.GetValues("X-Original-Route-Probe")));
+            }
             Assert.True(failures.Count==0,"原固定请求未接通实际动作或旧按钮白名单：\n"+string.Join("\n",failures));
         }
         finally{Environment.SetEnvironmentVariable("METARILL_SETTINGS",previous);File.Delete(settings);Directory.Delete(directory);}

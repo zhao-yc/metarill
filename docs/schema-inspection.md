@@ -81,3 +81,9 @@ Remove-Item Env:METARILL_LOGIN_STATE_ID
 适配器查询 `information_schema`，返回范围限于元数据列投影。视图的 `snapshotDefinition`、默认值和实体索引为空，响应继续为 `executable:false`。全项目快照和显式结构同步沿用现有实体范围，视图定义由数据库维护。
 
 73 项数据层回归及 50 项审核计划和 CLI 回归通过。已登记视图的实际 HTTP 查询测试完成编译，MySQL 专项复验后置。
+
+## C146 原网页定向结构操作
+
+原表配置和字段配置按钮打开现有数据库结构预览页。建表和删表使用当前表配置 ID，增列、改列和删列使用当前字段配置 ID。计划依据项目实际绑定的 MySQL 数据库和所选配置生成，关系字段的物理附属列沿用 C142 的存储规则。
+
+网页使用 `/api/admin/sys/database/operation/preview` 和 `/api/admin/sys/database/operation/apply`。预览展示所选操作涉及的 SQL。确认只提交配置 ID、操作、计划编号和确认摘要，服务端核对当前网页登录管理员、项目、会话和实时结构。删表、删列在确认框内提示数据删除。执行失败仍显示结果并按同一配置重新预览，进一步执行需重新确认。

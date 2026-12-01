@@ -1,10 +1,14 @@
 const clone = value => JSON.parse(JSON.stringify(value))
 const busy = new Set(['previewing', 'confirming', 'applying', 'verifying'])
+const operations = new Set(['createTable', 'addColumn', 'modifyColumn', 'dropTable', 'dropColumn'])
 
 /** 结构工作台只发送服务器原计划；每次确认最多执行一次，执行后预览仅核验，不自动重试 DDL。 */
-export function createSchemaSyncWorkbench({ projectId, tableId, request, confirm, isCurrent = () => true, onChange = () => {} }) {
+export function createSchemaSyncWorkbench({ projectId, tableId, operation, objectId, request, confirm, isCurrent = () => true, onChange = () => {} }) {
   if (!/^[1-9][0-9]*$/.test(projectId || '') || (tableId && !/^[1-9][0-9]*$/.test(tableId))) throw new Error('项目或配置表标识无效')
-  const scope = { projectId, ...(tableId ? { tableId } : {}) }
+  const scoped = Boolean(operation || objectId)
+  if (scoped && (!operations.has(operation) || !/^[1-9][0-9]*$/.test(objectId || ''))) throw new Error('定向结构操作或配置标识无效')
+  const scope = scoped ? { projectId, operation, objectId } : { projectId, ...(tableId ? { tableId } : {}) }
+  const endpoint = scoped ? '/admin/sys/database/operation' : '/admin/sys/database'
   let disposed = false, plan = null
   const state = { phase: 'idle', plan: null, journal: null, verification: null, message: '', error: '' }
   const current = () => !disposed && isCurrent()
@@ -15,9 +19,13 @@ export function createSchemaSyncWorkbench({ projectId, tableId, request, confirm
     return response.data
   }
   const readPreview = async () => {
-    const value = data(await request('/admin/sys/database/preview', clone(scope)))
-    if (!value || typeof value.id !== 'string' || !Array.isArray(value.changes) || value.changes.some(x => typeof x.sql !== 'string')) throw new Error('结构计划响应无效，请重新预览')
-    return clone(value)
+    const value = data(await request(endpoint + '/preview', clone(scope)))
+    const candidate = scoped ? value?.plan : value
+    if (!candidate || typeof candidate.id !== 'string' || !Array.isArray(candidate.changes) ||
+      candidate.changes.some(change => typeof change?.sql !== 'string')) throw new Error('结构计划响应无效，请重新预览')
+    if (scoped && (!/^[0-9a-f]{32}$/.test(candidate.id) || typeof value.confirmation !== 'string' ||
+      !/^[A-F0-9]{64}$/.test(value.confirmation))) throw new Error('定向结构计划的确认信息无效，请重新预览')
+    return { plan: clone(candidate), confirmation: scoped ? value.confirmation : null }
   }
   return {
     getState: () => clone(state),
@@ -28,14 +36,15 @@ export function createSchemaSyncWorkbench({ projectId, tableId, request, confirm
       try {
         const value = await readPreview()
         if (!current()) return
-        plan = value; state.plan = clone(value)
-        state.message = value.changes.length ? '请核对目标数据库、差异和 SQL，再确认执行。' : '当前受管结构与配置一致，无需执行。'
+        plan = value; state.plan = clone(value.plan)
+        state.message = value.plan.changes.length ? '请核对目标数据库、差异和 SQL，再确认执行。' :
+          scoped ? '所选操作无差异，无需执行。' : '当前受管结构与配置一致，无需执行。'
         transition('ready')
       } catch (error) { if (current()) { state.error = error.message; transition('error') } }
     },
     async apply() {
-      if (!current() || state.phase !== 'ready' || !plan || !plan.changes.length) return
-      const original = clone(plan); transition('confirming')
+      if (!current() || state.phase !== 'ready' || !plan || !plan.plan.changes.length) return
+      const { plan: original, confirmation } = clone(plan); transition('confirming')
       let approved
       try { approved = await confirm(clone(original)) } catch (error) { if (current()) { state.error = error.message; transition('ready') }; return }
       if (!current()) return
@@ -44,7 +53,8 @@ export function createSchemaSyncWorkbench({ projectId, tableId, request, confirm
       plan = null; state.error = ''; state.message = ''; transition('applying')
       let succeeded = false
       try {
-        const response = await request('/admin/sys/database/apply', { projectId, plan: clone(original) })
+        const body = scoped ? { ...scope, planId: original.id, confirmation } : { projectId, plan: clone(original) }
+        const response = await request(endpoint + '/apply', body)
         if (!current()) return
         state.journal = clone(response && (response.data || response.map && (response.map.result || response.map.journal)) || null)
         if (!response || response.code !== 200) throw new Error(response && response.msg || '执行结果未知，请查看日志及核验结果')
@@ -54,10 +64,12 @@ export function createSchemaSyncWorkbench({ projectId, tableId, request, confirm
       if (!current()) return
       transition('verifying')
       try {
-        state.verification = await readPreview()
+        const verified = await readPreview()
         if (!current()) return
+        state.verification = verified.plan
         const remaining = state.verification.changes.length
-        state.message = remaining ? '核验仍有 ' + remaining + ' 项差异。请检查执行记录后手动重新预览。' : '再次读取数据库后，当前受管结构与配置一致。'
+        state.message = remaining ? '核验仍有 ' + remaining + ' 项差异。请检查执行记录后手动重新预览。' :
+          scoped ? '再次读取数据库后，所选操作已无差异。' : '再次读取数据库后，当前受管结构与配置一致。'
         transition(succeeded && remaining === 0 ? 'complete' : 'error')
       } catch (error) {
         if (current()) { state.error += (state.error ? ' ' : '') + '执行后核验失败：' + error.message; transition('error') }
