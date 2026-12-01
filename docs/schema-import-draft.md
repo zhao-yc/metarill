@@ -136,3 +136,11 @@ HTTP、MCP 和 CLI 返回的草案通过 `pendingChecks` 指向现有 `import/pr
 实体表反查从实际数据库读取 `INFORMATION_SCHEMA.COLUMNS.SRS_ID`。未声明约束与显式 SRID 0 分别反映在结构快照及指纹中。已带 SRID 或数据库默认值的列需要独立迁移，普通反向草案给出原因，结构同步不会覆盖既有约束。 [MySQL 空间类型](https://dev.mysql.com/doc/refman/8.4/en/spatial-type-overview.html) [MySQL COLUMNS 目录](https://dev.mysql.com/doc/refman/8.4/en/information-schema-columns-table.html)
 
 146 项数据层及 563 项元数据定向回归通过，6 项实库用例跳过。生成应用的坐标合同、持久化及原页面映射由 A41 继续跟踪。
+
+## A43 生成应用的 POINT 读写
+
+原详情页沿用文本输入，列表与详情回显二维坐标。HTTP 和 Excel 使用 `POINT(x y)`。带非零空间参考的记录使用 `SRID=4326;POINT(120.5 30.25)` 一类文本往返，地理坐标按经度、纬度输入。省略字段沿用原值，显式 null 或空白文本清空可空列，无效几何或非有限坐标在提交边界报错。页面可以设置合法的创建初始值。
+
+生成的 FreeSql 映射以参数调用 MySQL 的 `ST_PointFromText`，读取时由 `ST_AsText` 输出坐标并保留非零 SRID。原页面按配置使用文本搜索或精确坐标筛选。普通投影和非冗余固定查询均覆盖点值。Excel 沿用原追加、首列匹配和列表／详情导出链路，坐标单元格使用相同的文本合同。建表、数据库默认值和列级 SRID 约束仍按 A42 的结构规则处理。 [MySQL WKT 输入](https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html) [MySQL 几何格式转换](https://dev.mysql.com/doc/refman/8.0/en/gis-format-conversion-functions.html)
+
+122 项数据层及 15 项生成定向回归通过。涵盖实际 FreeSql 方言的参数化读写 SQL、非冗余绑定、生成的新增和清空、原详情输入模板、筛选与 Excel 单元格解析，以及包含首列覆盖的独立包构建。MySQL 实库往返、正式浏览器和真实工作簿待验。

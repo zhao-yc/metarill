@@ -189,7 +189,7 @@ internal static partial class NonRedundantReadCompilation
             throw new InvalidOperationException("非冗余多值或派生文件读取仍待接线。");
         if (page.Searchable.Any(column =>
             column.Source.LogicalType is not ("string" or "int64" or "int32" or "decimal" or "double" or
-                "bool" or "datetime" or "date" or "time" or "binary" or "json") ||
+                "bool" or "datetime" or "date" or "time" or "binary" or "json" or "point") ||
             column.Source.LogicalType == "json" && (column.IsJsonArray || !Physical(model, table, column))))
             throw new InvalidOperationException("非冗余筛选字段类型尚未接线。JSON 文本筛选须使用普通物理列。");
         if(page.Scopes.Any(scope=>!Physical(model,table,scope.Column)))throw new InvalidOperationException("非冗余父范围必须绑定物理外键。");

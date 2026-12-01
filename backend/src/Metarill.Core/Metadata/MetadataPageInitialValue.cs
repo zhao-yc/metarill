@@ -42,6 +42,7 @@ public static class MetadataPageInitialValue
                 "double" when ExactNumericValue.TryDouble(value, out var number) => number,
                 "date" or "datetime" or "timestamp" => MetadataTemporalLiteral.Calendar(column, value),
                 "time" => new TimeValue(MetadataTemporalLiteral.Time(column, value)),
+                "point" when PointFieldValue.ParseText(value) is { } point => point,
                 "string" or "text" or "varchar" when StringColumnShape.FromLength(column.ColumnLength).CanStore(value) => value,
                 "json" => JsonText(value),
                 _ => throw new InvalidOperationException(invalid)

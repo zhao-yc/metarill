@@ -72,8 +72,13 @@ internal static partial class BackendRenderer
         foreach (var column in table.Columns)
         {
             if(NonRedundantReadCompilation.Requires(model,table)&&!NonRedundantReadCompilation.Physical(model,table,column))result.AppendLine($"    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = {Literal(column.Source.ColumnName)}, IsIgnore = true)]");
-            else result.AppendLine($"    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = {Literal(column.Source.ColumnName)}, IsPrimary = {column.IsId.ToString().ToLowerInvariant()}, IsIdentity = false, IsNullable = {(column.Source.IsDbNotNull == 0 && !column.IsId).ToString().ToLowerInvariant()})]");
+            else
+            {
+                var sql = column.IsPoint ? ", RewriteSql = global::Metarill.Data.MySqlPointSql.WriteTemplate, RereadSql = global::Metarill.Data.MySqlPointSql.ReadTemplate" : "";
+                result.AppendLine($"    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = {Literal(column.Source.ColumnName)}, IsPrimary = {column.IsId.ToString().ToLowerInvariant()}, IsIdentity = false, IsNullable = {(column.Source.IsDbNotNull == 0 && !column.IsId).ToString().ToLowerInvariant()}{sql})]");
+            }
             if(column.Type=="TimeSpan?")result.AppendLine($"    [global::System.Text.Json.Serialization.JsonConverterAttribute(typeof({TimeFieldCompilation.Converter(column)}))]");
+            if(column.IsPoint)result.AppendLine("    [global::System.Text.Json.Serialization.JsonConverterAttribute(typeof(global::Metarill.Core.Contracts.PointTextJsonConverter))]");
             result.AppendLine($"    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute({Literal(column.JsonName)})]")
                 .AppendLine($"    public {(column.Type is "DateTime?" or "TimeSpan?" ? "global::System."+column.Type : column.Type)} {column.Property} {{ get; set; }}");
         }
@@ -95,6 +100,7 @@ internal static partial class BackendRenderer
                 result.AppendLine($"    [JsonPropertyName({Literal(column.JsonName)})]");
                 if (UsesBooleanOptionWireFormat(column)) result.AppendLine("    [JsonConverter(typeof(CheckboxBooleanJsonConverter))]");
                 if(column.Type=="TimeSpan?")result.AppendLine($"    [JsonConverter(typeof({TimeFieldCompilation.Converter(column)}))]");
+                if(column.IsPoint)result.AppendLine("    [JsonConverter(typeof(PointTextJsonConverter))]");
                 result.AppendLine($"    public Optional<{column.BoundaryType}> {column.Property} {{ get; set; }}");
             }
             result.AppendLine("}");
@@ -133,6 +139,7 @@ internal static partial class BackendRenderer
             if (UsesBooleanOptionWireFormat(column)) result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.CheckboxBooleanJsonConverter))]");
             if (column.IsMonthDate) result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.OriginalMonthDateJsonConverter))]");
             if(column.Type=="TimeSpan?")result.AppendLine($"    [JsonConverter(typeof({TimeFieldCompilation.Converter(column)}))]");
+            if(column.IsPoint)result.AppendLine("    [JsonConverter(typeof(global::Metarill.Core.Contracts.PointTextJsonConverter))]");
             result.AppendLine($"    public {column.BoundaryType} {column.Property} {{ get; init; }}");
         }
         foreach(var name in MultiNameStorageCompilation.ImplicitNames(model,table,page))
@@ -504,6 +511,13 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             {
                 result.AppendLine("                    if (filter.Value.ValueKind == JsonValueKind.Array) { var values = filter.Value.EnumerateArray().Select(ManagerCredentialValue.Filter).ToArray(); query = query.Where(entity => values.Contains(entity.IsDisabled)); break; }")
                     .AppendLine("                    var value = ManagerCredentialValue.Filter(filter.Value); query = query.Where(entity => entity.IsDisabled == value);");
+            }
+            else if(column.IsPoint)
+            {
+                result.AppendLine($"                    if (filter.Value.ValueKind == JsonValueKind.Array) {{ query = global::Metarill.Data.MySqlPointSql.WhereEqual(query, entity => entity.{column.Property}, filter.Value.EnumerateArray().Select(PointFieldValue.Parse).ToArray()); break; }}");
+                result.AppendLine(like
+                    ? $"                    query = global::Metarill.Data.MySqlPointSql.WhereLike(query, entity => entity.{column.Property}, filter.Value.GetString()!);"
+                    : $"                    query = global::Metarill.Data.MySqlPointSql.WhereEqual(query, entity => entity.{column.Property}, PointFieldValue.Parse(filter.Value));");
             }
             else if(column.Type=="TimeSpan?")
             {
@@ -882,6 +896,12 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
     private static string RequiredValidation(GenerationModel model, TableModel table, PageModel page, bool updating)
     {
         var result = new StringBuilder();
+        // 手写钩子可能绕过 DTO。先规范化再检查物理与页面必填，空白坐标视为清空。
+        foreach (var column in table.Columns.Where(column => column.IsPoint && NonRedundantReadCompilation.Physical(model,table,column)))
+        {
+            var value = $"entity.{column.Property}";
+            result.AppendLine($"        {value} = global::Metarill.Core.Contracts.PointFieldValue.ForSave({value},{Literal(RequiredFieldName(column))});");
+        }
         foreach (var column in page.Writable)
         {
             // 页面必填只来自原显式可写字段；表单隐式级ID不能重新开放只读字段的必填规则。

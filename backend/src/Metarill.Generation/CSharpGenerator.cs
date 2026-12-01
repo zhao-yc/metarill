@@ -167,9 +167,11 @@ internal sealed record ColumnModel(ColumnMetadata Source, string Property, strin
     /// <summary>非冗余布局字段只用于渲染，不进入页面数据契约。</summary>
     internal bool IsLayoutOnly { get; init; }
     public bool IsId => Source.ColumnName == "id";
+    /// <summary>原页面以文本交换坐标，物理列仍由 MySQL 空间类型承载。</summary>
+    internal bool IsPoint => Source.LogicalType.Equals("point", StringComparison.OrdinalIgnoreCase);
     /// <summary>原上传字段在数据库保存数组文本，HTTP 边界实际收发数组。</summary>
     internal bool IsLegacyMedia => ArrayFieldControl.IsLegacyMedia(Source.ControlKind);
-    public bool IsJsonArray => Type == "string?" && (IsManagedMultiNames ||
+    public bool IsJsonArray => Type == "string?" && !IsPoint && (IsManagedMultiNames ||
         ArrayFieldControl.UsesJsonArray(Source.LogicalType, Source.ControlKind));
     /// <summary>物理布尔常量沿原选择控件使用数字 0／1 传输。</summary>
     internal bool IsBooleanConstant => Type == "bool?" && Source.ControlKind is "ConstList" or "ConstDownList";
@@ -332,7 +334,10 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
     private static string TypeFor(ColumnMetadata column)
     {
         if (column.ColumnName == "id") { if (column.LogicalType.ToLowerInvariant() is not "id" and not "long" and not "bigint" and not "int64") throw new InvalidOperationException("id 主键必须声明为 64 位整数。"); return "long"; }
-        return column.LogicalType.ToLowerInvariant() switch
+        var logical = column.LogicalType.ToLowerInvariant();
+        MetadataColumnTypePolicy.RequirePointPhysicalType(logical, column.ColumnType);
+        MetadataColumnTypePolicy.RequirePointDefault(logical, column.DefaultValue);
+        return logical switch
         {
             "id" or "long" or "bigint" or "int64" => "long?",
             "integer" or "int" or "int32" => "int?",
@@ -341,6 +346,7 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
             "double" => "double?",
             "date" or "datetime" or "timestamp" => "DateTime?",
             "time" => "TimeSpan?",
+            "point" => "string?",
             "binary" => BinaryType(column),
             "string" or "text" or "json" or "varchar" => "string?",
             _ => throw new InvalidOperationException($"未知逻辑类型：{column.LogicalType}")

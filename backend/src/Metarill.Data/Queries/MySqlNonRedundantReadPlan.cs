@@ -832,7 +832,8 @@ public static partial class MySqlNonRedundantReadCompiler
                             if (column.LogicalType != "string") throw new NotSupportedException("多值关系必须以字符串保存 JSON ID 数组。");
                             idSources[expression] = Array(expression);
                         }
-                        return(expression,column.LogicalType);
+                        // 使用文本投影后，客户端无需按连接器的原生几何字节格式解码。
+                        return(column.LogicalType=="point" ? MySqlPointSql.Read(expression) : expression,column.LogicalType);
                     }
                     if(kind==MetadataFieldStorage.Join)
                     {

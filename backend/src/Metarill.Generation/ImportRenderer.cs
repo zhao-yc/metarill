@@ -165,7 +165,9 @@ public sealed partial class {{page.Name}}ImportRequest
                 var query=$"Scope{page.Source.Id}(actor, request.ParentId{ExactDataManageCompilation.Argument(page,"\"import\"")}{NonRedundantCrossParentCompilation.LockArgument(model,table,page)})";
                 var textKey=CrossTableWriteCompilation.Resolve(model,table,page,first).Definition?.Levels[^1].Read.TextKey==true||
                     auxiliaries.TryGetValue(first.Source.Id,out var firstAuxiliary)&&firstAuxiliary.Plan.Levels[firstAuxiliary.Index].Read.TextKey;
-                query=crossOverwrite&&textKey
+                query=first.IsPoint
+                    ? $"global::Metarill.Data.MySqlPointSql.WhereEqual({query}, entity => entity.{first.Property}, key)"
+                    : crossOverwrite&&textKey
                     ?$"global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent({query},session,{Literal(first.Source.ColumnName)},key!,businessKey:true)"
                     :$"{query}.Where(entity => entity.{first.Property} == key)";
                 result.AppendLine($"                var existing = await {query}.ForUpdate().Limit(2).ToListAsync({OverwriteMatchProjection(table,page,dependency)}, cancellationToken);")
@@ -614,6 +616,7 @@ public sealed partial class {{page.Name}}ImportRequest
         if(column.Type=="byte[]?")return "cell.Value.Clone()";
         if (column.UsesLegacyMediaExcelUrl) return "global::Metarill.Core.Contracts.LegacyMediaValue.ReadExcelCell(cell.Value)";
         if (column.IsJsonArray) return "cell.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(cell.Value.GetString()) ? JsonSerializer.Deserialize<JsonElement>(cell.Value.GetString()!) : cell.Value.Clone()";
+        if (column.IsPoint) return "JsonSerializer.SerializeToElement(PointFieldValue.Parse(cell.Value))";
         if (column.Type == "string?") return "cell.Value.ValueKind == JsonValueKind.Null ? JsonSerializer.SerializeToElement<object?>(null) : JsonSerializer.SerializeToElement(cell.Value.ToString())";
         if (column.Type == "bool?") return "cell.Value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(cell.Value.ToString()) ? JsonSerializer.SerializeToElement<object?>(null) : cell.Value.ToString().ToLowerInvariant() switch { \"1\" or \"true\" or \"是\" or \"男\" => JsonSerializer.SerializeToElement(true), \"0\" or \"false\" or \"否\" or \"女\" => JsonSerializer.SerializeToElement(false), _ => throw PageImportException.Input(PageImportError.Boolean) }";
         if(column.Type=="TimeSpan?")return $"JsonSerializer.SerializeToElement({TimeFieldCompilation.Value(column)}.Parse(cell.Value),JsonOptions)";
@@ -621,7 +624,7 @@ public sealed partial class {{page.Name}}ImportRequest
         return "cell.Value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(cell.Value.ToString()) ? JsonSerializer.SerializeToElement<object?>(null) : cell.Value.Clone()";
     }
     /// <summary>类型错误只映射固定公开分类，原异常消息不进入返回值。</summary>
-    private static string ErrorKind(ColumnModel column) => column.Source.ControlKind is "ConstList" or "ConstDownList" ? "Constant" : column.IsJsonArray ? "Array" : column.Type switch { "byte[]?"=>"Binary", "bool?" => "Boolean", "DateTime?" or "TimeSpan?" => "DateTime", _ => "Number" };
+    private static string ErrorKind(ColumnModel column) => column.IsPoint ? "Point" : column.Source.ControlKind is "ConstList" or "ConstDownList" ? "Constant" : column.IsJsonArray ? "Array" : column.Type switch { "byte[]?"=>"Binary", "bool?" => "Boolean", "DateTime?" or "TimeSpan?" => "DateTime", _ => "Number" };
     /// <summary>Excel 使用中文标题，空标题回退为稳定字段名。</summary>
     internal static string Header(ColumnModel column) => string.IsNullOrWhiteSpace(column.Source.Name) ? column.JsonName : column.Source.Name;
     /// <summary>安全生成 C# 字符串字面量。</summary>

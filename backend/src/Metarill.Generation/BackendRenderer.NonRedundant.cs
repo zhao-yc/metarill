@@ -341,6 +341,7 @@ internal static class GeneratedNonRedundantReadCatalog
             if(column is not null&&UsesBooleanOptionWireFormat(column))result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.CheckboxBooleanJsonConverter))]");
             if (column?.IsMonthDate == true) result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.OriginalMonthDateJsonConverter))]");
             if(output.Type=="TimeSpan?")result.AppendLine($"    [JsonConverter(typeof({TimeFieldCompilation.Converter(column)}))]");
+            if(column?.IsPoint==true)result.AppendLine("    [JsonConverter(typeof(global::Metarill.Core.Contracts.PointTextJsonConverter))]");
             // 物理存储仍是字符串；原接口文件值保持JSON数组或null，不能向前端返回二次编码字符串。
             result.AppendLine($"    public {(output.IsJsonArray?"JsonElement?":output.Type)} {output.Property} {{get;{(table.Columns.Any(item=>item.Source.ColumnName==output.Storage&&item.IsManagedCascadeName)?"set":"init")};}}");
         }
@@ -504,6 +505,13 @@ internal static class GeneratedNonRedundantReadCatalog
             else if(DatabaseCheckboxCompilation.Generic(table,column)&&!multiIdCheckbox)result.AppendLine($"                    result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.JsonArrayHasId,Metarill.Core.Contracts.DatabaseCheckboxValue.ReadId(filter.Value)));break;");
             else if(column.IsManagedMultiNames&&DatabaseCheckboxCompilation.ForService(model,table,page).Any(def=>def.Names?.Source.Id==column.Source.Id))result.AppendLine("                    if(filter.Value.ValueKind!=JsonValueKind.String)throw new ArgumentException(\"复选名称筛选只接受文本。\");").AppendLine($"                    result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.JsonArrayAnyContains,filter.Value.GetString()!));break;");
             else if(column.Source.ControlKind=="CascadeTree")result.AppendLine("                    break;");
+            else if(column.IsPoint)
+            {
+                var field = Literal(column.Source.ColumnName);
+                var scalar = like ? "filter.Value.GetString()" : "PointFieldValue.Parse(filter.Value)";
+                result.AppendLine($"                    if(filter.Value.ValueKind==JsonValueKind.Array){{result.Add(new({field},FixedReadComparison.In,filter.Value.EnumerateArray().Select(PointFieldValue.Parse).Cast<object?>().ToArray()));break;}}")
+                    .AppendLine($"                    result.Add(new({field},FixedReadComparison.{(like?"LikePattern":"Equal")},{scalar}));break;");
+            }
             else if (column.Type == "DateTime?")
             {
                 var dateArray = ControlRenderer.UsesScalarCheckboxFilter(column)
