@@ -47,7 +47,7 @@ public sealed partial class SecurityIndexSeedIdentityTests
         throw new InvalidOperationException("未找到固定平台目录。");
     }
     /// <summary>使用内存ADO驱动和不自动同步的ORM实例；地址仅本机不可用端口，不执行网络命令。</summary>
-    private static DatabaseSession Session(MemoryProvider provider)=>new(new DatabaseOptions{Provider="mysql",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=offline;Password=offline",ExpectedDatabase="offline"},null,provider);
+    private static DatabaseSession Session(MemoryProvider provider,string database="offline")=>new(new DatabaseOptions{Provider="mysql",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=offline;Password=offline",ExpectedDatabase=database},null,provider);
     /// <summary>仅解释SqlRowStore固定生成的参数化单表命令；不支持任意SQL，也不建立网络连接。</summary>
     private sealed class MemoryProvider:IDatabaseProvider
     {

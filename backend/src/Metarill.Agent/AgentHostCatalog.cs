@@ -240,7 +240,7 @@ public sealed class AgentHostCatalog
     {
         var inEdit = field.Extra.TryGetValue("isInEdit", out var edit) ? Enabled(edit) : field.IsEdit == 1;
         return inEdit && !Enabled(field.Extra.GetValueOrDefault("isReadOnly")) &&
-            (field.IsRequired == 1 || Enabled(field.Extra.GetValueOrDefault("isMust")));
+            field.HasRequiredFlag();
 
     }
 

@@ -30,3 +30,9 @@
 本批只有验收代码变化。真实平台空库用例没有执行，不代表MySQL种子、DDL、Web登录或事务通过；A20仍为部分完成。C82产品1e57bb9／执行器7514ada的固定来源、990文件包及pending租约未修改、未消费，亦不把本批测试计为C82正式验收。原776份产物／前端／模板／元数据逐字保持。
 
 证据位于`.local/platform-bootstrap-expectation-20261101/`：`physical-graph.log`及首轮TRX、`physical-graph-retry.log`、`trusted-fixture.log`及对应终态TRX。实际命令为固定.NET SDK对Generation.Tests使用`-c Release --artifacts-path ... -warnaserror --disable-build-servers`运行原物理图对照，再用该独占程序集运行`TrustedSecurityServicePartialsTests`及`TrustedSecurityWorkbenchTests`；没有设置真实MySQL租约。
+
+## B966 页面字段种子往返
+
+首次初始化和显式开发种子校正共用页面字段的物理列写入规则。种子明确给出 `isInGrid` 或 `isInEdit` 时采用该开关，省略时沿用旧值。后端必填沿用原规则，由 `isMust` 或 `isRequired` 任一启用，生成保存服务和 Agent 发布继续使用同一判定。
+
+基线 `0e3ba1c3` 的两个用例均将显式显示写成 0。修复后验证正反开关、缺少显式标志、开发种子的既有行更新及缺行补入，以及实际仓储的读回。10 项元数据、4 项生成和 11 项 Agent 回归均通过。内置平台和示例的 671 条字段配置经逐条比较，当前物理开关值相同。普通重复初始化仍跳过既有记录，专项 MySQL 实库验收待做。

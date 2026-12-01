@@ -39,7 +39,7 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
             if(existing.Contains(id))continue;
             if(record is ColumnMetadata)ConfigurationColumnDefaults.FillLayout(values);
             if(record is PageMetadata page){values.TryAdd("is_edit",1);values.TryAdd("is_update",page.IsSave);}
-            if(record is PageColumnMetadata field){values["is_in_edit"]=field.IsEdit;values["is_in_grid"]=field.IsShow;values["is_must"]=field.IsRequired;}
+            if(record is PageColumnMetadata field) SetPageColumnSeedFlags(field,values);
             values.TryAdd("insert_time",BusinessCalendar.Now);values.TryAdd("update_time",BusinessCalendar.Now);
             var physical=registry.Platform.ConfigTables.Single(t=>t.TableName==table);
             foreach(var required in registry.Platform.ConfigColumns.Where(c=>c.ConfigTableId==physical.Id&&c.IsDbNotNull==1&&!values.ContainsKey(c.ColumnName)))
@@ -47,6 +47,13 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
                 else if(required.LogicalType=="bool")values[required.ColumnName]=false;
             await store.InsertAsync(table,values,cancellationToken);
         }
+    }
+    /// <summary>显式种子入口将生成器采用的页面开关写入原物理列，避免读回时丢失发布配置。</summary>
+    internal static void SetPageColumnSeedFlags(PageColumnMetadata field, Dictionary<string,object?> values)
+    {
+        values["is_in_edit"] = field.IsVisibleInEdit() ? 1 : 0;
+        values["is_in_grid"] = field.IsVisibleInGrid() ? 1 : 0;
+        values["is_must"] = field.HasRequiredFlag() ? 1 : 0;
     }
     public Task<MetadataCatalog> LoadProjectAsync(string projectId,CancellationToken cancellationToken=default) => LoadProjectCoreAsync(projectId,false,cancellationToken);
     /// <summary>角色目录以直接后台归属为准，历史导航的显示兜底不能授予权限。</summary>

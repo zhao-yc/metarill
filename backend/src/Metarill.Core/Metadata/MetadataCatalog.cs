@@ -88,12 +88,15 @@ public sealed class PageColumnMetadata : MetadataRecord
     public int IsRequired { get; set; }
 
     /// <summary>实际发布的列表开关优先，旧配置沿用 IsShow。</summary>
-    public bool IsVisibleInGrid() => IsVisible("isInGrid", IsShow);
+    public bool IsVisibleInGrid() => IsEnabled("isInGrid", IsShow);
 
     /// <summary>实际发布的详情开关优先，旧配置沿用 IsEdit。</summary>
-    public bool IsVisibleInEdit() => IsVisible("isInEdit", IsEdit);
+    public bool IsVisibleInEdit() => IsEnabled("isInEdit", IsEdit);
 
-    private bool IsVisible(string key, int fallback) =>
+    /// <summary>后端的原必填开关与兼容标志任一启用，就保留页面必填。</summary>
+    public bool HasRequiredFlag() => IsRequired == 1 || IsEnabled("isMust", 0);
+
+    private bool IsEnabled(string key, int fallback) =>
         Extra.TryGetValue(key, out var value) ? value.ValueKind == JsonValueKind.True || value.ToString() == "1" : fallback == 1;
 }
 public sealed class CustomPageMetadata : MetadataRecord

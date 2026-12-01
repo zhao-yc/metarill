@@ -43,11 +43,7 @@ public sealed class DevelopmentSeedSynchronizer(SqlRowStore store,MetadataRegist
                     var id=long.Parse(values["id"]!.ToString()!);expected.Add(id);
                     if(table=="config_column")ConfigurationColumnDefaults.FillLayout(values);
                     if(table=="config_page_column")
-                    {
-                        values["is_in_edit"]=record.GetProperty("isEdit").GetInt32();
-                        values["is_in_grid"]=record.GetProperty("isShow").GetInt32();
-                        values["is_must"]=record.GetProperty("isRequired").GetInt32();
-                    }
+                        MetadataRepository.SetPageColumnSeedFlags(record.Deserialize<PageColumnMetadata>(JsonDefaults.Options)!,values);
                     foreach(var column in registry.Platform.ConfigColumns.Where(c=>c.ConfigTableId==physical.Id&&!values.ContainsKey(c.ColumnName)))
                         values[column.ColumnName] = column.LogicalType == "binary"
                             ? BinaryFieldValue.DefaultBytes(column.DefaultValue, column.ColumnLength)

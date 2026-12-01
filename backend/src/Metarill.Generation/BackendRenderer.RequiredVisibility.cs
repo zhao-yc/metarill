@@ -38,7 +38,7 @@ internal static partial class BackendRenderer
     /// <summary>页面必填只由显式可写字段声明；级联隐式辅助字段不继承页面规则。</summary>
     private static bool IsPageRequired(GenerationModel model,PageModel page,ColumnModel column) =>
         page.DeclaredWritable.Any(item=>item.Source.Id==column.Source.Id)&&model.Catalog.ConfigPageColumns.Any(field=>
-            field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id&&(field.IsRequired==1||GenerationModel.Enabled(field.Extra,"isMust")));
+            field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id&&field.HasRequiredFlag());
 
     /// <summary>校验规则只能使用同一页面已发布的非冗余结果字段。</summary>
     private static bool HasRequiredProjection(GenerationModel model,TableModel table,PageModel page,ColumnModel column) =>

@@ -46,6 +46,78 @@ public sealed partial class SecurityIndexSeedIdentityTests
         Assert.Equal(before,JsonSerializer.Serialize(provider.Rows));Assert.All(provider.Commands,sql=>Assert.StartsWith("SELECT",sql,StringComparison.Ordinal));
     }
 
+    /// <summary>原页面字段开关随初始化或开发种子校正落库，加载后仍与生成模板读取的值一致。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Published_page_field_flags_survive_seed_and_readback(bool developmentSync)
+    {
+        var (registry, _) = Load();
+        var catalog = registry.Demo;
+        var shown = catalog.ConfigPageColumns[0];
+        var hidden = catalog.ConfigPageColumns[1];
+        var fallback = catalog.ConfigPageColumns[2];
+        shown.IsEdit = shown.IsShow = shown.IsRequired = 0;
+        shown.Extra["isInEdit"] = JsonSerializer.SerializeToElement(true);
+        shown.Extra["isInGrid"] = JsonSerializer.SerializeToElement("1");
+        shown.Extra["isMust"] = JsonSerializer.SerializeToElement(1);
+        hidden.IsEdit = hidden.IsShow = hidden.IsRequired = 1;
+        hidden.Extra["isInEdit"] = JsonSerializer.SerializeToElement(false);
+        hidden.Extra["isInGrid"] = JsonSerializer.SerializeToElement(0);
+        hidden.Extra["isMust"] = JsonSerializer.SerializeToElement(false);
+        fallback.IsEdit = fallback.IsShow = fallback.IsRequired = 1;
+        foreach (var name in new[] { "isInEdit", "isInGrid", "isMust" }) fallback.Extra.Remove(name);
+
+        var provider = new MemoryProvider();
+        using var session = Session(provider, developmentSync ? "metarill_test" : "offline");
+        var store = new SqlRowStore(session, registry.Platform);
+        var repository = new MetadataRepository(store, registry);
+        if (developmentSync)
+        {
+            // 校正命令既要更新之前写错的行，也要补入还不存在的字段。
+            provider.Rows["config_page_column"] =
+            [
+                new() { ["id"] = long.Parse(shown.Id, CultureInfo.InvariantCulture),
+                    ["yz_project_id"] = catalog.YzProjectId, ["is_in_edit"] = 0, ["is_in_grid"] = 0, ["is_must"] = 0 }
+            ];
+            var backup = Directory.CreateTempSubdirectory("metarill-seed-flags-");
+            try
+            {
+                await new DevelopmentSeedSynchronizer(store, registry).SynchronizeAsync(backup.FullName);
+                Assert.Equal(2, backup.GetFiles("*.json").Length);
+                Assert.Contains(provider.Commands, sql => sql.StartsWith("UPDATE `config_page_column`", StringComparison.Ordinal));
+            }
+            finally
+            {
+                foreach (var file in backup.GetFiles("*.json")) file.Delete();
+                backup.Delete();
+            }
+        }
+        else
+        {
+            await repository.SeedAsync(catalog);
+        }
+
+        var loaded = await repository.LoadProjectAsync(catalog.YzProjectId);
+        AssertFlags(shown, true, 1);
+        AssertFlags(hidden, false, 1);
+        AssertFlags(fallback, true, 1);
+
+        // 同时核对实际物理参数和普通仓储读回，避免仅验证内存元数据对象。
+        void AssertFlags(PageColumnMetadata source, bool visible, int required)
+        {
+            var stored = provider.Rows["config_page_column"].Single(row => SqlRowStore.Text(row, "id") == source.Id);
+            var physical = visible ? 1 : 0;
+            Assert.Equal(physical, Assert.IsType<int>(stored["is_in_edit"]));
+            Assert.Equal(physical, Assert.IsType<int>(stored["is_in_grid"]));
+            Assert.Equal(required, Assert.IsType<int>(stored["is_must"]));
+            var field = loaded.ConfigPageColumns.Single(item => item.Id == source.Id);
+            Assert.Equal(visible, field.IsVisibleInEdit());
+            Assert.Equal(visible, field.IsVisibleInGrid());
+            Assert.Equal(required, field.IsRequired);
+        }
+    }
+
     /// <summary>完整种子末表插入失败时，之前写入同一目录的全部记录回滚；不是跨库或MySQLDDL事务证明。</summary>
     [Fact]
     public async Task Late_full_seed_failure_rolls_back_prior_metadata_in_the_same_catalog()
