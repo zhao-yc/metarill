@@ -676,38 +676,41 @@ public static partial class MySqlNonRedundantReadCompiler
                 var actual=GlobalMultipleRelationTarget.RequirePage(catalog,source,relation,target,sourcePage);
                 return (actual.Page,actual.Name.ColumnName);
             }
-            var checkbox=relation.ControlKind=="MultiCheckBoxDatabase";
-            JsonElement definition;
-            if(checkbox)
-                definition=DatabaseCheckboxDefinition.Parse(relation.ControlDetail).WithPageOverride(overlay).ReadDefinition(relation);
-            else
+            var linkedPage=Text(relation,"linkConfigPageId");
+            if(relation.ControlKind=="MultiSelectPage")
             {
-                using var document=JsonDocument.Parse(overlay);
-                definition=document.RootElement.Clone();
-                if(definition.ValueKind!=JsonValueKind.Object||
-                    definition.EnumerateObject().Select(item=>item.Name).Distinct(StringComparer.Ordinal).Count()!=
-                    definition.EnumerateObject().Count()||
-                    definition.EnumerateObject().Any(item=>item.Name is "table" or "nameField"&&
-                        item.Value.ValueKind is not (JsonValueKind.Null or JsonValueKind.String)))return null;
+                var baseline=SelectionControlDetail.Resolve(relation.ControlDetail,null,linkedPage);
+                var effective=SelectionControlDetail.Resolve(relation.ControlDetail,overlay,linkedPage);
+                if(!baseline.MatchesTarget(relation,effective,target))return null;
+                var published=catalog.ConfigPages.SingleOrDefault(page=>page.ConfigTableId==target.Id&&page.Id==effective.PageId&&
+                    (page.YzProjectId.Length==0||page.YzProjectId==catalog.YzProjectId)&&
+                    page.Extra.GetValueOrDefault("type").ToString()=="2");
+                if(published is null)return null;
+                if(effective.NameField!=baseline.NameField)
+                {
+                    // 名称与范围从同一发布页取得，避免备用页按默认名称跳过账号及联接条件。
+                    var labels=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id);
+                    var original=labels.SingleOrDefault(column=>column.ColumnName==baseline.NameField);
+                    var display=labels.SingleOrDefault(column=>column.ColumnName==effective.NameField);
+                    var storage=MetadataStoragePolicy.ForTable(catalog,target);
+                    var owner=catalog.ConfigTables.Single(table=>table.Id==relation.ConfigTableId);
+                    if(original is null||display is null||!IsProjectMultiLabel(owner,relation,target,storage,original)||
+                        !IsProjectMultiLabel(owner,relation,target,storage,display)||
+                        !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,published.Id,display.Id))return null;
+                }
+                return (published,effective.NameField);
             }
 
+            var definition=DatabaseCheckboxDefinition.Parse(relation.ControlDetail).WithPageOverride(overlay).ReadDefinition(relation);
             var tableId=MultiDefinitionId(definition,"tableId");
             var tableName=Value(definition,"table");
             var nameOverride=Value(definition,"nameField");
-            if(tableId.Length>0&&tableId!=target.Id||tableName.Length>0&&tableName!=target.TableName)return null;
-            if(nameOverride.Length>0&&nameOverride!=name)
-            {
-                if(checkbox)return null;
-                var storage=MetadataStoragePolicy.ForTable(catalog,target);
-                var labels=storage.PhysicalColumns;
-                if(!PhysicalTextMultiLabel(storage,labels.SingleOrDefault(column=>column.ColumnName==name))||
-                    !PhysicalTextMultiLabel(storage,labels.SingleOrDefault(column=>column.ColumnName==nameOverride)))return null;
-            }
+            if(tableId.Length>0&&tableId!=target.Id||tableName.Length>0&&tableName!=target.TableName||
+                nameOverride.Length>0&&nameOverride!=name)return null;
             var pageId=MultiPageId(definition);
-            if(checkbox&&pageId.Length==0)pageId=Text(relation,"linkConfigPageId");
+            if(pageId.Length==0)pageId=linkedPage;
             var selected=catalog.ConfigPages.SingleOrDefault(page=>page.ConfigTableId==target.Id&&page.Id==pageId&&
-                (page.YzProjectId.Length==0||page.YzProjectId==catalog.YzProjectId)&&
-                (checkbox||page.Extra.GetValueOrDefault("type").ToString()=="2"));
+                (page.YzProjectId.Length==0||page.YzProjectId==catalog.YzProjectId));
             return selected is null?null:(selected,name);
         }
         catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)

@@ -712,6 +712,14 @@ public sealed class DerivedMultiNamesTests
             (globalTarget>=2?"":" AND parent_id=@parentId")+" AND store_id=@current_store_id AND segment=@formParameters.segment";
     }
 
+    /// <summary>备用字典按当前门店发布联接简称，名称筛选与 Excel 共用同一页范围。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task R0_array_alternate_page_publishes_its_own_label(bool detailExport) =>
+        R0_array_page_override_uses_the_actual_target(false, true, true,
+            dictionaryMode: detailExport ? "alternate-label-detail" : "alternate-label-list");
+
     /// <summary>同一 R0 名称数组在不同业务页按各自的候选页匹配、显示和导出。</summary>
     [Theory]
     [InlineData(false,false)]
@@ -743,6 +751,7 @@ public sealed class DerivedMultiNamesTests
     {
         const string ns="Example.ArrayPageOverride";
         var catalog=Catalog("array_page_override",false);
+        var alternateLabel=dictionaryMode is "alternate-label-list" or "alternate-label-detail";
         catalog.ConfigTables.Single(table=>table.Id=="4").IsRongyu=dictionaryMode=="stored-dictionary"?1:0;
         if(dictionaryMode=="stored-dictionary")catalog.ConfigPages.Single(page=>page.Id=="401").WhereSql+=" AND status>=18";
         var storedGlobalDictionary=dictionaryMode.StartsWith("global-stored-",StringComparison.Ordinal);
@@ -824,6 +833,21 @@ public sealed class DerivedMultiNamesTests
         field202.Id="20225";
         field202.ConfigPageId="202";
         field202.Extra["controlDetail"]=JsonSerializer.SerializeToElement("{\"pageId\":\"302\"}");
+        if(alternateLabel)
+        {
+            catalog.ConfigColumns.Add(new(){Id="46",ConfigTableId="4",ColumnName="reference_code",LogicalType="decimal"});
+            var shortName=new ColumnMetadata(){Id="40",ConfigTableId="3",ColumnName="short_name",LogicalType="decimal"};
+            shortName.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+            shortName.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.reference_code");
+            catalog.ConfigColumns.Add(shortName);
+            catalog.ConfigPageColumns.Add(new(){Id="30240",ConfigPageId="302",ConfigColumnId="40",IsShow=1,IsEdit=0});
+            field202.Extra["controlDetail"]=JsonSerializer.SerializeToElement("{\"pageId\":\"302\",\"nameField\":\"short_name\"}");
+            if(dictionaryMode=="alternate-label-detail")
+            {
+                sourcePage.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+                sourcePage.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
+            }
+        }
         catalog.ConfigPageColumns.Add(field202);
         RedundantMultiNameCacheTests.Published(catalog);
         if(dictionaryMode=="global-stored-parent-only")
@@ -896,6 +920,16 @@ public sealed class DerivedMultiNamesTests
         try
         {
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            if(alternateLabel)
+            {
+                var frontend=Path.Combine(directory,"generated","frontend","pages","yzp");
+                var baseDetail=await File.ReadAllTextAsync(Path.Combine(frontend,"array_page_override_source-detail-201.vue"));
+                var otherDetail=await File.ReadAllTextAsync(Path.Combine(frontend,"array_page_override_source-detail-202.vue"));
+                Assert.Contains("selected-name-field=\"name\"",baseDetail);
+                Assert.Contains("selected-name-field=\"shortName\"",otherDetail);
+                Assert.Contains("selectedNames=\"entity.targetNames\"",otherDetail);
+                Assert.Contains("302",otherDetail);
+            }
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var service=assembly.GetType(ns+".Generated.Services.ArrayPageOverrideSourceService",true)!;
             var actor=new Metarill.Core.Security.RuntimeActor(7,"sample",false,catalog.YzProjectId,"5"){StoreId=23};
@@ -916,6 +950,15 @@ public sealed class DerivedMultiNamesTests
                 var predicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(read.GetType()
                     .GetProperty("ArrayNamePredicates",HiddenInstance)!.GetValue(read));
                 Assert.Contains(".`status`",predicates["target_names"]);
+                if(alternateLabel)
+                {
+                    Assert.Equal(page=="202",predicates["target_names"].Contains("`reference_code`",StringComparison.Ordinal));
+                    var export=Read("ExportReadPlan"+page);
+                    var exportPredicates=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(export.GetType()
+                        .GetProperty("ArrayNamePredicates",HiddenInstance)!.GetValue(export));
+                    Assert.Equal(page=="202",exportPredicates["target_names"].Contains("`reference_code`",StringComparison.Ordinal));
+                    Assert.Equal(page=="202",Parameters(export).Contains(23L));
+                }
                 if(dictionaryMode=="global-stored-parent-only")
                 {
                     Assert.Contains("b.`parent_id`",predicates["target_names"]);
@@ -950,6 +993,7 @@ public sealed class DerivedMultiNamesTests
                     Assert.Contains(condition,Parameters(match!));
                     Assert.DoesNotContain(otherCondition,Parameters(match!));
                     if(!checkbox)Assert.Contains(condition,Parameters(Read("ExportReadPlan"+page)));
+                    if(alternateLabel)Assert.Equal(page=="202",Parameters(match!).Contains(23L));
                 }
                 else if(!checkbox)Assert.Contains(root,Parameters(Read("ExportReadPlan"+page)));
                 if(globalDictionary)
@@ -994,12 +1038,21 @@ public sealed class DerivedMultiNamesTests
                 Assert.NotNull(service.GetMethod("Export"+page+"Async"));
             }
 
-            if(globalDictionary)
+            if(globalDictionary||alternateLabel)
             {
                 new FrontendPackager().Validate(catalog);
                 var app=Path.Combine(directory,"app");
                 Assert.True(new ApplicationPackager().Create(catalog,app,ns,NonRedundantApplicationFixture.Root()).FrontendIncluded);
                 foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(app,operation);
+            }
+            if(alternateLabel)
+            {
+                var published=catalog.ConfigPageColumns.Single(field=>field.Id=="30240");
+                published.IsShow=0;
+                var target=catalog.ConfigTables.Single(table=>table.Id=="3");
+                Assert.False(NonRedundantReads.IsScopedMultiTarget(catalog,target,"302"));
+                Assert.Throws<InvalidOperationException>(()=>NonRedundantReads.CompileProjectPage(catalog,"2",["target_names"],
+                    [],[],[],[new("25","202","302",true)]));
             }
 
             object Read(string field)
