@@ -107,7 +107,7 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
         if (!GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true) &&
             !GlobalMultipleRelationTarget.IsStoredAccountPage(target, page, published, checkbox: true) &&
             !GlobalMultipleRelationTarget.IsStoredStaticPage(target, page, published, checkbox: true) &&
-            !GlobalMultipleRelationTarget.IsStoredParentPage(target, page, published, checkbox: true))
+            !GlobalMultipleRelationTarget.IsStoredParentPage(target, page, published, checkbox: true, allowExact: true))
             return null;
 
         var pageTerms = published.Terms.Select(ConditionIdentity).ToHashSet(StringComparer.Ordinal);
@@ -115,7 +115,7 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
             .Where(term => !pageTerms.Contains(ConditionIdentity(term))).ToArray();
         var scalarFields = storage.PhysicalColumns.Where(column => GlobalPhysicalRelationValue.IsScalar(storage, target, column))
             .Select(column => column.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // 叠加条件使用实际物理字段。项目、账号和父变量由发布页单独证明。
+        // 叠加条件使用实际物理字段。项目、账号及父变量由发布页证明，精确角色匹配仍在请求入口绑定。
         if (additional.Length == 0 || additional.Any(term => !scalarFields.Contains(term.Field) ||
             term.Values.Any(value => value.Kind == FixedConditionValueKind.Variable &&
                 !value.Text.StartsWith(RelationConditionForm.Prefix, StringComparison.Ordinal))))

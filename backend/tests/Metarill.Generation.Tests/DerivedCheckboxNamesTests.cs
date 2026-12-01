@@ -1110,8 +1110,13 @@ public sealed class DerivedCheckboxNamesTests
     [InlineData(1,2,true,false,true)]
     [InlineData(0,0,true,false,true,true)]
     [InlineData(0,2,false,false,true,true)]
+    [InlineData(0,0,false,false,false,false,true)]
+    [InlineData(0,2,true,false,true,true,true)]
+    [InlineData(1,0,false,false,true,false,true)]
+    [InlineData(1,2,true,false,true,false,true)]
+    [InlineData(1,2,true,true,false,false,true)]
     public async Task Global_exact_stored_checkbox_keeps_the_actual_parent(int sourceStorage,int pageType,bool dictionaryProject,
-        bool idLabel=false,bool alternateName=false,bool differentTarget=false)
+        bool idLabel=false,bool alternateName=false,bool differentTarget=false,bool additionalConditions=false)
     {
         const string ns="Example.ExactStoredCheckbox";
         var catalog=Catalog("exact_stored_checkbox",false);
@@ -1133,7 +1138,18 @@ public sealed class DerivedCheckboxNamesTests
         catalog.ConfigColumns.Add(new(){Id="3080",YzProjectId=catalog.YzProjectId,ConfigTableId="3",ColumnName="scope_code",LogicalType="string"});
         catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
         var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
-        control.ControlDetail=JsonSerializer.Serialize(new{tableId="3",pageId="301",nameField=idLabel?"id":"name"});
+        const string extra="priority>=2 AND segment=@formParameters.segment";
+        control.ControlDetail=additionalConditions
+            ?JsonSerializer.Serialize(new{tableId="3",pageId="301",nameField=idLabel?"id":"name",whereSql=ControlWhere(dictionary)})
+            :JsonSerializer.Serialize(new{tableId="3",pageId="301",nameField=idLabel?"id":"name"});
+        if(additionalConditions)
+        {
+            catalog.ConfigColumns.Add(new(){Id="3084",YzProjectId=catalog.YzProjectId,ConfigTableId="3",
+                ColumnName="priority",LogicalType="int32"});
+            foreach(var setting in catalog.ConfigPageColumns.Where(item=>item.ConfigColumnId=="28"))
+                setting.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        }
+        string ControlWhere(PageMetadata published)=>published.WhereSql.Replace("@parentId","@parent_id",StringComparison.Ordinal)+" AND "+extra;
         if(pageType==2)control.Extra["filterControlKind"]=JsonSerializer.SerializeToElement("CheckBox");
         var field=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId=="201"&&item.ConfigColumnId=="25");
         field.IsShow=field.IsEdit=1;
@@ -1179,7 +1195,12 @@ public sealed class DerivedCheckboxNamesTests
             catalog.ConfigPageColumns.Add(new(){Id="20225",YzProjectId=catalog.YzProjectId,ConfigPageId="202",
                 ConfigColumnId="25",IsShow=1,IsEdit=1,Extra=new(){
                     ["isSearch"]=JsonSerializer.SerializeToElement(1),
-                    ["controlDetail"]=differentTarget?JsonSerializer.SerializeToElement(new{pageId=alternateTargetId,nameField="short_name"}):
+                    ["controlDetail"]=differentTarget&&additionalConditions?JsonSerializer.SerializeToElement(new
+                        {
+                            pageId=alternateTargetId,nameField="short_name",
+                            whereSql=ControlWhere(catalog.ConfigPages.Single(item=>item.Id==alternateTargetId))
+                        }):
+                        differentTarget?JsonSerializer.SerializeToElement(new{pageId=alternateTargetId,nameField="short_name"}):
                         JsonSerializer.SerializeToElement(new{nameField="short_name"})}});
             var alternatePage=catalog.ConfigPages.Single(item=>item.Id=="202");
             alternatePage.IsExport=alternatePage.IsImport=1;
@@ -1220,6 +1241,12 @@ public sealed class DerivedCheckboxNamesTests
             Assert.Contains("DerivedCheckboxRows201_25Async(entity.ParentId",code);
             Assert.Contains(sourceStorage==0?"var matches=await DerivedCheckboxRows201_25Async(parentId,actor,":
                 "DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))",code);
+            if(additionalConditions)
+            {
+                Assert.Contains("FixedConditionPlan.Compile("+JsonSerializer.Serialize(extra),code);
+                Assert.Contains("[\"formParameters.segment\"]=entity.Segment",code);
+                if(sourceStorage==0)Assert.Contains("relationContext[\"segment\"]",code);
+            }
             if(sourceStorage==1)
                 Assert.Contains(pageType==2?"ApplyJsonArrayHasAnyId":"ApplyJsonArrayHasId",code);
             else if(idLabel)Assert.Contains("name=DatabaseCheckboxValue.ReadId(item)",code);
@@ -1240,6 +1267,12 @@ public sealed class DerivedCheckboxNamesTests
                 sql.GetType().GetProperty("Expressions",hidden)!.GetValue(sql)).Keys));
             Assert.NotNull(service.GetMethod("Import201Async"));
             Assert.NotNull(service.GetMethod("Export201Async"));
+            if(additionalConditions&&sourceStorage==0)
+            {
+                var realtime=Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan201",staticFields)!.GetValue(null));
+                var reader=realtime.GetType().GetProperty("MySql",hidden)!.GetValue(realtime)!;
+                AssertExtraScope(Assert.IsType<string>(reader.GetType().GetMethod("Expression",hidden)!.Invoke(reader,["target_names"])));
+            }
             if(alternateName)
             {
                 var alternatePlan=Assert.IsType<NonRedundantReadPlan>(
@@ -1271,6 +1304,7 @@ public sealed class DerivedCheckboxNamesTests
                         .Invoke(sourceSql,["target_names"]));
                     Assert.Contains("multi_value.`short_name`",projection);
                     Assert.Contains("multi_value.`"+alternateParent+"`",projection);
+                    if(additionalConditions)AssertExtraScope(projection);
                     if(differentTarget)
                     {
                         var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
@@ -1303,6 +1337,16 @@ public sealed class DerivedCheckboxNamesTests
                 Assert.Contains("exact_stored_checkbox_parent",labels);
                 Assert.Equal(dictionaryProject,labels.Contains("multi_value.`yz_project_id`",StringComparison.Ordinal));
                 Assert.DoesNotContain("`scope_code`",labels);
+                if(additionalConditions)
+                {
+                    AssertExtraScope(labels);
+                    var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                        read.GetType().GetProperty("Reverse",hidden)!.GetValue(read));
+                    Assert.Contains(reverse.Cast<object>(),item=>
+                        Equals("exact_stored_checkbox_target",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
+                        item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&
+                        outputs.TryGetValue("target_names",out var fields)&&fields.Contains("priority")&&fields.Contains("segment"));
+                }
                 if(alternateName)
                 {
                     var alternateLabels=Assert.IsType<string>(read.GetType().GetMethod("Expression",hidden)!
@@ -1310,6 +1354,7 @@ public sealed class DerivedCheckboxNamesTests
                     Assert.Contains("multi_value.`short_name`",alternateLabels);
                     Assert.Contains("multi_value.`parent_id`",alternateLabels);
                     Assert.DoesNotContain("`scope_code`",alternateLabels);
+                    if(additionalConditions)AssertExtraScope(alternateLabels);
                 }
             }
             if(!idLabel&&(((sourceStorage==0)==(pageType==0))||differentTarget))
@@ -1342,6 +1387,12 @@ public sealed class DerivedCheckboxNamesTests
             }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        static void AssertExtraScope(string expression)
+        {
+            Assert.Contains("multi_value.`priority`",expression);
+            Assert.Contains("multi_value.`segment`=b.`segment`",expression);
+        }
     }
 
     /// <summary>实际生成服务与维护目录均保留无行项目列的全局字典条件，原 ID 导入仍走写入校验。</summary>
