@@ -276,9 +276,12 @@ internal static class MultiSelectCompilation
                 if(usesNameOverride&&!target.IsGlobal)
                 {
                     var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==root.NameField);
+                    var targetStorage=MetadataStoragePolicy.ForTable(model.Catalog,target.Source);
+                    bool PhysicalLabel(ColumnModel label)=>PhysicalTextLabel(model,target,label)||
+                        MultiNameStorageColumns.IsPhysicalScalarLabel(table.Source,source.Source,target.Source,label.Source,targetStorage);
                     if(names is null||baseline is null||
-                        !PhysicalTextLabel(model,target,baseline)||!PhysicalTextLabel(model,target,name))
-                        return Gap("页级名称必须为同一项目内目标的物理文本，沿用表级名称数组。");
+                        !PhysicalLabel(baseline)||!PhysicalLabel(name))
+                        return Gap("页级名称必须为同一项目内目标的物理标量，沿用表级名称数组。");
                 }
                 if(!NonRedundantReadCompilation.Physical(model,table,source))return Gap("非冗余多选要求物理ID和标量名称。");
                 if(target.IsGlobal)
@@ -328,7 +331,7 @@ internal static class MultiSelectCompilation
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or NotSupportedException) { return Gap("配置或范围无法安全编译：" + error.Message); }
     }
 
-    /// <summary>页级显示只覆盖普通物理文本，保留现有数组协议及索引范围。</summary>
+    /// <summary>核对普通物理文本，类型化的显示字段另走物理标量检查。</summary>
     internal static bool PhysicalTextLabel(GenerationModel model,TableModel target,ColumnModel label)=>
         label.Type=="string?"&&!label.IsJsonArray&&label.Source.ControlKind!="FileLibrary"&&
         !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(label.Source.ColumnName)&&

@@ -45,18 +45,25 @@ public sealed class NonRedundantMultiSelectionTests
     }
     /// <summary>原多选配置简称后保留同一个名称数组，筛选和 Excel 一起编译。</summary>
     [Theory]
-    [InlineData(false, 1)]
-    [InlineData(true, 0)]
-    public async Task Multi_page_override_keeps_the_original_name_array(bool automatic,int targetStorage)
+    [InlineData(false, 1, "string", "string")]
+    [InlineData(true, 0, "string", "string")]
+    [InlineData(false, 1, "int64", "string")]
+    [InlineData(true, 0, "date", "string")]
+    [InlineData(false, 1, "string", "decimal")]
+    [InlineData(true, 0, "string", "time")]
+    public async Task Multi_page_override_keeps_the_original_name_array(bool automatic,int targetStorage,
+        string baselineType,string displayType)
     {
         var catalog=Catalog();
         catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=targetStorage;
+        catalog.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="name").LogicalType=baselineType;
         if(automatic)
         {
             catalog.ConfigColumns.RemoveAll(column=>column.Id=="27");
             catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="27");
         }
-        catalog.ConfigColumns.Add(new(){Id="39",ConfigTableId="3",ColumnName="short_name",Name="简称",LogicalType="string",ColumnLength="100"});
+        catalog.ConfigColumns.Add(new(){Id="39",ConfigTableId="3",ColumnName="short_name",Name="简称",LogicalType=displayType,
+            ColumnLength=displayType=="string"?"100":""});
         catalog.ConfigPageColumns.Add(new(){Id="3009",ConfigPageId="301",ConfigColumnId="39",IsShow=1});
         var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId=="25");
         settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
@@ -75,7 +82,9 @@ public sealed class NonRedundantMultiSelectionTests
             record.YzProjectId=catalog.YzProjectId;
         var model=GenerationModel.Create(catalog,"Example.MultiPageLabel");
         var table=model.Tables.Single(table=>table.Source.Id=="2");var pageModel=table.Pages.Single();
-        var filter=Assert.Single(SelectionNameFilterCompilation.ForPage(model,table,pageModel).Bindings);
+        var filters=SelectionNameFilterCompilation.ForPage(model,table,pageModel);
+        Assert.Empty(filters.Gaps);
+        var filter=Assert.Single(filters.Bindings);
         Assert.Equal("targetNames",filter.FilterKey);
         Assert.Equal(SelectionNameFilterKind.JoinedJsonArrayAnyLike,filter.Kind);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
@@ -95,7 +104,7 @@ public sealed class NonRedundantMultiSelectionTests
             var serviceType=assembly.GetType("Example.MultiPageLabel.Generated.Services.RelationSourceService",true)!;
             var plan=Assert.IsType<NonRedundantReadPlan>(
                 serviceType.GetField("MultiDerivedPlan201_25",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
-            Assert.Equal("string",plan.OutputTypes["short_name"]);
+            Assert.Equal(displayType,plan.OutputTypes["short_name"]);
             var package=new ApplicationPackager().Create(catalog,Path.Combine(root,"application"),
                 model.Namespace,NonRedundantApplicationFixture.Root());
             Assert.Equal(ApplicationPackageMode.FullApplication,package.Mode);

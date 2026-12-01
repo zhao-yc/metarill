@@ -128,7 +128,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     var label=Value(definition.RootElement,"nameField");
                     var baseline=Value(Definition(relation),"nameField");
                     if(baseline.Length==0)baseline="name";
-                    if(relation.ControlKind=="MultiSelectPage")name=PageMultiNameOverride(target,baseline,label);
+                    if(relation.ControlKind=="MultiSelectPage")
+                        name=PageMultiNameOverride(table,relation,target,selected,baseline,label);
                 }
                 if(pageId.Length==0)pageId=MultiPageId(Definition(relation));
                 if(pageId.Length==0)pageId=Text(relation,"linkConfigPageId");
@@ -199,12 +200,20 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>只解释固定来源页中已发布的名称，原辅助数组、范围和ID顺序保持。</summary>
-        private string? PageMultiNameOverride(TableMetadata target,string baseline,string label)
+        private string? PageMultiNameOverride(TableMetadata table,ColumnMetadata relation,TableMetadata target,PageMetadata? selected,
+            string baseline,string label)
         {
             if(string.IsNullOrWhiteSpace(label)||label==baseline)return null;
+            bool PhysicalLabel(ColumnMetadata value)=>PhysicalTextMultiLabel(target,value)||
+                MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,value,storage[target.Id]);
+            var display=Column(target,label);
+            // 类型化字段必须在本次字典页明示开放，不能只依赖加载的读取绑定。
             if(GlobalCrossTableTarget.Declared(target)||
-                !PhysicalTextMultiLabel(target,Column(target,baseline))||!PhysicalTextMultiLabel(target,Column(target,label)))
-                throw new InvalidOperationException("页级多值名称必须是同一项目内目标的物理文本列。");
+                !PhysicalLabel(Column(target,baseline))||!PhysicalLabel(display)||
+                display.LogicalType!="string"&&(selected is null||
+                    !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==selected.Id&&field.ConfigColumnId==display.Id&&
+                        (field.IsVisibleInGrid()||field.IsVisibleInEdit()))))
+                throw new InvalidOperationException("页级多值名称必须是同一项目内目标页开放的物理标量。");
             return label;
         }
 
