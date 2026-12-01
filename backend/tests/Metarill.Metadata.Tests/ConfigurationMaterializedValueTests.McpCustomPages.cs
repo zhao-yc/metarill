@@ -1,0 +1,102 @@
+using System.Globalization;
+using System.Text.Json;
+using Metarill.Core.Contracts;
+using Metarill.Runtime;
+using Metarill.Runtime.Metadata;
+using Metarill.Runtime.Persistence;
+using Metarill.Runtime.Security;
+using Xunit;
+
+namespace Metarill.Metadata.Tests;
+
+public sealed partial class ConfigurationMaterializedValueTests
+{
+    /// <summary>旧参数走真实唯一后台，保存默认值、原路径文本、字符串 ID 和选择性更新。</summary>
+    [Fact]
+    public async Task Mcp_custom_page_registration_preserves_defaults_and_update_presence()
+    {
+        using var f = new Fixture();
+        f.Get("yz_project", 1)["name"] = "当前项目";
+        var writer = McpCustomPageWriter(f);
+        var saved = await writer.CreateAsync("1", null, new("登记", "/pages/custom/register", null, null, null, null, null), default);
+        var id = SqlRowStore.Id(saved);
+        var textId = id.ToString(CultureInfo.InvariantCulture);
+        Assert.Equal(90L, saved["yzAdminTypeId"]);
+        Assert.Equal("当前项目", saved["yzProjectName"]);
+        Assert.Equal("custom", saved["navigationStyle"]);
+        Assert.Equal(0, saved["enablePullDownRefresh"]);
+        Assert.Equal(1, saved["isShowLeft"]);
+        Assert.Equal(1, saved["isShowTop"]);
+        Assert.Equal(0, saved["sortNo"]);
+        Assert.Equal("/pages/custom/register", saved["pagePath"]);
+        Assert.Equal(textId, JsonSerializer.SerializeToElement(saved, JsonDefaults.Options).GetProperty("id").GetString());
+        var before = f.Snapshot();
+        await writer.UpdateAsync(textId, new(null, null, null, null, null, null, null), default);
+        Assert.Equal(before, f.Snapshot());
+        var next = await writer.UpdateAsync(textId, new("改名", null, "", 1, 0, null, -4), default);
+        Assert.Equal("改名", next["name"]);
+        Assert.Equal("/pages/custom/register", next["pagePath"]);
+        Assert.Equal("", next["navigationStyle"]);
+        Assert.Equal(1, next["enablePullDownRefresh"]);
+        Assert.Equal(0, next["isShowLeft"]);
+        Assert.Equal(1, next["isShowTop"]);
+        Assert.Equal(-4, next["sortNo"]);
+        Assert.False(f.Provider.Rows.ContainsKey("config_menu"));
+    }
+
+    /// <summary>拒绝跨项目和歧义后台选择，后台 ID 按完整 Int64 保存。</summary>
+    [Fact]
+    public async Task Mcp_custom_page_registration_requires_an_owned_backend_and_internal_route()
+    {
+        using var f = new Fixture();
+        f.Add("yz_admin_type", Row(("id", 91L), ("yz_project_id", 2L)));
+        f.Add("yz_admin_type", Row(("id", 9007199254740997L), ("yz_project_id", 1L)));
+        var writer = McpCustomPageWriter(f);
+        var options = new McpCustomPageOptions("页面", "pages/custom/valid", null, null, null, null, null);
+        var before = f.Snapshot();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => writer.CreateAsync("2", "91", options, default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => writer.CreateAsync("1", "91", options, default));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.CreateAsync("1", null, options, default));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.CreateAsync("1", "90", options with { PagePath = "pages/custom/../invalid" }, default));
+        await Assert.ThrowsAsync<ArgumentException>(() => writer.CreateAsync("1", "90", options with { IsShowTop = 2 }, default));
+        Assert.Equal(before, f.Snapshot());
+        var saved = await writer.CreateAsync("1", "9007199254740997", options, default);
+        Assert.Equal("9007199254740997", JsonSerializer.SerializeToElement(saved, JsonDefaults.Options).GetProperty("yzAdminTypeId").GetString());
+    }
+
+    /// <summary>普通更新按既有菜单后台规则回滚，删除拒绝活动导航引用。</summary>
+    [Fact]
+    public async Task Mcp_custom_page_delete_preserves_active_menu_references_and_update_rollback()
+    {
+        using var f = new Fixture();
+        var writer = McpCustomPageWriter(f);
+        var saved = await writer.CreateAsync("1", "90", new("页面", "pages/custom/test", null, null, null, null, null), default);
+        var id = SqlRowStore.Id(saved);
+        var textId = id.ToString(CultureInfo.InvariantCulture);
+        f.Add("config_menu", Row(("id", 92L), ("config_custom_page_id", id), ("yz_project_id", 1L),
+            ("yz_admin_type_id", 91L), ("kind", "CUSTOM_PAGE")));
+        var before = f.Snapshot();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => writer.UpdateAsync(textId, new("应回滚", null, null, null, null, null, null), default));
+        Assert.Equal(before, f.Snapshot());
+
+        f.Get("config_menu", 92)["yz_admin_type_id"] = 90L;
+        before = f.Snapshot();
+        var reason = await Assert.ThrowsAsync<BusinessRuleException>(() => writer.DeleteAsync(textId, default));
+        Assert.Contains("菜单引用", reason.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var tombstone = new DateTime(2026, 12, 1);
+        f.Get("config_menu", 92)["delete_no"] = tombstone;
+        Assert.Equal(id, await writer.DeleteAsync(textId, default));
+        Assert.IsType<DateTime>(f.Get("config_custom_page", id)["delete_no"]);
+        Assert.Equal(tombstone, f.Get("config_menu", 92)["delete_no"]);
+    }
+
+    private static McpCustomPageConfigurationBusiness McpCustomPageWriter(Fixture f)
+    {
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        return new(f.Store, f.Authorization, f.Ids, [security, new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security)], [f.Observer]);
+    }
+}

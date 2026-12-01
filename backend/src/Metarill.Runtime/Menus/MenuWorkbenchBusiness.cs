@@ -102,7 +102,7 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
     private static string CustomRoute(CustomPageMetadata page)
     {
         var path=page.PagePath.TrimStart('/');
-        if(!System.Text.RegularExpressions.Regex.IsMatch(path,"^pages/[a-zA-Z0-9_/-]+$")||path.Contains(".."))throw new InvalidOperationException("自定义页面路由无效。");
+        if(!MetadataValidation.IsCustomPagePath(path))throw new InvalidOperationException("自定义页面路由无效。");
         return "/"+path;
     }
     private bool CanRead(string pageId){try{authorization.RequirePagePermission(pageId,"list");return true;}catch(UnauthorizedAccessException){return false;}}

@@ -115,6 +115,13 @@ public sealed class MenuMetadata : MetadataRecord
 /// <summary>集中验证元数据引用，不把项目选择当成权限。</summary>
 public static class MetadataValidation
 {
+    /// <summary>自定义页面只允许工程内的 uni-app 路由。</summary>
+    public static bool IsCustomPagePath(string? value)
+    {
+        var path = value?.TrimStart('/') ?? "";
+        return System.Text.RegularExpressions.Regex.IsMatch(path, @"\Apages/[a-zA-Z0-9_/-]+\z");
+    }
+
     public static void Validate(MetadataCatalog catalog)
     {
         if (catalog.BackendTarget != "csharp") throw new InvalidOperationException("生成目标必须为 C#。");

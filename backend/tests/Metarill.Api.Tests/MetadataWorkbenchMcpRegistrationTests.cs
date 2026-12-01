@@ -136,7 +136,24 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                     .Select(item => item.GetString()).Order(StringComparer.Ordinal));
                 if (name == "deletePageColumnConfig") Assert.True(tool.Annotations?.DestructiveHint);
             }
-            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys))
+            string[] customPageOptions = ["name", "pagePath", "navigationStyle", "enablePullDownRefresh", "isShowLeft", "isShowTop", "sortNo"];
+            var customPageTools = new Dictionary<string, (string[] Properties, string[] Required)>
+            {
+                ["createCustomPageConfig"] = (["projectId", ..customPageOptions, "yzAdminTypeId"], ["projectId", "name", "pagePath"]),
+                ["updateCustomPageConfig"] = (["customPageId", ..customPageOptions], ["customPageId"]),
+                ["deleteCustomPageConfig"] = (["customPageId"], ["customPageId"])
+            };
+            foreach (var (name, contract) in customPageTools)
+            {
+                var tool = Assert.Single(tools, tool => tool.Name == name);
+                Assert.False(tool.Annotations?.ReadOnlyHint == true);
+                Assert.Equal(contract.Properties.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("properties").EnumerateObject()
+                    .Select(property => property.Name).Order(StringComparer.Ordinal));
+                Assert.Equal(contract.Required.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("required").EnumerateArray()
+                    .Select(item => item.GetString()).Order(StringComparer.Ordinal));
+                if (name == "deleteCustomPageConfig") Assert.True(tool.Annotations?.DestructiveHint);
+            }
+            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys).Concat(customPageTools.Keys))
             {
                 using var result=await client.PostAsJsonAsync("/api/mcp",new{jsonrpc="2.0",id=1,method="tools/call",@params=new{name,arguments=new{}}});
                 Assert.Equal(HttpStatusCode.Unauthorized,result.StatusCode);

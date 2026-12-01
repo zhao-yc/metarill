@@ -67,16 +67,22 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
         Dictionary<string, object?> column, CancellationToken token) =>
         ReadCreatedAsync(ConfigurationMetadataKind.PageColumn, store, id, projectId, project, page, token, column);
 
+    /// <summary>新增和修改自定义页面沿用详情工具白名单，在写事务内完成回读。</summary>
+    internal static Task<Dictionary<string, object?>> ReadCustomPageWriteReceiptAsync(SqlRowStore store, long id, long projectId,
+        IReadOnlyDictionary<string, object?> project, CancellationToken token) =>
+        ReadCreatedAsync(ConfigurationMetadataKind.CustomPage, store, id, projectId, project, null, token);
+
     private static async Task<Dictionary<string, object?>> ReadCreatedAsync(ConfigurationMetadataKind kind, SqlRowStore store,
-        long id, long projectId, IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> parent, CancellationToken token,
+        long id, long projectId, IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?>? parent, CancellationToken token,
         Dictionary<string, object?>? column = null)
     {
         var definition = Definitions[kind];
-        var rows = await store.ReadProjectedAsync(definition.Table, definition.Fields, new Dictionary<string, object?>
-            { ["id"] = id, ["yz_project_id"] = projectId, [definition.ParentKey!] = SqlRowStore.Id(parent) }, token);
+        var filters = new Dictionary<string, object?> { ["id"] = id, ["yz_project_id"] = projectId };
+        if (definition.ParentKey is { } parentKey) filters[parentKey] = SqlRowStore.Id(parent!);
+        var rows = await store.ReadProjectedAsync(definition.Table, definition.Fields, filters, token);
         var row = rows.Single();
         return ProjectRow(kind, row, SqlRowStore.Text(project, "name"),
-            new Parent(SqlRowStore.Text(parent, "name"), SqlRowStore.Id(parent)), column);
+            parent is null ? null : new Parent(SqlRowStore.Text(parent, "name"), SqlRowStore.Id(parent)), column);
     }
 
     /// <summary>列表先证明父配置归属，结果与父及字段名称取自同一读快照。</summary>
