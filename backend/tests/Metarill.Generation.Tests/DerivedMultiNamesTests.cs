@@ -1071,6 +1071,98 @@ public sealed class DerivedMultiNamesTests
         try{new CSharpGenerator().Generate(c,Path.Combine(directory,"generated"),model.Namespace);var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);Assert.NotNull(assembly.GetType(model.Namespace+".Generated.Services.R1MultiSourceService"));Assert.Equal(before,JsonSerializer.Serialize(c));}
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+
+    /// <summary>同一字典的全称和页级简称各自维护，重新装载精简目录时仍有可核对的来源配置。</summary>
+    [Theory]
+    [InlineData(false,"string",false)]
+    [InlineData(false,"string",true)]
+    [InlineData(true,"decimal",true)]
+    public async Task Redundant_multi_keeps_page_override_in_maintenance(bool automatic,string type,bool derivedTitle)
+    {
+        const string ns="Example.PageMultiMaintenance";
+        var catalog=Catalog("relation",automatic);
+        catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=1;
+        MultiPageNameCacheTests.AddTitlePage(catalog);
+        if(derivedTitle)
+        {
+            var label=catalog.ConfigColumns.Single(column=>column.Id=="38");
+            label.LogicalType=type;
+            label.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+            label.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.reference_code");
+            catalog.ConfigColumns.Add(new(){Id="45",ConfigTableId="4",ColumnName="reference_code",LogicalType=type});
+        }
+        if(automatic)
+        {
+            var root=catalog.ConfigColumns.Single(column=>column.Id=="32");
+            root.Extra.Remove("isJoinColumn");
+            root.Extra.Remove("columnFullName");
+        }
+        var page=catalog.ConfigPages.Single(item=>item.Id=="204");
+        page.IsImport=page.IsExport=1;
+        page.Extra["exportMethod"]=JsonSerializer.SerializeToElement(automatic?"edit":"list");
+        if(automatic)page.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="204"&&field.ConfigColumnId=="25")
+            .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+        catalog.ConfigMenus.Add(new(){Id="9001",Name="来源简称",YzProjectId=catalog.YzProjectId,YzAdminTypeId="5",
+            Kind="GENERATED_PAGE",ConfigPageId="204"});
+
+        var model=GenerationModel.Create(catalog,ns);
+        var owner=model.Tables.Single(table=>table.Source.Id=="2");
+        var view=owner.Pages.Single(item=>item.Source.Id=="204");
+        var resolved=MultiSelectCompilation.Resolve(model,owner,view,owner.Columns.Single(column=>column.Source.Id=="25"));
+        Assert.True(resolved.Definition is not null,resolved.Reason);
+        Assert.Equal("title",resolved.Definition!.Name.Source.ColumnName);
+        Assert.Empty(SelectionNameFilterCompilation.ForPage(model,owner,view).Gaps);
+        var maintenance=MixedRelationPropagationCompilation.ForModel(model);
+        Assert.Equal(new[]{"target_names","target_titles"},maintenance.MixedSourceColumns["relation_source"]);
+        Assert.Contains("relation_company",maintenance.MixedTargets);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-multi-page-maintenance");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var published=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(assembly
+                .GetType(ns+".Generated.GeneratedRelationMaintenance",true)!
+                .GetProperty("Catalog")!.GetValue(null));
+            Assert.Equal(maintenance.MixedSourceColumns["relation_source"],published.MixedSourceColumns["relation_source"]);
+            Assert.Contains("relation_company",published.MixedTargets);
+            foreach(var field in new[]{"target_names","target_titles"})
+                Assert.Equal(MaintenanceExpression(maintenance,field),MaintenanceExpression(published,field));
+            if(derivedTitle)Assert.Contains("`reference_code`",MaintenanceExpression(published,"target_titles"));
+            var service=await File.ReadAllTextAsync(Path.Combine(generated,"Services/RelationSourceService.g.cs"));
+            Assert.Contains("MultiCachePlan204_25",service);
+            Assert.Contains("ImportMulti204_25Async",service);
+            var package=new ApplicationPackager().Create(catalog,Path.Combine(directory,"application"),ns,
+                NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+
+            var physical=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.Bindings(model));
+            var derived=RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(model));
+            var proof=RelationPropagationCompilation.PublishedMaintenanceMetadata(model,[..physical,..derived]);
+            var overrideField=proof.ConfigPageColumns.Single(field=>field.ConfigPageId=="204"&&field.ConfigColumnId=="25");
+            var overrideValue=overrideField.Extra["controlDetail"];
+            overrideField.Extra.Remove("controlDetail");
+            Assert.Throws<NotSupportedException>(()=>Metarill.Data.Relations.DerivedCrossTableCaches.Validate(proof,derived,physical));
+            overrideField.Extra["controlDetail"]=overrideValue;
+            var publishedLabel=proof.ConfigPageColumns.Single(field=>field.ConfigPageId=="301"&&field.ConfigColumnId=="38");
+            publishedLabel.IsShow=publishedLabel.IsEdit=0;
+            Assert.Throws<NotSupportedException>(()=>Metarill.Data.Relations.DerivedCrossTableCaches.Validate(proof,derived,physical));
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        static string MaintenanceExpression(Metarill.Data.Relations.RelationMaintenanceCatalog catalog,string field)
+        {
+            var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(catalog.GetType()
+                .GetProperty("Plans",HiddenInstance)!.GetValue(catalog));
+            var plan=plans["2"]!;
+            var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+            return Assert.IsType<string>(read.GetType().GetMethod("Expression",HiddenInstance)!.Invoke(read,[field]));
+        }
+    }
+
     /// <summary>完整包按原源码构建并挂载原Vue，更新不覆盖手写partial或组件。</summary>
     [Theory][InlineData(false)][InlineData(true)]
     public async Task Full_derived_multi_package_preserves_original_vue_and_handwritten_service(bool automatic)

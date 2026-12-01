@@ -222,10 +222,24 @@ internal static class RelationPropagationCompilation
             if(relation.Source.ControlKind=="MultiSelectPage")
             {
                 var target=model.Tables.Single(table=>table.Source.Id==definition.TargetTableId);
-                if(!target.IsGlobal)continue;
-                var root=GlobalMultipleRelationTarget.RequireCached(model.Catalog,source.Source,relation.Source,target.Source);
-                if(root.Name.Id==definition.ValueColumnId)continue;
-                fields.Add((root.Page.Id,definition.ValueColumnId));
+                string pageId;
+                if(target.IsGlobal)
+                {
+                    var root=GlobalMultipleRelationTarget.RequireCached(model.Catalog,source.Source,relation.Source,target.Source);
+                    if(root.Name.Id==definition.ValueColumnId)continue;
+                    pageId=root.Page.Id;
+                }
+                else
+                {
+                    var root=SelectionControlDetail.Resolve(relation.Source.ControlDetail,null,
+                        relation.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString());
+                    var value=target.Columns.Single(column=>column.Source.Id==definition.ValueColumnId);
+                    if(root.NameField==value.Source.ColumnName||
+                        NonRedundantReadCompilation.Physical(model,target,value)&&
+                        !Metarill.Data.Queries.NonRedundantReads.HasScopedMultiPage(model.Catalog,target.Source,relation.Source))continue;
+                    pageId=root.PageId;
+                }
+                fields.Add((pageId,definition.ValueColumnId));
                 foreach(var page in source.Pages.Where(page=>model.Catalog.ConfigPageColumns.Any(field=>
                     field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==relation.Source.Id&&
                     field.Extra.ContainsKey("controlDetail"))))

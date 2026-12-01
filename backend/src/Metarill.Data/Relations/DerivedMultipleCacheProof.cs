@@ -61,7 +61,8 @@ internal static class DerivedMultipleCacheProof
         var pageId=Text("pageId",foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString());
         var page=catalog.ConfigPages.SingleOrDefault(p=>p.Id==pageId&&p.ConfigTableId==target.Id);
         if(page is null||page.Extra.GetValueOrDefault("type").ToString()!="2"||
-            (globalPage is null?Text("nameField","name")!=value.ColumnName:globalPage.Id!=page.Id)||
+            (globalPage is null?Text("nameField","name")!=value.ColumnName&&
+                !ProjectPageNameOverride(catalog,source,foreign,target,page,value):globalPage.Id!=page.Id)||
             new[]{"sql","where"}.Any(k=>root.TryGetProperty(k,out _))||
             Text("tableId") is {Length:>0} tableId&&tableId!=target.Id||
             Text("table") is {Length:>0} tableName&&tableName!=target.TableName)throw Invalid();
@@ -77,6 +78,28 @@ internal static class DerivedMultipleCacheProof
         }
         RequireValue(catalog,source,foreign,target,value);
     }
+
+    /// <summary>项目内页级简称来自实际业务页，维护仍按表级字典的同一发布范围重算。</summary>
+    private static bool ProjectPageNameOverride(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign,
+        TableMetadata target,PageMetadata dictionary,ColumnMetadata value)
+    {
+        if(GlobalCrossTableTarget.Declared(source)||target.IsRongyu is not (0 or 1)||
+            !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,dictionary.Id,value.Id))return false;
+        var linked=foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+        var baseline=SelectionControlDetail.Resolve(foreign.ControlDetail,null,linked);
+        var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&
+            (page.YzProjectId.Length==0||page.YzProjectId==catalog.YzProjectId)).Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==foreign.Id&&
+            pages.Contains(field.ConfigPageId)&&(field.YzProjectId.Length==0||field.YzProjectId==catalog.YzProjectId)&&
+            field.Extra.ContainsKey("controlDetail")))
+        {
+            var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,field.Extra["controlDetail"].ToString(),linked);
+            if(effective.PageId==dictionary.Id&&effective.NameField==value.ColumnName&&
+                baseline.MatchesTarget(foreign,effective,target))return true;
+        }
+        return false;
+    }
+
     /// <summary>原复选按来源动作授权，目标页只用于关系归属，不借用type=2或目标列表权限。</summary>
     private static void RequireCheckbox(MetadataCatalog catalog,ColumnMetadata foreign,TableMetadata target,ColumnMetadata value,ColumnMetadata cache,
         bool sharedName)
