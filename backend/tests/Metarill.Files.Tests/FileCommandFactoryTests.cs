@@ -3038,6 +3038,115 @@ public sealed class FileCommandFactoryTests
         }
     }
 
+    /// <summary>全局冗余来源仍按实际行项目读取，混合父范围用同一个已存父键。</summary>
+    [Theory]
+    [InlineData("string")]
+    [InlineData("int64")]
+    public async Task Global_redundant_shared_file_source_requires_the_current_row_project(string projectType)
+    {
+        const long recordId=71;
+        const long fileId=81;
+        const long countryId=9007199254740993L;
+        const string country="9007199254740993";
+        var catalog=FileRedundantSharedParentScopeTests.Catalog("string","int64");
+        var source=catalog.ConfigTables.Single(table=>table.Id=="1");
+        source.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+        catalog.ConfigColumns.Single(column=>column.Id=="13").LogicalType=projectType;
+        var page=catalog.ConfigPages.Single(item=>item.Id=="105");
+        page.IsSave=1;
+        var file=catalog.ConfigColumns.Single(column=>column.Id=="17");
+        file.ControlDetail="""{"accessMode":"PROTECTED","maxCount":2,"extensions":[".txt"]}""";
+        var registry=new FileMetadataContext([catalog]);
+        var frozen=Assert.Single(registry.Catalogs);
+        var scope=registry.PageScope(frozen,frozen.ConfigPages.Single(item=>item.Id==page.Id));
+        Assert.Equal("country_id",Assert.Single(Assert.Single(scope.Crosses).StorageNames));
+        Assert.Equal("owner_country_id",Assert.Single(scope.Parents).Source.ColumnName);
+
+        var actor=new RuntimeActor(12,"项目附件",false,"1","9");
+        var authorization=new JoinedFileAuthorization(actor,true,pageId:page.Id);
+        object projectValue=projectType=="string"?"1":1L;
+        var rowInProject=true;
+        var syncing=false;
+        var parentReads=0;
+        var writes=0;
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var infrastructure=System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
+            File.ReadAllText(Path.Combine(Path.GetDirectoryName(SourcePath())!,"../../metadata/files.json")),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        var store=new SqlRowStore(session,MetadataCatalogComposition.MergePhysical(frozen,infrastructure));
+        var service=new FileLibraryService(store,registry,new SnowflakeIdGenerator(29),authorization,new());
+        provider.Read=command=>
+        {
+            Assert.NotNull(command.Transaction);
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            var sql=command.CommandText;
+            if(sql.Contains("FROM `file_shared_source`",StringComparison.Ordinal))
+            {
+                var projectParameter=command.Parameters.Contains("project_id")?"project_id":"project";
+                Assert.Contains("`yz_project_id`=@"+projectParameter,sql);
+                Assert.Equal(projectValue,command.Parameters[projectParameter].Value);
+                Assert.Equal(syncing,sql.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
+                return rowInProject?Row(("id",recordId),("yz_project_id",projectValue),("attachments","[\"81\"]"),
+                    ("country_id",country),("owner_country_id",country)):new DataTable().CreateDataReader();
+            }
+            if(sql.Contains("FROM `file_shared_country`",StringComparison.Ordinal))
+            {
+                parentReads++;
+                Assert.Contains("`enabled`=",sql);
+                Assert.Contains("`yz_project_id`=@project",sql);
+                Assert.Equal(countryId,command.Parameters["node"].Value);
+                Assert.Equal(1L,command.Parameters["project"].Value);
+                Assert.Equal(syncing,sql.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
+                return Row(("id",countryId));
+            }
+            if(sql.Contains("FROM `yz_file_library`",StringComparison.Ordinal))
+                return Row(("id",fileId),("yz_project_id",1L),("status","ready"),("name","sample.txt"),
+                    ("size",3L),("access_mode","PROTECTED"),("owner_id",actor.AccountId));
+            Assert.Contains("FROM `yz_file_ref`",sql);
+            return syncing?new DataTable().CreateDataReader():Row(("record_id",recordId),("field_name","attachments"));
+        };
+        provider.Scalar=command=>
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            if(command.CommandText.Contains("FROM `yz_file_ref`",StringComparison.Ordinal))
+            {
+                Assert.Equal(fileId,command.Parameters["history_file"].Value);
+                Assert.EndsWith(" FOR UPDATE",command.CommandText);
+                return null;
+            }
+            Assert.Contains("FROM `file_shared_country`",command.CommandText);
+            Assert.Equal(countryId,command.Parameters["parent_id"].Value);
+            Assert.Equal(1L,command.Parameters["parent_project"].Value);
+            Assert.Equal(syncing,command.CommandText.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
+            parentReads++;
+            return countryId;
+        };
+        provider.Write=command=>
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.Contains("INSERT INTO `yz_file_ref`",command.CommandText);
+            writes++;
+            return 1;
+        };
+
+        var request=new FileReferenceSyncRequest(page.Id,source.Id,file.Id,source.TableName,"71",country,file.ColumnName,["81"]);
+        Task<bool> CanRead()=>FileReferenceReadAuthorization.CanReadAsync(store,registry,authorization,fileId,actor,default);
+        Assert.True(await CanRead());
+        Assert.Equal(2,parentReads);
+        rowInProject=false;
+        Assert.False(await CanRead());
+        syncing=true;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(request));
+        Assert.Equal(2,parentReads);
+        Assert.Equal(0,writes);
+        Assert.Equal(1,provider.Last!.Rollbacks);
+        rowInProject=true;
+        await service.SynchronizeReferencesAsync(request);
+        Assert.Equal(4,parentReads);
+        Assert.Equal(1,writes);
+    }
+
     /// <summary>实际独立及共享父路径逐层发送参数。账号不满足任一级条件时不能取得文件父范围。</summary>
     [Theory]
     [InlineData(false,false,false,false)]

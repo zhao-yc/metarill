@@ -47,6 +47,37 @@ public sealed class SharedRedundantParentGenerationTests
         var catalog=Catalog("shared_parent","string","int64",false,1,true,true);var model=GenerationModel.Create(catalog,"Example.SharedR1ParentFiles");Assert.Empty(GenerationCapabilityAudit.Collect(model));Assert.Single(new Metarill.Runtime.Files.FileMetadataContext([catalog]).Catalogs);
     }
 
+    /// <summary>全局来源的原附件页面从完整包内重建真实项目及物理父范围。</summary>
+    [Fact]
+    public async Task Global_row_project_source_publishes_original_shared_parent_files()
+    {
+        var catalog=Catalog("shared_parent","string","int64",false,0,false,files:true);
+        var source=catalog.ConfigTables.Single(table=>table.Id=="2");
+        source.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-r1-global-source-files");
+        var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var package=new ApplicationPackager().Create(catalog,output,"Example.GlobalR1ParentFiles",
+                NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            var published=JsonSerializer.Deserialize<Metarill.Core.Metadata.MetadataCatalog>(
+                await File.ReadAllTextAsync(Path.Combine(output,"backend/metadata/project.json")),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            var context=new Metarill.Runtime.Files.FileMetadataContext([published]);
+            var frozen=Assert.Single(context.Catalogs);
+            var page=frozen.ConfigPages.Single(item=>item.Id=="206");
+            var compile=context.GetType().GetMethod("PageScope",BindingFlags.Instance|BindingFlags.NonPublic)!;
+            Assert.NotNull(compile.Invoke(context,[frozen,page]));
+            var parent=Assert.Single(Metarill.Data.Queries.RedundantSharedParents.Compile(frozen,source.Id,page.Id)).Value;
+            Assert.Equal("country_id",parent.ColumnName);
+            Assert.Contains("<yzp-file-library v-model='entity.attachments'",
+                await File.ReadAllTextAsync(Path.Combine(output,"frontend/pages/yzp/shared_parent_source-detail-206.vue")));
+            foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
+    }
+
     /// <summary>原业务查询及文件范围逐级执行账号条件，并以来源实际存储父键为准。</summary>
     [Theory]
     [InlineData(false,false)]

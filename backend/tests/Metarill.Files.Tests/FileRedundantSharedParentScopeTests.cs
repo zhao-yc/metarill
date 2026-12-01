@@ -42,11 +42,46 @@ public sealed class FileRedundantSharedParentScopeTests
     }
 
     /// <summary>坏同伴、覆盖、范围、身份和缓存名称不能由另一个有效分支补足。</summary>
-    [Theory][InlineData("peer")][InlineData("overlay")][InlineData("unknownExact")][InlineData("globalSource")][InlineData("unpublished")][InlineData("parentName")][InlineData("variable")][InlineData("physicalPage")][InlineData("hidden")][InlineData("nameLink")]
+    [Theory][InlineData("peer")][InlineData("overlay")][InlineData("unknownExact")]
+    [InlineData("globalMissingSourceProject")][InlineData("globalMissingSiblingProject")]
+    [InlineData("unpublished")][InlineData("parentName")][InlineData("variable")]
+    [InlineData("physicalPage")][InlineData("hidden")][InlineData("nameLink")]
     public void Unproven_parent_page_is_closed(string kind)
     {
-        var c=Catalog("string","int64");if(kind=="peer")c.ConfigColumns.Single(x=>x.Id=="16").ControlDetail="{}";if(kind=="overlay")c.ConfigPageColumns.Single(x=>x.ConfigPageId=="101"&&x.ConfigColumnId=="16").Extra["controlDetail"]=JsonSerializer.SerializeToElement("{}");if(kind=="unknownExact")c.ConfigPages.Single(p=>p.Id=="101").Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("missing_scope");if(kind=="globalSource")c.ConfigTables.Single(t=>t.Id=="1").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");if(kind=="unpublished")c.ConfigTables.Single(t=>t.Id=="1").YzProjectId="";if(kind=="parentName")c.ConfigPages.Single(p=>p.Id=="101").WhereSql="country_name=@parentId";if(kind=="hidden"){var field=c.ConfigPageColumns.Single(f=>f.ConfigPageId=="501"&&f.ConfigColumnId=="52");field.IsShow=0;field.IsEdit=0;}if(kind=="nameLink"){c.ConfigColumns.Add(new(){Id="1099",YzProjectId=c.YzProjectId,ConfigTableId="1",ColumnName="country_name",LogicalType="string",LinkConfigTableId="2"});c.ConfigPages.Single(p=>p.Id=="101").WhereSql="country_name=@parentId";}if(kind is "variable" or "physicalPage"){ApplyGlobal(c,"2",false);if(kind=="variable")c.ConfigPages.Single(p=>p.Id=="201").WhereSql="yz_project_id=@current_yz_project_id";else c.ConfigColumns.Single(x=>x.Id=="18").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("301");}
-        var page=kind=="physicalPage"?"105":"101";var registry=new FileMetadataContext([c]);var frozen=registry.Catalogs.Single();Assert.Throws<NotSupportedException>(()=>registry.PageScope(frozen,frozen.ConfigPages.Single(p=>p.Id==page)));
+        var catalog=Catalog("string","int64");
+        var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="101");
+        if(kind=="peer")catalog.ConfigColumns.Single(column=>column.Id=="16").ControlDetail="{}";
+        if(kind=="overlay")catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="101"&&field.ConfigColumnId=="16")
+            .Extra["controlDetail"]=JsonSerializer.SerializeToElement("{}");
+        if(kind=="unknownExact")sourcePage.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("missing_scope");
+        if(kind is "globalMissingSourceProject" or "globalMissingSiblingProject")
+        {
+            // 全局冗余表的共享物理槽由同表页面共用，每张发布页都必须限定实际行项目。
+            catalog.ConfigTables.Single(table=>table.Id=="1").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            if(kind=="globalMissingSourceProject")sourcePage.WhereSql="country_id=@parentId";
+            else catalog.ConfigPages.Single(page=>page.Id=="102").WhereSql="area_id=@parentId";
+        }
+        if(kind=="unpublished")catalog.ConfigTables.Single(table=>table.Id=="1").YzProjectId="";
+        if(kind is "parentName" or "nameLink")sourcePage.WhereSql="country_name=@parentId";
+        if(kind=="hidden")
+        {
+            var field=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId=="501"&&item.ConfigColumnId=="52");
+            field.IsShow=0;
+            field.IsEdit=0;
+        }
+        if(kind=="nameLink")
+            catalog.ConfigColumns.Add(new(){Id="1099",YzProjectId=catalog.YzProjectId,ConfigTableId="1",
+                ColumnName="country_name",LogicalType="string",LinkConfigTableId="2"});
+        if(kind is "variable" or "physicalPage")
+        {
+            ApplyGlobal(catalog,"2",false);
+            if(kind=="variable")catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql="yz_project_id=@current_yz_project_id";
+            else catalog.ConfigColumns.Single(column=>column.Id=="18").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("301");
+        }
+        var pageId=kind=="physicalPage"?"105":"101";
+        var registry=new FileMetadataContext([catalog]);
+        var frozen=registry.Catalogs.Single();
+        Assert.Throws<NotSupportedException>(()=>registry.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id==pageId)));
     }
     /// <summary>实际字段类型和规范格式错误时不连接数据库，不能用隐式数值转换借用节点。</summary>
     [Theory][InlineData("string","01")][InlineData("string","+1")][InlineData("string","1.0")][InlineData("string",null)][InlineData("int64","1")]
