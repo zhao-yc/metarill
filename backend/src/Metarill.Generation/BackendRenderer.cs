@@ -148,6 +148,8 @@ internal static partial class BackendRenderer
         foreach(var name in CascadeTreeViewRenderer.ImplicitNames(model,table,page))
             result.AppendLine($"    [JsonPropertyName({Literal(name.JsonName)})] public string? {name.Property} {{ get; init; }}");
         result.Append(CascadeTreeViewRenderer.Vo(model,table,page));
+        if (CustomPageMenuDisplayRenderer.Applies(table, page))
+            result.AppendLine("    [JsonPropertyName(\"configFirstMenuName\")] public string? ConfigFirstMenuName { get; set; }");
         foreach (var catalog in catalogs)
             result.AppendLine($"    [JsonPropertyName({Literal(catalog.JsonName)})]").AppendLine($"    public string? {catalog.Property} {{ get; init; }}");
         if (role is not null) result.AppendLine("    [JsonPropertyName(\"yzRoleNames\")] public JsonElement? YzRoleNames { get; init; }")
@@ -315,6 +317,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             result.Append(CascadeTreeReadRenderer.Service(model,table,page));
             result.Append(CascadeTreeWriteRenderer.Service(model,table,page));
             result.Append(CascadeTreeViewRenderer.Service(model,table,page));
+            result.Append(CustomPageMenuDisplayRenderer.Service(model, table, page));
             result.Append(FixedRoleCheckboxRenderer.Service(model,table,page));
             result.Append(FixedRoleAdminNameRenderer.Service(model,table,page));
             if(BusinessRecordButtons(model,page).Count>0)result.Append(FixedRoleAdminNameRenderer.ButtonService(model,table,page));
@@ -1421,14 +1424,14 @@ public partial class {{table.Name}}Service
         if(operation=="update"&&BusinessRecordButtons(model,page).Count>0&&FixedRoleCheckboxCompilation.ForPage(model,table,page) is null
             &&FixedRoleAdminNameCompilation.ForPage(model,table,page) is {} buttonAdmin&&FixedRoleAdminNameCompilation.Used(page,buttonAdmin,operation))
             expression="(businessButtonId is null ? "+expression+" : await ProjectButtonRoleAdminName"+page.Source.Id+"Async(entity,businessButtonId,actor,cancellationToken))";
-        return CascadeTreeViewRenderer.One(model,table,page,expression,operation);
+        return CustomPageMenuDisplayRenderer.Project(table, page, CascadeTreeViewRenderer.One(model,table,page,expression,operation), single: true);
     }
     /// <summary>页读取和写回执共享整页名称计划，避免单个入口遗漏或逐行补名。</summary>
     private static string ProjectResults(GenerationModel model,TableModel table,PageModel page,string entities,string operation)
     {
         var expression=FixedRoleCheckboxCompilation.ForPage(model,table,page) is not null ? FixedRoleCheckboxRenderer.ProjectCall(page,entities,operation,operation != "list" || !ManagerCredentialCompilation.IsOriginal(table,page))
         : FixedRoleAdminNameCompilation.ForPage(model,table,page) is {} admin && FixedRoleAdminNameCompilation.Used(page,admin,operation) ? FixedRoleAdminNameRenderer.ProjectCall(page,entities,operation) : ManagerCredentialCompilation.IsOriginal(table,page) ? $"{entities}.Select(entity => {page.Name}Vo.FromEntity(entity,{(operation == "list" ? "false" : "true")})).ToArray()" : $"{entities}.Select({page.Name}Vo.FromEntity).ToArray()";
-        return CascadeTreeViewRenderer.Decorate(model,table,page,expression,entities);
+        return CustomPageMenuDisplayRenderer.Project(table, page, CascadeTreeViewRenderer.Decorate(model,table,page,expression,entities), single: false);
     }
     /// <summary>生成可独立选择数据库会话的服务注册。</summary>
     private static string Registration(GenerationModel model)

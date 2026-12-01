@@ -39,7 +39,7 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
             [ConfigurationMetadataKind.AdminType] = new("yz_admin_type", null,
                 Fields("name user_name exact_data_manage_match_field insert_time")),
             [ConfigurationMetadataKind.CustomPage] = new("config_custom_page", null,
-                Fields("name page_path yz_admin_type_id navigation_style enable_pull_down_refresh is_show_left is_show_top sort_no is_query is_new is_update is_delete is_export")),
+                Fields("name page_path yz_admin_type_id config_first_menu_id navigation_style enable_pull_down_refresh is_show_left is_show_top sort_no is_query is_new is_update is_delete is_export")),
             [ConfigurationMetadataKind.Button] = new("config_button", "config_page_id",
                 Fields("config_table_id config_page_id config_custom_page_id name place action_type sort_no type is_need_confirm confirm_msg sql visible_scheme " +
                     "visible_rule_json save_option after_action is_auto_close_after_action is_batch_select_button")),

@@ -21,6 +21,8 @@ public sealed partial class ConfigCustomPagePage2062361618137833473CreateRequest
     public Optional<int?> IsShowTop { get; set; }
     [JsonPropertyName("sortNo")]
     public Optional<int?> SortNo { get; set; }
+    [JsonPropertyName("configFirstMenuId")]
+    public Optional<long?> ConfigFirstMenuId { get; set; }
     [JsonPropertyName("yzAdminTypeId")]
     public Optional<long?> YzAdminTypeId { get; set; }
 }
@@ -42,6 +44,8 @@ public sealed partial class ConfigCustomPagePage2062361618137833473UpdateRequest
     public Optional<int?> IsShowTop { get; set; }
     [JsonPropertyName("sortNo")]
     public Optional<int?> SortNo { get; set; }
+    [JsonPropertyName("configFirstMenuId")]
+    public Optional<long?> ConfigFirstMenuId { get; set; }
     [JsonPropertyName("yzAdminTypeId")]
     public Optional<long?> YzAdminTypeId { get; set; }
 }

@@ -121,12 +121,29 @@ test('原复制表的功能页、目标菜单单选和按钮保持固定标识',
   assert.equal(button.sql, '/admin/custom/copy_table/copy');
 }));
 
+test('原自定义页面快捷菜单使用单表根目录和固定按钮标识', () => withSandbox(workspace => {
+  const rebuilt = generate(workspace);
+  const page = rebuilt.configPages.find(item => item.id === '2062361618137833473');
+  const source = rebuilt.configColumns.find(item => item.id === '2122976771870691328');
+  const field = rebuilt.configPageColumns.find(item => item.id === '2122976772110958593');
+  const button = rebuilt.configButtons.find(item => item.id === '2122980145554919424');
+  const target = rebuilt.configTables.find(item => item.tableName === 'config_menu');
+  assert.equal(source.configTableId, page.configTableId);
+  assert.equal(source.logicalType, 'int64');
+  assert.equal(source.linkConfigTableId, target.id);
+  assert.equal(JSON.parse(source.controlDetail).whereSql,
+    "yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId");
+  assert.deepEqual([field.configPageId, field.configColumnId, field.isInEdit, field.isInGrid], [page.id, source.id, 1, 1]);
+  assert.deepEqual([button.configPageId, button.place, button.saveOption, button.sql],
+    [page.id, 'Edit', 'NotSave', '/admin/custom/config_custom_page/create_menu']);
+}));
+
 // 恢复控件以追加方式进入已发布目录，既有数组顺序、三个完整对象和所有固定标识都不能漂移。
 test('原账号三凭据按已发布尾部顺序重建，保留完整对象和固定标识', () => withSandbox(workspace => {
   const restoredIds = ['1679698326770069506', '1679698328187744258', '1679698328317767682'];
   const identifiersPath = join(workspace, 'backend/metadata/identifiers.json');
   const beforeIdentifiers = JSON.parse(readFileSync(identifiersPath, 'utf8'));
-  assert.equal(Object.keys(beforeIdentifiers).length, 1461);
+  assert.equal(Object.keys(beforeIdentifiers).length, 1463);
   const rebuilt = generate(workspace);
   assert.deepEqual(rebuilt.configPageColumns.map(field => field.id), canonical.configPageColumns.map(field => field.id), '全目录页字段ID数组顺序必须保持');
   assert.deepEqual(rebuilt.configPageColumns.slice(-3).map(field => field.id), restoredIds);

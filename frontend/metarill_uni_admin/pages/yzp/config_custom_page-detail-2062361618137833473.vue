@@ -1,6 +1,6 @@
 <template>
   <view class='detail-page' :class="{ ispc: $deviceInfo.is_pc, ismobile: !$deviceInfo.is_pc }" :style="$deviceInfo.is_pc ? {'--detail-grid-columns': detailGridColumns} : null">
-    <view v-if="!is_props"><uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar v-if='!readOnlyCondition' :border="false" title="自定义页面"></uni-nav-bar><uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar v-else :border="false" title="自定义页面"></uni-nav-bar></view>
+    <view v-if="!is_props"><uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar v-if='!readOnlyCondition' :border="false" title="自定义页面" @clickRight="showCustomerButtons" :rightIcon="hasVisibleCustomerButtons ? 'more-filled' : ''"></uni-nav-bar><uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar v-else :border="false" title="自定义页面"></uni-nav-bar></view>
     <view class="base-info" type='line'>
       <view class='section-view'>
         <uni-forms ref='entityForm' :modelValue='entity' :rules="entity_rules" label-width="96px">
@@ -38,8 +38,12 @@
 </uni-forms-item>
 
 <!-- 所属后台沿用平台List选择器与只读展示；许可占位组件不替换交互。 -->
+<uni-forms-item label='一级菜单' name='configFirstMenuId' v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
+<text v-if='configFirstMenuIdReadOnly'>{{readonlyDisplayText(entity.configFirstMenuName)}}</text><template v-if='!configFirstMenuIdReadOnly'><zxz-uni-data-select v-model='entity.configFirstMenuId' :localdata='config_first_menu_list' filterable :disabled='configFirstMenuIdReadOnly || !entity.yzAdminTypeId' dataKey='name' dataValue='id' @change='config_first_menuSelectChange' remote :key="'original-options-2122976771870691328-'+originalRemoteOptions['2122976771870691328'].revision" :remote-selected="originalRemoteOptions['2122976771870691328'].selected" :remote-loading="originalRemoteOptions['2122976771870691328'].loading" :remote-has-more="originalRemoteOptions['2122976771870691328'].hasMore" @open="openOriginalRemoteOptions('2122976771870691328')" @inputChange="searchOriginalRemoteOptions('2122976771870691328',$event)" @loadMore="moreOriginalRemoteOptions('2122976771870691328')"/></template>
+</uni-forms-item>
+
 <uni-forms-item label='所属后台' name='yzAdminTypeId' v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
-<text v-if='yzAdminTypeIdReadOnly'>{{readonlyDisplayText(entity.yzAdminTypeName)}}</text><template v-if='!yzAdminTypeIdReadOnly'><zxz-uni-data-select v-model='entity.yzAdminTypeId' :localdata='yz_admin_type_list' filterable :disabled='yzAdminTypeIdReadOnly' dataKey='name' dataValue='id' @change='yz_admin_typeSelectChange'  remote :key="'original-options-2200000000000101010-'+originalRemoteOptions['2200000000000101010'].revision" :remote-selected="originalRemoteOptions['2200000000000101010'].selected" :remote-loading="originalRemoteOptions['2200000000000101010'].loading" :remote-has-more="originalRemoteOptions['2200000000000101010'].hasMore" @open="openOriginalRemoteOptions('2200000000000101010')" @inputChange="searchOriginalRemoteOptions('2200000000000101010',$event)" @loadMore="moreOriginalRemoteOptions('2200000000000101010')"/></template>
+<text v-if='yzAdminTypeIdReadOnly'>{{readonlyDisplayText(entity.yzAdminTypeName)}}</text><template v-if='!yzAdminTypeIdReadOnly'><zxz-uni-data-select :model-value='entity.yzAdminTypeId' :localdata='yz_admin_type_list' filterable :disabled='yzAdminTypeIdReadOnly' dataKey='name' dataValue='id' @change='yz_admin_typeSelectChange'  remote :key="'original-options-2200000000000101010-'+originalRemoteOptions['2200000000000101010'].revision" :remote-selected="originalRemoteOptions['2200000000000101010'].selected" :remote-loading="originalRemoteOptions['2200000000000101010'].loading" :remote-has-more="originalRemoteOptions['2200000000000101010'].hasMore" @open="openOriginalRemoteOptions('2200000000000101010')" @inputChange="searchOriginalRemoteOptions('2200000000000101010',$event)" @loadMore="moreOriginalRemoteOptions('2200000000000101010')"/></template>
 </uni-forms-item>
 
         </uni-forms>
@@ -48,7 +52,8 @@
     </view>
 
 
-    <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_delete && $yzp.hasPagePermission(page_sn, 'is_delete')" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="permissionVersion >= 0 && !readOnlyCondition && !page_is_function_table && $yzp.hasPagePermission(page_sn, id ? 'is_update' : 'is_new')" @click='saveEntity()'>保存</button><button type='default' size="mini" @click="closeDetail()">关闭</button><!--<button type='primary' size="mini" v-if="!readOnlyCondition" @click='saveEntity(null, true)'>保存并关闭</button>--></view></view>
+    <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_delete && $yzp.hasPagePermission(page_sn, 'is_delete')" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="permissionVersion >= 0 && !readOnlyCondition && !page_is_function_table && $yzp.hasPagePermission(page_sn, id ? 'is_update' : 'is_new')" @click='saveEntity()'>保存</button><button type='default' size="mini" @click="closeDetail()">关闭</button><!--<button type='primary' size="mini" v-if="!readOnlyCondition" @click='saveEntity(null, true)'>保存并关闭</button>-->
+<button size='mini' type='default' v-if='customerButtonShow2122980145554919424' @click='customerButtonHandler2122980145554919424'>创建菜单</button></view></view>
   </view>
 </template>
 <script>
@@ -60,7 +65,7 @@ import project from "@/common/project";
 
 export default {
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
-  mixins:[createOriginalRemoteOptionsMixin([{"id":"2200000000000101010","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdYzAdminType2200000000000101010","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}],"entity",{originalHost:true})],
+  mixins:[createOriginalRemoteOptionsMixin([{"id":"2122976771870691328","field":"configFirstMenuId","list":"config_first_menu_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdConfigFirstMenu2122976771870691328","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configFirstMenuIdReadOnly","formFields":[{"field":"yzAdminTypeId","table":"configCustomPage"}],"formFromEntity":true},{"id":"2200000000000101010","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdYzAdminType2200000000000101010","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}],"entity",{originalHost:true})],
   components: {
 
   },
@@ -77,11 +82,12 @@ export default {
 
 
       yz_admin_type_list: [],
+      config_first_menu_list: [],
       entity: {
-        name:'',pagePath:'',navigationStyle:'',enablePullDownRefresh:'',isShowLeft:'',isShowTop:'',sortNo:99,yzAdminTypeId:'',yzAdminTypeName:'',
+        name:'',pagePath:'',navigationStyle:'',enablePullDownRefresh:'',isShowLeft:'',isShowTop:'',sortNo:99,configFirstMenuId:null,configFirstMenuName:'',yzAdminTypeId:'',yzAdminTypeName:'',
       },
       entity_column_readonly: {
-        name:false,pagePath:false,navigationStyle:false,enablePullDownRefresh:false,isShowLeft:false,isShowTop:false,sortNo:false,yzAdminTypeId:false,
+        name:false,pagePath:false,navigationStyle:false,enablePullDownRefresh:false,isShowLeft:false,isShowTop:false,sortNo:false,configFirstMenuId:false,yzAdminTypeId:false,
       },
       entity_rules: {
         name: {  rules: [  {      required: true,     errorMessage: '页面名称为必填项',  },  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},pagePath: {  rules: [  {      required: true,     errorMessage: '页面路径为必填项',  },  {      maxLength: 200,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},navigationStyle: {  rules: [  {      maxLength: 20,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},enablePullDownRefresh: {  rules: [  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},isShowLeft: {  rules: [  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},isShowTop: {  rules: [  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},sortNo: {  rules: [  {      required: true,     errorMessage: '排序号为必填项',  },  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},
@@ -94,7 +100,13 @@ export default {
   computed: {
     readOnlyCondition() {    this.permissionVersion;    if (this.page_is_function_table) {        if (!this.page_is_update || this.parentReadOnlyCondition) {            return true;        }        if (!yzp.hasPagePermission(this.page_sn, 'is_update')) {            return true;        }        return false;    }    var pageAllowsWrite = this.id ? this.page_is_update : this.page_is_new;    if (!pageAllowsWrite || this.parentReadOnlyCondition) {        return true;    }    var writePermissionValue = this.id ? 'is_update' : 'is_new';    if (!yzp.hasPagePermission(this.page_sn, writePermissionValue)) {        return true;    }    return false;},nameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.name;},pagePathReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.pagePath;},navigationStyleReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.navigationStyle;},enablePullDownRefreshReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.enablePullDownRefresh;},isShowLeftReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isShowLeft;},isShowTopReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isShowTop;},sortNoReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sortNo;},
     yzAdminTypeIdReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.yzAdminTypeId; },
-    hasVisibleCustomerButtons() {this.permissionVersion;return false;},
+    configFirstMenuIdReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.configFirstMenuId; },
+    customerButtonShow2122980145554919424() {
+      this.permissionVersion;
+      return this.loadEntitySuccess && this.id && this.entity.id === this.id &&
+        yzp.isButtonVisible({buttonId:'2122980145554919424',visibleScheme:'Normal',visibleRuleJson:''}, this.entity, this.readOnlyCondition);
+    },
+    hasVisibleCustomerButtons() { return this.customerButtonShow2122980145554919424; },
   },
   mounted: function () {
     if (this.is_props) {
@@ -189,14 +201,38 @@ export default {
       }
       return String(normalizedValue);
     },
-    showCustomerButtons: function() {var that = this;var actions = [];if (actions.length == 0) {uni.showToast({title: '暂无可用操作', icon: 'none'});return;}uni.showActionSheet({itemList: actions.map(function(item) { return item.name; }),success: function(res) {actions[res.tapIndex].handler();}});},/* 刷新权限快照后递增版本，触发按钮显示重新计算。 */refreshCurrentPermissions: function(done) {var that = this;var finish = function() {that.permissionVersion++;if (typeof done === 'function') { done(); }};yzp.refreshCurrentPermissions(finish, finish);},
+    /** 原按钮提交当前所选目录供服务端核对，不先保存表单。 */
+    customerButtonHandler2122980145554919424: function() {
+      if (!this.customerButtonShow2122980145554919424) return;
+      var that = this;
+      yzp.request({
+        url: '/admin/sys/config_button/execute',
+        data: {buttonId:'2122980145554919424',entityId:that.id,entity:{configFirstMenuId:that.entity.configFirstMenuId || null}},
+        sendSessionId: true,
+        method: 'POST',
+        success: function(res) { yzp.customButtonHandler(res, that, false, 'detail'); }
+      });
+    },
+    showCustomerButtons: function() {
+      if (!this.hasVisibleCustomerButtons) return;
+      var that = this;
+      uni.showActionSheet({itemList:['创建菜单'],success: function(res) {
+        if (res.tapIndex === 0) that.customerButtonHandler2122980145554919424();
+      }});
+    },
+    /* 刷新权限快照后递增版本，触发按钮显示重新计算。 */
+    refreshCurrentPermissions: function(done) {var that = this;var finish = function() {that.permissionVersion++;if (typeof done === 'function') { done(); }};yzp.refreshCurrentPermissions(finish, finish);},
 
-
-
-    /** List选择回调同时维护标识与展示名，清空时不遗留旧后台名称。 */
+    /** 后台变化时先清除旧目录，再更新候选条件，避免向新后台查询旧目录。 */
     yz_admin_typeSelectChange: function(item) {
-      this.entity.yzAdminTypeId = item ? item.id : '';
+      var id = item ? item.id : '';
+      if (String(this.entity.yzAdminTypeId || '') !== String(id)) this.config_first_menuSelectChange(null);
+      this.entity.yzAdminTypeId = id;
       this.entity.yzAdminTypeName = item ? item.name : '';
+    },
+    config_first_menuSelectChange: function(item) {
+      this.entity.configFirstMenuId = item ? item.id : null;
+      this.entity.configFirstMenuName = item ? item.name : '';
     },
     initLists: function () {
       // 整页只读时只展示详情数据，不加载编辑候选项接口。
@@ -205,6 +241,7 @@ export default {
       }
       var that = this;
       // 由后台归属列的生成候选入口限定当前项目，保留原formParameters载荷。
+      that.loadOriginalRemoteOptions("2122976771870691328");
       that.loadOriginalRemoteOptions("2200000000000101010");
     },
     refreshSonsData: function () {

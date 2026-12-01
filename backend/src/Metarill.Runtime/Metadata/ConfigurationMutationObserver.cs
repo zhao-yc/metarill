@@ -32,6 +32,9 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             var custom=await OwnedRowAsync("config_custom_page",context.RecordId,project,cancellationToken);
             if(!MetadataValidation.IsCustomPagePath(SqlRowStore.Text(custom,"page_path")))throw new ArgumentException("自定义页面必须使用合法的内部路由。");
             await ValidateAdminTypeAsync(custom,project,true,cancellationToken);
+            if (SqlRowStore.Id(custom, "config_first_menu_id") is > 0 and var directory)
+                await ConfigurationCustomPageReferenceRules.RequireDirectoryAsync(store, project,
+                    SqlRowStore.Id(custom, "yz_admin_type_id"), directory, cancellationToken);
             await ValidateMenusAsync("config_custom_page_id",custom,project,cancellationToken);
             return;
         }

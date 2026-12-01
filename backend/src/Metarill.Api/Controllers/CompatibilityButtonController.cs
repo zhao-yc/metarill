@@ -8,7 +8,9 @@ using Metarill.Runtime.Compatibility;
 using Metarill.Runtime.Agent;
 using Metarill.Runtime.Security;
 using Metarill.Runtime.Metadata;
+using Metarill.Runtime.Menus;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Metarill.Api.Controllers;
 
@@ -42,6 +44,13 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
             if (!string.IsNullOrEmpty(request.EntityId)) throw new ArgumentException("复制表功能页不接受记录标识。");
             return Ok(await LegacyCopyTableController.ExecuteAsync(HttpContext, business, request.Entity, cancellationToken));
         }
+        if (request.ButtonId == CompatibilityButtonBusiness.CustomPageMenuButtonId)
+        {
+            AgentRequestAuthentication.RequireWeb(HttpContext);
+            var menu = await business.CreateCustomPageMenuAsync(request.EntityId, ReadCustomPageDirectory(request.Entity),
+                HttpContext.RequestServices.GetRequiredService<MenuWorkbenchBusiness>(), cancellationToken);
+            return Ok(R<CompatibilityButtonResult>.Success(menu));
+        }
         if(buttons.IsRegistered(request.ButtonId))return await buttons.ExecuteAsync(new(request.ButtonId,request.EntityId,request.Entity,request.VisibleScheme,request.VisibleRuleJson),HttpContext,cancellationToken);
         var result = await business.ExecuteAsync(request.ButtonId, request.EntityId, cancellationToken);
         if (result.GenerationPageId is { } pageId)
@@ -68,6 +77,28 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
         var id = await ReadLegacyId(cancellationToken);
         var route = Request.Path.Value![4..]; // 固定移除 /api，不能由请求体传入动作地址。
         return R<CompatibilityButtonResult>.Success(await business.ExecuteLegacyAsync(route, id, cancellationToken));
+    }
+
+    /// <summary>保留原直调请求。请求中的目录只用作已保存分组的比对值。</summary>
+    [HttpPost("api" + CompatibilityButtonBusiness.CustomPageMenuRoute), RequestSizeLimit(8192)]
+    public async Task<R<string>> CreateCustomPageMenu([FromQuery] string? id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] JsonElement? entity,
+        [FromServices] MenuWorkbenchBusiness menus, CancellationToken token)
+    {
+        AgentRequestAuthentication.RequireWeb(HttpContext);
+        var result = await business.CreateCustomPageMenuAsync(id, ReadCustomPageDirectory(entity), menus, token);
+        return R<string>.Success(result.Configuration!.Message);
+    }
+
+    /// <summary>只读取原目录字段，实体正文的其他属性不参与菜单创建。</summary>
+    private static string? ReadCustomPageDirectory(JsonElement? entity)
+    {
+        if (entity is not { ValueKind: JsonValueKind.Object } data) return null;
+        var matches = data.EnumerateObject().Where(field => field.NameEquals("configFirstMenuId")).Take(2).ToArray();
+        if (matches.Length == 0) return null;
+        if (matches.Length != 1 || matches[0].Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+            throw new ArgumentException("一级菜单必须使用唯一的字符串标识。");
+        return matches[0].Value.GetString();
     }
 
     /// <summary>首页旧按钮沿原 POST 入口处理所选页面，绑定和回读沿用在线助手。</summary>

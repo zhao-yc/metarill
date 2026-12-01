@@ -104,6 +104,26 @@ function newTable(tableName,name,specs,pageId=null) {
 }
 const menuTable=newTable('config_menu','菜单',[['name','名称','string',false,'50'],['parent_menu_id','父菜单','int64'],['yz_project_id','项目','int64',false],['yz_admin_type_id','所属后台','int64',false],['kind','菜单类型','string',false,'30'],['config_page_id','目标页面','int64'],['config_custom_page_id','自定义页面','int64'],['navigate_url','页面地址','string',true,'500'],['icon_name','图标','string',true,'50'],['sort_no','排序','int32'],['is_hidden','隐藏','int32'],['is_show_count','数量角标','int32'],['visible_scheme','可见方案','string',true,'50']],'2200000000000099000');
 Object.assign(pages.find(p=>p.id==='2200000000000099000'),{isNew:0,isSave:0,isUpdate:0,isDelete:0});
+// 自定义页面保留原一级菜单快捷配置，目录引用指向合并后的菜单表，后台归属仍独立保存。
+const customPageId='2062361618137833473',customMenuColumnId='2122976771870691328',customMenuFieldId='2122976772110958593';
+const customPageTable=tables.find(t=>t.tableName==='config_custom_page');
+const customPageAdmin=columns.find(c=>c.configTableId===customPageTable.id&&c.columnName==='yz_admin_type_id');
+customPageAdmin.isAutoPostBack=1;
+const customRootKey='column:config_custom_page:config_first_menu_id',customRootFieldKey='pagefield:'+customPageId+':'+customMenuColumnId;
+for(const [key,value] of [[customRootKey,customMenuColumnId],[customRootFieldKey,customMenuFieldId]]){
+ if(identifiers[key]!==undefined&&identifiers[key]!==value||Object.entries(identifiers).some(([other,existing])=>other!==key&&existing===value))throw new Error('自定义页面原一级菜单标识不一致。');
+ identifiers[key]=value;
+}
+const customRoot=addColumn(customPageTable,'config_first_menu_id','一级菜单','int64',true,'');
+Object.assign(customRoot,{columnType:'bigint',sortNo:90,controlKind:'List',joinTable:menuTable.tableName,isAutoPostBackQuery:1,
+ linkConfigTableId:menuTable.id,linkConfigPageId:'2200000000000099000',
+ controlDetail:JSON.stringify({table:menuTable.tableName,tableId:menuTable.id,nameField:'name',
+  whereSql:"yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId",
+  orderBy:'sort_no asc,id asc'})});
+const customAdminField=oldPageColumns.find(field=>field.configPageId===customPageId&&field.configColumnId===customPageAdmin.id);
+if(customAdminField)customAdminField.isAutoPostBack=1;
+else oldPageColumns.push({configPageId:customPageId,configColumnId:customPageAdmin.id,isAutoPostBack:1});
+oldPageColumns.push({id:customMenuFieldId,configPageId:customPageId,configColumnId:customMenuColumnId,sortNo:91,isInEdit:1,isInGrid:1});
 // 旧一级菜单选择页继续采用原单选列表模板，数据来自合并后同项目的一级目录。
 const copyMenuPage=input.configPages.find(p=>p.id===copyTableMenuPageId);
 const copyMenuField=columns.find(c=>c.id===copyTableMenuFieldId&&c.configTableId===copyTableId);
@@ -218,6 +238,9 @@ const fileLibrary=tables.find(table=>table.tableName==='yz_file_library');
 if(!fileLibrary||columns.some(column=>column.id===uploadDeadlineId))throw new Error('文件库期限定义重复或所属表缺失。');
 columns.push({id:uploadDeadlineId,configTableId:fileLibrary.id,configTableName:fileLibrary.name,columnName:'upload_expires_at',name:'上传截止时间',yzProjectId:projectId,sortNo:200,logicalType:'datetime',columnType:'datetime(6)',isDbNotNull:0,columnLength:'',defaultValue:''});
 const catalog={schemaVersion:1,backendTarget:'csharp',yzProjectId:projectId,yzProjectName:'Metarill',databaseProvider:'mysql',configTables:tables,configColumns:columns,configPages:pages,configPageColumns:pageColumns,yzAdminTypes:input.yzAdminTypes,configMenus:menus,configCustomPages:input.menuCustomPages.map(p=>({id:p.id,name:p.pagePath.split('/').at(-1),pagePath:p.pagePath,yzProjectId:projectId,yzAdminTypeId:adminId})),configButtons:input.configButtons.filter(b=>!b.configPageId||finalPageIds.has(b.configPageId)).map(b=>({...b,yzProjectId:projectId})),configChildren:input.configChildren.filter(c=>(!c.configPageId||finalPageIds.has(c.configPageId))&&(!c.childConfigPageId||finalPageIds.has(c.childConfigPageId))).map(c=>({...c,yzProjectId:projectId})),configIndexes:[],configIndexColumns:[]};
+catalog.configButtons.push({id:'2122980145554919424',configPageId:customPageId,configTableId:customPageTable.id,
+ yzProjectId:projectId,name:'创建菜单',place:'Edit',actionType:1,sortNo:60,type:0,isNeedConfirm:0,
+ isAutoCloseAfterAction:0,isBatchSelectButton:0,saveOption:'NotSave',visibleScheme:'Normal',sql:'/admin/custom/config_custom_page/create_menu'});
 const indexes=[],indexColumns=[];
 function index(tableName,name,fields,unique=false) {
  const t=tables.find(t=>t.tableName===tableName); if(!t)return;

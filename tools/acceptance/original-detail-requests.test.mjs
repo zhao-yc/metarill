@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -15,6 +16,38 @@ test('方法装载只取原data与methods，保留局部方法闭包而不执行
   const page = { ...component.data(), ...component.methods }
   assert.equal(page.route(), '/admin/a/add'); page.id='9007199254740993'; assert.equal(page.route(), '/admin/a/update')
   assert.equal(component.created, undefined); assert.ok(component.methodLines.route > 0)
+})
+
+test('自定义页面原操作仅提交长 ID 和所选目录，切换后台时清除旧目录', () => {
+  const file = path.join(root, 'frontend/metarill_uni_admin/pages/yzp/config_custom_page-detail-2062361618137833473.vue')
+  const source = readFileSync(file, 'utf8').match(/<script>([\s\S]+?)<\/script>/)[1]
+  const requests = [], replies = []
+  const component = definition(source, parser, { yzp: {
+    request: options => requests.push(options),
+    customButtonHandler: (...args) => replies.push(args)
+  }}, file)
+  const page = {...component.data(), ...component.methods, id: '9007199254740993'}
+  page.saveEntity = () => assert.fail('快捷按钮应保持 NotSave')
+  page.customerButtonHandler2122980145554919424()
+  assert.equal(requests.length, 0)
+  page.customerButtonShow2122980145554919424 = true
+  page.entity.yzAdminTypeId = '9007199254740994'
+  page.config_first_menuSelectChange({id: '9007199254740995', name: '原一级目录'})
+  page.customerButtonHandler2122980145554919424()
+  const {success, ...request} = requests[0]
+  assert.equal(request.url, '/admin/sys/config_button/execute')
+  assert.equal(request.method, 'POST')
+  assert.equal(request.sendSessionId, true)
+  assert.equal(JSON.stringify(request.data), JSON.stringify({
+    buttonId: '2122980145554919424', entityId: page.id, entity: {configFirstMenuId:'9007199254740995'}
+  }))
+  success({code: 200})
+  assert.deepEqual(replies[0].slice(2), [false, 'detail'])
+  page.yz_admin_typeSelectChange({id: '9007199254740994', name: '原后台'})
+  assert.equal(page.entity.configFirstMenuName, '原一级目录')
+  page.yz_admin_typeSelectChange({id: '9007199254740996', name: '新后台'})
+  assert.equal(page.entity.configFirstMenuId, null)
+  assert.equal(page.entity.configFirstMenuName, '')
 })
 
 test('缺失、重复或动态组件和methods明确失败，不静默减少覆盖', () => {

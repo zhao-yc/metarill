@@ -27,6 +27,9 @@ public partial class ConfigCustomPage
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_show_top", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isShowTop")]
     public int? IsShowTop { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "config_first_menu_id", IsPrimary = false, IsIdentity = false, IsNullable = true)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("configFirstMenuId")]
+    public long? ConfigFirstMenuId { get; set; }
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "insert_time", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("insertTime")]
     public global::System.DateTime? InsertTime { get; set; }

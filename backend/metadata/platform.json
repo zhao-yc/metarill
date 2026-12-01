@@ -10845,7 +10845,8 @@
       "controlKind": "List",
       "linkConfigTableId": "1696799308939239425",
       "linkConfigPageId": "1696799309006348290",
-      "controlDetail": "{\"table\":\"yz_admin_type\",\"tableId\":\"1696799308939239425\",\"nameField\":\"name\"}"
+      "controlDetail": "{\"table\":\"yz_admin_type\",\"tableId\":\"1696799308939239425\",\"nameField\":\"name\"}",
+      "isAutoPostBack": 1
     },
     {
       "id": "2200000000000000240",
@@ -11705,6 +11706,26 @@
       "isDbNotNull": 0,
       "columnLength": "50",
       "defaultValue": ""
+    },
+    {
+      "id": "2122976771870691328",
+      "configTableId": "2062361618091741184",
+      "configTableName": "自定义页面",
+      "columnName": "config_first_menu_id",
+      "name": "一级菜单",
+      "yzProjectId": "1608097412978577409",
+      "sortNo": 90,
+      "logicalType": "int64",
+      "isDbNotNull": 0,
+      "columnLength": "",
+      "defaultValue": "",
+      "columnType": "bigint",
+      "controlKind": "List",
+      "joinTable": "config_menu",
+      "isAutoPostBackQuery": 1,
+      "linkConfigTableId": "2200000000000000281",
+      "linkConfigPageId": "2200000000000099000",
+      "controlDetail": "{\"table\":\"config_menu\",\"tableId\":\"2200000000000000281\",\"nameField\":\"name\",\"whereSql\":\"yz_project_id=@current_yz_project_id AND kind='DIRECTORY' AND parent_menu_id IS NULL AND yz_admin_type_id=@formParameters.yzAdminTypeId\",\"orderBy\":\"sort_no asc,id asc\"}"
     },
     {
       "id": "2200000000000000307",
@@ -16725,13 +16746,28 @@
       "isRequired": 0
     },
     {
-      "id": "2200000000000101011",
-      "name": "所属后台",
       "configPageId": "2062361618137833473",
       "configColumnId": "2200000000000101010",
+      "isAutoPostBack": 1,
+      "id": "2200000000000101011",
+      "name": "所属后台",
       "columnName": "yz_admin_type_id",
       "yzProjectId": "1608097412978577409",
       "sortNo": 180,
+      "isShow": 1,
+      "isEdit": 1,
+      "isRequired": 0
+    },
+    {
+      "id": "2122976772110958593",
+      "configPageId": "2062361618137833473",
+      "configColumnId": "2122976771870691328",
+      "sortNo": 91,
+      "isInEdit": 1,
+      "isInGrid": 1,
+      "name": "一级菜单",
+      "columnName": "config_first_menu_id",
+      "yzProjectId": "1608097412978577409",
       "isShow": 1,
       "isEdit": 1,
       "isRequired": 0
@@ -28031,6 +28067,23 @@
       "visibleSchemeShow": "显示",
       "yzProjectId": "1608097412978577409",
       "yzProjectName": "Metarill"
+    },
+    {
+      "id": "2122980145554919424",
+      "configPageId": "2062361618137833473",
+      "configTableId": "2062361618091741184",
+      "yzProjectId": "1608097412978577409",
+      "name": "创建菜单",
+      "place": "Edit",
+      "actionType": 1,
+      "sortNo": 60,
+      "type": 0,
+      "isNeedConfirm": 0,
+      "isAutoCloseAfterAction": 0,
+      "isBatchSelectButton": 0,
+      "saveOption": "NotSave",
+      "visibleScheme": "Normal",
+      "sql": "/admin/custom/config_custom_page/create_menu"
     }
   ],
   "configChildren": [

@@ -3,6 +3,7 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Core.Persistence;
 using Metarill.Runtime.Metadata;
+using Metarill.Runtime.Menus;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 
@@ -29,6 +30,7 @@ public static class CompatibilityButtonPolicy
         ["/admin/custom/config_table/create_page"] = new("", "config_table", "createPage"),
         ["/admin/custom/config_page/copy_page"] = new("", "config_page", "copyPage"),
         ["/admin/custom/config_page/create_menu"] = new("", "config_page", "createMenu"),
+        [CompatibilityButtonBusiness.CustomPageMenuRoute] = new("", "config_custom_page", "createCustomPageMenu"),
         [PlatformTableCopy.LegacyRoute] = new("", "copy_table", "copyTable"),
         ["/admin/custom/config_table/create_table"] = new("", "config_table", "createTable"),
         ["/admin/custom/config_table/delete_table"] = new("", "config_table", "dropTable"),
@@ -118,6 +120,20 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
 
     public const string ProjectRuntimeButtonId = "2069009428958547968";
     public const string ClearControlDetailButtonId = "2040725488384864258";
+    public const string CustomPageMenuButtonId = "2122980145554919424";
+    public const string CustomPageMenuRoute = "/admin/custom/config_custom_page/create_menu";
+
+    /// <summary>原详情按钮和兼容别名使用相同的登记、固定执行租约和菜单事务。</summary>
+    public async Task<CompatibilityButtonResult> CreateCustomPageMenuAsync(string? pageId, string? directory,
+        MenuWorkbenchBusiness menus, CancellationToken token)
+    {
+        var id = CompatibilityButtonPolicy.RequireId(pageId ?? "");
+        await RequireRegisteredOperationAsync(CustomPageMenuButtonId, "createCustomPageMenu", token);
+        var actor = authorization.RequireAdministrator();
+        return await execution.ExecuteAsync(registry.Platform.YzProjectId, CustomPageMenuButtonId, async () =>
+            new CompatibilityButtonResult("metarillRefresh", ProjectId: actor.ProjectId,
+                Configuration: await menus.CreateCustomPageMenuAsync(id, directory, token)), token);
+    }
 
     /// <summary>复制表只有原功能表输入。当前按钮登记、网页身份及数据库项目都由服务端验证。</summary>
     public async Task CopyTableAsync(ConfigurationCopyTableRequest request, CancellationToken token)

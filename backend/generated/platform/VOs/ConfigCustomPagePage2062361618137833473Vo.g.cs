@@ -21,6 +21,8 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
     public DateTime? InsertTime { get; init; }
     [JsonPropertyName("sortNo")]
     public int? SortNo { get; init; }
+    [JsonPropertyName("configFirstMenuId")]
+    public long? ConfigFirstMenuId { get; init; }
     [JsonPropertyName("updateTime")]
     public DateTime? UpdateTime { get; init; }
     [JsonPropertyName("insertManagerId")]
@@ -39,6 +41,7 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
     public long? YzAdminTypeId { get; init; }
     [JsonPropertyName("id")]
     public long Id { get; init; }
+    [JsonPropertyName("configFirstMenuName")] public string? ConfigFirstMenuName { get; set; }
     /// <summary>只投影本页声明可读字段；展示别名不参与写入。</summary>
     public static ConfigCustomPagePage2062361618137833473Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigCustomPage entity) => new()
     {
@@ -50,6 +53,7 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
         IsShowTop = entity.IsShowTop,
         InsertTime = entity.InsertTime,
         SortNo = entity.SortNo,
+        ConfigFirstMenuId = entity.ConfigFirstMenuId,
         UpdateTime = entity.UpdateTime,
         InsertManagerId = entity.InsertManagerId,
         UpdateManagerId = entity.UpdateManagerId,

@@ -298,6 +298,7 @@
     "2062361618137833473": {
       "route": "/admin/auto/config_custom_page/2062361618137833473",
       "createFields": [
+        "configFirstMenuId",
         "enablePullDownRefresh",
         "isShowLeft",
         "isShowTop",
@@ -308,6 +309,7 @@
         "yzAdminTypeId"
       ],
       "updateFields": [
+        "configFirstMenuId",
         "enablePullDownRefresh",
         "id",
         "isShowLeft",

@@ -18,6 +18,7 @@ public sealed class CompatibilityAliasRoutingTests
     [InlineData("/api/admin/custom/config_page/copy_page", "Legacy")]
     [InlineData("/api/admin/custom/config_page/generate_all", "GeneratePage")]
     [InlineData("/api/admin/custom/config_table/create_page", "Legacy")]
+    [InlineData("/api/admin/custom/config_custom_page/create_menu", "CreateCustomPageMenu")]
     [InlineData("/api/admin/custom/config_table/config_indexes", "Legacy")]
     [InlineData("/api/admin/custom/config_column/add_column_to_db", "Legacy")]
     [InlineData("/api/admin/custom/config_column/clear_view_control_detail", "Clear")]

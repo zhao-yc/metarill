@@ -7,6 +7,17 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>保留真实角色授权引用，配置页和 MCP 共用同一项目锁后的检查。</summary>
 internal static class ConfigurationCustomPageReferenceRules
 {
+    /// <summary>原一级菜单字段仅可引用同项目、同后台的活动根目录。</summary>
+    internal static async Task RequireDirectoryAsync(SqlRowStore store, long project, long admin, long directory,
+        CancellationToken token)
+    {
+        var root = (await store.ReadProjectedForUpdateAsync("config_menu", ["kind", "parent_menu_id"],
+            new Dictionary<string, object?> { ["id"] = directory, ["yz_project_id"] = project,
+                ["yz_admin_type_id"] = admin }, token)).SingleOrDefault();
+        if (root is null || SqlRowStore.Text(root, "kind") != "DIRECTORY" || SqlRowStore.Id(root, "parent_menu_id") != 0)
+            throw new BusinessRuleException("请选择当前后台的一级菜单。");
+    }
+
     /// <summary>权限先由角色工作台明确撤销。损坏的授权记录不能被解释为空授权。</summary>
     internal static async Task RequireNoActionGrantAsync(SqlRowStore store, long id, IReadOnlySet<string>? disabled,
         CancellationToken token)

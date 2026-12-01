@@ -57,7 +57,9 @@ function definitions(doc) {
  if(!Array.isArray(items)||new Set(items.map(item=>item.id)).size!==items.length)throw Error('生成字段重复')
  for(const item of items)if(typeof item.id!=='string'||!/^[A-Za-z0-9_]+$/.test(item.id)||typeof item.field!=='string'||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(item.field)||!/^\/admin\/auto\/[A-Za-z0-9_]+\/[A-Za-z0-9_]+\/findNameId[A-Za-z0-9_]+$/.test(item.endpoint))throw Error('生成字段或端点无效')
  const known=new Set(['id','field','list','endpoint','requireParent','requireTargetParent','sameParent','targetParentField','readonlyField'])
- for(const item of items)if(Object.keys(item).length!==known.size+(Object.hasOwn(item,'formFields')?1:0)||Object.keys(item).some(key=>!known.has(key)&&key!=='formFields')||!['list'].every(key=>typeof item[key]==='string'&&/^[A-Za-z_][A-Za-z0-9_]*$/.test(item[key]))||['targetParentField','readonlyField'].some(key=>item[key]!==null&&(typeof item[key]!=='string'||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(item[key])))||['requireParent','requireTargetParent','sameParent'].some(key=>typeof item[key]!=='boolean'))throw Error('生成页描述属性不完整或未知')
+ const optional=new Set(['formFields','formFromEntity'])
+ for(const item of items)if([...known].some(key=>!Object.hasOwn(item,key))||Object.keys(item).some(key=>!known.has(key)&&!optional.has(key))||!['list'].every(key=>typeof item[key]==='string'&&/^[A-Za-z_][A-Za-z0-9_]*$/.test(item[key]))||['targetParentField','readonlyField'].some(key=>item[key]!==null&&(typeof item[key]!=='string'||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(item[key])))||['requireParent','requireTargetParent','sameParent'].some(key=>typeof item[key]!=='boolean'))throw Error('生成页描述属性不完整或未知')
+ for(const item of items)if(Object.hasOwn(item,'formFromEntity')&&(owner!=='entity'||item.formFromEntity!==true||!Object.hasOwn(item,'formFields')))throw Error('生成页实时表单依赖无效')
  // 联动槽只接受当前生成器发布的两个标识，不能将未知缓存或任意路径加入请求。
  for(const item of items)if(Object.hasOwn(item,'formFields')){
   if(!Array.isArray(item.formFields)||!item.formFields.length||item.formFields.some(field=>!field||Array.isArray(field)||Object.keys(field).length!==2||Object.keys(field).some(key=>!['field','table'].includes(key))||['field','table'].some(key=>typeof field[key]!=='string'||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(field[key])))||new Set(item.formFields.map(field=>field.table+'.'+field.field)).size!==item.formFields.length)throw Error('生成表单依赖槽无效')
@@ -101,12 +103,14 @@ export function planOriginalPlatformLists(original,generated) {
  const statements=body?.body?.filter(item=>item.type==='ExpressionStatement')??[]
  for(const definition of compiled.items){
   const model=compiled.owner+'.'+definition.field
-  const tags=target.tags.filter(tag=>directive(tag,'model')?.exp?.content===model)
+  // 原控件受控绑定在 change 内先清除联动旧值，再写入新主值。
+  const bindsField=tag=>(directive(tag,'model')??directive(tag,'bind','model-value'))?.exp?.content===model
+  const tags=target.tags.filter(bindsField)
   if(tags.length===0){skipped.push({id:definition.id,reason:'原页未使用此标准List标签'});continue}
   if(tags.length!==1)throw Error('原页List字段标签不唯一：'+definition.id)
   if(!body)throw Error('原候选初始化入口不存在')
   if(!body.body.some(statement=>statement.type==='VariableDeclaration'&&statement.declarations.some(item=>item.id.name==='that'&&item.init?.type==='ThisExpression')))throw Error('原候选this绑定未知')
-  const tag=tags[0],reference=origin.tags.find(node=>directive(node,'model')?.exp?.content===model)
+  const tag=tags[0],reference=origin.tags.find(bindsField)
   if(!reference||directive(tag,'bind','localdata')?.exp?.content!==definition.list)throw Error('原控件候选数组与元数据不一致：'+definition.id)
   for(const [key,value]of [['dataKey','name'],['dataValue','id']])if(tag.props.find(prop=>prop.type===6&&prop.name===key)?.value?.content!==value)throw Error('原控件回调数据结构未知：'+definition.id)
   const approved=remoteProps(reference)

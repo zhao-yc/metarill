@@ -75,10 +75,11 @@ public sealed class McpCustomPageConfigurationBusiness(SqlRowStore store, HttpRu
                 var admin = SqlRowStore.Id(owner);
                 moving = admin != SqlRowStore.Id(original, "yz_admin_type_id");
                 if (moving) patch["yz_admin_type_id"] = admin;
+                if (root != SqlRowStore.Id(original, "config_first_menu_id")) patch["config_first_menu_id"] = root;
             }
             if (moving) await RequireNoNavigationAsync(id, project, token);
             // 只检查实际关闭的动作。普通文字/路由编辑和保持当前开关的请求不会撤销任何角色授权。
-            var disabled = patch.Where(pair => pair.Key != "yz_admin_type_id" && (int?)pair.Value == 0 &&
+            var disabled = patch.Where(pair => pair.Value is 0 &&
                 MetadataWorkbenchRules.StoredFlag(original.GetValueOrDefault(pair.Key)) == 1).Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
             if (!moving && disabled.Count > 0)
                 await ConfigurationCustomPageReferenceRules.RequireNoActionGrantAsync(store, id, disabled, token);

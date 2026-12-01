@@ -127,7 +127,11 @@ internal static class OriginalUniappDetailFields
                     (Enabled(column.Source.Extra,"isAutoPostBackQuery")?c.DynamicInit:c.Init).AppendLine($"that.{method}();");
                 }
                 var cascadeChange=SharedCrossTableRenderer.FrontendForList(c.Model,c.Table,c.Page,column);
-                if(cascadeChange is null)
+                var adminForCustomMenu = column.Source.Id == CustomPageMenuDisplayRenderer.AdminColumnId
+                    && CustomPageMenuDisplayRenderer.Applies(c.Table,c.Page);
+                if(adminForCustomMenu)
+                    c.Methods.AppendLine($"{handler}(item) {{ if(this.{ro}) return; const id=item?.id ?? ''; if(String(this.entity.{name} ?? '')!==String(id)){{this.entity.configFirstMenuId=null;this.entity.configFirstMenuName='';}} this.entity.{name}=id; }},");
+                else if(cascadeChange is null)
                     c.Methods.AppendLine($"{handler}(item) {{ if(this.{ro}) return; this.entity.{name}=item ? item.id : ''; {(display == name ? "" : $"this.entity.{display}=item ? item.name : '';")} }},");
                 else
                 {
@@ -135,8 +139,9 @@ internal static class OriginalUniappDetailFields
                     var incoming=$"{{{name}:item ? item.id : ''{(display==name?"":$",{display}:item ? item.name : ''")}}}";
                     c.Methods.AppendLine($"{handler}(item) {{ if(this.{ro}) return; const value={incoming}; {cascadeChange} }},");
                 }
-                var binding=cascadeChange is null?"v-model":":model-value";
-                return Choice(ro, $"readonlyDisplayText(entity.{display})", $"<zxz-uni-data-select {binding}='entity.{name}' :localdata='{list}' filterable :disabled='{ro}' dataKey='name' dataValue='id'{(remote is null ? "" : OriginalRemoteOptionsCompilation.Attributes(column))} @change='{handler}' />");
+                var binding=cascadeChange is null && !adminForCustomMenu?"v-model":":model-value";
+                var disabled=CustomPageMenuDisplayRenderer.Displays(c.Table,c.Page,column) ? ro+" || !entity.yzAdminTypeId" : ro;
+                return Choice(ro, $"readonlyDisplayText(entity.{display})", $"<zxz-uni-data-select {binding}='entity.{name}' :localdata='{list}' filterable :disabled='{disabled}' dataKey='name' dataValue='id'{(remote is null ? "" : OriginalRemoteOptionsCompilation.Attributes(column))} @change='{handler}' />");
             case "MultiCheckBoxDatabase":
                 var formCheckbox=c.Table.Source.IsFunctionTable==1?DatabaseCheckboxCompilation.Resolve(c.Model,c.Table,c.Page,column).Definition:null;
                 var checkboxDisplay=formCheckbox?.Names?.JsonName??c.DisplayField(column);

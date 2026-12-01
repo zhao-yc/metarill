@@ -107,6 +107,7 @@ public sealed class CustomPageMetadata : MetadataRecord
 {
     public string PagePath { get; set; } = "";
     public string YzAdminTypeId { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ConfigFirstMenuId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int IsQuery { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int IsNew { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int IsUpdate { get; set; }
