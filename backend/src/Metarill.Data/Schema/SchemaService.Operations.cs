@@ -46,7 +46,7 @@ public sealed partial class SchemaService
         return await ApplyPendingAsync(pending, token);
     }
 
-    /// <summary>常规建表保留完整结构，单字段只编译其实际物理定义。</summary>
+    /// <summary>常规建表保留完整结构，字段操作只编译该配置和其受管物理附属列。</summary>
     internal static DatabaseSchema CompileOperation(SchemaOperationScope scope, MetadataCatalog catalog, string database)
     {
         if (scope.ProjectId != catalog.YzProjectId || scope.AccountId <= 0 || scope.SessionId <= 0)
@@ -71,13 +71,13 @@ public sealed partial class SchemaService
                 throw new SchemaOperationRejectedException("目标物理表对应多条配置，请先核对表配置。");
             if (scope.Kind == SchemaOperationKind.DropTable) return new(database, [new(table.TableName, [])]);
             if (column is null) return new(database, [MySqlSchemaPlanner.CompileTable(catalog, table)]);
-            var physical = MetadataStoragePolicy.ForTable(catalog, table).PhysicalColumns.SingleOrDefault(item => item.Id == column.Id);
-            if (physical is null) throw new SchemaOperationRejectedException("指定字段不是该表的实际存储字段。");
-            if (physical.ColumnName.Equals("id", StringComparison.OrdinalIgnoreCase))
+            var deleting = scope.Kind == SchemaOperationKind.DropColumn;
+            var columns = RelationStorageColumns.SelectPhysicalOperationColumns(catalog, table, column, deleting);
+            if (columns.Any(item => item.ColumnName.Equals("id", StringComparison.OrdinalIgnoreCase)))
                 throw new SchemaOperationRejectedException("主键变更需要独立迁移方案。");
-            if (scope.Kind == SchemaOperationKind.DropColumn && ProtectedDropColumns.Contains(physical.ColumnName))
+            if (deleting && columns.Any(item => ProtectedDropColumns.Contains(item.ColumnName)))
                 throw new SchemaOperationRejectedException("系统字段不能通过定向工具删除。");
-            return new(database, [new(table.TableName, [MySqlSchemaPlanner.CompileColumn(physical)])]);
+            return new(database, [new(table.TableName, columns.Select(MySqlSchemaPlanner.CompileColumn).ToArray())]);
         }
         catch (InvalidOperationException error) when (error is not SchemaOperationRejectedException)
         {
@@ -85,7 +85,7 @@ public sealed partial class SchemaService
         }
     }
 
-    /// <summary>现有实体表只核对建表结果，增列和改列不会相互转换。</summary>
+    /// <summary>现有实体表只核对建表结果，改列允许补齐该关系缺失的附属列。</summary>
     internal static IReadOnlyList<SchemaChange> CompareOperation(SchemaOperationKind kind, DatabaseSchema current, DatabaseSchema desired)
     {
         var expected = desired.Tables.Single();
@@ -94,8 +94,8 @@ public sealed partial class SchemaService
             return actual is null ? [] : [new("dropTable", expected.Name, null, $"DROP TABLE {MySqlSchemaPlanner.Quote(expected.Name)}")];
         if (kind != SchemaOperationKind.CreateTable && actual is null)
             throw new SchemaOperationRejectedException("目标实体表不存在，请先按表配置建表。");
-        if (kind == SchemaOperationKind.DropColumn) return PlanDropColumn(actual!, expected.Columns.Single().Name);
-        if (kind == SchemaOperationKind.ModifyColumn && !actual!.Columns.Any(column => column.Name == expected.Columns.Single().Name))
+        if (kind == SchemaOperationKind.DropColumn) return PlanDropColumns(actual!, expected.Columns);
+        if (kind == SchemaOperationKind.ModifyColumn && !actual!.Columns.Any(column => column.Name == expected.Columns[0].Name))
             throw new SchemaOperationRejectedException("目标字段尚未创建，请先使用增列入口。");
         IReadOnlyList<SchemaChange> changes;
         try { changes = MySqlSchemaPlanner.Compare(current, desired); }
@@ -107,27 +107,29 @@ public sealed partial class SchemaService
             SchemaOperationKind.ModifyColumn => "widenColumn",
             _ => throw new SchemaOperationRejectedException("结构操作无效。")
         };
-        if (changes.Count > 1 || changes.Any(change => change.Kind != expectedChange))
+        if (changes.Any(change => change.Kind != expectedChange &&
+            !(kind == SchemaOperationKind.ModifyColumn && change.Kind == "addColumn" && change.Column != expected.Columns[0].Name)))
             throw new SchemaOperationRejectedException("实际差异与指定结构操作不一致，请按正确范围重新预览。");
-        return changes;
+        return MySqlSchemaPlanner.GroupColumnChanges(expected, changes,
+            kind == SchemaOperationKind.AddColumn ? "addColumns" : "modifyColumns");
     }
 
     /// <summary>增列和改列核验其余列及索引，避免把意外结构变化记为成功。</summary>
-    private static void VerifyOutsideColumn(DatabaseSchema before, DatabaseSchema after, string name)
+    private static void VerifyOutsideColumns(DatabaseSchema before, DatabaseSchema after, IEnumerable<string> names)
     {
-        static DatabaseSchema Outside(DatabaseSchema value, string target) => value with
+        var targets = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        DatabaseSchema Outside(DatabaseSchema value) => value with
         {
             Tables = value.Tables.Select(table => table with
             {
-                SnapshotDefinition = null, Columns = table.Columns.Where(column =>
-                    !column.Name.Equals(target, StringComparison.OrdinalIgnoreCase)).ToArray()
+                SnapshotDefinition = null, Columns = table.Columns.Where(column => !targets.Contains(column.Name)).ToArray()
             }).ToArray()
         };
         // 物理索引特征不进入旧公开 JSON，核验时额外比较，避免遗漏前缀或不可见等变化。
         static IEnumerable<string> UnsupportedIndexes(DatabaseSchema value) =>
             (value.Tables.Single().Indexes ?? []).Where(index => index.HasUnsupportedPhysicalFeatures)
                 .Select(index => index.Name).Order(StringComparer.Ordinal);
-        if (MySqlSchemaPlanner.Fingerprint(Outside(before, name)) != MySqlSchemaPlanner.Fingerprint(Outside(after, name)) ||
+        if (MySqlSchemaPlanner.Fingerprint(Outside(before)) != MySqlSchemaPlanner.Fingerprint(Outside(after)) ||
             !UnsupportedIndexes(before).SequenceEqual(UnsupportedIndexes(after), StringComparer.Ordinal))
             throw new InvalidOperationException("核验发现指定字段以外的结构变化。");
     }

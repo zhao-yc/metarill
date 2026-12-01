@@ -108,13 +108,13 @@ public static class MySqlSchemaPlanner
                     // 给已存在的行补必填值需要业务回填方案，首期不允许 MySQL 静默填零。
                     if (!column.Nullable && column.DefaultSql is null) throw new InvalidOperationException($"新增必填字段 {actual.Name}.{column.Name} 需要先制定回填方案。");
                     if (column.PrimaryKey) throw new InvalidOperationException("已有表缺少主键，必须单独处理。");
-                    changes.Add(new SchemaChange("addColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} ADD COLUMN {Definition(column)}"));
+                    changes.Add(new SchemaChange("addColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} {AlterColumnClause("addColumn", column)}"));
                 }
                 else if (!Equivalent(found, column))
                 {
                     if (found.Generated || found.PrimaryKey != column.PrimaryKey || (!column.Nullable && found.Nullable) || !CanWiden(found.StoreType, column.StoreType))
                         throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 涉及不支持或可能破坏数据的结构变化。");
-                    changes.Add(new SchemaChange("widenColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} MODIFY COLUMN {Definition(column)}"));
+                    changes.Add(new SchemaChange("widenColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} {AlterColumnClause("widenColumn", column)}"));
                 }
             }
             foreach (var index in expectedTable.Indexes ?? [])
@@ -174,6 +174,25 @@ public static class MySqlSchemaPlanner
         var negative=value[0]=='-';var parts=value.TrimStart('+','-').Split('.',2);var integer=parts[0].TrimStart('0');if(integer.Length==0)integer="0";var fraction=parts.Length==2?parts[1].TrimEnd('0'):"";
         return (negative&&(integer!="0"||fraction.Length>0)?"-":"")+integer+(fraction.Length==0?"":"."+fraction);
     }
+
+    /// <summary>定向多列变更由同一条 MySQL ALTER 生效，零或单列继续使用原计划形状。</summary>
+    internal static IReadOnlyList<SchemaChange> GroupColumnChanges(TableSchema table, IReadOnlyList<SchemaChange> changes, string groupKind)
+    {
+        if (changes.Count <= 1) return changes;
+        var columns = table.Columns.ToDictionary(column => column.Name, StringComparer.Ordinal);
+        var names = changes.Select(change => change.Column!).ToArray();
+        var clauses = changes.Select(change => AlterColumnClause(change.Kind, columns[change.Column!]));
+        return [new(groupKind, table.Name, null, $"ALTER TABLE {Quote(table.Name)} {string.Join(", ", clauses)}")
+            { AffectedColumns = names }];
+    }
+
+    private static string AlterColumnClause(string kind, ColumnSchema column) => kind switch
+    {
+        "addColumn" => $"ADD COLUMN {Definition(column)}",
+        "widenColumn" => $"MODIFY COLUMN {Definition(column)}",
+        "dropColumn" => $"DROP COLUMN {Quote(column.Name)}",
+        _ => throw new InvalidOperationException("无效字段结构变更。")
+    };
 
     private static string Definition(ColumnSchema column) => $"{Quote(column.Name)} {column.StoreType} {(column.Nullable ? "NULL" : "NOT NULL")}" +
         (column.DefaultSql is null ? "" : $" DEFAULT {column.DefaultSql}") + (column.PrimaryKey ? " PRIMARY KEY" : "");

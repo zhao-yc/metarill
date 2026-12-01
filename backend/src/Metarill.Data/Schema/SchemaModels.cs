@@ -15,7 +15,12 @@ public sealed record TableSchema(string Name, IReadOnlyList<ColumnSchema> Column
 public sealed record DatabaseSchema(string Database, IReadOnlyList<TableSchema> Tables);
 /// <summary>适配器只读反查结果及其结构指纹，不包含可执行变更计划。</summary>
 public sealed record SchemaInspectionSnapshot(string Provider, DatabaseSchema Schema, string Fingerprint);
-public sealed record SchemaChange(string Kind, string Table, string? Column, string Sql);
+public sealed record SchemaChange(string Kind, string Table, string? Column, string Sql)
+{
+    // 多列必须作为同一条 ALTER TABLE，预览和审计明确显示实际涉及的列。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AffectedColumns { get; init; }
+}
 public sealed record SchemaChangePlan(string Id, string Provider, string Database, string BeforeFingerprint, string DesiredFingerprint, IReadOnlyList<SchemaChange> Changes);
 public sealed record SchemaApplyResult(string PlanId, string Database, DateTimeOffset StartedAt, DateTimeOffset FinishedAt, bool Succeeded, int AppliedStatements, string? Error);
 

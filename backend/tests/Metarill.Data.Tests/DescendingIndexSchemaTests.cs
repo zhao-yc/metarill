@@ -244,6 +244,9 @@ public sealed partial class DescendingIndexSchemaTests
         internal int ForeignKeyChecks = 1;
         internal bool ForeignKeyDependency, ViewDependency;
         internal int DropDependencyReads;
+        internal readonly List<string> DropColumnsChecked = [];
+        internal readonly Dictionary<string, string> RelatedColumns = new(StringComparer.Ordinal);
+        internal string? ForeignKeyColumn;
         internal bool HasVisibilityColumn = true;
         internal int? PrefixLength;
         internal string IndexType = "BTREE";
@@ -282,10 +285,14 @@ public sealed partial class DescendingIndexSchemaTests
             if (CommandText.Contains("information_schema.KEY_COLUMN_USAGE", StringComparison.Ordinal))
             {
                 Assert.Equal(provider.PhysicalName, DbParameterCollection["@table"].Value);
+                string? column = null;
                 if (CommandText.Contains("@column", StringComparison.Ordinal))
-                    Assert.Equal("caption", DbParameterCollection["@column"].Value);
+                {
+                    column = Assert.IsType<string>(DbParameterCollection["@column"].Value);
+                    provider.DropColumnsChecked.Add(column);
+                }
                 provider.DropDependencyReads++;
-                return provider.ForeignKeyDependency ? 1 : 0;
+                return provider.ForeignKeyDependency || (column is not null && column == provider.ForeignKeyColumn) ? 1 : 0;
             }
             if (CommandText.Contains("information_schema.VIEW_TABLE_USAGE", StringComparison.Ordinal))
             {
@@ -325,6 +332,8 @@ public sealed partial class DescendingIndexSchemaTests
                 table.Rows.Add("id", "bigint", "NO", "PRI", DBNull.Value, "", "bigint");
                 table.Rows.Add("value", provider.ValueStoreType, "YES", "", DBNull.Value, "", "varchar");
                 if (provider.ExtraColumnExists) table.Rows.Add("caption", "varchar(24)", "YES", "", DBNull.Value, "", "varchar");
+                foreach (var (name, type) in provider.RelatedColumns)
+                    table.Rows.Add(name, type, "YES", "", DBNull.Value, "", type.Split('(')[0]);
             }
             else if (CommandText.StartsWith("SHOW INDEX FROM ", StringComparison.Ordinal))
             {

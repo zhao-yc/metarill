@@ -20,14 +20,14 @@ public sealed partial class ConfigurationMetadataMcpTools
         RunSchemaOperation(SchemaOperationKind.CreateTable, configTableId, metadata, schemas, auth, logger, token, planId, confirmation, confirmed);
 
     [McpServerTool(Name = "dbAddColumn", ReadOnly = false, Destructive = false),
-     Description("按当前项目的字段配置预览增列。用同一会话及返回的计划编号和摘要确认执行。")]
+     Description("按字段配置预览新增实际列及其物理附属列。用同一会话及返回的计划编号和摘要确认执行。")]
     public static Task<CallToolResult> DbAddColumn(string configColumnId, MetadataRepository metadata, ProjectSchemaService schemas,
         HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
         string? planId = null, string? confirmation = null, bool confirmed = false) =>
         RunSchemaOperation(SchemaOperationKind.AddColumn, configColumnId, metadata, schemas, auth, logger, token, planId, confirmation, confirmed);
 
     [McpServerTool(Name = "dbModifyColumn", ReadOnly = false, Destructive = false),
-     Description("按当前项目的字段配置预览受支持的改列。用同一会话及返回的计划编号和摘要确认执行。")]
+     Description("按字段配置预览改列并补齐该关系缺失的物理附属列。用同一会话及返回的计划编号和摘要确认执行。")]
     public static Task<CallToolResult> DbModifyColumn(string configColumnId, MetadataRepository metadata, ProjectSchemaService schemas,
         HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
         string? planId = null, string? confirmation = null, bool confirmed = false) =>
@@ -41,7 +41,7 @@ public sealed partial class ConfigurationMetadataMcpTools
         RunSchemaOperation(SchemaOperationKind.DropTable, configTableId, metadata, schemas, auth, logger, token, planId, confirmation, confirmed);
 
     [McpServerTool(Name = "dbDropColumn", ReadOnly = false, Destructive = true),
-     Description("按当前项目的字段配置预览物理删列。确认执行将删除该实际列及数据，必须使用同一会话和原计划。")]
+     Description("按字段配置预览物理删列。执行将删除目标列以及确定由其独占的自动附属列及数据，必须使用同一会话和原计划。")]
     public static Task<CallToolResult> DbDropColumn(string configColumnId, MetadataRepository metadata, ProjectSchemaService schemas,
         HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
         string? planId = null, string? confirmation = null, bool confirmed = false) =>

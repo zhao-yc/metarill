@@ -101,7 +101,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             else if (MySqlSchemaPlanner.Compare(actual, pending.Desired).Count != 0)
                 throw new InvalidOperationException("DDL 执行后的结构与预期不符。");
             if (pending.Operation is { Kind: SchemaOperationKind.AddColumn or SchemaOperationKind.ModifyColumn })
-                VerifyOutsideColumn(pending.Before, actual, pending.Desired.Tables.Single().Columns.Single().Name);
+                VerifyOutsideColumns(pending.Before, actual, pending.Desired.Tables.Single().Columns.Select(column => column.Name));
             var result = new SchemaApplyResult(plan.Id, plan.Database, started, DateTimeOffset.UtcNow, true, applied, null);
             await RecordAsync(pending.Plan, result);
             return result;
