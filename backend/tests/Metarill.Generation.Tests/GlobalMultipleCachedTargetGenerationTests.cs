@@ -1234,6 +1234,17 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,targetStorage:0,accountField:accountField,
             derivedName:joinedCondition,globalSource:globalSource,joinedCondition:joinedCondition,additionalConditions:true);
 
+    /// <summary>全局复选按主键显示时，实际发布的联接、身份和同行条件仍限制候选及写入。</summary>
+    [Theory]
+    [InlineData(0,"int64",false,null,false)]
+    [InlineData(0,"string",true,"store_id",true)]
+    [InlineData(1,"int64",false,"merchant_id",false)]
+    [InlineData(1,"string",true,null,true)]
+    public Task Nonredundant_global_checkbox_id_display_keeps_join_scope(int mode,string projectType,bool projectScoped,
+        string? accountField,bool globalSource)=>
+        VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,targetStorage:0,accountField:accountField,
+            derivedName:true,idLabel:true,globalSource:globalSource,joinedCondition:true,additionalConditions:true);
+
     /// <summary>非冗余精确字典的复选权限与冗余业务的两份名称副本共用实际发布页。</summary>
     [Theory]
     [InlineData("int64",0,false,null,false,true)]
@@ -1300,7 +1311,9 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         var source=catalog.ConfigColumns.Single(column=>column.Id=="38");
         if(idLabel)
         {
-            source.ControlDetail=source.ControlDetail.Replace("\"nameField\":\"caption\"","\"nameField\":\"id\"",StringComparison.Ordinal);
+            var definition=System.Text.Json.Nodes.JsonNode.Parse(source.ControlDetail)!.AsObject();
+            definition["nameField"]="id";
+            source.ControlDetail=definition.ToJsonString();
             catalog.ConfigColumns.RemoveAll(column=>column.Id=="40");
             catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="40");
         }
@@ -1350,7 +1363,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 copy.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"short_caption"}""");
             catalog.ConfigPageColumns.Add(copy);
         }
-        if(mode==1)
+        if(mode==1&&!idLabel)
         {
             catalog.ConfigColumns.Add(new(){Id="41",ConfigTableId="3",YzProjectId="100",ColumnName="selected_global_source_short_captions",
                 LogicalType="string",ColumnLength="max",Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
@@ -1365,7 +1378,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         var consumer=model.Tables.Single(item=>item.Source.Id=="3");
         var vue=OriginalUniappListRenderer.Render(model,consumer,consumer.Pages.Single(page=>page.Source.Id=="30"));
         Assert.Contains("/admin/auto/cached_consumer/30/findNameIdSelectedGlobalSource38",vue);
-        if(mode==1&&!unfiltered&&(projectType=="int64"||additionalConditions))
+        if(mode==1&&!idLabel&&!unfiltered&&(projectType=="int64"||additionalConditions))
         {
             var pageField=catalog.ConfigPageColumns.Single(field=>field.Id=="3138");
             var original=pageField.Extra["controlDetail"];
@@ -1402,7 +1415,10 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 }
             }
             if(exactType<0)
-                Assert.Equal(accountField is not null,code.Contains("CheckboxGlobalCondition30_38.BindAccount(actor)",StringComparison.Ordinal));
+            {
+                if(!idLabel)
+                    Assert.Equal(accountField is not null,code.Contains("CheckboxGlobalCondition30_38.BindAccount(actor)",StringComparison.Ordinal));
+            }
             else
             {
                 Assert.Contains("""ResolveExactDataManage("10", "list", "real_name")""",code);
@@ -1417,10 +1433,10 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var service=assembly.GetType(app+".Generated.Services.CachedConsumerService",true)!;
             const BindingFlags hidden=BindingFlags.NonPublic;
-            object MySql(string field)
+            object MySql(string field,bool dictionaryAccount=true)
             {
                 var read=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(service.GetField(field,BindingFlags.Static|hidden)!.GetValue(null));
-                read=BindDictionaryAccount(read,catalog,accountField);
+                read=BindDictionaryAccount(read,catalog,dictionaryAccount?accountField:null);
                 return read.GetType().GetProperty("MySql",BindingFlags.Instance|hidden)!.GetValue(read)!;
             }
             if(globalSource)
@@ -1476,6 +1492,19 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 Assert.Contains("`priority`",sql);
                 Assert.Contains("`segment`",sql);
             }
+            if(idLabel&&joinedCondition)
+            {
+                Assert.Contains("DerivedCheckboxPlan30_38.BindAccount(actor)",code);
+                Assert.Contains("if(matchName)filters.Add(new(\"id\",FixedReadComparison.Equal,name))",code);
+                Assert.Contains("row.Name.ToString(CultureInfo.InvariantCulture)",code);
+                if(mode==0)
+                {
+                    Assert.Contains("name=DatabaseCheckboxValue.ReadId(item)",code);
+                    Assert.Contains("names[id].ToString(CultureInfo.InvariantCulture)",code);
+                }
+                else
+                    Assert.Contains("DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))",code);
+            }
             Assert.Equal(!unfiltered,scope.Contains("`status`",StringComparison.Ordinal));
             Assert.Equal(projectScoped,scope.Contains("`yz_project_id`",StringComparison.Ordinal));
             if(accountField is not null)Assert.Contains("`"+accountField+"`",scope);
@@ -1509,11 +1538,13 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             {
                 if(idLabel)
                 {
-                    AssertOwnedScope(MySql("ReadPlan30"));
-                    AssertOwnedScope(MySql("ReadPlan31"));
+                    AssertOwnedScope(MySql("ReadPlan30",dictionaryAccount:false));
+                    AssertOwnedScope(MySql("ReadPlan31",dictionaryAccount:false));
+                    if(accountField is not null)
+                        Assert.Contains("PageCondition30.BindAccount(actor)",code);
                     var plan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
                         service.GetField("DerivedCheckboxPlan30_38",BindingFlags.Static|hidden)!.GetValue(null));
-                    Assert.Equal("id",Assert.Single(plan.OutputTypes).Key);
+                    Assert.Equal(new KeyValuePair<string,string>("id","int64"),Assert.Single(plan.OutputTypes));
                 }
                 else
                 {
@@ -1533,43 +1564,51 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 }
                 var maintenance=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
                     assembly.GetType(app+".Generated.GeneratedRelationMaintenance",true)!.GetProperty("Catalog")!.GetValue(null));
-                // 附加条件需要来源行和目标行共同参与，必须注册到混合传播计划。
-                if(additionalConditions||derivedName||projectScoped||accountField is not null||exactNonRedundant)
+                if(idLabel)
                 {
-                    Assert.Contains(fullNames,maintenance.MixedSourceColumns["cached_consumer"]);
-                    Assert.Contains("global_source",maintenance.MixedTargets);
-                    if(joinedCondition)Assert.Contains("global_target",maintenance.MixedTargets);
-                    if(!derivedName||exactNonRedundant)Assert.Contains(shortNames,maintenance.MixedSourceColumns["cached_consumer"]);
+                    Assert.False(maintenance.MixedSourceColumns.ContainsKey("cached_consumer"));
+                    Assert.DoesNotContain("entity.SelectedGlobalSourceGlobalTargetNames=",code);
                 }
-                if(!additionalConditions&&!exactNonRedundant&&(derivedName||!projectScoped&&accountField is null))
+                else
                 {
-                    var propagation=maintenance.GetType().GetProperty("Propagation",BindingFlags.Instance|hidden)!.GetValue(maintenance)!;
-                    var bindings=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
-                        propagation.GetType().GetProperty("Bindings",BindingFlags.Instance|hidden)!.GetValue(propagation));
-                    var names=bindings.Cast<object>().Select(binding=>binding.GetType().GetProperty("Cache")!.GetValue(binding)).ToArray();
-                    Assert.Contains(shortNames,names);
-                    if(!derivedName)Assert.Contains(fullNames,names);
+                    // 附加条件需要来源行和目标行共同参与，必须注册到混合传播计划。
+                    if(additionalConditions||derivedName||projectScoped||accountField is not null||exactNonRedundant)
+                    {
+                        Assert.Contains(fullNames,maintenance.MixedSourceColumns["cached_consumer"]);
+                        Assert.Contains("global_source",maintenance.MixedTargets);
+                        if(joinedCondition)Assert.Contains("global_target",maintenance.MixedTargets);
+                        if(!derivedName||exactNonRedundant)Assert.Contains(shortNames,maintenance.MixedSourceColumns["cached_consumer"]);
+                    }
+                    if(!additionalConditions&&!exactNonRedundant&&(derivedName||!projectScoped&&accountField is null))
+                    {
+                        var propagation=maintenance.GetType().GetProperty("Propagation",BindingFlags.Instance|hidden)!.GetValue(maintenance)!;
+                        var bindings=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                            propagation.GetType().GetProperty("Bindings",BindingFlags.Instance|hidden)!.GetValue(propagation));
+                        var names=bindings.Cast<object>().Select(binding=>binding.GetType().GetProperty("Cache")!.GetValue(binding)).ToArray();
+                        Assert.Contains(shortNames,names);
+                        if(!derivedName)Assert.Contains(fullNames,names);
+                    }
+                    var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(
+                        maintenance.GetType().GetProperty("Plans",BindingFlags.Instance|hidden)!.GetValue(maintenance));
+                    var plan=plans["3"]!;
+                    Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                    var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+                    CheckName(read,fullNames,fullField);
+                    CheckName(read,shortNames,"short_caption");
+                    if(additionalConditions)
+                    {
+                        var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                            read.GetType().GetProperty("Reverse",BindingFlags.Instance|hidden)!.GetValue(read));
+                        foreach(var cache in new[]{fullNames,shortNames})
+                            Assert.Contains(reverse.Cast<object>(),item=>
+                                Equals("global_source",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
+                                item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&
+                                outputs.TryGetValue(cache,out var fields)&&fields.Contains("priority")&&fields.Contains("segment"));
+                    }
+                    if(accountField is not null)AssertDictionaryCacheWithoutOwnershipIsRejected(catalog,app,"38");
                 }
-                var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(
-                    maintenance.GetType().GetProperty("Plans",BindingFlags.Instance|hidden)!.GetValue(maintenance));
-                var plan=plans["3"]!;
-                Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
-                var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
-                CheckName(read,fullNames,fullField);
-                CheckName(read,shortNames,"short_caption");
-                if(additionalConditions)
-                {
-                    var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
-                        read.GetType().GetProperty("Reverse",BindingFlags.Instance|hidden)!.GetValue(read));
-                    foreach(var cache in new[]{fullNames,shortNames})
-                        Assert.Contains(reverse.Cast<object>(),item=>
-                            Equals("global_source",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
-                            item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&
-                            outputs.TryGetValue(cache,out var fields)&&fields.Contains("priority")&&fields.Contains("segment"));
-                }
-                if(accountField is not null)AssertDictionaryCacheWithoutOwnershipIsRejected(catalog,app,"38");
             }
-            if(exactType>=0)
+            if(exactType>=0||idLabel&&joinedCondition&&mode==1&&globalSource)
             {
                 var full=Path.Combine(directory,"app");
                 Assert.True(new ApplicationPackager().Create(catalog,full,app,NonRedundantApplicationFixture.Root()).FrontendIncluded);

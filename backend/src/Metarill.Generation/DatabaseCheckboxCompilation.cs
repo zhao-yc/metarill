@@ -40,6 +40,7 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
         Target.IsGlobal&&Target.Source.IsRongyu==0&&(HasStoredStaticScope||HasStoredIdentityScope);
     internal bool HasProjectStoredScope { get; init; }
     internal bool HasProjectJoinedScope => HasProjectStoredScope&&Target.Source.IsRongyu==0&&LogicalTargetPage is not null;
+    internal bool HasGlobalJoinedIdScope { get; init; }
     internal bool CompoundPhysicalSource { get; init; }
     internal bool ProjectFormScope { get; init; }
 
@@ -204,6 +205,10 @@ internal static class DatabaseCheckboxCompilation
             var projectStoredScope=namePage is not null&&UsesProjectStoredScope(namePage);
             var projectJoinedScope=projectStoredScope&&ProjectScopedSingleRelationTarget.JoinedPageFields(
                 model.Catalog,target.Source,namePage!.Source).Count>0;
+            // 普通全局字典以主键显示时仍须执行发布页的真实联接和账号范围。
+            var globalJoinedIdPage=idLabel&&exactTarget is null&&publishedGlobalPage is {} joinedDictionary&&
+                GlobalCrossTableTarget.PageJoinedConditionFields(model.Catalog,target.Source,joinedDictionary.Source).Count>0
+                ?joinedDictionary:null;
             // 普通项目字典的全局父仍按实际发布页核对，目标行继续按当前项目和账号限定。
             var projectStoredGlobalParent=projectStoredScope&&namePage!.Scopes.Any(scope=>scope.Source=="parent")&&
                 MultiTargetParentScope.CompileCheckboxPage(model.Catalog,target.Source,
@@ -287,13 +292,14 @@ internal static class DatabaseCheckboxCompilation
             var compoundTargetParents=!functionForm&&target.Source.IsRongyu==0&&
                 namePage?.Scopes.Count(scope=>scope.Source=="parent")>1;
             // 固定联接条件和名称由同一候选计划计算，纯物理字典沿原物理页绑定账号。
-            var logicalPage=projectJoinedScope?namePage:(sharedTextParent is null||target.Source.IsRongyu==0)&&ordinaryCompoundParent is null&&!sharedPublishedScope&&!storedIdentityPage&&namePage is not null&&
+            var logicalPage=globalJoinedIdPage??(projectJoinedScope||
+                (sharedTextParent is null||target.Source.IsRongyu==0)&&ordinaryCompoundParent is null&&!sharedPublishedScope&&!storedIdentityPage&&namePage is not null&&
                 !(projectStoredScope&&target.Source.IsRongyu==0)&&
                 (compoundTargetParents||FixedPageConditionCompilation.HasMultiTargetScope(model,target,namePage,includeProjectFixedScope:false))&&
                 (!functionForm||FixedPageConditionCompilation.HasLogicalFields(namePage)||namePage.Scopes.Any(scope=>scope.Source=="parent"&&
                     (!NonRedundantReadCompilation.Physical(model,target,scope.Column)||
                      CrossTableStorageColumns.IsLogicalPathField(target.Source,model.Catalog.ConfigColumns,scope.Column.Source.ColumnName)||
-                     target.IsGlobal&&model.Tables.Any(parent=>parent.IsGlobal&&parent.Source.Id==scope.Column.Source.LinkConfigTableId))))?namePage:null;
+                     target.IsGlobal&&model.Tables.Any(parent=>parent.IsGlobal&&parent.Source.Id==scope.Column.Source.LinkConfigTableId))))?namePage:null);
             // 同一候选即使由表级继承，也必须用当前普通非冗余来源页的父键重新证明。
             var pageRead=globalPageOverride||namePage is not null&&table.Source.IsRongyu==0&&target.Source.IsRongyu==0&&!target.IsGlobal&&
                 (explicitPage!=fixedPage||projectJoinedScope||logicalPage?.Scopes.Any(scope=>scope.Source=="parent")==true);
@@ -621,6 +627,7 @@ internal static class DatabaseCheckboxCompilation
                 HasNonRedundantGlobalPhysicalParentScope=nonRedundantGlobalPhysicalParent,
                 HasStoredStaticScope=storedStaticPage,
                 HasProjectStoredScope=projectStoredScope,
+                HasGlobalJoinedIdScope=globalJoinedIdPage is not null,
                 CompoundPhysicalSource=ordinaryCompoundSource||compoundPublishedSource&&!logicalSource||
                     (projectStoredScope||storedPaths.Count>0||sharedTextParent is not null&&table.Source.IsRongyu==1)&&
                     sourceScopeColumns.Length>1,
