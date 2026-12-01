@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "e4c66f71149a5876d0f96795fd09eb911bb1ab7f65ebb707b991587ed65acfdd",
+  "metadataSha256": "731de9f258a4a2eea5223617f08e8119097084de1e2ad7ebc4fb69634c9ee15e",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
@@ -178,7 +178,7 @@
     },
     {
       "path": "Entities/ConfigCustomPage.g.cs",
-      "sha256": "9f3263c70417f79232f2d6da52c152ad890fa3c6022b986c9462717ab23fdddf"
+      "sha256": "ed944bee6fa63b3c4d641b31d08c7114bf74b04cdfb8476e6aacfd12fc76436a"
     },
     {
       "path": "Entities/ConfigIndex.g.cs",
@@ -258,7 +258,7 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "090def85d783dfc76606343dbd2e07df00d91a45c32ea9658ac81be84c1944bc"
+      "sha256": "6aae040fe4479d212d3d25c6bb391b40ee22a956019e59b075165987fe72518f"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
@@ -370,7 +370,7 @@
     },
     {
       "path": "Services/ConfigCustomPageService.g.cs",
-      "sha256": "e0f8b801d149f0c94f8e72a2be3662efc996043910917cec3176f7635410fd76"
+      "sha256": "8e2c403baf3b8e3ff2ede5bef612ab63d7c525d421caf97c7c8157b0fd9fabc6"
     },
     {
       "path": "Services/ConfigIndexColumnService.g.cs",

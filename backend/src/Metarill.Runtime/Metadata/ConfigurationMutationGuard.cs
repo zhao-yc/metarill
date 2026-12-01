@@ -47,6 +47,15 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
     /// <summary>平台配置写入前比较原事务锁定的值和合并值，保护已发布的存储及页面引用。</summary>
     public Task BeforeWriteAsync(RecordMutationValidation validation, CancellationToken cancellationToken = default)
     {
+        if (validation.TableName == "config_custom_page" &&
+            registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "2062361618091741184") &&
+            (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
+             SqlRowStore.Id(validation.OriginalScopeValues, "yz_admin_type_id") != SqlRowStore.Id(validation.ScopeValues, "yz_admin_type_id")))
+        {
+            if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction))
+                throw new InvalidOperationException("自定义页面授权检查必须加入当前事务。");
+            return ConfigurationCustomPageReferenceRules.RequireNoActionGrantAsync(store, validation.RecordId, null, cancellationToken);
+        }
         if (validation.TableName == "config_page_column" &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6218035521716224") &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&

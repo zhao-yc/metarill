@@ -34,4 +34,12 @@ public sealed partial class ConfigurationMetadataMcpTools
         HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token) =>
         WriteMetadata("自定义页面", "自定义页面删除成功", auth, logger,
             async _ => new { id = await pages.DeleteAsync(customPageId, token) });
+
+    [McpServerTool(Name = "setCustomPageAuthorization", ReadOnly = false, Destructive = false),
+     Description("设置自定义页面可授予动作。可用当前项目的一级目录确定页面所属后台。")]
+    public static Task<CallToolResult> SetCustomPageAuthorization(string customPageId, McpCustomPageConfigurationBusiness pages,
+        HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
+        string? firstMenuId = null, int? isQuery = null, int? isNew = null, int? isUpdate = null, int? isDelete = null, int? isExport = null) =>
+        WriteMetadata("自定义页面", "自定义页面授权选项已保存", auth, logger,
+            async _ => await pages.SetAuthorizationAsync(customPageId, firstMenuId, isQuery, isNew, isUpdate, isDelete, isExport, token));
 }

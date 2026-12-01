@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Data.Schema;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -56,10 +57,19 @@ public sealed class PlatformSeedRollbackNativePreparationTests
         var root = NonRedundantApplicationFixture.Root();
         async Task<MetadataCatalog> Read(string name) => JsonSerializer.Deserialize<MetadataCatalog>(await File.ReadAllTextAsync(Path.Combine(root, "backend", "metadata", name + ".json")), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var platform = await Read("platform"); var demo = await Read("demo");
+        var actions = platform.ConfigColumns.Where(column => column.ConfigTableId == "2062361618091741184" &&
+            column.Id.StartsWith("230000000001301000", StringComparison.Ordinal)).Select(MySqlSchemaPlanner.CompileColumn).ToArray();
+        Assert.Equal(["is_delete", "is_export", "is_new", "is_query", "is_update"], actions.Select(column => column.Name).Order(StringComparer.Ordinal));
+        Assert.All(actions, column =>
+        {
+            Assert.Equal("int", column.StoreType);
+            Assert.False(column.Nullable);
+            Assert.Equal("0", column.DefaultSql);
+        });
         var first = PlatformSeedRollbackCheckpoint.For(platform); var second = PlatformSeedRollbackCheckpoint.For(demo);
-        Assert.Equal("config_index_column", first.Table); Assert.Equal(1505, first.PriorRows); Assert.Equal(platform.ConfigIndexColumns[^1].GetProperty("id").ToString(), first.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal("config_index_column", first.Table); Assert.Equal(1510, first.PriorRows); Assert.Equal(platform.ConfigIndexColumns[^1].GetProperty("id").ToString(), first.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal("config_menu", second.Table); Assert.Equal(24, second.PriorRows); Assert.Equal(demo.ConfigMenus[^1].Id, second.LastId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Equal(1531, first.PriorRows + second.PriorRows + 2);
+        Assert.Equal(1536, first.PriorRows + second.PriorRows + 2);
         Assert.DoesNotContain(PlatformSeedRollbackCheckpoint.Rows(platform).SelectMany(x => x.Ids), id => id == second.LastId);
     }
 }

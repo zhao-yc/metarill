@@ -45,14 +45,58 @@ public sealed class McpCustomPageConfigurationBusiness(SqlRowStore store, HttpRu
     /// <summary>局部更新保留普通 null 的旧省略语义，空补丁仅回读。</summary>
     public Task<Dictionary<string, object?>> UpdateAsync(string customPageId, McpCustomPageOptions options, CancellationToken token)
     {
-        var id = MetadataWorkbenchRules.ParseId(customPageId);
         var patch = BuildPatch(options, creating: false);
+        return UpdateOwnedAsync(customPageId, (_, _, _) => Task.FromResult(patch), token);
+    }
+
+    /// <summary>设置可授予动作及明确的后台归属。菜单、角色和已有权限在同一事务内检查。</summary>
+    public Task<Dictionary<string, object?>> SetAuthorizationAsync(string customPageId, string? firstMenuId, int? isQuery,
+        int? isNew, int? isUpdate, int? isDelete, int? isExport, CancellationToken token)
+    {
+        if (firstMenuId is not null && string.IsNullOrWhiteSpace(firstMenuId))
+            throw new BusinessRuleException("当前平台要求自定义页面归属明确的后台。请选择当前项目的一级目录。");
+        var rootId = firstMenuId is null ? (long?)null : MetadataWorkbenchRules.ParseId(firstMenuId);
+        var patch = new Dictionary<string, object?>();
+        foreach (var (key, flag) in new[] { ("is_query", isQuery), ("is_new", isNew), ("is_update", isUpdate), ("is_delete", isDelete), ("is_export", isExport) })
+        {
+            if (flag is null) continue;
+            if (flag is not (0 or 1)) throw new ArgumentException("页面动作开关必须为0或1。");
+            patch.Add(key, flag);
+        }
+        return UpdateOwnedAsync(customPageId, async (id, project, original) =>
+        {
+            var moving = false;
+            if (rootId is long root)
+            {
+                var directory = await ReadOwnedAsync("config_menu", root, project, token);
+                if (SqlRowStore.Text(directory, "kind") != "DIRECTORY" || SqlRowStore.Id(directory, "parent_menu_id") != 0)
+                    throw new BusinessRuleException("请选择当前项目的一级目录。");
+                var owner = await ReadOwnedAsync("yz_admin_type", SqlRowStore.Id(directory, "yz_admin_type_id"), project, token);
+                var admin = SqlRowStore.Id(owner);
+                moving = admin != SqlRowStore.Id(original, "yz_admin_type_id");
+                if (moving) patch["yz_admin_type_id"] = admin;
+            }
+            if (moving) await RequireNoNavigationAsync(id, project, token);
+            // 只检查实际关闭的动作。普通文字/路由编辑和保持当前开关的请求不会撤销任何角色授权。
+            var disabled = patch.Where(pair => pair.Key != "yz_admin_type_id" && (int?)pair.Value == 0 &&
+                MetadataWorkbenchRules.StoredFlag(original.GetValueOrDefault(pair.Key)) == 1).Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
+            if (!moving && disabled.Count > 0)
+                await ConfigurationCustomPageReferenceRules.RequireNoActionGrantAsync(store, id, disabled, token);
+            return patch;
+        }, token);
+    }
+
+    private Task<Dictionary<string, object?>> UpdateOwnedAsync(string customPageId,
+        Func<long, long, Dictionary<string, object?>, Task<Dictionary<string, object?>>> buildPatch, CancellationToken token)
+    {
+        var id = MetadataWorkbenchRules.ParseId(customPageId);
         var actor = authorization.RequireAdministrator();
         var project = MetadataWorkbenchRules.ParseId(actor.ProjectId);
         return store.Session.InTransactionAsync(async () =>
         {
             await PrepareAsync(RecordMutationOperation.Update, id, actor, token);
             var original = await ReadOwnedAsync(Table, id, project, token);
+            var patch = await buildPatch(id, project, original);
             if (patch.Count > 0)
             {
                 var merged = new Dictionary<string, object?>(original, StringComparer.Ordinal);
@@ -76,15 +120,20 @@ public sealed class McpCustomPageConfigurationBusiness(SqlRowStore store, HttpRu
         {
             await PrepareAsync(RecordMutationOperation.Delete, id, actor, token);
             var row = await ReadOwnedAsync(Table, id, project, token);
-            if ((await store.ReadForUpdateAsync("config_menu", new Dictionary<string, object?>
-                { ["config_custom_page_id"] = id, ["yz_project_id"] = project }, token)).Count != 0)
-                throw new BusinessRuleException("自定义页面仍有菜单引用，请先在菜单工作台处理。");
+            await RequireNoNavigationAsync(id, project, token);
             await ValidateAsync(RecordMutationOperation.Delete, id, actor, row, row, [], token);
             var patch = new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now };
             RecordWriteRejectedException.RequireOne(await store.UpdateAsync(Table, id, patch, token), RecordMutationOperation.Delete);
             await NotifyAsync(id, actor, patch, RecordMutationOperation.Delete, token);
             return id;
         }, token);
+    }
+
+    private async Task RequireNoNavigationAsync(long id, long project, CancellationToken token)
+    {
+        if ((await store.ReadForUpdateAsync("config_menu", new Dictionary<string, object?>
+            { ["config_custom_page_id"] = id, ["yz_project_id"] = project }, token)).Count != 0)
+            throw new BusinessRuleException("自定义页面仍有菜单引用，请先在菜单工作台处理。");
     }
 
     /// <summary>只用服务器实际后台记录确定归属，项目有多个候选且无真实默认时须明确选择。</summary>

@@ -99,4 +99,38 @@ public sealed partial class ConfigurationMaterializedValueTests
             new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
         return new(f.Store, f.Authorization, f.Ids, [security, new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security)], [f.Observer]);
     }
+
+    /// <summary>明确加入和移除动作，活动权限阻止关闭、换后台和删除登记。</summary>
+    [Fact]
+    public async Task Mcp_custom_page_actions_are_partial_and_preserve_current_grants()
+    {
+        using var f = new Fixture();
+        var writer = McpCustomPageWriter(f);
+        var row = await writer.CreateAsync("1", "90", new("登记", "pages/custom/grants", null, null, null, null, null), default);
+        var id = SqlRowStore.Id(row);
+        var textId = id.ToString(CultureInfo.InvariantCulture);
+        f.Add("yz_admin_type", Row(("id", 91L), ("yz_project_id", 1L)));
+        f.Add("config_menu", Row(("id", 92L), ("kind", "DIRECTORY"), ("yz_admin_type_id", 91L), ("yz_project_id", 1L)));
+        f.Add("config_menu", Row(("id", 93L), ("kind", "DIRECTORY"), ("yz_admin_type_id", 91L), ("yz_project_id", 2L)));
+        Assert.Equal(0, row["isQuery"]);
+        var saved = await writer.SetAuthorizationAsync(textId, null, 1, null, 1, null, null, default);
+        Assert.Equal(1, saved["isQuery"]);
+        Assert.Equal(1, saved["isUpdate"]);
+        Assert.Equal(0, saved["isDelete"]);
+        f.Add("yz_role_permission", Row(("id", 94L), ("config_page_id", id), ("yz_role_id", 71L), ("permission_values", """["is_update"]""")));
+        var before = f.Snapshot();
+        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.SetAuthorizationAsync(textId, null, null, null, 0, null, null, default));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.SetAuthorizationAsync(textId, "92", null, null, null, null, null, default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => writer.SetAuthorizationAsync(textId, "93", null, null, null, null, null, default));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.DeleteAsync(textId, default));
+        Assert.Equal(before, f.Snapshot());
+        await writer.SetAuthorizationAsync(textId, null, 0, null, null, null, null, default);
+        Assert.Equal(0, f.Get("config_custom_page", id)["is_query"]);
+        Assert.Equal(1, f.Get("config_custom_page", id)["is_update"]);
+        f.Get("yz_role_permission", 94)["delete_no"] = new DateTime(2026, 12, 1);
+        saved = await writer.SetAuthorizationAsync(textId, "92", null, null, 0, null, 1, default);
+        Assert.Equal(91L, saved["yzAdminTypeId"]);
+        Assert.Equal(0, saved["isUpdate"]);
+        Assert.Equal(1, saved["isExport"]);
+    }
 }

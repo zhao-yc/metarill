@@ -96,7 +96,16 @@ public sealed class PageColumnMetadata : MetadataRecord
     private bool IsVisible(string key, int fallback) =>
         Extra.TryGetValue(key, out var value) ? value.ValueKind == JsonValueKind.True || value.ToString() == "1" : fallback == 1;
 }
-public sealed class CustomPageMetadata : MetadataRecord { public string PagePath { get; set; } = ""; public string YzAdminTypeId { get; set; } = ""; }
+public sealed class CustomPageMetadata : MetadataRecord
+{
+    public string PagePath { get; set; } = "";
+    public string YzAdminTypeId { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int IsQuery { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int IsNew { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int IsUpdate { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int IsDelete { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int IsExport { get; set; }
+}
 public sealed class AdminTypeMetadata : MetadataRecord { }
 public sealed class MenuMetadata : MetadataRecord
 {

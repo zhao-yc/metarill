@@ -63,4 +63,19 @@ public partial class ConfigCustomPage
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "yz_admin_type_id", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("yzAdminTypeId")]
     public long? YzAdminTypeId { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_query", IsPrimary = false, IsIdentity = false, IsNullable = false)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isQuery")]
+    public int? IsQuery { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_new", IsPrimary = false, IsIdentity = false, IsNullable = false)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isNew")]
+    public int? IsNew { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_update", IsPrimary = false, IsIdentity = false, IsNullable = false)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isUpdate")]
+    public int? IsUpdate { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_delete", IsPrimary = false, IsIdentity = false, IsNullable = false)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isDelete")]
+    public int? IsDelete { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_export", IsPrimary = false, IsIdentity = false, IsNullable = false)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isExport")]
+    public int? IsExport { get; set; }
 }

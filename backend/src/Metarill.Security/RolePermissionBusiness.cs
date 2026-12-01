@@ -33,11 +33,12 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
     private static object Snapshot(Dictionary<string,object?> role,RealmCatalog catalog,IReadOnlyList<Dictionary<string,object?>> rows)
     {
         var roleId=SqlRowStore.Text(role,"id");
-        object[] Tree(string? parent)=>catalog.ConfigMenus.Where(m=>string.IsNullOrEmpty(m.ParentMenuId)?parent is null:m.ParentMenuId==parent).OrderBy(m=>m.SortNo).Select(m=>(object)new{m.Id,m.Name,parentId=m.ParentMenuId,kind=m.Kind,targetPageId=m.ConfigPageId,children=Tree(m.Id)}).ToArray();
+        object[] Tree(string? parent)=>catalog.ConfigMenus.Where(m=>string.IsNullOrEmpty(m.ParentMenuId)?parent is null:m.ParentMenuId==parent).OrderBy(m=>m.SortNo).Select(m=>(object)new{m.Id,m.Name,parentId=m.ParentMenuId,kind=m.Kind,targetPageId=m.ConfigPageId??m.ConfigCustomPageId,children=Tree(m.Id)}).ToArray();
         var pageGrants=new Dictionary<string,string[]>();
         foreach(var row in rows){var page=SqlRowStore.Text(row,"config_page_id");if(page.Length>0)pageGrants[page]=Values(SqlRowStore.Text(row,"permission_values"));}
         return new{supported=true,mode="RESOURCE",roleId,roleName=SqlRowStore.Text(role,"name"),revision=Revision(role,catalog,rows),isSuper=SqlRowStore.Text(role,"is_super")=="1",issues=Array.Empty<string>(),
-            catalog=new{issues=Array.Empty<string>(),menus=new{roots=Tree(null)},pages=catalog.ConfigPages.Select(p=>new{p.Id,p.Name,tableId=p.ConfigTableId,tableName=catalog.TableNames[p.ConfigTableId],actions=PageActions(p,catalog.RecordTables.Contains(p.ConfigTableId))}),
+            catalog=new{issues=Array.Empty<string>(),menus=new{roots=Tree(null)},pages=catalog.ConfigPages.Select(p=>(object)new{p.Id,p.Name,tableId=p.ConfigTableId,tableName=catalog.TableNames[p.ConfigTableId],actions=PageActions(p,catalog.RecordTables.Contains(p.ConfigTableId))})
+                .Concat(catalog.CustomPages.Select(p=>(object)new{p.Id,p.Name,tableId="",tableName=p.PagePath,kind="CUSTOM_PAGE",actions=CustomPagePermissionPolicy.Actions(p)})),
                 buttons=catalog.ConfigButtons.Select(b=>new{id=b.GetProperty("id").ToString(),name=b.TryGetProperty("name",out var name)?name.ToString():"",pageId=b.TryGetProperty("configPageId",out var page)?page.ToString():""})},
             grants=new RolePermissionGrants(rows.Select(r=>SqlRowStore.Text(r,"config_menu_id")).Where(x=>x.Length>0).Distinct().ToArray(),pageGrants,rows.Select(r=>SqlRowStore.Text(r,"config_button_id")).Where(x=>x.Length>0).Distinct().ToArray())};
     }
@@ -60,8 +61,9 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             foreach(var menu in request.Grants.MenuIds)if(!catalog.ConfigMenus.Any(m=>m.Id==menu&&!string.IsNullOrEmpty(m.ParentMenuId)))throw new ArgumentException("菜单授权包含不存在或不可授权的节点。");
             foreach(var(page,actions)in request.Grants.PagePermissions)
             {
-                var definition=catalog.ConfigPages.SingleOrDefault(p=>p.Id==page)??throw new ArgumentException("页面授权包含无效页面。");
-                var enabled=PageActions(definition,catalog.RecordTables.Contains(definition.ConfigTableId));
+                var definition=catalog.ConfigPages.SingleOrDefault(p=>p.Id==page);
+                var enabled=definition is not null ? PageActions(definition,catalog.RecordTables.Contains(definition.ConfigTableId)) :
+                    CustomPagePermissionPolicy.Actions(catalog.CustomPages.SingleOrDefault(p=>p.Id==page)??throw new ArgumentException("页面授权包含无效页面。"));
                 if(actions.Any(a=>!enabled.Contains(a)))throw new ArgumentException("页面授权包含未开放动作。");
             }
             foreach(var button in request.Grants.ButtonIds)if(!catalog.ConfigButtons.Any(b=>b.GetProperty("id").ToString()==button))throw new ArgumentException("按钮授权包含无效按钮。");
@@ -96,6 +98,7 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
     private sealed record RealmCatalog(IReadOnlyList<MenuMetadata> ConfigMenus,IReadOnlyList<PageMetadata> ConfigPages,IReadOnlyList<JsonElement> ConfigButtons,IReadOnlySet<string> RoleTableIds,IReadOnlyDictionary<string,string> TableNames)
     {
         public IReadOnlySet<string> RecordTables { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+        public IReadOnlyList<CustomPageMetadata> CustomPages { get; init; } = [];
     }
 
     /// <summary>真实账号、后台、项目逐项核对；工作区选择不会切换身份或给跨后台角色授权。</summary>
@@ -141,20 +144,35 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
     {
         var pages=catalog.ConfigPages.Where(page=>page.YzAdminTypeId==principal.AdminTypeId&&page.YzProjectId==principal.ProjectId).ToArray();
         var pageIds=pages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        var generatedIds=catalog.ConfigPages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         return new(catalog.ConfigMenus.Where(menu=>menu.YzAdminTypeId==principal.AdminTypeId&&menu.YzProjectId==principal.ProjectId).ToArray(),pages,
             catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("configPageId",out var page)&&pageIds.Contains(page.ToString())).ToArray(),
             catalog.ConfigTables.Where(table=>table.TableName=="yz_role").Select(table=>table.Id).ToHashSet(StringComparer.Ordinal),
             catalog.ConfigTables.ToDictionary(table=>table.Id,table=>table.TableName,StringComparer.Ordinal))
-            { RecordTables=catalog.ConfigTables.Where(PageExcelPolicy.SupportsRecordTransfer).Select(table=>table.Id).ToHashSet(StringComparer.Ordinal) };
+            {
+                RecordTables=catalog.ConfigTables.Where(PageExcelPolicy.SupportsRecordTransfer).Select(table=>table.Id).ToHashSet(StringComparer.Ordinal),
+                CustomPages=catalog.ConfigCustomPages.Where(page=>page.YzProjectId==principal.ProjectId&&page.YzAdminTypeId==principal.AdminTypeId&&
+                    !generatedIds.Contains(page.Id)&&MetadataValidation.IsCustomPagePath(page.PagePath)&&
+                    CustomPagePermissionPolicy.Actions(page).Length>0).ToArray()
+            };
     }
 
     /// <summary>角色语义、同后台目录及全部源授权共同组成版本；摘要不输出目录原文或SQL。</summary>
     private static string Revision(Dictionary<string,object?> role,RealmCatalog catalog,IEnumerable<Dictionary<string,object?>> rows)
     {
+        // 未开放自定义页动作的项目沿用旧目录预像和原属性顺序。
+        var catalogContent = new Dictionary<string, object>
+        {
+            ["roleTableIds"] = catalog.RoleTableIds.Order(StringComparer.Ordinal),
+            ["menus"] = catalog.ConfigMenus.OrderBy(menu=>menu.Id,StringComparer.Ordinal),
+            ["pages"] = catalog.ConfigPages.OrderBy(page=>page.Id,StringComparer.Ordinal),
+            ["buttons"] = catalog.ConfigButtons.OrderBy(button=>button.GetProperty("id").ToString(),StringComparer.Ordinal)
+        };
+        if (catalog.CustomPages.Count > 0) catalogContent["customPages"] = catalog.CustomPages.OrderBy(page=>page.Id,StringComparer.Ordinal);
         var source=new
         {
             role=new{id=SqlRowStore.Text(role,"id"),adminTypeId=SqlRowStore.Text(role,"yz_admin_type_id"),isSuper=SqlRowStore.Text(role,"is_super"),isScope=SqlRowStore.Text(role,"is_scope")},
-            catalog=new{roleTableIds=catalog.RoleTableIds.Order(StringComparer.Ordinal),menus=catalog.ConfigMenus.OrderBy(menu=>menu.Id,StringComparer.Ordinal),pages=catalog.ConfigPages.OrderBy(page=>page.Id,StringComparer.Ordinal),buttons=catalog.ConfigButtons.OrderBy(button=>button.GetProperty("id").ToString(),StringComparer.Ordinal)},
+            catalog=catalogContent,
             rows=rows.OrderBy(row=>SqlRowStore.Id(row)).Select(row=>row.OrderBy(field=>field.Key,StringComparer.Ordinal).ToDictionary(field=>field.Key,field=>field.Value,StringComparer.Ordinal))
         };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(source,RolePermissionRevisionJson.Options)))).ToLowerInvariant();

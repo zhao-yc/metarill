@@ -78,7 +78,8 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
             ConfigButtons=await Read<JsonElement>("config_button"),ConfigChildren=await Read<JsonElement>("config_child"),
             ConfigIndexes=await Read<JsonElement>("config_index"),ConfigIndexColumns=await Read<JsonElement>("config_index_column")
         };
-        foreach(var custom in result.ConfigCustomPages)if(string.IsNullOrEmpty(custom.YzAdminTypeId))custom.YzAdminTypeId=result.YzAdminTypes.FirstOrDefault()?.Id??"";
+        // 旧导航保留无动作页面的显示兜底，明确开放动作的页面必须有一个实际后台。
+        foreach(var custom in result.ConfigCustomPages)if(string.IsNullOrEmpty(custom.YzAdminTypeId)&&CustomPagePermissionPolicy.Actions(custom).Length==0)custom.YzAdminTypeId=result.YzAdminTypes.FirstOrDefault()?.Id??"";
         MetadataValidation.Validate(result);return result;
     }
 }

@@ -182,6 +182,11 @@ public partial class ConfigCustomPageService
         await ValidateParents2062361618137833473Async(parentId, actor, cancellationToken);
         var entity = new global::Metarill.Platform.Generated.Entities.ConfigCustomPage { Id = ids.NextId() };
         var submitted = new HashSet<string>(StringComparer.Ordinal);
+        entity.IsQuery = JsonSerializer.Deserialize<int?>("0", JsonOptions);
+        entity.IsNew = JsonSerializer.Deserialize<int?>("0", JsonOptions);
+        entity.IsUpdate = JsonSerializer.Deserialize<int?>("0", JsonOptions);
+        entity.IsDelete = JsonSerializer.Deserialize<int?>("0", JsonOptions);
+        entity.IsExport = JsonSerializer.Deserialize<int?>("0", JsonOptions);
         if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
         if (request.PagePath.IsSpecified) { entity.PagePath = request.PagePath.Value; submitted.Add("page_path"); }
         if (request.NavigationStyle.IsSpecified) { entity.NavigationStyle = request.NavigationStyle.Value; submitted.Add("navigation_style"); }
@@ -323,6 +328,11 @@ public partial class ConfigCustomPageService
             ["update_manager_real_name"] = entity.UpdateManagerRealName,
             ["delete_no"] = entity.DeleteNo,
             ["yz_admin_type_id"] = entity.YzAdminTypeId,
+            ["is_query"] = entity.IsQuery,
+            ["is_new"] = entity.IsNew,
+            ["is_update"] = entity.IsUpdate,
+            ["is_delete"] = entity.IsDelete,
+            ["is_export"] = entity.IsExport,
         };
         if (!allFields) values = values.Where(item => item.Key == "id" || submitted.Contains(item.Key)).ToDictionary(item => item.Key, item => item.Value);
         var transaction = session.CurrentTransaction ?? throw new InvalidOperationException("写入观察者要求当前事务。");

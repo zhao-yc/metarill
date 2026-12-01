@@ -141,7 +141,8 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
             {
                 ["createCustomPageConfig"] = (["projectId", ..customPageOptions, "yzAdminTypeId"], ["projectId", "name", "pagePath"]),
                 ["updateCustomPageConfig"] = (["customPageId", ..customPageOptions], ["customPageId"]),
-                ["deleteCustomPageConfig"] = (["customPageId"], ["customPageId"])
+                ["deleteCustomPageConfig"] = (["customPageId"], ["customPageId"]),
+                ["setCustomPageAuthorization"] = (["customPageId", "firstMenuId", "isQuery", "isNew", "isUpdate", "isDelete", "isExport"], ["customPageId"])
             };
             foreach (var (name, contract) in customPageTools)
             {
