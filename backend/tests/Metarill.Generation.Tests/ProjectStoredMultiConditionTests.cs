@@ -148,6 +148,16 @@ public sealed class ProjectStoredMultiConditionTests
             account: parentScope.Length > 0, storedFilter: true, parentScope, controlForm: true,
             targetStorage: 0, labelType, joinedLabel);
 
+    /// <summary>两页可显示同一项目内字典的联接标量和文本简称，并保持共同的候选条件。</summary>
+    [Theory]
+    [InlineData(0, "int64", "")]
+    [InlineData(1, "date", "")]
+    [InlineData(1, "time", "form")]
+    public Task Project_checkbox_mixed_labels_keep_published_join_scope(int mode, string labelType, string parentScope) =>
+        Project_array_uses_the_published_stored_name_filter(mode, checkbox: true, account: true,
+            parentScope: parentScope, controlForm: true, targetStorage: 0, labelType: labelType,
+            joinedLabel: true, mixedNames: true);
+
     /// <summary>运行维护目录重新校验各页条件，禁止同一标量副本持有两个候选范围。</summary>
     [Fact]
     public void Project_checkbox_typed_cache_rejects_another_page_range()
@@ -199,7 +209,7 @@ public sealed class ProjectStoredMultiConditionTests
     [InlineData(1, true, true, false, "form", true, 0)]
     public async Task Project_array_uses_the_published_stored_name_filter(int mode, bool checkbox, bool account,
         bool storedFilter = true, string parentScope = "", bool controlForm = false, int targetStorage = 1,
-        string labelType = "string", bool joinedLabel = false)
+        string labelType = "string", bool joinedLabel = false, bool mixedNames = false)
     {
         const string application = "Example.ProjectStoredMultiCondition";
         const string output = "target_names";
@@ -215,6 +225,53 @@ public sealed class ProjectStoredMultiConditionTests
         }
         var target = catalog.ConfigTables.Single(table => table.Id == "3");
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
+        if (mixedNames)
+        {
+            const string extraPage = "204";
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = "3995", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
+                ColumnName = "short_name", LogicalType = "string"
+            });
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = "3013995", ConfigPageId = "301", ConfigColumnId = "3995",
+                YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1
+            });
+            var pageCopy = JsonSerializer.Deserialize<PageMetadata>(
+                JsonSerializer.Serialize(catalog.ConfigPages.Single(item => item.Id == "201")))!;
+            pageCopy.Id = extraPage;
+            pageCopy.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
+            pageCopy.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+            catalog.ConfigPages.Add(pageCopy);
+            foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == "201").ToArray())
+            {
+                var copy = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+                copy.Id = extraPage + copy.ConfigColumnId;
+                copy.ConfigPageId = extraPage;
+                if (copy.ConfigColumnId == "25")
+                    copy.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""");
+                catalog.ConfigPageColumns.Add(copy);
+            }
+            if (mode == 1)
+            {
+                catalog.ConfigColumns.Add(new()
+                {
+                    Id = "2995", ConfigTableId = "2", YzProjectId = catalog.YzProjectId,
+                    ColumnName = "target_short_names", LogicalType = "string", ColumnLength = "max",
+                    Extra = new()
+                    {
+                        ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                        ["columnFullName"] = JsonSerializer.SerializeToElement("target.short_name")
+                    }
+                });
+                catalog.ConfigPageColumns.Add(new()
+                {
+                    Id = "2042995", ConfigPageId = extraPage, ConfigColumnId = "2995",
+                    YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1
+                });
+            }
+        }
         var joinedFilter = targetStorage == 0 && storedFilter;
         if (joinedFilter)
             Assert.Contains("company_name", ProjectScopedSingleRelationTarget.JoinedPageFields(catalog, target, dictionary));
@@ -238,6 +295,12 @@ public sealed class ProjectStoredMultiConditionTests
             if (parentScope == "form")
                 Assert.Equal("26", choice.Definition?.FormParentField?.Source.Id);
             Assert.True(choice.Definition is not null, choice.Reason);
+            if (mixedNames)
+            {
+                var alternate = DatabaseCheckboxCompilation.Resolve(model, table, table.Pages.Single(item => item.Source.Id == "204"), column);
+                Assert.True(alternate.Definition is not null, alternate.Reason);
+                Assert.Equal("short_name", alternate.Definition.Name.Source.ColumnName);
+            }
         }
         else
         {
@@ -255,6 +318,13 @@ public sealed class ProjectStoredMultiConditionTests
             var code = await File.ReadAllTextAsync(Path.Combine(generated, "Services/ProjectStoredMultiSourceService.g.cs"));
             Assert.Contains(checkbox ? "ImportCheckbox201_25Async" : "ImportMulti201_25Async", code);
             Assert.Contains("Export201Async", code);
+            if (mixedNames)
+            {
+                Assert.Contains("CheckboxOptions204_25Async", code);
+                Assert.Contains("ValidateCheckbox204_25Async", code);
+                Assert.Contains("ImportCheckbox204_25Async", code);
+                Assert.Contains("Export204Async", code);
+            }
             if (checkbox)
             {
                 Assert.Contains(joinedFilter ? "DerivedCheckboxPlan201_25.BindAccount(actor)" :
@@ -291,6 +361,17 @@ public sealed class ProjectStoredMultiConditionTests
                 if (account)
                     Assert.Throws<UnauthorizedAccessException>(() => read.BindAccount(actor));
                 mysql = read.GetType().GetProperty("MySql", hidden)!.GetValue(read.BindAccount(actor with { StoreId = 13 }))!;
+                if (mixedNames)
+                {
+                    var alternate = Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan204",
+                        BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+                    Assert.Throws<UnauthorizedAccessException>(() => alternate.BindAccount(actor));
+                    var scoped = alternate.GetType().GetProperty("MySql", hidden)!.GetValue(alternate.BindAccount(actor with { StoreId = 13 }))!;
+                    var alternateSql = Assert.IsType<string>(scoped.GetType().GetMethod("Expression", hidden)!.Invoke(scoped, [output]));
+                    Assert.Contains("multi_value.`short_name`", alternateSql);
+                    Assert.Contains("multi_value.`store_id`", alternateSql);
+                    Assert.Contains("`project_stored_multi_company`", alternateSql);
+                }
             }
             else
             {
@@ -302,6 +383,15 @@ public sealed class ProjectStoredMultiConditionTests
                 Assert.Null(owner.GetType().GetProperty("Error")!.GetValue(owner));
                 mysql = owner.GetType().GetProperty("Read")!.GetValue(owner)!;
                 Assert.Contains(output, maintenance.MixedSourceColumns["project_stored_multi_source"]);
+                if (mixedNames)
+                {
+                    Assert.Contains("target_short_names", maintenance.MixedSourceColumns["project_stored_multi_source"]);
+                    var alternateSql = Assert.IsType<string>(mysql.GetType().GetMethod("Expression", hidden)!
+                        .Invoke(mysql, ["target_short_names"]));
+                    Assert.Contains("multi_value.`short_name`", alternateSql);
+                    Assert.Contains("b.`store_id`", alternateSql);
+                    Assert.Contains("`project_stored_multi_company`", alternateSql);
+                }
                 var reverse = Assert.IsAssignableFrom<System.Collections.IEnumerable>(
                     mysql.GetType().GetProperty("Reverse", hidden)!.GetValue(mysql));
                 Assert.Contains(reverse.Cast<object>(), item =>

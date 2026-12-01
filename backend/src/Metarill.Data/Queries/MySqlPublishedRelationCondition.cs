@@ -39,10 +39,6 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var globalScalarNames=global is {AllowsCheckboxScalarNameOverrides:true};
         var globalConditions=global is null?null:baseline.AdditionalStoredGlobalConditions(catalog,target,page);
         var nonRedundantPublishedScope=target.IsRongyu==0&&(globalScalarNames||globalConditions is not null);
-        bool PublishedLabel(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
-            ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,label,page,allowTyped:globalScalarNames)
-            :label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
-                MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label));
         // 固定页的联接条件已由实际字典页证明，可参与控件条件覆盖核对。
         var projectJoins=global is null?ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,page):null;
         var fields=storage.PhysicalColumns.Select(column=>column.ColumnName)
@@ -55,10 +51,15 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             GlobalCrossTableTarget.Declared(source)&&global is {UsesStoredStaticPage:true} or {UsesNonRedundantAccountPage:true};
         var staticCondition=storedStatic?FixedConditionPlan.Compile(page.WhereSql,fields):null;
         var projectFixedScope=global is null&&MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
-        // 标量副本只接受同一根显示字段；终点类型由候选和回填计划再次核对。
-        var scalarProjectLabel=projectFixedScope&&projectJoins?.Count>0&&value.Id==original.Id&&
-            (MultiNameStorageColumns.IsPhysicalScalarLabel(source,relation,target,value,storage)||
-                MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage));
+        // 固定项目内字典允许相同范围的两份显示副本。候选和回填继续核对每列的真实类型。
+        var projectJoinedScope=projectFixedScope&&projectJoins?.Count>0;
+        bool ProjectScalarLabel(ColumnMetadata label)=>projectJoinedScope&&
+            (MultiNameStorageColumns.IsPhysicalScalarLabel(source,relation,target,label,storage)||
+                MultiNameStorageColumns.IsDerivedScalarLabel(target,label,storage));
+        bool PublishedLabel(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
+            ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,label,page,allowTyped:globalScalarNames)
+            :ProjectScalarLabel(label)||label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
+                MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label));
         var baselineExtra=projectFixedScope?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
         var ordinaryForm=global is null?baseline.AdditionalPhysicalFormConditions(catalog,target,page):null;
         // 复用精确字典的两份副本都必须有已证明的物理终点，维护按来源行绑定。
@@ -68,7 +69,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             !storedAccount&&!projectFixedScope&&ordinaryForm is null&&globalConditions is null&&
                 (staticCondition is null?!string.IsNullOrWhiteSpace(baseline.WhereSql):!baseline.IsCoveredByStaticPage(staticCondition,fields))||
             page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0&&!exactPhysical&&!exactNonRedundant||
-            !scalarProjectLabel&&(!PublishedLabel(original)||!PublishedLabel(value)))
+            !PublishedLabel(original)||!PublishedLabel(value))
             throw new InvalidOperationException("复选名称副本必须使用固定目标页已证明的显示字段。");
         if(sourceParentId is null&&(!storage.IsPhysical(original)||!storage.IsPhysical(value)))
         {
@@ -77,7 +78,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             if(scoped is null)_=Compile(catalog,target,page,projectParent:global is null);
             else if(scoped.Id!=page.Id)throw new InvalidOperationException("复选名称与实际目标页范围不一致。");
         }
-        if(value.Id==original.Id&&ordinaryForm is null&&globalConditions is null&&!scalarProjectLabel&&!globalScalarNames)return page;
+        if(value.Id==original.Id&&ordinaryForm is null&&globalConditions is null&&!ProjectScalarLabel(value)&&!globalScalarNames)return page;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&page.YzProjectId==catalog.YzProjectId)
             .Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         var overrides=catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==relation.Id&&sourcePages.Contains(field.ConfigPageId)&&
@@ -93,8 +94,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             (definition.TableId.Length==0||definition.TableId==target.Id)&&
             (definition.Table.Length==0||definition.Table==target.TableName)&&
             (definition.PageId.Length==0||definition.PageId==pageId);
-        if((ordinaryForm is not null||globalConditions is not null||projectFixedScope&&projectJoins?.Count>0||globalScalarNames)&&
-            overrides.Any(definition=>!SameRange(definition)||scalarProjectLabel&&definition.NameField!=baseline.NameField))
+        if((ordinaryForm is not null||globalConditions is not null||projectJoinedScope||globalScalarNames)&&
+            overrides.Any(definition=>!SameRange(definition)))
             throw new InvalidOperationException("复选名称副本各来源页须使用同一附加条件。");
         if(value.Id==original.Id)return page;
         if(!CheckboxLabelPublished(catalog,pageId,value.Id)||

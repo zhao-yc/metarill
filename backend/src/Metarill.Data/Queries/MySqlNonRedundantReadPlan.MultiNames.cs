@@ -172,11 +172,18 @@ public static partial class MySqlNonRedundantReadCompiler
                 (StoredIdentityMultiPage(catalog,target,selected,checkbox:true)||storedParent));
             var globalExact=globalPageId is not null&&selected is not null&&(target.IsRongyu==0||storedGlobal)&&
                 GlobalCrossTableTarget.DeclaresExactPage(target,selected);
+            // 普通项目内的联接字典也允许页级显示覆盖，读取仍以实际发布页的范围为准。
+            var projectScalarNames=globalPageId is null&&selected is not null&&
+                IsProjectFixedMultiPage(catalog,target,selected,checkboxAccount:true)&&
+                ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,selected).Count>0;
             bool PublishedLabel(ColumnMetadata column,PageMetadata? labelPage)=>storedGlobal
                 ?PhysicalTextMultiLabel(target,column)
                 :globalPageId is not null
                     ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,column,labelPage,allowTyped:globalScalarNames)
-                    :PhysicalTextMultiLabel(target,column)||MultiNameStorageColumns.IsDerivedCheckboxText(target,storage[target.Id],column);
+                    :PhysicalTextMultiLabel(target,column)||MultiNameStorageColumns.IsDerivedCheckboxText(target,storage[target.Id],column)||
+                        projectScalarNames&&labelPage is not null&&MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,labelPage.Id,column.Id)&&
+                        (MultiNameStorageColumns.IsPhysicalScalarLabel(table,relation,target,column,storage[target.Id])||
+                            MultiNameStorageColumns.IsDerivedScalarLabel(target,column,storage[target.Id]));
             if(table.IsRongyu!=0||target.IsRongyu!=0&&!storedGlobal||selected is null||
                 selected.Id!=fixedPage||exactPage&&!storedParent&&!globalExact||
                 definition.TableId.Length>0&&definition.TableId!=target.Id||
