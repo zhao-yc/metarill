@@ -658,7 +658,7 @@ internal static class DatabaseCheckboxCompilation
         if(definition.Name.Type!="string?"||definition.ExactTarget is not null&&
             !definition.HasStoredGlobalParentScope&&!definition.HasStoredExactScope||
             definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasStoredStaticScope&&
-                !definition.HasProjectStoredScope&&!definition.ProjectFormScope)
+                !definition.HasProjectStoredScope&&!definition.ProjectFormScope&&!definition.HasStoredGlobalParentScope)
             return false;
         if(definition.HasStoredGlobalParentScope||definition.HasExactPhysicalParentScope)
             return !definition.LogicalSourceParent&&definition.SourceParent is not null&&definition.SourceParents.Count==1;

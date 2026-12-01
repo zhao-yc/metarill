@@ -437,6 +437,19 @@ public sealed class CascadeMultiLabelGenerationTests
             globalBusinessSource:true,onlyParent:true,literalParent:true,projectParentScope:true,storedDictionary:true,formParent:true,
             compoundTargetParent:compound?"physical":null,alternateCheckboxName:compound);
 
+    /// <summary>附加条件缩小实际物理父范围，覆盖路由父键、详情父外键和多处同父比较。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,false)]
+    [InlineData(0,true)]
+    [InlineData(1,true)]
+    public Task Stored_global_checkbox_combines_parent_and_control_conditions(int mode,bool globalParent)=>
+        CompileCascadeLabel("MultiCheckBoxDatabase",mode,selfTree:false,indirect:false,selectedPage:true,physical:true,globalRowProject:true,
+            parent:true,globalParent:globalParent,parentWithoutProject:globalParent,parentAccount:globalParent&&mode==1,
+            globalBusinessSource:true,ordinaryBusinessSource:!globalParent,onlyParent:true,literalParent:true,
+            projectParentScope:true,storedDictionary:true,formParent:globalParent,
+            compoundTargetParent:globalParent?"physical":null,alternateCheckboxName:true,checkboxConditions:true);
+
     /// <summary>普通项目来源与有行项目的全局来源共用显式项目和真实父范围。</summary>
     [Theory]
     [InlineData("MultiSelectPage",0,false,false,false)]
@@ -878,7 +891,8 @@ public sealed class CascadeMultiLabelGenerationTests
         bool projectParentScope=false,bool ordinaryBusinessSource=false,bool textDictionaryProject=false,
         string? customCheckboxParentType=null,bool customCheckboxTypeTwo=false,string? repeatDictionaryWhere=null,bool storedDictionary=false,
         bool alternateCheckboxName=false,bool alternateMultiName=false,bool businessParent=false,bool textBusinessParent=false,
-        bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false,int? targetPageType=2,bool projectLogicalParent=false)
+        bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false,int? targetPageType=2,
+        bool projectLogicalParent=false,bool checkboxConditions=false)
     {
         const string ns="Example.CascadeLabels";
         var exactGlobalPhysicalDictionary=exact&&globalRowProject is not null&&physical&&parent&&!storedDictionary&&!logicalParent;
@@ -1100,6 +1114,22 @@ public sealed class CascadeMultiLabelGenerationTests
                     owner.WhereSql+=" AND other_country_id=@parentId";
                 }
             }
+        }
+        if(checkboxConditions)
+        {
+            catalog.ConfigColumns.AddRange([
+                new(){Id="223",ConfigTableId=targetTable,ColumnName="priority",LogicalType="int32"},
+                new(){Id="224",ConfigTableId=targetTable,ColumnName="segment",LogicalType="int32"},
+                new(){Id="923",ConfigTableId="9",ColumnName="segment",LogicalType="int32"}
+            ]);
+            catalog.ConfigPageColumns.Add(new(){Id="901923",ConfigPageId="901",ConfigColumnId="923",IsShow=1,IsEdit=1,
+                Extra=new(){["isSearch"]=JsonSerializer.SerializeToElement(1)}});
+            var dictionary=catalog.ConfigPages.Single(page=>page.Id==targetPage);
+            // 控件用另一种原父参数拼写重复声明同一父键，发布时应合并。
+            var whereSql=dictionary.WhereSql.Replace("@parent_id","@parentId",StringComparison.Ordinal)+
+                " AND priority>=2 AND segment=@formParameters.segment";
+            catalog.ConfigColumns.Single(column=>column.Id=="95").ControlDetail=
+                JsonSerializer.Serialize(new{tableId=targetTable,pageId=targetPage,nameField=display,whereSql});
         }
         if(importLogical)
         {
@@ -2233,6 +2263,11 @@ public sealed class CascadeMultiLabelGenerationTests
                         .Invoke(read,["selected_names"]));
                     Assert.Contains("multi_value.`short_name`",expression);
                     Assert.Contains("multi_value.`"+parentField+"`",expression);
+                    if(checkboxConditions)
+                    {
+                        Assert.Contains("multi_value.`priority`",expression);
+                        Assert.Contains("multi_value.`segment`=b.`segment`",expression);
+                    }
                     if((!alternateMultiName&&!exactGlobalPhysicalCheckbox)||projectParentScope)
                         Assert.Contains("multi_value.`yz_project_id`=@project_scope_number",expression);
                     else Assert.DoesNotContain("multi_value.`yz_project_id`",expression);
@@ -2245,6 +2280,9 @@ public sealed class CascadeMultiLabelGenerationTests
                     var package=new ApplicationPackager().Create(catalog,Path.Combine(directory,"application"),ns,
                         NonRedundantApplicationFixture.Root());
                     Assert.Equal(ApplicationPackageMode.FullApplication,package.Mode);
+                    if(checkboxConditions)
+                        foreach(var operation in new[]{"restore","build"})
+                            await NonRedundantApplicationFixture.BuildAsync(Path.Combine(directory,"application"),operation);
                     var config=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="902"&&field.ConfigColumnId=="95");
                     var original=config.Extra["controlDetail"];
                     try
@@ -2256,7 +2294,7 @@ public sealed class CascadeMultiLabelGenerationTests
                         var column=table.Columns.Single(item=>item.Source.Id=="95");
                         var rejected=DatabaseCheckboxCompilation.Resolve(model,table,page,column);
                         Assert.Null(rejected.Definition);
-                        Assert.Contains("实际发布字典页覆盖",rejected.Reason);
+                        Assert.Contains(storedDictionary&&globalRowProject is not null&&!exact?"表级复选附加条件":"实际发布字典页覆盖",rejected.Reason);
                     }
                     finally{config.Extra["controlDetail"]=original;}
                 }
@@ -2279,6 +2317,13 @@ public sealed class CascadeMultiLabelGenerationTests
                 var metadata=GenerationMetadataPublisher.ForRelations(catalog);
                 var code=await File.ReadAllTextAsync(Path.Combine(directory,"generated/Services/LabelConsumerService.g.cs"));
                 Assert.Contains("if (existing.Count > 1)",code);
+                if(checkboxConditions)
+                {
+                    Assert.Contains("FixedConditionPlan.Compile("+
+                        JsonSerializer.Serialize("priority>=2 AND segment=@formParameters.segment"),code);
+                    Assert.Contains("[\"formParameters.segment\"]=entity.Segment",code);
+                    if(mode==0)Assert.Contains("relationContext[\"segment\"]",code);
+                }
                 if(storedDictionary&&formParent&&kind=="MultiCheckBoxDatabase")
                 {
                     Assert.Contains("entity.SourceScopeId",code);
@@ -2323,6 +2368,17 @@ public sealed class CascadeMultiLabelGenerationTests
                             Assert.Contains("`yz_project_id`",scope);
                         }
                         Assert.Contains("`"+parentField+"`",sql);
+                        if(checkboxConditions)
+                        {
+                            Assert.Contains("multi_value.`priority`",sql);
+                            Assert.Contains("multi_value.`segment`=b.`segment`",sql);
+                            var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                                read.GetType().GetProperty("Reverse",hidden)!.GetValue(read));
+                            Assert.Contains(reverse.Cast<object>(),item=>
+                                Equals("label_cross_source",item.GetType().GetProperty("TargetTable")!.GetValue(item))&&
+                                item.GetType().GetProperty("Outputs")!.GetValue(item) is IReadOnlyDictionary<string,IReadOnlySet<string>> outputs&&
+                                outputs.TryGetValue("selected_names",out var fields)&&fields.Contains("priority")&&fields.Contains("segment"));
+                        }
                         if(!onlyParent||parentAccount)Assert.Contains("`store_id`",sql);
                         else Assert.DoesNotContain("`store_id`",sql);
                         if(exactGlobalPhysicalDictionary&&!onlyParent)

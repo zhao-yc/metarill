@@ -57,26 +57,27 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
     /// <summary>固定全局字典的物理副本只能依赖发布页已执行的条件，避免回填扩大候选范围。</summary>
     public bool IsCoveredByStaticPage(FixedConditionPlan published,IEnumerable<string> fields)
     {
-        var conditions=published.Terms.Select(term=>term.ToDefinition()).ToHashSet(StringComparer.Ordinal);
-        return FixedConditionPlan.Compile(WhereSql,fields).Terms.All(term=>conditions.Contains(term.ToDefinition()));
+        var conditions=published.Terms.Select(ConditionIdentity).ToHashSet(StringComparer.Ordinal);
+        return FixedConditionPlan.Compile(WhereSql,fields).Terms.All(term=>conditions.Contains(ConditionIdentity(term)));
     }
 
     /// <summary>项目与发布字典页的固定条件已经执行，此处仅保留控件追加条件供候选和回填共用。</summary>
     public string AdditionalProjectConditions(string publishedWhere,IEnumerable<string> fields)
     {
         var allowed=fields.ToArray();
-        var published=FixedConditionPlan.Compile(publishedWhere,allowed).Terms.Select(Identity).ToHashSet(StringComparer.Ordinal);
+        var published=FixedConditionPlan.Compile(publishedWhere,allowed).Terms.Select(ConditionIdentity).ToHashSet(StringComparer.Ordinal);
         var additional=FixedConditionPlan.Compile(WhereSql,allowed).Terms
-            .Where(term=>!GlobalMultipleRelationTarget.IsProjectScope(term)&&!published.Contains(Identity(term))).ToArray();
+            .Where(term=>!GlobalMultipleRelationTarget.IsProjectScope(term)&&!published.Contains(ConditionIdentity(term))).ToArray();
         if(additional.Any(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&
             MultiTargetParentScope.IsParameter(value.Text))))
             throw new InvalidOperationException("复选附加父范围必须来自实际字典页。");
         return string.Join(" AND ",additional.Select(term=>term.ToDefinition()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
-
-        static string Identity(FixedConditionTerm term)=>term is {Comparison:FixedConditionComparison.Equal,
-            Values:[{Kind:FixedConditionValueKind.Variable} value]}&&MultiTargetParentScope.IsParameter(value.Text)
-            ?term.Field+"=@parentId":term.ToDefinition();
     }
+
+    /// <summary>两种原父参数拼写代表同一个已发布字段的等值条件。</summary>
+    private static string ConditionIdentity(FixedConditionTerm term)=>term is {Comparison:FixedConditionComparison.Equal,
+        Values:[{Kind:FixedConditionValueKind.Variable} value]}&&MultiTargetParentScope.IsParameter(value.Text)
+        ?term.Field+"=@parentId":term.ToDefinition();
 
     /// <summary>普通项目字典仅把实际表单标量和附加常量纳入共享名称范围。</summary>
     public string? AdditionalPhysicalFormConditions(MetadataCatalog catalog,TableMetadata target,PageMetadata page)
@@ -105,12 +106,13 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
         var published = FixedConditionPlan.Compile(page.WhereSql, fields);
         if (!GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true) &&
             !GlobalMultipleRelationTarget.IsStoredAccountPage(target, page, published, checkbox: true) &&
-            !GlobalMultipleRelationTarget.IsStoredStaticPage(target, page, published, checkbox: true))
+            !GlobalMultipleRelationTarget.IsStoredStaticPage(target, page, published, checkbox: true) &&
+            !GlobalMultipleRelationTarget.IsStoredParentPage(target, page, published, checkbox: true))
             return null;
 
-        var pageTerms = published.Terms.Select(term => term.ToDefinition()).ToHashSet(StringComparer.Ordinal);
+        var pageTerms = published.Terms.Select(ConditionIdentity).ToHashSet(StringComparer.Ordinal);
         var additional = FixedConditionPlan.Compile(WhereSql, fields).Terms
-            .Where(term => !pageTerms.Contains(term.ToDefinition())).ToArray();
+            .Where(term => !pageTerms.Contains(ConditionIdentity(term))).ToArray();
         var scalarFields = storage.PhysicalColumns.Where(column => GlobalPhysicalRelationValue.IsScalar(storage, target, column))
             .Select(column => column.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // 叠加条件使用实际物理字段。项目、账号和父变量由发布页单独证明。
