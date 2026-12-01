@@ -313,7 +313,8 @@ public static class GlobalMultipleRelationTarget
         if(cached&&checkbox&&(projectPage||physicalParentPage&&exactPage||storedParent is not null||storedExact&&(storedStatic||storedAccount)||
             cachedNonRedundantExact&&(storedStatic||nonRedundantAccountPage||logicalProjectParentPage)||
             GlobalCrossTableTarget.Declared(owner)&&(storedStatic||nonRedundantAccountPage))&&
-            !checkboxDefinition!.IsCoveredByStaticPage(condition,expanded.Select(column=>column.ColumnName)))
+            !checkboxDefinition!.IsCoveredByStaticPage(condition,expanded.Select(column=>column.ColumnName))&&
+            checkboxDefinition.AdditionalStoredGlobalFormConditions(catalog,target,page) is null)
             throw new NotSupportedException("全局复选的冗余名称要求控件条件由实际发布字典页覆盖。");
         if(!exactPage)
         {

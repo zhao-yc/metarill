@@ -94,6 +94,35 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
             ?additional:null;
     }
 
+    /// <summary>显式限定项目的冗余全局字典可叠加同行表单条件。发布页负责项目、账号和已存名称筛选。</summary>
+    public string? AdditionalStoredGlobalFormConditions(MetadataCatalog catalog, TableMetadata target, PageMetadata page)
+    {
+        if (!WhereSql.Contains("@" + RelationConditionForm.Prefix, StringComparison.Ordinal) ||
+            target.IsRongyu != 1 || !GlobalCrossTableTarget.Declared(target))
+            return null;
+
+        var storage = MetadataStoragePolicy.ForTable(catalog, target);
+        var fields = storage.PhysicalColumns.Select(column => column.ColumnName).ToArray();
+        var published = FixedConditionPlan.Compile(page.WhereSql, fields);
+        if (!published.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope) ||
+            !GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true) &&
+            !GlobalMultipleRelationTarget.IsStoredAccountPage(target, page, published, checkbox: true))
+            return null;
+
+        var pageTerms = published.Terms.Select(term => term.ToDefinition()).ToHashSet(StringComparer.Ordinal);
+        var additional = FixedConditionPlan.Compile(WhereSql, fields).Terms
+            .Where(term => !pageTerms.Contains(term.ToDefinition())).ToArray();
+        var scalarFields = storage.PhysicalColumns.Where(column => GlobalPhysicalRelationValue.IsScalar(storage, target, column))
+            .Select(column => column.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // 只有实际物理字段可绑定表单值。新增项目、账号和父范围须由发布页证明。
+        if (additional.Length == 0 || additional.Any(term => !scalarFields.Contains(term.Field) ||
+            !term.Values.Any(value => value.Kind == FixedConditionValueKind.Variable) ||
+            term.Values.Any(value => value.Kind == FixedConditionValueKind.Variable &&
+                !value.Text.StartsWith(RelationConditionForm.Prefix, StringComparison.Ordinal))))
+            return null;
+        return string.Join(" AND ", additional.Select(term => term.ToDefinition()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+    }
+
     /// <summary>保存与生成按同一组显式表、页和关联声明核对目标；旧表名只在未绑定时兜底。</summary>
     public (string[] TableIds, string[] TableNames, string[] PageIds) TargetReferences(ColumnMetadata source)
     {

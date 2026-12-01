@@ -71,7 +71,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 PageMetadata? defaultGlobalPage=null;
                 if(binding.ApplyControlScope)
                 {
-                    control=FixedConditionPlan.Compile(definition.WhereSql,columns[target.Id].Keys);
+                    var where=selected is null?definition.WhereSql:
+                        definition.AdditionalStoredGlobalFormConditions(catalog,target,selected)??definition.WhereSql;
+                    control=FixedConditionPlan.Compile(where,columns[target.Id].Keys);
                     if(control.Terms.Count==0)
                         throw new InvalidOperationException("复选名称读取缺少实际发布的附加条件。");
                 }
@@ -215,7 +217,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 // 回填从表级条件和来源实际行重算，与候选和锁读使用同一门店、表单及常量。
                 var definition=DatabaseCheckboxDefinition.Parse(relation.ControlDetail);
                 var fields=columns[target.Id].Keys;
-                var where=ordinaryForm??(projectFixedScope?definition.AdditionalProjectConditions(selectedScope!.WhereSql,fields):definition.WhereSql);
+                var globalForm=selectedScope is null?null:definition.AdditionalStoredGlobalFormConditions(catalog,target,selectedScope);
+                var where=ordinaryForm??globalForm??
+                    (projectFixedScope?definition.AdditionalProjectConditions(selectedScope!.WhereSql,fields):definition.WhereSql);
                 var syntax=FixedConditionPlan.Compile(where,fields);
                 if(syntax.Terms.Count>0)control=syntax;
             }

@@ -285,7 +285,14 @@ internal static class DatabaseCheckboxCompilation
             if(explicitPage!=fixedPage&&!pageRead&&(logicalPage is not null||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate,includeProjectFixedScope:false))))
                 return Gap("复选不能用页覆盖替换表级固定范围。");
             var whereSql=definition.WhereSql;
-            if((storedProjectPage||storedStaticPage||storedExactPage||scopedGlobalAccountPage||
+            var globalForm=publishedGlobalPage is null?null:definition.AdditionalStoredGlobalFormConditions(
+                model.Catalog,target.Source,publishedGlobalPage.Source);
+            if (table.Source.IsRongyu==1&&globalForm!=(defaultGlobalPage is null?null:
+                baseline.AdditionalStoredGlobalFormConditions(model.Catalog,target.Source,defaultGlobalPage.Source)))
+                return Gap("同一全局名称副本的页面必须沿用表级复选表单条件。");
+            if(globalForm is not null)
+                whereSql=globalForm;
+            else if((storedProjectPage||storedStaticPage||storedExactPage||scopedGlobalAccountPage||
                 scopedGlobalParentPage&&(target.Source.IsRongyu==1||scopedGlobalExactPage))&&table.Source.IsRongyu==1)
             {
                 var fields=target.Columns.Select(column=>column.Source.ColumnName).ToArray();
@@ -317,7 +324,8 @@ internal static class DatabaseCheckboxCompilation
                 !(table.Source.IsRongyu==0&&target.Source.IsRongyu==1&&namePage!.Scopes.Contains(scope))))
                 return Gap("复选的控件父范围必须与发布的文本父字段一致。");
             // 发布字典的账号范围不能替代原列表向复选候选传递的同行表单值。
-            if((projectStoredScope||projectForm is not null)&&page.Searchable.Contains(source)&&conditions is {} controlCondition&&controlCondition.Forms.Any(binding=>
+            if((projectStoredScope||projectForm is not null||globalForm is not null)&&page.Searchable.Contains(source)&&
+                conditions is {} controlCondition&&controlCondition.Forms.Any(binding=>
                 !sourceScopeColumns.Contains(binding.Column)&&!ControlRenderer.HasScalarSourceFilter(model,page,binding.Column)))
                 return Gap("启用复选列表筛选时须开启表单依赖字段的标量筛选。");
             var realtimeRead=table.Source.IsRongyu==0&&!functionForm;

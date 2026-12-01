@@ -52,11 +52,12 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var projectFixedScope=global is null&&MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
         var baselineExtra=projectFixedScope?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
         var ordinaryForm=global is null?baseline.AdditionalPhysicalFormConditions(catalog,target,page):null;
+        var globalForm=global is null?null:baseline.AdditionalStoredGlobalFormConditions(catalog,target,page);
         // 复用精确字典的两份副本都必须有已证明的物理终点，维护按来源行绑定。
         var exactPhysical=global is {UsesStoredPhysicalParentPage:true} or {UsesStoredExactCheckboxPage:true}&&
             storage.IsPhysical(original)&&storage.IsPhysical(value);
         if(relation.ControlKind!="MultiCheckBoxDatabase"||page.Id!=pageId||
-            !storedAccount&&!projectFixedScope&&ordinaryForm is null&&
+            !storedAccount&&!projectFixedScope&&ordinaryForm is null&&globalForm is null&&
                 (staticCondition is null?!string.IsNullOrWhiteSpace(baseline.WhereSql):!baseline.IsCoveredByStaticPage(staticCondition,fields))||
             page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0&&!exactPhysical&&!exactNonRedundant||
             !PublishedText(original)||!PublishedText(value))
@@ -68,14 +69,15 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             if(scoped is null)_=Compile(catalog,target,page,projectParent:global is null);
             else if(scoped.Id!=page.Id)throw new InvalidOperationException("复选名称与实际目标页范围不一致。");
         }
-        if(value.Id==original.Id&&ordinaryForm is null)return page;
+        if(value.Id==original.Id&&ordinaryForm is null&&globalForm is null)return page;
         var sourcePages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id&&page.YzProjectId==catalog.YzProjectId)
             .Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         var overrides=catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==relation.Id&&sourcePages.Contains(field.ConfigPageId)&&
                 field.Extra.GetValueOrDefault("controlKind").ToString() is "" or "MultiCheckBoxDatabase")
             .Select(field=>baseline.WithPageOverride(field.Extra.GetValueOrDefault("controlDetail").ToString())).ToArray();
         bool SameRange(DatabaseCheckboxDefinition definition)=>
-            (storedAccount?baseline.HasSameCondition(definition,fields):
+            (globalForm is not null?globalForm==definition.AdditionalStoredGlobalFormConditions(catalog,target,page):
+                storedAccount?baseline.HasSameCondition(definition,fields):
                 staticCondition is not null?definition.IsCoveredByStaticPage(staticCondition,fields):
                 projectFixedScope?baselineExtra==definition.AdditionalProjectConditions(page.WhereSql,fields):
                 ordinaryForm is not null?ordinaryForm==definition.AdditionalPhysicalFormConditions(catalog,target,page):
@@ -83,7 +85,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             (definition.TableId.Length==0||definition.TableId==target.Id)&&
             (definition.Table.Length==0||definition.Table==target.TableName)&&
             (definition.PageId.Length==0||definition.PageId==pageId);
-        if(ordinaryForm is not null&&overrides.Any(definition=>!SameRange(definition)))
+        if((ordinaryForm is not null||globalForm is not null)&&overrides.Any(definition=>!SameRange(definition)))
             throw new InvalidOperationException("复选名称副本各来源页须使用同一表单条件。");
         if(value.Id==original.Id)return page;
         if(!CheckboxLabelPublished(catalog,pageId,value.Id)||

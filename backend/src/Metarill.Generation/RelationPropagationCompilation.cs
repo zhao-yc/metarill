@@ -256,10 +256,14 @@ internal static class RelationPropagationCompilation
         var pending=new Queue<(TableModel Table,PageModel Page)>(roots);
         var tables=new HashSet<string>(StringComparer.Ordinal);
         var visited=new HashSet<string>(StringComparer.Ordinal);
+        var storedNames=new HashSet<string>(StringComparer.Ordinal);
         while(pending.TryDequeue(out var root))
         {
             if(!visited.Add(root.Page.Source.Id))continue;
             tables.Add(root.Table.Source.Id);
+            if(root.Table.IsGlobal&&root.Table.Source.IsRongyu==1)
+                foreach(var field in GlobalPhysicalRelationValue.StoredPageConditionFields(model.Catalog,root.Table.Source,root.Page.Source))
+                    KeepGlobalCacheProof(root.Table.Source,root.Table.Columns.Single(column=>column.Source.ColumnName==field).Source);
             if((MultiGlobalParentCompilation.SingleTarget(model,root.Table,root.Page)??
                 MultiGlobalParentCompilation.PhysicalPageParent(model,root.Table,root.Page)) is {} parent)
             {
@@ -279,6 +283,22 @@ internal static class RelationPropagationCompilation
             }
         }
         return tables;
+
+        // 运行目录需要上游固定字典页来重证名称副本，而不只需要当前页的物理筛选列。
+        void KeepGlobalCacheProof(TableMetadata source,ColumnMetadata cache)
+        {
+            while(storedNames.Add(cache.Id))
+            {
+                var binding=GlobalCachedRelationSource.RequireCache(model.Catalog,source,cache);
+                var target=model.Tables.Single(table=>table.Source.Id==binding.Target.Id);
+                pending.Enqueue((target,target.Pages.Single(page=>page.Source.Id==binding.Page.Id)));
+                source=binding.Target;
+                cache=binding.Name;
+                if(source.IsRongyu!=1||GlobalPhysicalRelationValue.IsScalar(
+                    MetadataStoragePolicy.ForTable(model.Catalog,source),source,cache))
+                    return;
+            }
+        }
     }
     /// <summary>精简维护目录与生成校验使用同一页范围，宿主可重新证明递归依赖。</summary>
     internal static MetadataCatalog PublishedMaintenanceMetadata(GenerationModel model,IReadOnlyList<RelationCacheDefinition> definitions)
