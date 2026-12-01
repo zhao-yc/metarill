@@ -12,6 +12,54 @@ internal static partial class BatchColumnParser
         ["isAutoPostBack", "isAutoPostBackQuery", "isHideSelectGrid", "isJoinColumn", "isAutoUpdate", "isSort", "isVirtualColumn", "isDbNotNull"];
     private static readonly HashSet<string> McpIntegerFields = ["sortNo", "colSpan", "mobileListPageColSpan", ..McpFlags];
     private static readonly HashSet<string> McpTextOptions = ["controlWidth", "isCopy", ..McpTextFields];
+    private static readonly HashSet<string> McpLinkIds = ["linkConfigTableId", "linkConfigPageId"];
+    private static readonly HashSet<string> McpRequiredPatchFields =
+        ["name", "columnName", "columnType", "sortNo", "colSpan", "isAutoPostBackQuery", "isSort", "isVirtualColumn", "mobileListPageColSpan", "isDbNotNull"];
+
+    /// <summary>按旧工具的命名白名单构造只包含本次赋值和明确清空的物理列字典。</summary>
+    internal static Dictionary<string, object?> ParseMcpPatch(JsonElement input, IReadOnlyList<string>? clearFields)
+    {
+        var patch = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var property in input.EnumerateObject())
+        {
+            var (name, value) = (property.Name, property.Value);
+            if (value.ValueKind == JsonValueKind.Null) continue;
+            if (!IsMcpPatchField(name)) throw new ArgumentException("字段配置参数无效。");
+
+            object? parsed;
+            if (McpIntegerFields.Contains(name))
+            {
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number) ||
+                    McpFlags.Contains(name) && number is not (0 or 1))
+                    throw new ArgumentException("字段配置的整数或开关值无效。");
+                parsed = number;
+            }
+            else if (McpLinkIds.Contains(name))
+            {
+                var id = ReadMcpId(value) ?? throw new ArgumentException("关联配置标识无效。");
+                parsed = id > 0 ? id : null;
+            }
+            else
+            {
+                if (value.ValueKind != JsonValueKind.String) throw new ArgumentException("字段配置参数须为文本。");
+                var text = value.GetString()!;
+                parsed = name == "isCopy" && string.IsNullOrWhiteSpace(text) ? "0" :
+                    name == "columnType" && text == "varbinary" ? "binary" : text;
+            }
+            patch.Add(MetadataRegistry.Snake(name), parsed);
+        }
+
+        foreach (var name in (clearFields ?? []).Distinct(StringComparer.Ordinal))
+        {
+            if (name is null || !IsMcpPatchField(name) || McpRequiredPatchFields.Contains(name) ||
+                !patch.TryAdd(MetadataRegistry.Snake(name), null))
+                throw new ArgumentException("清空的属性必须为可空配置且不能同时赋值。");
+        }
+        return patch;
+    }
+
+    private static bool IsMcpPatchField(string name) => JsonFields.Contains(name) ||
+        McpTextOptions.Contains(name) || McpIntegerFields.Contains(name) || McpLinkIds.Contains(name);
 
     /// <summary>解析旧工具的字段配置数组，逐行保留显式选项；项目、ID 和审计值由服务端控制。</summary>
     internal static List<BatchColumnPreviewRow> ParseMcp(long defaultTableId, string columnsJson)

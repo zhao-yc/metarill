@@ -113,6 +113,7 @@ builder.Services.AddScoped<SchemaMetadataImportBusiness>();
 builder.Services.AddScoped<IRecordMutationObserver,ConfigurationMutationObserver>();
 builder.Services.AddScoped<ConfigurationMutationObserver>();
 builder.Services.AddScoped<MetadataWorkbenchBusiness>();
+builder.Services.AddScoped<McpColumnMutationBusiness>();
 builder.Services.AddScoped<IndexWorkbenchBusiness>();
 // 文件端点与凭据只绑定宿主私有配置；既有本地根与公开URL协议保持。
 var fileOptions=builder.Configuration.GetSection("Metarill:Files").Get<FileLibraryOptions>()??new();

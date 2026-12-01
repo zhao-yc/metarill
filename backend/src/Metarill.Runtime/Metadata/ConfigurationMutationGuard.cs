@@ -1,4 +1,5 @@
 using System.Globalization;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Runtime.Persistence;
@@ -167,11 +168,18 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             new[] { "config_table_id", "column_name", "is_virtual_column", "control_kind", "is_join_column" }.Any(key =>
                 !original.ContainsKey(key) || !current.ContainsKey(key)))
             throw new InvalidOperationException("缺少同事务的表字段快照，请重新生成平台服务。");
+        var deleting = validation.Operation == RecordMutationOperation.Delete;
+        var changesIndexedStorage = !deleting &&
+            (MetadataWorkbenchRules.StoredFlag(original["is_virtual_column"]) == 0 && MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 1 ||
+             MetadataWorkbenchRules.StoredFlag(original["is_join_column"]) == 0 && MetadataWorkbenchRules.StoredFlag(current["is_join_column"]) == 1);
+        if ((deleting || changesIndexedStorage) &&
+            (await store.ReadForUpdateAsync("config_index_column", new Dictionary<string, object?>
+                { ["config_column_id"] = validation.RecordId }, token)).Count != 0)
+            throw new BusinessRuleException(deleting ? "字段已被索引引用，请先调整或删除该索引。" : "字段已被索引引用，不能改为虚拟或联接字段。");
         if (MetadataWorkbenchRules.StoredFlag(original["is_virtual_column"]) != 0) return;
         var tableId = SqlRowStore.Id(original, "config_table_id");
         var name = SqlRowStore.Text(original, "column_name");
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
-        var deleting = validation.Operation == RecordMutationOperation.Delete;
         if (!deleting && MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
             await ValidateInitializersAsync(validation, project, tableId, token);
         if (!deleting && SqlRowStore.Id(current, "config_table_id") == tableId &&

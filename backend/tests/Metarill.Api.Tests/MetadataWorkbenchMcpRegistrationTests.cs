@@ -73,15 +73,23 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                     "joinTable columnConstrain saveOption displayOption trimOption description developerRemarks filterControlKind isAutoPostBack " +
                     "isAutoPostBackQuery isHideSelectGrid isJoinColumn isAutoUpdate isCopy isSort isVirtualColumn mobileListPageColSpan isDbNotNull").Split(' ')
             };
+            columnTools["updateColumnConfig"] = ["columnId", ..columnTools["createColumnConfig"].Skip(1), "clearFields"];
+            columnTools["deleteColumnConfig"] = ["columnId"];
             foreach (var (name, arguments) in columnTools)
             {
                 var tool = Assert.Single(tools, tool => tool.Name == name);
                 Assert.Equal(name == "previewColumnConfigs", tool.Annotations?.ReadOnlyHint == true);
                 Assert.Equal(arguments.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("properties").EnumerateObject()
                     .Select(property => property.Name).Order(StringComparer.Ordinal));
-                var required = name == "createColumnConfig" ? arguments.Take(4) : arguments;
+                var required = name switch
+                {
+                    "createColumnConfig" => arguments.Take(4),
+                    "updateColumnConfig" => arguments.Take(1),
+                    _ => arguments
+                };
                 Assert.Equal(required.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("required").EnumerateArray()
                     .Select(property => property.GetString()).Order(StringComparer.Ordinal));
+                if (name == "deleteColumnConfig") Assert.True(tool.Annotations?.DestructiveHint);
             }
             foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys))
             {

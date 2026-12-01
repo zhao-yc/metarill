@@ -53,6 +53,20 @@ public sealed partial class ConfigurationMutationObserver
                 MetadataRepository.DecodeRow<ColumnMetadata>(column), detail, token);
     }
 
+    /// <summary>索引继续按字段 ID 绑定。字段改名时，同一事务刷新其配置快照供工作台回读。</summary>
+    private async Task SynchronizeIndexColumnValuesAsync(IReadOnlyDictionary<string, object?> column,
+        IReadOnlyList<Dictionary<string, object?>> fields, IReadOnlySet<string> changed, CancellationToken token)
+    {
+        var patch = new Dictionary<string, object?>();
+        if (changed.Contains("name")) patch["config_column_name"] = column.GetValueOrDefault("name");
+        if (changed.Contains("column_name")) patch["column_name"] = column.GetValueOrDefault("column_name");
+        if (patch.Count == 0) return;
+        foreach (var field in fields)
+            if (!ConfigurationMaterializedValues.Same(field, patch) &&
+                await store.UpdateAsync("config_index_column", SqlRowStore.Id(field), patch, token) != 1)
+                throw new InvalidOperationException("同步索引字段派生值失败。");
+    }
+
     /// <summary>明细保存检查本字段的级联定义，类型或存储属性变化也须复核已有级联对本字段的占用。</summary>
     private async Task ValidateCascadeColumnAsync(RecordMutationContext context, long project,
         Dictionary<string, object?> table, Dictionary<string, object?> row, string type, bool cascade,
@@ -138,7 +152,7 @@ public sealed partial class ConfigurationMutationObserver
         await LockProjectAsync(project,token);
         var column=await OwnedRowAsync("config_column",columnId,project,token);
         var fields=await ValidateColumnReferencesAsync(column,project,token);
-        await SynchronizeColumnValuesAsync(column,fields,new HashSet<string>(StringComparer.Ordinal){"sort_no"},token);
+        await SynchronizeColumnValuesAsync(column,fields.PageFields,new HashSet<string>(StringComparer.Ordinal){"sort_no"},token);
     }
 }
 

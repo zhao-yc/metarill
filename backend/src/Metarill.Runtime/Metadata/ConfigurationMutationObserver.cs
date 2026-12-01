@@ -163,14 +163,14 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         {
             var selection = MetadataRepository.DecodeRow<ColumnMetadata>(row);
             selection.LogicalType = type;
-            await ValidateRelationOptionsAsync(references, "选择控件",
+            await ValidateRelationOptionsAsync(references.PageFields, "选择控件",
                 detail => ConfigurationSelectionRules.ValidateAsync(store, project, selection, detail, token));
         }
         if (controlKind == "List" && (bindingChanged || context.SubmittedFields.ContainsKey("column_name")))
         {
             var configuration = MetadataRepository.DecodeRow<ColumnMetadata>(row);
             configuration.LogicalType = type;
-            await ValidateRelationOptionsAsync(references, "下拉列表",
+            await ValidateRelationOptionsAsync(references.PageFields, "下拉列表",
                 detail => ConfigurationListRules.ValidateAsync(store, project, configuration, detail, token));
         }
         if (controlKind == "MultiCheckBoxDatabase" && (bindingChanged || context.SubmittedFields.Keys.Any(key =>
@@ -179,7 +179,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             var configuration = MetadataRepository.DecodeRow<ColumnMetadata>(row);
             configuration.LogicalType = type;
             var owner = MetadataRepository.DecodeRow<TableMetadata>(tables[0]);
-            await ValidateRelationOptionsAsync(references, "数据库复选",
+            await ValidateRelationOptionsAsync(references.PageFields, "数据库复选",
                 detail => ConfigurationCheckboxRules.ValidateAsync(store, project, owner, configuration, detail, token));
         }
         // 无关配置编辑不能从空物理类型重推逻辑类型，也不追加无效果的类型写入。
@@ -190,7 +190,9 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             key is "logical_type" or "column_type" or "control_kind" or "is_join_column"))
             await RequireConditionTypesAsync(project, tableId,
                 MetadataRepository.DecodeRow<TableMetadata>(tables[0]), column, token);
-        await SynchronizeColumnValuesAsync(row,references,context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal),token);
+        var changed = context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal);
+        await SynchronizeColumnValuesAsync(row, references.PageFields, changed, token);
+        await SynchronizeIndexColumnValuesAsync(row, references.IndexFields, changed, token);
     }
 
     /// <summary>字段归一化后，所有引用入口共用当前事务中同一份实际字段。</summary>
@@ -267,7 +269,8 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         }
     }
     /// <summary>字段换表前核验页面与索引聚合，不能让原字段引用跨表或跨项目。</summary>
-    private async Task<List<Dictionary<string,object?>>> ValidateColumnReferencesAsync(IReadOnlyDictionary<string,object?> column,long project,CancellationToken token)
+    private async Task<(List<Dictionary<string, object?>> PageFields, List<Dictionary<string, object?>> IndexFields)>
+        ValidateColumnReferencesAsync(IReadOnlyDictionary<string,object?> column,long project,CancellationToken token)
     {
         var table=SqlRowStore.Id(column,"config_table_id");var id=SqlRowStore.Id(column);
         // 先只读发现全部异常归属，再锁自己的引用；不能先锁其他项目的损坏记录。
@@ -294,14 +297,16 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             if(SqlRowStore.Id(page,"config_table_id")!=table)throw new InvalidOperationException("字段仍被原表页面引用，不能直接修改字段所属表。");
             locked.Add(field);
         }
+        var lockedIndexFields = new List<Dictionary<string, object?>>();
         foreach(var discovered in indexes.OrderBy(field=>SqlRowStore.Id(field)))
         {
             var field=await OwnedRowAsync("config_index_column",SqlRowStore.Id(discovered),project,token);
             if(SqlRowStore.Id(field,"config_column_id")!=id)throw new InvalidOperationException("索引字段关联已变化，请重试。");
             var index=await OwnedRowAsync("config_index",SqlRowStore.Id(field,"config_index_id"),project,token);
             if(SqlRowStore.Id(index,"config_table_id")!=table)throw new InvalidOperationException("字段仍被原表索引引用，不能直接修改字段所属表。");
+            lockedIndexFields.Add(field);
         }
-        return locked;
+        return (locked, lockedIndexFields);
     }
     /// <summary>从属记录按真实归属校验，过滤查询不能掩盖已存在的跨项目引用。</summary>
     private static void RequireProject(IReadOnlyDictionary<string,object?> row,long project)
@@ -325,7 +330,15 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         {
             // 与原V8一致：活动索引字段本身就是引用，不因父索引禁用、软删或缺失而放行。
             await RequireColumnNotIndexedAsync(context.RecordId,token);
-            await DeleteRows("config_page_column","config_column_id",context.RecordId);
+            var fields = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>
+                { ["config_column_id"] = context.RecordId }, token);
+            foreach (var field in fields) RequireProject(field, project);
+            foreach (var field in fields.OrderBy(row => SqlRowStore.Id(row)))
+            {
+                var affected = await store.UpdateAsync("config_page_column", SqlRowStore.Id(field),
+                    new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now }, token);
+                if (affected != 1) throw new InvalidOperationException("页面字段逻辑删除失败。");
+            }
         }
         var deletedTable = context.TableName == "config_table" ? (long?)context.RecordId : null;
         // 先核对全部直接从属字段，再读取同项目的选择引用，项目筛选不能掩盖跨项目损坏数据。
