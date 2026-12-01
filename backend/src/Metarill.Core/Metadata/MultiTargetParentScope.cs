@@ -199,11 +199,15 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         var fields=RelationStorageColumns.Expand(table,columns);
         var condition=FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName));
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
+        var physical=storage.PhysicalColumns.Where(column=>GlobalPhysicalRelationValue.IsScalar(storage,table,column))
+            .Select(column=>column.ColumnName).ToHashSet(StringComparer.Ordinal);
+        var storedFilters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
+        // 已发布的名称副本只能参加固定筛选，不能作为表单变量、项目或父记录的权威字段。
         if (condition.Variables.Any(variable=>!IsParameter(variable) &&
                 !variable.Equals("current_yz_project_id",StringComparison.OrdinalIgnoreCase)) ||
-            condition.Fields.Any(field=>!storage.PhysicalColumns.Any(column=>column.ColumnName==field &&
-                GlobalPhysicalRelationValue.IsScalar(storage,table,column)) ||
-                CrossTableStorageColumns.IsLogicalPathField(table,columns,field)))
+            condition.Terms.Any(term=>CrossTableStorageColumns.IsLogicalPathField(table,columns,term.Field) ||
+                !physical.Contains(term.Field) && (!storedFilters.Contains(term.Field) ||
+                    term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable))))
             return null;
 
         return condition;

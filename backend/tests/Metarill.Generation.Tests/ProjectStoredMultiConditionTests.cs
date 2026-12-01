@@ -29,12 +29,16 @@ public sealed class ProjectStoredMultiConditionTests
     [InlineData(1, true, false, true, "compound")]
     [InlineData(0, true, false, true, "form")]
     [InlineData(1, true, false, true, "form")]
+    [InlineData(0, true, false, true, "", true)]
+    [InlineData(1, true, false, true, "", true)]
+    [InlineData(0, true, false, true, "form", true)]
+    [InlineData(1, true, false, true, "form", true)]
     public async Task Project_array_uses_the_published_stored_name_filter(int mode, bool checkbox, bool account,
-        bool storedFilter = true, string parentScope = "")
+        bool storedFilter = true, string parentScope = "", bool controlForm = false)
     {
         const string application = "Example.ProjectStoredMultiCondition";
         const string output = "target_names";
-        var catalog = Catalog(mode, checkbox, account, storedFilter, parentScope);
+        var catalog = Catalog(mode, checkbox, account, storedFilter, parentScope, controlForm);
         var target = catalog.ConfigTables.Single(table => table.Id == "3");
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
         if (storedFilter)
@@ -52,6 +56,8 @@ public sealed class ProjectStoredMultiConditionTests
         if (checkbox)
         {
             var choice = DatabaseCheckboxCompilation.Resolve(model, table, page, column);
+            if (controlForm && mode == 1)
+                Assert.True(choice.Definition?.ProjectFormScope, choice.Reason);
             if (parentScope == "form")
                 Assert.Equal("26", choice.Definition?.FormParentField?.Source.Id);
             Assert.True(choice.Definition is not null, choice.Reason);
@@ -78,6 +84,12 @@ public sealed class ProjectStoredMultiConditionTests
                     "CheckboxTargetCondition201_25.ApplyConstants", code);
                 Assert.Contains("CheckboxOptions201_25Async", code);
                 Assert.Contains("ValidateCheckbox201_25Async", code);
+                if (controlForm)
+                {
+                    Assert.Contains("[\"formParameters.segment\"]=entity.Segment", code);
+                    if (mode == 0)
+                        Assert.Contains("relationContext[\"segment\"]", code);
+                }
             }
 
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
@@ -111,12 +123,21 @@ public sealed class ProjectStoredMultiConditionTests
                     Assert.IsAssignableFrom<IReadOnlyDictionary<string, IReadOnlySet<string>>>(
                         item.GetType().GetProperty("Outputs")!.GetValue(item)).TryGetValue(output, out var fields) &&
                     fields.Contains(conditionField) && (parentScope.Length == 0 || fields.Contains("parent_id")) &&
-                    (parentScope != "compound" || fields.Contains("review_parent_id")));
+                    (parentScope != "compound" || fields.Contains("review_parent_id")) &&
+                    (!controlForm || fields.Contains("segment")));
+                if (controlForm)
+                    Assert.Contains("segment", Assert.IsAssignableFrom<IReadOnlyList<string>>(
+                        mysql.GetType().GetProperty("SourceDependencies", hidden)!.GetValue(mysql)));
             }
             var sql = Assert.IsType<string>(mysql.GetType().GetMethod("Expression", hidden)!.Invoke(mysql, [output]));
             Assert.Contains("multi_value.`yz_project_id`=@project_scope_number", sql);
             Assert.Contains(storedFilter ? "multi_value.`company_name` LIKE" : "multi_value.`status`=@", sql);
             Assert.DoesNotContain("可见%", sql);
+            if (controlForm)
+            {
+                Assert.Contains("multi_value.`segment`", sql);
+                Assert.Contains("b.`segment`", sql);
+            }
             if (mode == 0)
                 Assert.Equal(account, sql.Contains("multi_value.`store_id`=@", StringComparison.Ordinal));
 
@@ -138,7 +159,7 @@ public sealed class ProjectStoredMultiConditionTests
                     }
                 }
             }
-            if (mode == 1 && parentScope == "compound")
+            if (mode == 1 && controlForm && parentScope == "form")
             {
                 var packaged = Path.Combine(directory, "full");
                 new ApplicationPackager().Create(catalog, packaged, application, NonRedundantApplicationFixture.Root());
@@ -149,6 +170,32 @@ public sealed class ProjectStoredMultiConditionTests
                 Assert.Equal(account, sql.Contains("b.`store_id`", StringComparison.Ordinal));
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>已发布的名称副本只用于定值筛选，表单附加条件及筛选输入须有各自的物理证明。</summary>
+    [Fact]
+    public void Project_checkbox_form_scope_keeps_physical_form_proof()
+    {
+        var catalog = Catalog(1, checkbox: true, account: false, controlForm: true);
+        var target = catalog.ConfigTables.Single(table => table.Id == "3");
+        var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
+        var relation = catalog.ConfigColumns.Single(column => column.Id == "25");
+        var configured = DatabaseCheckboxDefinition.Parse(relation.ControlDetail);
+        Assert.Equal("segment=@formParameters.segment", configured.AdditionalPhysicalFormConditions(catalog, target, dictionary));
+
+        // 即使字段在字典固定条件中出现，也不能把它作为每次请求的表单条件。
+        var badControl = configured with { WhereSql = "company_name=@formParameters.companyName" };
+        Assert.Throws<ArgumentException>(() => badControl.AdditionalPhysicalFormConditions(catalog, target, dictionary));
+
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "28")
+            .Extra.Remove("isSearch");
+        var model = GenerationModel.Create(catalog, "Example.ProjectStoredCheckboxForm");
+        var source = model.Tables.Single(table => table.Source.Id == "2");
+        var page = source.Pages.Single(item => item.Source.Id == "201");
+        var control = source.Columns.Single(item => item.Source.Id == "25");
+        var rejected = DatabaseCheckboxCompilation.Resolve(model, source, page, control);
+        Assert.Null(rejected.Definition);
+        Assert.Contains("表单依赖字段的标量筛选", rejected.Reason);
     }
 
     /// <summary>一个父参数只能校验同一真实父表，来源表单还须开放实际物理父字段。</summary>
@@ -189,7 +236,8 @@ public sealed class ProjectStoredMultiConditionTests
     }
 
     /// <summary>沿原控件目录增加真实项目内名称副本，所有保存来源页共用账号证据。</summary>
-    private static MetadataCatalog Catalog(int mode, bool checkbox, bool account, bool storedFilter = true, string parentScope = "")
+    private static MetadataCatalog Catalog(int mode, bool checkbox, bool account, bool storedFilter = true,
+        string parentScope = "", bool controlForm = false)
     {
         var catalog = checkbox
             ? DerivedCheckboxNamesTests.Catalog("project_stored_multi", false)
@@ -199,7 +247,8 @@ public sealed class ProjectStoredMultiConditionTests
         var targetName = catalog.ConfigColumns.Single(item => item.Id == "32");
         targetName.Extra.Remove("isJoinColumn");
         targetName.Extra.Remove("columnFullName");
-        catalog.ConfigColumns.Single(item => item.Id == "25").ControlDetail =
+        var relation = catalog.ConfigColumns.Single(item => item.Id == "25");
+        relation.ControlDetail =
             JsonSerializer.Serialize(new { tableId = "3", pageId = "301", nameField = "name" });
 
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
@@ -240,6 +289,13 @@ public sealed class ProjectStoredMultiConditionTests
                 else
                     sourcePage.WhereSql += " AND parent_id=@parentId";
             }
+        }
+        if (controlForm)
+        {
+            relation.ControlDetail = JsonSerializer.Serialize(new { tableId = "3", pageId = "301", nameField = "name",
+                whereSql = "segment=@formParameters.segment AND company_name LIKE '可见%'" });
+            foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigColumnId == "28"))
+                field.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
         }
         return catalog;
     }

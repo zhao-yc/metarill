@@ -82,12 +82,13 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
     public string? AdditionalPhysicalFormConditions(MetadataCatalog catalog,TableMetadata target,PageMetadata page)
     {
         if(!WhereSql.Contains("@formParameters.",StringComparison.Ordinal)||
-            MultiTargetParentScope.ProjectCheckboxPhysicalConditions(catalog,target,page) is null)
+            MultiTargetParentScope.ProjectCheckboxPhysicalConditions(catalog,target,page) is not {} published)
             return null;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var physical=storage.PhysicalColumns.Where(column=>GlobalPhysicalRelationValue.IsScalar(storage,target,column))
             .Select(column=>column.ColumnName).ToArray();
-        var additional=AdditionalProjectConditions(page.WhereSql,physical);
+        // 去重时要识别字典已执行的名称副本条件，剩余控件条件仍只接受真实表单字段。
+        var additional=AdditionalProjectConditions(page.WhereSql,physical.Union(published.Fields,StringComparer.OrdinalIgnoreCase));
         var condition=FixedConditionPlan.Compile(additional,physical);
         return condition.Variables.Count>0&&condition.Variables.All(variable=>variable.StartsWith("formParameters.",StringComparison.Ordinal))
             ?additional:null;
