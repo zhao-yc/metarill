@@ -109,7 +109,7 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
             var actual = record.GetValueOrDefault(column.ColumnName);
             if (!context.IsDelete && !values.SequenceEqual(FileValidation.ParseFileIds(actual)))
                 throw new InvalidOperationException("文件引用与实际业务记录字段不一致。");
-            if (!context.IsDelete && !catalog.ConfigPageColumns.Any(f => f.ConfigPageId == page.Id && f.ConfigColumnId == column.Id && f.IsEdit == 1))
+            if (!context.IsDelete && !catalog.ConfigPageColumns.Any(f => f.ConfigPageId == page.Id && f.ConfigColumnId == column.Id && f.IsVisibleInEdit()))
             {
                 // 新增观察上下文包含全表值；隐藏的真实空字段只有在确认无引用后才能无效果跳过。
                 if (!context.IsCreate || !EmptyValue(context.SubmittedFields[column.ColumnName]) || !EmptyValue(actual))

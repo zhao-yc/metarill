@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
 using Metarill.Data.Queries;
@@ -306,15 +307,21 @@ public sealed class FileCommandFactoryTests
     [InlineData("hidden",false,false)]
     [InlineData("foreign",false,false)]
     [InlineData("ordinaryVirtual",false,true)]
+    [InlineData("ordinaryShown",true,true)]
+    [InlineData("ordinaryHidden",true,false)]
     public async Task Function_form_attachment_uses_original_file_endpoints_and_no_record_binding(string kind,bool browse,bool upload)
     {
-        var table=new TableMetadata { Id="10", TableName="attachment_form", IsFunctionTable=kind=="ordinaryVirtual"?0:1 };
+        var table=new TableMetadata { Id="10", TableName="attachment_form",
+            IsFunctionTable=kind.StartsWith("ordinary",StringComparison.Ordinal)?0:1 };
         var page=new PageMetadata { Id="20",ConfigTableId="10",YzAdminTypeId="3" };
         var field=new ColumnMetadata { Id="14",ConfigTableId="10",ColumnName="attachments",ControlKind="FileLibrary",
-            LogicalType="string",IsVirtualColumn=1,ControlDetail="""{"accessMode":"PROTECTED","extensions":["txt"],"maxCount":2}""" };
+            LogicalType="string",IsVirtualColumn=kind is "ordinaryShown" or "ordinaryHidden"?0:1,
+            ControlDetail="""{"accessMode":"PROTECTED","extensions":["txt"],"maxCount":2}""" };
         var link=new PageColumnMetadata { Id="21",ConfigPageId="20",ConfigColumnId="14",IsEdit=1 };
-        if(kind is "hidden" or "legacyDetailFlag")link.IsEdit=0;
+        if(kind is "hidden" or "legacyDetailFlag" or "ordinaryShown")link.IsEdit=0;
         if(kind=="legacyDetailFlag")link.Extra["isInEdit"]=System.Text.Json.JsonSerializer.SerializeToElement(1);
+        if(kind is "ordinaryShown" or "ordinaryHidden")
+            link.Extra["isInEdit"]=System.Text.Json.JsonSerializer.SerializeToElement(kind=="ordinaryShown");
         if(kind=="readOnlyField")link.Extra["isReadOnly"]=System.Text.Json.JsonSerializer.SerializeToElement(1);
         if(kind=="foreign")page.YzProjectId="2";
         var catalog=new MetadataCatalog { YzProjectId="1",ConfigTables=[table],ConfigPages=[page],
@@ -369,10 +376,13 @@ public sealed class FileCommandFactoryTests
             Assert.Empty(writes);
         }
         if(table.IsFunctionTable==1)Assert.DoesNotContain("create",auth.Operations);
-        var before=provider.Commands;
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(
-            new(page.Id,table.Id,field.Id,table.TableName,"9",null,field.ColumnName,["8"])));
-        Assert.Equal(before,provider.Commands);
+        if(kind is not ("ordinaryShown" or "ordinaryHidden"))
+        {
+            var before=provider.Commands;
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>service.SynchronizeReferencesAsync(
+                new(page.Id,table.Id,field.Id,table.TableName,"9",null,field.ColumnName,["8"])));
+            Assert.Equal(before,provider.Commands);
+        }
     }
 
     /// <summary>报错仍保留原页面操作权限，测试区分只读、可写及只获旧新增权。</summary>
@@ -401,6 +411,9 @@ public sealed class FileCommandFactoryTests
     [InlineData("wrong-values")]
     [InlineData("exact-allowed")]
     [InlineData("exact-denied")]
+    [InlineData("explicit-shown")]
+    [InlineData("explicit-hidden")]
+    [InlineData("explicit-hidden-standard")]
     public async Task Original_reference_sync_only_reconciles_the_persisted_authorized_file_field(string mode)
     {
         const long recordId = 9007199254740993;
@@ -440,6 +453,12 @@ public sealed class FileCommandFactoryTests
         AddColumns(catalog, "40", "id", "file_id", "page_id", "record_id", "field_name", "yz_project_id", "insert_time", "insert_manager_id", "delete_no");
         AddColumns(catalog, "50", "id", "yz_project_id", "status", "name", "size", "access_mode", "owner_id", "delete_no");
         if (mode == "legacy-disabled") catalog.ConfigPages[0].Extra["isUpdate"] = System.Text.Json.JsonSerializer.SerializeToElement(0);
+        if (mode is "explicit-shown" or "explicit-hidden" or "explicit-hidden-standard")
+        {
+            var link = Assert.Single(catalog.ConfigPageColumns);
+            link.IsEdit = mode == "explicit-shown" ? 0 : 1;
+            link.Extra["isInEdit"] = System.Text.Json.JsonSerializer.SerializeToElement(mode == "explicit-shown");
+        }
         if (mode is "exact-allowed" or "exact-denied")
         {
             catalog.ConfigPages[0].Extra["exactDataManageMatchField"] = System.Text.Json.JsonSerializer.SerializeToElement("status");
@@ -450,8 +469,10 @@ public sealed class FileCommandFactoryTests
         var options = new DatabaseOptions { ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused", ExpectedDatabase = "offline" };
         using var session = new DatabaseSession(options, null, provider);
         var authorization = new ReferenceSyncAuthorization(mode == "exact-allowed");
-        var files = new FileLibraryService(new SqlRowStore(session, catalog), new FileMetadataContext([catalog]),
-            new SnowflakeIdGenerator(29), authorization, new FileLibraryOptions());
+        var store = new SqlRowStore(session, catalog);
+        var registry = new FileMetadataContext([catalog]);
+        var ids = new SnowflakeIdGenerator(29);
+        var files = new FileLibraryService(store, registry, ids, authorization, new FileLibraryOptions());
         var mutations = new List<string>();
         var filters = new List<DbCommand>();
         var requests = new FileReferenceSyncRequest("20", "10", "14", "sync_record", recordId.ToString(), null,
@@ -492,11 +513,28 @@ public sealed class FileCommandFactoryTests
             return 1;
         };
 
-        if (mode is "allowed" or "exact-allowed")
+        if (mode is "allowed" or "exact-allowed" or "explicit-shown")
         {
             await files.SynchronizeReferencesAsync(requests);
             Assert.Contains("INSERT INTO `yz_file_ref`", Assert.Single(mutations));
             Assert.Equal(1, provider.Last!.Commits);
+        }
+        else if (mode == "explicit-hidden-standard")
+        {
+            var observer = new FileReferenceMutationObserver(store, registry, authorization, ids);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>session.InTransactionAsync(async () =>
+            {
+                // 标准 Service 已经写入记录，观察器拒绝时整笔事务回滚。
+                var context = new RecordMutationContext("20", "sync_record", recordId, "1",
+                    new Dictionary<string, object?> { ["attachments"] = new[] { fileId } }, false, session.CurrentTransaction!)
+                    { AuthorizationOperation = RecordMutationOperation.Update };
+                await observer.BeforeCommitAsync(context);
+                return true;
+            }));
+            Assert.Contains("update", authorization.Operations);
+            Assert.Equal(1, provider.Last!.Rollbacks);
+            Assert.Empty(mutations);
+            Assert.Empty(filters);
         }
         else
         {
@@ -504,13 +542,13 @@ public sealed class FileCommandFactoryTests
             Assert.NotNull(failure);
             Assert.Empty(mutations);
         }
-        if (mode is "wrong-field" or "legacy-disabled") Assert.Equal(0, provider.Connections);
+        if (mode is "wrong-field" or "legacy-disabled" or "explicit-hidden") Assert.Equal(0, provider.Connections);
         else if (mode == "exact-denied")
         {
             Assert.Empty(filters);
             Assert.Equal(1, provider.Last!.Rollbacks);
         }
-        else
+        else if (mode != "explicit-hidden-standard")
         {
             var scopeCommand = Assert.Single(filters);
             Assert.Contains("FOR UPDATE", scopeCommand.CommandText);

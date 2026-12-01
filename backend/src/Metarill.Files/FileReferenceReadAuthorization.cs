@@ -79,12 +79,7 @@ internal static class FileReferenceReadAuthorization
         return false;
     }
     /// <summary>原isInGrid/isInEdit显式标志优先，不能把隐藏或已移除字段当作当前可读文件。</summary>
-    private static bool Readable(PageColumnMetadata field)
-    {
-        return Flag("isInGrid",field.IsShow==1)||Flag("isInEdit",field.IsEdit==1);
-        /// <summary>与生成模型一致，只接受明确true或1，不把未知JSON当成可读。</summary>
-        bool Flag(string key,bool fallback)=>field.Extra.TryGetValue(key,out var value)?value.ValueKind==JsonValueKind.True||value.ToString()=="1":fallback;
-    }
+    private static bool Readable(PageColumnMetadata field)=>field.IsVisibleInGrid()||field.IsVisibleInEdit();
 
     /// <summary>旧同步入口在原事务按修改权限核查记录固定条件及精确数据范围。</summary>
     internal static async Task RequireCurrentUpdateScopeAsync(SqlRowStore store, FileMetadataContext registry,

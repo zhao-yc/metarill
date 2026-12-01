@@ -297,7 +297,7 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
                     form.Pages.Any(binding=>binding.Writable&&CanUseFilePage(binding.Page,"update")))return form.Column;
                 continue;
             }
-            foreach (var field in catalog.ConfigPageColumns.Where(f => f.ConfigColumnId == id && f.IsEdit == 1))
+            foreach (var field in catalog.ConfigPageColumns.Where(f => f.ConfigColumnId == id && f.IsVisibleInEdit()))
             {
                 var page = catalog.ConfigPages.Single(p => p.Id == field.ConfigPageId);
                 if (page.ConfigTableId != column.ConfigTableId) throw new UnauthorizedAccessException("文件字段与页面所属表不一致。");

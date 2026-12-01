@@ -44,7 +44,7 @@ public sealed class FileMetadataContext
             field.ControlKind=="FileLibrary"&&field.LogicalType.ToLowerInvariant() is ("string" or "text" or "json" or "varchar")&&InProject(field));
         if(column is null)return null;
         var pages=(from field in catalog.ConfigPageColumns
-                   where field.ConfigColumnId==column.Id&&InProject(field)&&VisibleInDetail(field)
+                   where field.ConfigColumnId==column.Id&&InProject(field)&&field.IsVisibleInEdit()
                    join page in catalog.ConfigPages on field.ConfigPageId equals page.Id
                    where page.ConfigTableId==table.Id&&InProject(page)
                    select (page,Writable:PageUpdatePolicy.CanUpdate(page)&&!Enabled(field,"isReadOnly"))).ToArray();
@@ -53,10 +53,6 @@ public sealed class FileMetadataContext
         // 旧目录可省略项目字段。显式不同的项目不能借当前目录取得附件权限。
         bool InProject(MetadataRecord item)=>string.IsNullOrWhiteSpace(item.YzProjectId)||item.YzProjectId==catalog.YzProjectId;
     }
-
-    /// <summary>沿原详情字段开关解释是否展示，控件类型来自表字段。</summary>
-    private static bool VisibleInDetail(PageColumnMetadata field)=>
-        field.Extra.ContainsKey("isInEdit")?Enabled(field,"isInEdit"):field.IsEdit==1;
 
     /// <summary>保留原元数据的布尔及整数开关。</summary>
     private static bool Enabled(PageColumnMetadata field,string key)=>field.Extra.TryGetValue(key,out var value)&&

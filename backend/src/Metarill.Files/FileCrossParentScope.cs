@@ -105,9 +105,7 @@ internal sealed class FileCrossParentScope
         return(new FileCrossParentScope(source.Id,levelIndex,selection,targets.ToArray(),binding),binding);
     }
     /// <summary>原页面显式显示／编辑标志优先，与文件可读列及生成目标页规则保持同一语义。</summary>
-    private static bool Readable(PageColumnMetadata field)=>Flag(field,"isInGrid",field.IsShow==1)||Flag(field,"isInEdit",field.IsEdit==1);
-    /// <summary>显示标志沿true／1判断，不把字符串true当作许可。</summary>
-    private static bool Flag(PageColumnMetadata field,string key,bool fallback)=>field.Extra.TryGetValue(key,out var value)?value.ValueKind==JsonValueKind.True||value.ToString()=="1":fallback;
+    private static bool Readable(PageColumnMetadata field)=>field.IsVisibleInGrid()||field.IsVisibleInEdit();
     /// <summary>同一控件只解析一次完整父链，多条父等值条件共同消费同一组实际节点。</summary>
     internal static async Task<long[]> ValuesAsync(IReadOnlyList<FileCrossParentScope> scopes,SqlRowStore store,IReadOnlyDictionary<string,object?> record,RuntimeActor actor,bool locking,CancellationToken token)=>
         (await KeyValuesAsync(scopes,store,record,actor,locking,token)).Select(FileReferenceScope.CanonicalId).ToArray();
