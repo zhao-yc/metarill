@@ -8,6 +8,7 @@ import { preprocess } from './original-frontend-routes.mjs'
 
 const platforms = { H5: ['H5','WEB','VUE3'], APP: ['APP','APP-PLUS','APP-VUE','VUE3'], WEIXIN: ['MP','MP-WEIXIN','VUE3'] }
 const recordId = '9007199254740993', parentId = '9007199254740995'
+const copyTableForm = 'pages/yzp/copy_table-detail-1762697476680257537.vue'
 const key = node => node?.type === 'Identifier' ? node.name : node?.type === 'StringLiteral' ? node.value : null
 
 /** 只提取原对象的data和methods，不执行import、生命周期、顶层语句或编造地址。 */
@@ -99,6 +100,73 @@ export function verifyRequest(request, file, action, parent) {
   if (action === 'update' || action === 'delete') assert.equal(request.data.id, recordId, '正文长ID必须保持原字符串')
 }
 
+/** 执行原复制表按钮和候选方法，功能表仍不能发出标准CRUD。 */
+async function executeCopyTable(script, parser, utils, file) {
+  const requests = [], storage = new Map(), popups = []
+  const context = {
+    utils,
+    originalRecordId: value => typeof value === 'string' ? value : '',
+    getApp: () => ({ globalData: {} }),
+    yzp: { request: options => requests.push(options), refreshCurrentPermissions: done => done() },
+    uni: { getStorageSync: key => storage.get(key), setStorageSync: (key, value) => storage.set(key, value) },
+    setTimeout: callback => callback()
+  }
+  const component = definition(script, parser, context, file)
+  const page = {
+    ...component.data(), ...component.methods, customerButtonShow1762710292862619650: true,
+    $nextTick: callback => callback(),
+    $refs: {
+      entityForm: { validate: () => Promise.resolve({}) },
+      selectPageDialog1762697713180282881: { open: () => popups.push('open'), close: () => popups.push('close') }
+    }
+  }
+  assert.equal(page.page_is_function_table, true)
+  page.initPage({ id: recordId })
+  assert.equal(page.id, '', '功能表不能使用URL中的实体ID')
+  const optionRoute = '/admin/auto/copy_table/1762697476680257537/findNameId'
+  const expected = [
+    [optionRoute + 'FromYzProject1762697710948913154', 'loadOriginalOptions1762697710948913154'],
+    [optionRoute + 'ToYzProject1762697712580497410', 'loadOriginalOptions1762697712580497410'],
+    [optionRoute + 'FromConfigTable1762697711867465729', 'loadOriginalOptions1762697711867465729'],
+    ['/admin/sys/config_button/execute', 'runOriginalButton']
+  ]
+  assert.equal(requests.length, 2, '初始化只读取两个项目候选')
+  page.fromYzProjectIdDetailChange({ id: recordId, name: '源项目' })
+  storage.set(page.formParametersName, { copyTable: { fromYzProjectId: page.entity.fromYzProjectId } })
+  page.initDynamicLists()
+  assert.equal(requests[2].data.formParameters.copyTable.fromYzProjectId, recordId)
+  page.fromConfigTableIdDetailChange({ id: '9007199254740997', name: '源表' })
+  page.toYzProjectIdDetailChange({ id: parentId, name: '目标项目' })
+  page.openSelect1762697713180282881()
+  assert.equal(page.originalSelectionParent1762697713180282881, parentId)
+  page.toYzProjectIdDetailChange({ id: recordId, name: '另一项目' })
+  page.onPopSelect1762697713180282881({ id: recordId, name: '旧项目目录' })
+  assert.equal(page.entity.toConfigFirstMenuId, '')
+  page.onPopClose1762697713180282881()
+  page.openSelect1762697713180282881()
+  page.onPopSelect1762697713180282881({ id: '9007199254740999', name: '当前一级目录' })
+  assert.deepEqual(popups, ['open', 'close', 'open', 'close'])
+  page.saveEntity()
+  page.deleteEntity()
+  page.copyEntity()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests.length, 3, '功能表的标准保存、删除和复制不能发出请求')
+  page.customerButtonHandler1762710292862619650()
+  assert.deepEqual(requests.map(request => request.url), expected.map(([route]) => route))
+  const button = requests.at(-1).data
+  assert.equal(button.buttonId, '1762710292862619650')
+  assert.equal(button.entityId, '')
+  assert.deepEqual([
+    button.entity.fromYzProjectId, button.entity.fromConfigTableId,
+    button.entity.toYzProjectId, button.entity.toConfigFirstMenuId
+  ], [recordId, '9007199254740997', recordId, '9007199254740999'])
+  return requests.map((request, index) => {
+    assert.equal(request.method, 'POST')
+    assert.equal(request.sendSessionId, true)
+    return { method: request.method, route: request.url, url: request.url, line: component.methodLines[expected[index][1]] }
+  })
+}
+
 /** 三端分别装载全部原详情页，捕获实际动态CRUD与父范围，不以正则替换变量或构造理想路由。 */
 export async function inventoryDetails(frontend) {
   const require = createRequire(path.join(frontend, 'package.json'))
@@ -117,6 +185,13 @@ export async function inventoryDetails(frontend) {
     assert.equal(parsed.errors.length, 0)
     assert.ok(parsed.descriptor.script && !parsed.descriptor.scriptSetup, '原详情页脚本形态变化须重新核对')
     const script = parsed.descriptor.script.content
+    if (file === copyTableForm) {
+      const requests = await executeCopyTable(script, parser, utils, file)
+      for (const request of requests)
+        fixed.push({ ...request, file, platform, line: parsed.descriptor.script.loc.start.line - 1 + request.line })
+      cases.push({ file, platform, action: 'copy-table', requestCount: requests.length })
+      continue
+    }
     const component = definition(script, parser, {}, file)
     const hasCopy = typeof component.methods.copyEntity === 'function'
     const actions = ['detail','add','update','delete', ...(hasCopy ? ['copy'] : [])]

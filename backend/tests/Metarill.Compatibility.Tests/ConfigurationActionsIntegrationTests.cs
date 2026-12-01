@@ -13,6 +13,38 @@ namespace Metarill.Compatibility.Tests;
 public sealed class ConfigurationActionsIntegrationTests
 {
     private static string Json(object value)=>JsonSerializer.Serialize(value,JsonDefaults.Options);
+    /// <summary>原功能表复制表及字段到目录所属后台，并拒绝跨项目菜单、重名及失败重放。</summary>
+    [GatewayIntegrationFact]
+    public async Task Table_copy_rebinds_the_destination_department_and_only_inserts_table_metadata()
+    {
+        await using var f=await ConfigurationActionsFixture.CreateAsync();
+        var root=await f.Add("config_menu",ConfigurationActionsFixture.Ids.NextId(),
+            new(){["name"]="目标目录",["kind"]="DIRECTORY",["yz_project_id"]=f.ForeignProject,["yz_admin_type_id"]=f.ForeignAdmin});
+        var form=new ConfigurationCopyTableRequest(f.Project.ToString(),f.Table.ToString(),f.ForeignProject.ToString(),root.ToString());
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>f.Business(administrator:false).CopyTableAsync(form));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>f.Business().CopyTableAsync(form with { ToYzProjectId=f.Project.ToString() }));
+        var target=new Dictionary<string,object?> { ["yz_project_id"]=f.ForeignProject };
+        // 让第二个新增字段撞上既有主键，确认已写的新表和首个字段一起回滚。
+        var ids=new CopyIds([ConfigurationActionsFixture.Ids.NextId(),ConfigurationActionsFixture.Ids.NextId(),
+            f.Sort,ConfigurationActionsFixture.Ids.NextId()]);
+        await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(()=>f.Business(generator:ids).CopyTableAsync(form));
+        Assert.DoesNotContain(await f.Store.ReadAsync("config_table",target),row=>SqlRowStore.Text(row,"table_name")=="mt_actions_"+f.Table);
+        Assert.Empty(await f.Store.ReadAsync("config_column",target));
+        await f.Business().CopyTableAsync(form);
+        var copy=Assert.Single(await f.Store.ReadAsync("config_table",target),
+            row=>SqlRowStore.Text(row,"table_name")=="mt_actions_"+f.Table);
+        Assert.Equal(f.ForeignAdmin,SqlRowStore.Id(copy,"yz_admin_type_id"));
+        var columns=await f.Store.ReadAsync("config_column",new Dictionary<string,object?> { ["config_table_id"]=SqlRowStore.Id(copy) });
+        Assert.Equal(3,columns.Count);
+        Assert.All(columns,row=>Assert.Equal(f.ForeignProject,SqlRowStore.Id(row,"yz_project_id")));
+        Assert.Empty(await f.Store.ReadAsync("config_page",target));
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>f.Business().CopyTableAsync(form));
+    }
+    private sealed class CopyIds(IEnumerable<long> source) : IIdGenerator
+    {
+        private readonly Queue<long> remaining=new(source);
+        public long NextId()=>remaining.Dequeue();
+    }
     /// <summary>复制全部配置与出向关系，字段新ID与原布局组一一对应，源记录和权限完全不变。</summary>
     [GatewayIntegrationFact]
     public async Task Copy_preserves_layout_and_outgoing_children_and_resets_audit_without_grants()

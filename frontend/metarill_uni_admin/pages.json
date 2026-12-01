@@ -456,6 +456,18 @@
       "style": {
         "navigationBarTitleText": "数据库结构预览"
       }
+    },
+    {
+      "path": "pages/yzp/copy_table-detail-1762697476680257537",
+      "style": {
+        "navigationBarTitleText": "复制表"
+      }
+    },
+    {
+      "path": "pages/yzp/config_menu-list-2092484830187962370",
+      "style": {
+        "navigationBarTitleText": "选择一级菜单-全部项目"
+      }
     }
   ],
   "tabBar": {

@@ -106,6 +106,14 @@
       }
     },
     {
+      "path": "pages/yzp/config_menu-list-2092484830187962370",
+      "style": {
+        "navigationBarTitleText": "\u9009\u62E9\u4E00\u7EA7\u83DC\u5355-\u5168\u90E8\u9879\u76EE",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
       "path": "pages/yzp/config_menu-list-2200000000000099000",
       "style": {
         "navigationBarTitleText": "\u83DC\u5355",
@@ -192,6 +200,13 @@
       "path": "pages/yzp/config_table-detail-6191083005411328",
       "style": {
         "navigationBarTitleText": "\u8868",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/yzp/copy_table-detail-1762697476680257537",
+      "style": {
+        "navigationBarTitleText": "\u590D\u5236\u8868",
         "navigationStyle": "custom"
       }
     },

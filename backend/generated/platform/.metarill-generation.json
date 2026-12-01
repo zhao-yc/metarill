@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "cf471afb382c235216588b8f96a1c79f168c219d22f360466dc63c55fa454781",
+  "metadataSha256": "d26ca9bb3db6f92896111d0f359a8fd9c14c0578575bcbeba12376932ee1fbd6",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
@@ -31,6 +31,10 @@
     {
       "path": "Controllers/ConfigIndexPage2076977531071803393Controller.g.cs",
       "sha256": "47c72acfe9e4c606535d87430116a00facc4a7ca69ac7e0b4273299125875cd3"
+    },
+    {
+      "path": "Controllers/ConfigMenuPage2092484830187962370Controller.g.cs",
+      "sha256": "1096d69c4c5e666943660b1f98ad99ccd47d789de8c243d2506f5eac51289d1b"
     },
     {
       "path": "Controllers/ConfigMenuPage2200000000000099000Controller.g.cs",
@@ -111,6 +115,10 @@
     {
       "path": "DTOs/ConfigIndexPage2076977531071803393Requests.g.cs",
       "sha256": "26575a6d9f8e21f2041092184f714e260cbaacdc7aeaa228963211121cf265b3"
+    },
+    {
+      "path": "DTOs/ConfigMenuPage2092484830187962370Requests.g.cs",
+      "sha256": "1e947e181c684349105a1c30cc27dbdd7853f79dccdac81ad611bdde68e1e982"
     },
     {
       "path": "DTOs/ConfigMenuPage2200000000000099000Requests.g.cs",
@@ -258,11 +266,11 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "61c378a8a19d66038d5268d7efaf640669b71fe2ef365dcf52977c5927d9f2fe"
+      "sha256": "8e63c13903279470677bf8e0ce1ba142b6df33866e3aedfe21e17e9e1efee128"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
-      "sha256": "aeb0fa9ddcce9b5fb01340cc8f2df5dc93716e7bbfc5f2824e5ce36012e8f715"
+      "sha256": "556eec6379a0611806e46b4460b3758d66fc15fccd5e1dab009ed6e3d3ac6625"
     },
     {
       "path": "Mappers/ConfigButtonMapper.g.cs",
@@ -382,7 +390,7 @@
     },
     {
       "path": "Services/ConfigMenuService.g.cs",
-      "sha256": "0eb4b3abe22257d73c387e9ceb494d376811b45c50254e26e06c13f88713fe4b"
+      "sha256": "12a3211ba189a257475e89918bf1b2fa875404855a6b77761b3c4afc1ed38d3a"
     },
     {
       "path": "Services/ConfigPageColumnService.g.cs",
@@ -477,6 +485,10 @@
       "sha256": "1c95ed790de92485fa27e129ada481504c19b9304001ca6aeb7b7b23835c0e18"
     },
     {
+      "path": "VOs/ConfigMenuPage2092484830187962370Vo.g.cs",
+      "sha256": "99d63a4e7f433f923774c3a978c1c899d9f3bbee332cd1dc8e9425a4c682f87e"
+    },
+    {
       "path": "VOs/ConfigMenuPage2200000000000099000Vo.g.cs",
       "sha256": "ddca65a2bcc9cbb9a593b124b3bd8d851fadef6df1a3298172ddf2ab66dd265e"
     },
@@ -534,11 +546,11 @@
     },
     {
       "path": "frontend/common/yzp_runtime/page-write-schema.generated.json",
-      "sha256": "a98455a6aacac1e38218c4843fa72dff1b6f5e5ef498c31edac32b4341dc5c1f"
+      "sha256": "f61ab8a59e04e4871e3c0cd1094038b49d58b64e15fc05a1ec8fc68d2ab6e814"
     },
     {
       "path": "frontend/pages.generated.json",
-      "sha256": "a88ad554c0b285f1ecea5bc72e6163f1940a2ac644addb2797003c355168e7f8"
+      "sha256": "6415872a34882c2326acbfdfab5552b2c810571b21f150f75883a02438430536"
     },
     {
       "path": "frontend/pages/yzp/config_button-detail-1870796062470516738.vue",
@@ -601,6 +613,10 @@
       "sha256": "12f340c213fe8712e531ac8e422a7e4e5a3323938bce04a07c49dad22678310c"
     },
     {
+      "path": "frontend/pages/yzp/config_menu-list-2092484830187962370.vue",
+      "sha256": "e24c9237668f2e75c4313a6109638c789747da4e23855faa7975181b89c1ec8d"
+    },
+    {
       "path": "frontend/pages/yzp/config_menu-list-2200000000000099000.vue",
       "sha256": "d410939e66f28e8c65b42af23002a8b549d30cc21689de43a8c273638b0e13fe"
     },
@@ -643,6 +659,10 @@
     {
       "path": "frontend/pages/yzp/config_table-list-6191083005411328.vue",
       "sha256": "aa20be90cdafb9765de9ca7b616dcc558174f08d9f8e0596fcea3362e41f0eba"
+    },
+    {
+      "path": "frontend/pages/yzp/copy_table-detail-1762697476680257537.vue",
+      "sha256": "16b44f3ad650609d144a85fcb2f263f1d71bfb6bc191bd1eb2ba89fa3ef0b5ee"
     },
     {
       "path": "frontend/pages/yzp/yz_admin_type-detail-1696799309006348290.vue",

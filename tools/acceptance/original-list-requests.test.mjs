@@ -18,8 +18,10 @@ test('共享列表只装载函数声明，工厂配置不执行初始化表达�
 })
 /** 实际原页与原共享状态机覆盖三端/两视口，工作台包装明确保留未覆盖。 */
 test('十九原标准列表执行真实分页、回调、空父及保存刷新方法',()=>{
- const v=inventoryLists(front);assert.equal(v.scannedFiles,20);assert.equal(v.standardFiles,19);assert.equal(v.legacyFiles,16);assert.equal(v.mixinFiles,3);assert.deepEqual(v.errors,[])
- assert.equal(new Set(v.fixed.map(x=>x.route)).size,19);assert.deepEqual([...new Set(v.fixed.map(x=>x.platform))].sort(),['APP','H5','WEIXIN'])
+ const v=inventoryLists(front);assert.equal(v.scannedFiles,21);assert.equal(v.standardFiles,19);assert.equal(v.legacyFiles,16);assert.equal(v.mixinFiles,3);assert.deepEqual(v.errors,[])
+ assert.equal(new Set(v.fixed.map(x=>x.route)).size,20);assert.deepEqual([...new Set(v.fixed.map(x=>x.platform))].sort(),['APP','H5','WEIXIN'])
+ const picker=v.fixed.filter(x=>x.route==='/admin/custom/copy_table/menu_options')
+ assert.equal(picker.length,21);assert.ok(picker.every(x=>x.payload.parentId==='9007199254740995'))
  for(const action of ['page','pagination','refresh','filter','reset','update','append','child-empty','error-response'])assert.ok(v.cases.some(x=>x.action===action),action)
  assert.ok(v.cases.filter(x=>['reset','update','child-empty'].includes(x.action)).every(x=>x.requestCount===0))
  assert.equal(v.unresolved.length,3);assert.ok(v.unresolved.every(x=>x.file.endsWith('config_menu-list-2200000000000099000.vue')))

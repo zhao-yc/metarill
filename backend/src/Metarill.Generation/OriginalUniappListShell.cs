@@ -1,4 +1,5 @@
 using System.Text;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Generation;
 
@@ -9,6 +10,8 @@ internal static partial class OriginalUniappListRenderer
     private static string ScriptTop(GenerationModel model, TableModel table, PageModel page, string detail, bool importDetail, bool selection, bool child, IReadOnlyList<string> optionFields, IReadOnlyList<string> remoteOptions, IReadOnlyList<CheckboxOptionScope> checkboxOptions)
     {
         var endpoint = "/admin/auto/" + table.Source.TableName + "/" + page.Source.Id;
+        var pageEndpoint = PlatformTableCopy.IsMenuPicker(table.Source, page.Source)
+            ? "/admin/custom/copy_table/menu_options" : endpoint + "/page";
         // 分页和多选共用已发布的行字段，只有精确合计使用十进制恢复，比例与浮点统计沿用原类型。
         var decimalFields = page.Readable.Where(column => column.Type == "decimal?")
             .ToDictionary(column => column.JsonName, _ => false, StringComparer.Ordinal);
@@ -26,7 +29,7 @@ internal static partial class OriginalUniappListRenderer
         // 缺少本机会话的自动加载只清空；真正的项目/页面权限仍由服务端核验。
         var checkboxScopes = checkboxOptions.Count == 0 ? "" : ",checkboxOptionScopes:" + J(checkboxOptions.Select(scope =>
             new { field = scope.Field, parentScoped = scope.ParentScoped, formFields = scope.FormFields }));
-        result.Append("export default {mixins:[createOriginalListOptionsMixin({targetParentFields:").Append(J(optionParents)).Append(",optionFields:").Append(J(optionFields)).Append(checkboxScopes).Append("}),").Append(remoteOptions.Count==0?"":"createOriginalRemoteOptionsMixin(["+string.Join(',',remoteOptions)+"],'filters'),").Append("createListPageMixin({canLoad(){return !!uni.getStorageSync('loginStateId');},url:").Append(J(endpoint + "/page")).Append(",pageSize:").Append(page.Source.PageSize).Append(",request(options){return yzp.request(").Append(listRequest).Append(");},onParentChanged(){");
+        result.Append("export default {mixins:[createOriginalListOptionsMixin({targetParentFields:").Append(J(optionParents)).Append(",optionFields:").Append(J(optionFields)).Append(checkboxScopes).Append("}),").Append(remoteOptions.Count==0?"":"createOriginalRemoteOptionsMixin(["+string.Join(',',remoteOptions)+"],'filters'),").Append("createListPageMixin({canLoad(){return !!uni.getStorageSync('loginStateId');},url:").Append(J(pageEndpoint)).Append(",pageSize:").Append(page.Source.PageSize).Append(",request(options){return yzp.request(").Append(listRequest).Append(");},onParentChanged(){");
         if (!selection) result.Append("if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}");
         if (importDetail) result.Append("if(this.closeChildDetailPopup)this.closeChildDetailPopup();");
         result.Append("},onLoaded(){if(this.syncOriginalSelectionRows)this.syncOriginalSelectionRows();else if(this.selectedList){for(const item of this.list)item.isSelect=this.selectedList.some(row=>String(row.id)===String(item.id));this.checkIsAllSelect();}}");

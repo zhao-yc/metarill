@@ -16,7 +16,7 @@ public sealed class CompatibilityAliasRoutingTests
     /// <summary>非保留路由参数不能覆盖MVC固定action值，旧复制/生成/结构入口应命中原Legacy方法。</summary>
     [Theory]
     [InlineData("/api/admin/custom/config_page/copy_page", "Legacy")]
-    [InlineData("/api/admin/custom/config_page/generate_all", "Legacy")]
+    [InlineData("/api/admin/custom/config_page/generate_all", "GeneratePage")]
     [InlineData("/api/admin/custom/config_table/create_page", "Legacy")]
     [InlineData("/api/admin/custom/config_table/config_indexes", "Legacy")]
     [InlineData("/api/admin/custom/config_column/add_column_to_db", "Legacy")]
@@ -24,6 +24,9 @@ public sealed class CompatibilityAliasRoutingTests
     [InlineData("/api/admin/custom/config_column/clear_page_control_detail", "Clear")]
     [InlineData("/api/admin/custom/index/init_database", "Legacy")]
     [InlineData("/api/admin/custom/index/init_admin", "InitializeAdmin")]
+    [InlineData("/api/admin/custom/copy_table/copy", "Copy")]
+    [InlineData("/api/admin/auto/copy_table/1762697476680257537/findNameIdFromConfigTable1762697711867465729", "Tables")]
+    [InlineData("/api/admin/custom/copy_table/menu_options", "Menus")]
     [InlineData("/api/admin/sys/config_button/execute", "Execute")]
     public async Task Original_urls_reach_the_real_controller_action_without_a_database(string path, string expectedAction)
     {
@@ -36,7 +39,12 @@ public sealed class CompatibilityAliasRoutingTests
         {
             // 只记录真实端点选择结果；原动作的身份、数据库按钮白名单和事务仍由完整HTTP验收覆盖。
             var action = context.GetEndpoint()?.Metadata.GetMetadata<ControllerActionDescriptor>();
-            var controllerType = expectedAction == "Clear" ? typeof(ConfigurationCandidatesController) : typeof(CompatibilityButtonController);
+            var controllerType = expectedAction switch
+            {
+                "Clear" => typeof(ConfigurationCandidatesController),
+                "Copy" or "Tables" or "Menus" => typeof(LegacyCopyTableController),
+                _ => typeof(CompatibilityButtonController)
+            };
             if (action?.ControllerTypeInfo.AsType() == controllerType)
             {
                 context.Response.Headers["X-Test-Matched-Action"] = action.ActionName;

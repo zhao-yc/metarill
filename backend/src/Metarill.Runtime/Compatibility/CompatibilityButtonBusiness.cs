@@ -1,4 +1,5 @@
 using System.Globalization;
+using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Core.Persistence;
 using Metarill.Runtime.Metadata;
@@ -28,6 +29,7 @@ public static class CompatibilityButtonPolicy
         ["/admin/custom/config_table/create_page"] = new("", "config_table", "createPage"),
         ["/admin/custom/config_page/copy_page"] = new("", "config_page", "copyPage"),
         ["/admin/custom/config_page/create_menu"] = new("", "config_page", "createMenu"),
+        [PlatformTableCopy.LegacyRoute] = new("", "copy_table", "copyTable"),
         ["/admin/custom/config_table/create_table"] = new("", "config_table", "createTable"),
         ["/admin/custom/config_table/delete_table"] = new("", "config_table", "dropTable"),
         ["/admin/custom/config_table/generate_all"] = new("", "config_table", "generateTable"),
@@ -116,6 +118,17 @@ public sealed class CompatibilityButtonBusiness(SqlRowStore store, HttpRuntimeAu
 
     public const string ProjectRuntimeButtonId = "2069009428958547968";
     public const string ClearControlDetailButtonId = "2040725488384864258";
+
+    /// <summary>复制表只有原功能表输入。当前按钮登记、网页身份及数据库项目都由服务端验证。</summary>
+    public async Task CopyTableAsync(ConfigurationCopyTableRequest request, CancellationToken token)
+    {
+        await RequireRegisteredOperationAsync(PlatformTableCopy.ButtonId, "copyTable", token);
+        await execution.ExecuteAsync(registry.Platform.YzProjectId, PlatformTableCopy.ButtonId, async () =>
+        {
+            await configurationActions.CopyTableAsync(request, token);
+            return true;
+        }, token);
+    }
 
     /// <summary>原详情同步必须来自当前已登记的平台项目按钮，实际行权限由助手按目标项目重新认证。</summary>
     public Task RequireProjectRuntimeButtonAsync(CancellationToken cancellationToken) =>

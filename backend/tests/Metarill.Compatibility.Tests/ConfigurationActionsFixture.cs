@@ -88,12 +88,19 @@ internal sealed class ConfigurationActionsFixture:IAsyncDisposable
         {
             var tables=new[]{"config_menu","config_child","config_button","config_page_column","config_page","config_column","config_table","yz_role_permission","yz_role","yz_admin_type"};
             foreach(var project in new[]{Project,ForeignProject})foreach(var table in tables)
-                foreach(var row in await Store.ReadAsync(table,new Dictionary<string,object?>{{"yz_project_id",project}}))if(!owned.Contains((table,SqlRowStore.Id(row))))owned.Add((table,SqlRowStore.Id(row)));
+                foreach(var row in await Store.ReadProjectedAsync(table,["id"],new Dictionary<string,object?>{{"yz_project_id",project}}))if(!owned.Contains((table,SqlRowStore.Id(row))))owned.Add((table,SqlRowStore.Id(row)));
             await using var connection=Session.Provider.CreateConnection(Session.Options);await connection.OpenAsync();
             foreach(var (table,id) in owned.AsEnumerable().Reverse())
             {
                 if(table!="yz_project"&&!tables.Contains(table))throw new InvalidOperationException("清理表不在测试白名单。");
                 await using var command=connection.CreateCommand();command.CommandText="DELETE FROM "+Session.Provider.QuoteIdentifier(table)+" WHERE id=@id";var parameter=command.CreateParameter();parameter.ParameterName="id";parameter.Value=id;command.Parameters.Add(parameter);await command.ExecuteNonQueryAsync();
+            }
+            await using var verify=Session.Provider.CreateConnection(Session.Options);await verify.OpenAsync();
+            foreach(var (table,id) in owned)
+            {
+                await using var command=verify.CreateCommand();command.CommandText="SELECT COUNT(*) FROM "+Session.Provider.QuoteIdentifier(table)+" WHERE id=@id";
+                var parameter=command.CreateParameter();parameter.ParameterName="id";parameter.Value=id;command.Parameters.Add(parameter);
+                if(Convert.ToInt64(await command.ExecuteScalarAsync())!=0)throw new InvalidOperationException("配置动作测试记录清理未核零。");
             }
         }finally{Session.Dispose();}
     }

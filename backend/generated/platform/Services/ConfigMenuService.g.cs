@@ -77,6 +77,143 @@ public partial class ConfigMenuService
         typeof(ConfigMenuService).GetMethod("BeforeSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(global::Metarill.Platform.Generated.Entities.ConfigMenu), typeof(global::Metarill.Platform.Generated.Entities.ConfigMenu), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }, null) is not null ||
         typeof(ConfigMenuService).GetMethod("AfterSave", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] { typeof(string), typeof(global::Metarill.Platform.Generated.Entities.ConfigMenu), typeof(global::Metarill.Platform.Generated.Entities.ConfigMenu), typeof(RuntimeActor), typeof(bool), typeof(IReadOnlySet<string>), typeof(CancellationToken), typeof(Task).MakeByRefType() }, null) is not null;
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
+    private async Task ValidateRelations2092484830187962370Async(global::Metarill.Platform.Generated.Entities.ConfigMenu entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
+    {
+        await Task.CompletedTask;
+        if ((creating || submitted.Contains("yz_admin_type_id")) && entity.YzAdminTypeId is not null)
+        {
+            var relationIds1 = new[] { entity.YzAdminTypeId.Value };
+            var relationQuery1 = session.Select<global::Metarill.Platform.Generated.Entities.YzAdminType>().Where(row => relationIds1.Contains(row.Id));
+            relationQuery1 = relationQuery1.Where(row => row.DeleteNo == null);
+            relationQuery1 = relationQuery1.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+            if (await relationQuery1.CountAsync(cancellationToken) != relationIds1.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A\u6240\u5C5E\u540E\u53F0");
+        }
+        if ((creating || submitted.Contains("config_page_id")) && entity.ConfigPageId is not null)
+        {
+            var relationIds2 = new[] { entity.ConfigPageId.Value };
+            var relationQuery2 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigPage>().Where(row => relationIds2.Contains(row.Id));
+            relationQuery2 = relationQuery2.Where(row => row.DeleteNo == null);
+            relationQuery2 = relationQuery2.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+            if (await relationQuery2.CountAsync(cancellationToken) != relationIds2.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A\u76EE\u6807\u9875\u9762");
+        }
+        if ((creating || submitted.Contains("config_custom_page_id")) && entity.ConfigCustomPageId is not null)
+        {
+            var relationIds3 = new[] { entity.ConfigCustomPageId.Value };
+            var relationQuery3 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigCustomPage>().Where(row => relationIds3.Contains(row.Id));
+            relationQuery3 = relationQuery3.Where(row => row.DeleteNo == null);
+            relationQuery3 = relationQuery3.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+            if (await relationQuery3.CountAsync(cancellationToken) != relationIds3.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A\u81EA\u5B9A\u4E49\u9875\u9762");
+        }
+    }
+    /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>
+    private async Task ValidateParents2092484830187962370Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        await Task.CompletedTask;
+    }
+    /// <summary>固定页面范围先进入 SQL，再执行明细、数量或分页查询。</summary>
+    private ISelect<global::Metarill.Platform.Generated.Entities.ConfigMenu> Scope2092484830187962370(RuntimeActor actor, string? parentId)
+    {
+        ValidateActor(actor);
+        var query = mapper.Query();
+        query = query.Where(entity => entity.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+        return query;
+    }
+    /// <summary>请求筛选只接受本页开放键；所有值通过表达式参数绑定。</summary>
+    private ISelect<global::Metarill.Platform.Generated.Entities.ConfigMenu> Query2092484830187962370(PageRequest request, RuntimeActor actor)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var query = Scope2092484830187962370(actor, request.ParentId);
+        foreach (var filter in request.Filters ?? throw new ArgumentException("filters 不能为空。"))
+        {
+            switch (filter.Key)
+            {
+                case "name":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        var values = JsonSerializer.Deserialize<string?[]>(filter.Value.GetRawText(), JsonOptions)!;
+                        query = query.Where(entity => values.Contains(entity.Name));
+                        break;
+                    }
+                    var value = JsonSerializer.Deserialize<string?>(filter.Value.GetRawText(), JsonOptions);
+                    query = Metarill.Data.Queries.StringNameQuery.ApplyPattern(session,query,entity => entity.Name,value!);
+                    break;
+                }
+                case "yzProjectId":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        var values = JsonSerializer.Deserialize<long?[]>(filter.Value.GetRawText(), JsonOptions)!;
+                        query = query.Where(entity => values.Contains(entity.YzProjectId));
+                        break;
+                    }
+                    var value = JsonSerializer.Deserialize<long?>(filter.Value.GetRawText(), JsonOptions);
+                    query = query.Where(entity => entity.YzProjectId == value);
+                    break;
+                }
+                case "yzAdminTypeId":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        var values = JsonSerializer.Deserialize<long?[]>(filter.Value.GetRawText(), JsonOptions)!;
+                        query = query.Where(entity => values.Contains(entity.YzAdminTypeId));
+                        break;
+                    }
+                    var value = JsonSerializer.Deserialize<long?>(filter.Value.GetRawText(), JsonOptions);
+                    query = query.Where(entity => entity.YzAdminTypeId == value);
+                    break;
+                }
+                default: throw new ArgumentException("页面未开放该筛选字段：" + filter.Key);
+            }
+        }
+        if (request.SelectedIds is null) throw new ArgumentException("selectedIds 不能为空。");
+
+        if (request.SelectedIds.Count > 0)
+        {
+            var selected = request.SelectedIds.Select(id => long.Parse(id, CultureInfo.InvariantCulture)).ToArray();
+            query = query.Where(entity => selected.Contains(entity.Id));
+        }
+        return query;
+    }
+    /// <summary>排序只能引用已生成的开放列，方向不能成为 SQL 片段。</summary>
+    private static ISelect<global::Metarill.Platform.Generated.Entities.ConfigMenu> Order2092484830187962370(ISelect<global::Metarill.Platform.Generated.Entities.ConfigMenu> query, PageRequest request)
+    {
+        if (request.OrderBy is not null && !string.IsNullOrWhiteSpace(request.OrderBy.Order))
+        {
+            var descending = request.OrderBy.Order switch { "descending" => true, "ascending" => false, _ => throw new ArgumentException("排序方向无效。") };
+            return (request.OrderBy.Column ?? request.OrderBy.Field) switch
+            {
+                _ => throw new ArgumentException("页面未开放该排序字段。")
+            };
+        }
+        return query.OrderBy(entity => entity.SortNo).OrderByDescending(entity => entity.Id);
+    }
+    /// <summary>分页与统计使用同一条已受限查询。</summary>
+    public async Task<PageResult<ConfigMenuPage2092484830187962370Vo>> Page2092484830187962370Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        if (request.PageNo < 1 || request.PageSize < 0 || request.PageSize > 1000) throw new ArgumentException("分页参数无效，每页最多 1000 条。");
+        var unpaged = request.PageSize == 0 && false;
+        if (request.PageSize == 0 && (!unpaged || request.PageNo != 1)) throw new ArgumentException("仅已配置不分页的页面允许 pageSize=0，且页码必须为1。");
+
+        var query = Query2092484830187962370(request, actor);
+        var total = await query.CountAsync(cancellationToken);
+        var ordered = Order2092484830187962370(query, request);
+        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigMenu { Id = entity.Id, Name = entity.Name, YzProjectId = entity.YzProjectId, YzAdminTypeId = entity.YzAdminTypeId, IconName = entity.IconName, SortNo = entity.SortNo, IsHidden = entity.IsHidden }, cancellationToken);
+        return new(entities.Select(ConfigMenuPage2092484830187962370Vo.FromEntity).ToArray(), total, unpaged ? 0 : (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
+    }
+    /// <summary>数量查询复用相同的数据范围和筛选白名单。</summary>
+    public Task<long> Count2092484830187962370Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken) => Query2092484830187962370(request, actor).CountAsync(cancellationToken);
+    /// <summary>明细读不到时保持数据不存在或无权限的统一语义。</summary>
+    public async Task<ConfigMenuPage2092484830187962370Vo?> Detail2092484830187962370Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+
+        var entity = await Scope2092484830187962370(actor, parentId).Where(row => row.Id == id).ToOneAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigMenu { Id = entity.Id, Name = entity.Name, YzProjectId = entity.YzProjectId, YzAdminTypeId = entity.YzAdminTypeId, IconName = entity.IconName, SortNo = entity.SortNo, IsHidden = entity.IsHidden }, cancellationToken);
+        return entity is null ? null : ConfigMenuPage2092484830187962370Vo.FromEntity(entity);
+    }
+    /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations2200000000000099000Async(global::Metarill.Platform.Generated.Entities.ConfigMenu entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
         await Task.CompletedTask;

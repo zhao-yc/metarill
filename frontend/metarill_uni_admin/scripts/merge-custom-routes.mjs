@@ -38,8 +38,32 @@ export async function syncCustomRoutes() {
   const target=new URL('../pages.json',import.meta.url)
   const previous=await readFile(target,'utf8'), routes=JSON.parse(await readFile(new URL('./custom-routes.json',import.meta.url),'utf8'))
   const shell=JSON.parse(await readFile(new URL('../../../backend/templates/standalone-frontend/frontend-pages.json.tpl',import.meta.url),'utf8'))
-  const output=JSON.stringify(mergePlatformShellNavigation(mergeCustomRoutes(JSON.parse(previous),routes),shell),null,2)+'\n'
+  const document=mergePlatformShellNavigation(mergeCustomRoutes(JSON.parse(previous),routes),shell)
+  await syncCopyTablePages(document)
+  const output=JSON.stringify(document,null,2)+'\n'
   if(output!==previous) await writeFile(target,output)
   return {changed:output!==previous,routes:routes.length}
+}
+/** 复制表及弹层均由平台生成器维护，原后台手写页面由各自入口维护。 */
+async function syncCopyTablePages(document) {
+  const pages=[
+    ['copy_table-detail-1762697476680257537','复制表'],
+    ['config_menu-list-2092484830187962370','选择一级菜单-全部项目']
+  ]
+  const generated=new URL('../../../backend/generated/platform/frontend/pages/yzp/',import.meta.url)
+  const managed=new URL('../pages/yzp/',import.meta.url)
+  const files=await Promise.all(pages.map(async ([page,title])=>({
+    page,title,content:await readFile(new URL(page+'.vue',generated),'utf8')
+  })))
+  for(const {page,title,content} of files) {
+    const path='pages/yzp/'+page
+    const route={path,style:{navigationBarTitleText:title}}
+    const index=document.pages.findIndex(item=>item.path===path)
+    if(index<0)document.pages.push(route)
+    else document.pages[index]=route
+    const destination=new URL(page+'.vue',managed)
+    const before=await readFile(destination,'utf8').catch(error=>{if(error.code==='ENOENT')return null;throw error})
+    if(before!==content)await writeFile(destination,content,'utf8')
+  }
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) console.log(JSON.stringify(await syncCustomRoutes()))

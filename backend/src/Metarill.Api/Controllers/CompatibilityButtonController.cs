@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Metarill.Api.GenerationAssistant;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 using Metarill.Runtime;
 using Metarill.Runtime.Compatibility;
 using Metarill.Runtime.Agent;
@@ -35,6 +36,11 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
             AgentRequestAuthentication.RequireWeb(HttpContext);
             var candidates = HttpContext.RequestServices.GetRequiredService<ConfigurationCandidatesBusiness>();
             return Ok(R<string>.Success(await business.ClearControlDetailAsync(request.EntityId, candidates, cancellationToken)));
+        }
+        if (request.ButtonId == PlatformTableCopy.ButtonId)
+        {
+            if (!string.IsNullOrEmpty(request.EntityId)) throw new ArgumentException("复制表功能页不接受记录标识。");
+            return Ok(await LegacyCopyTableController.ExecuteAsync(HttpContext, business, request.Entity, cancellationToken));
         }
         if(buttons.IsRegistered(request.ButtonId))return await buttons.ExecuteAsync(new(request.ButtonId,request.EntityId,request.Entity,request.VisibleScheme,request.VisibleRuleJson),HttpContext,cancellationToken);
         var result = await business.ExecuteAsync(request.ButtonId, request.EntityId, cancellationToken);

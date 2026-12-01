@@ -40,6 +40,8 @@ test('全部原详情页三端动态请求保持方法、长ID、父范围与零
   assert.ok(result.cases.some(x => x.blocked && x.action === 'copy'))
   assert.ok(result.cases.filter(x => x.blocked).every(x => x.requestCount === 0))
   assert.ok(result.fixed.every(x => x.line > 1 && !x.route.includes('?') && !x.route.includes('undefined')))
+  assert.equal(result.cases.filter(x => x.action === 'copy-table' && x.requestCount === 4).length, 3)
+  assert.equal(result.fixed.filter(x => x.route === '/admin/sys/config_button/execute').length, 3)
   const plain = result.fixed.filter(x => !x.url.includes('?')), children = result.fixed.filter(x => x.url.includes('?'))
   assert.ok(plain.length > children.length); assert.ok(children.length > 0)
   assert.ok(children.every(x => x.url.endsWith('?parentId=9007199254740995')))

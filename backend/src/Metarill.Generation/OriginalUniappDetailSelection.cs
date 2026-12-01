@@ -37,6 +37,9 @@ internal static class OriginalUniappDetailSelection
         {
             var targetParent=functionSelection is null?TargetParent(c,f.Column,targetTable,targetPage):"''";
             var parentField = functionSelection?.Parent?.JsonName;
+            // 原目标菜单只接收目标项目；复用单选弹层的上下文与迟到响应判断。
+            if (PlatformTableCopy.IsForm(c.Table.Source, c.Page.Source) && id == PlatformTableCopy.MenuFieldId)
+                parentField = "toYzProjectId";
             if (targetParent.StartsWith("entity.", StringComparison.Ordinal))
                 parentField = targetParent["entity.".Length..];
             var capture=$"this._selection{id}=this.originalContext();";

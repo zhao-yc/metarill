@@ -83,6 +83,8 @@ internal static class RelationCompilation
         if (scopeSourceId is not null) candidates = owner.Columns.Where(column => column.Source.Id == scopeSourceId);
         foreach (var source in candidates)
         {
+            // 复制表原候选跨已选项目，固定管理员入口按两边项目分别验证，普通列表关系继续限定当前项目。
+            if (PlatformTableCopy.IsForm(owner.Source, page.Source) && PlatformTableCopy.IsFormOption(source.Source.Id)) continue;
             // 功能表单选直达实际目标页，各处无需为无实体表单生成持久外键的校验或额外候选入口。
             if(functionForm&&source.Source.ControlKind=="SelectPage")continue;
             var standard = source.Source.ControlKind == "List" || source.Source.ControlKind == "SelectPage" &&

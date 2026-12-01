@@ -9,6 +9,8 @@ import { preprocess } from './original-frontend-routes.mjs'
 
 const platforms={H5:['H5','WEB','VUE3'],APP:['APP','APP-PLUS','APP-VUE','VUE3'],WEIXIN:['MP','MP-WEIXIN','VUE3']}
 const parentId='9007199254740995',oldId='9007199254740993',newId='9007199254740997'
+const copyTablePicker='pages/yzp/config_menu-list-2092484830187962370.vue'
+const copyTableMenuRoute='/admin/custom/copy_table/menu_options'
 const clone=value=>JSON.parse(JSON.stringify(value))
 const key=node=>node?.type==='Identifier'?node.name:node?.type==='StringLiteral'?node.value:null
 
@@ -22,25 +24,37 @@ export function runtimeFactory(source,parser,context,name='createListPageMixin')
 }
 
 /** 仅接受原页明确的列表工厂；配置表达式、展开或另一工厂不能在拒绝前执行。 */
-export function mixinOptions(script,parser) {
+export function mixinOptions(script,parser,file) {
   const ast=parser.parse(script,{sourceType:'module'}),exports=ast.program.body.filter(item=>item.type==='ExportDefaultDeclaration');assert.equal(exports.length,1)
   const object=exports[0].declaration;assert.equal(object.type,'ObjectExpression')
   const fields=object.properties.filter(item=>key(item.key)==='mixins');if(!fields.length)return null
   const imports=ast.program.body.filter(item=>item.type==='ImportDeclaration').flatMap(item=>item.specifiers.map(specifier=>({item,specifier}))).filter(value=>value.specifier.local.name==='createListPageMixin')
   assert.equal(imports.length,1,'列表工厂必须来自原精确运行时模块');assert.equal(imports[0].item.source.value,'@/common/yzp_runtime/listPageRuntime');assert.equal(imports[0].specifier.type,'ImportSpecifier');assert.equal(imports[0].specifier.imported.name,'createListPageMixin')
-  assert.equal(fields.length,1);const field=fields[0];assert.equal(field.value?.type,'ArrayExpression');assert.equal(field.value.elements.length,1)
-  const call=field.value.elements[0];assert.equal(call?.type,'CallExpression');assert.equal(call.callee.type,'Identifier');assert.equal(call.callee.name,'createListPageMixin');assert.equal(call.arguments.length,1)
+  assert.equal(fields.length,1);const field=fields[0];assert.equal(field.value?.type,'ArrayExpression')
+  const picker=file===copyTablePicker
+  assert.equal(field.value.elements.length,picker?2:1)
+  if (picker) {
+    // 单选的筛选候选由独立运行时加载。分页捕获只执行下面审查过的列表工厂。
+    const candidate=field.value.elements[0]
+    assert.equal(candidate?.type,'CallExpression')
+    assert.equal(candidate.callee.type,'Identifier')
+    assert.equal(candidate.callee.name,'createOriginalListOptionsMixin')
+  }
+  const call=field.value.elements.at(-1);assert.equal(call?.type,'CallExpression');assert.equal(call.callee.type,'Identifier');assert.equal(call.callee.name,'createListPageMixin');assert.equal(call.arguments.length,1)
   const options=call.arguments[0];assert.equal(options.type,'ObjectExpression')
   const names=new Set()
-  for(const member of options.properties){assert.equal(member.computed,false);const name=key(member.key);assert.ok(['url','pageSize','request','onLoaded','onParentChanged'].includes(name)&&!names.has(name),'未知或重复列表配置');names.add(name);if(['url','pageSize'].includes(name))assert.equal(member.value?.type,name==='url'?'StringLiteral':'NumericLiteral');else assert.equal(member.type,'ObjectMethod')}
+  const allowed=['url','pageSize','request','onLoaded','onParentChanged',...(picker?['canLoad']:[])]
+  for(const member of options.properties){assert.equal(member.computed,false);const name=key(member.key);assert.ok(allowed.includes(name)&&!names.has(name),'未知或重复列表配置');names.add(name);if(['url','pageSize'].includes(name))assert.equal(member.value?.type,name==='url'?'StringLiteral':'NumericLiteral');else assert.equal(member.type,'ObjectMethod')}
   assert.ok(names.has('url')&&names.has('request'))
+  if (picker) assert.ok(names.has('canLoad'),'目录选择需要当前会话')
   return {text:script.slice(options.start,options.end),line:field.loc.start.line}
 }
 
 /** 来源文件名约束真实URL和页ID，请求体只容许原分页槽，不冒充字段权限或SQL验收。 */
 export function verifyListRequest(request,file,parent,pageNo) {
   const origin=/^pages\/yzp\/([a-z0-9_]+)-list-([0-9]+)\.vue$/.exec(file);assert.ok(origin)
-  assert.equal(request.url,'/admin/auto/'+origin[1]+'/'+origin[2]+'/page');assert.equal(request.method,'POST');assert.equal(request.sendSessionId,true)
+  const expectedRoute=file===copyTablePicker?copyTableMenuRoute:'/admin/auto/'+origin[1]+'/'+origin[2]+'/page'
+  assert.equal(request.url,expectedRoute);assert.equal(request.method,'POST');assert.equal(request.sendSessionId,true)
   const body=clone(request.data);assert.deepEqual(Object.keys(body).sort(),['filters','orderBy','pageNo','pageSize',...(parent===undefined?[]:['parentId'])].sort())
   assert.equal(body.pageNo,pageNo);assert.ok(Number.isInteger(body.pageSize)&&body.pageSize>0);assert.deepEqual(body.filters,{});assert.deepEqual(body.orderBy,{})
   assert.equal(body.parentId,parent);if(parent===parentId)assert.equal(typeof body.parentId,'string')
@@ -51,7 +65,7 @@ export function verifyListRequest(request,file,parent,pageNo) {
 function execute(script,parser,utils,runtime,file,{pc,parent,action,child=false,error=false}) {
   const requests=[],dialogs=[],popups=[],pending=[],context={utils,console:{log(){}},uni:{getStorageSync:key=>key==='userInfo'?{id:oldId}:key==='loginStateId'?'offline-list-token':{},showModal:options=>dialogs.push(options.content),stopPullDownRefresh(){},$emit(){}}}
   context.yzp={request:options=>{const snapshot={url:options.url,method:options.method,sendSessionId:options.sendSessionId,data:clone(options.data)};requests.push(snapshot);pending.push(options);return {abort(){}}},showDetailPageSuccessToast(){}}
-  const component=definition(script,parser,context,file),options=mixinOptions(script,parser)
+  const component=definition(script,parser,context,file),options=mixinOptions(script,parser,file)
   const mixin=options?runtimeFactory(runtime,parser,context)(vm.runInNewContext('('+options.text+')',context,{timeout:1000})):null
   const page={...(mixin?.data()||{}),...component.data(),...(mixin?.methods||{}),...component.methods,parent_id:parent,is_son_page:child,$deviceInfo:{is_pc:pc},$refs:{filter_popup:{close:()=>popups.push('close')}},list:[{id:oldId,name:'已有记录'}]}
   assert.equal(page.page_sn,/list-([0-9]+)\.vue$/.exec(file)[1])
@@ -96,6 +110,17 @@ export function inventoryLists(frontend) {
       if(item.name==='config_menu-list-2200000000000099000.vue'){
         const ast=parser.parse(script,{sourceType:'module'});assert.equal(ast.program.body.length,1);assert.equal(ast.program.body[0].declaration?.type,'ObjectExpression');assert.equal(ast.program.body[0].declaration.properties.length,0);assert.equal(parsed.descriptor.template.content.trim(),'<yzp-menu-workbench />')
         unresolved.push({file,platform,line:parsed.descriptor.script.loc.start.line,reason:'明确菜单工作台包装，本标准列表捕获不执行其组件'});continue
+      }
+      if (file===copyTablePicker) {
+        // 原弹层传入目标项目，桌面翻页与移动端追加都继续在该项目范围内。
+        for (const pc of [true,false]) for (const action of ['page', pc?'pagination':'append','filter']) {
+          const value=execute(script,parser,utils,runtime,file,{pc,parent:parentId,action})
+          assert.ok(value.mixin)
+          for (const request of value.requests)
+            fixed.push({file,platform,line:parsed.descriptor.script.loc.start.line-1+value.line,method:request.method,route:request.url,action:'page',payload:request.data})
+          cases.push({file,platform,pc,parent:parentId,action,requestCount:value.requests.length})
+        }
+        continue
       }
       for(const pc of [true,false])for(const parent of [undefined,'',parentId])for(const action of ['page','pagination','refresh','filter','reset','update',...(!pc?['append']:[])]){
         const value=execute(script,parser,utils,runtime,file,{pc,parent,action});types.set(file,value.mixin?'mixin':'legacy')

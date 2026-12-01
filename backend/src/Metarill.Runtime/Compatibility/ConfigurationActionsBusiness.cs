@@ -15,7 +15,7 @@ public sealed record ConfigurationActionReceipt(string Action, string PageId, bo
     IReadOnlyDictionary<string,string>? FieldIds = null, string? MenuId = null, string? AdminTypeId = null, string? Revision = null);
 
 /// <summary>页面复制、创建及快捷菜单是配置领域事务；不执行数据库视图SQL，不修改任何角色授权。</summary>
-public sealed class ConfigurationActionsBusiness(SqlRowStore store, MetadataRegistry registry, MetadataRepository metadata,
+public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, MetadataRegistry registry, MetadataRepository metadata,
     HttpRuntimeAuthorization authorization, IIdGenerator ids, ConfigurationMutationObserver observer)
 {
     public const string DefaultMenuDirectoryName = "页面";

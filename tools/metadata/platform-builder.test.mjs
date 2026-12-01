@@ -105,12 +105,28 @@ test('结构声明缺字段名或类型时由builder明确拒绝', () => {
   });
 });
 
+test('原复制表的功能页、目标菜单单选和按钮保持固定标识', () => withSandbox(workspace => {
+  const rebuilt = generate(workspace);
+  const table = rebuilt.configTables.find(t => t.id === '1762697476550234114');
+  assert.equal(table.isFunctionTable, 1);
+  assert.deepEqual(rebuilt.configColumns.filter(c => c.configTableId === table.id).map(c => c.columnName),
+    ['from_yz_project_id', 'from_config_table_id', 'to_yz_project_id', 'to_config_first_menu_id']);
+  const picker = rebuilt.configPages.find(p => p.id === '2092484830187962370');
+  assert.equal(picker.type, 1);
+  assert.equal(picker.configTableId, rebuilt.configTables.find(t => t.tableName === 'config_menu').id);
+  const menu = rebuilt.configMenus.find(m => m.id === '1762706147669708801');
+  const button = rebuilt.configButtons.find(b => b.id === '1762710292862619650');
+  assert.equal(menu.configPageId, '1762697476680257537');
+  assert.equal(button.configPageId, menu.configPageId);
+  assert.equal(button.sql, '/admin/custom/copy_table/copy');
+}));
+
 // 恢复控件以追加方式进入已发布目录，既有数组顺序、三个完整对象和所有固定标识都不能漂移。
-test('原账号三凭据按已发布尾部顺序重建，保留完整对象和1440固定标识', () => withSandbox(workspace => {
+test('原账号三凭据按已发布尾部顺序重建，保留完整对象和固定标识', () => withSandbox(workspace => {
   const restoredIds = ['1679698326770069506', '1679698328187744258', '1679698328317767682'];
   const identifiersPath = join(workspace, 'backend/metadata/identifiers.json');
   const beforeIdentifiers = JSON.parse(readFileSync(identifiersPath, 'utf8'));
-  assert.equal(Object.keys(beforeIdentifiers).length, 1440);
+  assert.equal(Object.keys(beforeIdentifiers).length, 1461);
   const rebuilt = generate(workspace);
   assert.deepEqual(rebuilt.configPageColumns.map(field => field.id), canonical.configPageColumns.map(field => field.id), '全目录页字段ID数组顺序必须保持');
   assert.deepEqual(rebuilt.configPageColumns.slice(-3).map(field => field.id), restoredIds);

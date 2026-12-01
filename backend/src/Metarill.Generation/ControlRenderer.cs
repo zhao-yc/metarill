@@ -20,6 +20,7 @@ internal static class ControlRenderer
         var change = $"@update:modelValue=\"change('{column.JsonName}', $event)\"";
         var wrapper = $"      <uni-forms-item label=\"{label}\" name=\"{column.JsonName}\">";
         ControlResult Wrap(string content, string? reason = null) => new(wrapper + content + "</uni-forms-item>", reason);
+        if (PlatformTableCopy.IsForm(table.Source, page.Source) && PlatformTableCopy.IsFormOption(column.Source.Id)) return Wrap("");
         var writable = page.Writable.Contains(column);
         if(column.Source.ControlKind=="CascadeTree"&&RedundantSelfTreeSubset.Supports(model,table,page,column))return Wrap("");
         if(column.Source.ControlKind=="CascadeTree"&&NonRedundantSelfTreeSubset.Supports(model,table,page,column))return Wrap("");

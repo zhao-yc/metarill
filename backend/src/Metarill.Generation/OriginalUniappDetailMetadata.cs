@@ -101,6 +101,9 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     /// <summary>详情模板和用途计划按同一原始规则定位展示属性。</summary>
     internal static string DisplayField(GenerationModel model, TableModel table, PageModel page, ColumnModel column, string nameField = "name")
     {
+        if (PlatformTableCopy.IsForm(table.Source, page.Source)
+            && (PlatformTableCopy.IsFormOption(column.Source.Id) || column.Source.Id == PlatformTableCopy.MenuFieldId))
+            return column.JsonName[..^2] + "Name";
         if (FixedOptionCatalogCompilation.Resolve(model, page, column).Definition is { } catalog) return catalog.JsonName;
         if (FixedRoleAdminNameCompilation.Resolve(model,table,page,column).Definition is not null) return FixedRoleAdminNameModel.Alias;
         if (column.Source.ControlKind == "MultiCheckBoxDatabase" && FixedRoleCheckboxCompilation.Resolve(model,table,page,column).Definition is not null) return FixedRoleCheckboxModel.Alias;

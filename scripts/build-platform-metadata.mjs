@@ -41,7 +41,8 @@ const standard = [
  ['insert_manager_real_name','创建姓名','string',true],['update_manager_real_name','修改姓名','string',true],
  ['delete_no','删除时间','datetime',true]
 ];
-const excludedTables = new Set(['config_first_menu','config_second_menu','yz_yzp_version','copy_table']);
+const excludedTables = new Set(['config_first_menu','config_second_menu','yz_yzp_version']);
+const copyTableId='1762697476550234114',copyTableMenuPageId='2092484830187962370',copyTableMenuFieldId='1762697713180282881';
 let tables = input.configTables.filter(t=>!excludedTables.has(t.tableName)).map(t=>({...t, yzProjectId:projectId, configFirstMenuId:undefined, configFirstMenuName:undefined}));
 const allowedTables=new Set(tables.map(t=>t.id));
 let columns=input.configColumns.filter(c=>c.isVirtualColumn!==1 && allowedTables.has(c.configTableId) && c.columnName!=='config_first_menu_id' && c.columnName!=='config_first_menu_name').map(c=>({...c}));
@@ -73,6 +74,8 @@ function addColumn(table,name,label,type='string',nullable=true,length='255') {
  c.logicalType=type;c.isDbNotNull=nullable?0:1;c.columnLength=String(length);c.defaultValue='';return c;
 }
 for(const t of tables) {
+ // 复制表是原无记录功能页，四个输入来自原配置，无需建立实体表或附加系统列。
+ if(t.id===copyTableId&&t.isFunctionTable===1)continue;
  const structure=schemaReference.tables.find(reference=>reference.tableName===t.tableName);
  if(!structure||!Array.isArray(structure.columns)||new Set(structure.columns.map(c=>c.name)).size!==structure.columns.length)throw new Error('平台结构参考缺表或字段声明重复：'+t.tableName);
  for(const spec of structure.columns){
@@ -94,13 +97,31 @@ for(const t of tables) {
  if(t.tableName==='yz_manager') {const p=columns.find(c=>c.configTableId===t.id&&c.columnName==='password');p.columnLength='255';}
 }
 function newTable(tableName,name,specs,pageId=null) {
- const t={id:id('table:'+tableName),name,tableName,yzProjectId:projectId,sortNo:tables.length*10,isFunctionTable:0,isView:0,isRongyu:1};tables.push(t);
+ const t={id:id('table:'+tableName),name,tableName,yzProjectId:projectId,sortNo:tables.filter(table=>table.id!==copyTableId).length*10,isFunctionTable:0,isView:0,isRongyu:1};tables.push(t);
  for(const [cn,label,type='string',nullable=true,len='255'] of [...standard,...specs])addColumn(t,cn,label,type,nullable,len);
  if(pageId){pages.push({id:pageId,name,configTableId:t.id,yzAdminTypeId:adminId,yzProjectId:projectId,sortNo:100,isNew:1,isSave:1,isDelete:1,pageSize:20,whereSql:'yz_project_id=@current_yz_project_id'});}
  return t;
 }
 const menuTable=newTable('config_menu','菜单',[['name','名称','string',false,'50'],['parent_menu_id','父菜单','int64'],['yz_project_id','项目','int64',false],['yz_admin_type_id','所属后台','int64',false],['kind','菜单类型','string',false,'30'],['config_page_id','目标页面','int64'],['config_custom_page_id','自定义页面','int64'],['navigate_url','页面地址','string',true,'500'],['icon_name','图标','string',true,'50'],['sort_no','排序','int32'],['is_hidden','隐藏','int32'],['is_show_count','数量角标','int32'],['visible_scheme','可见方案','string',true,'50']],'2200000000000099000');
 Object.assign(pages.find(p=>p.id==='2200000000000099000'),{isNew:0,isSave:0,isUpdate:0,isDelete:0});
+// 旧一级菜单选择页继续采用原单选列表模板，数据来自合并后同项目的一级目录。
+const copyMenuPage=input.configPages.find(p=>p.id===copyTableMenuPageId);
+const copyMenuField=columns.find(c=>c.id===copyTableMenuFieldId&&c.configTableId===copyTableId);
+if(!copyMenuPage||!copyMenuField)throw new Error('缺少原复制表菜单选择配置。');
+pages.push({...copyMenuPage,configTableId:menuTable.id,configTableName:menuTable.name,configTableTableName:menuTable.tableName,
+ yzAdminTypeId:adminId,isNew:0,isSave:0,isUpdate:0,isDelete:0,isNotGenerateDetailPage:1,
+ configFirstMenuId:undefined,configFirstMenuName:undefined});
+copyMenuField.joinTable=menuTable.tableName;
+copyMenuField.linkConfigTableId=menuTable.id;
+copyMenuField.linkConfigPageId=copyTableMenuPageId;
+for(const [oldId,columnName] of [
+ ['1670722131416223746','yz_project_id'],['1764267320265498625','yz_admin_type_id'],['1670722375038177282','name'],
+ ['1670722375289835521','sort_no'],['1670722375809929217','icon_name'],['1670722376132890626','is_hidden']]){
+ const old=input.configPageColumns.find(f=>f.configPageId===copyTableMenuPageId&&f.configColumnId===oldId);
+ const column=columns.find(c=>c.configTableId===menuTable.id&&c.columnName===columnName);
+ if(!old||!column)throw new Error('原复制表菜单候选字段缺失：'+columnName);
+ oldPageColumns.push({...old,configColumnId:column.id,isInEdit:0,sortNo:oldPageColumns.filter(f=>f.configPageId===copyTableMenuPageId).length*10});
+}
 for(const p of pages)if(['yz_role_permission','config_index','config_index_column'].includes(tables.find(t=>t.id===p.configTableId)?.tableName))Object.assign(p,{isNew:0,isSave:0,isUpdate:0,isDelete:0});
 menus.push({id:id('menu:workbench'),name:'菜单',parentMenuId:input.configFirstMenus[0].id,kind:'GENERATED_PAGE',configPageId:'2200000000000099000',yzAdminTypeId:adminId,yzProjectId:projectId,sortNo:35});
 newTable('sys_session','登录会话',[['account_id','账号','int64',false],['token_hash','令牌摘要','string',false,'64'],['expires_at','过期时间','datetime',false],['kind','授权类型','string',false,'20'],['grant_id','设备授权','int64'],['project_id','授权项目','int64']]);
@@ -157,6 +178,7 @@ for(const p of pages){
  if(p.whereSql && !/^[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId)(?:\s+and\s+[a-z_]+\s*=\s*@(?:current_yz_project_id|parent_id|parentId))*$/i.test(p.whereSql))p.whereSql='yz_project_id=@current_yz_project_id';
  for(const c of byTable.get(t.id)||[]){
   const old=oldFields.get(p.id+':'+c.id);
+  if(p.id===copyTableMenuPageId&&!old)continue;
   // 仅恢复原账号三凭据控件；后端固定协议只写新口令，绝不回显摘要或允许客户端盐。
   const managerCredential=t.id==='6031906809708544'&&p.id==='6031906822946816'&&['1679698326770069505','1679698328187744257','1679698328317767681'].includes(c.id);
   // 原后台类型密码是初始化配置输入；仅恢复原表/页/列/页字段，不泛化公开其它秘密列。
@@ -164,6 +186,7 @@ for(const p of pages){
   if(adminPassword&&(!old||old.id!=='1696799603148693507'||[old.defaultValue,old.initValue].some(value=>value!==undefined&&value!==null&&value!=='')))throw new Error('原初始化密码页面字段缺失、身份或空初值声明不符。');
   if(c.columnName==='id'||c.columnName==='delete_no'||(!managerCredential&&!adminPassword&&(c.columnName.includes('password')||c.columnName==='salt')))continue;
   const field={...old,id:old?.id||id('pagefield:'+p.id+':'+c.id),name:c.name,configPageId:p.id,configColumnId:c.id,columnName:c.columnName,yzProjectId:projectId,sortNo:Number(old?.sortNo||c.sortNo||0),isShow:old?.isShow??old?.isInGrid??1,isEdit:old?.isEdit??old?.isInEdit??(standard.some(s=>s[0]===c.columnName)?0:1),isRequired:old?.isRequired??old?.isMust??c.isDbNotNull};
+  if(c.id===copyTableMenuFieldId)delete field.controlDetail;
   if(managerCredential)restoredManagerFields.push(field);else if(adminPassword)restoredAdminFields.push(field);else pageColumns.push(field);
  }
 }
@@ -171,6 +194,22 @@ for(const p of pages){
 if(restoredAdminFields.length!==1)throw new Error('原后台初始化密码页面字段未完整恢复。');
 // 新恢复字段追加于原三个账号控件前，既有数组相对顺序及三项尾部保持。
 pageColumns.push(...restoredAdminFields,...restoredManagerFields);
+// 这些已经发布的自定义页权限字段只在专用工作台使用。重建复制表时保留原结构与固定标识。
+function preserveCustomPermissionColumn(tableName,columnName,fieldId,label,sortNo,anchor,logicalType,columnType) {
+ const table=tables.find(t=>t.tableName===tableName),index=columns.findIndex(c=>c.configTableId===table.id&&c.columnName===anchor);
+ const key='column:'+tableName+':'+columnName;
+ if(index<0||identifiers[key]!==undefined&&identifiers[key]!==fieldId||columns.some(c=>c.id===fieldId))throw new Error('已发布自定义页权限字段不一致：'+columnName);
+ identifiers[key]=fieldId;
+ const flag=logicalType==='int32';
+ const field={id:fieldId,configTableId:table.id,configTableName:table.name,columnName,name:label,yzProjectId:projectId,sortNo,
+  logicalType,columnType,isDbNotNull:flag?1:0,columnLength:'',defaultValue:flag?'0':''};
+ if(flag)field.controlKind='CheckBox';
+ columns.splice(index+1,0,field);
+}
+preserveCustomPermissionColumn('config_button','config_custom_page_id','2300000000013020001','自定义页面',85,'config_page_id','int64','bigint');
+const customActions=[['is_query','查看'],['is_new','新增'],['is_update','修改'],['is_delete','删除'],['is_export','导出']];
+customActions.forEach(([name,label],i)=>preserveCustomPermissionColumn('config_custom_page',name,'230000000001301000'+(i+1),
+ '可授予'+label,190+i*10,i===0?'delete_no':customActions[i-1][0],'int32','int'));
 const finalPageIds=new Set(pages.map(p=>p.id));
 menus=menus.filter(m=>!m.configPageId||finalPageIds.has(m.configPageId));
 menus=menus.map(m=>({...m,yzProjectId:projectId}));

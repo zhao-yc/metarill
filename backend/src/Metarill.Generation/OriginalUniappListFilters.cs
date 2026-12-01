@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Generation;
 
@@ -32,6 +33,16 @@ internal static partial class OriginalUniappListRenderer
             var focus = Flag(field.Extra, "isAutoFocus") ? "focus" : "";
             var value = Text(field.Extra, "queryDefaultValue");
             markup.Append("<uni-forms-item label='").Append(Html(column.Source.Name)).AppendLine("'>");
+            if (PlatformTableCopy.IsMenuPicker(table.Source, page.Source) && key is ("yzProjectId" or "yzAdminTypeId"))
+            {
+                var name = key + "Options";
+                var route = key == "yzProjectId" ? "/admin/custom/copy_table/menu_project_options" : "/admin/custom/copy_table/menu_admin_options";
+                markup.Append($"<zxz-uni-data-select v-model='filters.{key}' :localdata='{name}' filterable dataKey='name' dataValue='id' /></uni-forms-item>");
+                data.Append(name).Append(":[],");
+                optionFields.Add(name);
+                requests.Append($"that.originalOptionRequest({{url:{J(route)},data:{{parentId:that.parent_id}},method:'POST',sendSessionId:true,success(res){{if(res.code===200)that.{name}=res.data||[];}}}});");
+                continue;
+            }
             if (ControlRenderer.HasCheckboxArrayFilter(column))
             {
                 markup.AppendLine($"<uni-data-checkbox multiple v-model='filters.{key}' :localdata='{key}Range' /></uni-forms-item>");

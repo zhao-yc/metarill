@@ -17,6 +17,7 @@ internal static partial class OriginalUniappListRenderer
         var selection = kind == 2;
         var detail = table.Source.TableName + "_detail_" + page.Source.Id;
         var emitsDetail = OriginalDetailContext.EmitsPage(page.Source);
+        var menuPicker = PlatformTableCopy.IsMenuPicker(table.Source, page.Source);
         var canPopup = kind == 0 && emitsDetail;
         // 关闭详情时原普通列表仍可用，嵌入式编辑也依赖同一个详情文件。
         var listEdit = emitsDetail && Flag(page.Source.Extra, "isListEdit");
@@ -62,8 +63,8 @@ internal static partial class OriginalUniappListRenderer
             ["list_main"] = desktop,
             ["mobile_list"] = Template("original-list-mobile-" + layout + ".vue.tpl")
                 .Replace("##list_columns##", mobile, StringComparison.Ordinal)
-                .Replace("##row_clickable##", emitsDetail ? " clickable" : "", StringComparison.Ordinal)
-                .Replace("##row_detail_click##", emitsDetail ? " @click='toDetail(item.id)'" : "", StringComparison.Ordinal),
+                .Replace("##row_clickable##", emitsDetail || menuPicker ? " clickable" : "", StringComparison.Ordinal)
+                .Replace("##row_detail_click##", menuPicker ? " @click='selectThis(item)'" : emitsDetail ? " @click='toDetail(item.id)'" : "", StringComparison.Ordinal),
             ["multi_select_buttons"] = selection ? "<view class=\"multi-select-page-buttons\"><button size=\"mini\" @click=\"toggleSelectedOnly\">{{ showSelectedOnly ? '查看全部' : '仅看已选' }}</button><button type=\"primary\" size=\"mini\" @click=\"sureSelect\">选好了（{{ selectedList.length }}）</button><button size=\"mini\" @click=\"sureClose\">关闭</button></view>" : "",
             ["child_detail_popup"] = canPopup ? Popup(page, detail) : "",
             ["script_top"] = ScriptTop(model, table, page, detail, canPopup || listEdit, selection, child, filter.OptionFields, filter.RemoteOptions, filter.CheckboxOptions),
@@ -150,6 +151,12 @@ internal static partial class OriginalUniappListRenderer
     private static string Cell(GenerationModel model, TableModel table, PageModel page, ColumnModel column)
     {
         var kind = Effective(column.Source, Field(model, page, column), "controlKind", column.Source.ControlKind);
+        if (PlatformTableCopy.IsMenuPicker(table.Source, page.Source))
+        {
+            if (column.JsonName is "yzProjectId" or "yzAdminTypeId")
+                return "<text>{{$yzp.relationDisplayText(item." + column.JsonName[..^2] + "Name)}}</text>";
+            if (column.JsonName == "isHidden") kind = "CheckBox";
+        }
         var field = Field(model, page, column);
         if (kind == "FileLibrary") return ControlRenderer.FileLibraryMarkup(table, page, column, "item", false).Replace(":parent-id=\"parentId\"", ":parent-id=\"parent_id\"", StringComparison.Ordinal);
         if (kind == "CascadeTree") return "<text>{{item." + column.JsonName + "DisplayText}}</text>";

@@ -1,0 +1,131 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Metarill.Core.Metadata;
+using Metarill.Runtime.Persistence;
+
+namespace Metarill.Runtime.Compatibility;
+
+/// <summary>复制时按目标项目中的真实表、页和字段重映射关联标识，缺失或有歧义时阻断整笔复制。</summary>
+internal sealed class TableCopyReferences(MetadataCatalog source, MetadataCatalog target, long sourceTableId,
+    long newTableId, IReadOnlyDictionary<long, long> copiedColumns)
+{
+    private static readonly HashSet<string> TableKeys = new(StringComparer.OrdinalIgnoreCase)
+        { "tableId", "configTableId", "linkConfigTableId", "targetTableId" };
+    private static readonly HashSet<string> PageKeys = new(StringComparer.OrdinalIgnoreCase)
+        { "pageId", "configPageId", "linkConfigPageId", "targetPageId" };
+    private static readonly HashSet<string> ColumnKeys = new(StringComparer.OrdinalIgnoreCase)
+        { "columnId", "configColumnId", "combineSuperColumnId" };
+
+    /// <summary>显式关系及显示缓存一起更新。目标页必须实际归属同一个关联表。</summary>
+    internal void Rebind(Dictionary<string, object?> row, string tableKey, string tableNameKey, string pageKey, string pageNameKey)
+    {
+        var oldTable = SqlRowStore.Id(row, tableKey);
+        var oldPage = SqlRowStore.Id(row, pageKey);
+        PageMetadata? resolvedPage = null;
+        if (oldPage != 0)
+        {
+            var sourcePage = SourcePage(Text(oldPage));
+            if (oldTable != 0 && sourcePage.ConfigTableId != Text(oldTable))
+                throw new InvalidOperationException("复制的关系页和关联表不一致。");
+            resolvedPage = Page(Text(oldPage));
+            row[pageKey] = resolvedPage.Id;
+            row[pageNameKey] = resolvedPage.Name;
+        }
+        if (oldTable == 0) return;
+        var resolvedTable = Table(Text(oldTable));
+        if (resolvedPage is not null && resolvedPage.ConfigTableId != resolvedTable.Id)
+            throw new InvalidOperationException("目标关联页和关联表不一致。");
+        row[tableKey] = resolvedTable.Id;
+        row[tableNameKey] = resolvedTable.Name;
+    }
+
+    /// <summary>只重写原控件明确定义的标识属性，字符串常量、字段名、搜索条件及数组顺序保持原值。</summary>
+    internal string RebindControl(string detail)
+    {
+        var root = JsonNode.Parse(detail) as JsonObject ?? throw new InvalidOperationException("复制的控件配置必须为 JSON 对象。");
+        return Visit(root) ? root.ToJsonString() : detail;
+    }
+
+    /// <summary>兼容旧关系只写物理表名的配置，同名表仍必须已在目标项目登记。</summary>
+    internal void RequireTableName(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return;
+        var definition = RequireUnique(source.ConfigTables.Where(item => item.TableName == name), "源关系表 " + name);
+        _ = Table(definition.Id);
+    }
+
+    private bool Visit(JsonNode node)
+    {
+        var changed = false;
+        if (node is JsonArray array)
+        {
+            foreach (var child in array)
+                if (child is not null) changed |= Visit(child);
+        }
+        else if (node is JsonObject obj)
+        {
+            foreach (var item in obj.ToArray())
+            {
+                if (item.Value is null) continue;
+                if (item.Value is JsonObject or JsonArray)
+                {
+                    changed |= Visit(item.Value);
+                    continue;
+                }
+                if (item.Key.Equals("table", StringComparison.OrdinalIgnoreCase)
+                    || item.Key.Equals("tableName", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireTableName(item.Value.ToString());
+                    continue;
+                }
+                if (!TableKeys.Contains(item.Key) && !PageKeys.Contains(item.Key) && !ColumnKeys.Contains(item.Key)) continue;
+                var id = item.Value.ToString();
+                if (id is "" or "0") continue;
+                var found = TableKeys.Contains(item.Key) ? Table(id).Id : PageKeys.Contains(item.Key) ? Page(id).Id : Column(id);
+                if (found == id) continue;
+                obj[item.Key] = found;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private TableMetadata Table(string id)
+    {
+        var table = source.ConfigTables.SingleOrDefault(item => item.Id == id)
+            ?? throw new InvalidOperationException("源表字段引用了源项目以外的配置表。");
+        if (id == Text(sourceTableId)) return new TableMetadata { Id = Text(newTableId), Name = table.Name, TableName = table.TableName };
+        return RequireUnique(target.ConfigTables.Where(item => item.TableName == table.TableName), "关联表 " + table.TableName);
+    }
+
+    private PageMetadata SourcePage(string id) => source.ConfigPages.SingleOrDefault(item => item.Id == id)
+        ?? throw new InvalidOperationException("源表字段引用了源项目以外的配置页。");
+
+    private PageMetadata Page(string id)
+    {
+        var page = SourcePage(id);
+        var owner = Table(page.ConfigTableId);
+        var type = page.Extra.GetValueOrDefault("type").ToString();
+        return RequireUnique(target.ConfigPages.Where(item => item.ConfigTableId == owner.Id && item.Name == page.Name
+            && item.Extra.GetValueOrDefault("type").ToString() == type), "关联页 " + owner.TableName + "/" + page.Name);
+    }
+
+    private string Column(string id)
+    {
+        var column = source.ConfigColumns.SingleOrDefault(item => item.Id == id)
+            ?? throw new InvalidOperationException("源表字段引用了源项目以外的配置列。");
+        if (column.ConfigTableId == Text(sourceTableId)) return Text(copiedColumns[long.Parse(id, CultureInfo.InvariantCulture)]);
+        var owner = Table(column.ConfigTableId);
+        return RequireUnique(target.ConfigColumns.Where(item => item.ConfigTableId == owner.Id && item.ColumnName == column.ColumnName),
+            "关联字段 " + owner.TableName + "." + column.ColumnName).Id;
+    }
+
+    private static T RequireUnique<T>(IEnumerable<T> values, string description)
+    {
+        var matches = values.Take(2).ToArray();
+        if (matches.Length != 1) throw new InvalidOperationException("目标项目缺少唯一的" + description + "。");
+        return matches[0];
+    }
+
+    private static string Text(long value) => value.ToString(CultureInfo.InvariantCulture);
+}
