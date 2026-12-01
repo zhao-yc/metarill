@@ -11,6 +11,85 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class ProjectStoredMultiConditionTests
 {
+    /// <summary>主键显示仍要由联接字典验证每个选择值，不需要名称副本。</summary>
+    [Theory]
+    [InlineData(0, false, "")]
+    [InlineData(1, true, "")]
+    [InlineData(0, true, "route")]
+    [InlineData(0, true, "form")]
+    [InlineData(1, true, "form")]
+    public async Task Project_checkbox_id_display_keeps_published_join_scope(int mode, bool account, string parentScope)
+    {
+        const string application = "Example.ProjectCheckboxId";
+        var catalog = Catalog(mode, checkbox: true, account, storedFilter: true, parentScope, controlForm: true,
+            targetStorage: 0);
+        var source = catalog.ConfigColumns.Single(column => column.Id == "25");
+        source.ControlDetail = JsonSerializer.Serialize(new { tableId = "3", pageId = "301", nameField = "id",
+            whereSql = "segment=@formParameters.segment AND company_name LIKE '可见%'" });
+        catalog.ConfigColumns.RemoveAll(column => column.Id == "27");
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "27");
+
+        var model = GenerationModel.Create(catalog, application);
+        var table = model.Tables.Single(item => item.Source.Id == "2");
+        var page = table.Pages.Single(item => item.Source.Id == "201");
+        var column = table.Columns.Single(item => item.Source.Id == "25");
+        var choice = DatabaseCheckboxCompilation.Resolve(model, table, page, column);
+        Assert.True(choice.Definition is not null, choice.Reason);
+        Assert.True(choice.Definition!.Name.IsId);
+        Assert.Null(choice.Definition.Names);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-project-checkbox-id");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, generated, application);
+            var code = await File.ReadAllTextAsync(Path.Combine(generated, "Services/ProjectStoredMultiSourceService.g.cs"));
+            Assert.Contains("DerivedCheckboxPlan201_25.BindAccount(actor)", code);
+            Assert.Contains("CheckboxOptions201_25Async", code);
+            Assert.Contains("ValidateCheckbox201_25Async", code);
+            Assert.Contains("if(matchName)filters.Add(new(\"id\",FixedReadComparison.Equal,name))", code);
+            Assert.Contains("[\"formParameters.segment\"]=entity.Segment", code);
+            Assert.Contains("row.Name.ToString(CultureInfo.InvariantCulture)", code);
+            Assert.Contains("ImportCheckbox201_25Async", code);
+            Assert.Contains("Export201Async", code);
+            if (mode == 0)
+            {
+                Assert.Contains("name=DatabaseCheckboxValue.ReadId(item)", code);
+                Assert.Contains("ExportCheckbox201_25Async", code);
+                Assert.Contains("names[id].ToString(CultureInfo.InvariantCulture)", code);
+            }
+            else
+                Assert.Contains("DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))", code);
+            Assert.DoesNotContain("entity.TargetNames=", code);
+
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service = assembly.GetType(application + ".Generated.Services.ProjectStoredMultiSourceService", true)!;
+            var plan = Assert.IsType<NonRedundantReadPlan>(service.GetField("DerivedCheckboxPlan201_25",
+                BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+            Assert.Equal(account, plan.RequiresAccount);
+            Assert.Equal("int64", plan.OutputTypes["id"]);
+            var actor = new RuntimeActor(7, "测试账号", false, catalog.YzProjectId, "5");
+            if (account)
+                Assert.Throws<UnauthorizedAccessException>(() => plan.BindAccount(actor));
+            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            var mysql = plan.GetType().GetProperty("MySql", hidden)!.GetValue(plan.BindAccount(actor with { StoreId = 13 }))!;
+            var scope = Assert.IsType<string>(mysql.GetType().GetProperty("Scope", hidden)!.GetValue(mysql));
+            Assert.Contains("LIKE @", scope);
+            Assert.DoesNotContain("`company_name`", scope);
+            Assert.Equal(account, scope.Contains(".`store_id`", StringComparison.Ordinal));
+            if (mode == 0 && parentScope == "form")
+            {
+                var packaged = Path.Combine(directory, "full");
+                new ApplicationPackager().Create(catalog, packaged, application, NonRedundantApplicationFixture.Root());
+                foreach (var operation in new[] { "restore", "build" })
+                    await NonRedundantApplicationFixture.BuildAsync(packaged, operation);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>实际联接字段同时限定原候选、Excel、回显和名称回填。</summary>
     [Theory]
     [InlineData(0, false, "")]

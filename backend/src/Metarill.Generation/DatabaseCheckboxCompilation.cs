@@ -727,6 +727,8 @@ internal static class DatabaseCheckboxCompilation
         foreach(var relation in definitions.GroupBy(item=>item.Definition.Source.Source.Id))
         {
             var actual=relation.Select(item=>item.Definition).ToList();
+            // 主键显示的关系只存选择值，无需编译各页名称副本的范围。
+            if(actual.All(definition=>definition.Names is null))continue;
             var alternate=relation.FirstOrDefault(item=>item.Definition.UsesNameOverride);
             if(alternate.Definition is null)alternate=relation.FirstOrDefault(item=>item.Definition.ProjectFormScope||item.Definition.HasProjectJoinedScope);
             string? fixedPage=null;
