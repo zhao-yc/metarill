@@ -355,8 +355,7 @@ internal static partial class NonRedundantReadCompilation
         if(source.Source.ControlKind is not ("List" or "SelectPage")||table.Source.IsRongyu!=0||
             (table.IsGlobal||target.IsGlobal)&&(source.Source.ControlKind!="SelectPage"||!target.IsGlobal)||
             source.IsSystem||!Physical(model,table,source)||ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id||
-            !(NameShape(name)||source.Source.ControlKind=="SelectPage"&&
-                SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
+            !(NameShape(name)||SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
             return null;
         var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
         if(baseline is null||baseline==name||!NameShape(baseline))return null;

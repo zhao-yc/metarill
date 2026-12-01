@@ -336,6 +336,27 @@ public static class ProjectScopedSingleRelationTarget
         MultiValueLabel.IsTyped(display.LogicalType)&&
         HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowScalar:true);
 
+    /// <summary>原下拉的页级标量须来自同一外键实际发布的字典，名称属性沿用表级文本。</summary>
+    public static bool HasRealtimeListScalar(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)
+    {
+        if(foreign.ControlKind!="List"||display.ColumnName=="id"||!MultiValueLabel.IsTyped(display.LogicalType)||
+            !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(item=>item.Id==sourcePage.Id),sourcePage)||
+            NestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:true)?.Page.Id!=page.Id)
+            return false;
+        using var definition=Definition(foreign);
+        using var overlay=PageDetail(catalog,sourcePage,foreign);
+        var original=NameField(definition.RootElement);
+        if(overlay is null||Value(overlay.RootElement,"nameField")!=display.ColumnName||original==display.ColumnName||
+            !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==display.Id&&
+                (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
+            return false;
+        var storage=MetadataStoragePolicy.ForTable(catalog,target);
+        return catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==original&&
+                column.LogicalType=="string"&&GlobalPhysicalRelationValue.IsScalar(storage,target,column))&&
+            (GlobalPhysicalRelationValue.IsScalar(storage,target,display)||MultiNameStorageColumns.IsDerivedScalarLabel(target,display,storage));
+    }
+
     private static bool HasRealtimeSelectionOverride(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
         ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display,bool allowScalar)
     {

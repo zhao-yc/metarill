@@ -35,7 +35,8 @@ public sealed class NonRedundantGeneratedReadTests
     [InlineData(null)]
     [InlineData("customer.name")]
     [InlineData("customer_id.name")]
-    public async Task Page_list_label_override_retains_original_auxiliary_and_excel_contract(string? displayPath)
+    public async Task Page_list_label_override_retains_original_auxiliary_and_excel_contract(string? displayPath,
+        string labelType="string",bool linkedLabel=false,bool append=false)
     {
         var root = Path.Combine(Path.GetTempPath(), "metarill-list-label-override", Guid.NewGuid().ToString("N"));
         var catalog = NonRedundantGeneratedFixture.Catalog("mt_page_label");
@@ -63,8 +64,8 @@ public sealed class NonRedundantGeneratedReadTests
         source.Extra["importMethod"] = JsonSerializer.SerializeToElement("append");
         var copy = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(source))!;
         copy.Id = "104";
-        copy.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
-        copy.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        copy.Extra["exportMethod"] = JsonSerializer.SerializeToElement(append?"list":"edit");
+        copy.Extra["importMethod"] = JsonSerializer.SerializeToElement(append?"OnlyNew":"OverWriteByFirstColumn");
         catalog.ConfigPages.Add(copy);
         foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == source.Id).ToArray())
         {
@@ -78,10 +79,29 @@ public sealed class NonRedundantGeneratedReadTests
         alias.Id = "28";
         alias.ColumnName = "short_name";
         alias.Name = "简称";
+        alias.LogicalType = labelType;
         catalog.ConfigColumns.Add(alias);
+        if(linkedLabel)AddProjectShortNameLink(catalog,storedTerminal:false,labelType);
         catalog.ConfigPageColumns.Add(new() { Id = "20128", ConfigPageId = "201", ConfigColumnId = "28", IsShow = 1 });
+        var explicitPage=labelType=="decimal";
+        if(explicitPage)
+        {
+            var alternate=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(catalog.ConfigPages.Single(page=>page.Id=="201")))!;
+            alternate.Id="202";
+            alternate.WhereSql="amount >= 7";
+            catalog.ConfigPages.Add(alternate);
+            foreach(var field in catalog.ConfigPageColumns.Where(item=>item.ConfigPageId=="201").ToArray())
+            {
+                var mapping=JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+                mapping.Id="202"+mapping.ConfigColumnId;
+                mapping.ConfigPageId=alternate.Id;
+                catalog.ConfigPageColumns.Add(mapping);
+            }
+        }
         catalog.ConfigPageColumns.Single(field => field.ConfigPageId == copy.Id && field.ConfigColumnId == "15")
-            .Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""");
+            .Extra["controlDetail"] = JsonSerializer.SerializeToElement(explicitPage
+                ?"""{"pageId":"202","nameField":"short_name"}"""
+                :"""{"nameField":"short_name"}""");
         NonRedundantGeneratedFixture.EnableImports(catalog);
         copy.IsImport = 1;
         try
@@ -91,7 +111,7 @@ public sealed class NonRedundantGeneratedReadTests
             Assert.NotEmpty(result.GeneratedFiles);
             var service = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtPageLabelOrderService.g.cs"));
             Assert.Contains("DisplayNameColumnId=\"28\"", service);
-            Assert.Contains("entity.ShortName", service);
+            Assert.Contains(labelType=="string"?"entity.ShortName":"DerivedOptionsPlan104_15", service);
             foreach (var pageId in new[] { "101", "104" })
             {
                 var vo = await File.ReadAllTextAsync(Path.Combine(generated, $"VOs/MtPageLabelOrderPage{pageId}Vo.g.cs"));
@@ -104,8 +124,112 @@ public sealed class NonRedundantGeneratedReadTests
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
             var serviceType = assembly.GetType("Example.PageLabel.Generated.Services.MtPageLabelOrderService", true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(serviceType.TypeHandle);
+            if(explicitPage)
+            {
+                foreach(var record in catalog.ConfigTables.Cast<MetadataRecord>().Concat(catalog.ConfigColumns)
+                    .Concat(catalog.ConfigPages).Concat(catalog.ConfigPageColumns))record.YzProjectId=catalog.YzProjectId;
+                catalog.ConfigMenus.Add(new(){Id="901",YzProjectId=catalog.YzProjectId,YzAdminTypeId="5",
+                    Name="页级标量下拉",Kind="GENERATED_PAGE",ConfigPageId="104"});
+                var app=Path.Combine(root,"application");
+                var pack=new ApplicationPackager().Create(catalog,app,"Example.PageLabel",NonRedundantApplicationFixture.Root());
+                Assert.Equal(ApplicationPackageMode.FullApplication,pack.Mode);
+                foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(app,operation);
+            }
+            if(labelType!="string")
+                AssertScalarListOverride(catalog,serviceType,service,labelType,linkedLabel,explicitPage);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    /// <summary>原下拉可以按页使用物理或联接标量，并保留表级名称的响应字段。</summary>
+    [Theory]
+    [InlineData(null,"int32",false)]
+    [InlineData("customer.name","int64",true)]
+    [InlineData("customer_id.name","decimal",true)]
+    [InlineData(null,"bool",false)]
+    [InlineData(null,"double",false)]
+    [InlineData("customer.name","datetime",true)]
+    [InlineData(null,"date",false)]
+    [InlineData("customer_id.name","time",true)]
+    public Task Page_list_scalar_override_retains_original_auxiliary_and_excel_contract(
+        string? displayPath,string labelType,bool linkedLabel) =>
+        Page_list_label_override_retains_original_auxiliary_and_excel_contract(displayPath,labelType,linkedLabel);
+
+    /// <summary>页级布尔名称也随原追加导入和列表导出启用，false 保留为可查询名称。</summary>
+    [Fact]
+    public Task Page_list_scalar_override_retains_append_and_list_export() =>
+        Page_list_label_override_retains_original_auxiliary_and_excel_contract(null,"bool",append:true);
+
+    /// <summary>加载两页读取计划和固定候选，验证实际原字段、类型以及目标发布范围。</summary>
+    private static void AssertScalarListOverride(MetadataCatalog catalog,Type serviceType,string service,string labelType,bool linkedLabel,bool explicitPage)
+    {
+        const BindingFlags statics=BindingFlags.NonPublic|BindingFlags.Static;
+        const BindingFlags instance=BindingFlags.NonPublic|BindingFlags.Instance;
+        var baseline=Plan("ReadPlan101");
+        var current=Plan("ReadPlan104");
+        Assert.Equal("string",baseline.OutputTypes["customer_name"]);
+        Assert.Equal("string",current.OutputTypes["customer_name"]);
+        Assert.Contains("`name`",Expressions(baseline)["customer_name"]);
+        var expression=Expressions(current)["customer_name"];
+        Assert.Contains(linkedLabel?"`reference_code`":"`short_name`",expression);
+        Assert.Contains(labelType=="bool"?"THEN 'true' ELSE 'false'":" AS CHAR)",expression);
+        var candidate=Plan("DerivedOptionsPlan104_15");
+        Assert.Equal(labelType,candidate.OutputTypes["short_name"]);
+        Assert.Contains("DerivedOptionsRows104_15Async",service);
+        Assert.Contains("ImportRelation104_15Async",service);
+        Assert.Contains("Export104Async",service);
+        Assert.Contains("Export101Async",service);
+        Assert.Matches("""scope\.Filters\.Add\(new\("short_name",\s*FixedReadComparison\.Equal,\s*key\)\)""",service);
+        Assert.Contains(labelType is "int32" or "int64"?"FixedReadComparison.IntegerLabelContains":"FixedReadComparison.TypedLabelContains",service);
+        var label=ScalarLabelExample(labelType);
+        object value=labelType switch
+        {
+            "int32"=>int.MaxValue, "int64"=>9007199254740993L, _=>MultiValueLabel.Parse(labelType,label)
+        };
+        var option=serviceType.GetMethod("ReadDerivedOption104_15",statics)!.Invoke(null,
+            [new Dictionary<string,object?> {["id"]=9007199254740995L,["short_name"]=value}])!;
+        var wire=JsonSerializer.SerializeToElement(option,option.GetType(),Metarill.Runtime.JsonDefaults.Options);
+        Assert.Equal("9007199254740995",wire.GetProperty("id").GetString());
+        Assert.Equal(label,wire.GetProperty("name").GetString());
+        if(explicitPage)
+        {
+            var sql=candidate.GetType().GetProperty("MySql",instance)!.GetValue(candidate)!;
+            var constants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(sql.GetType().GetField("constants",instance)!.GetValue(sql));
+            Assert.Contains("停用品牌",constants.Values);
+            var pageCondition=Assert.IsType<Metarill.Data.Queries.FixedConditionSqlPlan>(
+                serviceType.GetField("OptionsPageCondition104_15",statics)!.GetValue(null));
+            var columns=Expressions(candidate);
+            var rendered=pageCondition.GetType().GetMethod("RenderConstants",instance)!.Invoke(pageCondition,
+                [new MySqlDatabaseProvider(),"options",new Func<string,string>(name=>columns[name])])!;
+            var parameters=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                rendered.GetType().GetProperty("Parameters")!.GetValue(rendered));
+            Assert.Equal(7m,Assert.Single(parameters.Values));
+            Assert.Contains("condition=OptionsPageCondition104_15",service);
+            var businessSql=current.GetType().GetProperty("MySql",instance)!.GetValue(current)!;
+            var businessConstants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
+                businessSql.GetType().GetField("constants",instance)!.GetValue(businessSql));
+            Assert.Contains(7m,businessConstants.Values);
+        }
+
+        var model=GenerationModel.Create(catalog,"Example.PageLabel");
+        var table=model.Tables.Single(item=>item.Source.Id=="1");
+        var page=table.Pages.Single(item=>item.Source.Id=="104");
+        var scope=Assert.Single(NonRedundantReadCompilation.ProjectSingleTargets(model,table,page,["customer_name"]),item=>item.ColumnId=="15");
+        Assert.Equal(explicitPage?"202":"201",scope.PageId);
+        Assert.Equal("104",scope.SourcePageId);
+        Assert.Throws<InvalidOperationException>(()=>NonRedundantReadCompilation.CompilePage(model,table,["customer_name"],[],[],
+            [scope with {SourcePageId="101"}],[]));
+        var field=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId==scope.PageId&&item.ConfigColumnId=="28");
+        field.IsShow=field.IsEdit=0;
+        Assert.Throws<InvalidOperationException>(()=>NonRedundantReadCompilation.CompilePage(model,table,["customer_name"],[],[],[scope],[]));
+
+        Metarill.Data.Queries.NonRedundantReadPlan Plan(string name)=>
+            Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(serviceType.GetField(name,statics)!.GetValue(null));
+        static IReadOnlyDictionary<string,string> Expressions(Metarill.Data.Queries.NonRedundantReadPlan plan)
+        {
+            var sql=plan.GetType().GetProperty("MySql",instance)!.GetValue(plan)!;
+            return Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(sql.GetType().GetProperty("Expressions",instance)!.GetValue(sql));
+        }
     }
 
     /// <summary>页面可用同项目字典发布的整数编号作为原单选名称。</summary>
@@ -366,12 +490,7 @@ public sealed class NonRedundantGeneratedReadTests
     /// <summary>执行生成控制器的标签回执，逐字核对精确文本、空值和未使用列的边界。</summary>
     private static void AssertScalarSelectionReceipt(GenerationModel model,PageModel page,Type vo,string type)
     {
-        var label=type switch
-        {
-            "bool"=>"false", "decimal"=>"9007199254740993.12345678", "double"=>"1e-8", "date"=>"2026-11-20",
-            "datetime"=>"2026-11-20 12:23:34.123456", "time"=>"-100:02:03.123456",
-            _=>throw new ArgumentException("测试使用的选择标签类型无效。",nameof(type))
-        };
+        var label=ScalarLabelExample(type);
         var rows=Array.CreateInstance(vo,2);
         const long recordId=9007199254740995;
         for(var index=0;index<rows.Length;index++)
@@ -387,6 +506,14 @@ public sealed class NonRedundantGeneratedReadTests
         Assert.Equal(new KeyValuePair<string,string?>("shortName",label),Assert.Single(byId["9007199254740995"]));
         Assert.Equal(new KeyValuePair<string,string?>("shortName",null),Assert.Single(byId["9007199254740996"]));
     }
+
+    /// <summary>用覆盖实际精度边界的标量检查各选择回执。</summary>
+    private static string ScalarLabelExample(string type)=>type switch
+    {
+        "int32"=>"2147483647", "int64"=>"9007199254740993", "bool"=>"false", "decimal"=>"9007199254740993.12345678",
+        "double"=>"1e-8", "date"=>"2026-11-20", "datetime"=>"2026-11-20 12:23:34.123456", "time"=>"-100:02:03.123456",
+        _=>throw new ArgumentException("测试使用的选择标签类型无效。",nameof(type))
+    };
 
     /// <summary>原单选用 ID 显示时，原筛选和 Excel 使用物理外键并保留独立目标父范围。</summary>
     [Theory]

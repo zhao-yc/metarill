@@ -1571,8 +1571,10 @@ public static partial class MySqlNonRedundantReadCompiler
                     else if(scalar)
                     {
                         if(SingleSourcePage(owner!,table,foreign) is not {} sourcePage||
-                            !ProjectScopedSingleRelationTarget.HasRealtimeSelectionScalar(catalog,table,sourcePage,foreign,target,page,column))
-                            throw new InvalidOperationException("项目内单选名称与实际发布页的可读列不一致。");
+                            !(foreign.ControlKind=="List"
+                                ?ProjectScopedSingleRelationTarget.HasRealtimeListScalar(catalog,table,sourcePage,foreign,target,page,column)
+                                :ProjectScopedSingleRelationTarget.HasRealtimeSelectionScalar(catalog,table,sourcePage,foreign,target,page,column)))
+                            throw new InvalidOperationException("项目内关系名称与实际发布页的可读列不一致。");
                     }
                     else if(!storage[target.Id].IsPhysical(column)||target.IsRongyu==0&&
                         binding.SourcePageId is not null&&foreign.ControlKind=="SelectPage")
