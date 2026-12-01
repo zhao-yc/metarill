@@ -88,8 +88,8 @@ public sealed partial class ConfigurationMetadataMcpTools
         }
     }
 
-    private static CallToolResult Failure(string code, string message, string recovery, string? traceId = null) =>
-        Response(new { ok = false, error = new { code, message, retryable = false, outcome = "not_applied", recovery, traceId = traceId ?? Guid.NewGuid().ToString("D") } }, true);
+    private static CallToolResult Failure(string code, string message, string recovery, string? traceId = null, string outcome = "not_applied") =>
+        Response(new { ok = false, error = new { code, message, retryable = false, outcome, recovery, traceId = traceId ?? Guid.NewGuid().ToString("D") } }, true);
 
     private static CallToolResult Response(object data, bool error = false) =>
         new() { IsError = error, Content = [new TextContentBlock { Text = JsonSerializer.Serialize(data, JsonDefaults.Options) }] };

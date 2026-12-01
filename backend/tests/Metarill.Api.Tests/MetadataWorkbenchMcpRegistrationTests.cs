@@ -50,7 +50,21 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                 Assert.Equal(argument.Length==0?Array.Empty<string>():new[]{argument},properties.EnumerateObject().Select(item=>item.Name));
                 if(argument.Length>0)Assert.Equal("string",properties.GetProperty(argument).GetProperty("type").GetString());
             }
-            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys))
+            var tableWriteTools=new Dictionary<string,string[]>
+            {
+                ["createTableConfig"]=["projectId","name","tableName","firstMenuId","isFunctionTable","isView","isRongyu","yzAdminTypeId"],
+                ["updateTableConfig"]=["tableId","name","tableName","firstMenuId","isFunctionTable","isView","isRongyu","yzAdminTypeId"],
+                ["deleteTableConfig"]=["tableId"]
+            };
+            foreach(var (name,arguments) in tableWriteTools)
+            {
+                var tool=Assert.Single(tools,tool=>tool.Name==name);
+                Assert.False(tool.Annotations?.ReadOnlyHint==true);
+                Assert.Equal(arguments.Order(StringComparer.Ordinal),tool.InputSchema.GetProperty("properties").EnumerateObject()
+                    .Select(item=>item.Name).Order(StringComparer.Ordinal));
+                if(name=="deleteTableConfig")Assert.True(tool.Annotations?.DestructiveHint);
+            }
+            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys))
             {
                 using var result=await client.PostAsJsonAsync("/api/mcp",new{jsonrpc="2.0",id=1,method="tools/call",@params=new{name,arguments=new{}}});
                 Assert.Equal(HttpStatusCode.Unauthorized,result.StatusCode);

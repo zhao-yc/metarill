@@ -6,9 +6,13 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Metarill.Api.Mcp;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Platform.Generated.Mappers;
+using Metarill.Platform.Generated.Services;
 using Metarill.Runtime.Menus;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
@@ -140,6 +144,88 @@ public sealed class ConfigurationMetadataMcpTests
 
     private static JsonElement One(JsonElement list) => Assert.Single(list.GetProperty("items").EnumerateArray());
 
+    [Fact]
+    public async Task Original_table_write_tools_enter_the_actual_generated_transaction_with_scoped_requests()
+    {
+        using var fixture = new ReadFixture();
+        var auth = fixture.Authorization;
+        var probe = new TableWriteProbe();
+        var service = fixture.TableService(probe);
+        var token = CancellationToken.None;
+
+        Forbidden(await ConfigurationMetadataMcpTools.CreateTableConfig(Id(Project + 1), "合成表", "fixture_table", service, auth, Logger, token));
+        Error("YZP_INVALID_ARGUMENT", await ConfigurationMetadataMcpTools.CreateTableConfig(Id(Project), "合成表", "invalid name", service, auth, Logger, token));
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.CreateTableConfig(Id(Project), "合成表", "fixture_table",
+            service, auth, Logger, token, firstMenuId: Id(Menu)));
+        fixture.Context.Items[typeof(AuthenticatedIdentity)] = fixture.Identity with { GrantId = 5 };
+        Forbidden(await ConfigurationMetadataMcpTools.DeleteTableConfig(Id(Table), service, auth, Logger, token));
+        fixture.Context.Items[typeof(AuthenticatedIdentity)] = fixture.Identity with { SessionId = 0 };
+        Error("YZP_UNAUTHENTICATED", await ConfigurationMetadataMcpTools.UpdateTableConfig(Id(Table), service, auth, Logger, token, name: "改名"));
+        Assert.Empty(probe.Preparations);
+        fixture.Context.Items[typeof(AuthenticatedIdentity)] = fixture.Identity;
+
+        // 使用生成服务本身进行参数绑定和首次保存归一化，在首次物理写入前由夹具停止。
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.CreateTableConfig(Id(Project), "合成表", "fixture_table", service, auth, Logger, token));
+        var creation = Assert.Single(probe.Writes);
+        Assert.Equal("fixture_table", creation.ScopeValues["table_name"]);
+        Assert.Equal(Project, creation.ScopeValues["yz_project_id"]);
+        Assert.Equal(1, creation.ScopeValues["is_rongyu"]);
+        Assert.DoesNotContain("is_rongyu", creation.SubmittedFields);
+
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.CreateTableConfig(Id(Project), "合成表", "fixture_sparse",
+            service, auth, Logger, token, isRongyu: 0));
+        var sparse = probe.Writes[1];
+        Assert.Equal(0, sparse.ScopeValues["is_rongyu"]);
+        Assert.Contains("is_rongyu", sparse.SubmittedFields);
+
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.UpdateTableConfig(Id(Table), service, auth, Logger, token, name: "改名"));
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.DeleteTableConfig(Id(Table), service, auth, Logger, token));
+        Assert.Equal(new[] { RecordMutationOperation.Create, RecordMutationOperation.Create, RecordMutationOperation.Update, RecordMutationOperation.Delete },
+            probe.Preparations.Select(item => item.Operation));
+        Assert.Equal(Table, probe.Preparations[2].TargetId);
+        Assert.Equal(Table, probe.Preparations[3].TargetId);
+        Assert.All(probe.Preparations, item =>
+        {
+            Assert.Equal("6191083005411328", item.PageId);
+            Assert.Equal("config_table", item.TableName);
+            Assert.Equal(fixture.Identity.Actor, item.Actor);
+        });
+        probe.ForceUnknown = true;
+        var unknown = await ConfigurationMetadataMcpTools.UpdateTableConfig(Id(Table), service, auth, Logger, token, name: "改名");
+        Error("YZP_RESULT_UNKNOWN", unknown);
+        var content = Assert.Single(unknown.Content.OfType<TextContentBlock>()).Text;
+        var error = JsonSerializer.Deserialize<JsonElement>(content).GetProperty("error");
+        Assert.Equal("unknown", error.GetProperty("outcome").GetString());
+        Assert.Equal("read_back_before_retry", error.GetProperty("recovery").GetString());
+        Assert.DoesNotContain("fixture-internal-write-message", content);
+        Assert.Equal(0, fixture.Provider.Reads);
+    }
+
+    /// <summary>检验生成服务的真实准备及合并输入，夹具在读目标或写数据库前终止。</summary>
+    private sealed class TableWriteProbe : IRecordMutationGuard
+    {
+        public List<RecordMutationPreparation> Preparations { get; } = [];
+        public List<RecordMutationValidation> Writes { get; } = [];
+        public bool ForceUnknown { get; set; }
+
+        public Task BeforeMutationAsync(RecordMutationPreparation preparation, CancellationToken token = default)
+        {
+            Assert.NotNull(preparation.Transaction);
+            Preparations.Add(preparation);
+            if (ForceUnknown) throw new InvalidOperationException("fixture-internal-write-message");
+            if (preparation.Operation != RecordMutationOperation.Create)
+                throw new BusinessRuleException("测试已观察目标标识。");
+            return Task.CompletedTask;
+        }
+
+        public Task BeforeWriteAsync(RecordMutationValidation validation, CancellationToken token = default)
+        {
+            Assert.Same(Preparations[^1].Transaction, validation.Transaction);
+            Writes.Add(validation);
+            throw new BusinessRuleException("测试已观察提交字段。");
+        }
+    }
+
     private static JsonElement Success(CallToolResult reply)
     {
         var text = Assert.Single(reply.Content.OfType<TextContentBlock>()).Text;
@@ -183,6 +269,9 @@ public sealed class ConfigurationMetadataMcpTests
         }
 
         public void Dispose() => session.Dispose();
+
+        public ConfigTableService TableService(IRecordMutationGuard guard) =>
+            new(session, new ConfigTableMapper(session), new SnowflakeIdGenerator(1), [], [guard], Authorization);
     }
 
     /// <summary>沿测试当前仓库查找平台源目录，确保投影字段实际存在。</summary>
