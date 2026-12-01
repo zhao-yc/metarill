@@ -175,8 +175,12 @@ public sealed partial class LocalGenerationUpdater
         if (candidate)
         {
             // 候选必须满足完整前端能力合同；旧目标只读归属验证不反向强加新能力门禁。
-            if(management is null)new FrontendPackager().Validate(metadata);
+            if(management is null)new FrontendPackager().ValidateForLocalRequest(metadata);
             var model = management is null?GenerationModel.Create(metadata, package.RootNamespace):FrontendPackager.ValidateSecurityManagement(management.Module,package.RootNamespace);
+            foreach (var control in FrontendPackager.ConfiguredCustomControls(model).DistinctBy(control => control.Path))
+                if (frontend.CustomFiles?.Contains(control.Path, StringComparer.Ordinal) != true ||
+                    ReadBytes(root, "frontend/" + control.Path).Length == 0)
+                    throw new InvalidOperationException("候选缺少自定义控件的手写源码归属：" + control.Tag);
             var rendered = BackendRenderer.Render(model).Concat(UniappRenderer.Render(model)).Concat(TrustedSecurityWorkbenchRenderer.Frontend(model)).Concat(WriteSchemaRenderer.Render(model)).ToArray();
             var expected = rendered.Where(file => !file.Handwritten).Select(file => new UpdateEntry(file.Path, Hash(System.Text.Encoding.UTF8.GetBytes(file.Content.Replace("\r\n", "\n").Replace("\r", "\n"))))).ToArray();
             if (!SameEntries(expected, generated.Files)) throw new InvalidOperationException("候选生成器输出与当前CLI不兼容，请使用对应版本重新导出。");
@@ -227,9 +231,7 @@ public sealed partial class LocalGenerationUpdater
     private static void ValidateFrontend(PackageSnapshot package)
     {
         var known = package.Frontend.Files.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
-        using var dependencies = JsonDocument.Parse(ReadBytes(package.Root, "frontend/package.json"));
-        var externals = dependencies.RootElement.GetProperty("dependencies").EnumerateObject().Select(property => property.Name).Concat(["vue", "@dcloudio/uni-i18n"]).ToHashSet(StringComparer.Ordinal);
-        ValidateFrontendImports(known,externals,path=>ReadBytes(package.Root,"frontend/"+path));
+        ValidateFrontendImports(known, FrontendExternalDependencies(package), path => ReadBytes(package.Root, "frontend/" + path));
         using var routes = JsonDocument.Parse(ReadBytes(package.Root, "frontend/pages.json")); var registered = new HashSet<string>(StringComparer.Ordinal);
         foreach (var route in routes.RootElement.GetProperty("pages").EnumerateArray())
         { var path = route.GetProperty("path").GetString()!; ValidateRelative(path); if (!registered.Add(path) || !known.Contains(path + ".vue")) throw new InvalidOperationException("候选路由重复或缺少页面：" + path); }
@@ -241,9 +243,15 @@ public sealed partial class LocalGenerationUpdater
                 throw new InvalidOperationException("候选漏注册自定义菜单页面：" + menu.Id);
     }
 
-    /// <summary>同时检查完整候选和首次打包选入的手写资源，静态检查不执行业务源码。</summary>
+    private static string[] FrontendExternalDependencies(PackageSnapshot package)
+    {
+        using var dependencies = JsonDocument.Parse(ReadBytes(package.Root, "frontend/package.json"));
+        return dependencies.RootElement.GetProperty("dependencies").EnumerateObject().Select(property => property.Name).ToArray();
+    }
+
+    /// <summary>同时检查完整候选和首次打包选入的手写资源，供单页更新复用实际静态依赖。</summary>
     internal static void ValidateFrontendImports(IEnumerable<string> files, IEnumerable<string> dependencies, Func<string,byte[]> read,
-        IEnumerable<string>? review=null)
+        IEnumerable<string>? review=null, Action<string>? resolvedImport=null)
     {
         var known=files.ToHashSet(StringComparer.Ordinal);
         var externals=dependencies.Concat(["vue","@dcloudio/uni-i18n"]).ToHashSet(StringComparer.Ordinal);
@@ -257,7 +265,9 @@ public sealed partial class LocalGenerationUpdater
                 { if (externals.Contains(name) || path.StartsWith("scripts/", StringComparison.Ordinal) && name.StartsWith("node:", StringComparison.Ordinal)) continue; throw new InvalidOperationException("候选包含未声明外部模块：" + name); }
                 var resolved = name.StartsWith("@/", StringComparison.Ordinal) ? name[2..] : Path.GetRelativePath("/", Path.GetFullPath(Path.Combine("/", Path.GetDirectoryName(path)!.Replace('\\', '/'), name))).Replace('\\', '/');
                 ValidateRelative(resolved);
-                if (!new[] { resolved, resolved + ".js", resolved + ".mjs", resolved + ".ts", resolved + ".vue", resolved + ".json", resolved + ".scss", resolved + ".sass", resolved + ".less", resolved + ".css", resolved + "/index.js", resolved + "/index.ts" }.Any(known.Contains)) throw new InvalidOperationException("候选缺少前端依赖：" + path + " -> " + name);
+                var dependency = new[] { resolved, resolved + ".js", resolved + ".mjs", resolved + ".ts", resolved + ".vue", resolved + ".json", resolved + ".scss", resolved + ".sass", resolved + ".less", resolved + ".css", resolved + "/index.js", resolved + "/index.ts" }.FirstOrDefault(known.Contains);
+                if (dependency is null) throw new InvalidOperationException("候选缺少前端依赖：" + path + " -> " + name);
+                resolvedImport?.Invoke(dependency);
             }
         }
     }

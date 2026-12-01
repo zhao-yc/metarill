@@ -102,7 +102,7 @@ public sealed partial class LocalGenerationUpdater
         if (CanonicalHash(request.Metadata) != request.MetadataSha256 || CanonicalHash(GenerationMetadataPublisher.Publish(request.Metadata).Metadata) != request.MetadataSha256
             || Hash(Encode(request with { RequestSha256 = "" })) != request.RequestSha256) throw new InvalidOperationException("离线请求摘要不一致或含未发布的敏感配置。");
         if (Encode(request).Length > 4 * 1024 * 1024) throw new InvalidOperationException("离线请求超过4MiB限制。");
-        if (request.ConfigPageId is null) new FrontendPackager().Validate(request.Metadata);
+        if (request.ConfigPageId is null) new FrontendPackager().ValidateForLocalRequest(request.Metadata);
         else if (!request.Metadata.ConfigPages.Any(page => page.Id == request.ConfigPageId))
             throw new InvalidOperationException("单页生成请求没有当前项目的指定页面。");
     }

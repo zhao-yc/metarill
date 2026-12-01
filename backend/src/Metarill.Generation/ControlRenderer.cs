@@ -99,8 +99,10 @@ internal static class ControlRenderer
                 if (selectionTarget is not null) return Wrap($"<button size=\"mini\" :disabled=\"readOnlyCondition\" @click=\"selectPage('{column.JsonName}', '{selectionTarget}')\">选择</button><text>{{{{ displayValue(entity, '{column.JsonName}') }}}}</text>");
                 break;
             case "CustomControl":
-                if (Regex.IsMatch(column.Source.ControlDetail, "^yzp-[a-z0-9]+(?:-[a-z0-9]+)*$"))
-                    return Wrap($"<{column.Source.ControlDetail} :entity=\"entity\" :record-id=\"id\" :readonly=\"{(writable ? "readOnlyCondition" : "true")}\" {(writable ? "@receive=\"applyCustom\"" : "")} />");
+                var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(item => item.ConfigPageId == page.Source.Id && item.ConfigColumnId == column.Source.Id);
+                var tag = OriginalDetailContext.ControlDetail(column, settings);
+                if (OriginalDetailContext.IsCustomTag(tag))
+                    return Wrap($"<{tag} :entity=\"entity\" :record-id=\"id\" :readonly=\"{(writable ? "readOnlyCondition" : "true")}\" {(writable ? "@receive=\"applyCustom\"" : "")} />");
                 break;
             case "IntenetImage":
                 return Wrap($"<image v-if=\"entity.{column.JsonName}\" :src=\"entity.{column.JsonName}\" mode=\"aspectFit\" /><uni-easyinput {binding} {change} />");
@@ -183,6 +185,16 @@ internal static class ControlRenderer
             return Wrap($"<uni-datetime-picker type=\"{(column.Source.ControlKind == "date" ? "daterange" : "datetimerange")}\" {binding} @change=\"setFilter('{column.JsonName}', $event)\" />");
         if (column.Source.ControlKind is "" or "Text" or "TextArea" or "RTF")
             return Wrap($"<uni-easyinput {binding} {change} placeholder=\"请输入{label}\" />");
+        if (column.Source.ControlKind == "CustomControl" && !column.IsJsonArray &&
+            column.Source.LogicalType is "string" or "int32" or "int64" or "decimal" or "double" or "bool" or "date" or "datetime" or "time")
+        {
+            // 定制组件只负责详情编辑；原列表筛选继续用物理字段的文本输入及类型绑定。
+            var effective = SelectionNameFilterCompilation.EffectiveFilterKind(model, page, column);
+            var owner = model.Tables.Single(table => table.Source.Id == page.Source.ConfigTableId);
+            if (effective is ("CustomControl" or "Text" or "TextArea" or "RTF") &&
+                NonRedundantReadCompilation.Physical(model, owner, column) && !ManagerCredentialCompilation.IsCredential(owner, column))
+                return Wrap("");
+        }
         // 原列表对媒体文本和文件库的物理 ID 数组文本使用普通文本框。候选控件仍需经过自己的能力审计。
         if (column.Source.LogicalType == "string" && column.Type == "string?" &&
             (column.IsLegacyMedia || column.Source.ControlKind is "Base64Image" or "IntenetImage" or "FileLibrary"))

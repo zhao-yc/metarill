@@ -156,7 +156,7 @@ internal static class OriginalUniappDetailFields
                 return Choice(ro, $"readonlyDisplayText(entity.{checkboxDisplay})", $"<view><uni-data-checkbox multiple v-model='{name}SelectAll' :disabled='{ro}' :localdata='$multiCheckboxRange' @change='{name}SelectAllChange' /></view><uni-data-checkbox multiple v-model='entity.{name}' :disabled='{ro}' :localdata='{name}List' @change='{name}Change' />") + Hidden(f);
             case "TextArea": return $"<uni-easyinput primaryColor=\"{primary}\" :disabled='{ro}' type='textarea' maxlength='{(InputLength(c,f) == "max" ? "-1" : Html(InputLength(c,f)))}' v-model='entity.{name}' />";
             case "CustomControl":
-                if (!Regex.IsMatch(f.Detail, "^yzp-[a-z0-9]+(?:-[a-z0-9]+)*$")) throw new InvalidOperationException("原详情自定义组件名称无效。");
+                if (!IsCustomTag(f.Detail)) throw new InvalidOperationException("原详情自定义组件名称无效。");
                 c.Methods.AppendLine($"receive{column.Source.Id}(newEntity) {{ if(this.{ro}) return; this.entity=newEntity; }},");
                 return $"<{f.Detail}{(f.Detail == "yzp-table-storage-mode" ? "" : $" v-if='!{ro}'")} :entity=\"entity\" :record-id=\"id\" :readonly=\"{ro}\" @receive=\"receive{column.Source.Id}\" />";
             case "FileLibrary": return FileLibrary(c, f, ro);

@@ -42,7 +42,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     internal OriginalDetailField Field(ColumnModel column)
     {
         var settings = Model.Catalog.ConfigPageColumns.Single(item => item.ConfigPageId == Page.Source.Id && item.ConfigColumnId == column.Source.Id);
-        var detail = Text(settings.Extra, "controlDetail"); if (detail.Length == 0) detail = column.Source.ControlDetail;
+        var detail = ControlDetail(column, settings);
         var @default = settings.Extra.TryGetValue("defaultValue", out var value) && value.ValueKind != JsonValueKind.Null ? value.ToString() : column.Source.DefaultValue;
         var span = Integer(column.Source.Extra, "colSpan", 1); span = Math.Min(GridColumns, Math.Max(span, 1));
         var derived=Derived(column);
@@ -78,6 +78,13 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
         if (ImportedComponents.TryGetValue(component, out var old) && old != path) throw new InvalidOperationException("原详情组件名称冲突。");
         if (ImportedComponents.TryAdd(component, path)) { Imports.AppendLine($"import {component} from {Js(path)};"); Components.Append(component).Append(','); }
     }
+    /// <summary>详情、能力检查和打包按同一规则解析页级组件标签。</summary>
+    internal static string ControlDetail(ColumnModel column, PageColumnMetadata? settings) =>
+        settings is not null && Text(settings.Extra, "controlDetail") is { Length: > 0 } detail
+            ? detail : column.Source.ControlDetail;
+
+    internal static bool IsCustomTag(string value) => Regex.IsMatch(value, @"\Ayzp-[a-z0-9]+(?:-[a-z0-9]+)*\z");
+
     /// <summary>JSON字符串统一编码；HTML属性另行转义，不能让元数据打断模板。</summary>
     internal static string Js(object? value) => JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
     internal static string Html(string? value) => SecurityElement.Escape(value ?? "") ?? "";

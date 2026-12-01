@@ -65,7 +65,7 @@ public sealed partial class LocalGenerationUpdater
                 if (actual is null || actual != newEntry?.Sha256) throw new InvalidOperationException("自定义前端与本机源码不一致，请重新准备候选：" + path);
                 files.Add(new(path,"preserve","preserve",actual,actual));
                 if ((oldEntry is null || before.Frontend.CustomFiles?.Contains(path["frontend/".Length..],StringComparer.Ordinal)!=true) &&
-                    !chosen.Contains(Config,StringComparer.Ordinal)) required.Add(Config);
+                    !chosen.Contains(EffectiveScope(Config),StringComparer.Ordinal)) required.Add(EffectiveScope(Config));
                 continue;
             }
             // 原设备只勾选一端时，另一端的新增/替换/删除都排除；旧实际文件及归属保留。

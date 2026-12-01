@@ -6,6 +6,7 @@ namespace Metarill.Generation;
 
 internal sealed record FrontendCustomSources(string Root, IReadOnlyList<string> PreviousFiles);
 internal sealed record FrontendCustomRoute(CustomPageMetadata Page, string Path);
+internal sealed record FrontendCustomControl(string PageId, string Tag, string Path);
 
 public sealed partial class FrontendPackager
 {
@@ -49,10 +50,45 @@ public sealed partial class FrontendPackager
         return routes;
     }
 
-    /// <summary>逐字纳入开发者指定的手写源码，已注册菜单须有真实页面，原公共文件仍由各自模板生成。</summary>
-    private static string[] AddCustomFrontend(MetadataCatalog catalog, Dictionary<string,byte[]> files, JsonArray routes,
-        FrontendCustomSources? input, bool management, IEnumerable<string> dependencyNames)
+    /// <summary>组件标签只映射到 uni-app 的固定组件路径，页级覆盖与原生成页面使用同一解析。</summary>
+    internal static IReadOnlyList<FrontendCustomControl> ConfiguredCustomControls(GenerationModel model)
     {
+        if (!model.Catalog.ConfigColumns.Any(column => column.ControlKind == "CustomControl")) return [];
+        var fields = model.Catalog.ConfigPageColumns.ToDictionary(field => (field.ConfigPageId, field.ConfigColumnId));
+        var controls = new List<FrontendCustomControl>();
+        foreach (var page in model.Tables.SelectMany(table => table.Pages).Where(page => OriginalDetailContext.EmitsPage(page.Source)))
+        foreach (var column in page.DetailColumns.Where(column => column.Source.ControlKind == "CustomControl"))
+        {
+            var tag = OriginalDetailContext.ControlDetail(column, fields.GetValueOrDefault((page.Source.Id, column.Source.Id)));
+            if (!OriginalDetailContext.IsCustomTag(tag))
+                throw new InvalidOperationException("原详情自定义组件名称无效，页面：" + page.Source.Id);
+            if (Components.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException("手写自定义控件不能覆盖固定前端组件：" + tag);
+            controls.Add(new(page.Source.Id, tag, $"components/{tag}/{tag}.vue"));
+        }
+        return controls;
+    }
+
+    /// <summary>普通完整包只在提供本机源码时交付定制控件，远端元数据本身没有读文件的权限。</summary>
+    private static void RequireCustomControls(IReadOnlyList<FrontendCustomControl> controls, string? sourceRoot)
+    {
+        if (controls.Count == 0) return;
+        if (sourceRoot is null)
+            throw new InvalidOperationException("独立前端自定义控件缺少手写前端源码：" +
+                string.Join("、", controls.Select(control => $"页面{control.PageId}：{control.Tag}").Distinct()) +
+                "。完整包可使用 --custom-frontend，或显式选择 --backend-only。");
+        var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
+        foreach (var control in controls.DistinctBy(control => control.Path))
+            if (!File.Exists(CSharpGenerator.SafePath(source, control.Path)))
+                throw new InvalidOperationException("自定义控件源码缺失：" + control.Path);
+    }
+
+    /// <summary>逐字纳入开发者指定的手写源码，已注册菜单及定制控件须有真实组件或页面。</summary>
+    private static string[] AddCustomFrontend(MetadataCatalog catalog, Dictionary<string,byte[]> files, JsonArray routes,
+        FrontendCustomSources? input, bool management, IEnumerable<string> dependencyNames,
+        IReadOnlyList<FrontendCustomControl> controls)
+    {
+        RequireCustomControls(controls, input?.Root);
         var configured=ConfiguredCustomRoutes(catalog);
         var targetMenus=catalog.ConfigMenus.Where(menu=>menu.Kind=="CUSTOM_PAGE"&&menu.IsHidden!=1)
             .Select(menu=>menu.ConfigCustomPageId).ToHashSet(StringComparer.Ordinal);
@@ -75,21 +111,22 @@ public sealed partial class FrontendPackager
             registered.Add(path);
         }
         if (source is null) return [];
-        if (configured.Count == 0 && previous.Count == 0) return [];
+        foreach (var path in controls.Select(control => control.Path).Distinct(StringComparer.Ordinal)) Add(path);
+        if (configured.Count == 0 && previous.Count == 0 && controls.Count == 0) return [];
         if (!Directory.Exists(source)) throw new InvalidOperationException("手写前端源码目录不存在。");
         var declaration=CSharpGenerator.SafePath(source,CustomDependencyList);
         var explicitList=File.Exists(declaration);
         var listed=explicitList
             ? JsonSerializer.Deserialize<string[]>(ReadCustomBytes(declaration,256*1024)) ?? throw new InvalidOperationException("手写前端依赖清单必须是路径数组。")
             : previous;
-        var pageFiles=configured.Select(route=>route.Path+".vue").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var entryFiles=configured.Select(route=>route.Path+".vue").Concat(controls.Select(control=>control.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var declared=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var dependency in listed)
         {
             if (dependency is null || !IsCustomFrontendFile(dependency) || !declared.Add(dependency))
                 throw new InvalidOperationException("手写前端依赖路径无效或重复。");
             // 旧清单可能还记录已由开发者删去的无路由文件。当前页面和显式依赖仍必须完整。
-            if (!pageFiles.Contains(dependency) &&
+            if (!entryFiles.Contains(dependency) &&
                 (explicitList || File.Exists(CSharpGenerator.SafePath(source,dependency)))) Add(dependency);
         }
         LocalGenerationUpdater.ValidateFrontendImports(files.Keys,dependencyNames,path=>files[path],handFiles);

@@ -25,16 +25,23 @@ public sealed partial class FrontendPackager
 
 
     /// <summary>完整包在任何stage写入前检查缺口，不能用平台专用组件或缺失控件静默代替业务能力。</summary>
-    public void Validate(MetadataCatalog catalog)
+    public void Validate(MetadataCatalog catalog) => Validate(catalog, null);
+
+    internal void Validate(MetadataCatalog catalog, FrontendCustomSources? customSources) =>
+        Validate(catalog, customSources?.Root, localRequest: false);
+
+    /// <summary>请求只携带元数据，本机准备候选时才核对开发者文件及依赖。</summary>
+    internal void ValidateForLocalRequest(MetadataCatalog catalog) => Validate(catalog, null, localRequest: true);
+
+    private static void Validate(MetadataCatalog catalog, string? customRoot, bool localRequest)
     {
         MetadataValidation.Validate(catalog);
         Metarill.Runtime.Security.SecurityCustomPageResource.ValidateForPublication(catalog);
         ValidateMenus(catalog);
         var model = GenerationModel.Create(catalog, "Metarill.Frontend");
         // 只读详情也可能渲染完整自定义组件；是否可写不能作为组件依赖已接线的依据。
-        var gaps = model.Tables.SelectMany(table => table.Pages.SelectMany(page => page.DetailColumns.Where(column => column.Source.ControlKind == "CustomControl")
-            .Select(column => $"页面{page.Source.Name}({page.Source.Id})：{column.Source.ControlDetail}"))).Distinct().ToArray();
-        if (gaps.Length != 0) throw new InvalidOperationException("独立前端缺少已接线的自定义控件：" + string.Join("；", gaps) + "。平台请显式使用仅后端打包（CLI --backend-only）。");
+        var controls = ConfiguredCustomControls(model);
+        if (!localRequest) RequireCustomControls(controls, customRoot);
         // 原控件布局不得被替换成只读占位；后端尚未接线时拒绝完整应用，不能导出可点击但失效的页面。
         var backendGaps = GenerationCapabilityAudit.Collect(model);
         if (backendGaps.Count != 0) throw new InvalidOperationException("原页面仍有未完成的后端能力：" + string.Join("；", backendGaps.Select(gap => $"页面{gap.PageId}/{gap.Column}/{gap.Usage}：{gap.Reason}")) + "。请完成适配后打包，或明确选择BackendOnly。");
@@ -51,7 +58,7 @@ public sealed partial class FrontendPackager
     internal FrontendPackageResult Create(MetadataCatalog catalog, string generatedFrontend, string outputDirectory, string sourceRoot,
         bool includeAgent, FrontendCustomSources? customSources)
     {
-        Validate(catalog);
+        Validate(catalog, customSources);
         var output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory)); CSharpGenerator.SafePath(output, ".metarill-frontend.json");
         if (File.Exists(output) || Directory.Exists(output) && Directory.EnumerateFileSystemEntries(output).Any()) throw new InvalidOperationException("独立前端输出目录必须为空，不能覆盖手写宿主或配置。");
         var files=BuildFiles(catalog,generatedFrontend,output,sourceRoot,null,includeAgent,customSources);
@@ -91,7 +98,7 @@ public sealed partial class FrontendPackager
         var model=TrustedSecurityServiceCompilation.Bind(GenerationModel.Create(catalog,rootNamespace),module);
         if(catalog.ConfigMenus.Any(menu=>menu.Kind is not("DIRECTORY" or "GENERATED_PAGE" or "CUSTOM_PAGE")))
             throw new InvalidOperationException("管理前端存在未接线的外部入口。");
-        if(model.Tables.SelectMany(table=>table.Pages).SelectMany(page=>page.DetailColumns).Any(column=>column.Source.ControlKind=="CustomControl"))throw new InvalidOperationException("管理前端存在未接线的自定义控件。");
+        _ = ConfiguredCustomControls(model);
         return model;
     }
 
@@ -210,7 +217,9 @@ public sealed partial class FrontendPackager
         Text("package-lock.json", lockfile.ToJsonString(JsonOptions) + "\n");
         Text("package.json", JsonSerializer.Serialize(new { name = packageName, version = "0.1.0", @private = true, type = "module", license = "Apache-2.0", scripts = new Dictionary<string, string> { ["test"] = "node --experimental-vm-modules scripts/verify-frontend.mjs" }, dependencies }, JsonOptions) + "\n");
         Text(".gitignore", "node_modules/\nunpackage/\n.hbuilderx/\n*.local.*\n");
-        var customFiles = AddCustomFrontend(catalog, files, pages["pages"]!.AsArray(), customSources, trustedModel is not null, required.Keys);
+        var controls = catalog.ConfigColumns.Any(column => column.ControlKind == "CustomControl")
+            ? ConfiguredCustomControls(trustedModel ?? GenerationModel.Create(catalog, "Metarill.Frontend")) : [];
+        var customFiles = AddCustomFrontend(catalog, files, pages["pages"]!.AsArray(), customSources, trustedModel is not null, required.Keys, controls);
         Text("pages.json", pages.ToJsonString(JsonOptions) + "\n");
         var manifest = files.OrderBy(file => file.Key, StringComparer.Ordinal).Select(file => new { path = file.Key, sha256 = Convert.ToHexStringLower(SHA256.HashData(file.Value)) }).ToArray();
         var ownership = JsonSerializer.SerializeToNode(new { schemaVersion = 1, projectId = catalog.YzProjectId, authentication = "web-database-v1", files = manifest })!;

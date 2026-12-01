@@ -68,7 +68,7 @@ public sealed partial class ApplicationPackager
         var securityCatalogSha256=fullApplication?Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(projectText))):null;
         var frontend = new FrontendPackager(publish);
         // 完整包先报告原页面的具体能力缺口；物理合成仍必须在任何stage写入前严格通过。
-        if (fullApplication) frontend.Validate(sanitized);
+        if (fullApplication) frontend.Validate(sanitized, customSources);
         // 基础表仅来自已提交的派生模型；先验证物理组合，冲突不产生任何输出。
         var infrastructureJson = JsonNode.Parse(File.ReadAllText(CSharpGenerator.SafePath(source, "backend/metadata/files.json")))!;
         GenerationMetadataPublisher.Scrub(infrastructureJson, "$.files", redactions);

@@ -92,9 +92,7 @@ public sealed partial class LocalGenerationUpdater
         var scoped = ComposePageUpdate(PageUpdateSource(baseline), source, pageId);
         if (CanonicalHash(scoped) != CanonicalHash(source))
             throw new InvalidOperationException("候选目录含指定页面范围外的元数据变更。");
-        if (!(baseline.Frontend.CustomFiles ?? []).Order(StringComparer.Ordinal)
-            .SequenceEqual((candidate.Frontend.CustomFiles ?? []).Order(StringComparer.Ordinal), StringComparer.Ordinal))
-            throw new InvalidOperationException("单页生成不能改变手写前端登记。");
+        RequirePageCustomControlSources(baseline, candidate, pageId);
         const string applicationConfig = "frontend/common/application.generated.json";
         if (baseline.Entries[applicationConfig].Sha256 != candidate.Entries[applicationConfig].Sha256)
             throw new InvalidOperationException("单页生成不能改变应用级配置，请先应用配置或运行时更新。");
@@ -107,6 +105,32 @@ public sealed partial class LocalGenerationUpdater
         {
             if (!JsonNode.DeepEquals(OtherRoutes(baseline.Root, path, selectedRoutes), OtherRoutes(candidate.Root, path, selectedRoutes)))
                 throw new InvalidOperationException("单页生成不能改变其他页面路由或公共前端配置。");
+        }
+    }
+
+    /// <summary>单页可登记本页控件的本机文件及其实际静态依赖，其他手写登记沿用现有范围。</summary>
+    private static void RequirePageCustomControlSources(PackageSnapshot baseline, PackageSnapshot candidate, string pageId)
+    {
+        var before = (baseline.Frontend.CustomFiles ?? []).ToHashSet(StringComparer.Ordinal);
+        var after = (candidate.Frontend.CustomFiles ?? []).ToHashSet(StringComparer.Ordinal);
+        if (before.SetEquals(after)) return;
+        if (!before.IsSubsetOf(after)) throw new InvalidOperationException("单页生成不能移除手写前端登记。");
+
+        var model = GenerationModel.Create(candidate.Metadata, candidate.Package.RootNamespace);
+        var allowed = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Queue<string>();
+        var known = candidate.Frontend.Files.Select(file => file.Path).ToArray();
+        var externals = FrontendExternalDependencies(candidate);
+        foreach (var control in FrontendPackager.ConfiguredCustomControls(model).Where(control => control.PageId == pageId))
+            Enqueue(control.Path);
+        while (pending.TryDequeue(out var file))
+            ValidateFrontendImports(known, externals, path => ReadBytes(candidate.Root, "frontend/" + path), [file], Enqueue);
+        if (after.Except(before).Any(path => !allowed.Contains(path)))
+            throw new InvalidOperationException("单页生成不能登记与本页定制控件无关的手写前端文件。");
+
+        void Enqueue(string path)
+        {
+            if (after.Contains(path) && allowed.Add(path)) pending.Enqueue(path);
         }
     }
 
