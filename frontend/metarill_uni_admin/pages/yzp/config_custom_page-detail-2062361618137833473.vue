@@ -72,6 +72,9 @@
     </view>
 
 
+    <config_button_2123324900609867777
+      :parent_id="loadEntitySuccess && entity.id === id ? id : ''" :parentReadOnlyCondition="readOnlyCondition" :parent_page_sn="page_sn"
+      :is_son_page="true" :child_page_open_type="1" ref="config_button_2123324900609867777" />
     <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_delete && $yzp.hasPagePermission(page_sn, 'is_delete')" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="permissionVersion >= 0 && !readOnlyCondition && !page_is_function_table && $yzp.hasPagePermission(page_sn, id ? 'is_update' : 'is_new')" @click='saveEntity()'>保存</button><button type='default' size="mini" @click="closeDetail()">关闭</button><!--<button type='primary' size="mini" v-if="!readOnlyCondition" @click='saveEntity(null, true)'>保存并关闭</button>-->
 <button size='mini' type='default' v-if='customerButtonShow2122980145554919424' @click='customerButtonHandler2122980145554919424'>创建菜单</button></view></view>
   </view>
@@ -82,13 +85,12 @@ import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalR
 import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
+import config_button_2123324900609867777 from '@/pages/yzp/config_button-list-2123324900609867777.vue';
 
 export default {
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
   mixins:[createOriginalRemoteOptionsMixin([{"id":"2122976771870691328","field":"configFirstMenuId","list":"config_first_menu_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdConfigFirstMenu2122976771870691328","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configFirstMenuIdReadOnly","formFields":[{"field":"yzAdminTypeId","table":"configCustomPage"}],"formFromEntity":true},{"id":"2200000000000101010","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdYzAdminType2200000000000101010","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}],"entity",{originalHost:true})],
-  components: {
-
-  },
+  components: { config_button_2123324900609867777 },
   props: ['is_props', 'props_id', 'props_parent_id', 'props_parent_page_sn', 'parentReadOnlyCondition'],
   data() {
     return {
@@ -272,8 +274,7 @@ export default {
       that.loadOriginalRemoteOptions("2200000000000101010");
     },
     refreshSonsData: function () {
-      // this.getEntity();
-
+      this.$refs?.config_button_2123324900609867777?.refreshData();
     },
     initDynamicLists: function () {
       // 整页只读时不响应联动候选项加载。
@@ -371,6 +372,7 @@ export default {
               }
               that.id = res.data.id;
               that.entity = res.data;
+              that.loadEntitySuccess = true;
               that.emitDetailChange('save', res.data, method);
               if (that.is_props) {
                 that.closeDetail();

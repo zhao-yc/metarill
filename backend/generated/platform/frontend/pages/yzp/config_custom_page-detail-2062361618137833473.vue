@@ -52,7 +52,7 @@
       
     </view>
     
-    
+    <view v-if="originalChildrenReady"><ChildList2123325227747381248 :key="id + ':2123325227747381248'" :parent_id='id' :parentReadOnlyCondition='readOnlyCondition' :parent_page_sn='page_sn' :is_son_page='true' :child_page_open_type='1' ref='ChildList2123325227747381248' /></view><view v-else class='section-view'>为避免数据丢失，请先保存当前页面的数据，再维护子表。</view>
     <view style="height:150px;" v-if="!is_props"></view><view><view class='bottom-buttons' :class="{ 'is-embedded': is_props }"><button type='warn' size="mini" v-if="!readOnlyCondition && page_is_delete && $yzp.hasPagePermission(page_sn,'is_delete')" @click='deleteEntity()'>删除</button><button type='primary' size="mini" v-if="!readOnlyCondition && !page_is_function_table && (id ? page_is_save : page_is_new) && $yzp.hasPagePermission(page_sn,id ? 'is_update' : 'is_new')" @click='saveEntity()'>保存</button><button type='default' size="mini" @click="closeDetail()">关闭</button><button size='mini' type='default' v-if='customerButtonShow2122980145554919424' @click='customerButtonHandler2122980145554919424'>创建菜单</button>
 </view></view>
   </view>
@@ -62,13 +62,14 @@ import utils from "@/common/utils";
 import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 import { createOriginalRemoteOptionsMixin } from '@/common/yzp_runtime/originalRemoteOptionsMixin';
+import ChildList2123325227747381248 from "@/pages/yzp/config_button-list-2123324900609867777.vue";
 
 const originalRecordId=value=>typeof value==='string' && !['null','undefined'].includes(value.trim())?value.trim():'';
 
 export default {
   mixins:[createOriginalRemoteOptionsMixin([{"id":"2122976771870691328","field":"configFirstMenuId","list":"config_first_menu_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdConfigFirstMenu2122976771870691328","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configFirstMenuIdReadOnly","formFields":[{"field":"yzAdminTypeId","table":"configCustomPage"}],"formFromEntity":true},{"id":"2200000000000101010","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdYzAdminType2200000000000101010","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}])],
   components: {
-    
+    ChildList2123325227747381248,
   },
   props: ['is_props', 'props_id', 'props_parent_id', 'props_parent_page_sn', 'parentReadOnlyCondition'],
   data() {
@@ -300,7 +301,7 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
     refreshSonsData: function () {
       // this.getEntity();
       if (!this.originalChildrenReady) return;
-      
+      this.$refs.ChildList2123325227747381248?.refreshData();
     },
     initDynamicLists: function () {
       // 整页只读时不响应联动候选项加载。

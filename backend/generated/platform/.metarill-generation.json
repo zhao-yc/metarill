@@ -2,11 +2,15 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "48b4a98e631f936caa0897bcac071a62d1bf013a8d10af66835f3ac0bfbcfc6c",
+  "metadataSha256": "7e168a19a769aab3123fe34ed1a034cfb43d6c291ec2f6801dcba8957ed50091",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
       "sha256": "e44c75ca75630ccb01deb4010a6470c422315f5e7877c62f133d4cf66e4fa7db"
+    },
+    {
+      "path": "Controllers/ConfigButtonPage2123324900609867777Controller.g.cs",
+      "sha256": "b3bbe4a429d6caf830cb62ad43e29b3011c56f50738e905745f5e35ba33b2294"
     },
     {
       "path": "Controllers/ConfigButtonPage7097193256583168Controller.g.cs",
@@ -91,6 +95,10 @@
     {
       "path": "DTOs/ConfigButtonPage1870796062470516738Requests.g.cs",
       "sha256": "2e2ba11b4128182a154fa76bcd9981e654a6fe867d01a5bdb0806e4c0b91139b"
+    },
+    {
+      "path": "DTOs/ConfigButtonPage2123324900609867777Requests.g.cs",
+      "sha256": "9d2cdc0863b519e7ae8b7fce65826b67c4d0556107c04e8aaf4edc1cbb118c1e"
     },
     {
       "path": "DTOs/ConfigButtonPage7097193256583168Requests.g.cs",
@@ -266,11 +274,11 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "4c25c25c9bbd58610c6772fc0aafa13f81e8ada9ec412e3aed75821841ae1f87"
+      "sha256": "95d2d7fa5dd333c782a0d8938723bef021a2f8364b1962ded85ac9d878142e5a"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
-      "sha256": "c00b1393ffb65b1c7b7224f782285e238a72d3dc81c2f6ec85b45b751c681763"
+      "sha256": "e227000b0b0d1d170cc7d2967a3d3546f045eb5aa2b6271b99bc2af620520514"
     },
     {
       "path": "Mappers/ConfigButtonMapper.g.cs",
@@ -366,7 +374,7 @@
     },
     {
       "path": "Services/ConfigButtonService.g.cs",
-      "sha256": "5a8d5172ea52f4bb3f35674c6dcfed02753773bb0dd7996017de5a9502175782"
+      "sha256": "65ccb1bf7b683c59d8be8cd06ffa15416ebedc92df8b36ae66858d1b9a508f74"
     },
     {
       "path": "Services/ConfigChildService.g.cs",
@@ -461,6 +469,10 @@
       "sha256": "3ab282eedbdfa7cb76f76f841eff9059d62149f1e086d0245846b3beeb5313a8"
     },
     {
+      "path": "VOs/ConfigButtonPage2123324900609867777Vo.g.cs",
+      "sha256": "689beee17f40a22da670d3a4f682fc0c25c7ba3600dc473eb2d2145910791767"
+    },
+    {
       "path": "VOs/ConfigButtonPage7097193256583168Vo.g.cs",
       "sha256": "5a84c82f3a920b81f67a1f9b8d4e1ead61009a435efcab4581d24a64a45ac18e"
     },
@@ -546,15 +558,19 @@
     },
     {
       "path": "frontend/common/yzp_runtime/page-write-schema.generated.json",
-      "sha256": "ca6b5525f30a451e94bd74eedebe868b02e2e9e981f25519fc537fbb86bc63c9"
+      "sha256": "79175f4e23f40b9ba4c5e42f1900aad4724725bf6e107e3dbf72851143179c6f"
     },
     {
       "path": "frontend/pages.generated.json",
-      "sha256": "6415872a34882c2326acbfdfab5552b2c810571b21f150f75883a02438430536"
+      "sha256": "3bbf274f65c9f52cd8e2e6afe9d7f1fcf29159cf9d4f2c680a479b5c62cae6e6"
     },
     {
       "path": "frontend/pages/yzp/config_button-detail-1870796062470516738.vue",
       "sha256": "4446ec843fefee3ed19040b31377993653cf45f12a787e53e879a7a6ab8fbc4f"
+    },
+    {
+      "path": "frontend/pages/yzp/config_button-detail-2123324900609867777.vue",
+      "sha256": "077b206aa3a52fd3735e70d2870ceb4a4c569898030ca7fa2be6f2d5d88be0f3"
     },
     {
       "path": "frontend/pages/yzp/config_button-detail-7097193256583168.vue",
@@ -563,6 +579,10 @@
     {
       "path": "frontend/pages/yzp/config_button-list-1870796062470516738.vue",
       "sha256": "90eba38312e61b99a67b63a288c5e72ce6d53e77453a351ed13231ef0353f0b6"
+    },
+    {
+      "path": "frontend/pages/yzp/config_button-list-2123324900609867777.vue",
+      "sha256": "0d7c5a2c373f1b527a3a70296c12675e2b720a23d2e01b7671867a8bc0673775"
     },
     {
       "path": "frontend/pages/yzp/config_button-list-7097193256583168.vue",
@@ -586,7 +606,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-detail-2062361618137833473.vue",
-      "sha256": "651e9a8149bb1d113799bd0aa049d3aa0c4e0eea78147fe34c73317b216f42a9"
+      "sha256": "7515edb61ee9cf07316362fb2339705a089dbe490b2b2e85ef7b18cdf62743d4"
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-list-2062361618137833473.vue",

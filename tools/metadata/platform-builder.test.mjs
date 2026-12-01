@@ -156,12 +156,28 @@ test('原自定义页面五项动作恢复页级编辑和列表，沿用已发�
   });
 }));
 
+test('自定义按钮原子表保持双范围、原字段和手写动作初值', () => withSandbox(workspace => {
+  const rebuilt = generate(workspace), pageId = '2123324900609867777';
+  const page = rebuilt.configPages.find(item => item.id === pageId);
+  const relation = rebuilt.configChildren.find(item => item.id === '2123325227747381248');
+  const fields = rebuilt.configPageColumns.filter(item => item.configPageId === pageId);
+  assert.equal(page.whereSql, 'config_custom_page_id=@parent_id and yz_project_id=@current_yz_project_id');
+  assert.deepEqual([page.isNew,page.isUpdate,page.isCopy,page.isDelete], [1,1,1,1]);
+  assert.deepEqual([relation.parentConfigPageId,relation.childConfigPageId,relation.childPageOpenType],
+    ['2062361618137833473',pageId,1]);
+  assert.equal(fields.length, 20);
+  assert.deepEqual(fields.filter(item => item.isInEdit && !item.isReadOnly).map(item => item.columnName), ['name','sort_no']);
+  assert.deepEqual(Object.fromEntries(fields.filter(item=>['place','action_type','save_option','visible_scheme'].includes(item.columnName))
+    .map(item=>[item.columnName,item.initValue])), {place:'Edit',action_type:'4',save_option:'NotSave',visible_scheme:'Normal'});
+  assert.equal(fields.find(item=>item.columnName==='config_custom_page_id').configColumnId,'2300000000013020001');
+}));
+
 // 恢复控件以追加方式进入已发布目录，既有数组顺序、三个完整对象和所有固定标识都不能漂移。
 test('原账号三凭据按已发布尾部顺序重建，保留完整对象和固定标识', () => withSandbox(workspace => {
   const restoredIds = ['1679698326770069506', '1679698328187744258', '1679698328317767682'];
   const identifiersPath = join(workspace, 'backend/metadata/identifiers.json');
   const beforeIdentifiers = JSON.parse(readFileSync(identifiersPath, 'utf8'));
-  assert.equal(Object.keys(beforeIdentifiers).length, 1468);
+  assert.equal(Object.keys(beforeIdentifiers).length, 1488);
   const rebuilt = generate(workspace);
   assert.deepEqual(rebuilt.configPageColumns.map(field => field.id), canonical.configPageColumns.map(field => field.id), '全目录页字段ID数组顺序必须保持');
   assert.deepEqual(rebuilt.configPageColumns.slice(-3).map(field => field.id), restoredIds);

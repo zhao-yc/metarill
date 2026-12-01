@@ -16,6 +16,21 @@
       }
     },
     {
+      "path": "pages/yzp/config_button-list-2123324900609867777",
+      "style": {
+        "navigationBarTitleText": "\u6309\u94AE",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/config_button-detail-2123324900609867777",
+      "style": {
+        "navigationBarTitleText": "\u6309\u94AE",
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/yzp/config_button-list-7097193256583168",
       "style": {
         "navigationBarTitleText": "\u6309\u94AE",

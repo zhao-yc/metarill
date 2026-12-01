@@ -416,6 +416,295 @@ break; }
         return ConfigButtonPage1870796062470516738Vo.FromEntity(entity);
     }, cancellationToken);
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
+    private async Task ValidateRelations2123324900609867777Async(global::Metarill.Platform.Generated.Entities.ConfigButton entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
+    {
+        await Task.CompletedTask;
+        if ((creating || submitted.Contains("config_table_id")) && entity.ConfigTableId is not null)
+        {
+            var relationIds1 = new[] { entity.ConfigTableId.Value };
+            var relationQuery1 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigTable>().Where(row => relationIds1.Contains(row.Id));
+            relationQuery1 = relationQuery1.Where(row => row.DeleteNo == null);
+            relationQuery1 = relationQuery1.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+            if (await relationQuery1.CountAsync(cancellationToken) != relationIds1.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1Aconfig_table_id");
+        }
+        if ((creating || submitted.Contains("config_page_id")) && entity.ConfigPageId is not null)
+        {
+            var relationIds2 = new[] { entity.ConfigPageId.Value };
+            var relationQuery2 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigPage>().Where(row => relationIds2.Contains(row.Id));
+            relationQuery2 = relationQuery2.Where(row => row.DeleteNo == null);
+            relationQuery2 = relationQuery2.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+            if (await relationQuery2.CountAsync(cancellationToken) != relationIds2.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A\u89C6\u56FE");
+        }
+        if ((creating || submitted.Contains("config_custom_page_id")) && entity.ConfigCustomPageId is not null)
+        {
+            var relationIds3 = new[] { entity.ConfigCustomPageId.Value };
+            var relationQuery3 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigCustomPage>().Where(row => relationIds3.Contains(row.Id));
+            relationQuery3 = relationQuery3.Where(row => row.DeleteNo == null);
+            relationQuery3 = relationQuery3.Where(row => row.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+            if (await relationQuery3.CountAsync(cancellationToken) != relationIds3.Length) throw new InvalidOperationException("\u5173\u8054\u8BB0\u5F55\u4E0D\u5B58\u5728\u3001\u5DF2\u5220\u9664\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u9879\u76EE\uFF1A\u81EA\u5B9A\u4E49\u9875\u9762");
+        }
+    }
+    /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>
+    private async Task ValidateParents2123324900609867777Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken, bool locking=true)
+    {
+        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException("当前页面要求 parentId。");
+        var parent1 = session.Select<global::Metarill.Platform.Generated.Entities.ConfigCustomPage>().Where(entity => entity.Id == long.Parse(parentId, CultureInfo.InvariantCulture)).Where(entity => entity.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+        parent1 = parent1.Where(entity => entity.DeleteNo == null);
+        if (locking) parent1 = parent1.ForUpdate();
+        if ((await parent1.Limit(1).ToListAsync(entity => entity.Id, cancellationToken)).Count != 1) throw locking ? new InvalidOperationException("父记录不存在或不属于当前项目。") : new global::Metarill.Core.Contracts.RecordParentScopeException("父记录不存在或不属于当前项目。");
+    }
+    /// <summary>固定页面范围先进入 SQL，再执行明细、数量或分页查询。</summary>
+    private ISelect<global::Metarill.Platform.Generated.Entities.ConfigButton> Scope2123324900609867777(RuntimeActor actor, string? parentId)
+    {
+        ValidateActor(actor);
+        var query = mapper.Query();
+        query = query.Where(entity => entity.YzProjectId == long.Parse(actor.ProjectId, CultureInfo.InvariantCulture));
+        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException("当前页面要求 parentId。");
+        query = query.Where(entity => entity.ConfigCustomPageId == long.Parse(parentId, CultureInfo.InvariantCulture));
+        return query;
+    }
+    /// <summary>请求筛选只接受本页开放键；所有值通过表达式参数绑定。</summary>
+    private ISelect<global::Metarill.Platform.Generated.Entities.ConfigButton> Query2123324900609867777(PageRequest request, RuntimeActor actor)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var query = Scope2123324900609867777(actor, request.ParentId);
+        foreach (var filter in request.Filters ?? throw new ArgumentException("filters 不能为空。"))
+        {
+            switch (filter.Key)
+            {
+                case "name":
+                {
+                    if (filter.Value.ValueKind == JsonValueKind.Null || (filter.Value.ValueKind == JsonValueKind.String && Metarill.Data.Queries.StringNameQuery.IsPatternBlank(filter.Value.GetString())) || (filter.Value.ValueKind == JsonValueKind.Array && filter.Value.GetArrayLength() == 0)) break;
+                    if (filter.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        var values = JsonSerializer.Deserialize<string?[]>(filter.Value.GetRawText(), JsonOptions)!;
+                        query = query.Where(entity => values.Contains(entity.Name));
+                        break;
+                    }
+                    var value = JsonSerializer.Deserialize<string?>(filter.Value.GetRawText(), JsonOptions);
+                    query = Metarill.Data.Queries.StringNameQuery.ApplyPattern(session,query,entity => entity.Name,value!);
+                    break;
+                }
+                default: throw new ArgumentException("页面未开放该筛选字段：" + filter.Key);
+            }
+        }
+        if (request.SelectedIds is null) throw new ArgumentException("selectedIds 不能为空。");
+
+        if (request.SelectedIds.Count > 0)
+        {
+            var selected = request.SelectedIds.Select(id => long.Parse(id, CultureInfo.InvariantCulture)).ToArray();
+            query = query.Where(entity => selected.Contains(entity.Id));
+        }
+        return query;
+    }
+    /// <summary>排序只能引用已生成的开放列，方向不能成为 SQL 片段。</summary>
+    private static ISelect<global::Metarill.Platform.Generated.Entities.ConfigButton> Order2123324900609867777(ISelect<global::Metarill.Platform.Generated.Entities.ConfigButton> query, PageRequest request)
+    {
+        if (request.OrderBy is not null && !string.IsNullOrWhiteSpace(request.OrderBy.Order))
+        {
+            var descending = request.OrderBy.Order switch { "descending" => true, "ascending" => false, _ => throw new ArgumentException("排序方向无效。") };
+            return (request.OrderBy.Column ?? request.OrderBy.Field) switch
+            {
+                _ => throw new ArgumentException("页面未开放该排序字段。")
+            };
+        }
+        return query.OrderBy(entity => entity.SortNo).OrderBy(entity => entity.Id);
+    }
+    /// <summary>分页与统计使用同一条已受限查询。</summary>
+    public async Task<PageResult<ConfigButtonPage2123324900609867777Vo>> Page2123324900609867777Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        if (request.PageNo < 1 || request.PageSize < 0 || request.PageSize > 1000) throw new ArgumentException("分页参数无效，每页最多 1000 条。");
+        var unpaged = request.PageSize == 0 && false;
+        if (request.PageSize == 0 && (!unpaged || request.PageNo != 1)) throw new ArgumentException("仅已配置不分页的页面允许 pageSize=0，且页码必须为1。");
+
+        var query = Query2123324900609867777(request, actor);
+        var total = await query.CountAsync(cancellationToken);
+        var ordered = Order2123324900609867777(query, request);
+        var entities = await (unpaged ? ordered : ordered.Page(request.PageNo, request.PageSize)).ToListAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigButton { Id = entity.Id, Name = entity.Name, SortNo = entity.SortNo }, cancellationToken);
+        return new(entities.Select(ConfigButtonPage2123324900609867777Vo.FromEntity).ToArray(), total, unpaged ? 0 : (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
+    }
+    /// <summary>数量查询复用相同的数据范围和筛选白名单。</summary>
+    public Task<long> Count2123324900609867777Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken) => Query2123324900609867777(request, actor).CountAsync(cancellationToken);
+    /// <summary>明细读不到时保持数据不存在或无权限的统一语义。</summary>
+    public async Task<ConfigButtonPage2123324900609867777Vo?> Detail2123324900609867777Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+
+        var entity = await Scope2123324900609867777(actor, parentId).Where(row => row.Id == id).ToOneAsync(entity => new global::Metarill.Platform.Generated.Entities.ConfigButton { Id = entity.Id, Name = entity.Name, SortNo = entity.SortNo }, cancellationToken);
+        return entity is null ? null : ConfigButtonPage2123324900609867777Vo.FromEntity(entity);
+    }
+    /// <summary>仅供宿主Agent记录写预检，路径及操作来自固定发布能力，不暴露HTTP读接口。</summary>
+    public async Task<global::Metarill.Platform.Generated.Entities.ConfigButton?> ReadAgentRecord2123324900609867777Async(long id,string? parentId,string operation,RuntimeActor actor,global::Metarill.Core.Security.IRuntimeAuthorization authorization,CancellationToken cancellationToken)
+    {
+        ValidateActor(actor);if(id<=0)throw new ArgumentException("记录标识无效。");
+        if(operation is not ("update" or "delete" or "copy"))throw new UnauthorizedAccessException("操作不属于当前已发布页面。");
+        if(authorization.RequireActor()!=actor)throw new UnauthorizedAccessException("记录身份与当前真实身份不一致。");
+        authorization.RequirePagePermission("2123324900609867777",operation);
+        if(!long.TryParse(parentId,NumberStyles.Integer,CultureInfo.InvariantCulture,out _))throw new ArgumentException("当前页面要求有效的整数 parentId。");
+        if(operation=="copy")
+        {
+            return await session.InReadSnapshotAsync<global::Metarill.Platform.Generated.Entities.ConfigButton?>(async () =>
+            {
+                await ValidateParents2123324900609867777Async(parentId,actor,cancellationToken,locking:false);
+                return await Scope2123324900609867777(actor,parentId).Where(row=>row.Id==id).FirstAsync(cancellationToken);
+            },cancellationToken);
+        }
+        return await Scope2123324900609867777(actor,parentId).Where(row=>row.Id==id).FirstAsync(cancellationToken);
+    }
+    /// <summary>新增使用页级白名单及真实身份补齐系统字段。</summary>
+    public Task<ConfigButtonPage2123324900609867777Vo> Create2123324900609867777Async(ConfigButtonPage2123324900609867777CreateRequest request, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var mutationScopeValues = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (parentId is not null) mutationScopeValues["config_custom_page_id"] = long.Parse(parentId, CultureInfo.InvariantCulture);
+        mutationScopeValues["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+        await PrepareMutationAsync("2123324900609867777", RecordMutationOperation.Create, actor, cancellationToken, null, mutationScopeValues);
+        await ValidateParents2123324900609867777Async(parentId, actor, cancellationToken);
+        var entity = new global::Metarill.Platform.Generated.Entities.ConfigButton { Id = ids.NextId() };
+        var submitted = new HashSet<string>(StringComparer.Ordinal);
+        entity.IsAutoCloseAfterAction = JsonSerializer.Deserialize<int?>("0", JsonOptions);
+        if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
+        if (request.SortNo.IsSpecified) { entity.SortNo = request.SortNo.Value; submitted.Add("sort_no"); }
+        entity.ActionType = 4; submitted.Add("action_type");
+        entity.Place = "Edit"; submitted.Add("place");
+        entity.VisibleScheme = "Normal"; submitted.Add("visible_scheme");
+        entity.SaveOption = "NotSave"; submitted.Add("save_option");
+        entity.IsNeedConfirm = 0; submitted.Add("is_need_confirm");
+        entity.Type = 0; submitted.Add("type");
+        entity.IsBatchSelectButton = 0; submitted.Add("is_batch_select_button");
+        entity.IsAutoCloseAfterAction = 0; submitted.Add("is_auto_close_after_action");
+        entity.InsertTime = BusinessCalendar.Now;
+        entity.UpdateTime = BusinessCalendar.Now;
+        entity.InsertManagerId = actor.AccountId;
+        entity.UpdateManagerId = actor.AccountId;
+        entity.InsertManagerRealName = actor.AccountRealName;
+        entity.UpdateManagerRealName = actor.AccountRealName;
+        entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException("当前页面要求 parentId。");
+        entity.ConfigCustomPageId = long.Parse(parentId, CultureInfo.InvariantCulture);
+        BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
+        await ValidateRelations2123324900609867777Async(entity, actor, true, submitted, cancellationToken);
+        if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
+        if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
+        await ValidateMutationAsync("2123324900609867777", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
+        await NotifyConfigButtonAsync("2123324900609867777", entity, actor, submitted, false, true, cancellationToken);
+        return ConfigButtonPage2123324900609867777Vo.FromEntity(entity);
+    }, cancellationToken);
+    /// <summary>按存在性更新指定字段，省略不修改，显式 null 清空。</summary>
+    public Task<ConfigButtonPage2123324900609867777Vo> Update2123324900609867777Async(ConfigButtonPage2123324900609867777UpdateRequest request, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var mutationScopeValues = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (parentId is not null) mutationScopeValues["config_custom_page_id"] = long.Parse(parentId, CultureInfo.InvariantCulture);
+        mutationScopeValues["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+        await PrepareMutationAsync("2123324900609867777", RecordMutationOperation.Update, actor, cancellationToken, request.Id, mutationScopeValues);
+        var entity = await Scope2123324900609867777(actor, parentId).Where(row => row.Id == request.Id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
+        var originalScopeValues = MutationScopeValues(entity);
+        var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigButton>(RecordMutationOperation.Update) == true ? CopyForRecordChange(entity) : null;
+        var originalEntity = HasSaveHooksWithOriginal ? entity.CopyForAfterWrite() : null;
+        var submitted = new HashSet<string>(StringComparer.Ordinal);
+        if (request.Name.IsSpecified) { entity.Name = request.Name.Value; submitted.Add("name"); }
+        if (request.SortNo.IsSpecified) { entity.SortNo = request.SortNo.Value; submitted.Add("sort_no"); }
+        entity.UpdateTime = BusinessCalendar.Now;
+        submitted.Add("update_time");
+        entity.UpdateManagerId = actor.AccountId;
+        submitted.Add("update_manager_id");
+        entity.UpdateManagerRealName = actor.AccountRealName;
+        submitted.Add("update_manager_real_name");
+        BeforeSave(entity, actor, false, submitted);
+        BeforeSave(entity, originalEntity?.CopyForAfterWrite(), actor, false, submitted);
+        if (entity.Id != request.Id) throw new InvalidOperationException("保存钩子不能修改当前记录的主键。");
+        await ValidateRelations2123324900609867777Async(entity, actor, false, submitted, cancellationToken);
+        if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
+        if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
+        if (entity.ConfigCustomPageId != long.Parse(parentId!, CultureInfo.InvariantCulture)) throw new InvalidOperationException("不能修改页面归属字段。");
+        await ValidateMutationAsync("2123324900609867777", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
+        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
+        await NotifyConfigButtonAsync("2123324900609867777", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity, changeBefore: changeBefore);
+        return ConfigButtonPage2123324900609867777Vo.FromEntity(entity);
+    }, cancellationToken);
+    /// <summary>在事务处理零行失败后返回原删除结果。</summary>
+    public async Task<bool> Delete2123324900609867777Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Delete2123324900609867777InTransactionAsync(id, parentId, actor, cancellationToken);
+        }
+        catch (RecordWriteRejectedException error) when (error.Operation == RecordMutationOperation.Delete)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>校验数据范围，删除和成功通知共用事务。</summary>
+    private Task<bool> Delete2123324900609867777InTransactionAsync(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
+    {
+        var mutationScopeValues = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (parentId is not null) mutationScopeValues["config_custom_page_id"] = long.Parse(parentId, CultureInfo.InvariantCulture);
+        mutationScopeValues["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+        await PrepareMutationAsync("2123324900609867777", RecordMutationOperation.Delete, actor, cancellationToken, id, mutationScopeValues);
+        var entity = await Scope2123324900609867777(actor, parentId).Where(row => row.Id == id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
+        var originalScopeValues = MutationScopeValues(entity);
+        var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigButton>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
+        BeforeDelete(entity, actor);
+        if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
+        await ValidateMutationAsync("2123324900609867777", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
+        entity.DeleteNo = BusinessCalendar.Now;
+        RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
+        await NotifyConfigButtonAsync("2123324900609867777", entity, actor, new HashSet<string>(), true, true, cancellationToken, changeBefore: changeBefore);
+        return true;
+    }, cancellationToken);
+    /// <summary>复制受限记录，创建规则和文件引用仍处于同一事务。</summary>
+    public Task<ConfigButtonPage2123324900609867777Vo> Copy2123324900609867777Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => session.InTransactionAsync(async () =>
+    {
+        var mutationScopeValues = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (parentId is not null) mutationScopeValues["config_custom_page_id"] = long.Parse(parentId, CultureInfo.InvariantCulture);
+        mutationScopeValues["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+        await PrepareMutationAsync("2123324900609867777", RecordMutationOperation.Copy, actor, cancellationToken, id, mutationScopeValues);
+        await ValidateParents2123324900609867777Async(parentId, actor, cancellationToken);
+        var source = await Scope2123324900609867777(actor, parentId).Where(row => row.Id == id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
+        var originalScopeValues = MutationScopeValues(source);
+        var entity = new global::Metarill.Platform.Generated.Entities.ConfigButton { Id = ids.NextId() };
+        var submitted = new HashSet<string>(StringComparer.Ordinal);
+        entity.Name = source.Name; submitted.Add("name");
+        entity.ActionType = source.ActionType; submitted.Add("action_type");
+        entity.Sql = source.Sql; submitted.Add("sql");
+        entity.Place = source.Place; submitted.Add("place");
+        entity.ConfigTableId = source.ConfigTableId; submitted.Add("config_table_id");
+        entity.ConfigPageId = source.ConfigPageId; submitted.Add("config_page_id");
+        entity.ConfigCustomPageId = source.ConfigCustomPageId; submitted.Add("config_custom_page_id");
+        entity.VisibleScheme = source.VisibleScheme; submitted.Add("visible_scheme");
+        entity.VisibleRuleJson = source.VisibleRuleJson; submitted.Add("visible_rule_json");
+        entity.SortNo = source.SortNo; submitted.Add("sort_no");
+        entity.SaveOption = source.SaveOption; submitted.Add("save_option");
+        entity.IsNeedConfirm = source.IsNeedConfirm; submitted.Add("is_need_confirm");
+        entity.ConfigTableName = source.ConfigTableName; submitted.Add("config_table_name");
+        entity.ConfigPageName = source.ConfigPageName; submitted.Add("config_page_name");
+        entity.ImportNo = source.ImportNo; submitted.Add("import_no");
+        entity.ConfirmMsg = source.ConfirmMsg; submitted.Add("confirm_msg");
+        entity.AfterAction = source.AfterAction; submitted.Add("after_action");
+        entity.Type = source.Type; submitted.Add("type");
+        entity.IsBatchSelectButton = source.IsBatchSelectButton; submitted.Add("is_batch_select_button");
+        entity.IsAutoCloseAfterAction = source.IsAutoCloseAfterAction; submitted.Add("is_auto_close_after_action");
+        entity.InsertTime = BusinessCalendar.Now;
+        entity.UpdateTime = BusinessCalendar.Now;
+        entity.InsertManagerId = actor.AccountId;
+        entity.UpdateManagerId = actor.AccountId;
+        entity.InsertManagerRealName = actor.AccountRealName;
+        entity.UpdateManagerRealName = actor.AccountRealName;
+        entity.YzProjectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+        BeforeSave(entity, actor, true, submitted);
+        BeforeSave(entity, null, actor, true, submitted);
+        await ValidateRelations2123324900609867777Async(entity, actor, true, submitted, cancellationToken);
+        if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
+        if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
+        await ValidateMutationAsync("2123324900609867777", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
+        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);
+        await NotifyConfigButtonAsync("2123324900609867777", entity, actor, submitted, false, true, cancellationToken);
+        return ConfigButtonPage2123324900609867777Vo.FromEntity(entity);
+    }, cancellationToken);
+    /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations7097193256583168Async(global::Metarill.Platform.Generated.Entities.ConfigButton entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
         await Task.CompletedTask;

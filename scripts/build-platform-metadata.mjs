@@ -242,6 +242,48 @@ customActions.forEach(([columnName,name,fieldId],i)=>{
  pageColumns.push({id:fieldId,name,configPageId:customPageId,configColumnId:columnId,columnName,yzProjectId:projectId,
   sortNo:100+i*10,isInEdit:1,isInGrid:1,isEdit:1,isShow:1,isRequired:0,defaultValue:'0'});
 });
+// 自定义页的按钮子表沿用原页、原宿主和原字段 ID，只把关联映射到已发布的 bigint 列。
+const customButtonPageId='2123324900609867777',buttonTable=tables.find(t=>t.tableName==='config_button');
+pages.push({id:customButtonPageId,configTableId:buttonTable.id,configTableName:buttonTable.name,
+ configTableTableName:buttonTable.tableName,name:'按钮',yzProjectId:projectId,yzAdminTypeId:adminId,
+ type:0,cols:2,pageSize:15,isEdit:1,isSave:1,isNew:1,isUpdate:1,isDelete:1,isCopy:1,isSearch:1,
+ isUpdateEditColumnsOnly:1,whereSql:'config_custom_page_id=@parent_id and yz_project_id=@current_yz_project_id',
+ orderBy:'sort_no asc, id asc'});
+const customButtonFields=[
+ ['id','2123324901792661505'],
+ ['name','2123324900882497538'],
+ ['sort_no','2123324900949606401'],
+ ['config_custom_page_id','2123324902006571010'],
+ ['action_type','2123324901973016578','4'],
+ ['sql','2123324900916051969'],
+ ['insert_time','2123324901826215937'],
+ ['place','2123324901717164034','Edit'],
+ ['config_table_id','2123324900807000065'],
+ ['config_page_id','2123324900853137410'],
+ ['visible_scheme','2123324901054464001','Normal'],
+ ['visible_rule_json','2123324901859770370'],
+ ['save_option','2123324901083824129','NotSave'],
+ ['is_need_confirm','2123324901016715266','0'],
+ ['confirm_msg','2123324901125767170'],
+ ['after_action','2123324901675220993'],
+ ['type','2123324901746524161','0'],
+ ['yz_project_id','2123324901897519105','current_yz_project_id'],
+ ['is_batch_select_button','2123324901939462146','0'],
+ ['is_auto_close_after_action','2123324900769251330','0']
+];
+customButtonFields.forEach(([columnName,fieldId,initValue],i)=>{
+ const column=columns.find(c=>c.configTableId===buttonTable.id&&c.columnName===columnName);
+ const key='pagefield:'+customButtonPageId+':'+column.id;
+ if(identifiers[key]!==undefined&&identifiers[key]!==fieldId||
+  Object.entries(identifiers).some(([other,value])=>other!==key&&value===fieldId))
+  throw new Error('自定义按钮原页字段标识不一致：'+columnName);
+ identifiers[key]=fieldId;
+ const visible=Number(i<3),required=Number(columnName==='name'||columnName==='sort_no');
+ pageColumns.push({id:fieldId,name:column.name,configPageId:customButtonPageId,configColumnId:column.id,columnName,
+  yzProjectId:projectId,sortNo:(i+1)*10,isShow:visible,isEdit:visible,isInGrid:visible,isInEdit:visible,
+  isReadOnly:Number(columnName==='id'),isInFilter:Number(columnName==='name'),isRequired:required,
+  defaultValue:columnName==='sort_no'?'99':'',initValue});
+});
 // 新恢复字段追加于原三个账号控件前，既有数组相对顺序及三项尾部保持。
 pageColumns.push(...restoredAdminFields,...restoredManagerFields);
 const finalPageIds=new Set(pages.map(p=>p.id));
@@ -255,6 +297,8 @@ const catalog={schemaVersion:1,backendTarget:'csharp',yzProjectId:projectId,yzPr
 catalog.configButtons.push({id:'2122980145554919424',configPageId:customPageId,configTableId:customPageTable.id,
  yzProjectId:projectId,name:'创建菜单',place:'Edit',actionType:1,sortNo:60,type:0,isNeedConfirm:0,
  isAutoCloseAfterAction:0,isBatchSelectButton:0,saveOption:'NotSave',visibleScheme:'Normal',sql:'/admin/custom/config_custom_page/create_menu'});
+catalog.configChildren.push({id:'2123325227747381248',parentConfigPageId:customPageId,childConfigPageId:customButtonPageId,
+ parentConfigPageName:'自定义页面',childConfigPageName:'按钮',childPageOpenType:1,sortNo:'1',yzProjectId:projectId});
 const indexes=[],indexColumns=[];
 function index(tableName,name,fields,unique=false) {
  const t=tables.find(t=>t.tableName===tableName); if(!t)return;

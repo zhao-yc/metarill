@@ -402,6 +402,18 @@
         "id"
       ]
     },
+    "2123324900609867777": {
+      "route": "/admin/auto/config_button/2123324900609867777",
+      "createFields": [
+        "name",
+        "sortNo"
+      ],
+      "updateFields": [
+        "id",
+        "name",
+        "sortNo"
+      ]
+    },
     "2200000000000099000": {
       "route": "/admin/auto/config_menu/2200000000000099000",
       "createFields": [

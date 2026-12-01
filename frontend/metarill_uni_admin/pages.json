@@ -243,6 +243,21 @@
       }
     },
     {
+      "path": "pages/yzp/config_button-list-2123324900609867777",
+      "style": {
+        "navigationBarTitleText": "按钮",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/yzp/config_button-detail-2123324900609867777",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "按钮"
+      }
+    },
+    {
       "path": "pages/yzp/config_child-list-1679390851298631682",
       "style": {
         "navigationBarTitleText": "子表关系",
