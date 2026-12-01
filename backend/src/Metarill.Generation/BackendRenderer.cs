@@ -294,8 +294,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine($"    {(trustedSecurity ? "private " : "")}partial void BeforeSave({table.EntityType} entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);")
             .AppendLine("    /// <summary>删除前规则在当前事务内执行。</summary>")
             .AppendLine($"    {(trustedSecurity ? "private " : "")}partial void BeforeDelete({table.EntityType} entity, RuntimeActor actor);");
+        result.AppendLine("    /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>")
+            .AppendLine("    partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);");
         foreach (var page in table.Pages)
         {
+            result.Append(BeforePageQueryService(page));
             result.Append(RequiredVisibilityDeclarations(model,table,page));
             result.Append(ForeignValidationRenderer.Render(model, table, page)); result.Append(GlobalCachedParentCompilation.Service(model,table,page)); result.Append(ParentValidation(model, table, page)); result.Append(SharedRedundantParentCompilation.Service(model,table,page)); result.Append(Query(model, table, page)); result.Append(BusinessRecordAccess(model,table,page)); result.Append(AgentRecordAccess(model,table,page)); result.Append(RuleRecordAccess(model,table,page)); result.Append(OriginalListStatisticsCompilation.SnapshotService(model,table,page)); result.Append(OriginalListStatisticsCompilation.Service(model, table, page)); result.Append(Relations(model, page)); result.Append(SelectionPageRenderer.Service(model, page)); result.Append(MultiSelectFieldRenderer.Service(model, table, page)); result.Append(DatabaseCheckboxRenderer.Service(model,table,page));
             result.Append(CascadeTreeReadRenderer.Service(model,table,page));
@@ -569,7 +572,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         result.AppendLine("                _ => throw new ArgumentException(\"页面未开放该排序字段。\")").AppendLine("            };").AppendLine("        }");
         result.AppendLine("        return query" + string.Concat(fixedQuery.DefaultOrder.Select(item => $".{(item.Descending ? "OrderByDescending" : "OrderBy")}(entity => {ManagerCredentialCompilation.Order(table,page,item.Column)})")) + ";")
             .AppendLine("    }").AppendLine("    /// <summary>分页与统计使用同一条已受限查询。</summary>")
-            .AppendLine($"    public {(snapshot?"Task":"async Task")}<PageResult<{page.Name}Vo>> Page{suffix}Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken){(snapshot?$" => {GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync<PageResult<{page.Name}Vo>>(async () =>":"")}").AppendLine("    {")
+            .AppendLine($"    {(UsesBeforePageQuery(page)?"internal":"public")} {(snapshot?"Task":"async Task")}<PageResult<{page.Name}Vo>> {PageQueryMethod(page)}(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken){(snapshot?$" => {GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync<PageResult<{page.Name}Vo>>(async () =>":"")}").AppendLine("    {")
             .AppendLine($"        if (request.PageNo < {PageRequest.MinimumPageNo} || request.PageSize < 0 || request.PageSize > {PageRequest.MaximumPageSize}) throw new ArgumentException(\"分页参数无效，每页最多 {PageRequest.MaximumPageSize} 条。\");")
             .AppendLine($"        var unpaged = request.PageSize == 0 && {(page.Source.PageSize == 0).ToString().ToLowerInvariant()};")
             .AppendLine("        if (request.PageSize == 0 && (!unpaged || request.PageNo != 1)) throw new ArgumentException(\"仅已配置不分页的页面允许 pageSize=0，且页码必须为1。\");")

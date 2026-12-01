@@ -30,6 +30,8 @@ public partial class SysAgentTaskService
     partial void BeforeSave(global::Metarill.Platform.Generated.Entities.SysAgentTask entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>
     partial void BeforeDelete(global::Metarill.Platform.Generated.Entities.SysAgentTask entity, RuntimeActor actor);
+    /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
+    partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.SysAgentTask entity) => guards.Any()
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)

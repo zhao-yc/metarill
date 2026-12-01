@@ -94,14 +94,16 @@ internal static class OriginalListStatisticsCompilation
     internal static string Controller(PageModel page,bool snapshot=false)
     {
         var suffix=page.Source.Id;
+        var prepare=BackendRenderer.UsesBeforePageQuery(page)?$"        request=service.PreparePageQuery{suffix}(request,actor);\n":"";
+        var pageMethod=BackendRenderer.PageQueryMethod(page);
         if(snapshot)return $$"""
     /// <summary>原分页与统计共享生成项目业务库的读取快照，授权先于读取。</summary>
     public Task<R<PageResult<{{page.Name}}Vo>>> Page([FromBody] PageRequest request,CancellationToken cancellationToken)
     {
         var actor=Actor("list");
-        return service.InPageReadSnapshot{{suffix}}Async(actor,async()=>
+{{prepare}}        return service.InPageReadSnapshot{{suffix}}Async(actor,async()=>
         {
-            var page=await service.Page{{suffix}}Async(request,actor,cancellationToken);var response=R<PageResult<{{page.Name}}Vo>>.Success(page);
+            var page=await service.{{pageMethod}}(request,actor,cancellationToken);var response=R<PageResult<{{page.Name}}Vo>>.Success(page);
 {{(Enabled(page)?$"            response.Map[\"statistics\"]=await service.Statistics{suffix}Async(request,actor,page,cancellationToken);":"")}}
             return response;
         },cancellationToken);
@@ -112,7 +114,7 @@ internal static class OriginalListStatisticsCompilation
         return $$"""
     public async Task<R<PageResult<{{page.Name}}Vo>>> Page([FromBody] PageRequest request,CancellationToken cancellationToken)
     {
-        var actor=Actor("list");var page=await service.Page{{suffix}}Async(request,actor,cancellationToken);
+        var actor=Actor("list");{{(prepare.Length==0?"":"\n"+prepare+"        ")}}var page=await service.{{pageMethod}}(request,actor,cancellationToken);
         var response=R<PageResult<{{page.Name}}Vo>>.Success(page);
         response.Map["statistics"]=await service.Statistics{{suffix}}Async(request,actor,page,cancellationToken);
         return response;

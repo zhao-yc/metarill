@@ -30,6 +30,8 @@ public partial class ConfigCustomPageService
     partial void BeforeSave(global::Metarill.Platform.Generated.Entities.ConfigCustomPage entity, RuntimeActor actor, bool creating, ISet<string> submittedFields);
     /// <summary>删除前规则在当前事务内执行。</summary>
     partial void BeforeDelete(global::Metarill.Platform.Generated.Entities.ConfigCustomPage entity, RuntimeActor actor);
+    /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
+    partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
     /// <summary>不接受跨项目或已删除的关联；省略字段不触发覆盖或清空。</summary>
     private async Task ValidateRelations2062361618137833473Async(global::Metarill.Platform.Generated.Entities.ConfigCustomPage entity, RuntimeActor actor, bool creating, ISet<string> submitted, CancellationToken cancellationToken)
     {
