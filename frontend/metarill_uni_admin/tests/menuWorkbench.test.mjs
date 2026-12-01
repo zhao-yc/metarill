@@ -4,7 +4,7 @@ import test from 'node:test'
 
 const source = await readFile(new URL('../common/menuWorkbench.js', import.meta.url), 'utf8')
 const runtime = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
-const { flattenMenuTree, createMenuDraft, menuDraftFingerprint, menuParentOptions, validateMenuDraft,
+const { flattenMenuTree, createMenuDraft, menuDraftFingerprint, menuParentOptions, menuTargetOptions, validateMenuDraft,
 	buildMenuSaveRequest, createWorkbenchRequestLane, readWorkbenchIdentity } = runtime
 
 /** 构造两个分组，覆盖有子项目录的跨组移动和三级边界。 */
@@ -49,6 +49,29 @@ test('无效版本、父节点、目标和角标在保存前拒绝', () => {
 	assert.match(validateMenuDraft(value, { ...draft, sortNo: '' }), /整数/)
 	assert.match(validateMenuDraft(value, { ...draft, sortNo: 2147483648 }), /整数/)
 	assert.match(validateMenuDraft(value, { ...draft, kind: '未知类型' }), /菜单类型/)
+})
+
+test('新建或改绑排除已用的标准和自定义页面，历史多入口仍可维护', () => {
+	const value = snapshot()
+	const standard = flattenMenuTree(value.tree)[2]
+	const group = value.tree[1]
+	const other = { ...standard, id: '历史重复', parentId: group.id }
+	const custom = { ...other, id: '已有自定义入口', kind: 'CUSTOM_PAGE', targetPageId: '自定义甲' }
+	group.children.push(other, custom)
+	value.targets.push({ id: '页面乙', kind: 'GENERATED_PAGE' }, { id: '自定义乙', kind: 'CUSTOM_PAGE' })
+
+	const fresh = { ...createMenuDraft(null, group.id), name: '新入口', targetPageId: '页面甲' }
+	assert.deepEqual(menuTargetOptions(value, fresh).map(item => item.id), ['页面乙'])
+	assert.match(validateMenuDraft(value, fresh), /已有菜单入口/)
+	const customDraft = { ...fresh, kind: 'CUSTOM_PAGE', targetPageId: '自定义甲' }
+	assert.deepEqual(menuTargetOptions(value, customDraft).map(item => item.id), ['自定义乙'])
+	assert.match(validateMenuDraft(value, customDraft), /已有菜单入口/)
+	for (const saved of [standard, other, custom]) {
+		const draft = createMenuDraft(saved)
+		assert.equal(validateMenuDraft(value, { ...draft, name: '修改名称' }), '')
+	}
+	assert.match(validateMenuDraft(value, { ...createMenuDraft(custom), kind: 'GENERATED_PAGE', targetPageId: '页面甲' }), /已有菜单入口/)
+	assert.equal(validateMenuDraft(value, { ...createMenuDraft(custom), targetPageId: '自定义乙' }), '')
 })
 
 test('保存使用快照上下文和版本，客户端不能注入路由或表标识', () => {

@@ -113,6 +113,12 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
             node.Name = node.Name.Trim();
         }
         if (node.Kind is not ("DIRECTORY" or "GENERATED_PAGE" or "CUSTOM_PAGE")) throw MenuRule("菜单类型无效。", changedOnly);
+        // 项目锁内只检查新绑定。历史同页入口仍可编辑、移动或解除绑定，保留原菜单授权。
+        if ((!string.IsNullOrEmpty(node.ConfigPageId) && node.ConfigPageId != current?.ConfigPageId
+                && catalog.ConfigMenus.Any(menu => menu.ConfigPageId == node.ConfigPageId))
+            || (!string.IsNullOrEmpty(node.ConfigCustomPageId) && node.ConfigCustomPageId != current?.ConfigCustomPageId
+                && catalog.ConfigMenus.Any(menu => menu.ConfigCustomPageId == node.ConfigCustomPageId)))
+            throw MenuRule("该页面已有菜单入口，请编辑现有菜单", changedOnly);
         catalog.ConfigMenus.RemoveAll(menu => menu.Id == node.Id);
         catalog.ConfigMenus.Add(node);
         try { Validate(catalog); }

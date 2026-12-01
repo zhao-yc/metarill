@@ -12,6 +12,7 @@ public sealed partial class ConfigurationMetadataMcpTests
     {
         using var fixture = new ReadFixture();
         fixture.Provider.EnableMenuWrites = true;
+        fixture.Provider.AddCustomPage(Custom + 1, "pages/custom/unbound");
         var (menus, auth) = (fixture.Menus, fixture.Authorization);
         var token = CancellationToken.None;
         var root = Success(await ConfigurationMetadataMcpTools.CreateFirstMenu(Id(Project), " 新目录 ", menus, auth, Logger, token, sortNo: "12", iconName: "folder"));
@@ -27,9 +28,9 @@ public sealed partial class ConfigurationMetadataMcpTests
         Assert.Equal("folder", savedRoot.GetProperty("iconName").GetString());
 
         var child = Success(await ConfigurationMetadataMcpTools.CreateSecondMenu(rootId, "客户管理", menus, auth, Logger, token,
-            sortNo: -2, configPageId: Id(Page), configCustomPageId: "", configTableId: Id(Table), isShowCount: 1));
+            sortNo: -2, configPageId: Id(Page + 1), configCustomPageId: "", configTableId: Id(Table), isShowCount: 1));
         var childId = child.GetProperty("id").GetString()!;
-        Assert.Equal("/pages/yzp/fixture_table-list-" + Id(Page), child.GetProperty("navigateUrl").GetString());
+        Assert.Equal("/pages/yzp/fixture_table-list-" + Id(Page + 1), child.GetProperty("navigateUrl").GetString());
         Assert.Equal(Id(Table), child.GetProperty("configTableId").GetString());
         Assert.Equal(-2, child.GetProperty("sortNo").GetInt32());
         Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.DeleteFirstMenu(rootId, menus, auth, Logger, token));
@@ -41,13 +42,13 @@ public sealed partial class ConfigurationMetadataMcpTests
         Assert.Equal(["parent_menu_id", "update_manager_id", "update_time"], changed);
         var moved = Success(await ConfigurationMetadataMcpTools.GetSecondMenu(childId, menus, auth, Logger, token));
         Assert.Equal(Id(Menu), moved.GetProperty("configFirstMenuId").GetString());
-        Assert.Equal(Id(Page), moved.GetProperty("configPageId").GetString());
+        Assert.Equal(Id(Page + 1), moved.GetProperty("configPageId").GetString());
         Assert.Equal(child.GetProperty("navigateUrl").GetString(), moved.GetProperty("navigateUrl").GetString());
 
-        Success(await ConfigurationMetadataMcpTools.UpdateSecondMenu(childId, menus, auth, Logger, token, configCustomPageId: Id(Custom)));
+        Success(await ConfigurationMetadataMcpTools.UpdateSecondMenu(childId, menus, auth, Logger, token, configCustomPageId: Id(Custom + 1)));
         var rebound = Success(await ConfigurationMetadataMcpTools.GetSecondMenu(childId, menus, auth, Logger, token));
-        Assert.Equal("/pages/custom/demo", rebound.GetProperty("navigateUrl").GetString());
-        Assert.Equal(Id(Custom), rebound.GetProperty("configCustomPageId").GetString());
+        Assert.Equal("/pages/custom/unbound", rebound.GetProperty("navigateUrl").GetString());
+        Assert.Equal(Id(Custom + 1), rebound.GetProperty("configCustomPageId").GetString());
         Assert.Equal(0, rebound.GetProperty("isShowCount").GetInt32());
 
         Success(await ConfigurationMetadataMcpTools.DeleteSecondMenu(childId, menus, auth, Logger, token));
@@ -57,6 +58,30 @@ public sealed partial class ConfigurationMetadataMcpTests
         Assert.Equal(7, fixture.Provider.MenuWrites.Count);
         Assert.NotNull(fixture.Provider.MenuWrites[^1].Fields["delete_no"]);
         Assert.NotNull(fixture.Provider.MenuWrites[^2].Fields["delete_no"]);
+    }
+
+    /// <summary>同一页面被占用时，原新增和改绑都不能绕过项目事务，已绑入口仍可改名。</summary>
+    [Fact]
+    public async Task Legacy_menu_tools_reject_an_occupied_page_without_changing_the_existing_binding()
+    {
+        using var fixture = new ReadFixture();
+        fixture.Provider.EnableMenuWrites = true;
+        var (menus, auth) = (fixture.Menus, fixture.Authorization);
+        var token = CancellationToken.None;
+
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.CreateSecondMenu(Id(Menu), "重复标准页", menus, auth,
+            Logger, token, configPageId: Id(Page)));
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.CreateSecondMenu(Id(Menu), "重复自定义页", menus, auth,
+            Logger, token, configCustomPageId: Id(Custom)));
+        Error("YZP_VALIDATION_FAILED", await ConfigurationMetadataMcpTools.UpdateSecondMenu(Id(Menu + 3), menus, auth,
+            Logger, token, configPageId: Id(Page)));
+        Assert.Empty(fixture.Provider.MenuWrites);
+
+        Success(await ConfigurationMetadataMcpTools.UpdateSecondMenu(Id(Menu + 2), menus, auth, Logger, token,
+            name: "改名但保留页面", configPageId: Id(Page)));
+        var fields = Assert.Single(fixture.Provider.MenuWrites).Fields.Keys;
+        Assert.Contains("name", fields);
+        Assert.DoesNotContain("config_page_id", fields);
     }
 
     /// <summary>验证项目、后台、树层级和导航绑定错误在写入前拒绝。</summary>

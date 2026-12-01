@@ -61,7 +61,7 @@
 						</view>
 						<view v-if="['GENERATED_PAGE', 'CUSTOM_PAGE'].includes(draft.kind)" class="form-field"><text class="field-label">目标页面 <text class="required">*</text></text>
 							<zxz-uni-data-select v-model="draft.targetPageId" :localdata="targetOptions" dataKey="name" dataValue="id" filterable :clear="false" :disabled="editorDisabled" placeholder="搜索并选择页面" @change="changeTarget" />
-							<text class="field-hint">{{ targetOptions.length ? '仅列出当前后台可用的页面。' : '暂无可选择页面，请先完成页面配置。' }}</text>
+							<text class="field-hint">{{ targetOptions.length ? '仅列出当前后台可用的页面。' : '当前后台暂无可选目标页面。' }}</text>
 							<view v-if="selectedTarget" class="target-preview"><text>{{ selectedTarget.name }}</text><text class="target-route">{{ selectedTarget.route }}</text></view>
 						</view>
 						<view v-if="draft.kind === 'LEGACY_PAGE'" class="notice">此入口保留原页面地址。重新选择页面类型后，可关联已配置的页面。</view>
@@ -79,7 +79,7 @@
 
 <script>
 import yzp from '@/common/yzp_runtime/yzp-runtime'
-import { flattenMenuTree, createMenuDraft, menuDraftFingerprint, menuParentOptions, validateMenuDraft,
+import { flattenMenuTree, createMenuDraft, menuDraftFingerprint, menuParentOptions, menuTargetOptions, validateMenuDraft,
 	buildMenuSaveRequest, createWorkbenchRequestLane, readWorkbenchIdentity, MENU_SORT_API, menuSortQuery } from '@/common/menuWorkbench'
 
 const kindNames = { FIRST_MENU: '分组', DIRECTORY: '目录', GENERATED_PAGE: '生成页面', CUSTOM_PAGE: '自定义页面', LEGACY_PAGE: '历史入口' }
@@ -101,7 +101,7 @@ export default {
 		dirty() { return !!this.draft && menuDraftFingerprint(this.draft) !== this.baseline },
 		kindLabel() { return this.draft ? kindNames[this.draft.kind] || '菜单' : '' },
 		parentOptions() { return this.draft ? menuParentOptions(this.snapshot.tree, this.draft) : [] },
-		targetOptions() { return (this.snapshot && this.snapshot.targets || []).filter(item => this.draft && item.kind === this.draft.kind) },
+		targetOptions() { return menuTargetOptions(this.snapshot, this.draft) },
 		selectedTarget() { return this.targetOptions.find(item => String(item.id) === this.draft.targetPageId) },
 		canEdit() { return !!this.draft && this.allowed(this.draft.kind === 'FIRST_MENU' ? 'first' : 'second', this.draft.id ? 'update' : 'create') },
 		canDelete() { return !!this.draft && this.allowed(this.draft.kind === 'FIRST_MENU' ? 'first' : 'second', 'delete') },

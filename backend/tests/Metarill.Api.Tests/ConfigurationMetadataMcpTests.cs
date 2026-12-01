@@ -425,6 +425,8 @@ public sealed partial class ConfigurationMetadataMcpTests
         public List<(long Id, Dictionary<string, object?> Fields)> MenuWrites { get; } = [];
         public void AddAdmin(long id) => rows["yz_admin_type"] = [..rows["yz_admin_type"], Row(id, Project, ("name", "另一后台"))];
         public void AddMenuGrant(long menu) => rows["yz_role_permission"] = [Row(99, Project, ("config_menu_id", menu))];
+        public void AddCustomPage(long id, string path) => rows["config_custom_page"] =
+            [..rows["config_custom_page"], Row(id, Project, ("name", "未绑定自定义页"), ("page_path", path), ("yz_admin_type_id", Admin))];
         public string BuildSelectForUpdate(string sql) => sql + " FOR UPDATE";
         public string Name => "mysql";
         public DatabaseCapabilities Capabilities => new("mysql", true, false);

@@ -68,6 +68,17 @@ export function menuParentOptions(tree, draft) {
 		.map(node => ({ value: node.id, text: node.path.join(' / ') }))
 }
 
+/** 标准页面和自定义页面分别检查占用。编辑历史入口时可继续保留原目标。 */
+export function menuTargetOptions(snapshot, draft) {
+	if (!snapshot || !draft) return []
+	const targets = (snapshot.targets || []).filter(item => item.kind === draft.kind)
+	if (!['GENERATED_PAGE', 'CUSTOM_PAGE'].includes(draft.kind)) return targets
+	const menus = flattenMenuTree(snapshot.tree).filter(node => node.kind === draft.kind)
+	const current = menus.find(node => node.id === draft.id)
+	const occupied = new Set(menus.map(node => String(node.targetPageId)))
+	return targets.filter(item => String(current?.targetPageId) === String(item.id) || !occupied.has(String(item.id)))
+}
+
 /** 保存前给出就地反馈，不从路由文本推断页面身份或角标端点。 */
 export function validateMenuDraft(snapshot, draft) {
 	if (!snapshot || snapshot.isV8 !== true || snapshot.canWrite !== true) return '当前项目不可编辑菜单'
@@ -81,6 +92,7 @@ export function validateMenuDraft(snapshot, draft) {
 	if (['GENERATED_PAGE', 'CUSTOM_PAGE'].includes(draft.kind)) {
 		const target = (snapshot.targets || []).find(item => String(item.id) === draft.targetPageId && item.kind === draft.kind)
 		if (!target) return '请选择当前后台的目标页面'
+		if (!menuTargetOptions(snapshot, draft).includes(target)) return '该页面已有菜单入口，请编辑现有菜单'
 		if (draft.showCount && !target.showCountSupported) return '所选页面不支持数量角标'
 	}
 	if (draft.kind === 'LEGACY_PAGE' && !draft.id) return '新菜单请选择已配置的页面'
