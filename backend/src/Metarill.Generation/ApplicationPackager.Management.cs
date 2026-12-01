@@ -5,7 +5,14 @@ namespace Metarill.Generation;
 public sealed partial class ApplicationPackager
 {
     /// <summary>显式绑定一个已发布后台，装配真实固定管理模块；模式独立于普通Full，完整验收状态另行记录。</summary>
-    public ApplicationPackageResult CreateManagement(Metarill.Core.Metadata.MetadataCatalog catalog,string outputDirectory,string rootNamespace,string sourceRoot,string managementAdminTypeId)
+    public ApplicationPackageResult CreateManagement(Metarill.Core.Metadata.MetadataCatalog catalog,string outputDirectory,string rootNamespace,string sourceRoot,string managementAdminTypeId,
+        string? customFrontendRoot=null) =>
+        CreateManagement(catalog,outputDirectory,rootNamespace,sourceRoot,managementAdminTypeId,
+            customFrontendRoot is null ? null : new FrontendCustomSources(customFrontendRoot,[]));
+
+    /// <summary>管理模块使用与普通独立包同一来源，固定工作台仍由已签发模块生成。</summary>
+    internal ApplicationPackageResult CreateManagement(Metarill.Core.Metadata.MetadataCatalog catalog,string outputDirectory,string rootNamespace,
+        string sourceRoot,string managementAdminTypeId,FrontendCustomSources? customSources)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         var module=SecurityManagementModuleFactory.Compose(catalog,managementAdminTypeId);
@@ -16,7 +23,7 @@ public sealed partial class ApplicationPackager
         try
         {
             // 同一个生产闭包负责脱敏、基础源码、真实管理Service/工作台和宿主；不从业务JSON开启特权。
-            var prepared=new SecurityManagementApplicationPreparer().Prepare(module,candidate,rootNamespace,sourceRoot);
+            var prepared=new SecurityManagementApplicationPreparer().Prepare(module,candidate,rootNamespace,sourceRoot,customSources);
             var context=PreparedSecurityManagementSource.Read(candidate);
             if(prepared.BackendGaps.Count!=0)throw new InvalidOperationException("完整管理包仍有后端能力缺口，未生成正式包清单。");
             var preparation=CSharpGenerator.SafePath(candidate,".metarill-management-preparation.json");var binding=JsonNode.Parse(File.ReadAllText(preparation))!;

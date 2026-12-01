@@ -202,7 +202,10 @@ internal static class SecurityManagementModuleFactory
         {
             if(!admins.ContainsKey(menu.YzAdminTypeId)) throw Rejected();
             if(menu.Kind=="GENERATED_PAGE" && (!pages.TryGetValue(menu.ConfigPageId??"",out var page)||page.YzAdminTypeId!=menu.YzAdminTypeId)) throw Rejected();
-            if(menu.Kind=="CUSTOM_PAGE" && (!custom.TryGetValue(menu.ConfigCustomPageId??"",out var customPage)||customPage.YzAdminTypeId!=menu.YzAdminTypeId||menu.NavigateUrl!=customPage.PagePath)) throw Rejected();
+            // 原工作台只存目标页面 ID。旧快照的冗余 URL 如有值，仍须与目标路由一致。
+            if(menu.Kind=="CUSTOM_PAGE" && (!custom.TryGetValue(menu.ConfigCustomPageId??"",out var customPage)||
+                customPage.YzAdminTypeId!=menu.YzAdminTypeId||
+                !string.IsNullOrEmpty(menu.NavigateUrl)&&menu.NavigateUrl.TrimStart('/')!=customPage.PagePath.TrimStart('/'))) throw Rejected();
             var seen=new HashSet<string>(StringComparer.Ordinal); var current=menu;
             while(!string.IsNullOrEmpty(current.ParentMenuId))
             {

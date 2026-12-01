@@ -9,7 +9,7 @@ namespace Metarill.Generation;
 public sealed record FrontendPackageResult(IReadOnlyList<string> Files);
 
 /// <summary>独立uni-app宿主只读取受控公共资产，不复制平台配置页、环境、AppID或用户文件。</summary>
-public sealed class FrontendPackager
+public sealed partial class FrontendPackager
 {
     private readonly Action<string, string> publish;
     /// <summary>默认单次原子目录发布；内部注入用于验证真实内外层失败保护。</summary>
@@ -38,17 +38,23 @@ public sealed class FrontendPackager
         // 原控件布局不得被替换成只读占位；后端尚未接线时拒绝完整应用，不能导出可点击但失效的页面。
         var backendGaps = GenerationCapabilityAudit.Collect(model);
         if (backendGaps.Count != 0) throw new InvalidOperationException("原页面仍有未完成的后端能力：" + string.Join("；", backendGaps.Select(gap => $"页面{gap.PageId}/{gap.Column}/{gap.Usage}：{gap.Reason}")) + "。请完成适配后打包，或明确选择BackendOnly。");
-        var unsupportedMenus = catalog.ConfigMenus.Where(menu => menu.IsHidden != 1 && menu.Kind is not ("DIRECTORY" or "GENERATED_PAGE")).ToArray();
+        var unsupportedMenus = catalog.ConfigMenus.Where(menu => menu.IsHidden != 1 && menu.Kind is not ("DIRECTORY" or "GENERATED_PAGE" or "CUSTOM_PAGE")).ToArray();
         if (unsupportedMenus.Length != 0) throw new InvalidOperationException("独立前端未提供自定义或外部菜单源：" + string.Join("；", unsupportedMenus.Select(menu => menu.Name + "(" + menu.Id + ")")) + "。请移除入口或显式使用仅后端打包。");
     }
 
     /// <summary>先读取并验证完整闭包再写同级stage；非空目录一律保护，重复输出由新空目录承接。</summary>
-    public FrontendPackageResult Create(MetadataCatalog catalog, string generatedFrontend, string outputDirectory, string sourceRoot, bool includeAgent = false)
+    public FrontendPackageResult Create(MetadataCatalog catalog, string generatedFrontend, string outputDirectory, string sourceRoot, bool includeAgent = false, string? customFrontendRoot = null) =>
+        Create(catalog,generatedFrontend,outputDirectory,sourceRoot,includeAgent,
+            customFrontendRoot is null ? null : new FrontendCustomSources(customFrontendRoot,[]));
+
+    /// <summary>已有应用以本机前端为手写源，并复用已登记依赖。</summary>
+    internal FrontendPackageResult Create(MetadataCatalog catalog, string generatedFrontend, string outputDirectory, string sourceRoot,
+        bool includeAgent, FrontendCustomSources? customSources)
     {
         Validate(catalog);
         var output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory)); CSharpGenerator.SafePath(output, ".metarill-frontend.json");
         if (File.Exists(output) || Directory.Exists(output) && Directory.EnumerateFileSystemEntries(output).Any()) throw new InvalidOperationException("独立前端输出目录必须为空，不能覆盖手写宿主或配置。");
-        var files=BuildFiles(catalog,generatedFrontend,output,sourceRoot,null,includeAgent);
+        var files=BuildFiles(catalog,generatedFrontend,output,sourceRoot,null,includeAgent,customSources);
         var stage = output + ".staging-" + Guid.NewGuid().ToString("N");
         var preserveStage = false;
         try
@@ -62,7 +68,8 @@ public sealed class FrontendPackager
     }
 
     /// <summary>只准备工厂签发管理模块的前端资源，不写目录、不发布应用、不解除后端缺口。</summary>
-    internal FrontendAssetPlan PrepareSecurityManagement(SecurityManagementModelSet module,string generatedFrontend,string sourceRoot,bool includeAgent=false)
+    internal FrontendAssetPlan PrepareSecurityManagement(SecurityManagementModelSet module,string generatedFrontend,string sourceRoot,bool includeAgent=false,
+        FrontendCustomSources? customSources=null)
     {
         var catalog=SecurityManagementModuleFactory.RequirePublishedForGeneration(module);
         MetadataValidation.Validate(catalog);ValidateMenus(catalog);
@@ -74,7 +81,7 @@ public sealed class FrontendPackager
         if(declaration.GetProperty("version").GetInt32()!=1||declaration.GetProperty("projectId").GetString()!=catalog.YzProjectId||declaration.GetProperty("metadataSha256").GetString()!=expected)throw new InvalidOperationException("管理前端生成归属不匹配，未准备资源。");
         var model=ValidateSecurityManagement(module,rootNamespace);
         var boundary=Path.Combine(generated,".frontend-assets-plan");
-        return new(BuildFiles(catalog,generated,boundary,sourceRoot,model,includeAgent),module.PendingAdapters,GenerationCapabilityAudit.Collect(model));
+        return new(BuildFiles(catalog,generated,boundary,sourceRoot,model,includeAgent,customSources),module.PendingAdapters,GenerationCapabilityAudit.Collect(model));
     }
 
     /// <summary>只验证当前工厂签发目录的原管理入口，不读取源码根、不写文件；更新候选与打包共用。</summary>
@@ -82,8 +89,8 @@ public sealed class FrontendPackager
     {
         var catalog=SecurityManagementModuleFactory.RequirePublishedForGeneration(module);MetadataValidation.Validate(catalog);ValidateMenus(catalog);CSharpGenerator.ValidateNamespace(rootNamespace);
         var model=TrustedSecurityServiceCompilation.Bind(GenerationModel.Create(catalog,rootNamespace),module);
-        var custom=catalog.ConfigCustomPages.Single(page=>page.Id=="2062363000000000002");
-        if(catalog.ConfigMenus.Any(menu=>menu.Kind is not("DIRECTORY" or "GENERATED_PAGE")&&!(menu.Kind=="CUSTOM_PAGE"&&menu.ConfigCustomPageId==custom.Id&&menu.YzAdminTypeId==custom.YzAdminTypeId)))throw new InvalidOperationException("管理前端存在未接线的自定义或外部入口。");
+        if(catalog.ConfigMenus.Any(menu=>menu.Kind is not("DIRECTORY" or "GENERATED_PAGE" or "CUSTOM_PAGE")))
+            throw new InvalidOperationException("管理前端存在未接线的外部入口。");
         if(model.Tables.SelectMany(table=>table.Pages).SelectMany(page=>page.DetailColumns).Any(column=>column.Source.ControlKind=="CustomControl"))throw new InvalidOperationException("管理前端存在未接线的自定义控件。");
         return model;
     }
@@ -103,7 +110,7 @@ public sealed class FrontendPackager
     }
 
     /// <summary>先建立完整资源图；普通发布和内部管理准备共用复制、依赖、路由与摘要规则。</summary>
-    private static Dictionary<string,byte[]> BuildFiles(MetadataCatalog catalog,string generatedFrontend,string output,string sourceRoot,GenerationModel? trustedModel,bool includeAgent=false)
+    private static Dictionary<string,byte[]> BuildFiles(MetadataCatalog catalog,string generatedFrontend,string output,string sourceRoot,GenerationModel? trustedModel,bool includeAgent=false,FrontendCustomSources? customSources=null)
     {
         var source = CSharpGenerator.SafePath(Path.GetFullPath(sourceRoot), "frontend/metarill_uni_admin");
         var generated = Path.GetFullPath(generatedFrontend); CSharpGenerator.SafePath(generated, "pages.generated.json");
@@ -182,7 +189,6 @@ public sealed class FrontendPackager
             }
         }
         pages["tabBar"]!["selectedColor"] = catalog.PrimaryColor;
-        Text("pages.json", pages.ToJsonString(JsonOptions) + "\n");
         Text("common/application.generated.json", JsonSerializer.Serialize(new { projectId = catalog.YzProjectId, name = catalog.YzProjectName, adminTypeId = catalog.YzAdminTypes.FirstOrDefault()?.Id ?? "", capabilities = new { platformManagement = false, agentGrants = includeAgent } }, JsonOptions) + "\n");
         foreach (var (template, destination) in new[] { ("frontend-App.vue.tpl", "App.vue"), ("frontend-environment.js.tpl", "common/environment.js"), ("frontend-config.js.tpl", "common/application.config.js"), ("frontend-yzp.js.tpl", "common/yzp.js"), ("frontend-project.js.tpl", "common/project.js"), ("frontend-login.vue.tpl", "pages/login.vue"), ("frontend-index.vue.tpl", "pages/main/index.vue"), ("frontend-main.vue.tpl", "pages/main/main.vue"), ("frontend-change_password.vue.tpl", "pages/main/change_password.vue"), ("frontend-menu.vue.tpl", "pages/main/menu.vue"), ("frontend-left.vue.tpl", "pages/main/left.vue"), ("frontend-top.vue.tpl", "pages/main/top.vue"), ("frontend-my.vue.tpl", "pages/main/my.vue"), ("frontend-manifest.json.tpl", "manifest.json"), ("frontend-index.html.tpl", "index.html"), ("frontend-verify.mjs.tpl", "scripts/verify-frontend.mjs"), ("frontend-README.md.tpl", "README.md") }) Text(destination, Template(template));
         var package = JsonNode.Parse(File.ReadAllText(CSharpGenerator.SafePath(source, "package.json")))!;
@@ -204,8 +210,12 @@ public sealed class FrontendPackager
         Text("package-lock.json", lockfile.ToJsonString(JsonOptions) + "\n");
         Text("package.json", JsonSerializer.Serialize(new { name = packageName, version = "0.1.0", @private = true, type = "module", license = "Apache-2.0", scripts = new Dictionary<string, string> { ["test"] = "node --experimental-vm-modules scripts/verify-frontend.mjs" }, dependencies }, JsonOptions) + "\n");
         Text(".gitignore", "node_modules/\nunpackage/\n.hbuilderx/\n*.local.*\n");
+        var customFiles = AddCustomFrontend(catalog, files, pages["pages"]!.AsArray(), customSources, trustedModel is not null, required.Keys);
+        Text("pages.json", pages.ToJsonString(JsonOptions) + "\n");
         var manifest = files.OrderBy(file => file.Key, StringComparer.Ordinal).Select(file => new { path = file.Key, sha256 = Convert.ToHexStringLower(SHA256.HashData(file.Value)) }).ToArray();
-        Text(".metarill-frontend.json", JsonSerializer.Serialize(new { schemaVersion = 1, projectId = catalog.YzProjectId, authentication = "web-database-v1", files = manifest }, JsonOptions) + "\n");
+        var ownership = JsonSerializer.SerializeToNode(new { schemaVersion = 1, projectId = catalog.YzProjectId, authentication = "web-database-v1", files = manifest })!;
+        if (customFiles.Length != 0) ownership["customFiles"] = JsonSerializer.SerializeToNode(customFiles);
+        Text(".metarill-frontend.json", ownership.ToJsonString(JsonOptions) + "\n");
         return files;
     }
 
@@ -213,6 +223,7 @@ public sealed class FrontendPackager
     private static void ValidateMenus(MetadataCatalog catalog)
     {
         if (catalog.ConfigMenus.Count > 5000) throw new InvalidOperationException("独立前端菜单数量不能超过5000。");
+        var custom = ConfiguredCustomRoutes(catalog).ToDictionary(route => route.Page.Id, StringComparer.Ordinal);
         var nodes = new Dictionary<string, MenuMetadata>(StringComparer.Ordinal);
         foreach (var menu in catalog.ConfigMenus)
             if (string.IsNullOrWhiteSpace(menu.Id) || !nodes.TryAdd(menu.Id, menu)) throw new InvalidOperationException("独立前端菜单标识为空或重复。");
@@ -220,6 +231,10 @@ public sealed class FrontendPackager
         {
             if (menu.YzProjectId != catalog.YzProjectId || !catalog.YzAdminTypes.Any(admin => admin.Id == menu.YzAdminTypeId)) throw new InvalidOperationException("独立前端菜单后台归属无效：" + menu.Name);
             if (menu.Kind == "GENERATED_PAGE" && !catalog.ConfigPages.Any(page => page.Id == menu.ConfigPageId && page.YzAdminTypeId == menu.YzAdminTypeId)) throw new InvalidOperationException("独立前端菜单目标页面不存在或跨后台：" + menu.Name);
+            if (menu.Kind == "CUSTOM_PAGE" && (!custom.TryGetValue(menu.ConfigCustomPageId ?? "", out var route) ||
+                route.Page.YzAdminTypeId != menu.YzAdminTypeId || !string.IsNullOrEmpty(menu.ConfigPageId) ||
+                !string.IsNullOrEmpty(menu.NavigateUrl) && menu.NavigateUrl.TrimStart('/') != route.Path))
+                throw new InvalidOperationException("独立前端自定义菜单目标缺失、跨后台或路由不一致：" + menu.Id);
             var ancestors = new HashSet<string>(StringComparer.Ordinal) { menu.Id }; var parent = menu.ParentMenuId;
             while (!string.IsNullOrEmpty(parent))
             {

@@ -15,7 +15,8 @@ public sealed partial class LocalGenerationUpdater
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ManagementBinding? ManagementModule=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? RedactedPaths=null);
     private sealed record GeneratedManifest(int Version, string ProjectId, string RootNamespace, string MetadataSha256, UpdateEntry[] Files);
-    private sealed record FrontendManifest(int SchemaVersion, string ProjectId, string Authentication, UpdateEntry[] Files);
+    private sealed record FrontendManifest(int SchemaVersion, string ProjectId, string Authentication, UpdateEntry[] Files,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? CustomFiles = null);
     private sealed record PackageSnapshot(string Root, PackageManifest Package, GeneratedManifest Generated, FrontendManifest Frontend, MetadataCatalog Metadata, Dictionary<string, UpdateEntry> Entries)
     { public string ProjectId => Generated.ProjectId; public PreparedSecurityManagementSource? Management {get;init;} }
     private static readonly HashSet<string> Protected = new(StringComparer.Ordinal)
@@ -31,6 +32,8 @@ public sealed partial class LocalGenerationUpdater
     {
       // 原登录失败审计partial仅登记这一固定路径，不开放任意多点源码。
       "src/Metarill.Security/AuthenticationService.LoginAudit.cs",
+      "src/Metarill.Security/CustomPageAccess.cs", "src/Metarill.Security/PrincipalRolePolicy.CustomPages.cs",
+      "src/Metarill.Security/SecurityCustomPageResource.cs", "src/Metarill.Security/SecurityRealmMutationGuard.CustomPages.cs",
       // 索引方向partial按精确路径升级，未知多点源码仍拒绝。
       "src/Metarill.Data/Schema/SchemaService.IndexDirections.cs",
       // 跨表读取partial只登记这一路径，未知多点源码继续拒绝。
@@ -97,7 +100,9 @@ public sealed partial class LocalGenerationUpdater
         // 当前认证入口依赖失败审计partial及Cap验证器，旧目标可补齐，候选不能双删源码与归属冒充完整包。
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Security/AuthenticationService.LoginAudit.cs","src/Metarill.Security/LoginCapVerifier.cs","src/Metarill.Security/LoginAttemptState.cs","src/Metarill.Security/RedisLoginAttemptStore.cs","src/Metarill.Agent/TrustedProxyWebExtensions.cs"});
         // 当前中央按钮模板引用初始化协议源；旧目标仍可预览升级，当前候选不能双删伪造闭包。
-        if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Agent/AdminAccountInitializationHttp.cs","src/Metarill.Security/AdminAccountInitializationBusiness.cs"});
+        if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Agent/AdminAccountInitializationHttp.cs","src/Metarill.Security/AdminAccountInitializationBusiness.cs",
+            "src/Metarill.Security/CustomPageAccess.cs","src/Metarill.Security/PrincipalRolePolicy.CustomPages.cs",
+            "src/Metarill.Security/SecurityCustomPageResource.cs","src/Metarill.Security/SecurityRealmMutationGuard.CustomPages.cs"});
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Security/PlatformAdminInitializationScope.cs","src/Metarill.Security/PlatformAdminAccountTarget.cs","src/Metarill.Security/IAdminInitializationAgentPolicy.cs","src/Metarill.Agent/AgentAdminInitializationPolicy.cs"});
         // 当前文件库编译引用这两份拆分源码。只有旧包允许缺失，候选必须带齐才能补齐升级。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Files/FileLibraryService.ReferenceSync.cs","src/Metarill.Files/FileObjectStorage.Direct.cs"});
@@ -139,6 +144,13 @@ public sealed partial class LocalGenerationUpdater
         {
             if (!entries.TryGetValue("backend/generated/" + entry.Path, out var outer) || outer.Sha256 != entry.Sha256) throw new InvalidOperationException("生成清单与包清单不一致。");
             if (entry.Path.StartsWith("frontend/", StringComparison.Ordinal) && (!entries.TryGetValue(entry.Path, out var mirror) || mirror.Sha256 != entry.Sha256)) throw new InvalidOperationException("生成前端片段与可运行前端镜像不一致。");
+        }
+        var custom = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in frontend.CustomFiles ?? [])
+        {
+            if (path is null || !FrontendPackager.IsCustomFrontendFile(path) || !custom.Add(path) ||
+                !frontendEntries.TryGetValue(path,out var entry) || entry.Path!=path || !IsLocalCustomSource(path,snapshot))
+                throw new InvalidOperationException("手写前端归属缺失、重复或与固定文件冲突。");
         }
         foreach (var entry in frontendEntries.Values)
             if (!entries.TryGetValue("frontend/" + entry.Path, out var outer) || outer.Sha256 != entry.Sha256) throw new InvalidOperationException("前端清单与包清单不一致。");
@@ -188,7 +200,21 @@ public sealed partial class LocalGenerationUpdater
         if (path.StartsWith("frontend/", StringComparison.Ordinal) && package.Generated.Files.Any(entry => entry.Path == path)) return Pages;
         if (RuntimeFiles.Contains(path) || FrontendAssets.Value.Contains(path) || Regex.IsMatch(path, @"^frontend/common/yzp_runtime/[A-Za-z0-9_-]+\.js$")
             || Regex.IsMatch(path, @"^src/Metarill\.(?:Core|Data|Exports|Files|Security|Agent|Mcp)/(?:[A-Za-z0-9_/-]+\.cs|[A-Za-z0-9_.-]+\.csproj|licenses/(?:LICENSE|THIRD-PARTY-NOTICES)\.txt)$")) return Runtime;
+        if (path.StartsWith("frontend/",StringComparison.Ordinal) &&
+            package.Frontend.CustomFiles?.Contains(path["frontend/".Length..],StringComparer.Ordinal)==true) return "preserve";
         throw new InvalidOperationException("包包含未声明更新策略的路径：" + path);
+    }
+
+    /// <summary>手写标记不得更改原包固定、生成或运行时资源的更新策略。</summary>
+    private static bool IsLocalCustomSource(string relative, PackageSnapshot package)
+    {
+        var path="frontend/"+relative;
+        // 路径受限以后仍须核对实际固定声明，避免伪造手写标记替换生成资源。
+        return !Protected.Any(value=>string.Equals(value,path,StringComparison.OrdinalIgnoreCase)) &&
+            !Configuration.Any(value=>string.Equals(value,path,StringComparison.OrdinalIgnoreCase)) &&
+            !RuntimeFiles.Any(value=>string.Equals(value,path,StringComparison.OrdinalIgnoreCase)) &&
+            !FrontendAssets.Value.Any(value=>string.Equals(value,path,StringComparison.OrdinalIgnoreCase)) &&
+            !package.Generated.Files.Any(entry=>string.Equals(entry.Path,path,StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>候选的H5静态导入、生成路由和必要组件必须有真实归属文件，不以空壳冒充依赖闭包。</summary>
@@ -197,9 +223,27 @@ public sealed partial class LocalGenerationUpdater
         var known = package.Frontend.Files.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
         using var dependencies = JsonDocument.Parse(ReadBytes(package.Root, "frontend/package.json"));
         var externals = dependencies.RootElement.GetProperty("dependencies").EnumerateObject().Select(property => property.Name).Concat(["vue", "@dcloudio/uni-i18n"]).ToHashSet(StringComparer.Ordinal);
-        foreach (var path in known.Where(path => Regex.IsMatch(path, @"\.(?:js|mjs|vue|scss|css)$")))
+        ValidateFrontendImports(known,externals,path=>ReadBytes(package.Root,"frontend/"+path));
+        using var routes = JsonDocument.Parse(ReadBytes(package.Root, "frontend/pages.json")); var registered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var route in routes.RootElement.GetProperty("pages").EnumerateArray())
+        { var path = route.GetProperty("path").GetString()!; ValidateRelative(path); if (!registered.Add(path) || !known.Contains(path + ".vue")) throw new InvalidOperationException("候选路由重复或缺少页面：" + path); }
+        using var generated = JsonDocument.Parse(ReadBytes(package.Root, "frontend/pages.generated.json"));
+        foreach (var route in generated.RootElement.GetProperty("pages").EnumerateArray()) if (!registered.Contains(route.GetProperty("path").GetString()!)) throw new InvalidOperationException("候选漏注册生成页面。");
+        var custom=FrontendPackager.ConfiguredCustomRoutes(package.Metadata).ToDictionary(route=>route.Page.Id);
+        foreach(var menu in package.Metadata.ConfigMenus.Where(menu=>menu.Kind=="CUSTOM_PAGE"&&menu.IsHidden!=1))
+            if(!custom.TryGetValue(menu.ConfigCustomPageId??"",out var owner)||!registered.Contains(owner.Path))
+                throw new InvalidOperationException("候选漏注册自定义菜单页面：" + menu.Id);
+    }
+
+    /// <summary>同时检查完整候选和首次打包选入的手写资源，静态检查不执行业务源码。</summary>
+    internal static void ValidateFrontendImports(IEnumerable<string> files, IEnumerable<string> dependencies, Func<string,byte[]> read,
+        IEnumerable<string>? review=null)
+    {
+        var known=files.ToHashSet(StringComparer.Ordinal);
+        var externals=dependencies.Concat(["vue","@dcloudio/uni-i18n"]).ToHashSet(StringComparer.Ordinal);
+        foreach (var path in (review ?? known).Where(path => Regex.IsMatch(path, @"\.(?:js|mjs|ts|vue|scss|sass|less|css)$")))
         {
-            var text = H5(System.Text.Encoding.UTF8.GetString(ReadBytes(package.Root, "frontend/" + path)));
+            var text = H5(System.Text.Encoding.UTF8.GetString(read(path)));
             foreach (Match match in Regex.Matches(text, @"(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['""]([^'""]+)['""]"))
             {
                 var name = match.Groups[1].Value;
@@ -207,14 +251,9 @@ public sealed partial class LocalGenerationUpdater
                 { if (externals.Contains(name) || path.StartsWith("scripts/", StringComparison.Ordinal) && name.StartsWith("node:", StringComparison.Ordinal)) continue; throw new InvalidOperationException("候选包含未声明外部模块：" + name); }
                 var resolved = name.StartsWith("@/", StringComparison.Ordinal) ? name[2..] : Path.GetRelativePath("/", Path.GetFullPath(Path.Combine("/", Path.GetDirectoryName(path)!.Replace('\\', '/'), name))).Replace('\\', '/');
                 ValidateRelative(resolved);
-                if (!new[] { resolved, resolved + ".js", resolved + ".mjs", resolved + ".vue", resolved + ".json", resolved + ".scss", resolved + ".css", resolved + "/index.js" }.Any(known.Contains)) throw new InvalidOperationException("候选缺少前端依赖：" + path + " -> " + name);
+                if (!new[] { resolved, resolved + ".js", resolved + ".mjs", resolved + ".ts", resolved + ".vue", resolved + ".json", resolved + ".scss", resolved + ".sass", resolved + ".less", resolved + ".css", resolved + "/index.js", resolved + "/index.ts" }.Any(known.Contains)) throw new InvalidOperationException("候选缺少前端依赖：" + path + " -> " + name);
             }
         }
-        using var routes = JsonDocument.Parse(ReadBytes(package.Root, "frontend/pages.json")); var registered = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var route in routes.RootElement.GetProperty("pages").EnumerateArray())
-        { var path = route.GetProperty("path").GetString()!; ValidateRelative(path); if (!registered.Add(path) || !known.Contains(path + ".vue")) throw new InvalidOperationException("候选路由重复或缺少页面：" + path); }
-        using var generated = JsonDocument.Parse(ReadBytes(package.Root, "frontend/pages.generated.json"));
-        foreach (var route in generated.RootElement.GetProperty("pages").EnumerateArray()) if (!registered.Contains(route.GetProperty("path").GetString()!)) throw new InvalidOperationException("候选漏注册生成页面。");
     }
 
     /// <summary>与独立前端校验器相同，仅读取H5/Vue3条件块，不执行候选代码。</summary>
@@ -283,7 +322,7 @@ public sealed partial class LocalGenerationUpdater
     /// <summary>协议只接受完整的小写十六进制SHA-256。</summary>
     private static bool ValidHash(string? value) => value is not null && Regex.IsMatch(value, "^[a-f0-9]{64}$");
     /// <summary>路径保持跨平台单一拼写，额外拒绝Windows设备名、ADS、尾点和控制字符。</summary>
-    private static void ValidateRelative(string path)
+    internal static void ValidateRelative(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Length > 512 || path.Contains('\\') || Path.IsPathRooted(path)) throw new InvalidOperationException("包内相对路径无效。");
         foreach (var segment in path.Split('/'))

@@ -34,12 +34,20 @@ public sealed partial class ApplicationPackager
     internal static IReadOnlyList<string> FullFoundationProjects {get;}=Array.AsReadOnly(WebFoundationProjects);
 
     /// <summary>先在同级临时目录完成整个包，成功后一次移动；既有非空项目永不覆盖。</summary>
-    public ApplicationPackageResult Create(MetadataCatalog catalog, string outputDirectory, string rootNamespace, string sourceRoot, ApplicationPackageMode mode = ApplicationPackageMode.FullApplication)
+    public ApplicationPackageResult Create(MetadataCatalog catalog, string outputDirectory, string rootNamespace, string sourceRoot, ApplicationPackageMode mode = ApplicationPackageMode.FullApplication,
+        string? customFrontendRoot = null) =>
+        Create(catalog,outputDirectory,rootNamespace,sourceRoot,mode,
+            customFrontendRoot is null ? null : new FrontendCustomSources(customFrontendRoot,[]));
+
+    /// <summary>新包和已有应用的生成请求共用实际手写源码选择。</summary>
+    internal ApplicationPackageResult Create(MetadataCatalog catalog,string outputDirectory,string rootNamespace,string sourceRoot,
+        ApplicationPackageMode mode,FrontendCustomSources? customSources)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         if (mode == ApplicationPackageMode.FullManagementApplication) throw new ArgumentOutOfRangeException(nameof(mode), "完整管理模式必须调用CreateManagement并明确选择后台。");
         var fullApplication=mode==ApplicationPackageMode.FullApplication;
+        if (!fullApplication && customSources is not null) throw new ArgumentException("仅后端打包不读取手写前端源码。");
         var projects=fullApplication?WebFoundationProjects:FoundationProjects;
         var authenticationProfile=fullApplication?"web-database-v1":"development-only";
         var output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory));
@@ -129,7 +137,7 @@ public sealed partial class ApplicationPackager
             if(fullApplication)Write(stage,"backend/Application.Host/PackageSecurityCatalogBinding.g.cs",SecurityCatalogBindingSource(rootNamespace,securityCatalogSha256!));
             Write(stage, ".gitignore", "**/bin/\n**/obj/\n.local/\n**/appsettings.local.json\n**/appsettings.Development.json\n");
             var warnings = generated.Warnings.Concat(frontendIncluded ? Array.Empty<string>() : new[] { "本包显式选择BackendOnly，不含可运行前端宿主；平台配置前端需单独提供。backend/generated/frontend仅为生成片段。" }).ToArray();
-            if (frontendIncluded) frontend.Create(sanitized, Path.Combine(stage, "backend/generated/frontend"), Path.Combine(stage, "frontend"), source, includeAgent: true);
+            if (frontendIncluded) frontend.Create(sanitized, Path.Combine(stage, "backend/generated/frontend"), Path.Combine(stage, "frontend"), source, true, customSources);
             File.AppendAllText(Path.Combine(stage, "README.md"), "\n## 打包模式\n\n" + (frontendIncluded ? "FullApplication：包含frontend独立uni-app宿主与web-database-v1认证，默认Web失败即拒绝；显式开发认证仍仅Development使用。具体初始化、配置及HBuilderX要求见README与frontend/README.md。" : warnings.Last()) + "\n", new UTF8Encoding(false));
             var files = Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories).Select(file => new { path = Path.GetRelativePath(stage, file).Replace('\\', '/'), sha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file))) }).OrderBy(file => file.path, StringComparer.Ordinal).ToArray();
             // 与更新器PackageManifest的固定属性顺序一致，原样包预览不能只因profile重排而产生清单写入。

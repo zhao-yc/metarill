@@ -17,7 +17,7 @@ internal sealed class SecurityManagementApplicationPreparer
     internal SecurityManagementApplicationPreparer():this(PackagePublication.Publish){}
     internal SecurityManagementApplicationPreparer(Action<string,string> publish)=>this.publish=publish;
     /// <summary>入口只接收工厂真签发对象；先普通脱敏，再重新签发相同项目/后台的管理目录。</summary>
-    internal PreparedSecurityManagementApplication Prepare(SecurityManagementModelSet module,string outputDirectory,string rootNamespace,string sourceRoot)
+    internal PreparedSecurityManagementApplication Prepare(SecurityManagementModelSet module,string outputDirectory,string rootNamespace,string sourceRoot,FrontendCustomSources? customSources=null)
     {
         var application=SecurityManagementModuleFactory.RequireApplicationForPreparation(module);
         var output=Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory));_=CSharpGenerator.SafePath(output,".metarill-management-preparation.json");
@@ -28,7 +28,7 @@ internal sealed class SecurityManagementApplicationPreparer
         try
         {
             // 基础源码、依赖、许可证、源码链接守卫、Web/Agent/MCP宿主全部复用生产完整包闭包。
-            var ordinary=new ApplicationPackager().Create(application,candidate,rootNamespace,sourceRoot);
+            var ordinary=new ApplicationPackager().Create(application,candidate,rootNamespace,sourceRoot,ApplicationPackageMode.FullApplication,customSources);
             var applicationBytes=File.ReadAllBytes(CSharpGenerator.SafePath(candidate,"backend/metadata/project.json"));
             WriteBytes(candidate,PreparedSecurityManagementSource.ApplicationPath,applicationBytes);
             var applicationMetadataSha256=Hash(applicationBytes);
@@ -37,7 +37,7 @@ internal sealed class SecurityManagementApplicationPreparer
             RequireMatchingFoundations(trusted,candidate);
             var catalog=SecurityManagementModuleFactory.RequirePublishedForGeneration(trusted);
             var generated=new CSharpGenerator().Generate(trusted,CSharpGenerator.SafePath(candidate,"backend/generated"),rootNamespace);
-            var frontend=new FrontendPackager().PrepareSecurityManagement(trusted,CSharpGenerator.SafePath(candidate,"backend/generated/frontend"),sourceRoot,includeAgent:true);
+            var frontend=new FrontendPackager().PrepareSecurityManagement(trusted,CSharpGenerator.SafePath(candidate,"backend/generated/frontend"),sourceRoot,includeAgent:true,customSources:customSources);
             // 完整闭包重新写原页面和组件，不能只把工作台临时源码复制到业务宿主。
             foreach(var file in frontend.Files)WriteBytes(candidate,"frontend/"+file.Key,file.Value);
             var projectText=JsonSerializer.Serialize(catalog,Json)+"\n";Write(candidate,"backend/metadata/project.json",projectText);

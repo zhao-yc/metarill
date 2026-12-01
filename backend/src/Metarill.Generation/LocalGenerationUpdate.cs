@@ -47,12 +47,22 @@ public sealed partial class LocalGenerationUpdater
         if (before.Metadata.DatabaseProvider != after.Metadata.DatabaseProvider) throw new InvalidOperationException("源码更新不负责数据库品牌或存量数据转换。");
         if(runtimeParts is not null&&before.Frontend.Authentication!=after.Frontend.Authentication)throw new InvalidOperationException("分端运行时同步不负责认证profile迁移，请先配套升级完整认证闭包。");
         var files = new List<GenerationUpdateFile>(); var required = new HashSet<string>(StringComparer.Ordinal);
+        var customSources=(after.Frontend.CustomFiles??[]).Select(path=>"frontend/"+path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var path in before.Entries.Keys.Concat(after.Entries.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))
         {
             var oldEntry = before.Entries.GetValueOrDefault(path); var newEntry = after.Entries.GetValueOrDefault(path);
             var role = Role(path, oldEntry is not null ? before : after);
             if (role == "manifest") continue;
             var actual = ExistingHash(target, path);
+            // 只登记已在目标中存在的同一份手写源码，拒绝通过普通配置更新把候选代码下发到目标。
+            if (customSources.Contains(path))
+            {
+                if (actual is null || actual != newEntry?.Sha256) throw new InvalidOperationException("自定义前端与本机源码不一致，请重新准备候选：" + path);
+                files.Add(new(path,"preserve","preserve",actual,actual));
+                if ((oldEntry is null || before.Frontend.CustomFiles?.Contains(path["frontend/".Length..],StringComparer.Ordinal)!=true) &&
+                    !chosen.Contains(Config,StringComparer.Ordinal)) required.Add(Config);
+                continue;
+            }
             // 原设备只勾选一端时，另一端的新增/替换/删除都排除；旧实际文件及归属保留。
             if(runtimeParts is not null&&(role==Runtime||FirstCreateFrontend.Contains(path))&&!RuntimePartAllows(runtimeParts,path))
             {
@@ -135,9 +145,19 @@ public sealed partial class LocalGenerationUpdater
                 if (file.AfterSha256 is null) frontend.Remove(relative); else frontend[relative] = new(relative, file.AfterSha256);
             }
         }
+        // 新纳入的手写文件只更新归属摘要，读回的字节保持在开发者原位置。
+        foreach (var path in after.Frontend.CustomFiles ?? [])
+        {
+            var entry=after.Entries["frontend/"+path];
+            package[entry.Path]=entry;
+            frontend[path]=new(path,entry.Sha256);
+        }
+        var custom= (after.Frontend.CustomFiles??[]).Concat(before.Frontend.CustomFiles??[])
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
         if (!SameEntries(generated.Values, after.Generated.Files)) throw new InvalidOperationException("生成代码与配置依赖未完整选择，不能更新全局元数据摘要。");
         bytes[GenerationMarker] = Encode(before.Generated with { MetadataSha256 = after.Generated.MetadataSha256, Files = generated.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray() });
-        bytes[FrontendMarker] = Encode(before.Frontend with { Authentication = after.Frontend.Authentication, Files = frontend.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray() });
+        bytes[FrontendMarker] = Encode(before.Frontend with { Authentication = after.Frontend.Authentication, Files = frontend.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray(),
+            CustomFiles = custom.Length == 0 ? null : custom });
         foreach (var marker in new[] { GenerationMarker, FrontendMarker }) package[marker] = new(marker, Hash(bytes[marker]));
         AddManagementSource(before,after,package,bytes);
         bytes[PackageMarker] = Encode(before.Package with { AuthenticationProfile = after.Package.AuthenticationProfile, SecurityCatalogSha256=after.Package.SecurityCatalogSha256, ManagementModule=after.Package.ManagementModule, RedactedPaths=after.Package.RedactedPaths, MetadataSha256 = after.Package.MetadataSha256, Warnings = after.Package.Warnings, Files = package.Values.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray() });

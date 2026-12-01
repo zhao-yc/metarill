@@ -8,7 +8,7 @@ using Xunit;
 namespace Metarill.Generation.Tests;
 
 /// <summary>独立宿主必须具有闭合的路由/组件及明确来源，不能挟带平台配置或覆盖手写内容。</summary>
-public sealed class FrontendPackagerTests : IAsyncLifetime
+public sealed partial class FrontendPackagerTests : IAsyncLifetime
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "metarill-frontend-package", Guid.NewGuid().ToString("N"));
     private static string SourceRoot([CallerFilePath] string file = "") => Environment.GetEnvironmentVariable("METARILL_PACKAGE_SOURCE_ROOT") ?? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "../../.."));
