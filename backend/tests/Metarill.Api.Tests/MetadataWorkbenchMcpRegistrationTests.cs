@@ -91,7 +91,34 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                     .Select(property => property.GetString()).Order(StringComparer.Ordinal));
                 if (name == "deleteColumnConfig") Assert.True(tool.Annotations?.DestructiveHint);
             }
-            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys))
+            const string pageFlags = "isEdit isNew isSave isDelete isSearch isUpdate isLazyQuery isSum isPrintPreview isImport isExport " +
+                "isBatchDelete isMultiSelect isListEdit isExportEdit isCopy isAfterAdd isAfterDelete isAfterSave isBeforeSave isBeforeDelete " +
+                "isRepeatPwd isNoCheck isAutoHide isBeforeQuery isNotGenerateDetailPage isAutoBackOnMobileSave isUpdateEditColumnsOnly";
+            const string pageOptions = "name title type exactDataManageMatchField orderBy whereSql pageSize cols childPlace detailPageButtonsPosition detailLayout ";
+            var pageTools = new Dictionary<string, (string[] Properties, string[] Required)>
+            {
+                ["createPageConfig"] = (("tableId projectId firstMenuId " + pageOptions + pageFlags).Split(' '), ["tableId", "name"]),
+                ["updatePageConfig"] = (("pageId mobileListPageStyleType " + pageOptions + pageFlags).Split(' '), ["pageId"]),
+                ["deletePageConfig"] = (["pageId"], ["pageId"])
+            };
+            foreach (var (name, contract) in pageTools)
+            {
+                var tool = Assert.Single(tools, tool => tool.Name == name);
+                Assert.False(tool.Annotations?.ReadOnlyHint == true);
+                var properties = tool.InputSchema.GetProperty("properties");
+                Assert.Equal(contract.Properties.Order(StringComparer.Ordinal), properties.EnumerateObject()
+                    .Select(property => property.Name).Order(StringComparer.Ordinal));
+                Assert.Equal(contract.Required.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("required").EnumerateArray()
+                    .Select(item => item.GetString()).Order(StringComparer.Ordinal));
+                if (name == "deletePageConfig") Assert.True(tool.Annotations?.DestructiveHint);
+                else
+                {
+                    var type = properties.GetProperty("pageSize").GetProperty("type");
+                    if (type.ValueKind == JsonValueKind.String) Assert.Equal("string", type.GetString());
+                    else Assert.Contains(type.EnumerateArray(), value => value.GetString() == "string");
+                }
+            }
+            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys))
             {
                 using var result=await client.PostAsJsonAsync("/api/mcp",new{jsonrpc="2.0",id=1,method="tools/call",@params=new{name,arguments=new{}}});
                 Assert.Equal(HttpStatusCode.Unauthorized,result.StatusCode);

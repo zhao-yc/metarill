@@ -322,23 +322,24 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         await LockProjectAsync(project,token);
         async Task DeleteRows(string table,string field,long id)
         {
-            foreach(var row in await store.ReadAsync(table,new Dictionary<string,object?>{{field,id},{"yz_project_id",project}},token))
-                await store.UpdateAsync(table,SqlRowStore.Id(row),new Dictionary<string,object?>{{"delete_no",BusinessCalendar.Now}},token);
+            // 整表及页面删除沿用当前项目过滤。字段删除继续检测其直接归属异常。
+            var filters = new Dictionary<string, object?> { [field] = id };
+            if (context.TableName != "config_column") filters["yz_project_id"] = project;
+            var rows = await store.ReadForUpdateAsync(table, filters, token);
+            foreach (var row in rows) RequireProject(row, project);
+            foreach (var row in rows.OrderBy(row => SqlRowStore.Id(row)))
+            {
+                var affected = await store.UpdateAsync(table, SqlRowStore.Id(row),
+                    new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now }, token);
+                if (affected != 1) throw new InvalidOperationException("从属配置逻辑删除失败。");
+            }
         }
         if(context.TableName=="config_custom_page")await DeleteRows("config_menu","config_custom_page_id",context.RecordId);
         if(context.TableName=="config_column")
         {
             // 与原V8一致：活动索引字段本身就是引用，不因父索引禁用、软删或缺失而放行。
             await RequireColumnNotIndexedAsync(context.RecordId,token);
-            var fields = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>
-                { ["config_column_id"] = context.RecordId }, token);
-            foreach (var field in fields) RequireProject(field, project);
-            foreach (var field in fields.OrderBy(row => SqlRowStore.Id(row)))
-            {
-                var affected = await store.UpdateAsync("config_page_column", SqlRowStore.Id(field),
-                    new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now }, token);
-                if (affected != 1) throw new InvalidOperationException("页面字段逻辑删除失败。");
-            }
+            await DeleteRows("config_page_column", "config_column_id", context.RecordId);
         }
         var deletedTable = context.TableName == "config_table" ? (long?)context.RecordId : null;
         // 先核对全部直接从属字段，再读取同项目的选择引用，项目筛选不能掩盖跨项目损坏数据。

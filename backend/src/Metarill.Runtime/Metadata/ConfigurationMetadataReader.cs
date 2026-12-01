@@ -52,14 +52,23 @@ public sealed partial class ConfigurationMetadataReader(SqlRowStore store, HttpR
     private static string[] Fields(string names) => ["id", "yz_project_id", ..names.Split(' ')];
 
     /// <summary>在新增事务内用原字段详情白名单回读，保存钩子的归一值同时进入 MCP 回执。</summary>
-    internal static async Task<Dictionary<string, object?>> ReadCreatedColumnAsync(SqlRowStore store, long id, long projectId,
-        IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> table, CancellationToken token)
+    internal static Task<Dictionary<string, object?>> ReadCreatedColumnAsync(SqlRowStore store, long id, long projectId,
+        IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> table, CancellationToken token) =>
+        ReadCreatedAsync(ConfigurationMetadataKind.Column, store, id, projectId, project, table, token);
+
+    /// <summary>读取同一事务内归一后的页面配置，回执字段与原页面详情一致。</summary>
+    internal static Task<Dictionary<string, object?>> ReadCreatedPageAsync(SqlRowStore store, long id, long projectId,
+        IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> table, CancellationToken token) =>
+        ReadCreatedAsync(ConfigurationMetadataKind.Page, store, id, projectId, project, table, token);
+
+    private static async Task<Dictionary<string, object?>> ReadCreatedAsync(ConfigurationMetadataKind kind, SqlRowStore store,
+        long id, long projectId, IReadOnlyDictionary<string, object?> project, IReadOnlyDictionary<string, object?> table, CancellationToken token)
     {
-        var definition = Definitions[ConfigurationMetadataKind.Column];
+        var definition = Definitions[kind];
         var rows = await store.ReadProjectedAsync(definition.Table, definition.Fields, new Dictionary<string, object?>
             { ["id"] = id, ["yz_project_id"] = projectId, ["config_table_id"] = SqlRowStore.Id(table) }, token);
         var row = rows.Single();
-        return ProjectRow(ConfigurationMetadataKind.Column, row, SqlRowStore.Text(project, "name"),
+        return ProjectRow(kind, row, SqlRowStore.Text(project, "name"),
             new Parent(SqlRowStore.Text(table, "name"), SqlRowStore.Id(table)));
     }
 
