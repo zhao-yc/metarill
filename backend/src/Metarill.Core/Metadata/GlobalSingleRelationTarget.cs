@@ -130,8 +130,8 @@ public static class GlobalSingleRelationTarget
         var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay,
             foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString());
         if(effective.NameField==plan.Name.ColumnName||effective.NameField=="id")return plan;
-        var alternate=RealtimeSelectionText(catalog,owner,foreign,target,plan.Page,plan.Name,effective.NameField)
-            ??throw new InvalidOperationException("全局实时单选简称须是实际字典页已开放的单值文本。");
+        var alternate=RealtimeSelectionLabel(catalog,owner,foreign,target,plan.Page,plan.Name,effective.NameField)
+            ??throw new InvalidOperationException("全局实时单选名称须是实际字典页已开放的单值标量。");
         return plan with{Name=alternate};
     }
 
@@ -200,7 +200,7 @@ public static class GlobalSingleRelationTarget
     }
 
     /// <summary>实时简称沿同一已发布字典页验证，联接字段逐段证明实际目标及类型。</summary>
-    private static ColumnMetadata? RealtimeSelectionText(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
+    private static ColumnMetadata? RealtimeSelectionLabel(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata page,ColumnMetadata original,string field,ISet<string>? resolving=null)
     {
         if(owner.IsRongyu!=0||foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"||
@@ -208,7 +208,8 @@ public static class GlobalSingleRelationTarget
             return null;
         var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        if(display is not {LogicalType:"string"}||!catalog.ConfigPageColumns.Any(item=>
+        if(display is null||display.ColumnName=="id"||display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType)||
+            !catalog.ConfigPageColumns.Any(item=>
             item.ConfigPageId==page.Id&&item.ConfigColumnId==display.Id&&(item.IsVisibleInGrid()||item.IsVisibleInEdit())))
             return null;
         // 表级全称在 RequirePublishedTarget 已独立证明；此处仅核对实际页面的替代名称。
@@ -528,7 +529,7 @@ public static class GlobalSingleRelationTarget
                 if(selectedField.Length==0||selectedField==name.ColumnName||allowsIdDisplay&&selectedField=="id")continue;
                 if(cacheControl&&CachedSelectionText(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                     continue;
-                if(!cacheControl&&RealtimeSelectionText(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
+                if(!cacheControl&&RealtimeSelectionLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                 {
                     realtimeNameOverride|=field.ConfigPageId==sourcePage?.Id;
                     continue;

@@ -1602,6 +1602,21 @@ public sealed class NonRedundantGeneratedReadTests
         CheckGlobalSingleWithPhysicalParent(0,globalParent:true,globalSource,idLabel:false,excelOverride:false,storedTarget:false,
             textParent:false,managedTarget:false,textProject:false,alternateLabel:true,linkedLabel:true,storedTerminal:storedTerminal);
 
+    /// <summary>普通和全局来源均按全局字典实际页投影标量名称。</summary>
+    [Theory]
+    [InlineData(false,true,false,"int32")]
+    [InlineData(true,false,false,"int64")]
+    [InlineData(false,false,true,"decimal")]
+    [InlineData(true,false,true,"datetime")]
+    [InlineData(false,true,false,"bool")]
+    [InlineData(true,false,true,"date")]
+    [InlineData(false,false,false,"double")]
+    [InlineData(true,true,false,"time")]
+    public Task Global_realtime_single_can_use_scoped_scalar_label(bool globalSource,bool storedTarget,bool linkedLabel,string labelType)=>
+        CheckGlobalSingleWithPhysicalParent(0,globalParent:true,globalSource,idLabel:false,excelOverride:false,storedTarget,
+            textParent:false,managedTarget:false,textProject:false,alternateLabel:true,linkedLabel:linkedLabel,
+            storedTerminal:globalSource,terminalTableDeclared:globalSource,alternateType:labelType);
+
     /// <summary>内层全局下拉同时声明实体与页时，简称仍受该冗余字典页限制。</summary>
     [Theory]
     [InlineData(false)]
@@ -1624,7 +1639,8 @@ public sealed class NonRedundantGeneratedReadTests
     private static async Task CheckGlobalSingleWithPhysicalParent(
         int storage,bool globalParent,bool globalSource,bool idLabel,bool excelOverride,bool storedTarget,bool textParent,
         bool managedTarget,bool textProject,bool projectScope=false,bool alternateLabel=false,bool linkedLabel=false,
-        bool storedTerminal=false,bool terminalTableDeclared=false,bool defaultLinkedName=false,bool automaticName=false)
+        bool storedTerminal=false,bool terminalTableDeclared=false,bool defaultLinkedName=false,bool automaticName=false,
+        string? alternateType=null)
     {
         const string ns="Example.GlobalPhysicalParent";
         var catalog=NonRedundantApplicationFixture.Catalog("mt_parent_only");
@@ -1675,8 +1691,8 @@ public sealed class NonRedundantGeneratedReadTests
         if(alternateLabel||defaultLinkedName)
         {
             catalog.ConfigColumns.Add(new(){Id="22080",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
-                ColumnName="short_name",LogicalType="string"});
-            if(linkedLabel)AddPublishedShortNameLink(catalog,storedTerminal,terminalTableDeclared);
+                ColumnName="short_name",LogicalType=alternateType??"string"});
+            if(linkedLabel)AddPublishedShortNameLink(catalog,storedTerminal,terminalTableDeclared,alternateType);
             catalog.ConfigPageColumns.Add(new(){Id="20122080",ConfigPageId="201",ConfigColumnId="22080",
                 YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
         }
@@ -1713,6 +1729,7 @@ public sealed class NonRedundantGeneratedReadTests
         var independent=catalog.ConfigPages.Single(page=>page.Id=="104");
         independent.IsExport=1;
         independent.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
+        if(alternateType is not null)catalog.ConfigPages.Single(page=>page.Id=="105").IsExport=1;
         var model=GenerationModel.Create(catalog,ns);
         var table=model.Tables.Single(table=>table.Source.Id=="1");
         var source=model.Catalog.ConfigColumns.Single(column=>column.Id=="15");
@@ -1785,7 +1802,19 @@ public sealed class NonRedundantGeneratedReadTests
             Assert.Contains("const parent=String(this.entity.groupId??'');", detail);
             var label=idLabel?"id":alternateLabel||defaultLinkedName?"shortName":"name";
             Assert.Contains($"selected-name-field=\"{label}\"",detail);
-            if(alternateLabel) Assert.Contains("this.entity.customerName=row.shortName;",detail);
+            if(alternateLabel)
+                Assert.Contains(alternateType switch
+                {
+                    null or "int64" => "this.entity.customerName=row.shortName;",
+                    "int32" => "this.entity.customerName=row.shortName==null?null:String(row.shortName);",
+                    _ => """this.entity.customerName=row.$selectionLabels?.["shortName"]??null;"""
+                },detail);
+            if(alternateType is not (null or "int32" or "int64"))
+            {
+                var picker=await File.ReadAllTextAsync(Path.Combine(generated,"frontend/pages/yzp/mt_parent_only_party-list-201.vue"));
+                Assert.Contains("res.map?.selectionLabels",picker);
+                Assert.Contains("Object.defineProperty(row,'$selectionLabels'",picker);
+            }
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
             var candidateType=assembly.GetType(ns+".Generated.Services.MtParentOnlyPartyService",true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(candidateType.TypeHandle);
@@ -1822,7 +1851,7 @@ public sealed class NonRedundantGeneratedReadTests
                 var sql=read.GetType().GetProperty("MySql",instance)!.GetValue(read)!;
                 var names=Assert.IsAssignableFrom<IReadOnlyDictionary<string,string>>(
                     sql.GetType().GetProperty("Expressions",instance)!.GetValue(sql));
-                Assert.Contains(linkedLabel?"`name`":"`short_name`",names["customer_name"]);
+                Assert.Contains(linkedLabel?(alternateType is null?"`name`":"`reference_code`"):"`short_name`",names["customer_name"]);
                 var joins=Assert.IsType<string>(sql.GetType().GetProperty("From",instance)!.GetValue(sql));
                 Assert.Contains("`group_id`",joins);
                 Assert.Contains("`delete_no`",joins);
@@ -1848,17 +1877,25 @@ public sealed class NonRedundantGeneratedReadTests
                     {
                         var excelPlan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
                             serviceType.GetField("DerivedOptionsPlan"+pageId+"_15",members)!.GetValue(null));
-                        Assert.Equal("string",excelPlan.OutputTypes["short_name"]);
+                        Assert.Equal(alternateType??"string",excelPlan.OutputTypes["short_name"]);
                         var candidateSql=excelPlan.GetType().GetProperty("MySql",instance)!.GetValue(excelPlan)!;
                         var candidateConstants=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(
                             candidateSql.GetType().GetField("constants",instance)!.GetValue(candidateSql));
                         Assert.Contains("停用品牌",candidateConstants.Values);
                     }
-                    Assert.Contains(excelOverride
-                        ?"""filters.Add(new("short_name",FixedReadComparison.Equal,label))"""
-                        :"""scope.Filters.Add(new("short_name",FixedReadComparison.Equal,cell.ToString().Trim()))""",service);
+                    if(alternateType is null)
+                        Assert.Contains(excelOverride
+                            ?"""filters.Add(new("short_name",FixedReadComparison.Equal,label))"""
+                            :"""scope.Filters.Add(new("short_name",FixedReadComparison.Equal,cell.ToString().Trim()))""",service);
                 }
                 var alternatePage=table.Pages.Single(page=>page.Source.Id=="104");
+                if(alternateType is not null)
+                {
+                    var filter=Assert.Single(SelectionNameFilterCompilation.ForPage(model,table,alternatePage).Bindings);
+                    Assert.Equal("customerName",filter.FilterKey);
+                    Assert.Equal(SelectionNameFilterKind.JoinedScalarLike,filter.Kind);
+                    AssertGlobalScalarSelectionPlans(serviceType,service,model,alternateType);
+                }
                 var bound=Assert.Single(NonRedundantReadCompilation.ProjectSingleTargets(model,table,alternatePage,["customer_name"]),
                     item=>item.ColumnId=="15");
                 var invalid=bound with{DisplayNameColumnId="24"};
@@ -2010,6 +2047,30 @@ public sealed class NonRedundantGeneratedReadTests
             :GlobalSingleRelationTarget.RequireCached(catalog,owner,source,target);
     }
 
+    /// <summary>原名称键投影文本，工作簿按实际全局字典列绑定，回执保留精确值。</summary>
+    private static void AssertGlobalScalarSelectionPlans(Type serviceType,string service,GenerationModel model,string labelType)
+    {
+        const BindingFlags statics=BindingFlags.NonPublic|BindingFlags.Static;
+        const BindingFlags instance=BindingFlags.NonPublic|BindingFlags.Instance;
+        foreach(var pageId in new[]{"104","105"})
+        {
+            var read=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(serviceType.GetField("ReadPlan"+pageId,statics)!.GetValue(null));
+            Assert.Equal("string",read.OutputTypes["customer_name"]);
+            var candidate=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                serviceType.GetField("DerivedOptionsPlan"+pageId+"_15",statics)!.GetValue(null));
+            Assert.Equal(labelType,candidate.OutputTypes["short_name"]);
+            var sql=candidate.GetType().GetProperty("MySql",instance)!.GetValue(candidate)!;
+            Assert.Equal("group_id",sql.GetType().GetProperty("RequiredMultiParent",instance)!.GetValue(sql));
+            Assert.Contains("var rowsCustomerId=await DerivedOptionsRows"+pageId+"_15Async",service);
+        }
+        Assert.Matches("""scope\.Filters\.Add\(new\("short_name",\s*FixedReadComparison\.Equal,\s*key\)\)""",service);
+        if(labelType is "int32" or "int64")return;
+        Assert.Contains("MultiValueLabel.Parse(\""+labelType+"\",cell.ToString().Trim())",service);
+        var dictionary=model.Tables.Single(table=>table.Source.Id=="2").Pages.Single(page=>page.Source.Id=="201");
+        var vo=serviceType.Assembly.GetType(model.Namespace+".Generated.VOs."+dictionary.Name+"Vo",true)!;
+        AssertScalarSelectionReceipt(model,dictionary,vo,labelType);
+    }
+
     /// <summary>验证默认名称的已存回显、筛选和 Excel 均由生成的固定 SQL 读取。</summary>
     private static void AssertDefaultLinkedSelectionPlans(Type serviceType,string service,TableModel table,GenerationModel model)
     {
@@ -2043,7 +2104,7 @@ public sealed class NonRedundantGeneratedReadTests
     }
 
     /// <summary>简称经过另一份显式全局字典，实际发布页排除停用品牌。</summary>
-    private static void AddPublishedShortNameLink(MetadataCatalog catalog,bool stored,bool declaredTable)
+    private static void AddPublishedShortNameLink(MetadataCatalog catalog,bool stored,bool declaredTable,string? labelType=null)
     {
         var project=catalog.YzProjectId;
         catalog.ConfigTables.Add(new(){Id="4",TableName="mt_parent_only_brand",YzProjectId=project,
@@ -2066,7 +2127,9 @@ public sealed class NonRedundantGeneratedReadTests
         ]);
         var label=catalog.ConfigColumns.Single(column=>column.Id=="22080");
         label.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
-        label.Extra["columnFullName"]=JsonSerializer.SerializeToElement("brand.name");
+        if(labelType is not null)
+            catalog.ConfigColumns.Add(new(){Id="45",ConfigTableId="4",YzProjectId=project,ColumnName="reference_code",LogicalType=labelType});
+        label.Extra["columnFullName"]=JsonSerializer.SerializeToElement(labelType is null?"brand.name":"brand.reference_code");
     }
 
     /// <summary>原普通下拉按真实主键显示，候选、回显、筛选及两种工作簿入口继续走本项目同父范围。</summary>

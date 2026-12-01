@@ -1558,13 +1558,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.ColumnName)||
                         page is null)
                         throw new InvalidOperationException("页级关系名称必须是同一目标已发布的文本或标量列。");
-                    if(scalar)
-                    {
-                        if(global||SingleSourcePage(owner!,table,foreign) is not {} sourcePage||
-                            !ProjectScopedSingleRelationTarget.HasRealtimeSelectionScalar(catalog,table,sourcePage,foreign,target,page,column))
-                            throw new InvalidOperationException("项目内单选名称与实际发布页的可读列不一致。");
-                    }
-                    else if(global)
+                    if(global)
                     {
                         // 全局简称只能从冻结的实际来源页恢复，绑定标识本身不授予列可见性。
                         if(!GlobalCrossTableTarget.Declared(target)||foreign.ControlKind!="SelectPage"||
@@ -1573,6 +1567,12 @@ public static partial class MySqlNonRedundantReadCompiler
                         var proof=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,table,foreign,target,sourcePage);
                         if(proof.Page.Id!=binding.PageId||proof.Name.Id!=column.Id)
                             throw new InvalidOperationException("全局单选简称与同一发布页的可读列不一致。");
+                    }
+                    else if(scalar)
+                    {
+                        if(SingleSourcePage(owner!,table,foreign) is not {} sourcePage||
+                            !ProjectScopedSingleRelationTarget.HasRealtimeSelectionScalar(catalog,table,sourcePage,foreign,target,page,column))
+                            throw new InvalidOperationException("项目内单选名称与实际发布页的可读列不一致。");
                     }
                     else if(!storage[target.Id].IsPhysical(column)||target.IsRongyu==0&&
                         binding.SourcePageId is not null&&foreign.ControlKind=="SelectPage")

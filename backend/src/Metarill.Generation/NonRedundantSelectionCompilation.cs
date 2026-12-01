@@ -15,11 +15,11 @@ internal static class NonRedundantSelectionCompilation
     /// <summary>只为实际详情中用到的本页显示字段生成回执，普通行仍返回原 VO。</summary>
     internal static ColumnModel[] ScalarReceiptFields(GenerationModel model,TableModel target,PageModel targetPage)
     {
-        if(target.IsGlobal||targetPage.Source.Extra.GetValueOrDefault("type").ToString()!="1")return [];
+        if(targetPage.Source.Extra.GetValueOrDefault("type").ToString()!="1")return [];
         var labels=targetPage.Readable.Where(RequiresScalarReceipt).ToDictionary(column=>column.Source.ColumnName);
         if(labels.Count==0)return [];
         var fields=new HashSet<ColumnModel>();
-        foreach(var owner in model.Tables.Where(table=>!table.IsGlobal&&table.Source.IsRongyu==0))
+        foreach(var owner in model.Tables.Where(table=>table.Source.IsRongyu==0&&(!table.IsGlobal||target.IsGlobal)))
         foreach(var page in owner.Pages.Where(page=>OriginalDetailContext.EmitsPage(page.Source)))
         foreach(var source in page.DetailColumns.Where(column=>column.Source.ControlKind=="SelectPage"))
         {
