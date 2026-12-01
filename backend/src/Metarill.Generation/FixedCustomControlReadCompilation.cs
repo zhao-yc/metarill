@@ -3,9 +3,15 @@ namespace Metarill.Generation;
 internal sealed record FixedCustomControlReadContract(string Tag, IReadOnlyList<ColumnModel> Columns);
 internal sealed record FixedCustomControlReadResult(FixedCustomControlReadContract? Contract, string? Reason);
 
-/// <summary>只证明原平台三个固定组件的实体读取；不声明写入、HTTP授权或完整包组件已接线。</summary>
+/// <summary>证明原平台固定组件的实体读取范围，写入和宿主依赖仍由各入口负责。</summary>
 internal static class FixedCustomControlReadCompilation
 {
+    /// <summary>项目列表显示原主题色文本，只需要读取同一个已声明的物理字段。</summary>
+    internal static bool IsProjectThemeColor(TableModel table, PageModel page, ColumnModel source) =>
+        table.Source is { Id: "1669251289347932162", TableName: "yz_project" } &&
+        page.Source.Id == "6186303424888832" &&
+        source.Source is { Id: "1861241747829444610", ColumnName: "primary_color" };
+
     /// <summary>精确标签、固定宿主表列和当前页读取上限必须同时成立，不能把clone整实体当成读取全列。</summary>
     internal static FixedCustomControlReadResult Resolve(GenerationModel model, TableModel table, PageModel page, ColumnModel source)
     {
@@ -27,6 +33,9 @@ internal static class FixedCustomControlReadCompilation
                 break;
             case ("yzp-table-storage-mode", "config_table", "is_rongyu"):
                 required = ["id", "is_rongyu", "is_view", "is_function_table"];
+                break;
+            case ("yzp-project-theme-color", "yz_project", "primary_color") when IsProjectThemeColor(table, page, source):
+                required = ["primary_color"];
                 break;
             case ("yzp-control-detail-editor", "config_column", "control_detail"):
                 required = ["control_detail", "control_kind", "name"];

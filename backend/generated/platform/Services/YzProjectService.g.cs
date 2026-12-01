@@ -246,7 +246,7 @@ public partial class YzProjectService
         if (string.IsNullOrWhiteSpace(entity.EclipseBaseName)) throw BusinessRuleException.RequiredField("java\u9879\u76EE\u5305\u540D");
         if (entity.YzYzpVersionId is null) throw BusinessRuleException.RequiredField("yzp\u7248\u672C");
         if (entity.DbType is null) throw BusinessRuleException.RequiredField("\u6570\u636E\u5E93\u7C7B\u578B");
-        if (string.IsNullOrWhiteSpace(entity.PrimaryColor)) throw BusinessRuleException.RequiredField("PrimaryColor");
+        if (string.IsNullOrWhiteSpace(entity.PrimaryColor)) throw BusinessRuleException.RequiredField("\u9879\u76EE\u4E3B\u9898\u8272");
         await ValidateMutationAsync("6186303424888832", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyYzProjectAsync("6186303424888832", entity, actor, submitted, false, true, cancellationToken);
@@ -307,7 +307,7 @@ public partial class YzProjectService
         if (string.IsNullOrWhiteSpace(entity.EclipseBaseName)) throw BusinessRuleException.RequiredField("java\u9879\u76EE\u5305\u540D");
         if (entity.YzYzpVersionId is null) throw BusinessRuleException.RequiredField("yzp\u7248\u672C");
         if (entity.DbType is null) throw BusinessRuleException.RequiredField("\u6570\u636E\u5E93\u7C7B\u578B");
-        if (string.IsNullOrWhiteSpace(entity.PrimaryColor)) throw BusinessRuleException.RequiredField("PrimaryColor");
+        if (string.IsNullOrWhiteSpace(entity.PrimaryColor)) throw BusinessRuleException.RequiredField("\u9879\u76EE\u4E3B\u9898\u8272");
         if(businessButtonId is not null)RequireButtonRecordAccess6186303424888832(request.Id,businessButtonId,actor);
         await ValidateMutationAsync("6186303424888832", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent6186303424888832Async(request.Id,businessButtonId,actor,cancellationToken);
@@ -388,7 +388,7 @@ public partial class YzProjectService
         if (string.IsNullOrWhiteSpace(entity.EclipseBaseName)) throw BusinessRuleException.RequiredField("java\u9879\u76EE\u5305\u540D");
         if (entity.YzYzpVersionId is null) throw BusinessRuleException.RequiredField("yzp\u7248\u672C");
         if (entity.DbType is null) throw BusinessRuleException.RequiredField("\u6570\u636E\u5E93\u7C7B\u578B");
-        if (string.IsNullOrWhiteSpace(entity.PrimaryColor)) throw BusinessRuleException.RequiredField("PrimaryColor");
+        if (string.IsNullOrWhiteSpace(entity.PrimaryColor)) throw BusinessRuleException.RequiredField("\u9879\u76EE\u4E3B\u9898\u8272");
         await ValidateMutationAsync("6186303424888832", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);
         await NotifyYzProjectAsync("6186303424888832", entity, actor, submitted, false, true, cancellationToken);

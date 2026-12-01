@@ -68,9 +68,8 @@
 <text v-if='dbPasswordReadOnly'>{{entity.dbPassword}}</text>
 </uni-forms-item>
 
-<uni-forms-item label='PrimaryColor' name='primaryColor' required v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
-<uni-easyinput primaryColor="#007aff" v-if='!primaryColorReadOnly' v-model='entity.primaryColor' maxlength='50'  />
-<text v-if='primaryColorReadOnly'>{{entity.primaryColor}}</text>
+<uni-forms-item label='项目主题色' name='primaryColor' required v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
+<yzp-project-theme-color v-if='!primaryColorReadOnly' :entity="entity" :record-id="id" :readonly="primaryColorReadOnly" @receive="receive1861241747829444610"></yzp-project-theme-color>
 </uni-forms-item>
 
 <uni-forms-item label='简单项目' name='isSmall'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
@@ -113,7 +112,7 @@ export default {
         name:false,mysqlConnStr:false,shortName:false,dbName:false,contextRoot:false,x5AdminName:false,eclipseBaseName:false,yzYzpVersionId:false,dbType:false,isHide:false,dbUrl:false,dbUsername:false,dbPassword:false,primaryColor:false,isSmall:false,
       },
       entity_rules: {
-        name: {  rules: [  {      required: true,     errorMessage: '名称为必填项',  },  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},mysqlConnStr: {  rules: [  {      required: true,     errorMessage: '数据库连接字符串为必填项',  },  ]},shortName: {  rules: [  {      required: true,     errorMessage: '缩略名为必填项',  },  ]},dbName: {  rules: [  {      required: true,     errorMessage: '数据库名称为必填项',  },  ]},contextRoot: {  rules: [  {      required: true,     errorMessage: 'api路径为必填项',  },  ]},x5AdminName: {  rules: [  ]},eclipseBaseName: {  rules: [  {      required: true,     errorMessage: 'java项目包名为必填项',  },  ]},yzYzpVersionId: {  rules: [  {      required: true,     errorMessage: 'yzp版本为必填项',  },  ]},dbType: {  rules: [  {      required: true,     errorMessage: '数据库类型为必填项',  },  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},isHide: {  rules: [  ]},dbUrl: {  rules: [  {      maxLength: 500,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},dbUsername: {  rules: [  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},dbPassword: {  rules: [  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},primaryColor: {  rules: [  {      required: true,     errorMessage: 'PrimaryColor为必填项',  },  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},isSmall: {  rules: [  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},
+        name: {  rules: [  {      required: true,     errorMessage: '名称为必填项',  },  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},mysqlConnStr: {  rules: [  {      required: true,     errorMessage: '数据库连接字符串为必填项',  },  ]},shortName: {  rules: [  {      required: true,     errorMessage: '缩略名为必填项',  },  ]},dbName: {  rules: [  {      required: true,     errorMessage: '数据库名称为必填项',  },  ]},contextRoot: {  rules: [  {      required: true,     errorMessage: 'api路径为必填项',  },  ]},x5AdminName: {  rules: [  ]},eclipseBaseName: {  rules: [  {      required: true,     errorMessage: 'java项目包名为必填项',  },  ]},yzYzpVersionId: {  rules: [  {      required: true,     errorMessage: 'yzp版本为必填项',  },  ]},dbType: {  rules: [  {      required: true,     errorMessage: '数据库类型为必填项',  },  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},isHide: {  rules: [  ]},dbUrl: {  rules: [  {      maxLength: 500,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},dbUsername: {  rules: [  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},dbPassword: {  rules: [  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},primaryColor: {  rules: [  {      required: true,     errorMessage: '项目主题色为必填项',  },  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},isSmall: {  rules: [  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},
       }
     }
   },
@@ -221,6 +220,10 @@ export default {
 
 
     yz_yzp_versionSelectChange: function(item) {this.entity.yzYzpVersionId = item ? item.id : '';this.entity.yzYzpVersionName = item ? item.name : '';},
+    // 原选择器先更新项目表单，仍由已有保存入口提交。
+    receive1861241747829444610(newEntity) {
+      if (!this.primaryColorReadOnly) this.entity = newEntity;
+    },
     initLists: function () {
       // 整页只读时只展示详情数据，不加载编辑候选项接口。
       if (this.readOnlyCondition && !this.page_is_function_table) {

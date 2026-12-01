@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "34e83adf221d3a621d4dea1dac5de2451fb73cc742f60447bd92b18f02e2c567",
+  "metadataSha256": "96c2843cafa8e6cdb67cdfb20b25a8c203eed9dc92ccbda6bdce1e741228af66",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
@@ -274,7 +274,7 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "ddcee33ac56c524d5cea9bd7f7c2632797550b5c095214323dbf65a06a339c61"
+      "sha256": "f0bddc90b8bb5d1b45c182b517cf05addc8e9e8b229a69a036704e33f18236f5"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
@@ -454,7 +454,7 @@
     },
     {
       "path": "Services/YzProjectService.g.cs",
-      "sha256": "d74485b4624999114b97ae830146b053ceecd8a6ef080fc11a7159b674174673"
+      "sha256": "4d0be57ddb3aa0c7e9fcd4f1c18c795d5f08ca66ec129124bb353965d180fad4"
     },
     {
       "path": "Services/YzRolePermissionService.g.cs",
@@ -718,11 +718,11 @@
     },
     {
       "path": "frontend/pages/yzp/yz_project-detail-6186303424888832.vue",
-      "sha256": "a033935988dfbd2d0f17ce68d47e6e3550932c5f36ed759ae42dd038e3cd2cd5"
+      "sha256": "f748ff7b90ff130ae7326fddd110b62cba52460a644dbfadd06dc49e11baa783"
     },
     {
       "path": "frontend/pages/yzp/yz_project-list-6186303424888832.vue",
-      "sha256": "1d4954573c11dcae8106063506f6b1e7a3eeb25ef5f4197ed4ff9f4b7f64582c"
+      "sha256": "f96dbb3d1e01dfcfaf85ead70fd375125819b967e76405cff614750df5fd1c55"
     },
     {
       "path": "frontend/pages/yzp/yz_role-detail-1692532858529329154.vue",

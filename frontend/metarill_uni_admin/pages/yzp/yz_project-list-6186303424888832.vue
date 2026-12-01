@@ -27,7 +27,7 @@
 <uni-th >java项目包名</uni-th>
 <uni-th >yzp版本</uni-th>
 <uni-th >数据库类型</uni-th>
-<uni-th >PrimaryColor</uni-th>
+<uni-th >项目主题色</uni-th>
 <uni-th >简单项目</uni-th>
 </uni-tr>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="permissionVersion >= 0 && page_is_edit && $yzp.hasPagePermission(page_sn, 'is_query')" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text >{{item.name}}</text>
@@ -63,7 +63,7 @@
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
             <view class='row'>
-              <view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>缩略名</text><text >{{item.shortName}}</text></view><view class='row-item'><text>数据库名称</text><text >{{item.dbName}}</text></view><view class='row-item'><text>java项目包名</text><text >{{item.eclipseBaseName}}</text></view><view class='row-item'><text>yzp版本</text><text>{{$yzp.relationDisplayText(item.yzYzpVersionName)}}</text></view><view class='row-item'><text>数据库类型</text>{{item.dbTypeShow}}</view><view class='row-item'><text>PrimaryColor</text><text >{{item.primaryColor}}</text></view><view class='row-item'><text>简单项目</text>{{(($checkboxRange || [])[item.isSmall==null?0:item.isSmall] || {}).text || ''}}</view>
+              <view class='row-item'><text>名称</text><text >{{item.name}}</text></view><view class='row-item'><text>缩略名</text><text >{{item.shortName}}</text></view><view class='row-item'><text>数据库名称</text><text >{{item.dbName}}</text></view><view class='row-item'><text>java项目包名</text><text >{{item.eclipseBaseName}}</text></view><view class='row-item'><text>yzp版本</text><text>{{$yzp.relationDisplayText(item.yzYzpVersionName)}}</text></view><view class='row-item'><text>数据库类型</text>{{item.dbTypeShow}}</view><view class='row-item'><text>项目主题色</text><text >{{item.primaryColor}}</text></view><view class='row-item'><text>简单项目</text>{{(($checkboxRange || [])[item.isSmall==null?0:item.isSmall] || {}).text || ''}}</view>
             </view>
           </template>
         </uni-list-item>

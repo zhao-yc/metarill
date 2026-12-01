@@ -41,7 +41,7 @@ public sealed class FixedCustomControlReadTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
-    /// <summary>真实平台五处原控件可证明读取；角色读取单独编译后仍保留最终Runtime写协调缺口。</summary>
+    /// <summary>验证真实平台固定控件的读取，角色写协调缺口仍独立记录。</summary>
     [Fact]
     public void Actual_platform_custom_contracts_do_not_clear_unrelated_gaps()
     {
@@ -49,14 +49,22 @@ public sealed class FixedCustomControlReadTests
         var catalog = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(metadata), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var model = GenerationModel.Create(catalog, "Example.PlatformCustomRead");
         var controls = model.Tables.SelectMany(table => table.Pages.SelectMany(page => page.DetailColumns.Where(column => column.Source.ControlKind == "CustomControl").Select(column => (table, page, column)))).ToArray();
-        Assert.Equal(5, controls.Length);
+        Assert.Equal(6, controls.Length);
         foreach (var (table, page, column) in controls)
         {
             var proof = FixedCustomControlReadCompilation.Resolve(model, table, page, column);
             Assert.NotNull(proof.Contract); Assert.Null(proof.Reason);
             Assert.DoesNotContain(ReadProjectionCompilation.ForPage(model, table, page).Detail.Gaps, gap => gap.ColumnId == column.Source.Id);
         }
-        var gaps = model.Tables.SelectMany(table => table.Pages.SelectMany(page => ReadProjectionCompilation.ForPage(model, table, page).Detail.Gaps)).ToArray();
+        var theme = Assert.Single(controls, item => item.column.Source.ColumnName == "primary_color");
+        var themePlan = ReadProjectionCompilation.ForPage(model, theme.table, theme.page);
+        Assert.DoesNotContain(themePlan.List.Gaps, gap => gap.ColumnId == theme.column.Source.Id);
+        Assert.Contains(themePlan.List.OutputFields, field => field.JsonName == "primaryColor");
+        Assert.Contains("<yzp-project-theme-color v-if='!primaryColorReadOnly'", OriginalUniappDetailRenderer.Render(model, theme.table, theme.page, []));
+        Assert.Contains("项目主题色", OriginalUniappListRenderer.Render(model, theme.table, theme.page));
+        // 复制表等功能表没有持久记录，记录读取计划只审计实体页面。
+        var gaps = model.Tables.Where(table => table.Source.IsFunctionTable != 1)
+            .SelectMany(table => table.Pages.SelectMany(page => ReadProjectionCompilation.ForPage(model, table, page).Detail.Gaps)).ToArray();
         Assert.Contains(GenerationCapabilityAudit.Collect(model), gap => gap.Column == "yz_role_ids" && gap.Usage == "runtime" && gap.Reason.Contains("MultiCheckBoxDatabase", StringComparison.Ordinal));
         Assert.Contains(gaps, gap => gap.Reason.Contains("联接", StringComparison.Ordinal));
     }

@@ -158,7 +158,8 @@ internal static class ReadProjectionCompilation
             FixedCustomControlReadContract? custom = null;
             if (Kind(column) == "CustomControl")
             {
-                if (purpose != ReadProjectionPurpose.Detail)
+                if (purpose != ReadProjectionPurpose.Detail &&
+                    (purpose != ReadProjectionPurpose.List || !FixedCustomControlReadCompilation.IsProjectThemeColor(table, page, column)))
                 { Gap(column.Source.Id, "控件读取依赖尚未证明：CustomControl列表覆盖"); return; }
                 var fixedRead = FixedCustomControlReadCompilation.Resolve(model, table, page, column);
                 if (fixedRead.Contract is null) { Gap(column.Source.Id, fixedRead.Reason!); return; }
