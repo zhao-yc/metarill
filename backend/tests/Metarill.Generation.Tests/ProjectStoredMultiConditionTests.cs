@@ -131,6 +131,38 @@ public sealed class ProjectStoredMultiConditionTests
         Project_array_uses_the_published_stored_name_filter(mode, checkbox: true, account,
             storedFilter: true, parentScope, controlForm: true, targetStorage: 0);
 
+    /// <summary>联接条件限定固定候选范围，标量显示仍按原类型读取、导出和回填。</summary>
+    [Theory]
+    [InlineData(0, "int64", true, "route")]
+    [InlineData(0, "bool", false, "")]
+    [InlineData(1, "int32", false, "")]
+    [InlineData(1, "int64", true, "form")]
+    [InlineData(1, "decimal", false, "route")]
+    [InlineData(1, "double", true, "")]
+    [InlineData(1, "bool", false, "")]
+    [InlineData(1, "date", true, "")]
+    [InlineData(1, "datetime", false, "")]
+    [InlineData(1, "time", true, "route")]
+    public Task Project_checkbox_typed_label_keeps_published_join_scope(int mode, string labelType, bool joinedLabel,
+        string parentScope) => Project_array_uses_the_published_stored_name_filter(mode, checkbox: true,
+            account: parentScope.Length > 0, storedFilter: true, parentScope, controlForm: true,
+            targetStorage: 0, labelType, joinedLabel);
+
+    /// <summary>运行维护目录重新校验各页条件，禁止同一标量副本持有两个候选范围。</summary>
+    [Fact]
+    public void Project_checkbox_typed_cache_rejects_another_page_range()
+    {
+        var catalog = Catalog(1, checkbox: true, account: false, controlForm: true, targetStorage: 0);
+        catalog.ConfigColumns.Single(column => column.Id == "32").LogicalType = "int32";
+        var cache = new RelationCacheDefinition("2", "25", "3", "32", "27", true) { CheckboxTargetPageId = "301" };
+        DerivedCrossTableCaches.Validate(catalog, [cache], []);
+
+        var field = catalog.ConfigPageColumns.Single(item => item.ConfigPageId == "201" && item.ConfigColumnId == "25");
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { whereSql = "segment=5" });
+        var error = Assert.Throws<InvalidOperationException>(() => DerivedCrossTableCaches.Validate(catalog, [cache], []));
+        Assert.Contains("各来源页须使用同一附加条件", error.Message);
+    }
+
     /// <summary>发布页的已存名称副本同时限定候选、Excel 路径校验和回显，冗余回填取实际来源行。</summary>
     [Theory]
     [InlineData(0, false, false)]
@@ -166,11 +198,21 @@ public sealed class ProjectStoredMultiConditionTests
     [InlineData(0, true, true, false, "form", true, 0)]
     [InlineData(1, true, true, false, "form", true, 0)]
     public async Task Project_array_uses_the_published_stored_name_filter(int mode, bool checkbox, bool account,
-        bool storedFilter = true, string parentScope = "", bool controlForm = false, int targetStorage = 1)
+        bool storedFilter = true, string parentScope = "", bool controlForm = false, int targetStorage = 1,
+        string labelType = "string", bool joinedLabel = false)
     {
         const string application = "Example.ProjectStoredMultiCondition";
         const string output = "target_names";
         var catalog = Catalog(mode, checkbox, account, storedFilter, parentScope, controlForm, targetStorage);
+        var label = catalog.ConfigColumns.Single(column => column.Id == "32");
+        label.LogicalType = labelType;
+        if (joinedLabel)
+        {
+            label.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+            label.Extra["columnFullName"] = JsonSerializer.SerializeToElement("company.label_value");
+            catalog.ConfigColumns.Add(new() { Id = "4002", ConfigTableId = "4", YzProjectId = catalog.YzProjectId,
+                ColumnName = "label_value", LogicalType = labelType });
+        }
         var target = catalog.ConfigTables.Single(table => table.Id == "3");
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
         var joinedFilter = targetStorage == 0 && storedFilter;
@@ -232,6 +274,14 @@ public sealed class ProjectStoredMultiConditionTests
             var service = assembly.GetType(application + ".Generated.Services.ProjectStoredMultiSourceService", true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            if (labelType != "string")
+            {
+                var labelPlan = Assert.IsType<NonRedundantReadPlan>(service.GetField("DerivedCheckboxPlan201_25",
+                    BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+                Assert.Equal(labelType, labelPlan.OutputTypes["name"]);
+                Assert.Contains(labelType is "int32" or "int64" ? "row.Name?.ToString(CultureInfo.InvariantCulture)" :
+                    $"MultiValueLabel.Text(\"{labelType}\",row.Name)", code);
+            }
             object mysql;
             if (mode == 0)
             {
@@ -270,6 +320,12 @@ public sealed class ProjectStoredMultiConditionTests
                         Assert.IsAssignableFrom<IReadOnlyDictionary<string, IReadOnlySet<string>>>(
                             item.GetType().GetProperty("Outputs")!.GetValue(item)).TryGetValue(output, out var fields) &&
                         fields.Contains("name"));
+                    if (joinedLabel)
+                        Assert.Contains(reverse.Cast<object>(), item =>
+                            item.GetType().GetProperty("TargetTable")!.GetValue(item) as string == "project_stored_multi_company" &&
+                            Assert.IsAssignableFrom<IReadOnlyDictionary<string, IReadOnlySet<string>>>(
+                                item.GetType().GetProperty("Outputs")!.GetValue(item)).TryGetValue(output, out var fields) &&
+                            fields.Contains("label_value"));
                 }
                 if (controlForm)
                     Assert.Contains("segment", Assert.IsAssignableFrom<IReadOnlyList<string>>(

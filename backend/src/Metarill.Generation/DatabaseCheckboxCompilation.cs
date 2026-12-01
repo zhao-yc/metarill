@@ -678,7 +678,9 @@ internal static class DatabaseCheckboxCompilation
     {
         // 精确权限由每次请求绑定。副本范围必须能用实际来源行重算。
         var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasNonRedundantGlobalPhysicalParentScope;
-        if(definition.Name.Type!="string?"||definition.ExactTarget is not null&&
+        // 单个根显示字段可复用固定联接范围，各页的不同名称仍沿原文本副本规则。
+        var fixedProjectScalar=definition.HasProjectJoinedScope&&definition.TypedLabel&&!definition.Name.IsId&&!definition.UsesNameOverride;
+        if(definition.Name.Type!="string?"&&!fixedProjectScalar||definition.ExactTarget is not null&&
             !fixedPhysicalParent&&!definition.HasStoredExactScope||
             definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasStoredStaticScope&&
                 !definition.HasProjectStoredScope&&!definition.ProjectFormScope&&!fixedPhysicalParent)
