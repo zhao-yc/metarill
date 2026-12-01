@@ -269,7 +269,7 @@ public static class ProjectScopedSingleRelationTarget
         {
             var match=TargetFor(catalog,sourcePage,foreign,definition,selected,nameField,pages,names,integerId,fixedList);
             if(foreign.ControlKind=="SelectPage"&&managedCache&&match.Name!=nameField&&match.Page is {} page&&page.Id==selected&&
-                PublishedSelectionTextOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name))
+                PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name))
                 return (match.Page,Name:nameField);
             return match;
         }).ToArray();
@@ -297,16 +297,16 @@ public static class ProjectScopedSingleRelationTarget
     }
 
     /// <summary>同页简称只影响选择回执。副本继续用原目标页、原名称及行归属重算。</summary>
-    private static bool PublishedSelectionTextOverride(MetadataCatalog catalog,PageMetadata sourcePage,ColumnMetadata foreign,
+    private static bool PublishedSelectionOverride(MetadataCatalog catalog,PageMetadata sourcePage,ColumnMetadata foreign,
         TableMetadata target,PageMetadata targetPage,IReadOnlyList<ColumnMetadata> columns,string originalName,string alternateName,
-        bool samePage=true)
+        bool samePage=true,bool allowInteger=false)
     {
         if(targetPage.Extra.GetValueOrDefault("type").ToString()!="1"||foreign.LogicalType!="int64")
             return false;
         var original=columns.SingleOrDefault(column=>column.ColumnName==originalName&&column.LogicalType=="string");
-        var alternate=columns.SingleOrDefault(column=>column.ColumnName==alternateName&&column.LogicalType=="string");
+        var alternate=columns.SingleOrDefault(column=>column.ColumnName==alternateName);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        if(original is null||alternate is null||!PublishedText(original)||!PublishedText(alternate)||!catalog.ConfigPageColumns.Any(field=>
+        if(original is null||alternate is null||!PublishedText(original)||!PublishedDisplay(alternate)||!catalog.ConfigPageColumns.Any(field=>
                 field.ConfigPageId==targetPage.Id&&field.ConfigColumnId==alternate.Id&&(field.IsVisibleInGrid()||field.IsVisibleInEdit())))
             return false;
         using var overlay=PageDetail(catalog,sourcePage,foreign);
@@ -319,21 +319,34 @@ public static class ProjectScopedSingleRelationTarget
         bool PublishedText(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
             target.IsRongyu==0&&storage.Kind(column)==MetadataFieldStorage.Join&&
             column.ControlKind is ("" or "TextArea")&&!ExactDataManageValues.IsSensitiveField(column.ColumnName);
+        bool PublishedDisplay(ColumnMetadata column)=>column.LogicalType=="string"?PublishedText(column):
+            allowInteger&&column.LogicalType is ("int32" or "int64")&&column.ColumnName!="id"&&
+            (GlobalPhysicalRelationValue.IsScalar(storage,target,column)||MultiNameStorageColumns.IsDerivedScalarLabel(target,column,storage));
     }
 
     /// <summary>实时联接简称必须是实际单选页公开的文本，并沿已登记物理外键绑定同一项目。</summary>
     public static bool HasRealtimeSelectionText(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
-        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)
+        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)=>
+        HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowInteger:false);
+
+    /// <summary>页面整数编号必须由实际项目字典页发布。保留表级文本属性和真实的来源外键。</summary>
+    public static bool HasRealtimeSelectionInteger(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)=>
+        display.LogicalType is ("int32" or "int64")&&
+        HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowInteger:true);
+
+    private static bool HasRealtimeSelectionOverride(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display,bool allowInteger)
     {
-        if(foreign.ControlKind!="SelectPage"||target.IsRongyu!=0||
+        if(foreign.ControlKind!="SelectPage"||target.IsRongyu!=0&&!(allowInteger&&target.IsRongyu==1)||
             !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(item=>item.Id==sourcePage.Id),sourcePage)||
-            NestedPage(catalog,owner,sourcePage,foreign,target)?.Page.Id!=page.Id)
+            NestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:allowInteger)?.Page.Id!=page.Id)
             return false;
         using var definition=Definition(foreign);
         var original=NameField(definition.RootElement);
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
-        return original!=display.ColumnName&&PublishedSelectionTextOverride(catalog,sourcePage,foreign,target,page,
-            columns,original,display.ColumnName,samePage:false);
+        return original!=display.ColumnName&&PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,
+            columns,original,display.ColumnName,samePage:false,allowInteger:allowInteger);
     }
 
     /// <summary>沿中间记录的实际页面解析下一个目标，即使当前段没有额外范围也继续保留页归属。</summary>

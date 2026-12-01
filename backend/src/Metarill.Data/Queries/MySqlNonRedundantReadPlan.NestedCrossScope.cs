@@ -1549,14 +1549,21 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     var target=Target(foreign);
                     var column=columns[target.Id].Values.SingleOrDefault(item=>item.Id==id);
+                    var integer=column?.LogicalType is "int32" or "int64";
                     var global=GlobalCrossTableTarget.Declared(table)||GlobalCrossTableTarget.Declared(target);
                     var page=catalog.ConfigPages.SingleOrDefault(page=>page.Id==binding.PageId&&page.ConfigTableId==target.Id);
                     if(foreign.ControlKind is not ("List" or "SelectPage")||
-                        column is null||column.LogicalType!="string"||
+                        column is null||column.LogicalType!="string"&&!integer||
                         Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.ColumnName)||
                         page is null)
-                        throw new InvalidOperationException("页级关系名称必须是同一目标已证明的文本列。");
-                    if(global)
+                        throw new InvalidOperationException("页级关系名称必须是同一目标已发布的文本或整数列。");
+                    if(integer)
+                    {
+                        if(global||SingleSourcePage(owner!,table,foreign) is not {} sourcePage||
+                            !ProjectScopedSingleRelationTarget.HasRealtimeSelectionInteger(catalog,table,sourcePage,foreign,target,page,column))
+                            throw new InvalidOperationException("项目内单选编号与实际发布页的可读列不一致。");
+                    }
+                    else if(global)
                     {
                         // 全局简称只能从冻结的实际来源页恢复，绑定标识本身不授予列可见性。
                         if(!GlobalCrossTableTarget.Declared(target)||foreign.ControlKind!="SelectPage"||

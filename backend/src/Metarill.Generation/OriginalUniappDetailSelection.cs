@@ -63,11 +63,15 @@ internal static class OriginalUniappDetailSelection
                     $"const current=this.originalContext();this.{targetParent}=parent;this._selection{id}=()=>current()&&parent==={parentValue};";
                 release=$"this.{targetParent}='';";
             }
+            var selectedName="row."+targetName.JsonName;
+            // 页级整数显示继续写入原文本属性。长整数从独立宿主已按精确字符串返回。
+            if(targetName.Type=="int?"&&NonRedundantReadCompilation.PageSingleDisplayOverride(c.Model,c.Table,f.Column,targetTable,targetName) is not null)
+                selectedName=$"{selectedName}==null?null:String({selectedName})";
             c.Methods.AppendLine($$$"""
 openSelect{{{id}}}() { if(this.{{{ro}}})return; {{{capture}}}this.originalSelection{{{id}}}=true;this.$nextTick(()=>{if(this._selection{{{id}}}?.())this.$refs.selectPageDialog{{{id}}}.open();}); },
 // 主动关闭与popup关闭事件分开，真实close会同步发change，不能回调自身形成递归。
 onPopClose{{{id}}}(closePopup=true) { const opened=this.originalSelection{{{id}}};this.originalSelection{{{id}}}=false;this._selection{{{id}}}=null;{{{release}}}if(closePopup&&opened)this.$refs.selectPageDialog{{{id}}}?.close(); },
-onPopSelect{{{id}}}(row) { this.permissionVersion++;if(this.{{{ro}}} || !this._selection{{{id}}}?.() || !row || !originalRecordId(row.id))return;this.entity.{{{field}}}=row.id;{{{(display==field?"":$"this.entity.{display}=row.{targetName.JsonName};")}}} this.onPopClose{{{id}}}(); },
+onPopSelect{{{id}}}(row) { this.permissionVersion++;if(this.{{{ro}}} || !this._selection{{{id}}}?.() || !row || !originalRecordId(row.id))return;this.entity.{{{field}}}=row.id;{{{(display==field?"":$"this.entity.{display}={selectedName};")}}} this.onPopClose{{{id}}}(); },
 """);
             c.Popups.AppendLine($"<yzp-popup ref=\"selectPageDialog{id}\" type=\"center\" @change=\"!$event.show && onPopClose{id}(false)\"><view class=\"select-page-dialog-view\"><{component} v-if=\"originalSelection{id}\" ref='{id}' @onPopSelect=\"onPopSelect{id}\" @onPopClose=\"onPopClose{id}\" :selectedIds=\"entity.{field}\" :selectedNames=\"entity.{display}\" selected-name-field=\"{Html(targetName.JsonName)}\" :parent_id=\"{targetParent}\" :parentReadOnlyCondition=\"{popupReadOnly}\" /></view></yzp-popup>");
         }
