@@ -101,7 +101,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     globalAccountPage=published.UsesNonRedundantAccountPage||published.UsesPhysicalParentPage;
                     globalExactCheckboxPage=published.UsesNonRedundantExactCheckboxPage||published.UsesStoredExactCheckboxPage;
                     globalPhysicalParent=defaultPhysicalParent&&published.UsesNonRedundantPhysicalParentPage&&
-                        !globalExactCheckboxPage&&published.Page.Id==defaultGlobalPage.Id;
+                        published.Page.Id==defaultGlobalPage.Id;
                     // 项目范围由实际发布证明。即使固定筛选还使用联接列，项目归属仍由物理列限定。
                     globalProjectPage=published.UsesProjectPage;
                 }

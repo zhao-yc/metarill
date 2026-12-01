@@ -269,7 +269,7 @@ internal static class DatabaseCheckboxCompilation
                 namePage!.Scopes.Any(scope=>scope.Source=="parent"&&NonRedundantCrossParentCompilation.Managed(model,target,namePage,scope.Column));
             if(usesNameOverride)
             {
-                // 非冗余精确复选沿实际发布页投影已开放的物理或固定联接文本。
+                // 非冗余精确复选沿实际发布页投影。标量显示必须沿用同一物理父范围。
                 var globalExactName=target.IsGlobal&&(target.Source.IsRongyu==0||storedExactPage)&&exactTarget is not null;
                 var realtimeFixedName=table.Source.IsRongyu==0&&
                     (target.Source.IsRongyu==0||storedIdentityPage||storedStaticPage||scopedGlobalParentPage)&&
@@ -283,7 +283,7 @@ internal static class DatabaseCheckboxCompilation
                 bool PublishedLabel(ColumnModel label,PageModel? labelPage)=>target.IsGlobal&&
                     (realtimeFixedName||publishedCacheName||scopedGlobalExactPage&&table.Source.IsRongyu==1)&&target.Source.IsRongyu==0
                     ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(model.Catalog,target.Source,label.Source,labelPage?.Source,
-                        allowTyped:nonRedundantGlobalPhysicalParent&&exactTarget is null&&namePage?.Source.Id==fixedPage)
+                        allowTyped:nonRedundantGlobalPhysicalParent&&namePage?.Source.Id==fixedPage)
                     :MultiSelectCompilation.PhysicalTextLabel(model,target,label)||
                         (sharedLogicalParentScope||sharedDerivedPageScope||realtimeFixedName)&&
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,storage,label.Source);
@@ -687,7 +687,7 @@ internal static class DatabaseCheckboxCompilation
         var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasNonRedundantGlobalPhysicalParentScope;
         // 单个根显示字段可复用固定联接范围，各页的不同名称仍沿原文本副本规则。
         var fixedProjectScalar=definition.HasProjectJoinedScope&&definition.TypedLabel&&!definition.Name.IsId&&!definition.UsesNameOverride;
-        var fixedGlobalParentScalar=definition.HasNonRedundantGlobalPhysicalParentScope&&definition.ExactTarget is null&&definition.TypedLabel;
+        var fixedGlobalParentScalar=definition.HasNonRedundantGlobalPhysicalParentScope&&definition.TypedLabel;
         if(definition.Name.Type!="string?"&&!fixedProjectScalar&&!fixedGlobalParentScalar||definition.ExactTarget is not null&&
             !fixedPhysicalParent&&!definition.HasStoredExactScope||
             definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasStoredStaticScope&&

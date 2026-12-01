@@ -488,6 +488,19 @@ public sealed class CascadeMultiLabelGenerationTests
             compoundTargetParent:formParent?"physical":null,checkboxConditions:mode==0||formParent,checkboxLabelType:labelType,
             joinedCheckboxLabel:true,alternateCheckboxName:true);
 
+    /// <summary>精确字典的联接标量与文本简称共用实际父键和当前请求的角色许可。</summary>
+    [Theory]
+    [InlineData(0,"int64",false)]
+    [InlineData(0,"date",true)]
+    [InlineData(1,"decimal",false)]
+    [InlineData(1,"time",true)]
+    public Task Global_exact_checkbox_physical_parent_keeps_joined_scalar_labels(int mode,string labelType,bool formParent)=>
+        CompileCascadeLabel("MultiCheckBoxDatabase",mode,selfTree:false,indirect:false,selectedPage:true,physical:true,globalRowProject:true,
+            exact:true,parent:true,globalParent:formParent,parentWithoutProject:formParent,parentAccount:formParent&&mode==1,
+            globalBusinessSource:true,onlyParent:true,projectParentScope:true,formParent:formParent,
+            compoundTargetParent:formParent?"physical":null,checkboxConditions:true,checkboxLabelType:labelType,
+            joinedCheckboxLabel:true,alternateCheckboxName:true);
+
     /// <summary>普通项目来源与有行项目的全局来源共用显式项目和真实父范围。</summary>
     [Theory]
     [InlineData("MultiSelectPage",0,false,false,false)]
@@ -2374,7 +2387,7 @@ public sealed class CascadeMultiLabelGenerationTests
                         var column=table.Columns.Single(item=>item.Source.Id=="95");
                         var rejected=DatabaseCheckboxCompilation.Resolve(model,table,page,column);
                         Assert.Null(rejected.Definition);
-                        Assert.Contains((storedDictionary||checkboxConditions)&&globalRowProject is not null&&!exact
+                        Assert.Contains(globalRowProject is not null&&(exactGlobalPhysicalCheckbox||!exact&&(storedDictionary||checkboxConditions))
                             ?"表级复选附加条件":"实际发布字典页覆盖",rejected.Reason);
                     }
                     finally{config.Extra["controlDetail"]=original;}
