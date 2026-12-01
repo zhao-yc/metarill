@@ -27,10 +27,9 @@ internal static partial class IndexWorkbenchRules
         foreach (var index in indexes.EnumerateArray())
         {
             MetadataWorkbenchRules.Object(index, "id", "indexName", "indexType", "isEnabled", "columns");
-            var id = OptionalId(index, "id"); var name = MetadataWorkbenchRules.Text(index, "indexName").Trim(); var type = MetadataWorkbenchRules.Text(index, "indexType").Trim().ToUpperInvariant();
-            var prefix = type == "UNIQUE" ? "yzp_uk_" : "yzp_idx_";
-            if (type is not ("NORMAL" or "UNIQUE") || name.Length > 64 || !Managed(name) || !name.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidOperationException("索引类型、托管前缀或名称无效；名称最多64字符。");
-            var enabled = Number(index, "isEnabled"); if (enabled is not (0 or 1)) throw new InvalidOperationException("索引启用状态只能是0或1。");
+            var id = OptionalId(index, "id");
+            var (name, type, enabled) = Definition(MetadataWorkbenchRules.Text(index, "indexName"),
+                MetadataWorkbenchRules.Text(index, "indexType"), Number(index, "isEnabled"));
             if (!index.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array || columns.GetArrayLength() is < 1 or > 16) throw new InvalidOperationException("每个索引必须包含1至16个字段。");
             var references = new List<Column>(); var positions = new HashSet<int>();
             foreach (var column in columns.EnumerateArray())
@@ -46,6 +45,18 @@ internal static partial class IndexWorkbenchRules
         }
         return new(tableId, revision!, result);
     }
+    /// <summary>两类索引写入口共用托管前缀、物理命名和启用状态。</summary>
+    internal static (string Name, string Type, int Enabled) Definition(string? rawName, string? rawType, int enabled)
+    {
+        var name = rawName?.Trim() ?? "";
+        var type = rawType?.Trim().ToUpperInvariant() ?? "";
+        var prefix = type == "UNIQUE" ? "yzp_uk_" : "yzp_idx_";
+        if (type is not ("NORMAL" or "UNIQUE") || name.Length > 64 || !Managed(name) || !name.StartsWith(prefix, StringComparison.Ordinal))
+            throw new InvalidOperationException("索引类型、托管前缀或名称无效。名称最多64个字符。");
+        if (enabled is not (0 or 1)) throw new InvalidOperationException("索引启用状态只能是0或1。");
+        return (name, type, enabled);
+    }
+
     /// <summary>新节点ID必须空，由服务器分配；非空值只接受正整数，不接受表达式和科学记数。</summary>
     private static long? OptionalId(JsonElement row, string field)
     { if (!row.TryGetProperty(field, out var value) || value.ValueKind == JsonValueKind.String && value.GetString() == "") return null; return MetadataWorkbenchRules.Id(row, field); }

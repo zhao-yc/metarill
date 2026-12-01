@@ -164,7 +164,10 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                 ["updateButton"] = (["buttonId", ..buttonOptions], ["buttonId"]),
                 ["deleteButton"] = (["buttonId"], ["buttonId"]),
                 ["createChildRelation"] = (["parentPageId", "childPageId", "sortNo", "childPageOpenType", "projectId"], ["parentPageId", "childPageId"]),
-                ["deleteChildRelation"] = (["relationId"], ["relationId"])
+                ["deleteChildRelation"] = (["relationId"], ["relationId"]),
+                ["saveIndexConfig"] = (["tableId", "indexName", "indexType", "columns", "indexId", "isEnabled"],
+                    ["tableId", "indexName", "indexType", "columns"]),
+                ["deleteIndexConfig"] = (["indexId"], ["indexId"])
             };
             foreach (var (name, contract) in associationTools)
             {
@@ -174,7 +177,13 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                     .Select(property => property.Name).Order(StringComparer.Ordinal));
                 Assert.Equal(contract.Required.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("required").EnumerateArray()
                     .Select(item => item.GetString()).Order(StringComparer.Ordinal));
-                if (name is "deleteButton" or "deleteChildRelation") Assert.True(tool.Annotations?.DestructiveHint);
+                if (name is "deleteButton" or "deleteChildRelation" or "deleteIndexConfig") Assert.True(tool.Annotations?.DestructiveHint);
+                if (name == "saveIndexConfig")
+                {
+                    var fields = tool.InputSchema.GetProperty("properties").GetProperty("columns").GetProperty("items").GetProperty("properties");
+                    Assert.Equal(new[] { "columnName", "configColumnId", "configIndexId", "id", "sortDirection", "sortNo", "yzProjectId" },
+                        fields.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+                }
             }
             foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys).Concat(customPageTools.Keys).Concat(associationTools.Keys))
             {

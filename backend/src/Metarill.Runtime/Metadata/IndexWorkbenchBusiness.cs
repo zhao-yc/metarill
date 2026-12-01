@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Metarill.Core.Security;
+using Metarill.Core.Persistence;
 using Metarill.Core.Metadata;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
@@ -15,7 +16,7 @@ public sealed record IndexWorkbenchIndex(string Id, string IndexName, string Ind
 public sealed record IndexWorkbenchSnapshot(string ConfigTableId, string ConfigTableName, string TableName, IReadOnlyList<IndexColumnOption> ColumnOptions, IReadOnlyList<IndexWorkbenchIndex> Indexes, string Revision);
 
 /// <summary>沿用索引工作台完整列表协议；只原子维护托管元数据，绝不执行业务库DDL。</summary>
-public sealed class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntimeAuthorization authorization, IIdGenerator ids)
+public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntimeAuthorization authorization, IIdGenerator ids)
 {
     private sealed record Scope(Dictionary<string, object?> Project, Dictionary<string, object?> Table, List<Dictionary<string, object?>> Columns,
         List<Dictionary<string, object?>> Indexes, List<Dictionary<string, object?>> IndexColumns, IReadOnlyList<Dictionary<string,object?>> IndexableColumns);
@@ -36,69 +37,104 @@ public sealed class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntimeAuthori
         {
             var scope = await ReadScopeAsync(input.TableId, cancellationToken);
             if (input.Revision != Revision(scope)) throw new MetadataRevisionConflictException();
-            var existing = scope.Indexes.Where(IsManaged).ToDictionary(row => SqlRowStore.Id(row));
-            var names = scope.Indexes.Where(row => !IsManaged(row)).Select(row => SqlRowStore.Text(row, "index_name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var columns = scope.IndexableColumns.ToDictionary(row => SqlRowStore.Id(row));
-            var byName = columns.Values.ToDictionary(row => SqlRowStore.Text(row, "column_name"), StringComparer.OrdinalIgnoreCase);
-            var childRows = scope.IndexColumns.ToDictionary(row => SqlRowStore.Id(row));
-            var usedIndexes = new HashSet<long>(); var usedChildren = new HashSet<long>();
-            var normalized = new List<(IndexWorkbenchRules.Index Index, List<(IndexWorkbenchRules.Column Input, Dictionary<string, object?> Physical)> Columns)>();
-            foreach (var index in input.Indexes)
-            {
-                if (!names.Add(index.Name)) throw new InvalidOperationException("同一表内索引名不能重复（不区分大小写）。");
-                if (index.Id is { } indexId && (!existing.ContainsKey(indexId) || !usedIndexes.Add(indexId))) throw new InvalidOperationException("索引ID重复或不属于当前表的托管索引。");
-                var currentColumns = new List<(IndexWorkbenchRules.Column, Dictionary<string, object?>)>(); var physicalIds = new HashSet<long>();
-                foreach (var column in index.Columns)
-                {
-                    if (column.Id is { } childId && (!usedChildren.Add(childId) || index.Id is null || !childRows.TryGetValue(childId, out var child) || SqlRowStore.Id(child, "config_index_id") != index.Id))
-                        throw new InvalidOperationException("索引字段ID重复或不属于当前索引，不能跨索引移动。");
-                    Dictionary<string, object?>? physical;
-                    if (column.ColumnId is { } columnId)
-                    {
-                        if (!columns.TryGetValue(columnId, out physical)) throw new InvalidOperationException("索引只能引用当前表的合法物理字段。");
-                        if (!SqlRowStore.Text(physical!, "column_name").Equals(column.Name, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("物理列名与配置字段ID不一致。");
-                    }
-                    else if (!byName.TryGetValue(column.Name, out physical)) throw new InvalidOperationException("系统列也必须在元数据中显式声明，不能凭名称构造物理列。");
-                    if (!physicalIds.Add(SqlRowStore.Id(physical!))) throw new InvalidOperationException("同一索引不能重复引用字段。");
-                    currentColumns.Add((column, physical!));
-                }
-                normalized.Add((index, currentColumns));
-            }
-            foreach (var (index, references) in normalized)
-            {
-                var id = index.Id ?? ids.NextId();
-                var values = Audit(new() { ["index_name"] = index.Name, ["index_type"] = index.Type, ["is_unique"] = index.Type == "UNIQUE" ? 1 : 0,
-                    ["is_enabled"] = index.Enabled, ["config_table_id"] = input.TableId, ["config_table_name"] = SqlRowStore.Text(scope.Table, "name"),
-                    ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), ["yz_project_name"] = SqlRowStore.Text(scope.Project, "name") }, actor);
-                if (index.Id is null) { values["id"] = id; Created(values, actor); await store.InsertAsync("config_index", values, cancellationToken); }
-                else await store.UpdateAsync("config_index", id, values, cancellationToken);
-                foreach (var (column, physical) in references)
-                {
-                    var childId = column.Id ?? ids.NextId();
-                    var child = Audit(new() { ["config_index_id"] = id, ["config_index_index_name"] = index.Name, ["config_column_id"] = SqlRowStore.Id(physical),
-                        ["config_column_name"] = SqlRowStore.Text(physical, "name"), ["column_name"] = SqlRowStore.Text(physical!, "column_name"), ["sort_no"] = column.SortNo, ["sort_direction"] = column.Direction,
-                        ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), ["yz_project_name"] = SqlRowStore.Text(scope.Project, "name") }, actor);
-                    if (column.Id is null) { child["id"] = childId; Created(child, actor); await store.InsertAsync("config_index_column", child, cancellationToken); }
-                    else await store.UpdateAsync("config_index_column", childId, child, cancellationToken);
-                }
-            }
-            // 完整替换只作用于托管集合，ux_*等平台基础设施索引不由此页面删除或改名。
-            foreach (var row in scope.IndexColumns.Where(row => existing.ContainsKey(SqlRowStore.Id(row, "config_index_id")) && !usedChildren.Contains(SqlRowStore.Id(row))))
-                await store.UpdateAsync("config_index_column", SqlRowStore.Id(row), Audit(new() { ["delete_no"] = BusinessCalendar.Now }, actor), cancellationToken);
-            foreach (var row in existing.Values.Where(row => !usedIndexes.Contains(SqlRowStore.Id(row))))
-                await store.UpdateAsync("config_index", SqlRowStore.Id(row), Audit(new() { ["delete_no"] = BusinessCalendar.Now }, actor), cancellationToken);
+            await ApplyLockedAsync(scope, input.Indexes, replaceAll: true, actor, cancellationToken);
             return Snapshot(await ReadScopeAsync(input.TableId, cancellationToken));
         }, cancellationToken);
     }
 
+    /// <summary>锁后校验并应用索引。全量工作台与原单索引工具共用物理列、名称和序号规则。</summary>
+    private async Task<IReadOnlyList<long>> ApplyLockedAsync(Scope scope, IReadOnlyList<IndexWorkbenchRules.Index> indexes,
+        bool replaceAll, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        var existing = scope.Indexes.Where(IsManaged).ToDictionary(row => SqlRowStore.Id(row));
+        var targetIds = indexes.Where(index => index.Id.HasValue).Select(index => index.Id!.Value).ToHashSet();
+        var names = scope.Indexes.Where(row => !IsManaged(row) || (!replaceAll && !targetIds.Contains(SqlRowStore.Id(row))))
+            .Select(row => SqlRowStore.Text(row, "index_name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var columns = scope.IndexableColumns.ToDictionary(row => SqlRowStore.Id(row));
+        var byName = columns.Values.ToDictionary(row => SqlRowStore.Text(row, "column_name"), StringComparer.OrdinalIgnoreCase);
+        var childRows = scope.IndexColumns.ToDictionary(row => SqlRowStore.Id(row));
+        var usedIndexes = new HashSet<long>(); var usedChildren = new HashSet<long>();
+        var normalized = new List<(IndexWorkbenchRules.Index Index, List<(IndexWorkbenchRules.Column Input, Dictionary<string, object?> Physical)> Columns)>();
+        foreach (var index in indexes)
+        {
+            if (!names.Add(index.Name)) throw Reject("同一表内索引名不能重复（不区分大小写）。");
+            if (index.Id is { } indexId && (!existing.ContainsKey(indexId) || !usedIndexes.Add(indexId))) throw Reject("索引ID重复或不属于当前表的托管索引。");
+            var currentColumns = new List<(IndexWorkbenchRules.Column, Dictionary<string, object?>)>(); var physicalIds = new HashSet<long>();
+            foreach (var column in index.Columns)
+            {
+                if (column.Id is { } childId && (!usedChildren.Add(childId) || index.Id is null || !childRows.TryGetValue(childId, out var child) || SqlRowStore.Id(child, "config_index_id") != index.Id))
+                    throw Reject("索引字段ID重复或不属于当前索引，不能跨索引移动。");
+                Dictionary<string, object?>? physical;
+                if (column.ColumnId is { } columnId)
+                {
+                    if (!columns.TryGetValue(columnId, out physical)) throw Reject("索引只能引用当前表的合法物理字段。");
+                    if (column.Name.Length > 0 && !SqlRowStore.Text(physical!, "column_name").Equals(column.Name, StringComparison.OrdinalIgnoreCase)) throw Reject("物理列名与配置字段ID不一致。");
+                }
+                else if (!byName.TryGetValue(column.Name, out physical)) throw Reject("系统列也必须在元数据中显式声明，不能凭名称构造物理列。");
+                if (!physicalIds.Add(SqlRowStore.Id(physical!))) throw Reject("同一索引不能重复引用字段。");
+                currentColumns.Add((column, physical!));
+            }
+            normalized.Add((index, currentColumns));
+        }
+        var savedIds = new List<long>(normalized.Count);
+        foreach (var (index, references) in normalized)
+        {
+            var id = index.Id ?? ids.NextId();
+            savedIds.Add(id);
+            var values = Audit(new() { ["index_name"] = index.Name, ["index_type"] = index.Type, ["is_unique"] = index.Type == "UNIQUE" ? 1 : 0,
+                ["is_enabled"] = index.Enabled, ["config_table_id"] = SqlRowStore.Id(scope.Table), ["config_table_name"] = SqlRowStore.Text(scope.Table, "name"),
+                ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), ["yz_project_name"] = SqlRowStore.Text(scope.Project, "name") }, actor);
+            if (index.Id is null) { values["id"] = id; Created(values, actor); await store.InsertAsync("config_index", values, cancellationToken); }
+            else await store.UpdateAsync("config_index", id, values, cancellationToken);
+            foreach (var (column, physical) in references)
+            {
+                var childId = column.Id ?? ids.NextId();
+                var child = Audit(new() { ["config_index_id"] = id, ["config_index_index_name"] = index.Name, ["config_column_id"] = SqlRowStore.Id(physical),
+                    ["config_column_name"] = SqlRowStore.Text(physical, "name"), ["column_name"] = SqlRowStore.Text(physical!, "column_name"), ["sort_no"] = column.SortNo, ["sort_direction"] = column.Direction,
+                    ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture), ["yz_project_name"] = SqlRowStore.Text(scope.Project, "name") }, actor);
+                if (column.Id is null) { child["id"] = childId; Created(child, actor); await store.InsertAsync("config_index_column", child, cancellationToken); }
+                else await store.UpdateAsync("config_index_column", childId, child, cancellationToken);
+            }
+        }
+        // 工作台替换完整托管列表，单索引工具仅替换目标索引的字段。两者都保留平台基础索引。
+        foreach (var row in scope.IndexColumns.Where(row =>
+            (replaceAll ? existing.ContainsKey(SqlRowStore.Id(row, "config_index_id")) : usedIndexes.Contains(SqlRowStore.Id(row, "config_index_id"))) &&
+            !usedChildren.Contains(SqlRowStore.Id(row))))
+            await MarkDeletedAsync("config_index_column", SqlRowStore.Id(row), actor, cancellationToken);
+        if (replaceAll)
+        {
+            foreach (var row in existing.Values.Where(row => !usedIndexes.Contains(SqlRowStore.Id(row))))
+                await MarkDeletedAsync("config_index", SqlRowStore.Id(row), actor, cancellationToken);
+        }
+        return savedIds;
+
+        InvalidOperationException Reject(string message) =>
+            replaceAll ? new InvalidOperationException(message) : new BusinessRuleException(message);
+    }
+
+    /// <summary>逻辑删除必须命中当前锁定记录，避免字段与定义只提交了一部分。</summary>
+    private async Task MarkDeletedAsync(string table, long id, RuntimeActor actor, CancellationToken token) =>
+        RecordWriteRejectedException.RequireOne(await store.UpdateAsync(table, id, Audit(new() { ["delete_no"] = BusinessCalendar.Now }, actor), token),
+            RecordMutationOperation.Delete);
+
     /// <summary>只接受真实认证上下文中的当前项目管理员；Agent不能借内部调用绕过能力白名单。</summary>
     private RuntimeActor RequireAdministrator()
     { var identity = authorization.RequireIdentity(); if (identity.GrantId is not null) throw new UnauthorizedAccessException("索引设计需要网页登录管理员身份。"); return authorization.RequireAdministrator(); }
-    /// <summary>项目→表→原字段→索引→索引字段统一锁序；归属异常时不继续修补或静默跨项目。</summary>
-    private async Task<Scope> ReadScopeAsync(long tableId, CancellationToken cancellationToken)
+    /// <summary>项目锁必须早于索引与配置表的对象锁。</summary>
+    private async Task<Dictionary<string, object?>> LockProjectAsync(RuntimeActor actor, CancellationToken token)
     {
-        var projectId = long.Parse(RequireAdministrator().ProjectId, CultureInfo.InvariantCulture);
-        var project = (await store.ReadForUpdateAsync("yz_project", new Dictionary<string, object?> { ["id"] = projectId }, cancellationToken)).SingleOrDefault() ?? throw new UnauthorizedAccessException("当前项目不存在。");
+        var projectId = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+        return (await store.ReadForUpdateAsync("yz_project", new Dictionary<string, object?> { ["id"] = projectId }, token))
+            .SingleOrDefault() ?? throw new UnauthorizedAccessException("当前项目不存在。");
+    }
+
+    private async Task<Scope> ReadScopeAsync(long tableId, CancellationToken token) =>
+        await ReadLockedScopeAsync(tableId, await LockProjectAsync(RequireAdministrator(), token), token);
+
+    /// <summary>项目之后按表、原字段、索引及索引字段加锁，并检查全部实际归属。</summary>
+    private async Task<Scope> ReadLockedScopeAsync(long tableId, Dictionary<string, object?> project, CancellationToken cancellationToken)
+    {
+        var projectId = SqlRowStore.Id(project);
         var table = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?> { ["id"] = tableId, ["yz_project_id"] = projectId }, cancellationToken)).SingleOrDefault() ?? throw new UnauthorizedAccessException("配置表不存在或不属于当前项目。");
         if (Flag(table, "is_view") || Flag(table, "is_function_table")) throw new InvalidOperationException("视图或功能表不能配置实体索引。");
         Metarill.Core.Metadata.MetadataValidation.RequireIdentifier(SqlRowStore.Text(table, "table_name"));

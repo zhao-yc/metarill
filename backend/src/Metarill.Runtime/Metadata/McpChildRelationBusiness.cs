@@ -21,10 +21,10 @@ public sealed class McpChildRelationBusiness(SqlRowStore store, ConfigurationMet
     {
         var actor = authorization.RequireAdministrator();
         var project = MetadataWorkbenchRules.ParseId(actor.ProjectId);
-        if (!string.IsNullOrWhiteSpace(projectId) && MetadataWorkbenchRules.ParseId(projectId) != project)
+        if (!string.IsNullOrWhiteSpace(projectId) && MetadataWorkbenchRules.ParseToolId(projectId) != project)
             throw Unavailable();
-        var parentId = MetadataWorkbenchRules.ParseId(parentPageId);
-        var childId = MetadataWorkbenchRules.ParseId(childPageId);
+        var parentId = MetadataWorkbenchRules.ParseToolId(parentPageId);
+        var childId = MetadataWorkbenchRules.ParseToolId(childPageId);
         var order = 0;
         if (!string.IsNullOrWhiteSpace(sortNo) &&
             !int.TryParse(sortNo.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out order))
@@ -60,14 +60,14 @@ public sealed class McpChildRelationBusiness(SqlRowStore store, ConfigurationMet
             await ValidateAsync(operation, id, actor, new(), values, values.Keys, token);
             await store.InsertAsync(Table, values, token);
             await NotifyAsync(operation, id, actor, values, token);
-            return await reader.ReadChildWriteReceiptAsync(id, project, token);
+            return await reader.ReadStructureWriteReceiptAsync(ConfigurationMetadataKind.Child, id, project, token);
         }, token);
     }
 
     /// <summary>只逻辑删除当前项目中的关系，保留两端页面和业务记录。</summary>
     public Task<long> DeleteAsync(string relationId, CancellationToken token)
     {
-        var id = MetadataWorkbenchRules.ParseId(relationId);
+        var id = MetadataWorkbenchRules.ParseToolId(relationId);
         var actor = authorization.RequireAdministrator();
         var project = MetadataWorkbenchRules.ParseId(actor.ProjectId);
         return store.Session.InTransactionAsync(async () =>

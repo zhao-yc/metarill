@@ -234,6 +234,12 @@ internal static class MetadataWorkbenchRules
     }
     /// <summary>标识只接受正整数，禁止表达式或科学记数。</summary>
     internal static long ParseId(string? value) => long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : throw new InvalidOperationException("标识必须为有效正整数。");
+    /// <summary>工具入参中的无效标识属于明确拒绝，按参数错误返回。</summary>
+    internal static long ParseToolId(string? value)
+    {
+        try { return ParseId(value); }
+        catch (InvalidOperationException error) { throw new ArgumentException(error.Message, error); }
+    }
     /// <summary>读取显式提交的字符串或数字标识。</summary>
     internal static long Id(JsonElement row, string field) => row.TryGetProperty(field, out var value) && value.ValueKind is JsonValueKind.Number or JsonValueKind.String ? ParseId(value.ToString()) : throw new InvalidOperationException("缺少有效标识：" + field);
     /// <summary>缺失和null不能隐式变成空字符串。</summary>
