@@ -43,7 +43,7 @@ public sealed partial class LocalGenerationUpdateTests
         Assert.Throws<InvalidOperationException>(() => updater.Preview(target, target, All)); Assert.Throws<InvalidOperationException>(() => updater.Preview(target, Path.Combine(target, "frontend"), All)); Assert.Equal(before, SourceSnapshot(target));
     }
 
-    /// <summary>文件库和初始化的拆分源码按固定路径更新，拒绝未登记的点分文件名。</summary>
+    /// <summary>运行时拆分源码按固定路径更新，拒绝未登记的点分文件名。</summary>
     [Theory]
     [InlineData("src/Metarill.Security/SecurityRealmMutationGuard.Initialization.cs")]
     [InlineData("src/Metarill.Security/SecurityRealmMutationGuard.BusinessButtons.cs")]
@@ -51,6 +51,8 @@ public sealed partial class LocalGenerationUpdateTests
     [InlineData("src/Metarill.Files/FileLibraryService.ReferenceSync.cs")]
     [InlineData("src/Metarill.Files/FileObjectStorage.Direct.cs")]
     [InlineData("src/Metarill.Data/Schema/SchemaService.IndexDirections.cs")]
+    [InlineData("src/Metarill.Data/Schema/SchemaService.Operations.cs")]
+    [InlineData("src/Metarill.Data/Schema/SchemaService.Drop.cs")]
     public void Explicit_runtime_partial_is_upgraded_and_unknown_dotted_source_remains_rejected(string path)
     {
         var(target,candidate)=Packages(Catalog(),Catalog());
@@ -67,11 +69,13 @@ public sealed partial class LocalGenerationUpdateTests
         File.Copy(Path.Combine(candidate,path),Path.Combine(candidate,unknown));File.WriteAllText(candidateMarker,changed.ToJsonString(Json));
         var error=Assert.Throws<InvalidOperationException>(()=>updater.Preview(target,candidate,["sync-runtime"]));Assert.Contains(unknown,error.Message);Assert.Equal(before,SourceSnapshot(target));
     }
-    /// <summary>候选不能同时移除文件库拆分源码和归属记录，旧包可经同步补齐。</summary>
+    /// <summary>旧包可经同步补齐拆分源码，当前候选必须带有文件及其归属记录。</summary>
     [Theory]
     [InlineData("src/Metarill.Files/FileLibraryService.ReferenceSync.cs")]
     [InlineData("src/Metarill.Files/FileObjectStorage.Direct.cs")]
-    public void Current_candidate_must_contain_both_file_library_runtime_partials(string path)
+    [InlineData("src/Metarill.Data/Schema/SchemaService.Operations.cs")]
+    [InlineData("src/Metarill.Data/Schema/SchemaService.Drop.cs")]
+    public void Current_candidate_must_contain_required_runtime_partials(string path)
     {
         var (target, candidate) = Packages(Catalog(), Catalog());
         var before = SourceSnapshot(target);

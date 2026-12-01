@@ -28,14 +28,16 @@ public sealed partial class LocalGenerationUpdater
     private const string SecurityCatalogRuntimePath="backend/Application.Host/PackageSecurityCatalog.cs";
     private static readonly HashSet<string> Configuration = new(StringComparer.Ordinal)
     { "backend/metadata/project.json", SecurityCatalogBindingPath, "frontend/common/application.generated.json", "frontend/pages.json", "frontend/pages.generated.json", "backend/generated/frontend/pages.generated.json" };
+    private const string SchemaOperationsRuntime = "src/Metarill.Data/Schema/SchemaService.Operations.cs";
+    private const string SchemaDropRuntime = "src/Metarill.Data/Schema/SchemaService.Drop.cs";
     private static readonly HashSet<string> RuntimeFiles = new(StringComparer.Ordinal)
     {
       // 原登录失败审计partial仅登记这一固定路径，不开放任意多点源码。
       "src/Metarill.Security/AuthenticationService.LoginAudit.cs",
       "src/Metarill.Security/CustomPageAccess.cs", "src/Metarill.Security/PrincipalRolePolicy.CustomPages.cs",
       "src/Metarill.Security/SecurityCustomPageResource.cs", "src/Metarill.Security/SecurityRealmMutationGuard.CustomPages.cs",
-      // 索引方向partial按精确路径升级，未知多点源码仍拒绝。
-      "src/Metarill.Data/Schema/SchemaService.IndexDirections.cs",
+      // 结构同步和原单项结构工具的拆分源码按发布路径升级。
+      "src/Metarill.Data/Schema/SchemaService.IndexDirections.cs", SchemaOperationsRuntime, SchemaDropRuntime,
       // 跨表读取partial只登记这一路径，未知多点源码继续拒绝。
       "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.CrossTable.cs",
       "src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.RecordStorage.cs",
@@ -106,6 +108,8 @@ public sealed partial class LocalGenerationUpdater
         if(candidate&&frontend.Authentication=="web-database-v1")bootstrap=bootstrap.Concat(new[]{"src/Metarill.Security/PlatformAdminInitializationScope.cs","src/Metarill.Security/PlatformAdminAccountTarget.cs","src/Metarill.Security/IAdminInitializationAgentPolicy.cs","src/Metarill.Agent/AgentAdminInitializationPolicy.cs"});
         // 当前文件库编译引用这两份拆分源码。只有旧包允许缺失，候选必须带齐才能补齐升级。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Files/FileLibraryService.ReferenceSync.cs","src/Metarill.Files/FileObjectStorage.Direct.cs"});
+        // 当前 SchemaService 在编译时依赖这两个分部，旧目标可在同步时补齐。
+        if (candidate) bootstrap = bootstrap.Concat(new[] { SchemaOperationsRuntime, SchemaDropRuntime });
         // Data接口直接引用物理身份类型，当前候选必须带适配源码。
         if(candidate)bootstrap=bootstrap.Concat(new[]{"src/Metarill.Data/MySqlDatabaseIdentity.cs"});
         // 当前全局证明直接引用R0路径类型，候选不能同时删源码和归属冒充完整运行时。

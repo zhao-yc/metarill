@@ -251,10 +251,15 @@ public partial class SampleContractLineService
                 var mapper=Activator.CreateInstance(assembly.GetType("Example.GlobalSourceActor.Generated.Mappers."+name+"Mapper",true)!,session)!;
                 var constructor=assembly.GetType("Example.GlobalSourceActor.Generated.Services."+name+"Service",true)!.GetConstructors().Single();
                 var service=constructor.Invoke(constructor.GetParameters().Select(parameter=>parameter.ParameterType==typeof(DatabaseSession)?(object)session:parameter.ParameterType.IsInstanceOfType(mapper)?mapper:parameter.ParameterType==typeof(IIdGenerator)?new SnowflakeIdGenerator(902):parameter.ParameterType==typeof(IEnumerable<IRecordMutationObserver>)?Array.Empty<IRecordMutationObserver>():parameter.ParameterType==typeof(IEnumerable<IRecordMutationGuard>)?Array.Empty<IRecordMutationGuard>():null).ToArray());
-                await Assert.ThrowsAsync<UnauthorizedAccessException>(async()=>await(Task)service.GetType().GetMethod("Page"+page+"Async")!.Invoke(service,[new PageRequest(),actor,CancellationToken.None])!);
+                var query = service.GetType().GetMethod("Page" + page + "Async")!;
+                // 查询可能在返回 Task 前拒绝，直接对照生成入口抛出的实际异常。
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await (Task)query.Invoke(
+                    service, BindingFlags.DoNotWrapExceptions, null, [new PageRequest(), actor, CancellationToken.None], null)!);
                 if(name=="SampleContract")
                 {
-                    var entity=Activator.CreateInstance(assembly.GetType("Example.GlobalSourceActor.Generated.Entities.SampleContract",true)!)!;var amount=entity.GetType().GetProperty("Amount")!;amount.SetValue(entity,-0.01m);var hook=service.GetType().GetMethod("BeforeSave",BindingFlags.Instance|BindingFlags.NonPublic)!;
+                    var entity=Activator.CreateInstance(assembly.GetType("Example.GlobalSourceActor.Generated.Entities.SampleContract",true)!)!;var amount=entity.GetType().GetProperty("Amount")!;amount.SetValue(entity,-0.01m);
+                    var hook = service.GetType().GetMethod("BeforeSave", BindingFlags.Instance | BindingFlags.NonPublic, null,
+                        [entity.GetType(), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>)], null)!;
                     var failure=Assert.Throws<TargetInvocationException>(()=>hook.Invoke(service,[entity,actor,true,new HashSet<string>()]));Assert.Equal("合同金额不能小于零",Assert.IsType<BusinessRuleException>(failure.InnerException).Message);
                     foreach(var value in new decimal?[]{0m,null}){amount.SetValue(entity,value);hook.Invoke(service,[entity,actor,false,new HashSet<string>()]);}Assert.Equal("v8-sample-preserved",service.GetType().GetMethod("SampleBusinessSentinel")!.Invoke(service,null));
                 }
