@@ -33,7 +33,7 @@ public static class ExactDataManageIdentity
     public static ExactDataManageValues ResolveFileSource(AuthenticatedIdentity identity,string pageId,string managerField)=>
         ResolveRequired(identity,(identity.FileExactDataManagePermissions??identity.ExactDataManagePermissions).Contains(pageId+":is_query"),managerField);
     /// <summary>只有服务端明确需要范围时读取同后台窄值；缺配置不匹配，冲突声明明确拒绝。</summary>
-    private static ExactDataManageValues ResolveRequired(AuthenticatedIdentity identity,bool required,string managerField)
+    internal static ExactDataManageValues ResolveRequired(AuthenticatedIdentity identity,bool required,string managerField)
     {
         if(!required)return ExactDataManageValues.Unrestricted;
         var expected=ExactDataManageValues.Field(managerField);

@@ -8,7 +8,14 @@ public static partial class PrincipalRolePolicy
     /// <summary>普通认证与锁后复核共用聚合决策；当前目录只与已发布稳定资源取交集，不从工作区推导身份。</summary>
     internal static PrincipalRoleRealm Evaluate(ISecurityResourceRegistry registry,IReadOnlyDictionary<string,object?> account,
         IReadOnlyDictionary<string,object?> admin,long projectId,IReadOnlyList<Dictionary<string,object?>> roleRows,
-        IReadOnlyList<Dictionary<string,object?>> grantRows,SecurityResourceCatalog? currentCatalog=null)
+        IReadOnlyList<Dictionary<string,object?>> grantRows,SecurityResourceCatalog? currentCatalog=null) =>
+        EvaluateCore(registry,account,admin,projectId,roleRows,grantRows,currentCatalog,null);
+
+    /// <summary>自定义目录可额外以平台当前读收窄，标准资源仍保留原固定／锁后目录规则。</summary>
+    private static PrincipalRoleRealm EvaluateCore(ISecurityResourceRegistry registry,IReadOnlyDictionary<string,object?> account,
+        IReadOnlyDictionary<string,object?> admin,long projectId,IReadOnlyList<Dictionary<string,object?>> roleRows,
+        IReadOnlyList<Dictionary<string,object?>> grantRows,SecurityResourceCatalog? currentCatalog,
+        IReadOnlyList<SecurityCustomPageResource>? currentCustomPages)
     {
         var adminId=SqlRowStore.Id(admin);
         var adminText=adminId.ToString(CultureInfo.InvariantCulture);var projectText=projectId.ToString(CultureInfo.InvariantCulture);
@@ -55,11 +62,12 @@ public static partial class PrincipalRolePolicy
                 (scopeRoleIds.Contains(SqlRowStore.Text(row,"yz_role_id"))?scopedGrants:unrestrictedGrants).Add(key);
             }
         }
+        var customPages = EvaluateCustomPages(catalogs, currentCatalog?.CustomPages ?? currentCustomPages, projectText, adminText, super, roleIds, scopeRoleIds, grantRows);
         var inherited=ApplyInheritance(pages,publishedPages,catalogs,currentCatalog,permissions,scopedGrants,unrestrictedGrants,super);
         var exactPermissions=inherited.Exact;
         // 按钮是独立授权资源；同页普通查询、其它按钮或菜单不能解除该按钮的数据范围。
         var exactButtons=super?new HashSet<string>(StringComparer.Ordinal):scopedButtons.Except(unrestrictedButtons,StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
-        var match=exactPermissions.Count==0&&inherited.FileExact.Count==0&&exactButtons.Count==0?(Field:"",Value:(System.Text.Json.JsonElement?)null):ExactDataManageIdentity.Capture(admin,account,registry.ExactDataManageManagerField(projectText,adminText));
-        return new(adminText,projectText,super,platformRealm,platform,roleIds,permissions,grantedMenus,grantedButtons){ExactDataManagePermissions=exactPermissions,ExactDataManageButtonIds=exactButtons,InheritedAllPermissions=inherited.InheritedAll,FileQueryPermissions=inherited.FileQueries,FileExactDataManagePermissions=inherited.FileExact,ExactDataManageMatchField=match.Field,ExactDataManageMatchValue=match.Value};
+        var match=exactPermissions.Count==0&&inherited.FileExact.Count==0&&exactButtons.Count==0&&!customPages.HasScopedAccess?(Field:"",Value:(System.Text.Json.JsonElement?)null):ExactDataManageIdentity.Capture(admin,account,registry.ExactDataManageManagerField(projectText,adminText));
+        return new(adminText,projectText,super,platformRealm,platform,roleIds,permissions,grantedMenus,grantedButtons){CustomPages=customPages,ExactDataManagePermissions=exactPermissions,ExactDataManageButtonIds=exactButtons,InheritedAllPermissions=inherited.InheritedAll,FileQueryPermissions=inherited.FileQueries,FileExactDataManagePermissions=inherited.FileExact,ExactDataManageMatchField=match.Field,ExactDataManageMatchValue=match.Value};
     }
 }

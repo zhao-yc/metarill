@@ -210,7 +210,8 @@ internal static class SecurityManagementModuleFactory
                 current=parent;
             }
         }
-        foreach(var button in catalog.ConfigButtons)
+        Metarill.Runtime.Security.SecurityCustomPageResource.ValidateForPublication(catalog);
+        foreach(var button in catalog.ConfigButtons.Where(button => !Metarill.Runtime.Security.SecurityCustomPageResource.HasCustomOwner(button)))
         {
             if(!pages.TryGetValue(Text(button,"configPageId"),out var page)) throw Rejected();
             if(button.TryGetProperty("yzAdminTypeId",out var admin) && admin.ToString()!=page.YzAdminTypeId) throw Rejected();

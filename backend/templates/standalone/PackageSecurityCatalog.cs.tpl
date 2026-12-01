@@ -36,6 +36,7 @@ internal sealed class VerifiedPackageSecurityCatalog
         catch(DecoderFallbackException){throw new InvalidOperationException("应用固定目录必须是规范UTF8/LF。");}
         catalog=Clone();MetadataValidation.Validate(catalog);
         if(!Positive(ProjectId)||catalog.YzAdminTypes.Any(admin=>!Positive(admin.Id)||admin.YzProjectId!=ProjectId))throw new InvalidOperationException("应用固定目录的项目或后台归属无效。");
+        SecurityCustomPageResource.ValidateForPublication(catalog);
         inheritance=PagePermissionInheritance.Compile(catalog);
         PublishedCatalogs=Array.AsReadOnly(new[]{ProjectResources(null)});
     }
@@ -74,9 +75,10 @@ internal sealed class VerifiedPackageSecurityCatalog
                 PageExcelPolicy.CanExport(page),recordTables.Contains(page.ConfigTableId)&&page.IsCopy==1,
                 recordTables.Contains(page.ConfigTableId)&&PageExcelPolicy.CanImport(page))).ToArray()),
             Array.AsReadOnly(catalog.ConfigMenus.Where(menu=>menu.YzProjectId==ProjectId&&(admin is null||menu.YzAdminTypeId==admin)).Select(menu=>new SecurityMenuResource(menu.Id,menu.YzProjectId,menu.YzAdminTypeId)).ToArray()),
-            Array.AsReadOnly(catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("id",out _)&&button.TryGetProperty("configPageId",out var page)&&ids.Contains(page.ToString()))
+            Array.AsReadOnly(catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("id",out _)&&!SecurityCustomPageResource.HasCustomOwner(button)&&button.TryGetProperty("configPageId",out var page)&&ids.Contains(page.ToString()))
                 .Select(button=>new SecurityButtonResource(button.GetProperty("id").ToString(),button.GetProperty("configPageId").ToString())).ToArray()))
-        {Inheritance=Array.AsReadOnly(inheritance.Where(link=>ids.Contains(link.SourcePageId)&&ids.Contains(link.TargetPageId)).ToArray())};
+        {Inheritance=Array.AsReadOnly(inheritance.Where(link=>ids.Contains(link.SourcePageId)&&ids.Contains(link.TargetPageId)).ToArray()),
+            CustomPages=SecurityCustomPageResource.Project(catalog,admin)};
     }
     /// <summary>菜单引用只来自冻结完整目录，不按发布投影缺失推断无引用。</summary>
     internal bool HasMenus(string admin)=>catalog.ConfigMenus.Any(menu=>menu.YzProjectId==ProjectId&&menu.YzAdminTypeId==admin);

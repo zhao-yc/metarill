@@ -7,7 +7,7 @@ namespace Metarill.Runtime.Security;
 internal static class PlatformSecurityResourceProjection
 {
     /// <summary>保留原页面开关和按钮缺省解释，仅附加提前编译的窄继承边，不把字段、SQL及连接交给共享认证。</summary>
-    internal static SecurityResourceCatalog Create(MetadataCatalog catalog,IReadOnlyList<PagePermissionInheritanceLink>? inheritance=null)
+    internal static SecurityResourceCatalog Create(MetadataCatalog catalog,IReadOnlyList<PagePermissionInheritanceLink>? inheritance=null,string? currentAdmin=null)
     {
         var recordTables=catalog.ConfigTables.Where(PageExcelPolicy.SupportsRecordTransfer).Select(table=>table.Id).ToHashSet(StringComparer.Ordinal);
         return new(catalog.YzProjectId,
@@ -18,7 +18,7 @@ internal static class PlatformSecurityResourceProjection
             recordTables.Contains(page.ConfigTableId)&&PageExcelPolicy.CanImport(page))).ToArray(),
         catalog.ConfigMenus.Select(menu=>new SecurityMenuResource(menu.Id,menu.YzProjectId,menu.YzAdminTypeId)).ToArray(),
         catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("id",out _)&&
-            (!button.TryGetProperty("configCustomPageId",out var custom)||custom.ToString() is "" or "0"))
-            .Select(button=>new SecurityButtonResource(button.GetProperty("id").ToString(),button.TryGetProperty("configPageId",out var page)?page.ToString():"")).ToArray()){Inheritance=inheritance??PagePermissionInheritance.Compile(catalog)};
+            !SecurityCustomPageResource.HasCustomOwner(button))
+            .Select(button=>new SecurityButtonResource(button.GetProperty("id").ToString(),button.TryGetProperty("configPageId",out var page)?page.ToString():"")).ToArray()){Inheritance=inheritance??PagePermissionInheritance.Compile(catalog),CustomPages=SecurityCustomPageResource.Project(catalog,currentAdmin)};
     }
 }

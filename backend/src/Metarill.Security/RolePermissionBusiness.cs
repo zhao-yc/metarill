@@ -144,26 +144,20 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
     {
         var pages=catalog.ConfigPages.Where(page=>page.YzAdminTypeId==principal.AdminTypeId&&page.YzProjectId==principal.ProjectId).ToArray();
         var pageIds=pages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
-        var generatedIds=catalog.ConfigPages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
-        var customPages=catalog.ConfigCustomPages.Where(page=>page.YzProjectId==principal.ProjectId&&page.YzAdminTypeId==principal.AdminTypeId&&
-            !generatedIds.Contains(page.Id)&&MetadataValidation.IsCustomPagePath(page.PagePath)).ToArray();
-        var customIds=customPages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        var customResources=SecurityCustomPageResource.Project(catalog,principal.AdminTypeId);
+        var customIds=customResources.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        var customButtonIds=customResources.SelectMany(page=>page.ButtonIds).ToHashSet(StringComparer.Ordinal);
         var buttons=catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&ButtonOwner(button,"id") is not null)
-            .Where(button=>
-            {
-                var generated=ButtonOwner(button,"configPageId");
-                var custom=ButtonOwner(button,"configCustomPageId");
-                return custom is null ? generated is not null&&pageIds.Contains(generated) :
-                    generated is null&&ButtonOwner(button,"configTableId") is null&&ButtonOwner(button,"yzProjectId")==principal.ProjectId&&customIds.Contains(custom);
-            }).ToArray();
-        var buttonPages=buttons.Select(button=>ButtonOwner(button,"configCustomPageId")).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            .Where(button=>SecurityCustomPageResource.HasCustomOwner(button)
+                ? customButtonIds.Contains(SecurityCustomPageResource.Text(button,"id"))
+                : pageIds.Contains(SecurityCustomPageResource.Text(button,"configPageId"))).ToArray();
         return new(catalog.ConfigMenus.Where(menu=>menu.YzAdminTypeId==principal.AdminTypeId&&menu.YzProjectId==principal.ProjectId).ToArray(),pages,
             buttons,
             catalog.ConfigTables.Where(table=>table.TableName=="yz_role").Select(table=>table.Id).ToHashSet(StringComparer.Ordinal),
             catalog.ConfigTables.ToDictionary(table=>table.Id,table=>table.TableName,StringComparer.Ordinal))
             {
                 RecordTables=catalog.ConfigTables.Where(PageExcelPolicy.SupportsRecordTransfer).Select(table=>table.Id).ToHashSet(StringComparer.Ordinal),
-                CustomPages=customPages.Where(page=>CustomPagePermissionPolicy.Actions(page).Length>0||buttonPages.Contains(page.Id)).ToArray()
+                CustomPages=catalog.ConfigCustomPages.Where(page=>customIds.Contains(page.Id)).ToArray()
             };
     }
 

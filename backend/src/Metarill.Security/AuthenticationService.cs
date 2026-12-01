@@ -27,11 +27,22 @@ public sealed record AuthenticatedIdentity(RuntimeActor Actor,IReadOnlySet<strin
     [System.Text.Json.Serialization.JsonIgnore] public System.Text.Json.JsonElement? ExactDataManageMatchValue {get;init;}
     public IReadOnlySet<string> MenuIds {get;init;}=new HashSet<string>();
     public IReadOnlySet<string> ButtonIds {get;init;}=new HashSet<string>();
+    internal CustomPagePermissionContext CustomPages { get; init; } = CustomPagePermissionContext.Empty;
+
+    /// <summary>仅用于原登录界面回显。真正业务仍逐次校验手写页面及按钮动作。</summary>
+    public string[] AppendCustomPagePermissions(IDictionary<string, string[]> pagePermissions, IEnumerable<string> buttonIds)
+    {
+        if (!CustomPageAccess.HasWebScope(this)) return buttonIds.ToArray();
+        var custom = CustomPages.Snapshot();
+        foreach (var (id, actions) in custom.Pages) pagePermissions.TryAdd(id, actions);
+        return buttonIds.Concat(custom.Buttons).Distinct(StringComparer.Ordinal).ToArray();
+    }
+
     /// <summary>认证与锁后复核共用同一权限投影；保留原会话/Actor来源，拒绝身份语义被替换。</summary>
     internal AuthenticatedIdentity WithPermissionContext(PrincipalRoleRealm realm)
     {
         if(PrincipalProjectId!=realm.ProjectId||PrincipalAdminTypeId!=realm.AdminTypeId||IsRealmSuper!=realm.IsSuper||Actor.IsAdministrator!=realm.IsPlatformAdministrator)throw new UnauthorizedAccessException("权限上下文与真实主体不符。");
-        return this with{Permissions=realm.Permissions,ExactDataManagePermissions=realm.ExactDataManagePermissions,ExactDataManageButtonIds=realm.ExactDataManageButtonIds,InheritedAllPermissions=realm.InheritedAllPermissions,FileQueryPermissions=realm.FileQueryPermissions,FileExactDataManagePermissions=realm.FileExactDataManagePermissions,ExactDataManageMatchField=realm.ExactDataManageMatchField,ExactDataManageMatchValue=realm.ExactDataManageMatchValue,MenuIds=realm.MenuIds,ButtonIds=realm.ButtonIds};
+        return this with{CustomPages=realm.CustomPages,Permissions=realm.Permissions,ExactDataManagePermissions=realm.ExactDataManagePermissions,ExactDataManageButtonIds=realm.ExactDataManageButtonIds,InheritedAllPermissions=realm.InheritedAllPermissions,FileQueryPermissions=realm.FileQueryPermissions,FileExactDataManagePermissions=realm.FileExactDataManagePermissions,ExactDataManageMatchField=realm.ExactDataManageMatchField,ExactDataManageMatchValue=realm.ExactDataManageMatchValue,MenuIds=realm.MenuIds,ButtonIds=realm.ButtonIds};
     }
 }
 

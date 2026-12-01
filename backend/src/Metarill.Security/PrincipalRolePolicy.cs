@@ -8,6 +8,7 @@ namespace Metarill.Runtime.Security;
 public sealed record PrincipalRoleRealm(string AdminTypeId, string ProjectId, bool IsSuper, bool IsPlatformRealm, bool IsPlatformAdministrator,
     IReadOnlySet<string> RoleIds, IReadOnlySet<string> Permissions, IReadOnlySet<string> MenuIds, IReadOnlySet<string> ButtonIds)
 {
+    internal CustomPagePermissionContext CustomPages { get; init; } = CustomPagePermissionContext.Empty;
     /// <summary>逐页面/动作的有效授权全部来自is_scope角色时记录；只保留决策，不代表查询已经执行记录过滤。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlySet<string> ExactDataManagePermissions {get;init;}=new HashSet<string>(StringComparer.Ordinal);
@@ -43,7 +44,11 @@ public static partial class PrincipalRolePolicy
         var requested=Identifiers(SqlRowStore.Text(account,"yz_role_ids"));
         var grants=includePermissions&&roles.Any(row=>requested.Contains(SqlRowStore.Text(row,"id")))
             ? await store.ReadAsync("yz_role_permission",cancellationToken:token):[];
-        return Evaluate(registry,account,admin,projectId,roles,grants);
+        var backend = adminId.ToString(CultureInfo.InvariantCulture);
+        var project = projectId.ToString(CultureInfo.InvariantCulture);
+        var currentCustom = includePermissions && registry is ISecurityCurrentCustomPages live
+            ? await live.ReadCurrentCustomPagesAsync(store,project,backend,token) : null;
+        return EvaluateCore(registry,account,admin,projectId,roles,grants,null,currentCustom);
     }
 
     /// <summary>操作表保留现有is_all语义，具体生成路由和Service仍负责页面开关及数据范围。</summary>

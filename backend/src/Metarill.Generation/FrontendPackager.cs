@@ -28,6 +28,7 @@ public sealed class FrontendPackager
     public void Validate(MetadataCatalog catalog)
     {
         MetadataValidation.Validate(catalog);
+        Metarill.Runtime.Security.SecurityCustomPageResource.ValidateForPublication(catalog);
         ValidateMenus(catalog);
         var model = GenerationModel.Create(catalog, "Metarill.Frontend");
         // 只读详情也可能渲染完整自定义组件；是否可写不能作为组件依赖已接线的依据。
@@ -82,7 +83,7 @@ public sealed class FrontendPackager
         var catalog=SecurityManagementModuleFactory.RequirePublishedForGeneration(module);MetadataValidation.Validate(catalog);ValidateMenus(catalog);CSharpGenerator.ValidateNamespace(rootNamespace);
         var model=TrustedSecurityServiceCompilation.Bind(GenerationModel.Create(catalog,rootNamespace),module);
         var custom=catalog.ConfigCustomPages.Single(page=>page.Id=="2062363000000000002");
-        if(catalog.ConfigCustomPages.Any(page=>page.Id!=custom.Id)||catalog.ConfigMenus.Any(menu=>menu.Kind is not("DIRECTORY" or "GENERATED_PAGE")&&!(menu.Kind=="CUSTOM_PAGE"&&menu.ConfigCustomPageId==custom.Id&&menu.YzAdminTypeId==custom.YzAdminTypeId)))throw new InvalidOperationException("管理前端存在未接线的自定义或外部入口。");
+        if(catalog.ConfigMenus.Any(menu=>menu.Kind is not("DIRECTORY" or "GENERATED_PAGE")&&!(menu.Kind=="CUSTOM_PAGE"&&menu.ConfigCustomPageId==custom.Id&&menu.YzAdminTypeId==custom.YzAdminTypeId)))throw new InvalidOperationException("管理前端存在未接线的自定义或外部入口。");
         if(model.Tables.SelectMany(table=>table.Pages).SelectMany(page=>page.DetailColumns).Any(column=>column.Source.ControlKind=="CustomControl"))throw new InvalidOperationException("管理前端存在未接线的自定义控件。");
         return model;
     }

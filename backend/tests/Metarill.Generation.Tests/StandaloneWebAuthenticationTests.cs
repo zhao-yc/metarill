@@ -196,13 +196,20 @@ public sealed partial class StandaloneWebAuthenticationTests(WebAuthenticationPa
         {
             package=fixture;metadata=catalog??fixture.Metadata;var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="offline"},Provider.Orm,Provider);var store=new SqlRowStore(session,fixture.Security);
             var registry=fixture.Registry();Mode=fixture.Mode(new(){["Database:ConnectionString"]="offline",["Database:ExpectedDatabase"]="offline"},"Production");
-            var registrations=new ServiceCollection();if(attempts is not null)registrations.AddSingleton(attempts);registrations.AddSingleton(session);registrations.AddSingleton<IHttpContextAccessor>(Accessor);registrations.AddSingleton(store);registrations.AddSingleton<IIdGenerator>(new SnowflakeIdGenerator(877));registrations.AddSingleton<ISecurityResourceRegistry>((ISecurityResourceRegistry)registry);registrations.AddSingleton<ISecuritySessionPolicy>((ISecuritySessionPolicy)registry);registrations.AddScoped<AuthenticationService>();services=registrations.BuildServiceProvider();Web=fixture.New("ApplicationWebAuthentication",services,Mode,registry);
+            var registrations=new ServiceCollection();if(attempts is not null)registrations.AddSingleton(attempts);registrations.AddSingleton(session);registrations.AddSingleton<IHttpContextAccessor>(Accessor);registrations.AddSingleton(store);registrations.AddSingleton<IIdGenerator>(new SnowflakeIdGenerator(877));registrations.AddSingleton<ISecurityResourceRegistry>((ISecurityResourceRegistry)registry);registrations.AddSingleton<ISecuritySessionPolicy>((ISecuritySessionPolicy)registry);registrations.AddScoped<AuthenticationService>();
+            fixture.RegisterCatalog(registrations,fixture.Authority());fixture.RegisterCoordination(registrations,Mode);
+            services=registrations.BuildServiceProvider();Web=fixture.New("ApplicationWebAuthentication",services,Mode,registry);
         }
         internal async Task<string> Initialize(Dictionary<string,string?> settings)=>(string)(await package.Call(package.New("ApplicationSecurityInitialization",services.GetRequiredService<SqlRowStore>(),services.GetRequiredService<IIdGenerator>(),metadata),"InitializeAsync",new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),CancellationToken.None))!;
         internal async Task<(Dictionary<string,object?> User,string Token)> Login(string password){var result=(await package.Call(Web,"LoginAsync",Username,password,CancellationToken.None))!;return((Dictionary<string,object?>)result.GetType().GetField("Item1")!.GetValue(result)!,(string)result.GetType().GetField("Item2")!.GetValue(result)!);}
         internal async Task<AuthenticatedIdentity?> Resolve(string token)=>(AuthenticatedIdentity?)await package.Call(Web,"ResolveAsync",token,CancellationToken.None);
         internal IRuntimeAuthorization Authorize(AuthenticatedIdentity identity){Accessor.HttpContext!.Items[typeof(AuthenticatedIdentity)]=identity;return(IRuntimeAuthorization)package.New("ApplicationWebAuthorization",Accessor,package.Authority());}
         internal DatabaseSession Session=>services.GetRequiredService<DatabaseSession>();
+        internal IServiceScope SecurityScope(AuthenticatedIdentity identity)
+        {
+            Accessor.HttpContext!.Items[typeof(AuthenticatedIdentity)]=identity;
+            return services.CreateScope();
+        }
         /// <summary>直接执行同一共享认证服务，验证平台入口与包模板都写失败审计。</summary>
         internal AuthenticationService Authentication=>services.GetRequiredService<AuthenticationService>();
         internal string Snapshot()=>JsonSerializer.Serialize(Provider.Rows);
@@ -218,11 +225,22 @@ public sealed class WebAuthenticationPackageFixture:IAsyncLifetime
 {
     internal const string Namespace="Example.PackagedWebAuthentication";private readonly string root=Path.Combine(Path.GetTempPath(),"metarill-web-auth-source",Guid.NewGuid().ToString("N"));private Assembly assembly=null!;
     /// <summary>公开同一已编译包的宿主目录供真实回环HTTP验证，不另生成或改写Program。</summary>
+    internal const string CustomPageId="9007199254749011",CustomButtonId="9007199254749012";
     internal string HostDirectory=>Path.Combine(root,"backend/Application.Host");
     internal MetadataCatalog Metadata{get;private set;}=null!;internal MetadataCatalog Security{get;private set;}=null!;internal byte[] CatalogBytes{get;private set;}=[];
     public async Task InitializeAsync()
     {
         var source=SourceRoot();var json=new JsonSerializerOptions(JsonSerializerDefaults.Web);Metadata=JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.Combine(source,"backend/metadata/demo.json")),json)!;Security=JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.Combine(source,"backend/metadata/security.json")),json)!;
+        // 自定义页面仅登记授权资源，当前夹具无手写页面源码和自定义菜单。
+        Metadata.ConfigCustomPages.Add(new()
+        {
+            Id=CustomPageId,YzProjectId=Metadata.YzProjectId,YzAdminTypeId=Metadata.YzAdminTypes[0].Id,
+            Name="手写库位页",PagePath="pages/custom/warehouse",IsQuery=1,IsUpdate=1,IsExport=1
+        });
+        Metadata.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id=CustomButtonId,yzProjectId=Metadata.YzProjectId,configCustomPageId=CustomPageId,name="确认盘点"
+        }));
         new ApplicationPackager().Create(Metadata,root,Namespace,source);CatalogBytes=await File.ReadAllBytesAsync(Path.Combine(root,"backend/metadata/project.json"));var start=new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")??"dotnet"){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var arg in new[]{"build","backend/Application.Host/Application.Host.csproj","--nologo","--disable-build-servers","--verbosity","quiet","-warnaserror"})start.ArgumentList.Add(arg);
         using(await SharedSourceBuildGate.Shared.EnterAsync()){using var process=Process.Start(start)!;var output=process.StandardOutput.ReadToEndAsync();var error=process.StandardError.ReadToEndAsync();using var deadline=new CancellationTokenSource(TimeSpan.FromMinutes(3));try{await process.WaitForExitAsync(deadline.Token);}catch(Exception interrupted){await SharedSourceBuildGate.StopOwnProcessAsync(process,output,error,interrupted);throw;}Assert.True(process.ExitCode==0,await output+await error);}
         assembly=AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(await File.ReadAllBytesAsync(Path.Combine(root,"backend/Application.Host/bin/Debug/net10.0/Application.Host.dll"))));

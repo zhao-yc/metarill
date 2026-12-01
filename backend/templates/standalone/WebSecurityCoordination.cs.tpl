@@ -20,5 +20,6 @@ internal static class ApplicationWebSecurityCoordination
         services.AddScoped<SecurityRealmMutationGuard>();
         services.AddScoped<IRecordMutationGuard>(provider=>provider.GetRequiredService<SecurityRealmMutationGuard>());
         services.AddScoped<RolePermissionBusiness>();
+        services.AddScoped<CustomPageAccess>();
     }
 }

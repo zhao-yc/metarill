@@ -17,7 +17,8 @@ internal sealed class DevelopmentNavigation(MetadataCatalog metadata,IHttpContex
             new[] { "list", "create", "update", "delete", "copy", "import", "export" }
                 .Where(operation => Allowed(authorization, page.Id, operation)).Select(operation => PagePermissionAction.ForOperation(operation)!)
                 .Concat(identity?.Permissions.Contains(page.Id + ":is_all") == true ? ["is_all"] : []).ToArray());
-        return new { isSuper = identity?.IsRealmSuper ?? actor.IsAdministrator, pagePermissions = pages, buttonPermissions = identity?.ButtonIds.ToArray() ?? Array.Empty<string>() };
+        var buttons = identity?.AppendCustomPagePermissions(pages, identity.ButtonIds) ?? [];
+        return new { isSuper = identity?.IsRealmSuper ?? actor.IsAdministrator, pagePermissions = pages, buttonPermissions = buttons };
     }
 
     /// <summary>沿用公共菜单树协议，计数与CRUD路由均使用生成页真实身份。</summary>

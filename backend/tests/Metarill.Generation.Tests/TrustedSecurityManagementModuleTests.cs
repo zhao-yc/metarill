@@ -92,6 +92,37 @@ public sealed class TrustedSecurityManagementModuleTests
         Assert.Throws<InvalidOperationException>(()=>SecurityManagementModuleFactory.Compose(application,admin));
     }
 
+    /// <summary>普通手写授权资源留在完整管理包目录，双重归属不得借固定管理模块发布。</summary>
+    [Fact]
+    public void Custom_authorization_catalog_is_preserved_in_the_management_package_but_dual_ownership_is_rejected()
+    {
+        var application=Read("demo");
+        var admin=application.YzAdminTypes[0].Id;
+        const string pageId="9007199254749011",buttonId="9007199254749012";
+        application.ConfigCustomPages.Add(new()
+        {
+            Id=pageId,YzProjectId=application.YzProjectId,YzAdminTypeId=admin,
+            Name="手写盘点页",PagePath="pages/custom/stock",IsQuery=1,IsUpdate=1
+        });
+        application.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id=buttonId,yzProjectId=application.YzProjectId,configCustomPageId=pageId,name="盘点确认"
+        }));
+        var module=Compose(application);
+        var model=FrontendPackager.ValidateSecurityManagement(module,"Example.CustomPublication");
+        var page=Assert.Single(Metarill.Runtime.Security.SecurityCustomPageResource.Project(model.Catalog));
+        Assert.Equal(admin,page.AdminTypeId);
+        Assert.Equal(pageId,page.Id);
+        Assert.Equal(new[]{"is_query","is_update"},page.Actions);
+        Assert.Equal(buttonId,Assert.Single(page.ButtonIds));
+        application.ConfigButtons[^1]=JsonSerializer.SerializeToElement(new
+        {
+            id=buttonId,yzProjectId=application.YzProjectId,configPageId=application.ConfigPages[0].Id,configCustomPageId=pageId
+        });
+        Assert.Throws<InvalidOperationException>(()=>Compose(application));
+        Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(application));
+    }
+
     [Fact]
     public void Issued_context_uses_frozen_snapshot_and_rejects_same_shape_forgery()
     {

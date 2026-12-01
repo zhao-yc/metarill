@@ -19,6 +19,7 @@ public static class RuntimeSecurityServices
             provider.GetRequiredService<MetadataRegistry>(),provider.GetRequiredService<ISecurityCurrentResources>(),provider.GetRequiredService<ISecurityCurrentSessionPolicy>()));
         services.AddScoped<SecurityRealmMutationGuard>(provider=>new(provider.GetRequiredService<Metarill.Runtime.Persistence.SqlRowStore>(),
             provider.GetRequiredService<MetadataRegistry>(),provider.GetRequiredService<ISecurityIdentityAccessor>(),provider.GetRequiredService<SecurityRealmCurrentReader>()));
+        services.AddScoped<CustomPageAccess>();
         services.AddScoped<IRecordMutationGuard>(provider=>provider.GetRequiredService<SecurityRealmMutationGuard>());
         services.AddScoped<ConfigurationMutationGuard>();
         services.AddScoped<IRecordMutationGuard>(provider=>provider.GetRequiredService<ConfigurationMutationGuard>());

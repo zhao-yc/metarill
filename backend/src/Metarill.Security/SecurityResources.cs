@@ -14,12 +14,21 @@ public interface ISecurityResourceRegistry
     string? ExactDataManageManagerField(string projectId,string adminTypeId)=>null;
 }
 
+/// <summary>平台可用同项目当前读收紧已发布自定义授权。完整包资源已冻结，不需要配置表。</summary>
+public interface ISecurityCurrentCustomPages
+{
+    Task<IReadOnlyList<SecurityCustomPageResource>> ReadCurrentCustomPagesAsync(Metarill.Runtime.Persistence.SqlRowStore store,
+        string projectId,string adminTypeId,CancellationToken cancellationToken);
+}
+
 /// <summary>普通认证和锁后决策共用的窄资源投影；调用方负责使用正确的已发布或当前读来源。</summary>
 public sealed record SecurityResourceCatalog(string ProjectId,IReadOnlyList<SecurityTableResource> Tables,
     IReadOnlyList<SecurityPageResource> Pages,IReadOnlyList<SecurityMenuResource> Menus,IReadOnlyList<SecurityButtonResource> Buttons)
 {
     /// <summary>仅宿主从可信目录编译的同后台关系；旧宿主未声明时不提供继承。</summary>
     public IReadOnlyList<PagePermissionInheritanceLink> Inheritance {get;init;}=[];
+    /// <summary>手写页和按钮只进入专用授权目录，不能成为生成CRUD、文件来源或选择页继承资源。</summary>
+    public IReadOnlyList<SecurityCustomPageResource> CustomPages { get; init; } = [];
 }
 
 /// <summary>表身份只用于与已发布物理表交集，不携带字段、连接或查询定义。</summary>

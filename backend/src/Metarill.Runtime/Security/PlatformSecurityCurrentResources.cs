@@ -30,7 +30,7 @@ public sealed class PlatformSecurityCurrentResources(SqlRowStore store,MetadataR
     {
         RequireCurrent(session,transaction);
         var catalog=await metadata.LoadRealmForUpdateAsync(projectId,adminTypeId,cancellationToken);
-        var resources=PlatformSecurityResourceProjection.Create(catalog);
+        var resources=PlatformSecurityResourceProjection.Create(catalog,currentAdmin:adminTypeId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         loaded.Add(resources,new(session,transaction,catalog));return resources;
     }
 

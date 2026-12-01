@@ -7,7 +7,7 @@ using Metarill.Runtime.Agent;
 namespace Metarill.Runtime.Metadata;
 
 /// <summary>发布包内不可变的物理模型；项目可编辑元数据由数据库仓储读取。</summary>
-public sealed class MetadataRegistry : IAgentHostResources
+public sealed class MetadataRegistry : IAgentHostResources, ISecurityCurrentCustomPages
 {
     public AgentHostCatalog AgentCatalog { get; }
     public MetadataCatalog Platform { get; }
@@ -28,6 +28,27 @@ public sealed class MetadataRegistry : IAgentHostResources
     /// <summary>共享认证只看到固定资源投影；平台原始目录仍由本仓储保管。</summary>
     IReadOnlyList<SecurityResourceCatalog> ISecurityResourceRegistry.PublishedCatalogs=>
         [PlatformSecurityResourceProjection.Create(Platform,platformInheritance),PlatformSecurityResourceProjection.Create(Demo,demoInheritance)];
+    /// <summary>当前元数据只能收窄同一发布后台的动作及按钮，不从其他项目借授权。</summary>
+    async Task<IReadOnlyList<SecurityCustomPageResource>> ISecurityCurrentCustomPages.ReadCurrentCustomPagesAsync(
+        Persistence.SqlRowStore store,string projectId,string adminTypeId,CancellationToken token)
+    {
+        var published = Platform.YzProjectId == projectId ? Platform : Demo.YzProjectId == projectId ? Demo : null;
+        if (published is null || SecurityCustomPageResource.Project(published,adminTypeId).Count == 0) return [];
+        var project=long.Parse(projectId,System.Globalization.CultureInfo.InvariantCulture);
+        var admin=long.Parse(adminTypeId,System.Globalization.CultureInfo.InvariantCulture);
+        var pages=await store.ReadProjectedAsync("config_custom_page",
+            ["id","yz_project_id","yz_admin_type_id","page_path","is_query","is_new","is_update","is_delete","is_export"],
+            new Dictionary<string,object?> { ["yz_project_id"]=project, ["yz_admin_type_id"]=admin },token);
+        if (pages.Count == 0) return [];
+        var buttons=await store.ReadProjectedAsync("config_button",["id","yz_project_id","config_custom_page_id","config_page_id","config_table_id"],
+            new Dictionary<string,object?> { ["yz_project_id"]=project },token);
+        return SecurityCustomPageResource.Project(new()
+        {
+            YzProjectId=projectId,
+            ConfigCustomPages=pages.Select(MetadataRepository.DecodeRow<CustomPageMetadata>).ToList(),
+            ConfigButtons=buttons.Select(MetadataRepository.DecodeRow<JsonElement>).ToList()
+        },adminTypeId);
+    }
     /// <summary>真实平台身份继续要求发布项目和发布后台同时匹配。</summary>
     bool ISecurityResourceRegistry.IsPlatformRealm(string projectId,string adminTypeId)=>
         projectId==Platform.YzProjectId&&Platform.YzAdminTypes.Any(item=>item.Id==adminTypeId);
