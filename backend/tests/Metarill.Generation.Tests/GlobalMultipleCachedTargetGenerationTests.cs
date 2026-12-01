@@ -1269,6 +1269,19 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             derivedName:true,globalSource:globalSource,joinedCondition:true,additionalConditions:true,
             labelType:labelType,joinedLabel:true,mixedNames:true);
 
+    /// <summary>冗余全局字典的物理标量与简称沿同一发布页读取，缓存按行保留实际身份范围。</summary>
+    [Theory]
+    [InlineData(0,"int64",false,null,true,-1,"int64")]
+    [InlineData(0,"string",true,"store_id",false,2,"date")]
+    [InlineData(0,"int64",false,null,false,-1,"bool")]
+    [InlineData(1,"int64",true,"merchant_id",true,-1,"time")]
+    [InlineData(1,"string",true,"store_id",false,2,"decimal")]
+    [InlineData(1,"string",false,null,false,-1,"datetime")]
+    public Task Stored_global_checkbox_mixed_physical_display_keeps_published_scope(int mode,string projectType,
+        bool projectScoped,string? accountField,bool globalSource,int exactType,string labelType)=>
+        VerifyGlobalBusinessCheckboxDictionary(mode,projectType,false,projectScoped,accountField:accountField,
+            exactType:exactType,globalSource:globalSource,additionalConditions:true,labelType:labelType,mixedNames:true);
+
     /// <summary>无父级的非冗余全局字典以联接标量和文本简称显示时沿用实际精确角色。</summary>
     [Theory]
     [InlineData(0,"int64",0,false,null,true,"int64")]
@@ -1357,7 +1370,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             }
             catalog.ConfigColumns.Add(label);
             catalog.ConfigPageColumns.Add(new(){Id="10121",ConfigPageId="10",ConfigColumnId="121",YzProjectId="100",IsShow=1});
-            source.ControlDetail=source.ControlDetail.Replace("global_target_name","label_value",StringComparison.Ordinal);
+            source.ControlDetail=source.ControlDetail.Replace(derivedName?"global_target_name":"caption","label_value",StringComparison.Ordinal);
             var names=catalog.ConfigColumns.Single(column=>column.Id=="40");
             names.ColumnName="selected_global_source_label_values";
             names.Extra["columnFullName"]=JsonSerializer.SerializeToElement("selected_global_source.label_value");
@@ -1429,6 +1442,17 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         if(accountField is not null)ConfigureDictionaryAccountScope(catalog,accountField);
         var model=GenerationModel.Create(catalog,app);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if(targetStorage==1&&labelType is not null)
+        {
+            var label=catalog.ConfigPageColumns.Single(field=>field.Id=="10121");
+            // 物理存在不代表已发布，不能从其他字典页借用显示字段。
+            label.IsShow=0;
+            label.IsEdit=0;
+            Assert.Contains(GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog,app)),gap=>
+                gap.PageId=="31"&&gap.Column=="selected_global_source_ids");
+            label.IsShow=1;
+            label.IsEdit=1;
+        }
         new FrontendPackager().Validate(catalog);
         var consumer=model.Tables.Single(item=>item.Source.Id=="3");
         var vue=OriginalUniappListRenderer.Render(model,consumer,consumer.Pages.Single(page=>page.Source.Id=="30"));
@@ -1453,6 +1477,11 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             var output=Path.Combine(directory,"generated");
             new CSharpGenerator().Generate(catalog,output,app);
             var code=await File.ReadAllTextAsync(Path.Combine(output,"Services/CachedConsumerService.g.cs"));
+            if(targetStorage==1&&labelType is not null)
+            {
+                Assert.Contains("Name=row.LabelValue",code);
+                Assert.Contains("Name=row.ShortCaption",code);
+            }
             foreach(var id in new[]{"30","31"})
             {
                 Assert.Contains($"CheckboxOptions{id}_38Async",code);
@@ -1567,7 +1596,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             var fullNames=labelType is not null?"selected_global_source_label_values":
                 derivedName?"selected_global_source_global_target_names":"selected_global_source_captions";
             var fullField=labelType is not null?"label_value":derivedName?"name":"caption";
-            if(labelType is not null)
+            if(labelType is not null&&derivedName)
             {
                 var candidateRead=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
                     service.GetField("DerivedCheckboxPlan30_38",BindingFlags.Static|hidden)!.GetValue(null));

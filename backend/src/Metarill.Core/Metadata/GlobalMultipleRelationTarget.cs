@@ -74,6 +74,16 @@ public static class GlobalMultipleRelationTarget
             GlobalPhysicalRelationValue.IsPublishedScalar(catalog,storage,target,value,page);
     }
 
+    /// <summary>冗余字典的页级标量只能取实际发布页开放的物理列，联接缓存继续走原证明。</summary>
+    public static bool IsPublishedStoredCheckboxScalar(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,
+        PageMetadata page) =>
+        target.IsRongyu==1&&GlobalCrossTableTarget.Declared(target)&&
+        page.ConfigTableId==target.Id&&catalog.ConfigPages.Contains(page)&&
+        value.ColumnName!="id"&&Contracts.MultiValueLabel.IsTyped(value.LogicalType)&&
+        GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,target),target,value)&&
+        catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==value.Id&&
+            (Published(field,"isInGrid",field.IsShow)||Published(field,"isInEdit",field.IsEdit)));
+
     /// <summary>原多选要求 type=2，数据库复选可以引用普通字典页，两个用途都必须证明物理账号等值。</summary>
     public static bool IsStoredAccountPage(TableMetadata table,PageMetadata page,FixedConditionPlan condition,bool checkbox=false)=>
         table.IsRongyu==1&&IsPublishedMultiPage(table,page,checkbox)&&
@@ -363,9 +373,13 @@ public static class GlobalMultipleRelationTarget
         var nameField=pageName??Value("nameField");if(nameField.Length==0)nameField="name";
         var name=columns.SingleOrDefault(column=>column.ColumnName==nameField);
         var idLabel=name is not null&&name.ColumnName=="id"&&name.LogicalType=="int64"&&name.IsDbNotNull==1&&Scalar(name);
+        // 冗余字典的物理标量沿已证明的固定页，账号、项目和父范围继续使用原条件。
+        var storedScalarNames=checkbox&&target.IsRongyu==1&&
+            (storedParent is not null||storedAccount||storedStatic||projectPage);
         // 全局业务来源的物理标量继续使用已经证明的字典页，父范围沿同一持久来源键。
         var scalarLabel=name is not null&&(MultiNameStorageColumns.IsPhysicalScalarLabel(owner,foreign,target,name,physical,
                 publishedGlobalCheckbox:checkbox&&(joinedFields.Count>0||physicalParentPage))||
+            storedScalarNames&&IsPublishedStoredCheckboxScalar(catalog,target,name,page)||
             MultiNameStorageColumns.IsDerivedScalarLabel(target,name,physical)||
             GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,physical,target,name));
         // 逻辑层名必须来自该全局候选自身的固定级联，实际路径和可见性由数据层完成证明。
@@ -388,7 +402,7 @@ public static class GlobalMultipleRelationTarget
         // 固定常量、项目和账号条件已经证明无父范围，可在同一发布字典使用不同显示字段。
         var fixedWithoutParent=target.IsRongyu==0&&exactParent is null&&!scoped&&
             (storedStatic||projectPage||nonRedundantAccountPage||nonRedundantExactCheckbox);
-        var scalarNameOverrides=checkbox&&(physicalParentPage||fixedWithoutParent);
+        var scalarNameOverrides=checkbox&&(physicalParentPage||fixedWithoutParent||storedScalarNames);
         return new(page,name){UsesStoredStaticPage=storedStatic,UsesProjectPage=projectPage,UsesNonRedundantAccountPage=nonRedundantAccountPage,
             UsesNonRedundantExactCheckboxPage=nonRedundantExactCheckbox,AllowsCheckboxScalarNameOverrides=scalarNameOverrides,
             UsesStoredExactCheckboxPage=checkbox&&storedExact&&(storedStatic||storedAccount||projectPage),

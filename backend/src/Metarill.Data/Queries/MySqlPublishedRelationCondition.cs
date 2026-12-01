@@ -58,7 +58,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
                 MultiNameStorageColumns.IsDerivedScalarLabel(target,label,storage));
         bool PublishedLabel(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
             ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,label,page,allowTyped:globalScalarNames)
-            :ProjectScalarLabel(label)||label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
+            :ProjectScalarLabel(label)||globalScalarNames&&GlobalMultipleRelationTarget.IsPublishedStoredCheckboxScalar(catalog,target,label,page)||
+                label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
                 MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label));
         var baselineExtra=projectFixedScope?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
         var ordinaryForm=global is null?baseline.AdditionalPhysicalFormConditions(catalog,target,page):null;

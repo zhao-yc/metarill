@@ -31,7 +31,7 @@ public static class MultiNameStorageColumns
         relation.ControlKind is ("MultiSelectPage" or "MultiCheckBoxDatabase")&&value.ColumnName!="id"&&Contracts.MultiValueLabel.IsTyped(value.LogicalType)&&
         source.IsRongyu is (0 or 1)&&target.IsRongyu is (0 or 1)&&
         (!GlobalCrossTableTarget.Declared(source)||publishedGlobalCheckbox&&relation.ControlKind=="MultiCheckBoxDatabase"&&
-            target.IsRongyu==0&&GlobalCrossTableTarget.Declared(target)&&GlobalPhysicalRelationValue.IsScalar(targetStorage,target,value))&&
+            GlobalCrossTableTarget.Declared(target)&&GlobalPhysicalRelationValue.IsScalar(targetStorage,target,value))&&
         value.IsVirtualColumn==0&&!Enabled(value,"isJoinColumn")&&targetStorage.IsPhysical(value)&&
         value.ControlKind is not ("FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "MultiList" or "CheckBoxList")&&
         !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(value.ColumnName);

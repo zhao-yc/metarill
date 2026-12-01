@@ -175,8 +175,9 @@ internal static class DatabaseCheckboxCompilation
                 scopedGlobalAccountPage=(table.IsGlobal||scopedGlobalExactPage||globalConditions is not null)&&proof.UsesNonRedundantAccountPage;
                 scopedGlobalParentPage=proof.UsesPhysicalParentPage;
                 storedExactPage=proof.UsesStoredExactCheckboxPage;
-                storedStaticPage=(table.IsGlobal||storedExactPage||scopedGlobalExactPage||globalConditions is not null)&&proof.UsesStoredStaticPage;
-                if(globalPageOverride||storedAccountPage||storedProjectPage||storedStaticPage||scopedGlobalAccountPage||scopedGlobalParentPage||scopedGlobalExactPage||NonRedundantReadCompilation.HasGlobalRowProject(target)||FixedPageConditionCompilation.HasMultiTargetScope(model,target,publishedGlobalPage,includeProjectFixedScope:false)||
+                storedStaticPage=(table.IsGlobal||storedExactPage||scopedGlobalExactPage||globalConditions is not null||
+                    target.Source.IsRongyu==1&&publishedGlobalScalarNames)&&proof.UsesStoredStaticPage;
+                if(globalPageOverride||target.Source.IsRongyu==1&&publishedGlobalScalarNames||storedAccountPage||storedProjectPage||storedStaticPage||scopedGlobalAccountPage||scopedGlobalParentPage||scopedGlobalExactPage||NonRedundantReadCompilation.HasGlobalRowProject(target)||FixedPageConditionCompilation.HasMultiTargetScope(model,target,publishedGlobalPage,includeProjectFixedScope:false)||
                     GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,proof.Name)||
                     table.Source.IsRongyu==1&&publishedGlobalPage.Condition is not null)
                     globalPage=publishedGlobalPage;
@@ -277,7 +278,7 @@ internal static class DatabaseCheckboxCompilation
                 // 非冗余精确复选沿实际发布页投影。标量显示必须沿用同一固定范围。
                 var globalExactName=target.IsGlobal&&(target.Source.IsRongyu==0||storedExactPage)&&exactTarget is not null;
                 var realtimeFixedName=table.Source.IsRongyu==0&&
-                    (target.Source.IsRongyu==0||storedIdentityPage||storedStaticPage||scopedGlobalParentPage)&&
+                    (target.Source.IsRongyu==0||publishedGlobalScalarNames||storedIdentityPage||storedStaticPage||scopedGlobalParentPage)&&
                     (exactTarget is null||globalExactName||scopedGlobalParentPage&&target.Source.IsRongyu==1)&&
                     namePage is not null&&(namePage.Source.Id==fixedPage||globalPageOverride);
                 // 全称和简称共用实际字典页，已证明的联接标签也可以写入物理副本。
@@ -290,6 +291,8 @@ internal static class DatabaseCheckboxCompilation
                     ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(model.Catalog,target.Source,label.Source,labelPage?.Source,
                         allowTyped:publishedGlobalScalarNames&&namePage?.Source.Id==fixedPage)
                     :MultiSelectCompilation.PhysicalTextLabel(model,target,label)||
+                        publishedGlobalScalarNames&&labelPage?.Source.Id==fixedPage&&
+                        GlobalMultipleRelationTarget.IsPublishedStoredCheckboxScalar(model.Catalog,target.Source,label.Source,labelPage.Source)||
                         (sharedLogicalParentScope||sharedDerivedPageScope||realtimeFixedName)&&
                         MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,storage,label.Source)||
                         (projectJoinedScope||projectStoredScope&&target.Source.IsRongyu==1)&&

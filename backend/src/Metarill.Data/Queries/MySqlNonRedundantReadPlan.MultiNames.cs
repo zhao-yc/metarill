@@ -97,7 +97,8 @@ public static partial class MySqlNonRedundantReadCompiler
                         published.Name.ColumnName!=definition.NameField||!binding.ApplyPageScope)
                         throw new InvalidOperationException("全局复选名称与已发布目标页不一致。");
                     pageId=globalPageId=published.Page.Id;
-                    storedGlobalStatic=(GlobalCrossTableTarget.Declared(table)||published.UsesStoredExactCheckboxPage)&&published.UsesStoredStaticPage;
+                    storedGlobalStatic=(GlobalCrossTableTarget.Declared(table)||published.UsesStoredExactCheckboxPage||
+                        target.IsRongyu==1&&published.AllowsCheckboxScalarNameOverrides)&&published.UsesStoredStaticPage;
                     globalAccountPage=published.UsesNonRedundantAccountPage||published.UsesPhysicalParentPage;
                     globalExactCheckboxPage=published.UsesNonRedundantExactCheckboxPage||published.UsesStoredExactCheckboxPage;
                     globalScalarNames=defaultScalarNames&&published.AllowsCheckboxScalarNameOverrides&&
@@ -179,7 +180,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var projectScalarNames=projectFixedScope&&(storedProject||
                 ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,selected!).Count>0);
             bool PublishedLabel(ColumnMetadata column,PageMetadata? labelPage)=>storedGlobal
-                ?PhysicalTextMultiLabel(target,column)
+                ?PhysicalTextMultiLabel(target,column)||globalScalarNames&&labelPage is not null&&
+                    GlobalMultipleRelationTarget.IsPublishedStoredCheckboxScalar(catalog,target,column,labelPage)
                 :globalPageId is not null
                     ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,column,labelPage,allowTyped:globalScalarNames)
                     :PhysicalTextMultiLabel(target,column)||MultiNameStorageColumns.IsDerivedCheckboxText(target,storage[target.Id],column)||
