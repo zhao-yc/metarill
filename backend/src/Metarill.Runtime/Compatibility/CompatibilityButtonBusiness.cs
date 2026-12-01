@@ -11,6 +11,8 @@ public sealed record CompatibilityButtonResult(string Type, string? Path = null,
 {
     /// <summary>只在平台白名单及所选配置页归属核验后提供单页任务范围。</summary>
     [System.Text.Json.Serialization.JsonIgnore] public string? GenerationPageId { get; init; }
+    /// <summary>只在平台白名单及实际配置表归属核验后提供按表任务范围。</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public string? GenerationTableId { get; init; }
 }
 public sealed record CompatibilityButtonAction(string Route, string EntityTable, string Operation);
 
@@ -28,7 +30,7 @@ public static class CompatibilityButtonPolicy
         ["/admin/custom/config_page/create_menu"] = new("", "config_page", "createMenu"),
         ["/admin/custom/config_table/create_table"] = new("", "config_table", "createTable"),
         ["/admin/custom/config_table/delete_table"] = new("", "config_table", "dropTable"),
-        ["/admin/custom/config_table/generate_all"] = new("", "config_table", "generate"),
+        ["/admin/custom/config_table/generate_all"] = new("", "config_table", "generateTable"),
         ["/admin/custom/config_page/config_page_columns"] = new("", "config_page", "fields"),
         ["/admin/custom/config_page/batch_create_columns"] = new("", "config_page", "batch"),
         ["/admin/custom/config_page/config_columns_sort"] = new("", "config_page", "sort"),
@@ -90,7 +92,7 @@ public static class CompatibilityButtonPolicy
             "createTable" or "dropTable" or "addColumn" or "modifyColumn" or "dropColumn" => new("path",
                 "/pages/custom/schema_sync?" + Query("projectId", actor.ProjectId) + "&" + Query("tableId", tableId)
                 + "&" + Query("operation", action.Operation) + "&" + Query("objectId", entityId)),
-            "generate" => new("metarillGenerate", ProjectId: actor.ProjectId),
+            "generateTable" => new("metarillGenerateTable", ProjectId: actor.ProjectId) { GenerationTableId = entityId },
             "generatePage" => new("metarillGeneratePage", ProjectId: actor.ProjectId) { GenerationPageId = entityId },
             "copyPage" or "createPage" or "createMenu" => new("metarillRefresh", ProjectId: actor.ProjectId),
             _ => throw new InvalidOperationException("该按钮动作尚未移植，未执行任何操作。")

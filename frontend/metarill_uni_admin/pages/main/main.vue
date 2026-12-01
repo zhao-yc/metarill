@@ -123,8 +123,8 @@ export default {
 		/** 进入时重置配置搜索，并使旧响应失效。 */
 		enterHome() {
 			this.searchRequestVersion++; this.keyword=''; this.hasSearched=false; this.configTables=[]; this.configPages=[];
-			this.ensureGenerationAssistant().resume(task => task.action !== 'generate-single-page');
-			yzp.resumePageGenerationAssistant?.();
+			this.ensureGenerationAssistant().resume(task => task.action !== 'generate-single-page' && task.action !== 'generate-table-pages');
+			yzp.resumeScopedGenerationAssistant?.();
 		},
 		/** 离开时使未返回的搜索响应失效。 */
 		leaveHome() { this.searchRequestVersion++; this.generationAssistant?.stop(); this.generationAssistant = null; },

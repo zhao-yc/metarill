@@ -49,10 +49,11 @@ public sealed class CompatibilityButtonTests
         Assert.Throws<UnauthorizedAccessException>(()=>CompatibilityButtonPolicy.Resolve(Actor(),action,Entity(),Entity("998")));
     }
     [Fact]
-    public void Generation_returns_download_command_and_project_schema_does_not_execute()
+    public void Generation_resolves_only_the_selected_table_and_project_schema_does_not_execute()
     {
         var registry=Registry();var generate=CompatibilityButtonPolicy.RequireAction(Actor(),registry,Button(registry,"/admin/custom/config_table/generate_all"));
-        Assert.Equal(new CompatibilityButtonResult("metarillGenerate",ProjectId:"777"),CompatibilityButtonPolicy.Resolve(Actor(),generate,Entity()));
+        Assert.Equal(new CompatibilityButtonResult("metarillGenerateTable",ProjectId:"777") { GenerationTableId = "888" },
+            CompatibilityButtonPolicy.Resolve(Actor(),generate,Entity()));
         var schema=CompatibilityButtonPolicy.RequireAction(Actor(),registry,Button(registry,"/admin/custom/index/init_database","yz_project"));
         Assert.Equal("/pages/custom/schema_sync?projectId=777",CompatibilityButtonPolicy.Resolve(Actor(),schema,Entity("777","untrusted")).Path);
         Assert.Throws<UnauthorizedAccessException>(()=>CompatibilityButtonPolicy.Resolve(Actor(),schema,Entity("778")));
@@ -174,9 +175,9 @@ public sealed class CompatibilityGatewayIntegrationTests
             using var fixture=new CompatibilityControllerFixture(Business());var controller=fixture.Controller;controller.ControllerContext=new Microsoft.AspNetCore.Mvc.ControllerContext{HttpContext=context};
             return await controller.Legacy(default);
         }
-        Assert.Equal("metarillGenerate",(await Legacy("application/json","{}")).Data!.Type);
-        Assert.Equal("metarillGenerate",(await Legacy("application/json","{\"id\":\"6191080026669056\"}")).Data!.Type);
-        Assert.Equal("metarillGenerate",(await Legacy("application/x-www-form-urlencoded","id=6191080026669056")).Data!.Type);
+        Assert.Equal("6191080026669056",(await Legacy("application/json","{}")).Data!.GenerationTableId);
+        Assert.Equal("6191080026669056",(await Legacy("application/json","{\"id\":\"6191080026669056\"}")).Data!.GenerationTableId);
+        Assert.Equal("6191080026669056",(await Legacy("application/x-www-form-urlencoded","id=6191080026669056")).Data!.GenerationTableId);
         await Assert.ThrowsAsync<InvalidOperationException>(()=>Legacy("application/json","{\"id\":\"999\"}"));
         await Assert.ThrowsAsync<InvalidOperationException>(()=>Legacy("application/json","{\"route\":\"/sql\"}"));
         var clientEntity=JsonSerializer.SerializeToElement(new {yzProjectId="foreign",configTableId="foreign",sql="DROP TABLE x"});

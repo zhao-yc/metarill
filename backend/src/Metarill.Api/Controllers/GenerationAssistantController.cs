@@ -79,6 +79,13 @@ public sealed class GenerationAssistantController(GenerationAssistantQueue queue
         Web();
         return R<AssistantTaskView>.Success(projects.Status(authorization.RequireIdentity(), requestId));
     }
+    /// <summary>回读原按表请求的全量页清单和逐页回执，无需浏览器发起下一页。</summary>
+    [HttpGet("table-requests/{requestId}")]
+    public R<AssistantTableGenerationView> TableStatus(string requestId)
+    {
+        Web();
+        return R<AssistantTableGenerationView>.Success(projects.TableStatus(authorization.RequireIdentity(), requestId));
+    }
     /// <summary>Agent注册显式本机绑定，只上传身份摘要，不能上传目录或命令。</summary>
     [HttpPost("helper/bind")]
     public R<AssistantBindingView> Bind(JsonElement body) => R<AssistantBindingView>.Success(queue.Bind(Agent(), GenerationAssistantQueue.Parse<AssistantBindRequest>(body)));

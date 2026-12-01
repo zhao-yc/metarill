@@ -47,6 +47,25 @@ public sealed class GenerationAssistantProjectRequests(GenerationAssistantQueue 
     /// <summary>只允许在本账号当前项目查原任务，无回执时不另行入队。</summary>
     public AssistantTaskView Status(AuthenticatedIdentity identity, string requestId) => queue.Get(Owner(identity), requestId);
 
+    /// <summary>网页按表确认只登记当前项目的固定页清单；原编号重放不读取新配置。</summary>
+    public async Task<AssistantTableGenerationView> EnqueueTableAsync(AuthenticatedIdentity identity, string requestId,
+        string bindingId, string tableId, CancellationToken token)
+    {
+        var owner = Owner(identity);
+        AgentTaskStore.ValidateRequestId(requestId);
+        AgentTaskStore.ValidateRequestId(bindingId);
+        if (queue.FindTable(owner, requestId, bindingId, tableId) is { } original) return original;
+        if (owner.ProjectId == registry.Platform.YzProjectId)
+            throw new BusinessRuleException("平台BackendOnly不能通过业务工程助手入口应用，请使用平台专用自举流程。未写入源码。");
+        await oauth.RequireApprovedGrantAsync(queue.RequireBinding(owner, bindingId), identity, token);
+        var catalog = await metadata.LoadProjectAsync(owner.ProjectId, token);
+        return queue.EnqueueTable(owner, requestId, bindingId, tableId, catalog);
+    }
+
+    /// <summary>按表状态只回读当前项目的原点击记录和逐页应用结果。</summary>
+    public AssistantTableGenerationView TableStatus(AuthenticatedIdentity identity, string requestId) =>
+        queue.FindTable(Owner(identity), requestId) ?? throw new InvalidOperationException("原按表生成任务不存在，请核对原编号。");
+
     private static AssistantOwner Owner(AuthenticatedIdentity identity)
     {
         if (identity.SessionId <= 0 || identity.GrantId is not null || !identity.Actor.IsAdministrator)

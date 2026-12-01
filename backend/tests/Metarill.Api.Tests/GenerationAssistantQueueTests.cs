@@ -213,6 +213,123 @@ public sealed class GenerationAssistantQueueTests : IDisposable
         Assert.False(queue.Get(owner, runtimeId).Applied);
     }
 
+    /// <summary>同一张表只推进自己的配置页，前一页完成前不签发后一页。</summary>
+    [Theory]
+    [InlineData("applied")]
+    [InlineData("failed")]
+    [InlineData("preview")]
+    public async Task Original_table_buttons_freeze_owned_pages_and_wait_for_their_receipts(string outcome)
+    {
+        using var fixture = new PrincipalRealmFixture();
+        var catalog = Snapshot().Metadata;
+        var first = catalog.ConfigPages.Single();
+        var tableId = first.ConfigTableId;
+        const string secondId = "2200000000000100799";
+        const string unrelatedTable = "2200000000000100800";
+        catalog.ConfigTables.Add(new() { Id = unrelatedTable, YzProjectId = catalog.YzProjectId, Name = "其他表", TableName = "other_customer" });
+        catalog.ConfigPages.Insert(0, new() { Id = secondId, YzProjectId = first.YzProjectId,
+            ConfigTableId = tableId, YzAdminTypeId = first.YzAdminTypeId, Name = "同表第二页" });
+        catalog.ConfigPages.Add(new() { Id = "2200000000000100801", YzProjectId = first.YzProjectId,
+            ConfigTableId = unrelatedTable, YzAdminTypeId = first.YzAdminTypeId, Name = "其他表页面" });
+        var metadata = new MetadataRepository(fixture.Store, fixture.Registry);
+        await metadata.SeedAsync(catalog);
+        var identity = await fixture.Identity(catalog.YzProjectId);
+        const long grantId = 77;
+        fixture.Add("sys_agent_grant", ("id", grantId), ("account_id", identity.Actor.AccountId), ("project_id", long.Parse(catalog.YzProjectId)),
+            ("client_id", AgentOAuthService.ClientId), ("status", "approved"), ("refresh_expires_at", DateTime.UtcNow.AddHours(1)));
+        const string tableButton = "1861242035055382529";
+        fixture.Add("config_button", ("id", long.Parse(tableButton)), ("yz_project_id", long.Parse(fixture.PlatformProject)),
+            ("action_type", 1), ("config_page_id", 6191083005411328L), ("sql", "/admin/custom/config_table/generate_all"));
+        var owner = new AssistantOwner(identity.Actor.AccountId, catalog.YzProjectId);
+        var helper = owner with { GrantId = grantId };
+        var queue = Queue();
+        const string single = "generate-single-page";
+        queue.Bind(helper, new(binding, "Fixture.Assistant", new string('d', 64), outcome == "preview" ? "preview" : "apply",
+            outcome == "preview" ? [] : [single]));
+        var requests = new GenerationAssistantProjectRequests(queue, metadata, fixture.Registry, fixture.OAuth);
+        using var services = new ServiceCollection().AddSingleton(requests).BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Items[typeof(AuthenticatedIdentity)] = identity;
+        context.Items[typeof(AgentRequestIdentity)] = new AgentRequestIdentity(identity, "web", null);
+        var auth = new HttpRuntimeAuthorization(new HttpContextAccessor { HttpContext = context }, fixture.Registry);
+        var execution = new InlineButtonGuard();
+        var compatibility = new CompatibilityButtonBusiness(fixture.Store, auth, fixture.Registry, null!, execution);
+        var buttons = new OriginalBusinessButtonExecutor(null!, auth, services, null!, [], execution);
+        var controller = new CompatibilityButtonController(compatibility, buttons) { ControllerContext = new() { HttpContext = context } };
+        var assistant = new GenerationAssistantController(queue, metadata, fixture.Registry, auth, fixture.OAuth, null!, null!, null!, requests)
+        { ControllerContext = new() { HttpContext = context } };
+
+        var id = Guid.NewGuid().ToString("D");
+        context.Request.QueryString = new("?id=" + tableId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.GenerateTable(default));
+        Assert.Empty(Directory.GetFiles(root, "tablegen-*.json"));
+        context.Request.Headers["X-Yzp-Agent-Confirm"] = "true";
+        context.Request.Headers["X-Yzp-Agent-Request-Id"] = id;
+        context.Request.Headers["X-Metarill-Assistant-Binding"] = binding;
+        var legacy = (await controller.GenerateTable(default)).Data!;
+        context.Request.QueryString = QueryString.Empty;
+        var central = Assert.IsType<Metarill.Core.Contracts.R<AssistantTableGenerationView>>(
+            Assert.IsType<OkObjectResult>(await controller.Execute(new(tableButton, tableId), default)).Value).Data!;
+        Assert.Equal(id, legacy.RequestId);
+        Assert.Equal(tableId, central.ConfigTableId);
+        Assert.Equal(new[] { first.Id, secondId }, central.Pages.Select(page => page.ConfigPageId));
+        Assert.All(central.Pages, page => Assert.Equal("not_started", page.Status));
+        Assert.Equal("queued", assistant.TableStatus(id).Data!.Status);
+        Assert.Throws<UnauthorizedAccessException>(() => queue.FindTable(owner with { AccountId = owner.AccountId + 1 }, id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => controller.Execute(new(tableButton, unrelatedTable), default));
+        Assert.Null(queue.PrepareClaim(helper, binding).Work);
+        Assert.Empty(Directory.GetFiles(root, "task-*.json"));
+
+        var work = Queue().PrepareClaim(helper, binding, supportsSinglePage: true).Work!;
+        Assert.Equal(3, work.Snapshot.SchemaVersion);
+        Assert.Equal(first.Id, work.Snapshot.ConfigPageId);
+        Assert.Equal(work.RequestId, queue.PrepareClaim(helper, binding, supportsSinglePage: true).Work!.RequestId);
+        Assert.False(assistant.TableStatus(id).Data!.Applied);
+        if (outcome == "failed")
+        {
+            queue.Report(helper, new(binding, work.RequestId, work.LeaseId, work.Snapshot.RequestSha256, "failed",
+                null, [], 0, 0, 0, 0, "prepare_failed"));
+            var failed = assistant.TableStatus(id).Data!;
+            Assert.Equal("failed", failed.Status);
+            Assert.Equal("not_started", failed.Pages[1].Status);
+            Assert.Null(Queue().PrepareClaim(helper, binding, supportsSinglePage: true).Work);
+            Assert.Single(Directory.GetFiles(root, "task-*.json"));
+            return;
+        }
+
+        ReportPreview(work);
+        if (outcome == "applied")
+        {
+            Assert.Null(queue.PrepareClaim(helper, binding, supportsSinglePage: true).Work);
+            Apply(work);
+        }
+        var partial = assistant.TableStatus(id).Data!;
+        Assert.Equal("queued", partial.Status);
+        Assert.False(partial.Applied);
+        Assert.Equal("not_started", partial.Pages[1].Status);
+        var second = Queue().PrepareClaim(helper, binding, supportsSinglePage: true).Work!;
+        Assert.Equal(secondId, second.Snapshot.ConfigPageId);
+        Assert.Equal(work.Snapshot.MetadataSha256, second.Snapshot.MetadataSha256);
+        ReportPreview(second);
+        if (outcome == "applied") Apply(second);
+        var finished = assistant.TableStatus(id).Data!;
+        Assert.Equal(outcome == "preview" ? "preview_ready" : "applied", finished.Status);
+        Assert.Equal(outcome == "applied", finished.Applied);
+        Assert.Null(queue.PrepareClaim(helper, binding, supportsSinglePage: true).Work);
+        Assert.Equal(2, Directory.GetFiles(root, "task-*.json").Length);
+
+        void ReportPreview(AssistantWork pending) => queue.Report(helper, new(binding, pending.RequestId, pending.LeaseId,
+            pending.Snapshot.RequestSha256, "preview-ready", new string('a', 64), [], 1, 1, 0, 0));
+
+        void Apply(AssistantWork pending)
+        {
+            var request = new AssistantAuthorizeRequest(binding, Guid.NewGuid().ToString("D"), pending.Snapshot.MetadataSha256,
+                [pending.RequestId], [single], new string('a', 64), pending.Snapshot.ConfigPageId);
+            var ticket = queue.Authorize(helper, request, pending.Snapshot.MetadataSha256);
+            queue.ReportApplication(helper, new(binding, ticket.GroupId, ticket.TicketSha256, ticket.PlanSha256, "applied", 1, 0, 0));
+        }
+    }
+
     /// <summary>模拟已取得按钮互斥，完整执行仓储、授权、快照及持久队列。</summary>
     private sealed class InlineButtonGuard : IBusinessButtonExecutionGuard
     {

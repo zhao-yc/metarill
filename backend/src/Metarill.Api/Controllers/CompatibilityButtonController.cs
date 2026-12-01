@@ -40,9 +40,13 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
         var result = await business.ExecuteAsync(request.ButtonId, request.EntityId, cancellationToken);
         if (result.GenerationPageId is { } pageId)
         {
-            var identity = AgentRequestAuthentication.RequireWeb(HttpContext).Identity;
-            var confirmation = GenerationRequestController.ReadConfirmation(Request);
+            var (identity, confirmation) = RequireGenerationConfirmation();
             return Ok(await EnqueuePage(identity, confirmation, pageId, cancellationToken));
+        }
+        if (result.GenerationTableId is { } tableId)
+        {
+            var (identity, confirmation) = RequireGenerationConfirmation();
+            return Ok(await EnqueueTable(identity, confirmation, tableId, cancellationToken));
         }
         return Ok(R<CompatibilityButtonResult>.Success(result));
     }
@@ -64,15 +68,33 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
     [HttpPost("api/admin/custom/config_page/generate_all"), RequestSizeLimit(4096)]
     public async Task<R<AssistantTaskView>> GeneratePage(CancellationToken cancellationToken)
     {
-        var identity = AgentRequestAuthentication.RequireWeb(HttpContext).Identity;
-        if (!identity.Actor.IsAdministrator || identity.GrantId is not null || identity.SessionId <= 0)
-            throw new UnauthorizedAccessException("单页生成需要真实网页登录管理员。");
-        var confirmation = GenerationRequestController.ReadConfirmation(Request);
+        var (identity, confirmation) = RequireGenerationConfirmation();
         if (Request.Query.Keys.Any(key => key != "id")) throw new InvalidOperationException("生成代码入口只接受页面标识。");
         var id = await ReadLegacyId(cancellationToken);
         var result = await business.ExecuteLegacyAsync("/admin/custom/config_page/generate_all", id, cancellationToken);
         var pageId = result.GenerationPageId ?? throw new InvalidOperationException("原单页生成按钮配置已变化。");
         return await EnqueuePage(identity, confirmation, pageId, cancellationToken);
+    }
+
+    /// <summary>原按表按钮沿用 POST，表及所属页范围由平台仓储和助手共同固定。</summary>
+    [HttpPost("api/admin/custom/config_table/generate_all"), RequestSizeLimit(4096)]
+    public async Task<R<AssistantTableGenerationView>> GenerateTable(CancellationToken cancellationToken)
+    {
+        var (identity, confirmation) = RequireGenerationConfirmation();
+        if (Request.Query.Keys.Any(key => key != "id")) throw new InvalidOperationException("按表生成入口只接受表标识。");
+        var id = await ReadLegacyId(cancellationToken);
+        var result = await business.ExecuteLegacyAsync("/admin/custom/config_table/generate_all", id, cancellationToken);
+        var tableId = result.GenerationTableId ?? throw new InvalidOperationException("原按表生成按钮配置已变化。");
+        return await EnqueueTable(identity, confirmation, tableId, cancellationToken);
+    }
+
+    /// <summary>生成按钮的确认头使用原线上助手协议，网页身份和操作确认均来自本次请求。</summary>
+    private (AuthenticatedIdentity Identity, (string RequestId, string Binding) Confirmation) RequireGenerationConfirmation()
+    {
+        var identity = AgentRequestAuthentication.RequireWeb(HttpContext).Identity;
+        if (!identity.Actor.IsAdministrator || identity.GrantId is not null || identity.SessionId <= 0)
+            throw new UnauthorizedAccessException("生成代码需要真实网页登录管理员。");
+        return (identity, GenerationRequestController.ReadConfirmation(Request));
     }
 
     /// <summary>只传真实配置页、点击请求号及已批准绑定，生成助手负责冻结项目快照。</summary>
@@ -84,6 +106,16 @@ public sealed class CompatibilityButtonController(CompatibilityButtonBusiness bu
             GenerationAssistantQueue.SinglePageAction, token, pageId);
         Response.Headers.CacheControl = "private, no-store";
         return R<AssistantTaskView>.Success(task);
+    }
+
+    /// <summary>网页只提交已验证的表，逐页应用由固定绑定的助手推进。</summary>
+    private async Task<R<AssistantTableGenerationView>> EnqueueTable(AuthenticatedIdentity identity,
+        (string RequestId, string Binding) confirmation, string tableId, CancellationToken token)
+    {
+        var projects = HttpContext.RequestServices.GetRequiredService<GenerationAssistantProjectRequests>();
+        var task = await projects.EnqueueTableAsync(identity, confirmation.RequestId, confirmation.Binding, tableId, token);
+        Response.Headers.CacheControl = "private, no-store";
+        return R<AssistantTableGenerationView>.Success(task);
     }
 
     /// <summary>旧 query、表单和 JSON 只解析对象 ID，保持原按钮输入约定。</summary>

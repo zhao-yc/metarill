@@ -5,18 +5,25 @@ export const generationAssistantActions = Object.freeze({
  'generate-all-page': '/admin/custom/index/generate_all_page'
 })
 const singlePage = 'generate-single-page'
-const titles = { 'generate-project-config': '生成项目配置', 'sync-runtime': '同步运行时', 'generate-all-page': '生成全部页面', [singlePage]: '生成代码' }
+const tablePages = 'generate-table-pages'
+const titles = { 'generate-project-config': '生成项目配置', 'sync-runtime': '同步运行时', 'generate-all-page': '生成全部页面', [singlePage]: '生成代码', [tablePages]: '一键生成' }
 const originalPageButtons = new Set(['1675705392114606082', '1868973686766198786'])
-const pageId = /^[1-9][0-9]{0,18}$/
+const originalTableButton = '1861242035055382529'
+const objectId = /^[1-9][0-9]{0,18}$/
 const knownAction = action => Object.hasOwn(titles, action)
-/** 原首页直调和两个配置页按钮都精确绑定到该次点击的页面。 */
-export function getOriginalPageGenerationId(options) {
+/** 仅识别原首页直调或已登记的中央按钮，保留字符串表和页面标识。 */
+export function getOriginalGenerationId(options, action = singlePage) {
  if (options?.method !== 'POST') return null
- if (options.url === '/admin/sys/config_button/execute' && originalPageButtons.has(options.data?.buttonId))
+ const isTable = action === tablePages
+ const route = '/admin/custom/config_' + (isTable ? 'table' : 'page') + '/generate_all'
+ const matches = isTable ? options.data?.buttonId === originalTableButton : originalPageButtons.has(options.data?.buttonId)
+ if (options.url === '/admin/sys/config_button/execute' && matches)
   return typeof options.data.entityId === 'string' ? options.data.entityId : ''
- if (options.url === '/admin/custom/config_page/generate_all') return ''
- if (options.url?.startsWith('/admin/custom/config_page/generate_all?'))
-  return /^\/admin\/custom\/config_page\/generate_all\?id=([1-9][0-9]{0,18})$/.exec(options.url)?.[1] ?? ''
+ if (options.url === route) return ''
+ if (options.url?.startsWith(route + '?')) {
+  const query = options.url.slice(route.length)
+  return query.startsWith('?id=') && objectId.test(query.slice(4)) ? query.slice(4) : ''
+ }
  return null
 }
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
@@ -25,15 +32,40 @@ const key = 'metarill-generation-pending-v1'
 /** UUID只标识幂等请求，不充当凭据；跨端无crypto时仍由真实会话与服务器授权。 */
 function requestId() { return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const n = Math.floor(Math.random() * 16); return (c === 'x' ? n : (n & 3) | 8).toString(16) }) }
 /** 缓存只保存有界任务标识，不保存token、元数据、路径或命令。 */
-function pending(uni) { const value = uni.getStorageSync(key); return Array.isArray(value) ? value.filter(item => item && uuid.test(item.requestId || '') && uuid.test(item.bindingId || '') && /^[1-9][0-9]*$/.test(item.projectId || '') && knownAction(item.action) && (item.action === singlePage ? typeof item.configPageId === 'string' && pageId.test(item.configPageId) : item.configPageId == null)).slice(-20) : [] }
+function pending(uni) {
+ const value = uni.getStorageSync(key)
+ return Array.isArray(value) ? value.filter(item => item && uuid.test(item.requestId || '') &&
+  uuid.test(item.bindingId || '') && /^[1-9][0-9]*$/.test(item.projectId || '') && knownAction(item.action) &&
+  (item.action === singlePage ? typeof item.configPageId === 'string' && objectId.test(item.configPageId) : item.configPageId == null) &&
+  (item.action === tablePages ? typeof item.configTableId === 'string' && objectId.test(item.configTableId) : item.configTableId == null)).slice(-20) : []
+}
 /** 原请求UUID先落本机，网络结果未知时只查询状态，不自动重发原GET。 */
-function save(uni, task) { const values = pending(uni).filter(item => item.requestId !== task.requestId); values.push({ requestId: task.requestId, bindingId: task.bindingId, projectId: task.projectId, action: task.action, mode: task.mode, ...(task.configPageId ? { configPageId: task.configPageId } : {}) }); uni.setStorageSync(key, values.slice(-20)) }
+function save(uni, task) {
+ const values = pending(uni).filter(item => item.requestId !== task.requestId)
+ values.push(task)
+ uni.setStorageSync(key, values.slice(-20))
+}
 function remove(uni, task) { uni.setStorageSync(key,pending(uni).filter(item => item.requestId !== task.requestId)) }
+const taskStatuses = ['queued','leased','preview_ready','dependencies_required','failed','expired','awaiting_application','applied','rolled_back','manual_recovery']
 /** 回执必须属于本次项目/绑定/动作；只有明确applied三元组能显示完成。 */
 function validate(view, task) {
- if (!view || view.requestId !== task.requestId || view.bindingId !== task.bindingId || view.projectId !== task.projectId || view.action !== task.action ||
+ if (!view || view.requestId !== task.requestId || view.bindingId !== task.bindingId || view.projectId !== task.projectId)
+  throw new Error('助手回执与当前任务不一致，请保留任务编号核查')
+ if (task.action === tablePages) {
+  if (view.configTableId !== task.configTableId || !['queued','in_progress','applied','preview_ready','dependencies_required','failed','expired','rolled_back','manual_recovery','empty'].includes(view.status) ||
+   !Array.isArray(view.pages) || view.pages.length > 2000 || (view.status === 'empty') !== (view.pages.length === 0) ||
+   view.pages.some(page => !page || typeof page.configPageId !== 'string' || !objectId.test(page.configPageId) ||
+    !(page.status === 'not_started' ? page.requestId == null : taskStatuses.includes(page.status) && uuid.test(page.requestId || '')) ||
+    page.applied !== (page.status === 'applied')) ||
+   new Set(view.pages.map(page => page.configPageId)).size !== view.pages.length ||
+   view.applied !== (view.status === 'applied') ||
+   view.applied !== (view.pages.length > 0 && view.pages.every(page => page.applied)))
+   throw new Error('按表生成回执与当前表或逐页状态不一致，请保留原编号核查')
+  return view
+ }
+ if (view.action !== task.action ||
   (view.configPageId ?? null) !== (task.configPageId ?? null) || !hash.test(view.requestSha256 || '') ||
-  !['queued','leased','preview_ready','dependencies_required','failed','expired','awaiting_application','applied','rolled_back','manual_recovery'].includes(view.status) ||
+  !taskStatuses.includes(view.status) ||
   !['not_applied','unknown','applied','rolled_back'].includes(view.outcome) || typeof view.applied !== 'boolean' ||
   view.applied !== (view.status === 'applied' && view.outcome === 'applied')) throw new Error('助手回执与当前任务不一致，请保留任务编号核查')
  return view
@@ -56,8 +88,25 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
   const poll = async view => {
    if (!current()) { watching.delete(task.requestId); return }
    try {
-    view = validate(view || await call('/admin/sys/generation-assistant/requests/' + task.requestId),task)
+    const table = task.action === tablePages
+    view = validate(view || await call('/admin/sys/generation-assistant/' + (table ? 'table-requests/' : 'requests/') + task.requestId),task)
+    if (table && view.status === 'empty') { remove(uni,task); watching.delete(task.requestId); modal('当前表没有配置页面。'); return }
     if (view.status === 'applied') { remove(uni,task); watching.delete(task.requestId); uni.showToast({ title: titles[task.action] + '完成', icon: 'success' }); return }
+    if (table && ['preview_ready','dependencies_required'].includes(view.status) && task.mode === 'preview') {
+     remove(uni,task); watching.delete(task.requestId)
+     modal(view.pages.length + ' 页已返回预览。当前绑定为只预览，无法写入工程。任务：' + task.requestId)
+     return
+    }
+    if (table && ['failed','expired','rolled_back','manual_recovery','dependencies_required'].includes(view.status)) {
+     if (view.status !== 'manual_recovery') remove(uni,task)
+     watching.delete(task.requestId)
+     const count = view.pages.filter(page => page.applied).length
+     const remaining = view.pages.find(page => !page.applied && page.status !== 'not_started')
+     const reason = {failed:'页面准备失败',expired:'任务已过期',rolled_back:'当前页的修改已恢复',manual_recovery:'当前页结果待核查',dependencies_required:'请先处理预览要求的依赖'}[view.status]
+     modal('已应用 ' + count + '/' + view.pages.length + ' 页。' + reason +
+      (remaining ? '，页 ID：' + remaining.configPageId : '') + '。任务：' + task.requestId)
+     return
+    }
     if (['failed','expired','rolled_back'].includes(view.status)) { remove(uni,task); watching.delete(task.requestId); modal((view.status === 'rolled_back' ? '应用失败，本次修改已恢复' : view.status === 'expired' ? '任务已过期，未收到应用完成回执' : '本机准备失败，未应用') + '。任务：' + task.requestId); return }
     if (view.status === 'manual_recovery') { watching.delete(task.requestId); modal('应用结果未知或需人工核对，现场已保留，不会自动重跑。任务：' + task.requestId); return }
     if (['preview_ready','dependencies_required'].includes(view.status) && task.mode === 'preview') { remove(uni,task); watching.delete(task.requestId); modal('预览已返回；当前绑定为只预览，无法写入工程。请在本机一次性明确授权后使用允许写入的绑定。任务：' + task.requestId); return }
@@ -71,26 +120,29 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
  /** 保留原按钮确认后才调用，选择绑定只在多设备时出现，不增加每次命令行步骤。 */
  async function start(action, original = null) {
   try {
-   if (!knownAction(action) || (action !== singlePage && original)) throw new Error('生成动作无效')
-   const configPageId = action === singlePage ? getOriginalPageGenerationId(original) : null
-   if (action === singlePage && !pageId.test(configPageId || '')) throw new Error('生成代码需要当前页面的有效标识')
-   // 选择助手期间页面可能发生变化，提前固定原点击标识和实际按钮。
-   const pagePost = original ? {
+   const scoped = action === singlePage || action === tablePages
+   if (!knownAction(action) || (!scoped && original)) throw new Error('生成动作无效')
+   const selectedId = scoped ? getOriginalGenerationId(original, action) : null
+   if (scoped && !objectId.test(selectedId || '')) throw new Error('生成代码需要当前页面或表的有效标识')
+   // 选择助手期间对象可能发生变化，提前固定原点击标识和实际按钮。
+   const scopedPost = original ? {
     url: original.url,
     ...(original.url === '/admin/sys/config_button/execute' ?
-     { data: { buttonId: original.data.buttonId, entityId: configPageId } } : {})
+     { data: { buttonId: original.data.buttonId, entityId: selectedId } } : {})
    } : null
    const bindings = await call('/admin/sys/generation-assistant/bindings')
-   if (!Array.isArray(bindings) || bindings.length > 1000 || bindings.some(item => !uuid.test(item.bindingId || '') || item.projectId !== projectId || !['preview','apply'].includes(item.mode) || !Array.isArray(item.allowedActions) || item.allowedActions.some(action => !knownAction(action)))) throw new Error('当前项目助手绑定响应无效')
+   if (!Array.isArray(bindings) || bindings.length > 1000 || bindings.some(item => !uuid.test(item.bindingId || '') || item.projectId !== projectId || !['preview','apply'].includes(item.mode) || !Array.isArray(item.allowedActions) || item.allowedActions.some(action => !knownAction(action) || action === tablePages))) throw new Error('当前项目助手绑定响应无效')
    if (!bindings.length) throw new Error('当前项目尚无有效本机助手绑定。请先完成一次设备授权和本机目录/允许动作绑定，并启动助手；日常操作仍使用这里的原按钮')
    let binding = bindings[0]
    if (bindings.length > 1) { const index = await new Promise(resolve => uni.showActionSheet({ itemList: bindings.map(item => item.rootNamespace + ' · ' + item.bindingId.slice(0,8) + (item.mode === 'preview' ? '（只预览）' : '（允许写入）')), success: value => resolve(value.tapIndex), fail: () => resolve(-1) })); if (!Number.isInteger(index) || !bindings[index]) return; binding = bindings[index] }
    if (!current() || (typeof original?.isCurrent === 'function' && original.isCurrent() === false)) return
-   const task = { requestId: newRequestId(), bindingId: binding.bindingId, projectId, action, mode: binding.mode === 'apply' && binding.allowedActions.includes(action) ? 'apply' : 'preview', ...(configPageId ? { configPageId } : {}) }
+   const task = { requestId: newRequestId(), bindingId: binding.bindingId, projectId, action,
+    mode: binding.mode === 'apply' && binding.allowedActions.includes(action === tablePages ? singlePage : action) ? 'apply' : 'preview',
+    ...(scoped ? action === tablePages ? { configTableId: selectedId } : { configPageId: selectedId } : {}) }
    if (!uuid.test(task.requestId)) throw new Error('请求编号无效')
    save(uni,task)
    let view
-   try { view = await call(pagePost ? pagePost.url : generationAssistantActions[action],{ 'X-Yzp-Agent-Request-Id':task.requestId,'X-Yzp-Agent-Confirm':'true','X-Metarill-Assistant-Binding':task.bindingId },pagePost) }
+   try { view = await call(scopedPost ? scopedPost.url : generationAssistantActions[action],{ 'X-Yzp-Agent-Request-Id':task.requestId,'X-Yzp-Agent-Confirm':'true','X-Metarill-Assistant-Binding':task.bindingId },scopedPost) }
    catch (failure) { error(failure.message + '；只查询原任务：' + task.requestId); watch(task); return }
    if(current() && view?.status === 'queued') uni.showToast({title:'已排队，等待本机助手',icon:'none'})
    await watch(task,view)

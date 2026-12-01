@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import {readFile} from 'node:fs/promises'
-import {createGenerationAssistantBridge,generationAssistantActions,getOriginalPageGenerationId} from '../common/generationAssistantBridge.js'
+import {createGenerationAssistantBridge,generationAssistantActions,getOriginalGenerationId} from '../common/generationAssistantBridge.js'
 
 const binding='11111111-1111-4111-8111-111111111111', id='22222222-2222-4222-8222-222222222222'
 const turn=async()=>{for(let i=0;i<8;i++) await Promise.resolve()}
@@ -82,12 +82,12 @@ test('原首页和详情的生成代码请求按点击页面投递，应用前�
   const f=fixture()
   const yzp={...f.yzp,customButtonHandler:()=>assert.fail('助手任务不能交给通用成功回调')}
   vm.runInNewContext(source.replace(/^import .*;?\s*$/gm,'').replace('export default yzp',''),{
-   yzp,uni:f.uni,clearLoginStorageWithWorkspaceSelection(){},getOriginalPageGenerationId,
+   yzp,uni:f.uni,clearLoginStorageWithWorkspaceSelection(){},getOriginalGenerationId,
    createGenerationAssistantBridge:options=>createGenerationAssistantBridge({
     ...options,schedule:f.options.schedule,cancelSchedule:f.options.cancelSchedule,newRequestId:()=>id
    })
   })
-  assert.equal(getOriginalPageGenerationId(original),page)
+  assert.equal(getOriginalGenerationId(original),page)
   yzp.request(original)
   assert.equal(f.requests[0].url,'/admin/sys/generation-assistant/bindings')
   if(original.data)original.data.entityId='42'
@@ -122,4 +122,75 @@ test('单页响应丢失保留原页和请求号，恢复时拒绝错误页面�
  await turn()
  assert.equal(f.toasts.some(item=>item.icon==='success'),false)
  assert.match(f.errors.at(-1),/回执与当前任务不一致/)
+})
+
+/** 表批次的真假应用状态必须与每一页回执一致。 */
+function tableView(table, status, pageStatuses) {
+ const pages = pageStatuses.map((state, index) => ({
+  configPageId: String(101 + index),
+  requestId: state === 'not_started' ? null : '00000000-0000-4000-8000-00000000000' + index,
+  status: state,
+  applied: state === 'applied'
+ }))
+ return {requestId:id,bindingId:binding,projectId:'777',configTableId:table,status,applied:status==='applied',pages}
+}
+
+test('原首页、表列表和表详情按同一表投递，所有页面应用后才提示完成',async()=>{
+ const table='9007199254740993', action='generate-table-pages'
+ const adapter=await readFile(new URL('../common/yzp.js',import.meta.url),'utf8')
+ const sources=['main/main.vue','yzp/config_table-list-6191083005411328.vue','yzp/config_table-detail-6191083005411328.vue']
+ for(const [index,file] of sources.entries()) {
+  const f=fixture()
+  const yzp={...f.yzp,customButtonHandler:()=>assert.fail('按表回执不能走通用下载或成功回调')}
+  const context={yzp,uni:f.uni,clearLoginStorageWithWorkspaceSelection(){},getOriginalGenerationId,
+   createGenerationAssistantBridge:options=>createGenerationAssistantBridge({...options,
+    schedule:f.options.schedule,cancelSchedule:f.options.cancelSchedule,newRequestId:()=>id})}
+  vm.runInNewContext(adapter.replace(/^import .*;?\s*$/gm,'').replace('export default yzp',''),context)
+  const source=await readFile(new URL('../pages/'+file,import.meta.url),'utf8')
+  const method=index===0?'configTableGenerateAll':'customerButtonHandler1861242035055382529'
+  const end=index===2?'(?=,customerButtonHandler[0-9]+:)':'\\n\\s*\\}(?=,)'
+  const handler=source.match(new RegExp(method+': (function *\\((?:item)?\\) \\{[\\s\\S]*?'+end+')'))
+  assert.ok(handler,file)
+  const exec=vm.runInNewContext('('+handler[1]+')',context)
+  exec.call({entity:{id:table},id:table},{id:table})
+  assert.equal(f.requests[0].url,'/admin/sys/generation-assistant/bindings')
+  f.bindings();await turn()
+  const submitted=f.requests.at(-1)
+  assert.equal(submitted.method,'POST')
+  assert.equal(submitted.header['X-Yzp-Agent-Request-Id'],id)
+  assert.equal(submitted.header['X-Yzp-Agent-Confirm'],'true')
+  assert.equal(getOriginalGenerationId(submitted,action),table)
+  submitted.success({code:200,data:tableView(table,'queued',['not_started','not_started'])})
+  await turn()
+  f.timers.shift()();await turn()
+  assert.equal(f.requests.at(-1).url,'/admin/sys/generation-assistant/table-requests/'+id)
+  f.requests.at(-1).success({code:200,data:tableView(table,'in_progress',['applied','leased'])})
+  await turn()
+  assert.equal(f.toasts.some(item=>item.icon==='success'),false)
+  f.timers.shift()();await turn()
+  f.requests.at(-1).success({code:200,data:tableView(table,'applied',['applied','applied'])})
+  await turn()
+  assert.equal(f.toasts.filter(item=>item.icon==='success').length,1)
+  assert.equal(f.requests.filter(item=>item.method==='POST').length,1)
+ }
+})
+
+test('按表提交结果未知仍只回读，拒绝错表并显示部分失败',async()=>{
+ const table='9007199254740993', action='generate-table-pages'
+ for(const wrong of [false,true]) {
+  const f=fixture()
+  f.helper.start(action,{method:'POST',url:'/admin/custom/config_table/generate_all?id='+table})
+  f.bindings();await turn();f.requests.at(-1).fail();await turn()
+  f.helper.stop()
+  const restored=createGenerationAssistantBridge(f.options)
+  restored.resume();await turn()
+  assert.equal(f.requests.filter(item=>item.method==='POST').length,1)
+  assert.equal(f.requests.at(-1).url,'/admin/sys/generation-assistant/table-requests/'+id)
+  f.requests.at(-1).success({code:200,data:wrong?tableView('42','applied',['applied','applied']):
+   tableView(table,'failed',['applied','failed','not_started'])})
+  await turn()
+  assert.equal(f.toasts.some(item=>item.icon==='success'),false)
+  if(wrong) assert.match(f.errors.at(-1),/回执与当前表/)
+  else assert.match(f.dialogs.at(-1).content,/已应用 1\/3 页.*页 ID：102/)
+ }
 })

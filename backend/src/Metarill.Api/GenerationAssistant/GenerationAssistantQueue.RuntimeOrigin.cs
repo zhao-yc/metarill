@@ -6,7 +6,7 @@ public sealed partial class GenerationAssistantQueue
     /// <summary>兼容原v1单次扫描领取；只有确需查库的v2才先返回来源，随后按精确请求ID再次持锁领取。</summary>
     public AssistantClaimPreparation PrepareClaim(AssistantOwner owner,string bindingId,bool supportsSinglePage=false)=>Locked<AssistantClaimPreparation>(()=>
     {
-        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var task=NextClaimable(owner,bindingId,supportsSinglePage);
+        RequireOwner(owner,true);var binding=ReadBinding(bindingId);RequireScope(binding,owner);var task=NextClaimable(owner,bindingId,supportsSinglePage,prepareTablePage:true);
         if(task is null)return new(null,null);
         return task.RuntimeOrigin is{} origin?new(null,new(task.RequestId,origin)):new(LeaseWork(task),null);
     });

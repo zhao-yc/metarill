@@ -1,6 +1,6 @@
 import CryptoJS from "crypto-js";
 import { createRuntimeBatchBridge } from "./runtimeBatchBridge";
-import { createGenerationAssistantBridge, getOriginalPageGenerationId } from "./generationAssistantBridge";
+import { createGenerationAssistantBridge, getOriginalGenerationId } from "./generationAssistantBridge";
 import yzp from "./yzp_runtime/yzp-runtime";
 import { clearLoginStorageWithWorkspaceSelection } from './workspaceSelection';
 
@@ -10,13 +10,13 @@ yzp.clearLoginStorage = clearLoginStorageWithWorkspaceSelection;
 // 平台专用接线位于手写适配层，重复生成不改原列表页面和独立应用运行时。
 const defaultRequest = yzp.request;
 let runtimeBatchBridge;
-let pageAssistant;
-/** 首页和详情共用本次登录与项目的单页回读，切换工作区立即停止旧轮询。 */
-function currentPageAssistant() {
+let scopedAssistant;
+/** 首页和配置详情共用本次登录与项目的范围任务，切换工作区立即停止旧轮询。 */
+function currentScopedAssistant() {
  const context = () => JSON.stringify([uni.getStorageSync('loginStateId'), uni.getStorageSync('sysParams')]);
  const origin = context();
- if (pageAssistant?.origin === origin) return pageAssistant.bridge;
- pageAssistant?.bridge.stop();
+ if (scopedAssistant?.origin === origin) return scopedAssistant.bridge;
+ scopedAssistant?.bridge.stop();
  const bridge = createGenerationAssistantBridge({
   yzp: { request: options => defaultRequest.call(yzp, options), showErrorModal: message => yzp.showErrorModal(message) },
   uni: { getStorageSync: key => uni.getStorageSync(key), setStorageSync: (key, value) => uni.setStorageSync(key, value),
@@ -24,10 +24,11 @@ function currentPageAssistant() {
   projectId: String((uni.getStorageSync('sysParams') || {}).yzProjectId || ''),
   isCurrent: () => Boolean(uni.getStorageSync('loginStateId')) && context() === origin
  });
- pageAssistant = { origin, bridge };
+ scopedAssistant = { origin, bridge };
  return bridge;
 }
-yzp.resumePageGenerationAssistant = () => currentPageAssistant().resume(task => task.action === 'generate-single-page');
+yzp.resumeScopedGenerationAssistant = () => currentScopedAssistant().resume(task =>
+ task.action === 'generate-single-page' || task.action === 'generate-table-pages');
 /** 原按钮已完成一次确认后进入；其它请求原样转发，不改变公共请求协议。 */
 yzp.request = function (options) {
  const isPost = options && options.method === 'POST';
@@ -43,8 +44,12 @@ yzp.request = function (options) {
   });
   return runtimeBatchBridge.start(options, isProjectRuntime ? options.data.entityId ?? '' : null);
  }
- if (isPost && getOriginalPageGenerationId(options) !== null)
-  return currentPageAssistant().start('generate-single-page', options);
+ if (isPost) {
+  if (getOriginalGenerationId(options) !== null)
+   return currentScopedAssistant().start('generate-single-page', options);
+  if (getOriginalGenerationId(options, 'generate-table-pages') !== null)
+   return currentScopedAssistant().start('generate-table-pages', options);
+ }
  return defaultRequest.call(this, options);
 };
 

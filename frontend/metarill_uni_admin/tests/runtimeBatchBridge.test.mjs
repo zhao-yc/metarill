@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import * as relationRuntime from '../common/yzp_runtime/relationReadValues.js';
 import { createPageWriteFilter } from '../common/yzp_runtime/pageWritePayload.js';
 import { createRuntimeBatchBridge } from '../common/runtimeBatchBridge.js';
-import { getOriginalPageGenerationId } from '../common/generationAssistantBridge.js';
+import { getOriginalGenerationId } from '../common/generationAssistantBridge.js';
 const CACHE = 'metarill-runtime-batch-pending-v1';
 const id = '11111111-1111-4111-8111-111111111111', task = '22222222-2222-4222-8222-222222222222';
 const url = '/admin/custom/index/sync_runtime_all_projects?parentId=undefined';
@@ -187,7 +187,7 @@ test('项目详情拒绝其它项目和多项目回执；保留单行编号且�
 test('HBuilderX按需uni API替换后桥接仍工作，其它请求原样透传', async () => {
  const f = fixture(); let platform = await readFile(new URL('../common/yzp.js', import.meta.url), 'utf8');
  const yzp = { request: f.raw, customButtonHandler() {} };
- const context = { uni: {}, compiledUni: f.uni, yzp, CryptoJS: { SHA256: hash }, getApp: () => ({ globalData: { environment: { base_url: 'http://test/api' } } }), clearLoginStorageWithWorkspaceSelection() {}, getOriginalPageGenerationId, createRuntimeBatchBridge: options => createRuntimeBatchBridge({ ...options, ...f.settings, request: options.request, uni: options.uni }) };
+ const context = { uni: {}, compiledUni: f.uni, yzp, CryptoJS: { SHA256: hash }, getApp: () => ({ globalData: { environment: { base_url: 'http://test/api' } } }), clearLoginStorageWithWorkspaceSelection() {}, getOriginalGenerationId, createRuntimeBatchBridge: options => createRuntimeBatchBridge({ ...options, ...f.settings, request: options.request, uni: options.uni }) };
  platform = platform.replace(/^import[^\n]*\n/gm, '').replace('export default yzp;', '').replace(/\buni\.(getStorageSync|setStorageSync|showModal|showLoading|hideLoading)\b/g, 'compiledUni.$1'); vm.runInNewContext(platform, context);
  yzp.request(f.options); f.reply(response([item('applied')])); await turn(); assert.equal(f.callbacks[0].code, 200);
  const ordinary = { url: '/admin/auto/source/7/page', method: 'POST', data: { pageNo: 1 } }; yzp.request(ordinary); assert.equal(f.requests.at(-1).options, ordinary);
