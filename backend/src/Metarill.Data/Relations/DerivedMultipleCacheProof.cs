@@ -117,9 +117,12 @@ internal static class DerivedMultipleCacheProof
         {
             var exactMulti=checkbox?GlobalCrossTableTarget.DeclaresExactPage(target,scoped):
                 GlobalCrossTableTarget.DeclaresExactMulti(target,scoped);
-            _=AccountScopedCrossCache.CompileGlobalMulti(catalog,source,target,scoped,separateExactScope:exactMulti);
+            var literalScope=checkbox&&!exactMulti&&MySqlNonRedundantReadCompiler.IsStoredStaticMultiPage(catalog,target,scoped,checkbox:true);
+            if(!literalScope)
+                _=AccountScopedCrossCache.CompileGlobalMulti(catalog,source,target,scoped,separateExactScope:exactMulti);
             var scopedRead=MySqlNonRedundantReadCompiler.CompileScopedMultiLabel(catalog,target.Id,scoped.Id,
-                value.ColumnName,[value.ColumnName],[],exactMultiSelection:exactMulti,storedExactCheckbox:checkbox);
+                value.ColumnName,[value.ColumnName],[],exactMultiSelection:exactMulti,storedExactCheckbox:checkbox,
+                allowLiteralMultiScope:literalScope);
             if(scopedRead.Types[value.ColumnName]!=value.LogicalType)throw Invalid();
             return;
         }

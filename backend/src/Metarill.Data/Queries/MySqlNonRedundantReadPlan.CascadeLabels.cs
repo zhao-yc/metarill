@@ -26,14 +26,15 @@ public static partial class MySqlNonRedundantReadCompiler
                     .SingleOrDefault(item=>item.ColumnName==field);
                 if(column is null)continue;
                 var checkbox=relation.ControlKind=="MultiCheckBoxDatabase";
-                var selected=ScopedMultiTargetPage(catalog,target,namePage,checkbox,cachedCheckbox:checkbox&&source is {IsRongyu:1});
+                var selected=ScopedMultiTargetPage(catalog,target,namePage,relation,cachedCheckbox:checkbox&&source is {IsRongyu:1});
                 // 普通物理父页如果被同父多路径引用，精简目录也必须保留实际目标和来源页。
                 var compoundPhysical=selected is null&&namePage is not null&&source is not null&&sourcePage is not null&&
                     HasCompoundMultiSelectSource(catalog,source,sourcePage,relation,namePage);
                 var globalOverride=sourcePage is not null&&namePage is not null&&GlobalCrossTableTarget.Declared(target);
                 // 普通项目的冗余复选也要随名称副本保留实际静态精确页，便于宿主重证固定条件。
                 var storedStatic=namePage is not null&&IsStoredStaticMultiPage(catalog,target,namePage,checkbox)&&
-                    (source is {IsRongyu:0}||checkbox&&source is {IsRongyu:1}&&GlobalCrossTableTarget.DeclaresExactPage(target,namePage));
+                    (source is {IsRongyu:0}||checkbox&&source is {IsRongyu:1}&&
+                        (GlobalCrossTableTarget.DeclaresExactPage(target,namePage)||StoredGlobalCheckboxForm(catalog,target,namePage,relation) is not null));
                 if(compoundPhysical||globalOverride||storedStatic)selected=namePage;
                 // 普通备用页没有附加 SQL 条件，但宿主仍需用实际覆盖核对候选页。
                 if(selected is null&&sourcePage is not null&&namePage is not null&&!checkbox&&
@@ -171,7 +172,7 @@ public static partial class MySqlNonRedundantReadCompiler
     internal static bool IsScopedMultiTarget(MetadataCatalog catalog,TableMetadata target,string pageId,bool selectOnly=false)=>
         DeclaredMultiNameTargets(catalog).Any(item=>item.Table.Id==target.Id&&item.NamePage?.Id==pageId&&
             (!selectOnly||item.Relation.ControlKind=="MultiSelectPage")&&
-            ScopedMultiTargetPage(catalog,target,item.NamePage,item.Relation.ControlKind=="MultiCheckBoxDatabase") is not null);
+            ScopedMultiTargetPage(catalog,target,item.NamePage,item.Relation) is not null);
 
     /// <summary>复选专用父字段只在实际发布的原复选关系绑定该页时开放。</summary>
     internal static bool IsPublishedCheckboxTarget(MetadataCatalog catalog,TableMetadata table,string pageId)=>
@@ -194,6 +195,7 @@ public static partial class MySqlNonRedundantReadCompiler
         return table.IsRongyu==0||
             stored&&(checkbox||pageId.Length>0)&&(StoredIdentityMultiPage(catalog,table,page,checkbox)||
                 checkbox&&GlobalCrossTableTarget.DeclaresExactPage(table,page)&&IsStoredStaticMultiPage(catalog,table,page,checkbox:true)||
+                StoredGlobalCheckboxForm(catalog,table,page,relation) is not null||
                 GlobalCrossTableTarget.StoredMultiParent(catalog,table,page,checkbox,allowExact:true) is not null)||
             checkbox&&(IsProjectFixedMultiPage(catalog,table,page,checkboxAccount:true,allowStoredTextParent:true)||
                 catalog.ConfigTables.Any(source=>source.Id==relation.ConfigTableId&&source.IsFunctionTable==1)&&
@@ -213,7 +215,7 @@ public static partial class MySqlNonRedundantReadCompiler
     }
 
     /// <summary>物理全局字典可用发布页的常量筛选限定候选和实时名称。</summary>
-    private static bool IsStoredStaticMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool checkbox=false)=>
+    internal static bool IsStoredStaticMultiPage(MetadataCatalog catalog,TableMetadata table,PageMetadata page,bool checkbox=false)=>
         table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)&&
         GlobalMultipleRelationTarget.IsStoredStaticPage(table,page,FixedConditionPlan.Compile(page.WhereSql,
             catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).Select(column=>column.ColumnName)),checkbox,allowExact:checkbox);
@@ -325,7 +327,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>按实际目标页，将原逻辑、账号或已证明的固定范围嵌入多值计划。</summary>
     internal static PageMetadata? MultiTargetLogicalPage(MetadataCatalog catalog,TableMetadata table,ColumnMetadata relation)
-        =>ScopedMultiTargetPage(catalog,table,MultiTargetNamePage(catalog,table,relation),relation.ControlKind=="MultiCheckBoxDatabase",
+        =>ScopedMultiTargetPage(catalog,table,MultiTargetNamePage(catalog,table,relation),relation,
             cachedCheckbox:relation.ControlKind=="MultiCheckBoxDatabase"&&
                 catalog.ConfigTables.Any(source=>source.Id==relation.ConfigTableId&&source.IsRongyu==1));
 
@@ -337,9 +339,12 @@ public static partial class MySqlNonRedundantReadCompiler
             CrossTableStorageColumns.DeclaresStoredTextParent(catalog,table,page)?page:null;
 
     /// <summary>比较当前绑定页的逻辑、账号及实际全局父范围，表级和页面覆盖共用同一证明。</summary>
-    private static PageMetadata? ScopedMultiTargetPage(MetadataCatalog catalog,TableMetadata table,PageMetadata? page,bool checkbox,bool cachedCheckbox=false)
+    private static PageMetadata? ScopedMultiTargetPage(MetadataCatalog catalog,TableMetadata table,PageMetadata? page,
+        ColumnMetadata relation,bool cachedCheckbox=false)
     {
         if(page is null)return null;
+        if(StoredGlobalCheckboxForm(catalog,table,page,relation) is not null)return page;
+        var checkbox=relation.ControlKind=="MultiCheckBoxDatabase";
         // 精确多选即使没有附加字面条件，也按实际发布页重证已存名称的读取。
         if(!checkbox&&GlobalCrossTableTarget.DeclaresExactMulti(table,page))return page;
         if(cachedCheckbox&&table.IsRongyu==0&&GlobalCrossTableTarget.DeclaresExactPage(table,page))return page;
@@ -374,6 +379,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 members.SingleOrDefault(column=>column.ColumnName==term.Field) is {LinkConfigTableId.Length:>0} field&&
                 catalog.ConfigTables.Any(parent=>parent.Id==field.LinkConfigTableId&&GlobalCrossTableTarget.Declared(parent)))?page:null;
     }
+
+    /// <summary>实际表级复选绑定决定静态字典何时也须按来源行的表单值重算。</summary>
+    private static string? StoredGlobalCheckboxForm(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
+        ColumnMetadata relation)=>relation.ControlKind=="MultiCheckBoxDatabase"&&table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)
+        ?DatabaseCheckboxDefinition.Parse(relation.ControlDetail).AdditionalStoredGlobalFormConditions(catalog,table,page):null;
 
     /// <summary>原发布元数据的页面 ID 可为精确整数或字符串。</summary>
     private static string MultiPageId(System.Text.Json.JsonElement definition)=>MultiDefinitionId(definition,"pageId");

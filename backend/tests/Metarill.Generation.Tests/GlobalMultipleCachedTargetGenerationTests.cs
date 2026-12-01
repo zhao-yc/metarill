@@ -1627,14 +1627,24 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
     [InlineData(0, true, true, true)]
     [InlineData(1, true, true, true)]
     [InlineData(1, false, true, true, true)]
+    [InlineData(0, false, true, true, false, false)]
+    [InlineData(1, false, true, true, false, false)]
+    [InlineData(0, true, true, true, false, false)]
+    [InlineData(1, true, true, true, false, false)]
+    [InlineData(0, false, true, true, false, false, true)]
+    [InlineData(1, false, true, true, true, false, true)]
+    [InlineData(0, true, true, true, false, false, true)]
+    [InlineData(1, true, true, true, false, false, true)]
     public async Task Global_array_filters_use_published_stored_names(int mode, bool account, bool checkboxOnly = false,
-        bool form = false, bool shortName = false)
+        bool form = false, bool shortName = false, bool dictionaryProject = true, bool globalOwner = false)
     {
         const string application = "Example.GlobalArrayStoredCondition";
         var catalog = PhysicalLabelCatalog(mode, automatic: false);
         var source = catalog.ConfigTables.Single(table => table.Id == "3");
         var target = catalog.ConfigTables.Single(table => table.Id == "1");
         var targetPage = catalog.ConfigPages.Single(page => page.Id == "10");
+        if (globalOwner)
+            source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         targetPage.WhereSql += " AND global_target_name LIKE '可见%'";
         if (checkboxOnly)
         {
@@ -1653,7 +1663,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             ]);
         }
         if (form)
-            ConfigureGlobalCheckboxForm(catalog, targetPage);
+            ConfigureGlobalCheckboxForm(catalog, targetPage, dictionaryProject);
         if (shortName)
         {
             // 表级全称和页面简称使用同一发布页与同行表单值。
@@ -1721,6 +1731,8 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 if (account)
                     Assert.Throws<UnauthorizedAccessException>(() => read.BindAccount(actor));
                 var mysql = read.GetType().GetProperty("MySql", hidden)!.GetValue(read.BindAccount(actor with { StoreId = 13 }))!;
+                if (globalOwner)
+                    AssertOwnedScope(mysql);
                 Assert.All(caches, cache =>
                 {
                     var sql = CheckboxNameExpression(mysql, cache);
@@ -1729,7 +1741,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                     Assert.Equal(account, sql.Contains("multi_value.`store_id`=@", StringComparison.Ordinal));
                     if (form)
                     {
-                        Assert.Contains("multi_value.`yz_project_id`=@project_scope_number", sql);
+                        Assert.Equal(dictionaryProject, sql.Contains("multi_value.`yz_project_id`=@project_scope_number", StringComparison.Ordinal));
                         Assert.Contains("multi_value.`segment`=b.`segment`", sql);
                     }
                 });
@@ -1744,6 +1756,8 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 var owner = plans["3"]!;
                 Assert.Null(owner.GetType().GetProperty("Error")!.GetValue(owner));
                 var read = owner.GetType().GetProperty("Read")!.GetValue(owner)!;
+                if (globalOwner)
+                    AssertOwnedScope(read);
                 Assert.All(caches, cache =>
                 {
                     var sql = CheckboxNameExpression(read, cache);
@@ -1751,7 +1765,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                     Assert.Equal(account, sql.Contains("b.`store_id`", StringComparison.Ordinal));
                     if (form)
                     {
-                        Assert.Contains("multi_value.`yz_project_id`=@project_scope_number", sql);
+                        Assert.Equal(dictionaryProject, sql.Contains("multi_value.`yz_project_id`=@project_scope_number", StringComparison.Ordinal));
                         Assert.Contains("multi_value.`segment`=b.`segment`", sql);
                     }
                 });
@@ -1824,13 +1838,18 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
     }
 
     /// <summary>加入真实行项目列以及来源、字典各自的物理比较字段。</summary>
-    private static void ConfigureGlobalCheckboxForm(MetadataCatalog catalog, PageMetadata dictionary)
+    private static void ConfigureGlobalCheckboxForm(MetadataCatalog catalog, PageMetadata dictionary,
+        bool dictionaryProject = true)
     {
-        // 加入行项目列后，名称副本的上游沿已经支持的固定全局单选页证明。
-        catalog.ConfigColumns.Single(column => column.Id == "13").ControlKind = "SelectPage";
-        dictionary.WhereSql += " AND yz_project_id=@current_yz_project_id";
+        if (dictionaryProject)
+        {
+            // 加入行项目列后，名称副本的上游沿已经支持的固定全局单选页证明。
+            catalog.ConfigColumns.Single(column => column.Id == "13").ControlKind = "SelectPage";
+            dictionary.WhereSql += " AND yz_project_id=@current_yz_project_id";
+            catalog.ConfigColumns.Add(new() { Id = "18", ConfigTableId = "1", YzProjectId = "100",
+                ColumnName = "yz_project_id", LogicalType = "int64" });
+        }
         catalog.ConfigColumns.AddRange([
-            new() { Id = "18", ConfigTableId = "1", YzProjectId = "100", ColumnName = "yz_project_id", LogicalType = "int64" },
             new() { Id = "19", ConfigTableId = "1", YzProjectId = "100", ColumnName = "segment", LogicalType = "int32" },
             new() { Id = "3990", ConfigTableId = "3", YzProjectId = "100", ColumnName = "segment", LogicalType = "int32" }
         ]);

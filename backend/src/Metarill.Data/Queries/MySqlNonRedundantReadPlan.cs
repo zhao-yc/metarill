@@ -933,7 +933,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 GlobalCrossTableTarget.DeclaresExactMulti(target,publishedPage)?publishedPage:null;
             var namePage=overridden??MultiTargetNamePage(catalog,target,relation)??exactNamePage;
             // 页级只换显示名称时，仍使用实际多选页的固定条件及来源父级。
-            var selectedScope=overridden is null?ScopedMultiTargetPage(catalog,target,namePage,checkbox,cachedCheckbox:checkbox&&table.IsRongyu==1):
+            var selectedScope=overridden is null?ScopedMultiTargetPage(catalog,target,namePage,relation,cachedCheckbox:checkbox&&table.IsRongyu==1):
                 applyPageScope||relation.ControlKind=="MultiSelectPage"&&IsProjectFixedMultiPage(catalog,target,overridden)?overridden:null;
             var derivedLabel=!storage[target.Id].IsPhysical(value);
             if(!global&&checkboxPageId is {} scopedCheckboxPage&&(selectedScope is not null||derivedLabel))

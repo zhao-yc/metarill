@@ -210,14 +210,15 @@ public static partial class MySqlNonRedundantReadCompiler
             var ordinaryForm=checkbox&&refreshFields is not null&&selectedScope is not null&&(sharedCheckbox||fixedParent is not null)
                 ?DatabaseCheckboxDefinition.Parse(relation.ControlDetail).AdditionalPhysicalFormConditions(catalog,target,selectedScope)
                 :null;
-            var storedCheckboxOwner=(storedIdentity||projectFixedScope||ordinaryForm is not null)&&checkbox&&refreshFields is not null
+            var globalForm=refreshFields is not null&&selectedScope is not null
+                ?StoredGlobalCheckboxForm(catalog,target,selectedScope,relation):null;
+            var storedCheckboxOwner=(storedIdentity||projectFixedScope||ordinaryForm is not null||globalForm is not null)&&checkbox&&refreshFields is not null
                 ?new CascadeCacheOwner(table,owner,GlobalSingleSource:GlobalCrossTableTarget.Declared(table)):null;
             if(storedCheckboxOwner is not null)
             {
                 // 回填从表级条件和来源实际行重算，与候选和锁读使用同一门店、表单及常量。
                 var definition=DatabaseCheckboxDefinition.Parse(relation.ControlDetail);
                 var fields=columns[target.Id].Keys;
-                var globalForm=selectedScope is null?null:definition.AdditionalStoredGlobalFormConditions(catalog,target,selectedScope);
                 var where=ordinaryForm??globalForm??
                     (projectFixedScope?definition.AdditionalProjectConditions(selectedScope!.WhereSql,fields):definition.WhereSql);
                 var syntax=FixedConditionPlan.Compile(where,fields);

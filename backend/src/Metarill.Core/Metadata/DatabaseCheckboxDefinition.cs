@@ -94,7 +94,7 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
             ?additional:null;
     }
 
-    /// <summary>显式限定项目的冗余全局字典可叠加同行表单条件。发布页负责项目、账号和已存名称筛选。</summary>
+    /// <summary>冗余全局字典可叠加同行表单条件。实际发布页独立证明项目、账号及已存名称筛选。</summary>
     public string? AdditionalStoredGlobalFormConditions(MetadataCatalog catalog, TableMetadata target, PageMetadata page)
     {
         if (!WhereSql.Contains("@" + RelationConditionForm.Prefix, StringComparison.Ordinal) ||
@@ -104,9 +104,9 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
         var storage = MetadataStoragePolicy.ForTable(catalog, target);
         var fields = storage.PhysicalColumns.Select(column => column.ColumnName).ToArray();
         var published = FixedConditionPlan.Compile(page.WhereSql, fields);
-        if (!published.Terms.Any(GlobalMultipleRelationTarget.IsProjectScope) ||
-            !GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true) &&
-            !GlobalMultipleRelationTarget.IsStoredAccountPage(target, page, published, checkbox: true))
+        if (!GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true) &&
+            !GlobalMultipleRelationTarget.IsStoredAccountPage(target, page, published, checkbox: true) &&
+            !GlobalMultipleRelationTarget.IsStoredStaticPage(target, page, published, checkbox: true))
             return null;
 
         var pageTerms = published.Terms.Select(term => term.ToDefinition()).ToHashSet(StringComparer.Ordinal);

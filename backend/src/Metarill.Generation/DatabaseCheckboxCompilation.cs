@@ -141,6 +141,8 @@ internal static class DatabaseCheckboxCompilation
             var scopedGlobalExactPage=false;
             var storedExactPage=false;
             var globalPageOverride=false;
+            string? globalForm=null;
+            string? baselineGlobalForm=null;
             if(target.IsGlobal&&!functionForm)
             {
                 var proof=table.Source.IsRongyu==1?GlobalMultipleRelationTarget.RequireCached(model.Catalog,table.Source,source.Source,target.Source):GlobalMultipleRelationTarget.Require(model.Catalog,table.Source,source.Source,target.Source);
@@ -156,6 +158,8 @@ internal static class DatabaseCheckboxCompilation
                 }
                 // 复选的搜索、回读与 Excel 必须沿已发布缓存目标页的同一固定范围。
                 publishedGlobalPage=target.Pages.Single(page=>page.Source.Id==proof.Page.Id);
+                globalForm=definition.AdditionalStoredGlobalFormConditions(model.Catalog,target.Source,publishedGlobalPage.Source);
+                baselineGlobalForm=baseline.AdditionalStoredGlobalFormConditions(model.Catalog,target.Source,defaultGlobalPage.Source);
                 // 物理字典的账号条件直接进入复选查询，名称副本仍沿同一发布页重算。
                 storedAccountPage=proof.UsesStoredAccountPage;
                 storedProjectPage=proof.UsesProjectPage;
@@ -163,7 +167,7 @@ internal static class DatabaseCheckboxCompilation
                 scopedGlobalAccountPage=(table.IsGlobal||scopedGlobalExactPage)&&proof.UsesNonRedundantAccountPage;
                 scopedGlobalParentPage=proof.UsesPhysicalParentPage;
                 storedExactPage=proof.UsesStoredExactCheckboxPage;
-                storedStaticPage=(table.IsGlobal||storedExactPage||scopedGlobalExactPage)&&proof.UsesStoredStaticPage;
+                storedStaticPage=(table.IsGlobal||storedExactPage||scopedGlobalExactPage||globalForm is not null)&&proof.UsesStoredStaticPage;
                 if(globalPageOverride||storedAccountPage||storedProjectPage||storedStaticPage||scopedGlobalParentPage||scopedGlobalExactPage||NonRedundantReadCompilation.HasGlobalRowProject(target)||FixedPageConditionCompilation.HasMultiTargetScope(model,target,publishedGlobalPage,includeProjectFixedScope:false)||
                     GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,proof.Name)||
                     table.Source.IsRongyu==1&&publishedGlobalPage.Condition is not null)
@@ -285,10 +289,7 @@ internal static class DatabaseCheckboxCompilation
             if(explicitPage!=fixedPage&&!pageRead&&(logicalPage is not null||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate,includeProjectFixedScope:false))))
                 return Gap("复选不能用页覆盖替换表级固定范围。");
             var whereSql=definition.WhereSql;
-            var globalForm=publishedGlobalPage is null?null:definition.AdditionalStoredGlobalFormConditions(
-                model.Catalog,target.Source,publishedGlobalPage.Source);
-            if (table.Source.IsRongyu==1&&globalForm!=(defaultGlobalPage is null?null:
-                baseline.AdditionalStoredGlobalFormConditions(model.Catalog,target.Source,defaultGlobalPage.Source)))
+            if(table.Source.IsRongyu==1&&globalForm!=baselineGlobalForm)
                 return Gap("同一全局名称副本的页面必须沿用表级复选表单条件。");
             if(globalForm is not null)
                 whereSql=globalForm;
@@ -656,7 +657,8 @@ internal static class DatabaseCheckboxCompilation
         // 精确权限由每次请求绑定。副本范围必须能用实际来源行重算。
         if(definition.Name.Type!="string?"||definition.ExactTarget is not null&&
             !definition.HasStoredGlobalParentScope&&!definition.HasStoredExactScope||
-            definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasProjectStoredScope&&!definition.ProjectFormScope)
+            definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasStoredStaticScope&&
+                !definition.HasProjectStoredScope&&!definition.ProjectFormScope)
             return false;
         if(definition.HasStoredGlobalParentScope||definition.HasExactPhysicalParentScope)
             return !definition.LogicalSourceParent&&definition.SourceParent is not null&&definition.SourceParents.Count==1;
