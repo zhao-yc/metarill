@@ -463,6 +463,18 @@ public sealed class CascadeMultiLabelGenerationTests
             projectParentScope:true,formParent:globalParent,compoundTargetParent:globalParent?"physical":null,
             alternateCheckboxName:true,checkboxConditions:true);
 
+    /// <summary>实际物理父范围下，复选显示标量时仍使用原候选、保存与 Excel 入口。</summary>
+    [Theory]
+    [InlineData(0,"int64",false)]
+    [InlineData(0,"date",true)]
+    [InlineData(1,"decimal",false)]
+    [InlineData(1,"bool",true)]
+    public Task Global_checkbox_physical_parent_keeps_scalar_labels(int mode,string labelType,bool formParent)=>
+        CompileCascadeLabel("MultiCheckBoxDatabase",mode,selfTree:false,indirect:false,selectedPage:true,physical:true,globalRowProject:true,
+            parent:true,globalParent:formParent,parentWithoutProject:formParent,parentAccount:formParent&&mode==1,
+            globalBusinessSource:true,onlyParent:true,projectParentScope:true,formParent:formParent,
+            compoundTargetParent:formParent?"physical":null,checkboxConditions:true,physicalCheckboxLabelType:labelType);
+
     /// <summary>普通项目来源与有行项目的全局来源共用显式项目和真实父范围。</summary>
     [Theory]
     [InlineData("MultiSelectPage",0,false,false,false)]
@@ -905,7 +917,7 @@ public sealed class CascadeMultiLabelGenerationTests
         string? customCheckboxParentType=null,bool customCheckboxTypeTwo=false,string? repeatDictionaryWhere=null,bool storedDictionary=false,
         bool alternateCheckboxName=false,bool alternateMultiName=false,bool businessParent=false,bool textBusinessParent=false,
         bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false,int? targetPageType=2,
-        bool projectLogicalParent=false,bool checkboxConditions=false)
+        bool projectLogicalParent=false,bool checkboxConditions=false,string? physicalCheckboxLabelType=null)
     {
         const string ns="Example.CascadeLabels";
         var exactGlobalPhysicalDictionary=exact&&globalRowProject is not null&&physical&&parent&&!storedDictionary&&!logicalParent;
@@ -925,6 +937,8 @@ public sealed class CascadeMultiLabelGenerationTests
             catalog.ConfigPageColumns.Add(new(){Id="20129",ConfigPageId="201",ConfigColumnId="29",IsEdit=0});
         }
         if(physical)display="name";
+        if(physicalCheckboxLabelType is not null)
+            catalog.ConfigColumns.Single(column=>column.ConfigTableId=="2"&&column.ColumnName==display).LogicalType=physicalCheckboxLabelType;
         if(storedDictionary)
         {
             // 冗余字典只测试实际物理父键，移除夹具中与本用例无关的稀疏级联。
@@ -1428,6 +1442,17 @@ public sealed class CascadeMultiLabelGenerationTests
                 _=NonRedundantReadCompilation.ForPage(model,sourceModel,sourcePage);
         }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if(physicalCheckboxLabelType is not null)
+        {
+            var owner=model.Tables.Single(item=>item.Source.Id=="9");
+            foreach(var page in owner.Pages)
+            {
+                var definition=Assert.Single(DatabaseCheckboxCompilation.ForPage(model,owner,page));
+                Assert.Equal(physicalCheckboxLabelType,definition.Name.Source.LogicalType);
+                Assert.True(definition.HasNonRedundantGlobalPhysicalParentScope);
+                Assert.Equal("source_scope_id",definition.SourceParent?.Source.ColumnName);
+            }
+        }
         if(storedDictionary&&formParent&&kind=="MultiCheckBoxDatabase")
         {
             var owner=model.Tables.Single(item=>item.Source.Id=="9");
@@ -1954,7 +1979,8 @@ public sealed class CascadeMultiLabelGenerationTests
                 globalCompoundSource&&compoundSourceParent=="independent"&&kind=="MultiCheckBoxDatabase"||
                 projectTargetGlobalParent&&compoundTargetParent=="independent"&&kind=="MultiCheckBoxDatabase"||
                 customCheckboxParentType=="int32"&&projectParentScope&&globalParent||alternateMultiName||
-                exactGlobalPhysicalCheckbox&&compoundTargetParent is not null&&!ordinaryBusinessSource)
+                exactGlobalPhysicalCheckbox&&compoundTargetParent is not null&&!ordinaryBusinessSource||
+                physicalCheckboxLabelType is not null&&formParent)
             {
                 // 独立包编译使用实际发布目录，原页面继续带原控件及候选参数。
                 foreach(var configPage in catalog.ConfigPages)
