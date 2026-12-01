@@ -15,24 +15,36 @@ public static class MySqlSchemaPlanner
 
     public static DatabaseSchema Compile(MetadataCatalog catalog, string database)
     {
-        MetadataValidation.Validate(catalog);
-        if (!string.Equals(catalog.DatabaseProvider, "mysql", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("元数据数据库类型与 MySQL 适配器不一致。");
-        MetadataValidation.RequireIdentifier(database);
+        ValidateTarget(catalog, database);
         var tables = new List<TableSchema>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var table in catalog.ConfigTables.Where(t => t.IsFunctionTable == 0 && t.IsView == 0))
         {
             if (!names.Add(table.TableName)) throw new InvalidOperationException("同一数据库不能重复定义表名。");
-            var columns = MetadataStoragePolicy.ForTable(catalog, table).PhysicalColumns.Select(CompileColumn).ToArray();
-            if (columns.Select(c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != columns.Length)
-                throw new InvalidOperationException("同一表不能重复定义字段名。");
-            var id = columns.SingleOrDefault(c => c.Name == "id");
-            if (id is null || id.StoreType != "bigint" || id.Nullable) throw new InvalidOperationException("每张实体表必须显式定义非空 int64 主键 id。");
-            tables.Add(new TableSchema(table.TableName, columns.OrderBy(c => c.Name, StringComparer.Ordinal).ToArray(), null, MetadataIndexes.Compile(catalog, table, columns)));
+            tables.Add(CompileTable(catalog, table));
         }
         if (tables.Count == 0) throw new InvalidOperationException("结构同步至少需要一张受管辖的实体表。");
         return new DatabaseSchema(database, tables.OrderBy(t => t.Name, StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>所有结构操作使用相同的项目元数据和目标库校验。</summary>
+    internal static void ValidateTarget(MetadataCatalog catalog, string database)
+    {
+        MetadataValidation.Validate(catalog);
+        if (!string.Equals(catalog.DatabaseProvider, "mysql", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("元数据数据库类型与 MySQL 适配器不一致。");
+        MetadataValidation.RequireIdentifier(database);
+    }
+
+    /// <summary>单表和全库使用相同的物理字段、主键及索引编译。</summary>
+    internal static TableSchema CompileTable(MetadataCatalog catalog, TableMetadata table)
+    {
+        var columns = MetadataStoragePolicy.ForTable(catalog, table).PhysicalColumns.Select(CompileColumn).ToArray();
+        if (columns.Select(c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != columns.Length)
+            throw new InvalidOperationException("同一表不能重复定义字段名。");
+        var id = columns.SingleOrDefault(c => c.Name == "id");
+        if (id is null || id.StoreType != "bigint" || id.Nullable) throw new InvalidOperationException("每张实体表必须显式定义非空 int64 主键 id。");
+        return new TableSchema(table.TableName, columns.OrderBy(c => c.Name, StringComparer.Ordinal).ToArray(), null, MetadataIndexes.Compile(catalog, table, columns));
     }
 
     /// <summary>所有长度和精度先验证，再形成 SQL；未知逻辑类型不能退化成字符串。</summary>

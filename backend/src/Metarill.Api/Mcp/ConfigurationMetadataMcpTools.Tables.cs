@@ -3,6 +3,7 @@ using System.Globalization;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
+using Metarill.Data.Schema;
 using Metarill.Platform.Generated.DTOs;
 using Metarill.Platform.Generated.Services;
 using Metarill.Runtime.Metadata;
@@ -114,6 +115,23 @@ public sealed partial class ConfigurationMetadataMcpTools
                 {
                     code = "YZP_INVALID_ARGUMENT", message = error.Message, retryable = false, outcome = "not_applied",
                     recovery = "correct_arguments", traceId = Guid.NewGuid().ToString("D"), details = error.Preview
+                }
+            }, true);
+        }
+        catch (SchemaOperationRejectedException error)
+        {
+            return Failure("YZP_VALIDATION_FAILED", error.Message, "read_back_before_retry");
+        }
+        catch (SchemaApplyException error)
+        {
+            return Response(new
+            {
+                ok = false,
+                error = new
+                {
+                    code = "YZP_STRUCTURE_APPLY_FAILED", message = error.Message,
+                    retryable = false, outcome = "unknown", recovery = "read_back_before_retry",
+                    traceId = Guid.NewGuid().ToString("D"), details = error.Result
                 }
             }, true);
         }

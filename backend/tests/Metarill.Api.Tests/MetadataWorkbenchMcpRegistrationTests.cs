@@ -185,6 +185,21 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                         fields.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
                 }
             }
+            var schemaTools = new Dictionary<string, string>
+            {
+                ["dbCreateTable"] = "configTableId",
+                ["dbAddColumn"] = "configColumnId",
+                ["dbModifyColumn"] = "configColumnId"
+            };
+            foreach (var (name, configKey) in schemaTools)
+            {
+                var tool = Assert.Single(tools, tool => tool.Name == name);
+                Assert.False(tool.Annotations?.ReadOnlyHint);
+                Assert.False(tool.Annotations?.DestructiveHint);
+                Assert.Equal(new[] { "confirmation", "confirmed", configKey, "planId" }.Order(StringComparer.Ordinal),
+                    tool.InputSchema.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal));
+                Assert.Equal(configKey, Assert.Single(tool.InputSchema.GetProperty("required").EnumerateArray()).GetString());
+            }
             var generationTools = new Dictionary<string, string[]>
             {
                 ["generateProjectConfig"] = ["projectId", "bindingId", "requestId", "confirmed"],
@@ -203,7 +218,7 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                     Assert.Equal(arguments.Order(StringComparer.Ordinal),
                         tool.InputSchema.GetProperty("required").EnumerateArray().Select(value => value.GetString()).Order(StringComparer.Ordinal));
             }
-            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys).Concat(customPageTools.Keys).Concat(associationTools.Keys).Concat(generationTools.Keys))
+            foreach(var name in new[]{"getPageDetailLayout","savePageDetailLayout"}.Concat(readTools.Keys).Concat(tableWriteTools.Keys).Concat(columnTools.Keys).Concat(pageTools.Keys).Concat(pageColumnTools.Keys).Concat(customPageTools.Keys).Concat(associationTools.Keys).Concat(generationTools.Keys).Concat(schemaTools.Keys))
             {
                 using var result=await client.PostAsJsonAsync("/api/mcp",new{jsonrpc="2.0",id=1,method="tools/call",@params=new{name,arguments=new{}}});
                 Assert.Equal(HttpStatusCode.Unauthorized,result.StatusCode);

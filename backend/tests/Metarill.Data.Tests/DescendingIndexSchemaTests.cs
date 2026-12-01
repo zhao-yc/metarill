@@ -7,7 +7,7 @@ using Xunit;
 namespace Metarill.Data.Tests;
 
 /// <summary>真实结构服务配合只记录命令的离线连接；不把模拟反查当作MySQL已执行DDL。</summary>
-public sealed class DescendingIndexSchemaTests
+public sealed partial class DescendingIndexSchemaTests
 {
     /// <summary>混合方向按字段排序绑定，创建／增索引SQL一致；改旧索引方向仍要求独立迁移。</summary>
     [Fact]
@@ -237,6 +237,9 @@ public sealed class DescendingIndexSchemaTests
         internal bool ViewExists;
         internal int ViewReads, TableProbeReads;
         internal bool SingleIndexColumn;
+        internal bool ExtraColumnExists;
+        internal string ValueStoreType = "varchar(64)";
+        internal Action<string>? ApplyDdl;
         internal bool HasVisibilityColumn = true;
         internal int? PrefixLength;
         internal string IndexType = "BTREE";
@@ -261,7 +264,13 @@ public sealed class DescendingIndexSchemaTests
     private sealed class Command(DbConnection connection,RecordingProvider provider):DbCommand
     {
         private readonly DbCommand parameters=new MySqlConnector.MySqlCommand();[System.Diagnostics.CodeAnalysis.AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}=CommandType.Text;public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;
-        public override void Cancel(){}public override void Prepare(){}protected override DbParameter CreateDbParameter()=>parameters.CreateParameter();public override int ExecuteNonQuery(){provider.Ddl++;throw new InvalidOperationException("离线测试不可执行DDL。");}
+        public override void Cancel(){}public override void Prepare(){}protected override DbParameter CreateDbParameter()=>parameters.CreateParameter();public override int ExecuteNonQuery()
+        {
+            provider.Ddl++;
+            var apply = provider.ApplyDdl ?? throw new InvalidOperationException("离线测试不可执行DDL。");
+            apply(CommandText);
+            return 0;
+        }
         public override object? ExecuteScalar()
         {
             if(CommandText=="SELECT @@lower_case_table_names")return provider.CaseMode;if(CommandText=="SELECT DATABASE()")return "direction_offline";if(CommandText=="SELECT @@server_uuid")return provider.Uuid;
@@ -291,7 +300,13 @@ public sealed class DescendingIndexSchemaTests
                 Assert.NotNull(DbTransaction);Assert.Single(DbParameterCollection.Cast<DbParameter>());
                 Columns("name","count");table.Rows.Add(provider.PhysicalName,2L);
             }
-            else if(CommandText.StartsWith("SELECT COLUMN_NAME",StringComparison.Ordinal)){Columns("name","type","nullable","key","default","extra","logical");table.Rows.Add("id","bigint","NO","PRI",DBNull.Value,"","bigint");table.Rows.Add("value","varchar(64)","YES","",DBNull.Value,"","varchar");}
+            else if (CommandText.StartsWith("SELECT COLUMN_NAME", StringComparison.Ordinal))
+            {
+                Columns("name", "type", "nullable", "key", "default", "extra", "logical");
+                table.Rows.Add("id", "bigint", "NO", "PRI", DBNull.Value, "", "bigint");
+                table.Rows.Add("value", provider.ValueStoreType, "YES", "", DBNull.Value, "", "varchar");
+                if (provider.ExtraColumnExists) table.Rows.Add("caption", "varchar(24)", "YES", "", DBNull.Value, "", "varchar");
+            }
             else if (CommandText.StartsWith("SHOW INDEX FROM ", StringComparison.Ordinal))
             {
                 provider.IndexReads++;

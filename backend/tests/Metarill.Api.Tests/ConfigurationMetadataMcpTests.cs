@@ -89,6 +89,35 @@ public sealed class ConfigurationMetadataMcpTests
         Assert.Equal(before, provider.Reads);
     }
 
+    /// <summary>结构工具识别网页登录会话和完整确认参数，非法请求不读取元数据或建立目标连接。</summary>
+    [Fact]
+    public async Task Scoped_database_tools_reject_invalid_confirmations_and_non_web_identities_before_resolving_database()
+    {
+        using var fixture = new ReadFixture();
+        var (auth, context, identity) = (fixture.Authorization, fixture.Context, fixture.Identity);
+        var token = CancellationToken.None;
+        var before = fixture.Provider.Reads;
+        var plan = Guid.NewGuid().ToString("N");
+        var confirmation = new string('A', 64);
+        Error("YZP_INVALID_ARGUMENT",
+            await ConfigurationMetadataMcpTools.DbCreateTable("1e3", null!, null!, auth, Logger, token));
+        Error("YZP_VALIDATION_FAILED",
+            await ConfigurationMetadataMcpTools.DbAddColumn(Id(Column), null!, null!, auth, Logger, token, planId: plan));
+        Error("YZP_VALIDATION_FAILED",
+            await ConfigurationMetadataMcpTools.DbModifyColumn(Id(Column), null!, null!, auth, Logger, token, confirmed: true));
+        Error("YZP_VALIDATION_FAILED",
+            await ConfigurationMetadataMcpTools.DbCreateTable(Id(Table), null!, null!, auth, Logger, token, plan, "wrong", true));
+
+        context.Items[typeof(AuthenticatedIdentity)] = identity with { GrantId = 5 };
+        Forbidden(await ConfigurationMetadataMcpTools.DbAddColumn(Id(Column), null!, null!, auth, Logger, token, plan, confirmation, true));
+        context.Items[typeof(AuthenticatedIdentity)] = identity with { Actor = identity.Actor with { IsAdministrator = false } };
+        Forbidden(await ConfigurationMetadataMcpTools.DbModifyColumn(Id(Column), null!, null!, auth, Logger, token, plan, confirmation, true));
+        context.Items[typeof(AuthenticatedIdentity)] = identity with { SessionId = 0 };
+        Error("YZP_UNAUTHENTICATED",
+            await ConfigurationMetadataMcpTools.DbCreateTable(Id(Table), null!, null!, auth, Logger, token, plan, confirmation, true));
+        Assert.Equal(before, fixture.Provider.Reads);
+    }
+
     [Fact]
     public async Task Original_structure_tools_preserve_menu_ancestry_ordered_indexes_and_safe_project_reads()
     {

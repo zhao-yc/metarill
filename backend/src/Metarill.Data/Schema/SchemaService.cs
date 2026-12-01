@@ -12,7 +12,8 @@ namespace Metarill.Data.Schema;
 /// <summary>显式结构变更入口。预览令牌绑定当前实例、连接目标和结构快照，SQL 不由 HTTP 调用者决定。</summary>
 public sealed partial class SchemaService(DatabaseSession session, ISchemaChangeJournal? journal = null, string? expectedServerUuid = null)
 {
-    private sealed record PendingPlan(SchemaChangePlan Plan, DatabaseSchema Desired, string Identity, string Signature, DateTimeOffset ExpiresAt);
+    private sealed record PendingPlan(SchemaChangePlan Plan, DatabaseSchema Desired, string Identity, string Signature,
+        DateTimeOffset ExpiresAt, SchemaOperationScope? Operation, DatabaseSchema Before);
     private readonly ConcurrentDictionary<string, PendingPlan> _pending = new();
     private readonly ConcurrentQueue<SchemaApplyResult> _history = new();
     public IReadOnlyList<SchemaApplyResult> History => _history.ToArray();
@@ -27,15 +28,23 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         var identity = await ValidateTargetAsync(connection, cancellationToken);
         RequireIndexDirectionSupport(connection,desired);
         var current = await ReadSchemaAsync(connection, desired.Tables.Select(t => t.Name).ToArray(), cancellationToken);
-        var changes = MySqlSchemaPlanner.Compare(current, desired);
+        return RegisterPlan(current, desired, MySqlSchemaPlanner.Compare(current, desired), identity).Plan;
+    }
+
+    /// <summary>全库预览和定向预览共用不可变计划存储及过期策略。</summary>
+    private PendingPlan RegisterPlan(DatabaseSchema current, DatabaseSchema desired, IReadOnlyList<SchemaChange> changes,
+        string identity, SchemaOperationScope? operation = null)
+    {
         var plan = new SchemaChangePlan(Guid.NewGuid().ToString("N"), "mysql", desired.Database,
             MySqlSchemaPlanner.Fingerprint(current), MySqlSchemaPlanner.Fingerprint(desired), changes);
         // 存储不可变序列化副本，调用者修改 Changes 集合不能影响待执行指令。
         var copy = JsonSerializer.Deserialize<SchemaChangePlan>(JsonSerializer.Serialize(plan))!;
         foreach (var expired in _pending.Where(x => x.Value.ExpiresAt <= DateTimeOffset.UtcNow).Select(x => x.Key)) _pending.TryRemove(expired, out _);
         if (_pending.Count >= 1000) throw new InvalidOperationException("未执行计划过多，请稍后重新预览。");
-        _pending[plan.Id] = new PendingPlan(copy, desired, identity, Sign(copy), DateTimeOffset.UtcNow.AddMinutes(30));
-        return plan;
+        var pending = new PendingPlan(copy, desired, identity, Sign(copy), DateTimeOffset.UtcNow.AddMinutes(30), operation, current);
+        _pending[plan.Id] = pending;
+        // 返回单独副本，已注册计划的SQL不会因调用者持有的集合而变化。
+        return pending with { Plan = plan };
     }
 
     /// <summary>只执行本实例预览过且未变更的计划。MySQL DDL 隐式提交，失败记录已生效数量。</summary>
@@ -43,9 +52,20 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
     {
         ArgumentNullException.ThrowIfNull(plan);
         EnsureMySql();
-        if (!_pending.TryRemove(plan.Id, out var pending)) throw new InvalidOperationException("计划不存在、已使用或进程已重启，请重新预览。");
+        if (!_pending.TryGetValue(plan.Id, out var pending) || pending.Operation is not null)
+            throw new InvalidOperationException("计划不存在、已使用或属于独立操作，请通过原入口重新预览。");
+        return await ApplyPendingAsync(pending, cancellationToken, Sign(plan));
+    }
+
+    /// <summary>已核验归属和内容的计划只领取一次，所有入口共用实际执行和历史记录。</summary>
+    private async Task<SchemaApplyResult> ApplyPendingAsync(PendingPlan pending, CancellationToken cancellationToken, string? submittedSignature = null)
+    {
+        var plan = pending.Plan;
+        if (!_pending.TryRemove(new KeyValuePair<string, PendingPlan>(plan.Id, pending)))
+            throw new InvalidOperationException("计划已使用，请重新预览。");
         if (pending.ExpiresAt <= DateTimeOffset.UtcNow) throw new InvalidOperationException("计划已过期，请重新预览。");
-        if (pending.Signature != Sign(plan)) throw new InvalidOperationException("预览计划被修改，必须重新预览。");
+        if (submittedSignature is not null && pending.Signature != submittedSignature)
+            throw new InvalidOperationException("预览计划被修改，必须重新预览。");
         if (session.CurrentTransaction is not null) throw new InvalidOperationException("结构变更不能加入业务事务。");
         var started = DateTimeOffset.UtcNow;
         var applied = 0;
@@ -71,7 +91,10 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 applied++;
             }
             var actual = await ReadSchemaAsync(connection, names, cancellationToken);
-            if (MySqlSchemaPlanner.Compare(actual, pending.Desired).Count != 0) throw new InvalidOperationException("DDL 执行后的结构与预期不符。");
+            if (MySqlSchemaPlanner.Compare(actual, pending.Desired).Count != 0)
+                throw new InvalidOperationException("DDL 执行后的结构与预期不符。");
+            if (pending.Operation is { Kind: SchemaOperationKind.AddColumn or SchemaOperationKind.ModifyColumn })
+                VerifyOutsideColumn(pending.Before, actual, pending.Desired.Tables.Single().Columns.Single().Name);
             var result = new SchemaApplyResult(plan.Id, plan.Database, started, DateTimeOffset.UtcNow, true, applied, null);
             await RecordAsync(pending.Plan, result);
             return result;
