@@ -263,9 +263,10 @@ public static partial class MySqlNonRedundantReadCompiler
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
         if(GlobalCrossTableTarget.Declared(table)||table.IsRongyu is not(0 or 1)||table.IsView!=0||table.IsFunctionTable!=0||
             page.ConfigTableId!=table.Id||page.WhereSql.Length==0||
-            (checkboxAccount?!exactCompoundGlobalParent&&table.IsRongyu!=1||
-                pageType is not("" or "0" or "1" or "2"):pageType!="2"))return false;
+            (checkboxAccount?pageType is not("" or "0" or "1" or "2"):pageType!="2"))return false;
         var exact=page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString();
+        // 普通非冗余复选只使用已发布的物理条件。精确目标继续采用原专用证明。
+        if(checkboxAccount&&table.IsRongyu==0&&!exactCompoundGlobalParent&&exact.Length>0)return false;
         if(exactCompoundGlobalParent&&(exact.Length==0||!checkboxAccount&&table.IsRongyu!=1))
             return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
@@ -290,7 +291,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable)&&!IsStoredAccount(term))||
             syntax.Fields.Any(field=>!storedFilters.Contains(field)&&!storage.PhysicalColumns.Any(column=>column.ColumnName==field&&
                 GlobalPhysicalRelationValue.IsScalar(storage,table,column))||
-                CrossTableStorageColumns.IsLogicalPathField(table,catalog.ConfigColumns,field)))
+                CrossTableStorageColumns.IsLogicalPathField(table,catalog.ConfigColumns,field)||
+                checkboxAccount&&table.IsRongyu==0&&
+                CascadeTreeStorageColumns.IsLogicalNameField(table,catalog.ConfigColumns,field)))
             return false;
         var usesDictionaryAccount=syntax.Terms.Any(IsStoredAccount);
         if(exactCompoundGlobalParent&&parents.Length<2)
@@ -314,7 +317,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 allowStoredTextParent&&CrossTableStorageColumns.DeclaresStoredTextKey(catalog,table,parent.Target));
 
         // 请求通过认证快照绑定，冗余名称回填则由现有归属计划逐页证明来源物理字段。
-        bool IsStoredAccount(FixedConditionTerm term)=>(table.IsRongyu==1||checkboxAccount&&exactCompoundGlobalParent)&&
+        bool IsStoredAccount(FixedConditionTerm term)=>(table.IsRongyu==1||checkboxAccount)&&
             term.Field!="yz_project_id"&&
             term is {Comparison:FixedConditionComparison.Equal,Values:[{Kind:FixedConditionValueKind.Variable} value]}&&
             AccountConditionVariables.IsPageField(value.Text,term.Field)&&storage.PhysicalColumns.Any(column=>

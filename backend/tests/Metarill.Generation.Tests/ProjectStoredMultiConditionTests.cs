@@ -37,12 +37,20 @@ public sealed class ProjectStoredMultiConditionTests
     [InlineData(1, true, true, true, "", true)]
     [InlineData(0, true, true, true, "form", true)]
     [InlineData(1, true, true, true, "form", true)]
+    [InlineData(0, true, false, false, "", true, 0)]
+    [InlineData(1, true, false, false, "", true, 0)]
+    [InlineData(0, true, true, false, "", true, 0)]
+    [InlineData(1, true, true, false, "", true, 0)]
+    [InlineData(0, true, true, false, "route", true, 0)]
+    [InlineData(1, true, true, false, "route", true, 0)]
+    [InlineData(0, true, true, false, "form", true, 0)]
+    [InlineData(1, true, true, false, "form", true, 0)]
     public async Task Project_array_uses_the_published_stored_name_filter(int mode, bool checkbox, bool account,
-        bool storedFilter = true, string parentScope = "", bool controlForm = false)
+        bool storedFilter = true, string parentScope = "", bool controlForm = false, int targetStorage = 1)
     {
         const string application = "Example.ProjectStoredMultiCondition";
         const string output = "target_names";
-        var catalog = Catalog(mode, checkbox, account, storedFilter, parentScope, controlForm);
+        var catalog = Catalog(mode, checkbox, account, storedFilter, parentScope, controlForm, targetStorage);
         var target = catalog.ConfigTables.Single(table => table.Id == "3");
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
         if (storedFilter)
@@ -60,7 +68,7 @@ public sealed class ProjectStoredMultiConditionTests
         if (checkbox)
         {
             var choice = DatabaseCheckboxCompilation.Resolve(model, table, page, column);
-            if (controlForm && mode == 1 && !account)
+            if (controlForm && mode == 1 && !account && targetStorage == 1)
                 Assert.True(choice.Definition?.ProjectFormScope, choice.Reason);
             if (parentScope == "form")
                 Assert.Equal("26", choice.Definition?.FormParentField?.Source.Id);
@@ -267,13 +275,13 @@ public sealed class ProjectStoredMultiConditionTests
 
     /// <summary>沿原控件目录增加真实项目内名称副本，所有保存来源页共用账号证据。</summary>
     private static MetadataCatalog Catalog(int mode, bool checkbox, bool account, bool storedFilter = true,
-        string parentScope = "", bool controlForm = false)
+        string parentScope = "", bool controlForm = false, int targetStorage = 1)
     {
         var catalog = checkbox
             ? DerivedCheckboxNamesTests.Catalog("project_stored_multi", false)
             : DerivedMultiNamesTests.Catalog("project_stored_multi", false);
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = mode;
-        catalog.ConfigTables.Single(table => table.Id == "3").IsRongyu = 1;
+        catalog.ConfigTables.Single(table => table.Id == "3").IsRongyu = targetStorage;
         var targetName = catalog.ConfigColumns.Single(item => item.Id == "32");
         targetName.Extra.Remove("isJoinColumn");
         targetName.Extra.Remove("columnFullName");
@@ -323,7 +331,7 @@ public sealed class ProjectStoredMultiConditionTests
         if (controlForm)
         {
             relation.ControlDetail = JsonSerializer.Serialize(new { tableId = "3", pageId = "301", nameField = "name",
-                whereSql = "segment=@formParameters.segment AND company_name LIKE '可见%'" });
+                whereSql = "segment=@formParameters.segment AND " + (storedFilter ? "company_name LIKE '可见%'" : "status=41") });
             foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigColumnId == "28"))
                 field.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
         }

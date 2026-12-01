@@ -483,7 +483,7 @@ public static class NonRedundantReads
             new Dictionary<string,object?>{{parameter,parent}});
     }
 
-    /// <summary>原数据库复选可绑定同项目普通冗余字典的物理账号等值范围。</summary>
+    /// <summary>原数据库复选可绑定同项目普通字典的物理账号等值范围。</summary>
     public static bool IsProjectStoredCheckboxAccountPage(MetadataCatalog metadata,TableMetadata target,PageMetadata page)=>
         MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(metadata,target,page,checkboxAccount:true,
             requireCheckboxAccount:true);
