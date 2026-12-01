@@ -1,5 +1,13 @@
 /** 菜单工作台仅维护平台元数据，不参与生成项目的导航运行时。 */
 export const MENU_WORKBENCH_API = '/admin/custom/menu_workbench'
+export const MENU_SORT_API = '/admin/custom/config_first_menu/menu_sort'
+
+/** 保留原一级菜单标识；在工作台内同时固定已选项目和后台。 */
+export function menuSortQuery({ id, projectId, adminTypeId }, action = '') {
+	let query = '?id=' + encodeURIComponent(id)
+	if (projectId && adminTypeId) query += '&projectId=' + encodeURIComponent(projectId) + '&adminTypeId=' + encodeURIComponent(adminTypeId)
+	return action ? query + '&action=' + action : query
+}
 
 /** 会话和设备选择仅用于识别响应是否过期，不作为客户端授权依据，也不写入草稿。 */
 export function readWorkbenchIdentity(readStorage) {
@@ -92,7 +100,7 @@ export function buildMenuSaveRequest(snapshot, draft) {
 }
 
 /** 每条读取通道只接收最新响应；即使取消后的回调迟到，也不能覆盖当前项目。 */
-export function createWorkbenchRequestLane(request, { getContext = () => '', onContextChanged = () => {} } = {}) {
+export function createWorkbenchRequestLane(request, { getContext = () => '', onContextChanged = () => {}, basePath = MENU_WORKBENCH_API } = {}) {
 	let active = null
 	const invalidate = () => {
 		const previous = active
@@ -120,7 +128,7 @@ export function createWorkbenchRequestLane(request, { getContext = () => '', onC
 				const settle = callback => { if (current()) { active = null; callback() } }
 				try {
 					call.task = request({
-						url: MENU_WORKBENCH_API + path, method: 'POST', data,
+						url: basePath + path, method: 'POST', data,
 						sendSessionId: true, showLoading: false, showError: false, isCurrent: current,
 						success: response => settle(() => {
 							if (response && Number(response.code) === 200) resolve({ current: true, data: response.data })

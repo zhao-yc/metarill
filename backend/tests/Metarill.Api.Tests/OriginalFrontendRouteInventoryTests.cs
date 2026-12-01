@@ -102,6 +102,13 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
                 Assert.Equal(HttpStatusCode.NoContent, scoped.StatusCode);
                 Assert.Equal("supported", Assert.Single(scoped.Headers.GetValues("X-Original-Route-Probe")));
             }
+            // 原菜单排序的打开、列表和保存共用同一实际 MVC 路由。
+            foreach (var action in new[] { "", "&action=list", "&action=save" })
+            {
+                using var menuSort = await client.PostAsync("/api/admin/custom/config_first_menu/menu_sort?id=9007199254740993" + action, null);
+                Assert.Equal(HttpStatusCode.NoContent, menuSort.StatusCode);
+                Assert.Equal("supported", Assert.Single(menuSort.Headers.GetValues("X-Original-Route-Probe")));
+            }
             // 原按钮关联的旧字段标识与已发布物理标识都应命中同一固定候选入口。
             foreach (var page in new[] { "1870796062470516738", "7097193256583168" })
                 foreach (var field in new[] { "2122976756578258944", "2300000000013020001" })

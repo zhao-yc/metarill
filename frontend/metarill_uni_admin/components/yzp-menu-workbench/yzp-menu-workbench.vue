@@ -70,7 +70,7 @@
 						<view v-if="draft.kind === 'FIRST_MENU' && draft.hidden" class="notice">此分组保留原有隐藏设置，显示效果沿用项目现有规则。</view>
 						<view v-if="draft.kind === 'GENERATED_PAGE' && selectedTarget && selectedTarget.showCountSupported" class="switch-field"><view><text class="field-label">显示数量角标</text><text class="field-hint">在菜单旁显示当前用户可查看的数据数量。</text></view><switch :checked="draft.showCount" :disabled="editorDisabled" color="#245a81" @change="draft.showCount = $event.detail.value" /></view>
 					</view>
-					<view class="editor-actions"><button v-if="draft.id && canDelete" size="mini" class="delete-button" :disabled="busy" @click="removeNode">删除菜单</button><view class="action-spacer"></view><button size="mini" class="quiet-button" :disabled="busy || !dirty" @click="discard">放弃修改</button><button v-if="canEdit" size="mini" class="save-button" :disabled="busy || !dirty || staleDraft" @click="save">{{ saving ? '正在保存…' : '保存菜单' }}</button></view>
+					<view class="editor-actions"><button v-if="draft.id && canDelete" size="mini" class="delete-button" :disabled="busy" @click="removeNode">删除菜单</button><view class="action-spacer"></view><button v-if="canSort" size="mini" class="quiet-button" :disabled="busy" @click="openMenuSort">菜单排序</button><button size="mini" class="quiet-button" :disabled="busy || !dirty" @click="discard">放弃修改</button><button v-if="canEdit" size="mini" class="save-button" :disabled="busy || !dirty || staleDraft" @click="save">{{ saving ? '正在保存…' : '保存菜单' }}</button></view>
 				</template>
 			</view>
 		</view>
@@ -80,7 +80,7 @@
 <script>
 import yzp from '@/common/yzp_runtime/yzp-runtime'
 import { flattenMenuTree, createMenuDraft, menuDraftFingerprint, menuParentOptions, validateMenuDraft,
-	buildMenuSaveRequest, createWorkbenchRequestLane, readWorkbenchIdentity } from '@/common/menuWorkbench'
+	buildMenuSaveRequest, createWorkbenchRequestLane, readWorkbenchIdentity, MENU_SORT_API, menuSortQuery } from '@/common/menuWorkbench'
 
 const kindNames = { FIRST_MENU: '分组', DIRECTORY: '目录', GENERATED_PAGE: '生成页面', CUSTOM_PAGE: '自定义页面', LEGACY_PAGE: '历史入口' }
 
@@ -88,11 +88,11 @@ export default {
 	props: { initialProjectId: { type: String, default: '' } },
 	emits: ['dirty-change', 'saved'],
 	data() {
-		return { projects: [], projectId: '', adminTypeId: '', snapshot: null, loading: true, saving: false,
+		return { projects: [], projectId: '', adminTypeId: '', snapshot: null, loading: true, saving: false, openingSort: false,
 			loadError: '', mutationError: '', draft: null, baseline: '', search: '', collapsed: [], recovered: false, staleDraft: false, selectorVersion: 0 }
 	},
 	computed: {
-		busy() { return this.loading || this.saving },
+		busy() { return this.loading || this.saving || this.openingSort },
 		selectedProject() { return this.projects.find(item => String(item.id) === this.projectId) },
 		adminTypes() { return this.snapshot ? this.snapshot.adminTypes || [] : [] },
 		flatNodes() { return flattenMenuTree(this.snapshot && this.snapshot.tree) },
@@ -105,6 +105,7 @@ export default {
 		selectedTarget() { return this.targetOptions.find(item => String(item.id) === this.draft.targetPageId) },
 		canEdit() { return !!this.draft && this.allowed(this.draft.kind === 'FIRST_MENU' ? 'first' : 'second', this.draft.id ? 'update' : 'create') },
 		canDelete() { return !!this.draft && this.allowed(this.draft.kind === 'FIRST_MENU' ? 'first' : 'second', 'delete') },
+		canSort() { return !!this.selectedNode?.isFirst && this.selectedNode.kind === 'DIRECTORY' && this.canEdit && !this.staleDraft },
 		editorDisabled() { return this.busy || !this.canEdit || this.staleDraft },
 		kindOptions() {
 			const options = [{ value: 'DIRECTORY', text: '目录' }, { value: 'GENERATED_PAGE', text: '生成页面' }, { value: 'CUSTOM_PAGE', text: '自定义页面' }]
@@ -133,6 +134,7 @@ export default {
 		this._catalogLane = createWorkbenchRequestLane(options => yzp.request(options), context)
 		this._snapshotLane = createWorkbenchRequestLane(options => yzp.request(options), context)
 		this._mutationLane = createWorkbenchRequestLane(options => yzp.request(options), context)
+		this._sortLane = createWorkbenchRequestLane(options => yzp.request(options), { ...context, basePath: MENU_SORT_API })
 		this._loadVersion = 0
 		this._contextChanged = () => { this.persistDraft(); this.initialize() }
 		this._loggedOut = () => this.invalidateIdentity()
@@ -151,7 +153,7 @@ export default {
 	beforeUnmount() {
 		this.persistDraft()
 		this._loadVersion++
-		this._catalogLane.invalidate(); this._snapshotLane.invalidate(); this._mutationLane.invalidate()
+		this._catalogLane.invalidate(); this._snapshotLane.invalidate(); this._mutationLane.invalidate(); this._sortLane.invalidate()
 		uni.$off('onChangeProject', this._contextChanged)
 		uni.$off('onLoginLoadMenu', this._contextChanged)
 		uni.$off('onLogout', this._loggedOut)
@@ -166,11 +168,11 @@ export default {
 		/** 项目列表来自当前认证身份的可访问范围，客户端不自行拼接项目。 */
 		async initialize() {
 			const version = ++this._loadVersion
-			this._snapshotLane.invalidate(); this._mutationLane.invalidate()
+			this._snapshotLane.invalidate(); this._mutationLane.invalidate(); this._sortLane.invalidate()
 			this._draftOwnerId = String((uni.getStorageSync('userInfo') || {}).id || '')
 			this._editIdentity = readWorkbenchIdentity(key => uni.getStorageSync(key))
 			this._identityInvalid = false
-			this.loading = true; this.saving = false; this.snapshot = null; this.draft = null; this.loadError = ''; this.mutationError = ''
+			this.loading = true; this.saving = false; this.openingSort = false; this.snapshot = null; this.draft = null; this.loadError = ''; this.mutationError = ''
 			try {
 				const result = await this._catalogLane.run('/projects')
 				if (!result.current || version !== this._loadVersion) return
@@ -185,9 +187,9 @@ export default {
 		/** 登出或身份先于事件变化时立即清空编辑区，禁止把旧草稿写回新账号。 */
 		invalidateIdentity() {
 			this._identityInvalid = true; this._loadVersion++
-			this._catalogLane.invalidate(); this._snapshotLane.invalidate(); this._mutationLane.invalidate()
+			this._catalogLane.invalidate(); this._snapshotLane.invalidate(); this._mutationLane.invalidate(); this._sortLane.invalidate()
 			this.snapshot = null; this.draft = null; this.projects = []; this.projectId = ''; this.adminTypeId = ''
-			this.loading = false; this.saving = false; this.loadError = '登录状态或项目上下文已变化，请重新读取菜单配置。'
+			this.loading = false; this.saving = false; this.openingSort = false; this.loadError = '登录状态或项目上下文已变化，请重新读取菜单配置。'
 		},
 		/** 提交前也核对创建编辑区时的身份，防止新账号替旧账号提交尚未刷新的草稿。 */
 		ensureIdentity() {
@@ -263,6 +265,37 @@ export default {
 			this.mutationError = validateMenuDraft(this.snapshot, this.draft)
 			if (this.mutationError) return
 			await this.mutate('/save', buildMenuSaveRequest(this.snapshot, this.draft))
+		},
+		/** 菜单排序是原独立操作，打开前保留当前分组草稿。 */
+		async openMenuSort() {
+			if (this.busy || !this.canSort || !this.ensureIdentity()) return
+			const version = this._loadVersion
+			const scope = { id: this.draft.id, projectId: this.projectId, adminTypeId: this.adminTypeId }
+			this.openingSort = true; this.mutationError = ''
+			try {
+				const result = await this._sortLane.run(menuSortQuery(scope))
+				if (!result.current || version !== this._loadVersion) return
+				uni.navigateTo({ url: result.data.path, events: { onChange: () => this.refreshAfterMenuSort(scope, version) } })
+			} catch (error) { if (version === this._loadVersion) this.mutationError = error.message }
+			finally { if (version === this._loadVersion) this.openingSort = false }
+		},
+		/** 子菜单变化时刷新快照。分组本身有并发修改时，草稿仍按既有冲突规则保护。 */
+		async refreshAfterMenuSort(scope, version) {
+			if (version !== this._loadVersion || this.draft?.id !== scope.id || !this.ensureIdentity()) return
+			const savedDraft = this.dirty ? { ...this.draft } : null
+			const baseline = this.baseline
+			this.loading = true
+			try {
+				const result = await this._snapshotLane.run('/snapshot', { projectId: scope.projectId, adminTypeId: scope.adminTypeId })
+				if (!result.current || version !== this._loadVersion) return
+				this.applySnapshot(result.data, scope.id)
+				if (savedDraft) {
+					this.staleDraft = this.draft?.id !== scope.id || this.baseline !== baseline
+					this.recovered = this.staleDraft
+					this.baseline = baseline; this.draft = savedDraft
+				}
+			} catch (error) { if (version === this._loadVersion) this.mutationError = error.message }
+			finally { if (version === this._loadVersion) { this.loading = false; this.persistDraft() } }
 		},
 		/** 删除必须确认，子菜单和授权引用是否允许删除交由服务端统一校验。 */
 		removeNode() {

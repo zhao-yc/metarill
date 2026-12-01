@@ -216,7 +216,7 @@ test('草稿键固定为编辑时身份，账号切换和登出不会串写或�
 	globalThis.uni.getStorageSync = key => key === 'userInfo' ? { id: '用户乙' } : cache.get(key)
 	view.persistDraft()
 	assert.equal([...cache.keys()][0], 'yzp-menu-draft:用户甲:项目甲:后台甲')
-	view._catalogLane = view._snapshotLane = view._mutationLane = { invalidate() {} }
+	view._catalogLane = view._snapshotLane = view._mutationLane = view._sortLane = { invalidate() {} }
 	cache.clear(); view.invalidateIdentity(); view.persistDraft()
 	assert.equal(view.snapshot, null); assert.equal(view.draft, null); assert.equal(cache.size, 0)
 })
@@ -225,7 +225,7 @@ test('账号在提交前变化时清空旧编辑区，不能以新身份发送�
 	const { view } = componentFixture()
 	view.draft.name = '旧账号草稿'
 	let writes = 0
-	view._catalogLane = view._snapshotLane = { invalidate() {} }
+	view._catalogLane = view._snapshotLane = view._sortLane = { invalidate() {} }
 	view._mutationLane = { invalidate() {}, run() { writes++; return Promise.resolve({ current: true, data: snapshot() }) } }
 	globalThis.uni.getStorageSync = key => key === 'userInfo' ? { id: '用户乙' } : null
 	await view.save()
