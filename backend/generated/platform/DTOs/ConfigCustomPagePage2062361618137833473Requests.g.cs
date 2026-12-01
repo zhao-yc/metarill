@@ -23,6 +23,16 @@ public sealed partial class ConfigCustomPagePage2062361618137833473CreateRequest
     public Optional<int?> SortNo { get; set; }
     [JsonPropertyName("configFirstMenuId")]
     public Optional<long?> ConfigFirstMenuId { get; set; }
+    [JsonPropertyName("isQuery")]
+    public Optional<int?> IsQuery { get; set; }
+    [JsonPropertyName("isNew")]
+    public Optional<int?> IsNew { get; set; }
+    [JsonPropertyName("isUpdate")]
+    public Optional<int?> IsUpdate { get; set; }
+    [JsonPropertyName("isDelete")]
+    public Optional<int?> IsDelete { get; set; }
+    [JsonPropertyName("isExport")]
+    public Optional<int?> IsExport { get; set; }
     [JsonPropertyName("yzAdminTypeId")]
     public Optional<long?> YzAdminTypeId { get; set; }
 }
@@ -46,6 +56,16 @@ public sealed partial class ConfigCustomPagePage2062361618137833473UpdateRequest
     public Optional<int?> SortNo { get; set; }
     [JsonPropertyName("configFirstMenuId")]
     public Optional<long?> ConfigFirstMenuId { get; set; }
+    [JsonPropertyName("isQuery")]
+    public Optional<int?> IsQuery { get; set; }
+    [JsonPropertyName("isNew")]
+    public Optional<int?> IsNew { get; set; }
+    [JsonPropertyName("isUpdate")]
+    public Optional<int?> IsUpdate { get; set; }
+    [JsonPropertyName("isDelete")]
+    public Optional<int?> IsDelete { get; set; }
+    [JsonPropertyName("isExport")]
+    public Optional<int?> IsExport { get; set; }
     [JsonPropertyName("yzAdminTypeId")]
     public Optional<long?> YzAdminTypeId { get; set; }
 }

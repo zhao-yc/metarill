@@ -18,7 +18,7 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Controller(Co
 {
     /// <summary>HTTP 边界先检查页面操作权限，再传递真实身份。</summary>
     private RuntimeActor Actor(string operation) { authorization.RequirePagePermission("2062361618137833473", operation); return authorization.RequireActor(); }
-    private static readonly LegacyPageWriteContract LegacyWrite = new(["name", "pagePath", "navigationStyle", "enablePullDownRefresh", "isShowLeft", "isShowTop", "sortNo", "configFirstMenuId", "yzAdminTypeId"], ["name", "pagePath", "navigationStyle", "enablePullDownRefresh", "isShowLeft", "isShowTop", "insertTime", "sortNo", "configFirstMenuId", "updateTime", "insertManagerId", "updateManagerId", "insertUserName", "updateUserName", "insertManagerRealName", "updateManagerRealName", "yzAdminTypeId", "id", "configFirstMenuName"], [], "yzProjectId");
+    private static readonly LegacyPageWriteContract LegacyWrite = new(["name", "pagePath", "navigationStyle", "enablePullDownRefresh", "isShowLeft", "isShowTop", "sortNo", "configFirstMenuId", "isQuery", "isNew", "isUpdate", "isDelete", "isExport", "yzAdminTypeId"], ["name", "pagePath", "navigationStyle", "enablePullDownRefresh", "isShowLeft", "isShowTop", "insertTime", "sortNo", "configFirstMenuId", "isQuery", "updateTime", "insertManagerId", "isNew", "isUpdate", "updateManagerId", "insertUserName", "isDelete", "isExport", "updateUserName", "insertManagerRealName", "updateManagerRealName", "yzAdminTypeId", "id", "configFirstMenuName"], [], "yzProjectId");
     /// <summary>先核验真实身份，再剥离只读回显；使用宿主原 JSON 设置保留日期、ID 与 Optional 语义。</summary>
     private T LegacyRequest<T>(System.Text.Json.JsonElement entity, LegacyPageWriteOperation operation, RuntimeActor actor, string? parentId)
     {

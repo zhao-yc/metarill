@@ -306,6 +306,11 @@
         "isShowTop",
         "sortNo",
         "configFirstMenuId",
+        "isQuery",
+        "isNew",
+        "isUpdate",
+        "isDelete",
+        "isExport",
         "yzAdminTypeId"
       ],
       "updateFields": [
@@ -318,6 +323,11 @@
         "isShowTop",
         "sortNo",
         "configFirstMenuId",
+        "isQuery",
+        "isNew",
+        "isUpdate",
+        "isDelete",
+        "isExport",
         "yzAdminTypeId"
       ]
     },

@@ -23,14 +23,24 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
     public int? SortNo { get; init; }
     [JsonPropertyName("configFirstMenuId")]
     public long? ConfigFirstMenuId { get; init; }
+    [JsonPropertyName("isQuery")]
+    public int? IsQuery { get; init; }
     [JsonPropertyName("updateTime")]
     public DateTime? UpdateTime { get; init; }
     [JsonPropertyName("insertManagerId")]
     public long? InsertManagerId { get; init; }
+    [JsonPropertyName("isNew")]
+    public int? IsNew { get; init; }
+    [JsonPropertyName("isUpdate")]
+    public int? IsUpdate { get; init; }
     [JsonPropertyName("updateManagerId")]
     public long? UpdateManagerId { get; init; }
     [JsonPropertyName("insertUserName")]
     public string? InsertUserName { get; init; }
+    [JsonPropertyName("isDelete")]
+    public int? IsDelete { get; init; }
+    [JsonPropertyName("isExport")]
+    public int? IsExport { get; init; }
     [JsonPropertyName("updateUserName")]
     public string? UpdateUserName { get; init; }
     [JsonPropertyName("insertManagerRealName")]
@@ -54,10 +64,15 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
         InsertTime = entity.InsertTime,
         SortNo = entity.SortNo,
         ConfigFirstMenuId = entity.ConfigFirstMenuId,
+        IsQuery = entity.IsQuery,
         UpdateTime = entity.UpdateTime,
         InsertManagerId = entity.InsertManagerId,
+        IsNew = entity.IsNew,
+        IsUpdate = entity.IsUpdate,
         UpdateManagerId = entity.UpdateManagerId,
         InsertUserName = entity.InsertUserName,
+        IsDelete = entity.IsDelete,
+        IsExport = entity.IsExport,
         UpdateUserName = entity.UpdateUserName,
         InsertManagerRealName = entity.InsertManagerRealName,
         UpdateManagerRealName = entity.UpdateManagerRealName,

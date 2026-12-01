@@ -212,9 +212,7 @@ for(const p of pages){
 }
 // 这三个原账号控件恢复时追加到已发布目录尾部；保留原662项的发布顺序，不按页面重排整个数组。
 if(restoredAdminFields.length!==1)throw new Error('原后台初始化密码页面字段未完整恢复。');
-// 新恢复字段追加于原三个账号控件前，既有数组相对顺序及三项尾部保持。
-pageColumns.push(...restoredAdminFields,...restoredManagerFields);
-// 这些已经发布的自定义页权限字段只在专用工作台使用。重建复制表时保留原结构与固定标识。
+// 已发布的动作列保留物理定义和标识，原详情和列表使用独立的稳定页字段。
 function preserveCustomPermissionColumn(tableName,columnName,fieldId,label,sortNo,anchor,logicalType,columnType) {
  const table=tables.find(t=>t.tableName===tableName),index=columns.findIndex(c=>c.configTableId===table.id&&c.columnName===anchor);
  const key='column:'+tableName+':'+columnName;
@@ -227,9 +225,25 @@ function preserveCustomPermissionColumn(tableName,columnName,fieldId,label,sortN
  columns.splice(index+1,0,field);
 }
 preserveCustomPermissionColumn('config_button','config_custom_page_id','2300000000013020001','自定义页面',85,'config_page_id','int64','bigint');
-const customActions=[['is_query','查看'],['is_new','新增'],['is_update','修改'],['is_delete','删除'],['is_export','导出']];
-customActions.forEach(([name,label],i)=>preserveCustomPermissionColumn('config_custom_page',name,'230000000001301000'+(i+1),
- '可授予'+label,190+i*10,i===0?'delete_no':customActions[i-1][0],'int32','int'));
+const customActions=[
+ ['is_query','查看','2122976772341645313'],['is_new','新建','2122976772647829505'],
+ ['is_update','修改','2122976772874321921'],['is_delete','删除','2122976773155340289'],
+ ['is_export','导出','2122976773369249794']
+];
+customActions.forEach(([columnName,name,fieldId],i)=>{
+ const columnId='230000000001301000'+(i+1);
+ preserveCustomPermissionColumn('config_custom_page',columnName,columnId,name,190+i*10,
+  i===0?'delete_no':customActions[i-1][0],'int32','int');
+ const key='pagefield:'+customPageId+':'+columnId;
+ if(identifiers[key]!==undefined&&identifiers[key]!==fieldId||
+  Object.entries(identifiers).some(([other,value])=>other!==key&&value===fieldId))
+  throw new Error('自定义页面原动作控件标识不一致：'+columnName);
+ identifiers[key]=fieldId;
+ pageColumns.push({id:fieldId,name,configPageId:customPageId,configColumnId:columnId,columnName,yzProjectId:projectId,
+  sortNo:100+i*10,isInEdit:1,isInGrid:1,isEdit:1,isShow:1,isRequired:0,defaultValue:'0'});
+});
+// 新恢复字段追加于原三个账号控件前，既有数组相对顺序及三项尾部保持。
+pageColumns.push(...restoredAdminFields,...restoredManagerFields);
 const finalPageIds=new Set(pages.map(p=>p.id));
 menus=menus.filter(m=>!m.configPageId||finalPageIds.has(m.configPageId));
 menus=menus.map(m=>({...m,yzProjectId:projectId}));

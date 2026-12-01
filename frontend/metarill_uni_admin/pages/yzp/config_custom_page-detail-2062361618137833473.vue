@@ -42,6 +42,26 @@
 <text v-if='configFirstMenuIdReadOnly'>{{readonlyDisplayText(entity.configFirstMenuName)}}</text><template v-if='!configFirstMenuIdReadOnly'><zxz-uni-data-select v-model='entity.configFirstMenuId' :localdata='config_first_menu_list' filterable :disabled='configFirstMenuIdReadOnly || !entity.yzAdminTypeId' dataKey='name' dataValue='id' @change='config_first_menuSelectChange' remote :key="'original-options-2122976771870691328-'+originalRemoteOptions['2122976771870691328'].revision" :remote-selected="originalRemoteOptions['2122976771870691328'].selected" :remote-loading="originalRemoteOptions['2122976771870691328'].loading" :remote-has-more="originalRemoteOptions['2122976771870691328'].hasMore" @open="openOriginalRemoteOptions('2122976771870691328')" @inputChange="searchOriginalRemoteOptions('2122976771870691328',$event)" @loadMore="moreOriginalRemoteOptions('2122976771870691328')"/></template>
 </uni-forms-item>
 
+<uni-forms-item label='查看' name='isQuery' v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
+<text v-if='isQueryReadOnly'>{{(($checkboxRange || [])[entity.isQuery==null?0:entity.isQuery] || {}).text || ''}}</text><template v-if='!isQueryReadOnly'><uni-data-checkbox :disabled='isQueryReadOnly' v-model='entity.isQuery' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
+
+<uni-forms-item label='新建' name='isNew' v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
+<text v-if='isNewReadOnly'>{{(($checkboxRange || [])[entity.isNew==null?0:entity.isNew] || {}).text || ''}}</text><template v-if='!isNewReadOnly'><uni-data-checkbox :disabled='isNewReadOnly' v-model='entity.isNew' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
+
+<uni-forms-item label='修改' name='isUpdate' v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
+<text v-if='isUpdateReadOnly'>{{(($checkboxRange || [])[entity.isUpdate==null?0:entity.isUpdate] || {}).text || ''}}</text><template v-if='!isUpdateReadOnly'><uni-data-checkbox :disabled='isUpdateReadOnly' v-model='entity.isUpdate' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
+
+<uni-forms-item label='删除' name='isDelete' v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
+<text v-if='isDeleteReadOnly'>{{(($checkboxRange || [])[entity.isDelete==null?0:entity.isDelete] || {}).text || ''}}</text><template v-if='!isDeleteReadOnly'><uni-data-checkbox :disabled='isDeleteReadOnly' v-model='entity.isDelete' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
+
+<uni-forms-item label='导出' name='isExport' v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
+<text v-if='isExportReadOnly'>{{(($checkboxRange || [])[entity.isExport==null?0:entity.isExport] || {}).text || ''}}</text><template v-if='!isExportReadOnly'><uni-data-checkbox :disabled='isExportReadOnly' v-model='entity.isExport' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
+
 <uni-forms-item label='所属后台' name='yzAdminTypeId' v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
 <text v-if='yzAdminTypeIdReadOnly'>{{readonlyDisplayText(entity.yzAdminTypeName)}}</text><template v-if='!yzAdminTypeIdReadOnly'><zxz-uni-data-select :model-value='entity.yzAdminTypeId' :localdata='yz_admin_type_list' filterable :disabled='yzAdminTypeIdReadOnly' dataKey='name' dataValue='id' @change='yz_admin_typeSelectChange'  remote :key="'original-options-2200000000000101010-'+originalRemoteOptions['2200000000000101010'].revision" :remote-selected="originalRemoteOptions['2200000000000101010'].selected" :remote-loading="originalRemoteOptions['2200000000000101010'].loading" :remote-has-more="originalRemoteOptions['2200000000000101010'].hasMore" @open="openOriginalRemoteOptions('2200000000000101010')" @inputChange="searchOriginalRemoteOptions('2200000000000101010',$event)" @loadMore="moreOriginalRemoteOptions('2200000000000101010')"/></template>
 </uni-forms-item>
@@ -85,9 +105,11 @@ export default {
       config_first_menu_list: [],
       entity: {
         name:'',pagePath:'',navigationStyle:'',enablePullDownRefresh:'',isShowLeft:'',isShowTop:'',sortNo:99,configFirstMenuId:null,configFirstMenuName:'',yzAdminTypeId:'',yzAdminTypeName:'',
+        isQuery:0,isNew:0,isUpdate:0,isDelete:0,isExport:0,
       },
       entity_column_readonly: {
         name:false,pagePath:false,navigationStyle:false,enablePullDownRefresh:false,isShowLeft:false,isShowTop:false,sortNo:false,configFirstMenuId:false,yzAdminTypeId:false,
+        isQuery:false,isNew:false,isUpdate:false,isDelete:false,isExport:false,
       },
       entity_rules: {
         name: {  rules: [  {      required: true,     errorMessage: '页面名称为必填项',  },  {      maxLength: 50,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},pagePath: {  rules: [  {      required: true,     errorMessage: '页面路径为必填项',  },  {      maxLength: 200,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},navigationStyle: {  rules: [  {      maxLength: 20,     errorMessage: '长度需在{maxLength}个字符以内',  },  ]},enablePullDownRefresh: {  rules: [  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},isShowLeft: {  rules: [  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},isShowTop: {  rules: [  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},sortNo: {  rules: [  {      required: true,     errorMessage: '排序号为必填项',  },  {      pattern: '^-?\\d+$',     errorMessage: '只能输入整数',  },  ]},
@@ -101,6 +123,11 @@ export default {
     readOnlyCondition() {    this.permissionVersion;    if (this.page_is_function_table) {        if (!this.page_is_update || this.parentReadOnlyCondition) {            return true;        }        if (!yzp.hasPagePermission(this.page_sn, 'is_update')) {            return true;        }        return false;    }    var pageAllowsWrite = this.id ? this.page_is_update : this.page_is_new;    if (!pageAllowsWrite || this.parentReadOnlyCondition) {        return true;    }    var writePermissionValue = this.id ? 'is_update' : 'is_new';    if (!yzp.hasPagePermission(this.page_sn, writePermissionValue)) {        return true;    }    return false;},nameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.name;},pagePathReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.pagePath;},navigationStyleReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.navigationStyle;},enablePullDownRefreshReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.enablePullDownRefresh;},isShowLeftReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isShowLeft;},isShowTopReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isShowTop;},sortNoReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sortNo;},
     yzAdminTypeIdReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.yzAdminTypeId; },
     configFirstMenuIdReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.configFirstMenuId; },
+    isQueryReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.isQuery; },
+    isNewReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.isNew; },
+    isUpdateReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.isUpdate; },
+    isDeleteReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.isDelete; },
+    isExportReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.isExport; },
     customerButtonShow2122980145554919424() {
       this.permissionVersion;
       return this.loadEntitySuccess && this.id && this.entity.id === this.id &&

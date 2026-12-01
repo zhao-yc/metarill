@@ -48,14 +48,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
     public Task BeforeWriteAsync(RecordMutationValidation validation, CancellationToken cancellationToken = default)
     {
         if (validation.TableName == "config_custom_page" &&
-            registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "2062361618091741184") &&
-            (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
-             SqlRowStore.Id(validation.OriginalScopeValues, "yz_admin_type_id") != SqlRowStore.Id(validation.ScopeValues, "yz_admin_type_id")))
-        {
-            if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction))
-                throw new InvalidOperationException("自定义页面授权检查必须加入当前事务。");
-            return ConfigurationCustomPageReferenceRules.RequireMovablePageAsync(store, validation.RecordId, cancellationToken);
-        }
+            registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "2062361618091741184"))
+            return ValidateCustomPageAsync(validation, cancellationToken);
         if (validation.TableName == "config_button" && registry.Platform.ConfigPages.Any(page =>
             page.Id == validation.PageId && page.ConfigTableId == "1675764388766908417"))
             return ValidateCustomButtonAsync(validation, cancellationToken);
@@ -100,6 +94,30 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, oldName, newName, cancellationToken);
         }
         return Task.CompletedTask;
+    }
+
+    /// <summary>网页和 MCP 在项目锁内校验动作开关，不能关闭仍被角色使用的授权。</summary>
+    private async Task ValidateCustomPageAsync(RecordMutationValidation validation, CancellationToken token)
+    {
+        if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction))
+            throw new InvalidOperationException("自定义页面授权检查必须加入当前事务。");
+        var update = validation.Operation == RecordMutationOperation.Update;
+        var disabled = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in CustomPagePermissionPolicy.Fields.Where(validation.SubmittedFields.Contains))
+        {
+            if (!validation.ScopeValues.TryGetValue(field, out var value) || value is not int flag || flag is not (0 or 1))
+                throw new BusinessRuleException("页面动作开关必须为0或1。");
+            if (!update) continue;
+            if (!validation.OriginalScopeValues.TryGetValue(field, out var previous))
+                throw new InvalidOperationException("缺少同事务的原动作开关快照，请重新生成平台服务。");
+            if (flag == 0 && MetadataWorkbenchRules.StoredFlag(previous) == 1) disabled.Add(field);
+        }
+        var moving = update && SqlRowStore.Id(validation.OriginalScopeValues, "yz_admin_type_id") !=
+            SqlRowStore.Id(validation.ScopeValues, "yz_admin_type_id");
+        if (validation.Operation == RecordMutationOperation.Delete || moving)
+            await ConfigurationCustomPageReferenceRules.RequireMovablePageAsync(store, validation.RecordId, token);
+        else if (disabled.Count > 0)
+            await ConfigurationCustomPageReferenceRules.RequireNoActionGrantAsync(store, validation.RecordId, disabled, token);
     }
 
     /// <summary>配置页与 MCP 共用按钮归属保护，避免已有授权 ID 被改绑到另一入口。</summary>

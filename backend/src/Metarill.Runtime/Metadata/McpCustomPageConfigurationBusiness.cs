@@ -57,7 +57,8 @@ public sealed class McpCustomPageConfigurationBusiness(SqlRowStore store, HttpRu
             throw new BusinessRuleException("当前平台要求自定义页面归属明确的后台。请选择当前项目的一级目录。");
         var rootId = firstMenuId is null ? (long?)null : MetadataWorkbenchRules.ParseId(firstMenuId);
         var patch = new Dictionary<string, object?>();
-        foreach (var (key, flag) in new[] { ("is_query", isQuery), ("is_new", isNew), ("is_update", isUpdate), ("is_delete", isDelete), ("is_export", isExport) })
+        foreach (var (key, flag) in new[] { (CustomPagePermissionPolicy.Query, isQuery), (CustomPagePermissionPolicy.Create, isNew),
+            (CustomPagePermissionPolicy.Update, isUpdate), (CustomPagePermissionPolicy.Delete, isDelete), (CustomPagePermissionPolicy.Export, isExport) })
         {
             if (flag is null) continue;
             if (flag is not (0 or 1)) throw new ArgumentException("页面动作开关必须为0或1。");
@@ -78,11 +79,6 @@ public sealed class McpCustomPageConfigurationBusiness(SqlRowStore store, HttpRu
                 if (root != SqlRowStore.Id(original, "config_first_menu_id")) patch["config_first_menu_id"] = root;
             }
             if (moving) await RequireNoNavigationAsync(id, project, token);
-            // 只检查实际关闭的动作。普通文字/路由编辑和保持当前开关的请求不会撤销任何角色授权。
-            var disabled = patch.Where(pair => pair.Value is 0 &&
-                MetadataWorkbenchRules.StoredFlag(original.GetValueOrDefault(pair.Key)) == 1).Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
-            if (!moving && disabled.Count > 0)
-                await ConfigurationCustomPageReferenceRules.RequireNoActionGrantAsync(store, id, disabled, token);
             return patch;
         }, token);
     }
@@ -190,9 +186,16 @@ public sealed class McpCustomPageConfigurationBusiness(SqlRowStore store, HttpRu
     private async Task ValidateAsync(RecordMutationOperation operation, long id, RuntimeActor actor, Dictionary<string, object?> previous,
         Dictionary<string, object?> next, IEnumerable<string> submitted, CancellationToken token)
     {
-        static IReadOnlyDictionary<string, object?> Scope(Dictionary<string, object?> row) =>
-            new Dictionary<string, object?> { ["yz_project_id"] = row.GetValueOrDefault("yz_project_id"),
-                ["yz_admin_type_id"] = row.GetValueOrDefault("yz_admin_type_id") };
+        static IReadOnlyDictionary<string, object?> Scope(Dictionary<string, object?> row)
+        {
+            var values = new Dictionary<string, object?>
+            {
+                ["yz_project_id"] = row.GetValueOrDefault("yz_project_id"),
+                ["yz_admin_type_id"] = row.GetValueOrDefault("yz_admin_type_id")
+            };
+            foreach (var field in CustomPagePermissionPolicy.Fields) values[field] = row.GetValueOrDefault(field);
+            return values;
+        }
         var validation = new RecordMutationValidation(Page, Table, operation, id, actor, Scope(previous), Scope(next),
             submitted.ToHashSet(StringComparer.Ordinal), store.Session.CurrentTransaction!);
         foreach (var guard in guards) await guard.BeforeWriteAsync(validation, token);

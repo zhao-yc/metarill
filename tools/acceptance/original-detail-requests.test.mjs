@@ -50,6 +50,34 @@ test('自定义页面原操作仅提交长 ID 和所选目录，切换后台时�
   assert.equal(page.entity.configFirstMenuName, '')
 })
 
+test('自定义页面动作走原新增和更新，明确的关闭值也随原表单提交', async () => {
+  const file = path.join(root, 'frontend/metarill_uni_admin/pages/yzp/config_custom_page-detail-2062361618137833473.vue')
+  const original = readFileSync(file, 'utf8')
+  const source = original.match(/<script>([\s\S]+?)<\/script>/)[1]
+  const requests = []
+  const component = definition(source, parser, {
+    yzp: {request: options => requests.push(options)},
+    utils: {isBlank: value => !value}
+  }, file)
+  const page = {...component.data(), ...component.methods, $refs:{entityForm:{validate: async () => {}}}}
+  const names = ['isQuery','isNew','isUpdate','isDelete','isExport']
+  for (const field of names) {
+    assert.ok(original.includes("v-model='entity."+field+"'"))
+    assert.equal(page.entity[field], 0)
+  }
+  page.entity.isQuery = 1
+  page.saveEntity()
+  await Promise.resolve()
+  assert.equal(requests[0].url, '/admin/auto/config_custom_page/2062361618137833473/add')
+  page.id = '9007199254740993'
+  page.entity = {...page.entity, id:page.id, isQuery:0, isNew:1, isUpdate:0, isDelete:1, isExport:1}
+  page.saveEntity()
+  await Promise.resolve()
+  assert.equal(requests[1].url, '/admin/auto/config_custom_page/2062361618137833473/update')
+  assert.equal(requests[1].data.id, page.id)
+  assert.deepEqual(names.map(name => requests[1].data[name]), [0,1,0,1,1])
+})
+
 test('缺失、重复或动态组件和methods明确失败，不静默减少覆盖', () => {
   for (const source of [
     'export default factory()',

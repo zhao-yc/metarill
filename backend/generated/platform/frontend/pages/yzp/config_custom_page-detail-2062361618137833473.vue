@@ -28,6 +28,21 @@
 <uni-forms-item label='一级菜单' name='configFirstMenuId'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
 <text v-if='configFirstMenuIdReadOnly'>{{readonlyDisplayText(entity.configFirstMenuName)}}</text><template v-if='!configFirstMenuIdReadOnly'><zxz-uni-data-select v-model='entity.configFirstMenuId' :localdata='config_first_menu_list' filterable :disabled='configFirstMenuIdReadOnly || !entity.yzAdminTypeId' dataKey='name' dataValue='id' remote :key="'original-options-2122976771870691328-'+originalRemoteOptions['2122976771870691328'].revision" :remote-selected="originalRemoteOptions['2122976771870691328'].selected" :remote-loading="originalRemoteOptions['2122976771870691328'].loading" :remote-has-more="originalRemoteOptions['2122976771870691328'].hasMore" @open="openOriginalRemoteOptions('2122976771870691328')" @inputChange="searchOriginalRemoteOptions('2122976771870691328',$event)" @loadMore="moreOriginalRemoteOptions('2122976771870691328')" @change='configFirstMenuIdDetailChange' /></template>
 </uni-forms-item>
+<uni-forms-item label='查看' name='isQuery'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
+<text v-if='isQueryReadOnly'>{{(($checkboxRange || [])[entity.isQuery==null?0:entity.isQuery] || {}).text || ''}}</text><template v-if='!isQueryReadOnly'><uni-data-checkbox :disabled='isQueryReadOnly' v-model='entity.isQuery' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
+<uni-forms-item label='新建' name='isNew'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
+<text v-if='isNewReadOnly'>{{(($checkboxRange || [])[entity.isNew==null?0:entity.isNew] || {}).text || ''}}</text><template v-if='!isNewReadOnly'><uni-data-checkbox :disabled='isNewReadOnly' v-model='entity.isNew' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
+<uni-forms-item label='修改' name='isUpdate'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
+<text v-if='isUpdateReadOnly'>{{(($checkboxRange || [])[entity.isUpdate==null?0:entity.isUpdate] || {}).text || ''}}</text><template v-if='!isUpdateReadOnly'><uni-data-checkbox :disabled='isUpdateReadOnly' v-model='entity.isUpdate' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
+<uni-forms-item label='删除' name='isDelete'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
+<text v-if='isDeleteReadOnly'>{{(($checkboxRange || [])[entity.isDelete==null?0:entity.isDelete] || {}).text || ''}}</text><template v-if='!isDeleteReadOnly'><uni-data-checkbox :disabled='isDeleteReadOnly' v-model='entity.isDelete' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
+<uni-forms-item label='导出' name='isExport'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
+<text v-if='isExportReadOnly'>{{(($checkboxRange || [])[entity.isExport==null?0:entity.isExport] || {}).text || ''}}</text><template v-if='!isExportReadOnly'><uni-data-checkbox :disabled='isExportReadOnly' v-model='entity.isExport' :localdata='$checkboxRange' /></template>
+</uni-forms-item>
 <uni-forms-item label='所属后台' name='yzAdminTypeId'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
 <text v-if='yzAdminTypeIdReadOnly'>{{readonlyDisplayText(entity.yzAdminTypeId)}}</text><template v-if='!yzAdminTypeIdReadOnly'><zxz-uni-data-select :model-value='entity.yzAdminTypeId' :localdata='yz_admin_type_list' filterable :disabled='yzAdminTypeIdReadOnly' dataKey='name' dataValue='id' remote :key="'original-options-2200000000000101010-'+originalRemoteOptions['2200000000000101010'].revision" :remote-selected="originalRemoteOptions['2200000000000101010'].selected" :remote-loading="originalRemoteOptions['2200000000000101010'].loading" :remote-has-more="originalRemoteOptions['2200000000000101010'].hasMore" @open="openOriginalRemoteOptions('2200000000000101010')" @inputChange="searchOriginalRemoteOptions('2200000000000101010',$event)" @loadMore="moreOriginalRemoteOptions('2200000000000101010')" @change='yzAdminTypeIdDetailChange' /></template>
 </uni-forms-item>
@@ -69,13 +84,13 @@ export default {
       
       
       entity: {
-        name:"",pagePath:"",navigationStyle:"",enablePullDownRefresh:"",isShowLeft:"",isShowTop:"",sortNo:99,configFirstMenuId:"",yzAdminTypeId:"",
+        name:"",pagePath:"",navigationStyle:"",enablePullDownRefresh:"",isShowLeft:"",isShowTop:"",sortNo:99,configFirstMenuId:"",isQuery:0,isNew:0,isUpdate:0,isDelete:0,isExport:0,yzAdminTypeId:"",
       },
       entity_column_readonly: {
-        name:false,pagePath:false,navigationStyle:false,enablePullDownRefresh:false,isShowLeft:false,isShowTop:false,sortNo:false,configFirstMenuId:false,yzAdminTypeId:false,
+        name:false,pagePath:false,navigationStyle:false,enablePullDownRefresh:false,isShowLeft:false,isShowTop:false,sortNo:false,configFirstMenuId:false,isQuery:false,isNew:false,isUpdate:false,isDelete:false,isExport:false,yzAdminTypeId:false,
       },
       entity_rules: {
-        name:{rules:[{"required":true,"errorMessage":"\u9875\u9762\u540D\u79F0\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},pagePath:{rules:[{"required":true,"errorMessage":"\u9875\u9762\u8DEF\u5F84\u4E3A\u5FC5\u586B\u9879"},{"maxLength":200,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},navigationStyle:{rules:[{"maxLength":20,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},enablePullDownRefresh:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isShowLeft:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isShowTop:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},sortNo:{rules:[{"required":true,"errorMessage":"\u6392\u5E8F\u53F7\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},configFirstMenuId:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},yzAdminTypeId:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},
+        name:{rules:[{"required":true,"errorMessage":"\u9875\u9762\u540D\u79F0\u4E3A\u5FC5\u586B\u9879"},{"maxLength":50,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},pagePath:{rules:[{"required":true,"errorMessage":"\u9875\u9762\u8DEF\u5F84\u4E3A\u5FC5\u586B\u9879"},{"maxLength":200,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},navigationStyle:{rules:[{"maxLength":20,"errorMessage":"\u957F\u5EA6\u9700\u5728{maxLength}\u4E2A\u5B57\u7B26\u4EE5\u5185"}]},enablePullDownRefresh:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isShowLeft:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isShowTop:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},sortNo:{rules:[{"required":true,"errorMessage":"\u6392\u5E8F\u53F7\u4E3A\u5FC5\u586B\u9879"},{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},configFirstMenuId:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isQuery:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isNew:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isUpdate:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isDelete:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},isExport:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},yzAdminTypeId:{rules:[{"pattern":"^-?\\d\u002B$","errorMessage":"\u53EA\u80FD\u8F93\u5165\u6574\u6570"}]},
       }
     }
   },
@@ -94,6 +109,11 @@ isShowLeftReadOnly() { return this.readOnlyCondition || this.entity_column_reado
 isShowTopReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isShowTop; },
 sortNoReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.sortNo; },
 configFirstMenuIdReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.configFirstMenuId; },
+isQueryReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isQuery; },
+isNewReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isNew; },
+isUpdateReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isUpdate; },
+isDeleteReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isDelete; },
+isExportReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isExport; },
 yzAdminTypeIdReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.yzAdminTypeId; },
 customerButtonShow2122980145554919424() { this.permissionVersion;return yzp.isButtonVisible({"buttonId":"2122980145554919424","visibleScheme":"Normal","visibleRuleJson":""},this.entity,this.readOnlyCondition); },
 hasVisibleCustomerButtons() { this.permissionVersion;return this.originalButtons.some(button=>this['customerButtonShow'+button.id]); },
@@ -214,7 +234,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
     },
     /** 页面/弹层进入使用同一实例边界，旧回调不能写到下一条记录。 */
 beginOriginalDetail(options) {
- this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={name:"",pagePath:"",navigationStyle:"",enablePullDownRefresh:"",isShowLeft:"",isShowTop:"",sortNo:99,configFirstMenuId:"",yzAdminTypeId:"",};this.changes={};this.loadEntitySuccess=false;this.recordReady=false;this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
+ this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={name:"",pagePath:"",navigationStyle:"",enablePullDownRefresh:"",isShowLeft:"",isShowTop:"",sortNo:99,configFirstMenuId:"",isQuery:0,isNew:0,isUpdate:0,isDelete:0,isExport:0,yzAdminTypeId:"",};this.changes={};this.loadEntitySuccess=false;this.recordReady=false;this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
 },
 /** 卸载只取消本详情的任务与订阅，不触发保存或父表刷新。 */
 disposeOriginalDetail() {this._alive=false;this._detailEpoch=(this._detailEpoch||0)+1;(this._detailTasks||[]).forEach(task=>task?.abort?.());this._detailTasks=[];this.disposeMultiSelections?.();},
@@ -242,7 +262,7 @@ applyOriginalServerForm(entity) {
 /** 保留原300ms候选/控件准备时序，只有实际VO标识一致才开放子表。 */
 markOriginalRecordReady() {this.recordReady=Boolean(this.id&&originalRecordId(this.entity.id)===this.id);const current=this.originalContext();setTimeout(()=>{if(current())this.loadEntitySuccess=true;},300);},
 /** 已验证多选桥接使用原实体；changes仅用于内部选择状态，不替换整entity请求。 */
-change(field,value) {if(this.readOnlyCondition||!["name","pagePath","navigationStyle","enablePullDownRefresh","isShowLeft","isShowTop","sortNo","configFirstMenuId","yzAdminTypeId"].includes(field))return;this.entity[field]=value;this.changes[field]=value;},
+change(field,value) {if(this.readOnlyCondition||!["name","pagePath","navigationStyle","enablePullDownRefresh","isShowLeft","isShowTop","sortNo","configFirstMenuId","isQuery","isNew","isUpdate","isDelete","isExport","yzAdminTypeId"].includes(field))return;this.entity[field]=value;this.changes[field]=value;},
 /** 原权限刷新始终完成回调；子页复用快照仍由readOnlyCondition核对自身操作。 */
 refreshCurrentPermissions(done) {const epoch=this._detailEpoch,identity=this.currentIdentity();const finish=()=>{if(this._alive&&epoch===this._detailEpoch&&identity===this.currentIdentity()){this.permissionVersion++;done?.();}};yzp.refreshCurrentPermissions(finish,finish);},
 /** 复制沿用POST和原onChange/关闭行为，确认窗口的迟到回调不会写其他记录。 */

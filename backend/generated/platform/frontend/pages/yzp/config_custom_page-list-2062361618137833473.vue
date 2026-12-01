@@ -27,10 +27,15 @@
 <uni-th >创建时间</uni-th>
 <uni-th >排序号</uni-th>
 <uni-th >一级菜单</uni-th>
+<uni-th >查看</uni-th>
 <uni-th >修改时间</uni-th>
 <uni-th >创建账号</uni-th>
+<uni-th >新建</uni-th>
+<uni-th >修改</uni-th>
 <uni-th >修改账号</uni-th>
 <uni-th >创建账号名</uni-th>
+<uni-th >删除</uni-th>
+<uni-th >导出</uni-th>
 <uni-th >修改账号名</uni-th>
 <uni-th >创建姓名</uni-th>
 <uni-th >修改姓名</uni-th>
@@ -45,10 +50,15 @@
 <uni-td><text >{{item.insertTime}}</text></uni-td>
 <uni-td><text >{{item.sortNo}}</text></uni-td>
 <uni-td><text>{{$yzp.relationDisplayText(item.configFirstMenuName)}}</text></uni-td>
+<uni-td>{{item.isQuery === true || item.isQuery === 1 || item.isQuery === '1' ? '是' : '否'}}</uni-td>
 <uni-td><text >{{item.updateTime}}</text></uni-td>
 <uni-td><text >{{item.insertManagerId}}</text></uni-td>
+<uni-td>{{item.isNew === true || item.isNew === 1 || item.isNew === '1' ? '是' : '否'}}</uni-td>
+<uni-td>{{item.isUpdate === true || item.isUpdate === 1 || item.isUpdate === '1' ? '是' : '否'}}</uni-td>
 <uni-td><text >{{item.updateManagerId}}</text></uni-td>
 <uni-td><text >{{item.insertUserName}}</text></uni-td>
+<uni-td>{{item.isDelete === true || item.isDelete === 1 || item.isDelete === '1' ? '是' : '否'}}</uni-td>
+<uni-td>{{item.isExport === true || item.isExport === 1 || item.isExport === '1' ? '是' : '否'}}</uni-td>
 <uni-td><text >{{item.updateUserName}}</text></uni-td>
 <uni-td><text >{{item.insertManagerRealName}}</text></uni-td>
 <uni-td><text >{{item.updateManagerRealName}}</text></uni-td>
@@ -72,7 +82,7 @@
       </view>-->
       <view class="yz-row-container">
             <view class='yz-row' v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
-              <view class='row-item'><text>页面名称</text><text >{{item.name}}</text></view><view class='row-item'><text>页面路径</text><text >{{item.pagePath}}</text></view><view class='row-item'><text>导航样式</text><text >{{item.navigationStyle}}</text></view><view class='row-item'><text>下拉刷新</text>{{item.enablePullDownRefresh === true || item.enablePullDownRefresh === 1 || item.enablePullDownRefresh === '1' ? '是' : '否'}}</view><view class='row-item'><text>显示左侧</text>{{item.isShowLeft === true || item.isShowLeft === 1 || item.isShowLeft === '1' ? '是' : '否'}}</view><view class='row-item'><text>显示顶部</text>{{item.isShowTop === true || item.isShowTop === 1 || item.isShowTop === '1' ? '是' : '否'}}</view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>一级菜单</text><text>{{$yzp.relationDisplayText(item.configFirstMenuName)}}</text></view><view class='row-item'><text>修改时间</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>创建账号</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>修改账号</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>创建账号名</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>修改账号名</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>创建姓名</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>修改姓名</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeId)}}</text></view>
+              <view class='row-item'><text>页面名称</text><text >{{item.name}}</text></view><view class='row-item'><text>页面路径</text><text >{{item.pagePath}}</text></view><view class='row-item'><text>导航样式</text><text >{{item.navigationStyle}}</text></view><view class='row-item'><text>下拉刷新</text>{{item.enablePullDownRefresh === true || item.enablePullDownRefresh === 1 || item.enablePullDownRefresh === '1' ? '是' : '否'}}</view><view class='row-item'><text>显示左侧</text>{{item.isShowLeft === true || item.isShowLeft === 1 || item.isShowLeft === '1' ? '是' : '否'}}</view><view class='row-item'><text>显示顶部</text>{{item.isShowTop === true || item.isShowTop === 1 || item.isShowTop === '1' ? '是' : '否'}}</view><view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>一级菜单</text><text>{{$yzp.relationDisplayText(item.configFirstMenuName)}}</text></view><view class='row-item'><text>查看</text>{{item.isQuery === true || item.isQuery === 1 || item.isQuery === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改时间</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>创建账号</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>新建</text>{{item.isNew === true || item.isNew === 1 || item.isNew === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改</text>{{item.isUpdate === true || item.isUpdate === 1 || item.isUpdate === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改账号</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>创建账号名</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>删除</text>{{item.isDelete === true || item.isDelete === 1 || item.isDelete === '1' ? '是' : '否'}}</view><view class='row-item'><text>导出</text>{{item.isExport === true || item.isExport === 1 || item.isExport === '1' ? '是' : '否'}}</view><view class='row-item'><text>修改账号名</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>创建姓名</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>修改姓名</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeId)}}</text></view>
             </view>
       </view>
 

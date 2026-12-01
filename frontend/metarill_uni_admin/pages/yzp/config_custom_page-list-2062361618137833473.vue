@@ -26,6 +26,11 @@
 <uni-th >显示顶部</uni-th>
 <uni-th >排序号</uni-th>
 <uni-th >一级菜单</uni-th>
+<uni-th >查看</uni-th>
+<uni-th >新建</uni-th>
+<uni-th >修改</uni-th>
+<uni-th >删除</uni-th>
+<uni-th >导出</uni-th>
 <uni-th >所属后台</uni-th>
 </uni-tr>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="permissionVersion >= 0 && page_is_edit && $yzp.hasPagePermission(page_sn, 'is_query')" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text >{{item.name}}</text>
@@ -40,6 +45,11 @@
 <uni-td><text >{{item.sortNo}}</text>
 </uni-td>
 <uni-td><text>{{$yzp.relationDisplayText(item.configFirstMenuName)}}</text></uni-td>
+<uni-td>{{(($checkboxRange || [])[item.isQuery==null?0:item.isQuery] || {}).text || ''}}</uni-td>
+<uni-td>{{(($checkboxRange || [])[item.isNew==null?0:item.isNew] || {}).text || ''}}</uni-td>
+<uni-td>{{(($checkboxRange || [])[item.isUpdate==null?0:item.isUpdate] || {}).text || ''}}</uni-td>
+<uni-td>{{(($checkboxRange || [])[item.isDelete==null?0:item.isDelete] || {}).text || ''}}</uni-td>
+<uni-td>{{(($checkboxRange || [])[item.isExport==null?0:item.isExport] || {}).text || ''}}</uni-td>
 <!-- 列表展示后台名称，归属标识仅用于详情提交。 -->
 <uni-td><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></uni-td>
 </uni-tr></uni-table>
@@ -60,7 +70,7 @@
       </view>-->
       <view class="yz-row-container">
             <view class='yz-row' v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
-              <view class='row-item'><text>页面名称</text><text >{{item.name}}</text></view><view class='row-item'><text>页面路径</text><text >{{item.pagePath}}</text></view><view class='row-item'><text>导航样式</text><text >{{item.navigationStyle}}</text></view><view class='row-item'><text>下拉刷新</text>{{(($checkboxRange || [])[item.enablePullDownRefresh==null?0:item.enablePullDownRefresh] || {}).text || ''}}</view><view class='row-item'><text>显示左侧</text>{{(($checkboxRange || [])[item.isShowLeft==null?0:item.isShowLeft] || {}).text || ''}}</view><view class='row-item'><text>显示顶部</text>{{(($checkboxRange || [])[item.isShowTop==null?0:item.isShowTop] || {}).text || ''}}</view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>一级菜单</text><text>{{$yzp.relationDisplayText(item.configFirstMenuName)}}</text></view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view>
+              <view class='row-item'><text>页面名称</text><text >{{item.name}}</text></view><view class='row-item'><text>页面路径</text><text >{{item.pagePath}}</text></view><view class='row-item'><text>导航样式</text><text >{{item.navigationStyle}}</text></view><view class='row-item'><text>下拉刷新</text>{{(($checkboxRange || [])[item.enablePullDownRefresh==null?0:item.enablePullDownRefresh] || {}).text || ''}}</view><view class='row-item'><text>显示左侧</text>{{(($checkboxRange || [])[item.isShowLeft==null?0:item.isShowLeft] || {}).text || ''}}</view><view class='row-item'><text>显示顶部</text>{{(($checkboxRange || [])[item.isShowTop==null?0:item.isShowTop] || {}).text || ''}}</view><view class='row-item'><text>排序号</text><text >{{item.sortNo}}</text></view><view class='row-item'><text>一级菜单</text><text>{{$yzp.relationDisplayText(item.configFirstMenuName)}}</text></view><view class='row-item'><text>查看</text>{{(($checkboxRange || [])[item.isQuery==null?0:item.isQuery] || {}).text || ''}}</view><view class='row-item'><text>新建</text>{{(($checkboxRange || [])[item.isNew==null?0:item.isNew] || {}).text || ''}}</view><view class='row-item'><text>修改</text>{{(($checkboxRange || [])[item.isUpdate==null?0:item.isUpdate] || {}).text || ''}}</view><view class='row-item'><text>删除</text>{{(($checkboxRange || [])[item.isDelete==null?0:item.isDelete] || {}).text || ''}}</view><view class='row-item'><text>导出</text>{{(($checkboxRange || [])[item.isExport==null?0:item.isExport] || {}).text || ''}}</view><view class='row-item'><text>所属后台</text><text>{{$yzp.relationDisplayText(item.yzAdminTypeName)}}</text></view>
             </view>
       </view>
       <uni-load-more @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
