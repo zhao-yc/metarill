@@ -257,7 +257,7 @@ public static partial class MySqlNonRedundantReadCompiler
             // 复选的物理表单父键必须经过实际字典页和来源详情的共同证明，名称读取按来源行绑定。
             var projectCheckbox=checkbox&&projectFixedScope;
             var globalCheckboxParent=checkbox&&storedParent is not null||
-                IsExactGlobalCheckboxPhysicalParent(target,selectedScope,pageParent,checkbox);
+                IsPublishedGlobalCheckboxPhysicalParent(catalog,target,selectedScope,pageParent,checkbox);
             var allowFormParent=projectCheckbox||globalCheckboxParent||formPageParent is not null&&
                 controlParents.All(range=>formPageParent.HasTarget(range.Target.Id));
             var sourceBinding=fixedParent is {} paired?paired.Source:
@@ -310,7 +310,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 MultiParentOwner=sourceParent is null?null:(new(table,parentAlias),sourceParent,[]),
                 CrossAliasPrefix=logicalSource?prefixForNames+"cross":"cross",
                 MultiNamePathPage=namePage,
-                AllowLiteralMultiScope=sourcePage is not null||fixedParent is not null||sharedCheckbox||projectFixedScope||
+                AllowLiteralMultiScope=sourcePage is not null||fixedParent is not null||sharedCheckbox||projectFixedScope||globalCheckboxParent||
                     selectedPage is not null&&(checkbox
                         ?target.IsRongyu==0&&table.IsRongyu==1&&GlobalCrossTableTarget.DeclaresExactPage(target,selectedPage)
                         :GlobalCrossTableTarget.DeclaresExactMulti(target,selectedPage)),

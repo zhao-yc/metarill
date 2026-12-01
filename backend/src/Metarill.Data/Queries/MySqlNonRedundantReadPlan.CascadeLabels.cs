@@ -67,7 +67,11 @@ public static partial class MySqlNonRedundantReadCompiler
                         (sourcePage is null||page.Id==sourcePage.Id)).Select(page=>page.Id));
                 if(source is not null&&selected is not null&&MultiParent(catalog,selected,checkbox) is {} parent)
                 {
-                    var sourceParent=sourcePage is null?parent.Source(catalog,source,relation):parent.Source(catalog,source,relation,sourcePage);
+                    var physicalGlobalCheckbox=IsPublishedGlobalCheckboxPhysicalParent(catalog,target,selected,parent,checkbox);
+                    var sourceParent=physicalGlobalCheckbox
+                        ?sourcePage is null?parent.CheckboxSource(catalog,source,relation):
+                            parent.CheckboxSource(catalog,source,relation,sourcePage,allowFormParent:true)
+                        :sourcePage is null?parent.Source(catalog,source,relation):parent.Source(catalog,source,relation,sourcePage);
                     foreach(var logicalPage in sourceParent.LogicalPages)
                     {
                         var fields=LogicalSourceParentFields(catalog,source,sourceParent);
@@ -509,11 +513,12 @@ public static partial class MySqlNonRedundantReadCompiler
         return field;
     }
 
-    /// <summary>精确全局复选可从已发布的来源表单外键验证真实物理父。</summary>
-    private static bool IsExactGlobalCheckboxPhysicalParent(TableMetadata table,PageMetadata? page,
+    /// <summary>已发布的全局复选可从实际来源表单外键验证非冗余字典的物理父。</summary>
+    private static bool IsPublishedGlobalCheckboxPhysicalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata? page,
         MultiTargetParentScope? parent,bool checkbox)=>
-        checkbox&&table.IsRongyu==0&&page is not null&&GlobalCrossTableTarget.DeclaresExactPage(table,page)&&
-        parent is {Logical:false}&&parent.AdditionalTargets.All(range=>!range.Logical);
+        checkbox&&table.IsRongyu==0&&page is not null&&GlobalCrossTableTarget.Declared(table)&&
+        parent is {Logical:false}&&parent.AdditionalTargets.All(range=>!range.Logical)&&
+        (GlobalCrossTableTarget.DeclaresExactPage(table,page)||IsPublishedCheckboxTarget(catalog,table,page.Id));
 
     /// <summary>按实际发布页解析原父参数，父列可能未在页面显示。</summary>
     private static MultiTargetParentScope? MultiParent(MetadataCatalog catalog,PageMetadata page,bool checkbox=false)

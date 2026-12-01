@@ -98,19 +98,22 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
     /// <summary>在实际全局发布字典上叠加物理固定条件和同行表单条件。</summary>
     public string? AdditionalStoredGlobalConditions(MetadataCatalog catalog, TableMetadata target, PageMetadata page)
     {
-        var exactNonRedundant = target.IsRongyu == 0 && GlobalCrossTableTarget.DeclaresExactPage(target, page);
-        if (string.IsNullOrWhiteSpace(WhereSql) || !GlobalCrossTableTarget.Declared(target) ||
-            target.IsRongyu != 1 && !exactNonRedundant)
+        var nonRedundant = target.IsRongyu == 0;
+        var exactNonRedundant = nonRedundant && GlobalCrossTableTarget.DeclaresExactPage(target, page);
+        if (string.IsNullOrWhiteSpace(WhereSql) || !GlobalCrossTableTarget.Declared(target) || target.IsRongyu is not (0 or 1))
             return null;
 
         var storage = MetadataStoragePolicy.ForTable(catalog, target);
         var fields = storage.PhysicalColumns.Select(column => column.ColumnName).ToArray();
         // 非冗余字典已发布的联接项可用于去重，控件新增项仍须落到真实物理列。
-        var publishedFields = exactNonRedundant ? RelationStorageColumns.Expand(target,
+        var publishedFields = nonRedundant ? RelationStorageColumns.Expand(target,
             catalog.ConfigColumns.Where(column => column.ConfigTableId == target.Id)).Select(column => column.ColumnName) : fields;
         var published = FixedConditionPlan.Compile(page.WhereSql, publishedFields);
+        var physicalParent = nonRedundant && !exactNonRedundant &&
+            GlobalMultipleRelationTarget.NonRedundantPhysicalParent(catalog, target, page, published, checkbox: true) is not null;
+        if (nonRedundant && !exactNonRedundant && !physicalParent) return null;
         // 精确字典仍须具备已发布的固定、项目、账号或父键范围，角色值只在请求时解析。
-        if (!GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true, allowExact: true) &&
+        if (!physicalParent && !GlobalMultipleRelationTarget.IsProjectPage(target, page, published, checkbox: true, allowExact: true) &&
             !GlobalMultipleRelationTarget.IsStoredAccountPage(target, page, published, checkbox: true) &&
             !GlobalMultipleRelationTarget.IsStoredExactMultiAccountPage(target, page, published, checkbox: true) &&
             !GlobalMultipleRelationTarget.IsNonRedundantAccountPage(target, page, published, checkbox: true, allowExact: true) &&

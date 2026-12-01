@@ -121,6 +121,21 @@ public static class GlobalMultipleRelationTarget
         condition.Terms.All(term=>term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable)||
             IsParentScope(term)||IsAccountScope(term));
 
+    /// <summary>普通非冗余字典只接受实际发布的物理父级。来源键由各调用入口独立核对。</summary>
+    internal static MultiTargetParentScope? NonRedundantPhysicalParent(MetadataCatalog catalog,TableMetadata table,
+        PageMetadata page,FixedConditionPlan condition,bool checkbox)
+    {
+        if(table.IsRongyu!=0||!IsPublishedMultiPage(table,page,checkbox)||
+            !(UsesProjectAndParent(condition)||GlobalCrossTableTarget.UsesOnlyParentVariables(condition)||UsesAccountAndParent(condition)))
+            return null;
+        var declared=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
+        if(condition.Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(table,declared,field)||
+            CascadeTreeStorageColumns.IsLogicalNameField(table,declared,field)))
+            return null;
+        return MultiTargetParentScope.CompileGlobalPage(catalog,table,condition,checkbox) is {Logical:false} parent&&
+            parent.AdditionalTargets.All(scope=>!scope.Logical)?parent:null;
+    }
+
     /// <summary>无父级的原单选可同时声明项目和受支持的账号等值，固定常量继续保留。</summary>
     internal static bool UsesSingleProjectVariables(FixedConditionPlan condition)=>
         condition.Terms.Any(IsProjectScope)&&condition.Terms.All(term=>IsFixedOrProject(term)||IsAccountScope(term));
@@ -288,7 +303,7 @@ public static class GlobalMultipleRelationTarget
         {
             var sourceParent=checkbox
                 ?sourcePage is null?parent.CheckboxSource(catalog,owner,foreign):
-                    parent.CheckboxSource(catalog,owner,foreign,sourcePage,allowFormParent:exactPage)
+                    parent.CheckboxSource(catalog,owner,foreign,sourcePage,allowFormParent:true)
                 :sourcePage is null?parent.Source(catalog,owner,foreign):parent.Source(catalog,owner,foreign,sourcePage);
             // 多个来源物理键须经同一发布父页校验，原单父字段继续沿用已证明的持久键。
             physicalParentPage=sourceParent.LogicalPages.Count==0&&(sourceParent.AdditionalColumns.Count==0||parent.Global);
@@ -310,7 +325,7 @@ public static class GlobalMultipleRelationTarget
                 throw new NotSupportedException("全局多值来源必须绑定受支持的已发布字典页。");
             GlobalDerivedRelationSource.RequireTable(catalog,owner);
         }
-        if(cached&&checkbox&&(projectPage||physicalParentPage&&exactPage||storedParent is not null||storedExact&&(storedStatic||storedAccount)||
+        if(cached&&checkbox&&(projectPage||physicalParentPage||storedParent is not null||storedExact&&(storedStatic||storedAccount)||
             cachedNonRedundantExact&&(storedStatic||nonRedundantAccountPage||logicalProjectParentPage)||
             GlobalCrossTableTarget.Declared(owner)&&(storedStatic||nonRedundantAccountPage))&&
             !checkboxDefinition!.IsCoveredByStaticPage(condition,expanded.Select(column=>column.ColumnName))&&

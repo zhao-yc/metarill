@@ -361,6 +361,7 @@ public static partial class MySqlNonRedundantReadCompiler
             IsProjectFixedMultiPage(catalog,target,selectedPage,checkboxAccount:checkbox,allowStoredTextParent:true);
         var storedParent=selectedPage is null?null:GlobalCrossTableTarget.StoredMultiParent(catalog,target,selectedPage,checkbox,allowExact:true);
         var parent=cacheOwner is null||selectedPage is null?null:MultiParent(catalog,selectedPage,checkbox);
+        var physicalGlobalCheckbox=IsPublishedGlobalCheckboxPhysicalParent(catalog,target,selectedPage,parent,checkbox);
         MultiSourceParent? source=null;
         if(parent is not null)
         {
@@ -370,7 +371,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 !GlobalCrossTableTarget.Declared(cacheOwner!.Table)&&
                 MultiTargetParentScope.CompileProjectCheckboxPhysicalPage(catalog,target,selectedPage!) is not null;
             source=sharedCheckbox||checkbox&&(projectFixedScope||storedParent is not null)||
-                IsExactGlobalCheckboxPhysicalParent(target,selectedPage,parent,checkbox)
+                physicalGlobalCheckbox
                 ?parent.CheckboxSource(catalog,cacheOwner!.Table,publishedRelation,
                 allowProjectPhysicalColumns:projectFixedScope||physicalCheckbox):
                 parent.Source(catalog,cacheOwner!.Table,publishedRelation);
@@ -383,7 +384,7 @@ public static partial class MySqlNonRedundantReadCompiler
             SelectedMultiPage=selectedPage,
             AllowsExactMultiSelection=relation?.ControlKind=="MultiSelectPage",
             AllowsStoredExactCheckbox=relation?.ControlKind=="MultiCheckBoxDatabase",
-            AllowLiteralMultiScope=sharedCheckbox||projectFixedScope||
+            AllowLiteralMultiScope=sharedCheckbox||projectFixedScope||physicalGlobalCheckbox||
                 selectedPage is not null&&(checkbox
                     ?target.IsRongyu==0&&cacheOwner is not null&&GlobalCrossTableTarget.DeclaresExactPage(target,selectedPage)
                     :GlobalCrossTableTarget.DeclaresExactMulti(target,selectedPage)),

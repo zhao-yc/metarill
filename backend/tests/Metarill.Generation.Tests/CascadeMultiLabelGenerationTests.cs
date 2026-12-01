@@ -450,6 +450,19 @@ public sealed class CascadeMultiLabelGenerationTests
             projectParentScope:true,storedDictionary:true,formParent:globalParent,
             compoundTargetParent:globalParent?"physical":null,alternateCheckboxName:true,checkboxConditions:true);
 
+    /// <summary>普通非冗余全局字典的物理父键与控件固定筛选和同行条件共同参与名称计算。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,false)]
+    [InlineData(0,true)]
+    [InlineData(1,true)]
+    public Task Nonredundant_global_checkbox_combines_parent_and_control_conditions(int mode,bool globalParent)=>
+        CompileCascadeLabel("MultiCheckBoxDatabase",mode,selfTree:false,indirect:false,selectedPage:true,physical:true,globalRowProject:true,
+            parent:true,globalParent:globalParent,parentWithoutProject:globalParent,parentAccount:globalParent&&mode==1,
+            globalBusinessSource:true,ordinaryBusinessSource:!globalParent,onlyParent:true,literalParent:true,
+            projectParentScope:true,formParent:globalParent,compoundTargetParent:globalParent?"physical":null,
+            alternateCheckboxName:true,checkboxConditions:true);
+
     /// <summary>普通项目来源与有行项目的全局来源共用显式项目和真实父范围。</summary>
     [Theory]
     [InlineData("MultiSelectPage",0,false,false,false)]
@@ -1089,7 +1102,8 @@ public sealed class CascadeMultiLabelGenerationTests
             if(formParent)
             {
                 var field=new PageColumnMetadata{Id="901914",ConfigColumnId="914",ConfigPageId="901",IsEdit=1,IsShow=1};
-                if(storedDictionary||exactGlobalPhysicalCheckbox)field.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+                if(storedDictionary||exactGlobalPhysicalCheckbox||checkboxConditions)
+                    field.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
                 catalog.ConfigPageColumns.Add(field);
             }
             else catalog.ConfigPages.Single(page=>page.Id=="901").WhereSql+=" AND source_scope_id=@parentId";
@@ -2235,7 +2249,11 @@ public sealed class CascadeMultiLabelGenerationTests
                     return Assert.IsType<string>(read.GetType().GetProperty("Scope",instancePlan)!.GetValue(read));
                 }
                 var scope=Scope(alternate);
-                Assert.Equal(Scope(primary),scope);
+                // 当前读标记由实际页面用途决定，目标范围仍须逐项相同。
+                if(checkboxConditions&&!storedDictionary)
+                    Assert.Equal(Scope(primary).Replace(" /*metarill:nested-current*/","",StringComparison.Ordinal),
+                        scope.Replace(" /*metarill:nested-current*/","",StringComparison.Ordinal));
+                else Assert.Equal(Scope(primary),scope);
                 if(exactGlobalPhysicalDictionary&&!onlyParent)
                 {
                     var storeActor=new RuntimeActor(7,"合成账号",false,catalog.YzProjectId,"5");
@@ -2294,7 +2312,8 @@ public sealed class CascadeMultiLabelGenerationTests
                         var column=table.Columns.Single(item=>item.Source.Id=="95");
                         var rejected=DatabaseCheckboxCompilation.Resolve(model,table,page,column);
                         Assert.Null(rejected.Definition);
-                        Assert.Contains(storedDictionary&&globalRowProject is not null&&!exact?"表级复选附加条件":"实际发布字典页覆盖",rejected.Reason);
+                        Assert.Contains((storedDictionary||checkboxConditions)&&globalRowProject is not null&&!exact
+                            ?"表级复选附加条件":"实际发布字典页覆盖",rejected.Reason);
                     }
                     finally{config.Extra["controlDetail"]=original;}
                 }

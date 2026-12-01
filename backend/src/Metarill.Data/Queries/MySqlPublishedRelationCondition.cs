@@ -36,16 +36,17 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var original=global?.Name??catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&column.ColumnName==baseline.NameField);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var exactNonRedundant=global is {UsesNonRedundantExactCheckboxPage:true};
-        bool PublishedText(ColumnMetadata label)=>exactNonRedundant
+        var nonRedundantPhysicalParent=global is {UsesNonRedundantPhysicalParentPage:true};
+        bool PublishedText(ColumnMetadata label)=>exactNonRedundant||nonRedundantPhysicalParent
             ?GlobalMultipleRelationTarget.IsPublishedCheckboxText(catalog,target,label,page)
             :label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
                 MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label));
         // 固定页的联接条件已由实际字典页证明，可参与控件条件覆盖核对。
         var fields=storage.PhysicalColumns.Select(column=>column.ColumnName)
-            .Concat(exactNonRedundant?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page):[])
+            .Concat(exactNonRedundant||nonRedundantPhysicalParent?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page):[])
             .ToArray();
         var storedAccount=global is {UsesStoredAccountPage:true,UsesStoredExactCheckboxPage:false}&&sourceParentId is null;
-        var storedStatic=exactNonRedundant||global is {UsesProjectPage:true} or {UsesStoredPhysicalParentPage:true}||
+        var storedStatic=exactNonRedundant||nonRedundantPhysicalParent||global is {UsesProjectPage:true} or {UsesStoredPhysicalParentPage:true}||
             global is {UsesStoredExactCheckboxPage:true}&&(global.UsesStoredAccountPage||global.UsesStoredStaticPage)||
             GlobalCrossTableTarget.Declared(source)&&global is {UsesStoredStaticPage:true} or {UsesNonRedundantAccountPage:true};
         var staticCondition=storedStatic?FixedConditionPlan.Compile(page.WhereSql,fields):null;

@@ -29,8 +29,8 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     internal bool SharedLogicalParentScope { get; init; }
     internal bool HasStoredIdentityScope { get; init; }
     internal bool HasStoredExactScope { get; init; }
-    // 非冗余精确字典的物理父范围已经按实际发布字段和来源父键证明。
-    internal bool HasExactPhysicalParentScope { get; init; }
+    // 非冗余全局字典的物理父范围已经按实际发布字段和来源父键证明。
+    internal bool HasNonRedundantGlobalPhysicalParentScope { get; init; }
     /// <summary>全称和简称使用实际发布的冗余字典项目及物理父范围。</summary>
     internal bool HasStoredGlobalParentScope => LogicalTargetPage is {} page&&
         FixedPageConditionCompilation.HasStoredGlobalMultiParentScope(Target,page);
@@ -42,7 +42,7 @@ internal sealed record DatabaseCheckboxModel(ColumnModel Source,TableModel Targe
     /// <summary>原列表勾选的加载和冗余数组匹配共用同一候选范围证明。</summary>
     internal bool SupportsRedundantArrayFilter =>
         FormParentField is not null || SharedLogicalParentScope || HasStoredIdentityScope || HasStoredStaticScope ||
-        HasProjectStoredScope || HasStoredGlobalParentScope || HasExactPhysicalParentScope || ProjectFormScope || SharedTextParent is not null;
+        HasProjectStoredScope || HasStoredGlobalParentScope || HasNonRedundantGlobalPhysicalParentScope || ProjectFormScope || SharedTextParent is not null;
     internal ExactDataManageModel? ExactTarget { get; init; }
     internal IReadOnlyList<(CrossTableReadModel Read,int Index)> LogicalSourcePaths { get; init; } = [];
     internal bool LogicalSourceParent => LogicalSourcePaths.Count>0;
@@ -193,7 +193,7 @@ internal static class DatabaseCheckboxCompilation
             var namePage=target.Pages.SingleOrDefault(candidate=>candidate.Source.Id==explicitPage);
             if(functionForm&&explicitPage.Length>0&&namePage is null)return Gap("功能表复选的显式目标页未在实际目标表发布。");
             var exactTarget=namePage is null?null:ExactDataManageCompilation.Resolve(model,target,namePage);
-            var exactPhysicalParent=scopedGlobalParentPage&&exactTarget is not null&&target.Source.IsRongyu==0;
+            var nonRedundantGlobalPhysicalParent=scopedGlobalParentPage&&target.Source.IsRongyu==0;
             var fixedPage=baseline.PageId.Length>0?baseline.PageId:linkedPage;
             bool UsesProjectStoredScope(PageModel candidate)=>!functionForm&&
                 Metarill.Data.Queries.NonRedundantReads.IsProjectStoredCheckboxPage(model.Catalog,target.Source,candidate.Source);
@@ -294,7 +294,7 @@ internal static class DatabaseCheckboxCompilation
             if(globalConditions is not null)
                 whereSql=globalConditions;
             else if((storedProjectPage||storedStaticPage||storedExactPage||scopedGlobalAccountPage||
-                scopedGlobalParentPage&&(target.Source.IsRongyu==1||scopedGlobalExactPage))&&table.Source.IsRongyu==1)
+                scopedGlobalParentPage)&&table.Source.IsRongyu==1)
             {
                 var fields=target.Columns.Select(column=>column.Source.ColumnName).ToArray();
                 var publishedCondition=FixedConditionPlan.Compile(publishedGlobalPage!.Source.WhereSql,fields);
@@ -512,10 +512,10 @@ internal static class DatabaseCheckboxCompilation
                 var binding=(storedGlobalParent??(target.IsGlobal
                     ?MultiTargetParentScope.CompileGlobalPage(model.Catalog,target.Source,syntax,checkbox:true)
                     :MultiTargetParentScope.CompileCheckboxPage(model.Catalog,target.Source,syntax,allowGlobalParent:true)))!;
-                // 保留实际来源页的父参数。无父路由的精确物理字典从已开放的表单外键取得父值。
-                var usesFormParent=sharedLogicalParentScope||storedGlobalParent is not null||exactPhysicalParent;
+                // 保留实际来源页的父参数。无父路由的物理字典从已开放的表单外键取得父值。
+                var usesFormParent=sharedLogicalParentScope||storedGlobalParent is not null||nonRedundantGlobalPhysicalParent;
                 var owner=globalPageOverride?binding.CheckboxSource(model.Catalog,table.Source,source.Source,page.Source,
-                    allowFormParent:exactPhysicalParent||storedGlobalParent is not null):
+                    allowFormParent:nonRedundantGlobalPhysicalParent||storedGlobalParent is not null):
                     usesFormParent?binding.CheckboxSource(model.Catalog,table.Source,source.Source):
                     pageRead?binding.Source(model.Catalog,table.Source,source.Source,page.Source):
                     binding.Source(model.Catalog,table.Source,source.Source);
@@ -604,7 +604,7 @@ internal static class DatabaseCheckboxCompilation
                 SharedLogicalParentScope=sharedLogicalParentScope,
                 HasStoredIdentityScope=storedIdentityPage,
                 HasStoredExactScope=storedExactPage||table.Source.IsRongyu==1&&scopedGlobalExactPage,
-                HasExactPhysicalParentScope=exactPhysicalParent,
+                HasNonRedundantGlobalPhysicalParentScope=nonRedundantGlobalPhysicalParent,
                 HasStoredStaticScope=storedStaticPage,
                 HasProjectStoredScope=projectStoredScope,
                 CompoundPhysicalSource=ordinaryCompoundSource||compoundPublishedSource&&!logicalSource||
@@ -655,7 +655,7 @@ internal static class DatabaseCheckboxCompilation
     private static bool CanSharePhysicalNames(DatabaseCheckboxModel definition)
     {
         // 精确权限由每次请求绑定。副本范围必须能用实际来源行重算。
-        var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasExactPhysicalParentScope;
+        var fixedPhysicalParent=definition.HasStoredGlobalParentScope||definition.HasNonRedundantGlobalPhysicalParentScope;
         if(definition.Name.Type!="string?"||definition.ExactTarget is not null&&
             !fixedPhysicalParent&&!definition.HasStoredExactScope||
             definition.Conditions is not null&&!definition.HasStoredIdentityScope&&!definition.HasStoredStaticScope&&
