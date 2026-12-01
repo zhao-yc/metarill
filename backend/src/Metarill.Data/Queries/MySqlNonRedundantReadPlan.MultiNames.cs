@@ -71,9 +71,14 @@ public static partial class MySqlNonRedundantReadCompiler
                 PageMetadata? defaultGlobalPage=null;
                 if(binding.ApplyControlScope)
                 {
+                    var fields=columns[target.Id].Keys;
+                    // 实际字典已求值的联接条件不再由来源行的物理投影重复执行。
                     var where=selected is null?definition.WhereSql:
-                        definition.AdditionalStoredGlobalConditions(catalog,target,selected)??definition.WhereSql;
-                    control=FixedConditionPlan.Compile(where,columns[target.Id].Keys);
+                        definition.AdditionalStoredGlobalConditions(catalog,target,selected)??
+                        (binding.ApplyPageScope&&IsProjectFixedMultiPage(catalog,target,selected,checkboxAccount:true)&&
+                            ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,selected).Count>0
+                            ?definition.AdditionalProjectConditions(selected.WhereSql,fields):definition.WhereSql);
+                    control=FixedConditionPlan.Compile(where,fields);
                     if(control.Terms.Count==0)
                         throw new InvalidOperationException("复选名称读取缺少实际发布的附加条件。");
                 }

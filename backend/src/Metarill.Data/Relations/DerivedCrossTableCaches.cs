@@ -108,7 +108,7 @@ public static class DerivedCrossTableCaches
     {
         var referenced=new HashSet<string>(StringComparer.Ordinal);
         var byTable=definitions.Where(definition=>definition.ScopedSinglePageId is not null||HasStoredMultiTextParent(definition)||
-            HasJoinedCheckboxName(definition)||HasJoinedCascadeName(definition))
+            HasJoinedCheckboxPath(definition)||HasJoinedCascadeName(definition))
             .GroupBy(definition=>definition.SourceTableId);
         foreach(var group in byTable)
         {
@@ -138,12 +138,15 @@ public static class DerivedCrossTableCaches
             return label is not null&&MetadataStoragePolicy.ForTable(catalog,target).Kind(label)==MetadataFieldStorage.Join;
         }
 
-        bool HasJoinedCheckboxName(RelationCacheDefinition definition)
+        bool HasJoinedCheckboxPath(RelationCacheDefinition definition)
         {
             if(!definition.Multiple||definition.CheckboxTargetPageId is null)return false;
             var target=catalog.ConfigTables.Single(table=>table.Id==definition.TargetTableId);
             var label=catalog.ConfigColumns.SingleOrDefault(column=>column.Id==definition.ValueColumnId);
-            return label is not null&&MultiNameStorageColumns.IsDerivedCheckboxText(target,MetadataStoragePolicy.ForTable(catalog,target),label);
+            var page=catalog.ConfigPages.SingleOrDefault(page=>page.Id==definition.CheckboxTargetPageId&&page.ConfigTableId==target.Id);
+            // 即使显示字段是物理列，候选的联接终点仍参与改名传播。
+            return label is not null&&MultiNameStorageColumns.IsDerivedCheckboxText(target,MetadataStoragePolicy.ForTable(catalog,target),label)||
+                page is not null&&ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,page).Count>0;
         }
     }
 

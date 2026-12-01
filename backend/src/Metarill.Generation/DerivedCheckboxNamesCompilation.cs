@@ -39,11 +39,12 @@ internal static class DerivedCheckboxNamesCompilation
             var cache=new Metarill.Data.Relations.RelationCacheDefinition(owner.Source.Id,def.Source.Source.Id,
                 def.Target.Source.Id,def.Name.Source.Id,nameCache.Source.Id,true)
             {
-                CheckboxTargetPageId=def.SharedLogicalParentScope||def.SharedDerivedPageScope||def.ProjectFormScope||
+                CheckboxTargetPageId=def.SharedLogicalParentScope||def.SharedDerivedPageScope||def.ProjectFormScope||def.HasProjectJoinedScope||
                     (def.HasStoredGlobalParentScope||def.HasStoredExactScope||def.HasNonRedundantGlobalPhysicalParentScope||
                      def.HasNonRedundantGlobalFixedScope)&&
                     def.UsesNameOverride?ScopedCheckboxPage(def).Source.Id:null,
-                CheckboxSourceParentId=def.SharedDerivedPageScope||def.ProjectFormScope?DatabaseCheckboxCompilation.FixedCacheParent(def):null
+                CheckboxSourceParentId=def.SharedDerivedPageScope||def.ProjectFormScope||def.HasProjectJoinedScope
+                    ?DatabaseCheckboxCompilation.FixedCacheParent(def):null
             };
             // 无父级的固定常量页沿用原物理传播，具有持久父级的副本统一验证实际父范围。
             if(def.SharedDerivedPageScope&&!def.SharedPublishedScope&&!def.ProjectFormScope&&cache.CheckboxSourceParentId is null&&
@@ -148,7 +149,7 @@ internal static class DerivedCheckboxNamesCompilation
 
     /// <summary>文本父键与精确权限共用目标候选计划，由同一查询核对父键与当前角色匹配值。</summary>
     internal static bool UsesScopedCheckboxLabel(GenerationModel model,DatabaseCheckboxModel def)=>
-        def.HasStoredGlobalParentScope||
+        def.HasStoredGlobalParentScope||def.HasProjectJoinedScope||
         !UsesGlobalExactPage(def)&&(UsesPublishedGlobalScope(def)||def.GlobalRealtimeNameOverride||def.SharedDerivedPageScope||def.SharedLogicalParentScope||def.ProjectFormScope||
             def.RealtimeLogicalParentScope||def.CompoundTargetParents||
             def is {SharedTextParent:not null,LogicalTargetPage:not null,ExactTarget:not null}||

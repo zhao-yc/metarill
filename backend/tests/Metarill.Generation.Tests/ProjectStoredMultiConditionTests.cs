@@ -11,6 +11,18 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class ProjectStoredMultiConditionTests
 {
+    /// <summary>实际联接字段同时限定原候选、Excel、回显和名称回填。</summary>
+    [Theory]
+    [InlineData(0, false, "")]
+    [InlineData(1, false, "")]
+    [InlineData(0, true, "route")]
+    [InlineData(1, true, "route")]
+    [InlineData(0, true, "form")]
+    [InlineData(1, true, "form")]
+    public Task Project_nonredundant_checkbox_uses_published_join_scope(int mode, bool account, string parentScope) =>
+        Project_array_uses_the_published_stored_name_filter(mode, checkbox: true, account,
+            storedFilter: true, parentScope, controlForm: true, targetStorage: 0);
+
     /// <summary>发布页的已存名称副本同时限定候选、Excel 路径校验和回显，冗余回填取实际来源行。</summary>
     [Theory]
     [InlineData(0, false, false)]
@@ -53,7 +65,10 @@ public sealed class ProjectStoredMultiConditionTests
         var catalog = Catalog(mode, checkbox, account, storedFilter, parentScope, controlForm, targetStorage);
         var target = catalog.ConfigTables.Single(table => table.Id == "3");
         var dictionary = catalog.ConfigPages.Single(page => page.Id == "301");
-        if (storedFilter)
+        var joinedFilter = targetStorage == 0 && storedFilter;
+        if (joinedFilter)
+            Assert.Contains("company_name", ProjectScopedSingleRelationTarget.JoinedPageFields(catalog, target, dictionary));
+        else if (storedFilter)
             Assert.Contains("company_name", GlobalPhysicalRelationValue.StoredPageConditionFields(catalog, target, dictionary));
         var conditionField = storedFilter ? "company_name" : "status";
         Assert.True(checkbox
@@ -92,7 +107,8 @@ public sealed class ProjectStoredMultiConditionTests
             Assert.Contains("Export201Async", code);
             if (checkbox)
             {
-                Assert.Contains(account ? "CheckboxTargetCondition201_25.BindAccount(actor)" :
+                Assert.Contains(joinedFilter ? "DerivedCheckboxPlan201_25.BindAccount(actor)" :
+                    account ? "CheckboxTargetCondition201_25.BindAccount(actor)" :
                     "CheckboxTargetCondition201_25.ApplyConstants", code);
                 Assert.Contains("CheckboxOptions201_25Async", code);
                 Assert.Contains("ValidateCheckbox201_25Async", code);
@@ -134,16 +150,33 @@ public sealed class ProjectStoredMultiConditionTests
                     item.GetType().GetProperty("TargetTable")!.GetValue(item) as string == target.TableName &&
                     Assert.IsAssignableFrom<IReadOnlyDictionary<string, IReadOnlySet<string>>>(
                         item.GetType().GetProperty("Outputs")!.GetValue(item)).TryGetValue(output, out var fields) &&
-                    fields.Contains(conditionField) && (parentScope.Length == 0 || fields.Contains("parent_id")) &&
+                    fields.Contains(joinedFilter ? "company_id" : conditionField) &&
+                    (parentScope.Length == 0 || fields.Contains("parent_id")) &&
                     (parentScope != "compound" || fields.Contains("review_parent_id")) &&
                     (!controlForm || fields.Contains("segment")));
+                if (joinedFilter)
+                {
+                    Assert.Contains("project_stored_multi_company", maintenance.MixedTargets);
+                    Assert.Contains(reverse.Cast<object>(), item =>
+                        item.GetType().GetProperty("TargetTable")!.GetValue(item) as string == "project_stored_multi_company" &&
+                        Assert.IsAssignableFrom<IReadOnlyDictionary<string, IReadOnlySet<string>>>(
+                            item.GetType().GetProperty("Outputs")!.GetValue(item)).TryGetValue(output, out var fields) &&
+                        fields.Contains("name"));
+                }
                 if (controlForm)
                     Assert.Contains("segment", Assert.IsAssignableFrom<IReadOnlyList<string>>(
                         mysql.GetType().GetProperty("SourceDependencies", hidden)!.GetValue(mysql)));
             }
             var sql = Assert.IsType<string>(mysql.GetType().GetMethod("Expression", hidden)!.Invoke(mysql, [output]));
             Assert.Contains("multi_value.`yz_project_id`=@project_scope_number", sql);
-            Assert.Contains(storedFilter ? "multi_value.`company_name` LIKE" : "multi_value.`status`=@", sql);
+            if (joinedFilter)
+            {
+                Assert.Contains("`project_stored_multi_company`", sql);
+                Assert.Contains("LIKE @", sql);
+                Assert.DoesNotContain("multi_value.`company_name`", sql);
+            }
+            else
+                Assert.Contains(storedFilter ? "multi_value.`company_name` LIKE" : "multi_value.`status`=@", sql);
             Assert.DoesNotContain("可见%", sql);
             if (controlForm)
             {
@@ -166,7 +199,8 @@ public sealed class ProjectStoredMultiConditionTests
                     {
                         // 冗余 Excel 继续使用 ID。整行合并后以实际实体父字段做当前读校验。
                         Assert.Contains("DatabaseCheckboxValue.ProjectIds(DatabaseCheckboxValue.ReadWrite(cell))", code);
-                        Assert.Contains("CheckboxScope201_25Async(entity.ParentId?.ToString(CultureInfo.InvariantCulture),actor", code);
+                        Assert.Contains((joinedFilter ? "DerivedCheckboxRows" : "CheckboxScope") +
+                            "201_25Async(entity.ParentId?.ToString(CultureInfo.InvariantCulture),actor", code);
                         Assert.Contains("RecordMutationOperation.Import", code);
                     }
                 }

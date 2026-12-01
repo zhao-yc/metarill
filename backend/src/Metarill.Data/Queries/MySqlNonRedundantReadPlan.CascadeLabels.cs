@@ -265,7 +265,7 @@ public static partial class MySqlNonRedundantReadCompiler
             page.ConfigTableId!=table.Id||page.WhereSql.Length==0||
             (checkboxAccount?pageType is not("" or "0" or "1" or "2"):pageType!="2"))return false;
         var exact=page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString();
-        // 普通非冗余复选只使用已发布的物理条件。精确目标继续采用原专用证明。
+        // 精确目标继续采用原专用证明，普通复选可使用实际发布的单值联接条件。
         if(checkboxAccount&&table.IsRongyu==0&&!exactCompoundGlobalParent&&exact.Length>0)return false;
         if(exactCompoundGlobalParent&&(exact.Length==0||!checkboxAccount&&table.IsRongyu!=1))
             return false;
@@ -286,10 +286,13 @@ public static partial class MySqlNonRedundantReadCompiler
             MultiTargetParentScope.IsParameter(value.Text))).ToArray();
         // 字面条件可读取已证明的物理名称副本，父键和账号仍由各自的归属列校验。
         var storedFilters=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
+        var joinedFilters=checkboxAccount&&table.IsRongyu==0&&exact.Length==0
+            ?ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,table,page):null;
         if(!syntax.Terms.Any(term=>!GlobalMultipleRelationTarget.IsProjectScope(term))||
             syntax.Terms.Any(term=>!GlobalMultipleRelationTarget.IsProjectScope(term)&&!parents.Contains(term)&&
                 term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable)&&!IsStoredAccount(term))||
-            syntax.Fields.Any(field=>!storedFilters.Contains(field)&&!storage.PhysicalColumns.Any(column=>column.ColumnName==field&&
+            syntax.Fields.Any(field=>!storedFilters.Contains(field)&&joinedFilters?.Contains(field)!=true&&
+                !storage.PhysicalColumns.Any(column=>column.ColumnName==field&&
                 GlobalPhysicalRelationValue.IsScalar(storage,table,column))||
                 CrossTableStorageColumns.IsLogicalPathField(table,catalog.ConfigColumns,field)||
                 checkboxAccount&&table.IsRongyu==0&&

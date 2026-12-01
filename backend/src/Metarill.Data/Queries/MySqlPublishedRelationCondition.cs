@@ -44,8 +44,10 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             :label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
                 MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label));
         // 固定页的联接条件已由实际字典页证明，可参与控件条件覆盖核对。
+        var projectJoins=global is null?ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,page):null;
         var fields=storage.PhysicalColumns.Select(column=>column.ColumnName)
             .Concat(exactNonRedundant||nonRedundantPublishedScope?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,page):[])
+            .Concat(projectJoins is null?[]:projectJoins)
             .ToArray();
         var storedAccount=global is {UsesStoredAccountPage:true,UsesStoredExactCheckboxPage:false}&&sourceParentId is null;
         var storedStatic=exactNonRedundant||nonRedundantPublishedScope||global is {UsesProjectPage:true} or {UsesStoredPhysicalParentPage:true}||
@@ -87,7 +89,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             (definition.TableId.Length==0||definition.TableId==target.Id)&&
             (definition.Table.Length==0||definition.Table==target.TableName)&&
             (definition.PageId.Length==0||definition.PageId==pageId);
-        if((ordinaryForm is not null||globalConditions is not null)&&overrides.Any(definition=>!SameRange(definition)))
+        if((ordinaryForm is not null||globalConditions is not null||projectFixedScope&&projectJoins?.Count>0)&&
+            overrides.Any(definition=>!SameRange(definition)))
             throw new InvalidOperationException("复选名称副本各来源页须使用同一附加条件。");
         if(value.Id==original.Id)return page;
         if(!CheckboxLabelPublished(catalog,pageId,value.Id)||
@@ -113,7 +116,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
     {
         var page=RequireProjectCheckboxPage(catalog,source,relation,target,pageId);
         var fields=MetadataStoragePolicy.ForTable(catalog,target).PhysicalColumns;
-        var syntax=FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName));
+        var syntax=FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName)
+            .Concat(ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,page)));
         var projectStoredScope=MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
         var parent=projectStoredScope
             ?MultiTargetParentScope.CompileCheckboxPage(catalog,target,syntax,allowGlobalParent:true,allowStoredPhysicalParents:true)

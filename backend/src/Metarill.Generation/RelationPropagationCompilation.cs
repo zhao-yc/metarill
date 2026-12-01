@@ -239,7 +239,7 @@ internal static class RelationPropagationCompilation
             {
                 if(shared&&!fields.Add((page.Source.Id,definition.ForeignColumnId)))continue;
                 var checkbox=DatabaseCheckboxCompilation.Resolve(model,source,page,relation,forService:true).Definition;
-                if(checkbox is {ProjectFormScope:true,Conditions:{} condition})
+                if(checkbox is {Conditions:{} condition}&&(checkbox.ProjectFormScope||checkbox.HasProjectJoinedScope))
                     fields.UnionWith(condition.Forms.Select(binding=>(page.Source.Id,binding.Column.Source.Id)));
                 if(!page.Scopes.Any(scope=>scope.Source=="parent")&&checkbox is {FormParentField:{} formParent}&&
                     (checkbox.HasProjectStoredScope||checkbox.HasStoredGlobalParentScope||checkbox.HasNonRedundantGlobalPhysicalParentScope||
