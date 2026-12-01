@@ -61,11 +61,11 @@ public sealed partial class MenuWorkbenchBusiness
             YzProjectName = SqlRowStore.Text(projectRow, "name"),
             ConfigMenus = await Read<MenuMetadata>("config_menu",
                 ["id", "yz_project_id", "yz_admin_type_id", "parent_menu_id", "name", "kind", "config_page_id", "config_custom_page_id",
-                 "navigate_url", "icon_name", "sort_no", "is_hidden", "is_show_count"]),
+                 "navigate_url", "icon_name", "sort_no", "is_hidden", "is_show_count", "visible_scheme"]),
             YzAdminTypes = await Read<AdminTypeMetadata>("yz_admin_type", ["id", "name"]),
             ConfigPages = await Read<PageMetadata>("config_page", ["id", "name", "config_table_id", "yz_admin_type_id"]),
-            ConfigTables = await Read<TableMetadata>("config_table", ["id", "name"]),
-            ConfigCustomPages = await Read<CustomPageMetadata>("config_custom_page", ["id", "name", "yz_admin_type_id"])
+            ConfigTables = await Read<TableMetadata>("config_table", ["id", "name", "table_name", "is_function_table"]),
+            ConfigCustomPages = await Read<CustomPageMetadata>("config_custom_page", ["id", "name", "yz_admin_type_id", "page_path"])
         };
         Validate(catalog);
         return catalog;

@@ -42,39 +42,117 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
         {m.Id,parentId=m.ParentMenuId,firstMenuId=root??m.Id,m.Kind,m.Name,m.SortNo,icon=m.IconName,hidden=m.IsHidden==1,targetPageId=m.ConfigPageId??m.ConfigCustomPageId??"",showCount=m.IsShowCount==1,m.VisibleScheme,children=Build(m.Id,root??m.Id)})).ToArray();
         return new {projectId,adminTypeId=admin,adminTypes=catalog.YzAdminTypes,revision=Revision(catalog),isV8=true,canWrite=true,capabilities=new{first=new{create=true,update=true,delete=true},second=new{create=true,update=true,delete=true}},tree=Build(null,null),targets=catalog.ConfigPages.Where(p=>p.YzAdminTypeId==admin).Select(p=>(object)new{id=p.Id,kind="GENERATED_PAGE",name=p.Name,route=Route(catalog,p),showCountSupported=true}).Concat(catalog.ConfigCustomPages.Where(p=>p.YzAdminTypeId==admin).Select(p=>(object)new{id=p.Id,kind="CUSTOM_PAGE",name=p.Name,route=CustomRoute(p),showCountSupported=false}))};
     }
-    public async Task<object> SaveAsync(MenuSaveRequest request,bool deleting=false,CancellationToken cancellationToken=default)
+    public Task<object> SaveAsync(MenuSaveRequest request,bool deleting=false,CancellationToken cancellationToken=default)
     {
-        var actor=authorization.RequireAdministrator();var gate=Gates.GetOrAdd(request.ProjectId,_=>new SemaphoreSlim(1,1));await gate.WaitAsync(cancellationToken);
-        try
+        var actor = authorization.RequireAdministrator();
+        return WithMenuProjectGateAsync(request.ProjectId, async () =>
         {
-            await store.Session.InTransactionAsync(async()=>
+            await store.Session.InTransactionAsync(async () =>
             {
-                // 锁项目行，让同项目菜单的不同进程写入也串行；随后重读并比较快照。
-                await store.ReadForUpdateAsync("yz_project",new Dictionary<string,object?>{{"id",long.Parse(request.ProjectId)}},cancellationToken);
-                var catalog=await metadata.LoadProjectAsync(request.ProjectId,cancellationToken);
-                if(request.Revision!=Revision(catalog))throw new InvalidOperationException("YZP_CONFLICT：菜单已变化，请刷新后重试。");
-                var current=string.IsNullOrEmpty(request.Id)?null:catalog.ConfigMenus.SingleOrDefault(m=>m.Id==request.Id)??throw new InvalidOperationException("菜单不存在。");
-                if(current is not null&&current.YzAdminTypeId!=request.AdminTypeId)throw new InvalidOperationException("不能跨后台修改菜单。");
-                if(deleting)
+                await LockMenuProjectAsync(long.Parse(request.ProjectId), cancellationToken);
+                var catalog = await metadata.LoadProjectAsync(request.ProjectId, cancellationToken);
+                if (request.Revision != Revision(catalog)) throw new InvalidOperationException("YZP_CONFLICT：菜单已变化，请刷新后重试。");
+                var current = string.IsNullOrEmpty(request.Id) ? null : catalog.ConfigMenus.SingleOrDefault(m => m.Id == request.Id)
+                    ?? throw new InvalidOperationException("菜单不存在。");
+                if (current is not null && current.YzAdminTypeId != request.AdminTypeId)
+                    throw new InvalidOperationException("不能跨后台修改菜单。");
+                if (deleting)
                 {
-                    if(current is null)throw new InvalidOperationException("菜单不存在。");
-                    if(catalog.ConfigMenus.Any(m=>m.ParentMenuId==current.Id))throw new InvalidOperationException("请先处理子菜单。");
-                    await store.UpdateAsync("config_menu",long.Parse(current.Id),new Dictionary<string,object?>{{"delete_no",BusinessCalendar.Now},{"update_manager_id",actor.AccountId}},cancellationToken);
+                    await DeleteMenuNodeAsync(catalog, current, actor, mcp: false, cancellationToken);
                     return true;
                 }
-                if(string.IsNullOrWhiteSpace(request.Name)||request.Name.Length>50)throw new InvalidOperationException("菜单名称需要1到50个字符。");
-                var kind=request.Kind=="FIRST_MENU"?"DIRECTORY":request.Kind;
-                if(kind is not ("DIRECTORY" or "GENERATED_PAGE" or "CUSTOM_PAGE"))throw new InvalidOperationException("菜单类型无效。");
-                var node=new MenuMetadata {Id=current?.Id??ids.NextId().ToString(),YzProjectId=request.ProjectId,YzAdminTypeId=request.AdminTypeId,Name=request.Name.Trim(),ParentMenuId=request.Kind=="FIRST_MENU"?null:request.ParentId,Kind=kind,ConfigPageId=kind=="GENERATED_PAGE"?request.TargetPageId:null,ConfigCustomPageId=kind=="CUSTOM_PAGE"?request.TargetPageId:null,SortNo=request.SortNo,IconName=request.Icon,IsHidden=request.Hidden?1:0,IsShowCount=request.ShowCount?1:0,Extra=[]};
-                catalog.ConfigMenus.RemoveAll(m=>m.Id==node.Id);catalog.ConfigMenus.Add(node);Validate(catalog);
-                var values=new Dictionary<string,object?>{{"id",long.Parse(node.Id)},{"yz_project_id",long.Parse(node.YzProjectId)},{"yz_admin_type_id",long.Parse(node.YzAdminTypeId)},{"name",node.Name},{"parent_menu_id",string.IsNullOrEmpty(node.ParentMenuId)?null:long.Parse(node.ParentMenuId)},{"kind",node.Kind},{"config_page_id",string.IsNullOrEmpty(node.ConfigPageId)?null:long.Parse(node.ConfigPageId)},{"config_custom_page_id",string.IsNullOrEmpty(node.ConfigCustomPageId)?null:long.Parse(node.ConfigCustomPageId)},{"sort_no",node.SortNo},{"icon_name",node.IconName},{"is_hidden",node.IsHidden},{"is_show_count",node.IsShowCount},{"visible_scheme",request.VisibleScheme},{"update_time",BusinessCalendar.Now},{"update_manager_id",actor.AccountId}};
-                if(current is null){values["insert_time"]=BusinessCalendar.Now;values["insert_manager_id"]=actor.AccountId;await store.InsertAsync("config_menu",values,cancellationToken);}else await store.UpdateAsync("config_menu",long.Parse(node.Id),values,cancellationToken);
+                var kind = request.Kind == "FIRST_MENU" ? "DIRECTORY" : request.Kind;
+                var node = new MenuMetadata
+                {
+                    Id = current?.Id ?? ids.NextId().ToString(), YzProjectId = request.ProjectId, YzAdminTypeId = request.AdminTypeId,
+                    Name = request.Name, ParentMenuId = request.Kind == "FIRST_MENU" ? null : request.ParentId, Kind = kind,
+                    ConfigPageId = kind == "GENERATED_PAGE" ? request.TargetPageId : null,
+                    ConfigCustomPageId = kind == "CUSTOM_PAGE" ? request.TargetPageId : null,
+                    SortNo = request.SortNo, IconName = request.Icon, IsHidden = request.Hidden ? 1 : 0,
+                    IsShowCount = request.ShowCount ? 1 : 0, VisibleScheme = request.VisibleScheme
+                };
+                await SaveMenuNodeAsync(catalog, current, node, actor, changedOnly: false, cancellationToken);
                 return true;
-            },cancellationToken);
-            return await SnapshotAsync(request.ProjectId,request.AdminTypeId,cancellationToken);
-        }
-        finally{gate.Release();}
+            }, cancellationToken);
+            return await SnapshotAsync(request.ProjectId, request.AdminTypeId, cancellationToken);
+        }, cancellationToken);
     }
+
+    /// <summary>同一进程内排队。同项目跨进程写入在事务内锁定真实项目行。</summary>
+    private static async Task<T> WithMenuProjectGateAsync<T>(string projectId, Func<Task<T>> action, CancellationToken token)
+    {
+        var gate = Gates.GetOrAdd(projectId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(token);
+        try { return await action(); }
+        finally { gate.Release(); }
+    }
+
+    private async Task LockMenuProjectAsync(long project, CancellationToken token)
+    {
+        var rows = await store.ReadProjectedForUpdateAsync("yz_project", ["id"], new Dictionary<string, object?> { ["id"] = project }, token);
+        if (rows.Count != 1) throw MappedMenuUnavailable();
+    }
+
+    /// <summary>两个入口执行同一树约束，已有后代必须显式处理。</summary>
+    private async Task DeleteMenuNodeAsync(MetadataCatalog catalog, MenuMetadata? current, RuntimeActor actor, bool mcp, CancellationToken token)
+    {
+        if (current is null) throw MenuRule("菜单不存在。", mcp);
+        if (catalog.ConfigMenus.Any(node => node.ParentMenuId == current.Id)) throw MenuRule("请先处理子菜单。", mcp);
+        var count = await store.UpdateAsync("config_menu", long.Parse(current.Id),
+            new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now, ["update_manager_id"] = actor.AccountId }, token);
+        if (count != 1 && mcp) throw new BusinessRuleException("菜单未删除，请重新读取。");
+    }
+
+    /// <summary>统一树校验和物理写入。原 MCP 补丁仅写实际变化的列，并继续沿用原菜单 ID。</summary>
+    private async Task SaveMenuNodeAsync(MetadataCatalog catalog, MenuMetadata? current, MenuMetadata node,
+        RuntimeActor actor, bool changedOnly, CancellationToken token)
+    {
+        if (!changedOnly || current is null || current.Name != node.Name)
+        {
+            if (string.IsNullOrWhiteSpace(node.Name) || node.Name.Length > 50) throw MenuRule("菜单名称需要1到50个字符。", changedOnly);
+            node.Name = node.Name.Trim();
+        }
+        if (node.Kind is not ("DIRECTORY" or "GENERATED_PAGE" or "CUSTOM_PAGE")) throw MenuRule("菜单类型无效。", changedOnly);
+        catalog.ConfigMenus.RemoveAll(menu => menu.Id == node.Id);
+        catalog.ConfigMenus.Add(node);
+        try { Validate(catalog); }
+        catch (InvalidOperationException error) when (changedOnly) { throw new BusinessRuleException(error.Message); }
+        var values = MenuValues(node);
+        if (changedOnly)
+        {
+            values["navigate_url"] = node.NavigateUrl;
+            if (current is not null)
+            {
+                var previous = MenuValues(current);
+                previous["navigate_url"] = current.NavigateUrl;
+                values = values.Where(pair => !Equals(pair.Value, previous[pair.Key])).ToDictionary();
+                if (values.Count == 0) return;
+            }
+        }
+        values["update_time"] = BusinessCalendar.Now;
+        values["update_manager_id"] = actor.AccountId;
+        if (current is null)
+        {
+            values["insert_time"] = BusinessCalendar.Now;
+            values["insert_manager_id"] = actor.AccountId;
+            await store.InsertAsync("config_menu", values, token);
+        }
+        else if (await store.UpdateAsync("config_menu", long.Parse(node.Id), values, token) != 1 && changedOnly)
+            throw new BusinessRuleException("菜单未更新，请重新读取。");
+    }
+
+    private static InvalidOperationException MenuRule(string message, bool mcp) =>
+        mcp ? new BusinessRuleException(message) : new InvalidOperationException(message);
+
+    private static Dictionary<string, object?> MenuValues(MenuMetadata node) => new()
+    {
+        ["id"] = long.Parse(node.Id), ["yz_project_id"] = long.Parse(node.YzProjectId), ["yz_admin_type_id"] = long.Parse(node.YzAdminTypeId),
+        ["name"] = node.Name, ["parent_menu_id"] = string.IsNullOrEmpty(node.ParentMenuId) ? null : long.Parse(node.ParentMenuId),
+        ["kind"] = node.Kind, ["config_page_id"] = string.IsNullOrEmpty(node.ConfigPageId) ? null : long.Parse(node.ConfigPageId),
+        ["config_custom_page_id"] = string.IsNullOrEmpty(node.ConfigCustomPageId) ? null : long.Parse(node.ConfigCustomPageId),
+        ["sort_no"] = node.SortNo, ["icon_name"] = node.IconName, ["is_hidden"] = node.IsHidden, ["is_show_count"] = node.IsShowCount,
+        ["visible_scheme"] = node.VisibleScheme
+    };
     /// <summary>原导航按登录账号所属后台读取，切换开发工作区只改变配置请求的数据范围。</summary>
     public async Task<object[]> NavigationAsync(CancellationToken cancellationToken = default)
     {

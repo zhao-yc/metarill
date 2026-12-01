@@ -170,7 +170,15 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                 ["deleteIndexConfig"] = (["indexId"], ["indexId"]),
                 ["createAdminType"] = (["projectId", "name", "userName", "password", "exactDataManageMatchField"], ["projectId", "name"]),
                 ["updateAdminType"] = (["adminTypeId", "name", "userName", "password", "exactDataManageMatchField"], ["adminTypeId"]),
-                ["deleteAdminType"] = (["adminTypeId"], ["adminTypeId"])
+                ["deleteAdminType"] = (["adminTypeId"], ["adminTypeId"]),
+                ["createFirstMenu"] = (["projectId", "name", "sortNo", "iconName", "adminTypeId"], ["projectId", "name"]),
+                ["updateFirstMenu"] = (["firstMenuId", "name", "sortNo", "iconName", "isHidden", "adminTypeId"], ["firstMenuId"]),
+                ["deleteFirstMenu"] = (["firstMenuId"], ["firstMenuId"]),
+                ["createSecondMenu"] = (["firstMenuId", "name", "sortNo", "configPageId", "configCustomPageId", "configTableId", "iconName", "projectId", "isShowCount"],
+                    ["firstMenuId", "name"]),
+                ["updateSecondMenu"] = (["secondMenuId", "firstMenuId", "name", "sortNo", "configPageId", "configCustomPageId", "iconName", "isShowCount"],
+                    ["secondMenuId"]),
+                ["deleteSecondMenu"] = (["secondMenuId"], ["secondMenuId"])
             };
             foreach (var (name, contract) in associationTools)
             {
@@ -180,7 +188,7 @@ public sealed class MetadataWorkbenchMcpRegistrationTests
                     .Select(property => property.Name).Order(StringComparer.Ordinal));
                 Assert.Equal(contract.Required.Order(StringComparer.Ordinal), tool.InputSchema.GetProperty("required").EnumerateArray()
                     .Select(item => item.GetString()).Order(StringComparer.Ordinal));
-                if (name is "deleteButton" or "deleteChildRelation" or "deleteIndexConfig" or "deleteAdminType")
+                if (name is "deleteButton" or "deleteChildRelation" or "deleteIndexConfig" or "deleteAdminType" or "deleteFirstMenu" or "deleteSecondMenu")
                     Assert.True(tool.Annotations?.DestructiveHint);
                 if (name == "saveIndexConfig")
                 {

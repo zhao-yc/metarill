@@ -26,7 +26,7 @@ using Xunit;
 namespace Metarill.Api.Tests;
 
 /// <summary>用实际平台物理元数据和只读驱动夹具执行配置工具，记录投影、项目参数与快照。</summary>
-public sealed class ConfigurationMetadataMcpTests
+public sealed partial class ConfigurationMetadataMcpTests
 {
     private const long Project = 9007199254740993L;
     private const long Table = 9007199254741001L;
@@ -385,7 +385,7 @@ public sealed class ConfigurationMetadataMcpTests
             ["yz_project"] = [Row(Project, Project, ("name", "合成项目"), ("yz_yzp_version_id", TemplateVersionCatalog.CurrentValue),
                 ("db_password", "合成数据库凭据")), Row(Project + 1, Project, ("name", "另一个可选项目")),
                 Row(Project + 2, Project, ("delete_no", "删除"))],
-            ["config_table"] = [Row(Table, Project, ("name", "合成表"), ("conn_string", "合成凭据")),
+            ["config_table"] = [Row(Table, Project, ("name", "合成表"), ("table_name", "fixture_table"), ("is_function_table", 0), ("conn_string", "合成凭据")),
                 Row(Table + 1, Project + 1, ("name", "异项目")), Row(Table + 2, Project, ("delete_no", "删除")),
                 Row(Table + 3, Project + 1)],
             ["config_column"] = [Row(Column, Project, ("config_table_id", Table), ("name", "合成字段"), ("column_name", "owner_id"),
@@ -410,6 +410,7 @@ public sealed class ConfigurationMetadataMcpTests
             ["config_index_column"] = [Row(Index + 2, Project, ("config_index_id", Index), ("config_column_id", Column),
                 ("column_name", "owner_id"), ("sort_no", 2), ("sort_direction", "ASC")),
                 Row(Index + 3, Project, ("config_index_id", Index), ("config_column_id", Column + 1), ("sort_no", 1), ("sort_direction", "DESC"))],
+            ["yz_role_permission"] = [],
             ["config_menu"] = [Row(Menu, Project, ("yz_admin_type_id", Admin), ("name", "根"), ("kind", "DIRECTORY")),
                 Row(Menu + 1, Project, ("yz_admin_type_id", Admin), ("name", "中间分组"), ("kind", "DIRECTORY"), ("parent_menu_id", Menu), ("sort_no", 1)),
                 Row(Menu + 2, Project, ("yz_admin_type_id", Admin), ("name", "标准页"), ("kind", "GENERATED_PAGE"),
@@ -420,6 +421,11 @@ public sealed class ConfigurationMetadataMcpTests
         };
 
         public int Reads { get; private set; }
+        public bool EnableMenuWrites { get; set; }
+        public List<(long Id, Dictionary<string, object?> Fields)> MenuWrites { get; } = [];
+        public void AddAdmin(long id) => rows["yz_admin_type"] = [..rows["yz_admin_type"], Row(id, Project, ("name", "另一后台"))];
+        public void AddMenuGrant(long menu) => rows["yz_role_permission"] = [Row(99, Project, ("config_menu_id", menu))];
+        public string BuildSelectForUpdate(string sql) => sql + " FOR UPDATE";
         public string Name => "mysql";
         public DatabaseCapabilities Capabilities => new("mysql", true, false);
         public string QuoteIdentifier(string identifier) => "`" + identifier + "`";
@@ -441,12 +447,22 @@ public sealed class ConfigurationMetadataMcpTests
         public DbDataReader Execute(string sql, DbParameterCollection parameters, DbTransaction? transaction)
         {
             Reads++;
+            var locking = sql.EndsWith(" FOR UPDATE", StringComparison.Ordinal);
+            if (locking) sql = sql[..^" FOR UPDATE".Length];
             var shape = Regex.Match(sql, @"\ASELECT (.+) FROM `([a-z_]+)` WHERE (.+)\z");
             Assert.True(shape.Success, sql);
             var fields = shape.Groups[1].Value.Split(',').Select(value => value.Trim('`')).ToArray();
             Assert.DoesNotContain(fields, field => field is "conn_string" or "mysql_conn_str" or "db_url" or "db_username" or "db_password" or "password");
             var table = shape.Groups[2].Value;
-            if (table != "yz_project" || transaction is not null)
+            if (locking)
+            {
+                Assert.True(EnableMenuWrites);
+                Assert.NotNull(transaction);
+                Assert.Contains(table, new[] { "yz_project", "yz_role_permission" });
+                Assert.Equal(["id"], fields);
+                ((ReadTransaction)transaction!).MenuProjectLocked |= table == "yz_project";
+            }
+            else if (!EnableMenuWrites && (table != "yz_project" || transaction is not null))
                 Assert.Equal(IsolationLevel.RepeatableRead, transaction?.IsolationLevel);
             var filters = shape.Groups[3].Value.Split(" AND ");
             Assert.Contains("`delete_no` IS NULL", filters);
@@ -457,13 +473,43 @@ public sealed class ConfigurationMetadataMcpTests
                 Assert.True(equality.Success, filter);
                 where.Add(equality.Groups[1].Value, parameters[equality.Groups[2].Value].Value);
             }
-            if (table != "yz_project") Assert.Equal(Project, where["yz_project_id"]);
+            if (table is not ("yz_project" or "yz_role_permission")) Assert.Equal(Project, where["yz_project_id"]);
             var data = new DataTable();
             foreach (var field in fields) data.Columns.Add(field, typeof(object));
             foreach (var row in rows[table].Where(row => row.GetValueOrDefault("delete_no") is null &&
                 where.All(pair => Equals(row.GetValueOrDefault(pair.Key), pair.Value))))
                 data.Rows.Add(fields.Select(field => row.GetValueOrDefault(field) ?? DBNull.Value).ToArray());
             return data.CreateDataReader();
+        }
+
+        /// <summary>只接受产品生成的参数化菜单写入，检查与积累的项目锁使用同一事务。</summary>
+        public int ExecuteMenuWrite(string sql, DbParameterCollection parameters, DbTransaction? transaction)
+        {
+            Assert.True(EnableMenuWrites);
+            Assert.True(Assert.IsType<ReadTransaction>(transaction).MenuProjectLocked);
+            var insert = Regex.Match(sql, @"\AINSERT INTO `config_menu` \(([^)]+)\) VALUES \(([^)]+)\)\z");
+            var update = Regex.Match(sql, @"\AUPDATE `config_menu` SET (.+) WHERE `id`=@record_id\z");
+            object? Value(string part) => parameters[part].Value is DBNull ? null : parameters[part].Value;
+            Dictionary<string, object?> fields;
+            long id;
+            if (insert.Success)
+            {
+                fields = insert.Groups[1].Value.Split(',').Zip(insert.Groups[2].Value.Split(','))
+                    .ToDictionary(pair => pair.First.Trim('`'), pair => Value(pair.Second));
+                id = Assert.IsType<long>(fields["id"]);
+                rows["config_menu"] = [..rows["config_menu"], new Dictionary<string, object?>(fields)];
+            }
+            else
+            {
+                Assert.True(update.Success, sql);
+                fields = update.Groups[1].Value.Split(',').Select(term => term.Split('='))
+                    .ToDictionary(pair => pair[0].Trim('`'), pair => Value(pair[1]));
+                id = Assert.IsType<long>(Value("@record_id"));
+                var target = Assert.Single(rows["config_menu"], row => Equals(row["id"], id) && Equals(row["yz_project_id"], Project));
+                foreach (var pair in fields) target[pair.Key] = pair.Value;
+            }
+            MenuWrites.Add((id, fields));
+            return 1;
         }
     }
 
@@ -484,6 +530,7 @@ public sealed class ConfigurationMetadataMcpTests
     private sealed class ReadTransaction(ReadConnection connection, IsolationLevel level) : DbTransaction
     {
         protected override DbConnection DbConnection => connection;
+        public bool MenuProjectLocked { get; set; }
         public override IsolationLevel IsolationLevel => level;
         public override void Commit() { }
         public override void Rollback() { }
@@ -504,7 +551,7 @@ public sealed class ConfigurationMetadataMcpTests
         protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => provider.Execute(CommandText, Parameters, Transaction);
         public override void Cancel() { }
         public override void Prepare() { }
-        public override int ExecuteNonQuery() => throw new NotSupportedException();
+        public override int ExecuteNonQuery() => provider.ExecuteMenuWrite(CommandText, Parameters, Transaction);
         public override object ExecuteScalar() => throw new NotSupportedException();
     }
 }

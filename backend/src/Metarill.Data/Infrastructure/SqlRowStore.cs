@@ -19,14 +19,26 @@ public sealed class SqlRowStore(DatabaseSession session, MetadataCatalog infrast
     public Task<List<Dictionary<string, object?>>> ReadAsync(string table,IReadOnlyDictionary<string,object?>? filters=null,CancellationToken cancellationToken=default)=>ReadInternalAsync(table,filters,false,cancellationToken);
     /// <summary>基础设施固定只读投影；列名必须来自服务端发布物理白名单，不能接客户端字段、表达式或锁读。</summary>
     public Task<List<Dictionary<string,object?>>> ReadProjectedAsync(string table,IReadOnlyList<string> selected,
-        IReadOnlyDictionary<string,object?>? filters=null,CancellationToken cancellationToken=default)
+        IReadOnlyDictionary<string,object?>? filters=null,CancellationToken cancellationToken=default) =>
+        ReadProjectedCore(table, selected, filters, false, cancellationToken);
+
+    /// <summary>在当前写事务内只锁定并读取所需值，避免为锁一行而加载凭据字段。</summary>
+    public Task<List<Dictionary<string,object?>>> ReadProjectedForUpdateAsync(string table,IReadOnlyList<string> selected,
+        IReadOnlyDictionary<string,object?> filters,CancellationToken cancellationToken=default)
+    {
+        if(session.CurrentTransaction is null)throw new InvalidOperationException("锁查询必须在事务内。");
+        return ReadProjectedCore(table,selected,filters,true,cancellationToken);
+    }
+
+    private Task<List<Dictionary<string,object?>>> ReadProjectedCore(string table,IReadOnlyList<string> selected,
+        IReadOnlyDictionary<string,object?>? filters,bool forUpdate,CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();ArgumentNullException.ThrowIfNull(selected);
         var allowed=Columns(table).Select(column=>column.ColumnName).ToHashSet(StringComparer.Ordinal);
         if(selected.Count==0||selected.Distinct(StringComparer.Ordinal).Count()!=selected.Count||selected.Any(name=>!allowed.Contains(name)))
             throw new ArgumentException("只读投影必须为不重复的已登记物理字段。",nameof(selected));
         if(filters is not null&&filters.Keys.Any(name=>!allowed.Contains(name)))throw new InvalidOperationException("查询字段未登记。");
-        return ReadInternalAsync(table,filters,false,cancellationToken,selectedColumns:selected.ToArray());
+        return ReadInternalAsync(table,filters,forUpdate,cancellationToken,selectedColumns:selected.ToArray());
     }
     /// <summary>只读关联名称按固定主键集合定向回读；复用投影白名单，不借用写锁入口或全表回退。</summary>
     public Task<List<Dictionary<string,object?>>> ReadProjectedByIdsAsync(string table,IReadOnlyList<string> selected,IReadOnlyCollection<long> ids,
