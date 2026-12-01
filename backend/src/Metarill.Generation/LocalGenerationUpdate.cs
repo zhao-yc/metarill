@@ -11,15 +11,16 @@ public sealed record GenerationUpdateFile(string Path, string Action, string Sco
 public sealed record GenerationUpdatePlan(int SchemaVersion, string TargetDirectory, string CandidateDirectory, string ProjectId, string RootNamespace,
     IReadOnlyList<string> Actions, IReadOnlyList<string> RequiredActions, bool CanApply, string TargetFingerprint, string CandidateFingerprint,
     IReadOnlyList<GenerationUpdateFile> Files, string PlanSha256,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GenerationRuntimeParts? RuntimeParts=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] GenerationRuntimeParts? RuntimeParts=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConfigPageId=null);
 public sealed record GenerationUpdateReceipt(string TransactionId, string PlanSha256, string Status, int WrittenFiles, int DeletedFiles, int PreservedFiles);
 
 /// <summary>既有普通或固定管理完整工程源码更新器；所有写入经过预览、旧摘要、路径策略和持久化恢复日志。</summary>
 public sealed partial class LocalGenerationUpdater
 {
-    internal const string Config = "generate-project-config", Runtime = "sync-runtime", Pages = "generate-all-page";
+    internal const string Config = "generate-project-config", Runtime = "sync-runtime", Pages = "generate-all-page", SinglePage = "generate-single-page";
     internal const string PackageMarker = ".metarill-package.json", GenerationMarker = "backend/generated/.metarill-generation.json", FrontendMarker = "frontend/.metarill-frontend.json";
-    private static readonly string[] Scopes = [Config, Runtime, Pages];
+    private static readonly string[] Scopes = [Config, Runtime, Pages, SinglePage];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { PropertyNameCaseInsensitive = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, WriteIndented = true, NewLine = "\n" };
     // 测试只在真实文件替换后注入异常，生产CLI不提供故障或命令执行入口。
@@ -32,9 +33,11 @@ public sealed partial class LocalGenerationUpdater
     internal Action<string>? BeforeRestore { get; init; }
 
     /// <summary>只读目标并输出确定性差异；未选择的其他受管差异一律作为显式依赖拒绝，不猜框架ABI。</summary>
-    public GenerationUpdatePlan Preview(string targetDirectory, string candidateDirectory, IReadOnlyList<string> actions, GenerationRuntimeParts? runtimeParts=null)
+    public GenerationUpdatePlan Preview(string targetDirectory, string candidateDirectory, IReadOnlyList<string> actions,
+        GenerationRuntimeParts? runtimeParts=null, string? configPageId=null)
     {
-        ValidateRuntimeParts(runtimeParts is null?1:2,actions,runtimeParts);
+        var version = configPageId is not null ? 3 : runtimeParts is null ? 1 : 2;
+        ValidateUpdateScope(version, actions, runtimeParts, configPageId);
         var target = Root(targetDirectory); var candidate = Root(candidateDirectory);
         if (IsWithin(target, candidate) || IsWithin(candidate, target)) throw new InvalidOperationException("目标与候选目录不能相同或互相包含。");
         var chosen = actions.Order(StringComparer.Ordinal).ToArray();
@@ -46,7 +49,9 @@ public sealed partial class LocalGenerationUpdater
             throw new InvalidOperationException("源码更新不能切换应用模式或管理后台归属。");
         if (before.Metadata.DatabaseProvider != after.Metadata.DatabaseProvider) throw new InvalidOperationException("源码更新不负责数据库品牌或存量数据转换。");
         if(runtimeParts is not null&&before.Frontend.Authentication!=after.Frontend.Authentication)throw new InvalidOperationException("分端运行时同步不负责认证profile迁移，请先配套升级完整认证闭包。");
+        if (configPageId is not null) RequirePageCandidate(before, after, configPageId);
         var files = new List<GenerationUpdateFile>(); var required = new HashSet<string>(StringComparer.Ordinal);
+        string EffectiveScope(string role) => configPageId is not null && role is Pages or Config ? SinglePage : role;
         var customSources=(after.Frontend.CustomFiles??[]).Select(path=>"frontend/"+path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var path in before.Entries.Keys.Concat(after.Entries.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))
         {
@@ -72,7 +77,7 @@ public sealed partial class LocalGenerationUpdater
             if (role is "preserve" or "handwritten")
             {
                 // 原壳仅允许固定清单路径缺失时首次补建；不把同名已有文件纳入受管替换。
-                var createScope = role == "handwritten" ? Pages : FirstCreateFrontend.Contains(path) ? Runtime : null;
+                var createScope = role == "handwritten" ? EffectiveScope(Pages) : FirstCreateFrontend.Contains(path) ? Runtime : null;
                 if (createScope is not null && actual is null && newEntry is not null)
                 {
                     if (chosen.Contains(createScope, StringComparer.Ordinal)) files.Add(new(path, "create", createScope, null, newEntry.Sha256)); else required.Add(createScope);
@@ -81,15 +86,16 @@ public sealed partial class LocalGenerationUpdater
                 continue;
             }
             if (oldEntry?.Sha256 == newEntry?.Sha256) continue;
-            if (!chosen.Contains(role, StringComparer.Ordinal)) { required.Add(role); continue; }
+            var scope = EffectiveScope(role);
+            if (!chosen.Contains(scope, StringComparer.Ordinal)) { required.Add(scope); continue; }
             // 删除表级基类会让仍保留的手写partial失去对应类型，首期必须人工处理该依赖。
             if (newEntry is null && path.StartsWith("backend/generated/Services/", StringComparison.Ordinal) && path.EndsWith("Service.g.cs", StringComparison.Ordinal)) throw new InvalidOperationException("首期不支持删除表级类型，请先单独迁移手写依赖：" + path);
             if (oldEntry is null && actual is not null) throw new InvalidOperationException("新增路径已有非归属文件：" + path);
-            files.Add(new(path, newEntry is null ? "delete" : oldEntry is null ? "create" : "replace", role, actual, newEntry?.Sha256));
+            files.Add(new(path, newEntry is null ? "delete" : oldEntry is null ? "create" : "replace", scope, actual, newEntry?.Sha256));
         }
         if (required.Count == 0) AddManifestChanges(before, after, files);
-        var plan = new GenerationUpdatePlan(runtimeParts is null?1:2, target, candidate, before.ProjectId, before.Package.RootNamespace, chosen,
-            required.Order(StringComparer.Ordinal).ToArray(), required.Count == 0, Fingerprint(before), Fingerprint(after), files.OrderBy(file => file.Action == "preserve" ? 1 : 0).ThenBy(file => file.Path, StringComparer.Ordinal).ToArray(), "",runtimeParts);
+        var plan = new GenerationUpdatePlan(version, target, candidate, before.ProjectId, before.Package.RootNamespace, chosen,
+            required.Order(StringComparer.Ordinal).ToArray(), required.Count == 0, Fingerprint(before), Fingerprint(after), files.OrderBy(file => file.Action == "preserve" ? 1 : 0).ThenBy(file => file.Path, StringComparer.Ordinal).ToArray(), "", runtimeParts, configPageId);
         return plan with { PlanSha256 = Hash(Encode(plan)) };
     }
 
@@ -97,11 +103,11 @@ public sealed partial class LocalGenerationUpdater
     public GenerationUpdateReceipt Apply(GenerationUpdatePlan plan, string confirmation)
     {
         ValidateScopedPlan(plan);
-        if (plan.SchemaVersion is not (1 or 2) || !plan.CanApply || plan.RequiredActions.Count != 0 || confirmation != plan.PlanSha256 || Hash(Encode(plan with { PlanSha256 = "" })) != plan.PlanSha256) throw new InvalidOperationException("更新计划无效、未满足依赖或确认摘要不匹配。");
+        if (plan.SchemaVersion is not (1 or 2 or 3) || !plan.CanApply || plan.RequiredActions.Count != 0 || confirmation != plan.PlanSha256 || Hash(Encode(plan with { PlanSha256 = "" })) != plan.PlanSha256) throw new InvalidOperationException("更新计划无效、未满足依赖或确认摘要不匹配。");
         var target = Root(plan.TargetDirectory); var candidate = Root(plan.CandidateDirectory);
         using var updateLock = AcquireLock(target, ".metarill-update.lock");
         using var generationLock = AcquireLock(target, "backend/generated/.metarill-generation.lock");
-        var current = Preview(target, candidate, plan.Actions,plan.RuntimeParts);
+        var current = Preview(target, candidate, plan.Actions, plan.RuntimeParts, plan.ConfigPageId);
         if (current.PlanSha256 != plan.PlanSha256) throw new InvalidOperationException("预览后候选、目标或受保护文件发生变化，请重新预览。");
         var source = ReadPackage(candidate, true); var baseline = ReadPackage(target, false); var payload = Payload(baseline, source, plan.Files);
         return Commit(plan, payload);

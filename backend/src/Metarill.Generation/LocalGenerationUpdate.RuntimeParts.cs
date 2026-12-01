@@ -8,7 +8,7 @@ public sealed record GenerationRuntimeParts([property:JsonRequired] bool Backend
 public sealed partial class LocalGenerationUpdater
 {
     /// <summary>只读协议能力来自实际更新器，不从用户配置声称分端支持。</summary>
-    public static object ProtocolCapabilities()=>new{schemaVersion=1,requestSchemaVersions=new[]{1,2},planSchemaVersions=new[]{1,2},runtimePartsProtocol=2};
+    public static object ProtocolCapabilities()=>new{schemaVersion=1,requestSchemaVersions=new[]{1,2,3},planSchemaVersions=new[]{1,2,3},runtimePartsProtocol=2};
 
     /// <summary>无范围保持原v1字节/行为；分端必须v2且仅单个运行时动作，旧CLI会按版本拒绝。</summary>
     private static void ValidateRuntimeParts(int version,IReadOnlyList<string> actions,GenerationRuntimeParts? parts)
@@ -28,15 +28,22 @@ public sealed partial class LocalGenerationUpdater
         =>path.StartsWith("frontend/",StringComparison.Ordinal)?parts.Frontend:parts.Backend;
 
     /// <summary>只有实际归属清单能作跨端记账，不能用manifest标签伪装另一端源码。</summary>
-    private static bool IsRuntimeManifest(string path)=>path is PackageMarker or GenerationMarker or FrontendMarker||path==PreparedSecurityManagementSource.SourceMarker;
+    private static bool IsUpdateManifest(string path)=>path is PackageMarker or GenerationMarker or FrontendMarker||path==PreparedSecurityManagementSource.SourceMarker;
 
     /// <summary>应用、回执查询与恢复共用范围校验，不能重算摘要后借计划写入未选端或其他动作。</summary>
     private static void ValidateScopedPlan(GenerationUpdatePlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        ValidateRuntimeParts(plan.SchemaVersion,plan.Actions,plan.RuntimeParts);
+        ValidateUpdateScope(plan.SchemaVersion, plan.Actions, plan.RuntimeParts, plan.ConfigPageId);
+        if (plan.ConfigPageId is not null)
+        {
+            if (plan.Files is null || plan.Files.Any(file => file is null || file.Action != "preserve" &&
+                (file.Scope == "manifest" ? !IsUpdateManifest(file.Path) : file.Scope != SinglePage)))
+                throw new InvalidOperationException("单页计划包含未选择的源码范围。");
+            return;
+        }
         if(plan.RuntimeParts is null)return;
-        if(plan.Files is null||plan.Files.Any(file=>file is null||file.Action!="preserve"&&(file.Scope=="manifest"?!IsRuntimeManifest(file.Path):file.Scope!=Runtime||!RuntimePartAllows(plan.RuntimeParts,file.Path))))
+        if(plan.Files is null||plan.Files.Any(file=>file is null||file.Action!="preserve"&&(file.Scope=="manifest"?!IsUpdateManifest(file.Path):file.Scope!=Runtime||!RuntimePartAllows(plan.RuntimeParts,file.Path))))
             throw new InvalidOperationException("分端计划包含未选择的源码范围。");
     }
 }
