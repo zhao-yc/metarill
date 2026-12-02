@@ -91,8 +91,11 @@ public static class RedundantSharedParents
 
         var declared=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
         var columns=RelationStorageColumns.Expand(source,declared);
-        var controls=declared.Where(column=>column.ControlKind=="CascadeTree"&&IsCrossControl(column)).ToArray();
+        var controls=declared.Where(column=>column.ControlKind=="CascadeTree"&&
+            CrossTableStorageColumns.ContainsPathField(column,column.ColumnName)).ToArray();
         var branch=CompileBranch(catalog,source,pages[0],control,columns,controls,allowDictionaryList:true);
+        if(GlobalCrossTableTarget.Declared(source)&&!GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source))
+            throw AccountScopedCrossCache.MissingSourceOwnership(branch.Levels[0].PageId,projectScope:true);
         var derived=Prove(catalog,source,[branch]);
         var dependencies=new HashSet<string>(StringComparer.Ordinal);
         if(derived.Count>0)
@@ -103,6 +106,22 @@ public static class RedundantSharedParents
             dependencies.UnionWith(read.CascadeLabelPages);
         }
         return(branch.Levels.Select(level=>level.PageId).Distinct(StringComparer.Ordinal).ToArray(),dependencies);
+    }
+
+    /// <summary>只报告完整跨表字典的来源归属缺失。尚无明确候选的配置草稿仍可逐步补齐。</summary>
+    public static (string PageId,bool ProjectScope)? FindPublishedCacheOwnershipConflict(
+        MetadataCatalog catalog,TableMetadata source,ColumnMetadata control)
+    {
+        try { _=CompilePublishedCacheConditions(catalog,source,control); }
+        catch(InvalidOperationException error) when(error.InnerException is AccountScopedCrossCache.SourceOwnershipFailure failure)
+        {
+            return(failure.PageId,failure.ProjectScope);
+        }
+        catch(Exception error) when(error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException or KeyNotFoundException)
+        {
+            // 字典草稿或其它结构错误仍由原配置校验和生成器报告。
+        }
+        return null;
     }
     /// <summary>自树同伴按原表级定义独立证明缓存，页级显示与查找设置不改变跨表父范围。</summary>
     private static bool CrossControl(MetadataCatalog catalog,TableMetadata source,PageMetadata page,ColumnMetadata control)
@@ -166,11 +185,6 @@ public static class RedundantSharedParents
                     if(chosen.Condition.HasSelfTree)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,chosen.Page,display);
                     else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,chosen.Page,display,projectBoundLevel:true);
                 }
-                var treeNames=MySqlNonRedundantReadCompiler.PublishedSelfTreeConditionFields(catalog,target,chosen.Page,targetColumns);
-                _=AccountScopedCrossCache.CompileRecursive(catalog,source,target,chosen.Page,selfTreeFields:treeNames,
-                    globalSingleSource:GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source),
-                    joinedFields:MySqlNonRedundantReadCompiler.PublishedCascadeJoinedFields(catalog,target,chosen.Page),
-                    globalMultiProject:GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,chosen.Page,allowListPage:true));
                 recursive=NonRedundantReads.CompileCrossLevelCandidate(catalog,target.Id,chosen.Page.Id,
                     new[]{"id",parent?.ColumnName,alternate?.ColumnName}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray(),[]);
             }
@@ -178,7 +192,6 @@ public static class RedundantSharedParents
             {
                 if(global)GlobalCrossTableTarget.RequireCrossTableName(catalog,target,chosen.Page,display,
                     allowAccount:true,projectBoundLevel:true);
-                if(chosen.Condition.Plan?.Variables.Count>0)_=AccountScopedCrossCache.CompileForCrossLevel(catalog,source,target,chosen.Page);
             }
             var deleted=targetColumns.SingleOrDefault(c=>c.ColumnName=="delete_no");
             if(deleted is not null&&(deleted.LogicalType!="datetime"||deleted.IsDbNotNull!=0||!ts.IsPhysical(deleted)))throw Unsupported();

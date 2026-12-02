@@ -67,7 +67,7 @@ internal static partial class ConfigurationCascadeRules
         if (checkCache && CacheConflicts(previous, updated, changedPage).FirstOrDefault() is { } issue)
         {
             var dependentPage = changedPage.ConfigTableId != issue.Cascade.ConfigTableId && changedPage.Id != issue.Dictionary.Id ? changedPage.Id : null;
-            throw CacheOwnershipError(issue, changesProjectScope, dependentPage);
+            throw CacheOwnershipError(issue.Cascade, issue.Dictionary, issue.CrossTable, changesProjectScope, dependentPage);
         }
         if (lists.Count > 0)
             await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
@@ -146,7 +146,11 @@ internal static partial class ConfigurationCascadeRules
         if (original is null) return null;
         var conflicts = CacheConflicts(previous, current, created, sourceOnly: true).ToArray();
         if (conflicts.Length == 0) return null;
-        if (!fromTable) throw CacheOwnershipError(conflicts[0], conflicts[0].AccountVariables.Count == 0);
+        if (!fromTable)
+        {
+            var conflict = conflicts[0];
+            throw CacheOwnershipError(conflict.Cascade, conflict.Dictionary, conflict.CrossTable, conflict.AccountVariables.Count == 0);
+        }
 
         // 原页面各有自己的常量条件，新页只继承使表级名称副本成立的同一组物理账号等值。
         var required = conflicts.SelectMany(issue => issue.AccountVariables).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -159,7 +163,7 @@ internal static partial class ConfigurationCascadeRules
         created.WhereSql = string.Join(" AND ", accountTerms.Select(term => term.ToDefinition()).Prepend(defaults)
             .Where(condition => !string.IsNullOrWhiteSpace(condition)).Distinct(StringComparer.Ordinal));
         if (CacheConflicts(previous, current, created, sourceOnly: true).FirstOrDefault() is { } issue)
-            throw CacheOwnershipError(issue, issue.AccountVariables.Count == 0);
+            throw CacheOwnershipError(issue.Cascade, issue.Dictionary, issue.CrossTable, issue.AccountVariables.Count == 0);
         return created.WhereSql;
     }
 
@@ -194,13 +198,32 @@ internal static partial class ConfigurationCascadeRules
         };
     }
 
+    /// <summary>新增或改绑冗余跨表控件时，使用当前目录和本次字段核对归属，允许字典仍在配置中。</summary>
+    internal static async Task RequireCrossCacheBindingAsync(SqlRowStore store, TableMetadata owner, ColumnMetadata control,
+        CancellationToken token, IReadOnlyCollection<ColumnMetadata>? pending = null)
+    {
+        if (owner.IsRongyu != 1 || owner.IsView != 0 || owner.IsFunctionTable != 0 ||
+            ReadTargetNodes(control.ControlDetail, control) is not { CrossTable: true }) return;
+
+        var catalog = await ReadConditionCatalogAsync(store, long.Parse(owner.YzProjectId, CultureInfo.InvariantCulture), token);
+        var source = catalog.ConfigTables.SingleOrDefault(table => table.Id == owner.Id);
+        if (source is null) return;
+        catalog.ConfigColumns.RemoveAll(column => column.Id == control.Id);
+        catalog.ConfigColumns.AddRange(pending ?? [control]);
+        if (RedundantSharedParents.FindPublishedCacheOwnershipConflict(catalog, source, control) is { } failure)
+        {
+            var dictionary = catalog.ConfigPages.Single(page => page.Id == failure.PageId);
+            throw CacheOwnershipError(control, dictionary, crossTable: true, changesProjectScope: failure.ProjectScope);
+        }
+    }
+
     private sealed record CacheScopeConflict(ColumnMetadata Cascade, PageMetadata Dictionary,
         IReadOnlySet<string> AccountVariables, bool CrossTable);
 
     /// <summary>提示可以定位到受影响的来源字段、实际候选页和内层字典页。</summary>
-    private static BusinessRuleException CacheOwnershipError(CacheScopeConflict issue,
+    private static BusinessRuleException CacheOwnershipError(ColumnMetadata cascade, PageMetadata dictionary, bool crossTable,
         bool changesProjectScope = false, string? dependentPage = null) =>
-        new($"字段 {issue.Cascade.ColumnName} 正在使用{(issue.CrossTable ? "跨表" : "自树")}候选页 {issue.Dictionary.Id}{(dependentPage is null ? "" : $"（关联字典页 {dependentPage}）")} 的{(changesProjectScope ? "项目归属或账号归属" : "账号归属")}，请先调整来源页与字典页的数据条件。");
+        new($"字段 {cascade.ColumnName} 正在使用{(crossTable ? "跨表" : "自树")}候选页 {dictionary.Id}{(dependentPage is null ? "" : $"（关联字典页 {dependentPage}）")} 的{(changesProjectScope ? "项目归属或账号归属" : "账号归属")}，请先调整来源页与字典页的数据条件。");
 
     /// <summary>修改来源或字典页后，检查已发布级联缓存仍能从来源行确定归属。</summary>
     private static IEnumerable<CacheScopeConflict> CacheConflicts(

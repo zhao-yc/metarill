@@ -3233,6 +3233,108 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(before, f.Snapshot());
     }
 
+    /// <summary>完整字典的门店要求在保存跨表控件时执行，不能把缺失归属留到生成时发现。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Binding_cross_table_control_requires_actual_source_ownership(bool mcp, bool nested)
+    {
+        using var f = new Fixture();
+        AddCrossTableDictionary(f);
+        var pageId = nested ? 33L : 32L;
+        var dictionary = f.Get("config_page", pageId);
+        dictionary["where_sql"] = SqlRowStore.Text(dictionary, "where_sql") + " AND store_id=@current_store_id";
+        var column = f.Get("config_column", 20);
+        var detail = SqlRowStore.Text(column, "control_detail");
+        column["name"] = "地点";
+        column["control_kind"] = "Text";
+        column["control_detail"] = "";
+        var patch = Row(("control_kind", "CascadeTree"), ("control_detail", detail));
+        var api = new McpColumnMutationBusiness(f.Store, f.Authorization, [], [f.Observer]);
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Save);
+        Assert.Contains("place_id", error.Message);
+        Assert.Contains(pageId.ToString(CultureInfo.InvariantCulture), error.Message);
+        Assert.Equal(before, f.Snapshot());
+        await SavePageCondition(f, mcp)(30, "store_id=@current_store_id");
+        await Save();
+
+        var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+        var proof = RedundantSharedParents.CompilePublishedCacheConditions(catalog,
+            catalog.ConfigTables.Single(table => table.Id == "10"), catalog.ConfigColumns.Single(field => field.Id == "20"));
+        Assert.Contains("32", proof.Dictionaries);
+        Assert.Contains("33", proof.Dependencies);
+
+        Task Save() => mcp
+            ? api.UpdateAsync("20", JsonSerializer.SerializeToElement(new { controlKind = "CascadeTree", controlDetail = detail }),
+                null, CancellationToken.None)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+                await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+                return true;
+            });
+    }
+
+    /// <summary>批量预检和保存共用完整目标页的账号证明，失败不写入字段或页面映射。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cross_table_control_batch_preview_checks_source_ownership(bool mcp)
+    {
+        using var f = new Fixture();
+        AddCrossTableDictionary(f);
+        f.Get("config_column", 20)["control_kind"] = "Text";
+        var dictionary = f.Get("config_page", 33);
+        dictionary["where_sql"] = SqlRowStore.Text(dictionary, "where_sql") + " AND store_id=@current_store_id";
+        const string detail = """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"place","columnPrefix":"alternate_place","parentField":"country_id"}]}""";
+        var columns = JsonSerializer.Serialize(new[]
+        {
+            new { name = "备选地点", columnName = "alternate_place_id", columnType = "bigint",
+                controlKind = "CascadeTree", controlDetail = detail }
+        });
+        var request = JsonSerializer.SerializeToElement(new { config_table_id = "10", content = columns });
+        var business = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var before = f.Snapshot();
+        var rejected = Assert.Single((await Preview()).Rows);
+        Assert.Contains(rejected.Errors, error => error.Field == "controlDetail" && error.Message.Contains("33", StringComparison.Ordinal));
+        await Assert.ThrowsAsync<BatchColumnValidationException>(Save);
+        Assert.Equal(before, f.Snapshot());
+        await SavePageCondition(f, mcp)(30, "store_id=@current_store_id");
+        Assert.True((await Preview()).Valid);
+        await Save();
+        Assert.Contains(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == "alternate_place_id");
+
+        Task<BatchColumnPreview> Preview() => mcp
+            ? business.PreviewMcpColumnsAsync("10", columns, CancellationToken.None)
+            : business.PreviewBatchColumnsAsync(request);
+        Task Save() => mcp
+            ? business.SaveMcpColumnsAsync("10", columns, CancellationToken.None)
+            : business.SaveBatchColumnsAsync(request);
+    }
+
+    /// <summary>末级字典尚未发布完整投影时，原字段配置仍允许分步保存。</summary>
+    [Fact]
+    public async Task Cross_table_control_allows_a_dictionary_draft_before_publication()
+    {
+        using var f = new Fixture();
+        AddCrossTableDictionary(f);
+        f.Get("config_page_column", 76)["is_in_grid"] = 0;
+        f.Get("config_page_column", 76)["is_in_edit"] = 0;
+        var page = f.Get("config_page", 32);
+        page["where_sql"] = SqlRowStore.Text(page, "where_sql") + " AND store_id=@current_store_id";
+        var control = f.Get("config_column", 20);
+        control["name"] = "地点";
+        control["control_kind"] = "Text";
+        var business = new McpColumnMutationBusiness(f.Store, f.Authorization, [], [f.Observer]);
+        await business.UpdateAsync("20", JsonSerializer.SerializeToElement(new { controlKind = "CascadeTree" }),
+            null, CancellationToken.None);
+        Assert.Equal("CascadeTree", SqlRowStore.Text(f.Get("config_column", 20), "control_kind"));
+    }
+
     /// <summary>复用原表和页面夹具，跨表根引用有项目范围的非冗余字典及其独立内层树。</summary>
     private static void AddCrossTableDictionary(Fixture f)
     {

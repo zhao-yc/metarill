@@ -228,6 +228,18 @@ public sealed partial class MetadataWorkbenchBusiness
                     var others = entityTable ? pending.Values.Where(column => column != field) : Enumerable.Empty<ColumnMetadata>();
                     await ConfigurationCascadeRules.ValidateTableFieldAsync(row.ControlDetail, row.ColumnName, row.LogicalType,
                         declared.Concat(others), store, owner, persistLink: false, token);
+                    if (entityTable && owner.IsRongyu == 1)
+                    {
+                        // 临时标识只进入内存编译目录，原下拉预检仍沿用真实数据库标识。
+                        var candidates = pending.ToDictionary(entry => entry.Key, entry =>
+                        {
+                            var draft = DraftColumn(owner, entry.Key);
+                            draft.Id = "batch-draft-" + entry.Key.RowNumber.ToString(CultureInfo.InvariantCulture);
+                            draft.LinkConfigTableId = entry.Value.LinkConfigTableId;
+                            return draft;
+                        });
+                        await ConfigurationCascadeRules.RequireCrossCacheBindingAsync(store, owner, candidates[row], token, candidates.Values);
+                    }
                 }
                 catch (BusinessRuleException error)
                 {

@@ -64,10 +64,12 @@ public sealed class AccountScopedCrossCache
     {
         if(globalTreeSource)GlobalCachedRelationSource.RequireSelfTree(catalog,source);
         // 仅经发布证明的全局单值或物理账号多选缓存可绑定来源行；根查询另行约束行项目。
-        if (source.IsRongyu != 1 || targetPage.ConfigTableId != target.Id || GlobalCrossTableTarget.Declared(source)&&!globalTreeSource&&!globalSingleSource ||
+        if (source.IsRongyu != 1 || targetPage.ConfigTableId != target.Id ||
             source.IsView != 0 || source.IsFunctionTable != 0 || target.IsView != 0 || target.IsFunctionTable != 0 ||
             !separateExactScope&&targetPage.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0)
             throw Invalid();
+        if(GlobalCrossTableTarget.Declared(source)&&!globalTreeSource&&!globalSingleSource)
+            throw MissingSourceOwnership(targetPage.Id,projectScope:true);
 
         var targets = Physical(catalog, target);
         var sources = Physical(catalog, source);
@@ -133,9 +135,9 @@ public sealed class AccountScopedCrossCache
                 term.Values[0].Text.Equals(variable, StringComparison.OrdinalIgnoreCase)).Select(term => term.Field)
                 .Distinct(StringComparer.Ordinal).ToArray()).ToArray();
             if (fields.Any(set => set.Length != 1) || fields.Select(set => set[0]).Distinct(StringComparer.Ordinal).Count() != 1)
-                throw Invalid();
+                throw MissingSourceOwnership(targetPage.Id);
             if (!sources.TryGetValue(fields[0][0],out var owner) || !AccountConditionVariables.IsPageField(variable, owner.ColumnName) ||
-                owner.LogicalType is not ("int32" or "int64" or "string")) throw Invalid();
+                owner.LogicalType is not ("int32" or "int64" or "string")) throw MissingSourceOwnership(targetPage.Id);
             ownership.Add((field, owner));
         }
 
@@ -159,5 +161,16 @@ public sealed class AccountScopedCrossCache
         term.Comparison == FixedConditionComparison.Equal && term.Values.Count == 1 &&
         term.Values[0].Kind == FixedConditionValueKind.Variable ? term.Values[0].Text : throw Invalid();
 
-    private static InvalidOperationException Invalid() => new("账号过滤的跨表名称回填需要目标等值条件，以及所有来源页一致的物理账号归属。");
+    private const string InvalidMessage="账号过滤的跨表名称回填需要目标等值条件，以及所有来源页一致的物理账号归属。";
+    private static InvalidOperationException Invalid() => new(InvalidMessage);
+
+    /// <summary>保留原编译异常类型，附上实际缺少归属的字典页供配置入口定位。</summary>
+    internal static InvalidOperationException MissingSourceOwnership(string pageId,bool projectScope=false) =>
+        new(InvalidMessage,new SourceOwnershipFailure(pageId,projectScope));
+
+    internal sealed class SourceOwnershipFailure(string pageId,bool projectScope) : Exception
+    {
+        internal string PageId{get;}=pageId;
+        internal bool ProjectScope{get;}=projectScope;
+    }
 }

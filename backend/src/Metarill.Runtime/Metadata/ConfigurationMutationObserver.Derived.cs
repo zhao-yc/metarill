@@ -110,6 +110,12 @@ public sealed partial class ConfigurationMutationObserver
             if (SqlRowStore.Text(row, "link_config_table_id").Length == 0 && field.LinkConfigTableId.Length > 0)
                 row["link_config_table_id"] = long.Parse(field.LinkConfigTableId);
         }
+        if (validateDefinition && entity)
+        {
+            var control = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+            control.LogicalType = type;
+            await ConfigurationCascadeRules.RequireCrossCacheBindingAsync(store, owner, control, token);
+        }
     }
 
     /// <summary>在项目配置锁下读取当前实体的活动级联，普通字段和页级覆盖共用受管列判断。</summary>
