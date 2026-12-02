@@ -104,16 +104,22 @@ internal static class FixedPageQueryCompilation
         if (project is not null && (!table.IsGlobal || NonRedundantReadCompilation.HasGlobalRowProject(table) ||
             ManagedGlobalProject(table) is not null || page.Scopes.Any(scope => scope.Source == "project"))) scopes.Add((project, "project"));
         scopes.AddRange(page.Scopes.Where(scope => scope.Source == "parent"));
-        return new(table, page, SoftDeleteColumn(table), scopes, EffectiveOrder(table, page.Source.OrderBy));
+        // 原页面的省略方向是 DESC；关系控件使用自己的 ASC 缺省。
+        return new(table, page, SoftDeleteColumn(table), scopes, EffectiveOrder(table, page.Source.OrderBy, defaultDescending: true));
     }
 
     /// <summary>与实际默认Order一致：已含主键则保留顺序，否则补id desc稳定分页；不解释请求排序。</summary>
-    private static IReadOnlyList<(ColumnModel Column, bool Descending)> EffectiveOrder(TableModel table, string order)
+    private static IReadOnlyList<(ColumnModel Column, bool Descending)> EffectiveOrder(TableModel table, string order,
+        bool defaultDescending = false)
     {
-        var result = GenerationModel.ValidateOrderBy(order, table.Columns).ToList();
+        var result = GenerationModel.ValidateOrderBy(order, table.Columns, defaultDescending).ToList();
         if (!result.Any(item => item.Column.IsId)) result.Add((table.Columns.Single(column => column.IsId), true));
         return result;
     }
+
+    /// <summary>请求列排在最前；并列记录继续使用页面顺序，同一列只采用请求指定的方向。</summary>
+    internal static IEnumerable<(ColumnModel Column, bool Descending)> AfterRequestedOrder(FixedPageQueryPlan plan, ColumnModel requested) =>
+        plan.DefaultOrder.Where(item => item.Column.Source.Id != requested.Source.Id);
 
     /// <summary>控件排序必须与实际发布页一致，主键倒序可以由任一方显式声明。</summary>
     internal static bool MatchesDefaultOrder(FixedPageQueryPlan target, string order) =>

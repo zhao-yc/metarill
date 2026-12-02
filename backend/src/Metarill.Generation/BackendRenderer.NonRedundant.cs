@@ -554,9 +554,18 @@ internal static class GeneratedNonRedundantReadCatalog
             .AppendLine("        return result;").AppendLine("    }").AppendLine("    /// <summary>请求排序键仍由原页面开放列控制，默认排序保持元数据序列。</summary>").AppendLine($"    private static IReadOnlyList<FixedReadOrder> ReadOrder{suffix}(PageRequest request)").AppendLine("    {")
             .AppendLine("        if(request.OrderBy is not null&&!string.IsNullOrWhiteSpace(request.OrderBy.Order))").AppendLine("        {").AppendLine("            var descending=request.OrderBy.Order switch{\"descending\"=>true,\"ascending\"=>false,_=>throw new ArgumentException(\"排序方向无效。\")};")
             .AppendLine("            return (request.OrderBy.Column??request.OrderBy.Field) switch").AppendLine("            {");
-        foreach(var column in RequestSortColumns(table, page))result.AppendLine($"                {Literal(column.JsonName)}=>new FixedReadOrder[]{{new({Literal(column.Source.ColumnName)},descending)}},");
+        string OrderTerms(IEnumerable<(ColumnModel Column, bool Descending)> order) =>
+            string.Join(",", order.Select(item => $"new({Literal(item.Column.Source.ColumnName)},{item.Descending.ToString().ToLowerInvariant()})"));
+        foreach (var column in RequestSortColumns(table, page))
+        {
+            var fallback = FixedPageQueryCompilation.AfterRequestedOrder(fixedQuery, column).ToArray();
+            // 固定读取器会在末尾补主键倒序，显式主键升序或位于中间的主键仍保留。
+            if (fallback.Length > 0 && fallback[^1].Column.IsId && fallback[^1].Descending) fallback = fallback[..^1];
+            var rest = fallback.Length == 0 ? "" : "," + OrderTerms(fallback);
+            result.AppendLine($"                {Literal(column.JsonName)}=>new FixedReadOrder[]{{new({Literal(column.Source.ColumnName)},descending){rest}}},");
+        }
         result.AppendLine("                _=>throw new ArgumentException(\"页面未开放该排序字段。\")").AppendLine("            };").AppendLine("        }")
-            .AppendLine("        return new FixedReadOrder[]{"+string.Join(",",fixedQuery.DefaultOrder.Select(order=>$"new({Literal(order.Column.Source.ColumnName)},{order.Descending.ToString().ToLowerInvariant()})"))+"};").AppendLine("    }")
+            .AppendLine("        return new FixedReadOrder[]{" + OrderTerms(fixedQuery.DefaultOrder) + "};").AppendLine("    }")
             .AppendLine("    /// <summary>固定SQL完成范围/筛选/排序/count/分页，再投影原VO。</summary>").AppendLine($"    {(UsesBeforePageQuery(page)?"internal":"public")} {(snapshot?"":"async ")}Task<PageResult<{page.Name}Vo>> {PageQueryMethod(page)}(PageRequest request,RuntimeActor actor,CancellationToken cancellationToken){(snapshot?$"=>{GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync<PageResult<{page.Name}Vo>>(async()=>":"")}").AppendLine("    {")
             .AppendLine($"        if(request.PageNo<{PageRequest.MinimumPageNo}||request.PageSize<0||request.PageSize>{PageRequest.MaximumPageSize})throw new ArgumentException(\"分页参数无效，每页最多{PageRequest.MaximumPageSize}条。\");")
             .AppendLine($"        var unpaged=request.PageSize==0&&{(page.Source.PageSize==0).ToString().ToLowerInvariant()};")

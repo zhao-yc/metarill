@@ -584,10 +584,16 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine("        if (request.OrderBy is not null && !string.IsNullOrWhiteSpace(request.OrderBy.Order))").AppendLine("        {")
             .AppendLine("            var descending = request.OrderBy.Order switch { \"descending\" => true, \"ascending\" => false, _ => throw new ArgumentException(\"排序方向无效。\") };")
             .AppendLine("            return (request.OrderBy.Column ?? request.OrderBy.Field) switch").AppendLine("            {");
+        string OrderClauses(IEnumerable<(ColumnModel Column, bool Descending)> order) =>
+            string.Concat(order.Select(item => $".{(item.Descending ? "OrderByDescending" : "OrderBy")}(entity => {ManagerCredentialCompilation.Order(table,page,item.Column)})"));
         foreach (var column in RequestSortColumns(table, page))
-            result.AppendLine($"                {Literal(column.JsonName)} => descending ? query.OrderByDescending(entity => {ManagerCredentialCompilation.Order(table,page,column)}).OrderByDescending(entity => entity.Id) : query.OrderBy(entity => {ManagerCredentialCompilation.Order(table,page,column)}).OrderByDescending(entity => entity.Id),");
+        {
+            var fallback = OrderClauses(FixedPageQueryCompilation.AfterRequestedOrder(fixedQuery, column));
+            var field = ManagerCredentialCompilation.Order(table, page, column);
+            result.AppendLine($"                {Literal(column.JsonName)} => descending ? query.OrderByDescending(entity => {field}){fallback} : query.OrderBy(entity => {field}){fallback},");
+        }
         result.AppendLine("                _ => throw new ArgumentException(\"页面未开放该排序字段。\")").AppendLine("            };").AppendLine("        }");
-        result.AppendLine("        return query" + string.Concat(fixedQuery.DefaultOrder.Select(item => $".{(item.Descending ? "OrderByDescending" : "OrderBy")}(entity => {ManagerCredentialCompilation.Order(table,page,item.Column)})")) + ";")
+        result.AppendLine("        return query" + OrderClauses(fixedQuery.DefaultOrder) + ";")
             .AppendLine("    }").AppendLine("    /// <summary>分页与统计使用同一条已受限查询。</summary>")
             .AppendLine($"    {(UsesBeforePageQuery(page)?"internal":"public")} {(snapshot?"Task":"async Task")}<PageResult<{page.Name}Vo>> {PageQueryMethod(page)}(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken){(snapshot?$" => {GlobalCachedSourceCompilation.ReadSession(model)}.InReadSnapshotAsync<PageResult<{page.Name}Vo>>(async () =>":"")}").AppendLine("    {")
             .AppendLine($"        if (request.PageNo < {PageRequest.MinimumPageNo} || request.PageSize < 0 || request.PageSize > {PageRequest.MaximumPageSize}) throw new ArgumentException(\"分页参数无效，每页最多 {PageRequest.MaximumPageSize} 条。\");")

@@ -303,7 +303,8 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
         return scopes;
     }
     /// <summary>默认排序仅允许已声明列和明确方向。</summary>
-    internal static IReadOnlyList<(ColumnModel Column, bool Descending)> ValidateOrderBy(string order, IReadOnlyList<ColumnModel> columns)
+    internal static IReadOnlyList<(ColumnModel Column, bool Descending)> ValidateOrderBy(string order,
+        IReadOnlyList<ColumnModel> columns, bool defaultDescending = false)
     {
         if (string.IsNullOrWhiteSpace(order)) return [];
         var result = new List<(ColumnModel, bool)>();
@@ -312,7 +313,8 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
             var match = Regex.Match(part.Trim(), @"^`?([a-zA-Z_][a-zA-Z0-9_]*)`?(?:\s+(asc|desc))?$", RegexOptions.IgnoreCase);
             var column = match.Success ? columns.SingleOrDefault(x => x.Source.ColumnName == match.Groups[1].Value || x.JsonName == match.Groups[1].Value) : null;
             if (column is null) throw new InvalidOperationException("默认排序只支持明确的列和排序方向。");
-            result.Add((column, match.Groups[2].Value.Equals("desc", StringComparison.OrdinalIgnoreCase)));
+            var direction = match.Groups[2];
+            result.Add((column, direction.Success ? direction.Value.Equals("desc", StringComparison.OrdinalIgnoreCase) : defaultDescending));
         }
         return result;
     }

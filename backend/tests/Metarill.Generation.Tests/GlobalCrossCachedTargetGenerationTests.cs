@@ -490,7 +490,7 @@ public sealed class GlobalCrossCachedTargetGenerationTests
         configuredPage.Extra["exportMethod"] = JsonSerializer.SerializeToElement(exportMode);
         var orderedName = shared ? "area_name" : "place_name";
         var orderedKey = GenerationModel.Camel(orderedName);
-        configuredPage.OrderBy = orderedName + " desc";
+        configuredPage.OrderBy = shared ? orderedName + ", id asc" : orderedName;
         catalog.ConfigPages.Single(page => page.Id == "10").WhereSql += " AND store_id=@current_store_id";
         catalog.ConfigColumns.Add(new()
         {
@@ -563,11 +563,13 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             var leaf = Assert.Single(filters, filter => filter.Field == orderedName);
             Assert.Equal(FixedReadComparison.Equal, leaf.Comparison);
             Assert.Equal("末级乙", leaf.Value);
-            Assert.Equal(new[] { new FixedReadOrder(orderedName, true), new FixedReadOrder("id", true) },
+            Assert.Equal(new[] { new FixedReadOrder(orderedName, true), new FixedReadOrder("id", !shared) },
                 Assert.IsAssignableFrom<IReadOnlyList<FixedReadOrder>>(order.Invoke(null, [request])));
             request.OrderBy = new() { Column = "countryName", Order = "ascending" };
-            Assert.Equal(new FixedReadOrder("country_name"),
-                Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<FixedReadOrder>>(order.Invoke(null, [request]))));
+            FixedReadOrder[] expected = shared
+                ? [new("country_name"), new(orderedName, true), new("id")]
+                : [new("country_name"), new(orderedName, true)];
+            Assert.Equal(expected, Assert.IsAssignableFrom<IReadOnlyList<FixedReadOrder>>(order.Invoke(null, [request])));
 
             foreach (var field in new[] { "ReadPlan30", "ExportReadPlan30" })
             {

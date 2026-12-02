@@ -141,7 +141,7 @@ public partial class ConfigIndexColumnService
             var descending = request.OrderBy.Order switch { "descending" => true, "ascending" => false, _ => throw new ArgumentException("排序方向无效。") };
             return (request.OrderBy.Column ?? request.OrderBy.Field) switch
             {
-                "sortNo" => descending ? query.OrderByDescending(entity => entity.SortNo).OrderByDescending(entity => entity.Id) : query.OrderBy(entity => entity.SortNo).OrderByDescending(entity => entity.Id),
+                "sortNo" => descending ? query.OrderByDescending(entity => entity.SortNo).OrderBy(entity => entity.Id) : query.OrderBy(entity => entity.SortNo).OrderBy(entity => entity.Id),
                 _ => throw new ArgumentException("页面未开放该排序字段。")
             };
         }

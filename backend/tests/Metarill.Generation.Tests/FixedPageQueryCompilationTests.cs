@@ -53,6 +53,8 @@ public sealed class FixedPageQueryCompilationTests
     [InlineData("parent_id asc,name desc", "name desc,parent_id asc", false)]
     [InlineData("", "rand()", false)] [InlineData("", "unknown desc", false)]
     [InlineData("name asc", "", true)]
+    [InlineData("name", "name desc", true)] [InlineData("name", "name", false)]
+    [InlineData("name asc", "name", true)] [InlineData("id", "id desc", true)]
     public void Default_order_proof_includes_the_same_id_tiebreaker(string pageOrder, string extraOrder, bool expected)
     {
         var catalog = Catalog(); catalog.ConfigPages[0].OrderBy = pageOrder; var (table, page) = Model(catalog);
@@ -101,12 +103,13 @@ public sealed class FixedPageQueryCompilationTests
         }
     }
 
-    /// <summary>抽取计划不能顺带放宽Multi的既有额外排序能力边界。</summary>
+    /// <summary>多选弹窗复用发布页顺序，真实冲突的主键方向仍须拒绝。</summary>
     [Fact]
     public void Multi_keeps_its_existing_order_gap()
     {
         var catalog = GeneratedMultiSelectContractTests.Catalog(); var source = catalog.ConfigColumns.Single(column => column.Id == "25");
-        var definition = System.Text.Json.Nodes.JsonNode.Parse(source.ControlDetail)!; definition["orderBy"] = "id desc"; source.ControlDetail = definition.ToJsonString();
+        catalog.ConfigPages.Single(page => page.Id == "301").OrderBy = "id desc";
+        var definition = System.Text.Json.Nodes.JsonNode.Parse(source.ControlDetail)!; definition["orderBy"] = "id asc"; source.ControlDetail = definition.ToJsonString();
         var model = GenerationModel.Create(catalog, "Example.KeepMultiGap"); var table = model.Tables.Single(table => table.Source.Id == "2"); var page = table.Pages.Single(page => page.Source.Id == "201");
         var result = MultiSelectCompilation.Resolve(model, table, page, table.Columns.Single(column => column.Source.Id == "25"));
         Assert.Null(result.Definition); Assert.Contains("排序", result.Reason);
@@ -116,7 +119,8 @@ public sealed class FixedPageQueryCompilationTests
     [Fact]
     public async Task Generated_query_sql_preserves_mapper_scope_parameters_and_default_order()
     {
-        var catalog = Catalog(); catalog.ConfigPages[0].WhereSql = "parent_id=@parentId"; catalog.ConfigPages[0].OrderBy = "name asc";
+        var catalog = Catalog(); catalog.ConfigPages[0].WhereSql = "parent_id=@parentId";
+        catalog.ConfigPages[0].OrderBy = "remark asc, name, id asc";
         catalog.ConfigTables.Add(new() { Id = "2", TableName = "global_row", Extra = new() { ["scopeKind"] = JsonSerializer.SerializeToElement("global") } });
         catalog.ConfigColumns.AddRange([new() { Id = "21", ConfigTableId = "2", ColumnName = "id", LogicalType = "id" }, new() { Id = "22", ConfigTableId = "2", ColumnName = "name", LogicalType = "string" }, new() { Id = "23", ConfigTableId = "2", ColumnName = "yz_project_id", LogicalType = "id" }, new() { Id = "24", ConfigTableId = "2", ColumnName = "delete_no", LogicalType = "datetime" }]);
         foreach (var (id, where) in new[] { ("201", ""), ("202", "yz_project_id=@current_yz_project_id") })
@@ -146,10 +150,16 @@ public sealed class FixedPageQueryCompilationTests
                 Assert.Equal(scoped, where.Contains("`yz_project_id` =", StringComparison.OrdinalIgnoreCase));
                 Assert.Equal(parent, where.Contains("`parent_id` =", StringComparison.OrdinalIgnoreCase));
                 Assert.DoesNotContain(actor.ProjectId, sql); Assert.DoesNotContain(request.ParentId, sql);
-                Assert.Contains(parent ? "ORDER BY a.`name`, a.`id` DESC" : "ORDER BY a.`id` DESC", sql, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains(parent ? "ORDER BY a.`remark`, a.`name` DESC, a.`id`" : "ORDER BY a.`id` DESC", sql, StringComparison.OrdinalIgnoreCase);
                 request.OrderBy = new() { Column = "name", Order = null }; Assert.Equal(sql, System.Text.RegularExpressions.Regex.Replace(Sql(entity, Order(Query())), @"\s+", " "));
                 if (parent)
                 {
+                    // 原列头方向优先，同值继续按既有页面排序，显式主键升序不能被默认倒序覆盖。
+                    request.OrderBy.Order = "ascending";
+                    var requested = System.Text.RegularExpressions.Regex.Replace(Sql(entity, Order(Query())), @"\s+", " ");
+                    Assert.EndsWith("ORDER BY a.`name`, a.`remark`, a.`id`", requested, StringComparison.OrdinalIgnoreCase);
+                    request.OrderBy.Column = "remark";
+                    Assert.IsType<ArgumentException>(Assert.Throws<TargetInvocationException>(() => Order(Query())).InnerException);
                     request.ParentId = null;
                     Assert.IsType<ArgumentException>(Assert.Throws<TargetInvocationException>(() => Query()).InnerException);
                 }
