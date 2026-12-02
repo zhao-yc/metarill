@@ -828,7 +828,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 foreach(var tree in columns[table.Id].Values.Where(item=>item.ControlKind=="CascadeTree"&&item.ColumnName.EndsWith("_id",StringComparison.Ordinal)))
                 {
                     if(!name.Equals(tree.ColumnName[..^3]+"_name",StringComparison.OrdinalIgnoreCase))continue;
-                    if(table.IsRongyu!=0&&(table.IsRongyu!=1||alias==rootAlias||!GlobalCrossTableTarget.Declared(table)||
+                    if(table.IsRongyu!=0&&(table.IsRongyu!=1||alias==rootAlias||
+                        !GlobalCrossTableTarget.Declared(table)&&!publishedTreeIntermediatePages.ContainsKey(alias)||
                         refreshFields is null&&!IsGlobalTreeBusinessRead()))continue;
                     var definition=Definition(tree);if(Value(definition,"sourceMode")!="selfTree")continue;
                     if(table.IsRongyu!=0)
@@ -843,7 +844,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     {
                         // 实时读取按请求绑定，冗余来源回填按真正持有副本的行绑定账号。
                         var owner = singleCacheOwner ?? (refreshFields is null ? null : new CascadeCacheOwner(root, rootAlias));
-                        var globalIntermediate=RequireGlobalTreeIntermediate(table,alias,column,provedGlobalTreePath);
+                        var globalIntermediate=RequirePublishedTreeIntermediate(table,alias,column,provedGlobalTreePath);
                         var leaf = SelfTreeLabelExpression(table, alias, tree, column, conditionOwner: owner,
                             joinedLeaf: true,globalTreeJoin:globalIntermediate);
                         cascadeLabelOutputs.Add(output);
@@ -960,17 +961,21 @@ public static partial class MySqlNonRedundantReadCompiler
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
                             var target=Target(relation,ownerAlias:currentAlias);
                             var treeIntermediate=currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
-                                (!GlobalCrossTableTarget.Declared(root)||globalTreeJoin)&&GlobalCrossTableTarget.Declared(target)&&
+                                (!GlobalCrossTableTarget.Declared(root)||globalTreeJoin)&&
+                                (GlobalCrossTableTarget.Declared(target)||target.IsRongyu==1&&declaredRootPath&&
+                                    (refreshFields is not null||IsGlobalTreeBusinessRead())&&
+                                    relation.ControlKind is "List" or "SelectPage")&&
                                 UsesTreeIntermediate(target,path);
                             if(refreshFields is not null&&treeIntermediate)
                                 singleCacheOwner??=new CascadeCacheOwner(root,rootAlias,GlobalSingleSource:globalTreeJoin);
-                            var globalTreeField=declaredRootPath&&path.Length==3&&step==1&&
-                                GlobalCrossTableTarget.Declared(current)&&IsSelfTreeControl(relation);
-                            if(globalTreeField)
+                            var publishedTreeField=declaredRootPath&&path.Length==3&&step==1&&IsSelfTreeControl(relation)&&
+                                (GlobalCrossTableTarget.Declared(current)||publishedTreeIntermediatePages.ContainsKey(currentAlias));
+                            var globalTreeField=false;
+                            if(publishedTreeField)
                             {
-                                _=RequireGlobalTreeIntermediate(current,currentAlias,relation,globalTreeJoin);
+                                globalTreeField=RequirePublishedTreeIntermediate(current,currentAlias,relation,globalTreeJoin);
                                 if(!IsOrdinaryTreeScalar(storage[target.Id],target,Column(target,path[^1]),column))
-                                    throw new NotSupportedException("经全局中间表联接的树字段须为同类型的普通物理标量。");
+                                    throw new NotSupportedException("经中间表联接的树字段须为同类型的普通物理标量。");
                             }
                             var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner,globalTreeJoin||globalTreeField,
                                 treeIntermediate);

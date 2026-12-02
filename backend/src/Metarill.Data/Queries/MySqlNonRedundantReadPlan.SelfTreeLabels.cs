@@ -81,7 +81,7 @@ public static partial class MySqlNonRedundantReadCompiler
         ColumnMetadata label,string pageId)
     {
         var proof=SelfTreeCache.Compile(catalog,table.Id,control.Id,pageId);
-        if(proof.CacheColumnId!=label.Id)throw new NotSupportedException("全局中间表的叶名不是已发布自树的实际副本。");
+        if(proof.CacheColumnId!=label.Id)throw new NotSupportedException("中间表的叶名不是已发布自树的实际副本。");
     }
 
     /// <summary>项目归属必须来自真实物理列，虚拟字段或联接副本不能用于范围判定。</summary>
@@ -185,21 +185,22 @@ public static partial class MySqlNonRedundantReadCompiler
         private int selfTreeLabelCount;
         private readonly Dictionary<string,PageMetadata> publishedTreeIntermediatePages=new(StringComparer.Ordinal);
 
-        /// <summary>全局中间层只使用实际绑定的单值页面和该页开放的树字段。</summary>
-        private bool RequireGlobalTreeIntermediate(TableMetadata table,string alias,ColumnMetadata column,bool provedGlobalSource=false)
+        /// <summary>受管中间层只使用实际绑定的单值页面和该页开放的树字段。</summary>
+        private bool RequirePublishedTreeIntermediate(TableMetadata table,string alias,ColumnMetadata column,bool provedGlobalSource=false)
         {
-            if(!GlobalCrossTableTarget.Declared(table))return false;
+            var global=GlobalCrossTableTarget.Declared(table);
+            if(!global&&!publishedTreeIntermediatePages.ContainsKey(alias))return false;
             if((GlobalCrossTableTarget.Declared(root)&&!provedGlobalSource)||(refreshFields is null&&!IsGlobalTreeBusinessRead())||
                 !publishedTreeIntermediatePages.TryGetValue(alias,out var page)||page.ConfigTableId!=table.Id||
                 !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id&&
                     (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
-                throw new NotSupportedException("全局中间表的自树联接须使用实际发布页开放的树字段。");
+                throw new NotSupportedException("中间表的自树联接须使用实际发布页开放的树字段。");
             if(provedGlobalSource&&!HasPhysicalTreeProject(storage[root.Id],root)&&
                 FixedConditionPlan.Compile(page.WhereSql,columns[table.Id].Keys).Terms.Any(GlobalMultipleRelationTarget.IsProjectScope))
                 throw new NotSupportedException("按项目发布的中间页需要全局业务行保留真实项目归属。");
-            scopedGlobalCrossTarget=true;
+            if(global)scopedGlobalCrossTarget=true;
             cascadeLabelPages.Add(page.Id);
-            return true;
+            return global;
         }
 
         /// <summary>为冗余联接识别实际使用的中间树外键或逻辑叶名，两段条件都随来源行回填。</summary>
@@ -211,11 +212,11 @@ public static partial class MySqlNonRedundantReadCompiler
         private (string Sql,string Type) StoredIntermediateTreeLabel(TableMetadata table,string alias,ColumnMetadata control,
             ColumnMetadata label,CascadeCacheOwner? cacheOwner,bool provedGlobalSource)
         {
-            _=RequireGlobalTreeIntermediate(table,alias,label,provedGlobalSource);
+            var global=RequirePublishedTreeIntermediate(table,alias,label,provedGlobalSource);
             var page=SelfTreeLabel(catalog,control).Page;
             RequireStoredTreeLabel(catalog,table,control,label,page.Id);
             var owner=cacheOwner??(refreshFields is null?null:new CascadeCacheOwner(root,rootAlias,GlobalSingleSource:provedGlobalSource));
-            var key=SelfTreeLabelExpression(table,alias,control,null,conditionOwner:owner,globalTreeJoin:true);
+            var key=SelfTreeLabelExpression(table,alias,control,null,conditionOwner:owner,globalTreeJoin:global);
             Use(table,label);Touch(alias,label.ColumnName);
             origin=new(table.TableName,label.ColumnName);physicalOriginAlias=alias;
             cascadeLabelOutputs.Add(output);

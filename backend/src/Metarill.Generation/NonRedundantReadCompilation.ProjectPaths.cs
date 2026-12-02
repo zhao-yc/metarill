@@ -67,6 +67,11 @@ internal static partial class NonRedundantReadCompilation
                 return ProjectTarget(model,table,page,relation);
             if(relation.Target.Source.IsRongyu!=0)
             {
+                // 树联接须在普通页面投影中保留实际中间页，页面覆盖沿生成时选中的原控件。
+                if(!multiValuePath&&!relation.Target.IsGlobal&&relation.Target.Source.IsRongyu==1&&
+                    tail.Length is 1 or 2&&Metarill.Core.Metadata.CascadeTreeStorageColumns.IsSelfTreeNameField(
+                        relation.Target.Source,relation.Target.Columns.Select(item=>item.Source),tail.Length==1?tail[0]:tail[0]+"_name"))
+                    return ProjectTarget(model,table,page,relation) with{SourcePageId=page.Source.Id};
                 // 实际物理字典页限定名称可见性，来源页也须保留供运行时复核。
                 if(UsesPageBoundGlobalSingle(relation))
                     return ProjectTarget(model,table,page,relation) with{ApplyPageCondition=false};

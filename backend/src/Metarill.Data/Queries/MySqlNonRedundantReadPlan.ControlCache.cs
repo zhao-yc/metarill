@@ -149,12 +149,7 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             else
             {
-                var storedGlobalParent=source.IsRongyu==0&&!GlobalCrossTableTarget.Declared(source)
-                    ?MultiTargetParentScope.CompileStoredTextGlobalPage(catalog,target,pageCondition):null;
-                parent=relation.ControlKind=="SelectPage"
-                    ?ProjectScopedSingleRelationTarget.PhysicalSelectionParent(catalog,target,page)??storedGlobalParent
-                    :MultiTargetParentScope.CompileListPage(catalog,target,terms,
-                        allowGlobalParent:target.IsRongyu==0||storedGlobalParent is not null);
+                parent=ProjectStoredListParent(source,relation,target,page,pageCondition,terms);
             }
             // 已保存的名称按来源行授权，候选和写入的精确匹配仍通过实际目标页处理。
             var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,relation.ControlKind)||
@@ -235,6 +230,18 @@ public static partial class MySqlNonRedundantReadCompiler
                 Touch(targetAlias,field);
                 return targetAlias+"."+Q(field);
             }
+        }
+
+        /// <summary>项目内冗余字典的单值联接使用原候选页的物理父范围。</summary>
+        private MultiTargetParentScope? ProjectStoredListParent(TableMetadata source,ColumnMetadata relation,TableMetadata target,
+            PageMetadata page,FixedConditionPlan pageCondition,IReadOnlyList<FixedConditionTerm> terms)
+        {
+            var storedGlobalParent=source.IsRongyu==0&&!GlobalCrossTableTarget.Declared(source)
+                ?MultiTargetParentScope.CompileStoredTextGlobalPage(catalog,target,pageCondition):null;
+            return relation.ControlKind=="SelectPage"
+                ?ProjectScopedSingleRelationTarget.PhysicalSelectionParent(catalog,target,page)??storedGlobalParent
+                :MultiTargetParentScope.CompileListPage(catalog,target,terms,
+                    allowGlobalParent:target.IsRongyu==0||storedGlobalParent is not null);
         }
 
         /// <summary>从实际发布元数据复核两端路径，只有完全相同的文本祖先可跳过主键联接。</summary>

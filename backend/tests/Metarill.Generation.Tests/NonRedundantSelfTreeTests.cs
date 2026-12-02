@@ -144,6 +144,18 @@ public sealed class NonRedundantSelfTreeTests
     public Task Tree_join_reloads_a_fixed_stored_intermediate(int storage) => VerifyJoinedSelfTree(storage,"global",
         globalIntermediate:true,scalarOnly:false,globalSource:false,storedIntermediate:true,fixedIntermediate:true);
 
+    /// <summary>项目内冗余中间页的叶名和普通字段仍须按实际字典及登录账号联接。</summary>
+    [Theory]
+    [InlineData(0,"project",false,"List")]
+    [InlineData(1,"project",true,"SelectPage")]
+    [InlineData(0,"global",true,"SelectPage")]
+    [InlineData(1,"global",false,"List")]
+    [InlineData(0,"global-project",false,"SelectPage")]
+    [InlineData(1,"global-project",true,"List")]
+    public Task Tree_join_reloads_a_project_stored_intermediate(int storage,string scope,bool scalarOnly,string intermediateControl) =>
+        VerifyJoinedSelfTree(storage,scope,globalIntermediate:false,scalarOnly,globalSource:false,
+            storedIntermediate:true,intermediateControl:intermediateControl);
+
     private static async Task VerifyJoinedSelfTree(int storage,string scope,bool globalIntermediate,bool scalarOnly,bool globalSource,
         bool storedIntermediate=false,string intermediateControl="List",bool fixedIntermediate=false)
     {
@@ -172,16 +184,16 @@ public sealed class NonRedundantSelfTreeTests
             catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql="status=1";
             catalog.ConfigPages.Single(page=>page.Id=="401").WhereSql="";
         }
-        if (globalIntermediate)
+        if (globalIntermediate||storedIntermediate)
         {
             if(scope=="project")RedundantMultiNameCacheTests.Published(catalog);
             var intermediate=catalog.ConfigTables.Single(table => table.Id == "2");
-            intermediate.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            if(globalIntermediate)intermediate.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
             var relation = catalog.ConfigColumns.Single(column => column.Id == "43");
             relation.ControlKind = intermediateControl;
             relation.ControlDetail = "{\"tableId\":\"2\",\"pageId\":\"201\",\"nameField\":\"name\"}";
             catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == (scalarOnly ? "25" : "26")).IsShow = 1;
-            if (scope == "global")
+            if (globalIntermediate&&scope=="global")
             {
                 catalog.ConfigColumns.RemoveAll(column => column.Id == "23");
                 catalog.ConfigPages.Single(page => page.Id == "201").WhereSql = "";
@@ -210,7 +222,7 @@ public sealed class NonRedundantSelfTreeTests
             catalog.ConfigColumns.Add(new() { Id="46",ConfigTableId="4",ColumnName="source_name",LogicalType="string",
                     Extra=new() { ["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
                         ["columnFullName"]=JsonSerializer.SerializeToElement("source.name") } });
-        if (scope != "project" || globalIntermediate) new FrontendPackager().Validate(catalog);
+        if (scope != "project" || globalIntermediate || storedIntermediate) new FrontendPackager().Validate(catalog);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-joined-tree");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -230,6 +242,16 @@ public sealed class NonRedundantSelfTreeTests
                 {
                     Assert.Contains("ReadPlan401.BindAccount(actor)", generated);
                     Assert.Contains("ExportReadPlan401.BindAccount(actor)", generated);
+                }
+                if(storedIntermediate&&!globalIntermediate)
+                {
+                    const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+                    var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",hidden)!.GetValue(plan)!;
+                    var sql=mysql.GetType().GetProperty("From",hidden)!.GetValue(mysql)!.ToString()+
+                        mysql.GetType().GetMethod("Expression",hidden)!.Invoke(mysql,[output]);
+                    Assert.Contains("r0.`store_id`",sql);
+                    Assert.Contains("WITH RECURSIVE",sql);
+                    if(!scalarOnly)Assert.Contains("r0.`tree_name`",sql);
                 }
             }
             else

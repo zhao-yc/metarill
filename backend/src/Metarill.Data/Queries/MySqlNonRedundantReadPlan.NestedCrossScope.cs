@@ -1658,6 +1658,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?(Sql:SelfTreeLabelExpression(table,owner,foreign,null,globalTreeJoin:globalTreeJoin,conditionOwner:cacheOwner??
                     (refreshFields is null?null:new CascadeCacheOwner(root,rootAlias,GlobalTreeSource:globalTreeJoin))),Type:foreign.LogicalType)
                 :Resolve(table,owner,foreign.ColumnName,forJoin:true);
+            if(treeIntermediate&&!GlobalCrossTableTarget.Declared(target))
+                return JoinProjectStoredTreeIntermediate(table,owner,foreign,target,source,cacheOwner);
             if(selfTree&&(globalTreeJoin||GlobalCrossTableTarget.Declared(target)))
             {
                 // 叶键只有在实际字典的祖先链可见时才可用。末端联接必须使用同一项目范围，不能改按普通下拉解释。
@@ -1724,6 +1726,31 @@ public static partial class MySqlNonRedundantReadCompiler
                 return(joined,visibility,cacheOwner);
             }
             return(joined,null,cacheOwner);
+        }
+
+        /// <summary>沿实际项目内中间页取树字段，读取绑定账号，回填绑定持久的来源行归属。</summary>
+        private (string Alias,string Visibility,CascadeCacheOwner? CacheOwner) JoinProjectStoredTreeIntermediate(
+            TableMetadata table,string owner,ColumnMetadata foreign,TableMetadata target,(string Sql,string Type) source,
+            CascadeCacheOwner? cacheOwner)
+        {
+            var actual=SingleSourcePage(owner,table,foreign);
+            var sourcePages=actual is null?catalog.ConfigPages.Where(page=>page.ConfigTableId==table.Id).ToArray():[actual];
+            var pages=sourcePages.Select(page=>ProjectScopedSingleRelationTarget.StoredTreeIntermediatePage(catalog,table,page,foreign,target))
+                .DistinctBy(page=>page?.Id).ToArray();
+            if(pages.Length!=1||pages[0] is not {} targetPage||
+                ExplicitSingleBinding(owner,foreign) is {} binding&&binding.PageId!=targetPage.Id)
+                throw new NotSupportedException("自树联接须绑定同一实际项目内中间页。");
+            var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,foreign,target,actual);
+            var pageCondition=FixedConditionPlan.Compile(targetPage.WhereSql,columns[target.Id].Keys);
+            var parent=ProjectStoredListParent(table,foreign,target,targetPage,pageCondition,pageCondition.Terms.Concat(control.Terms).ToArray());
+            var parentSource=parent is null?null:actual is null?parent.SingleSource(catalog,table,foreign):
+                parent.SingleSource(catalog,table,foreign,actual,allowLogicalListForm:true);
+            var alias=Join(owner,foreign,target,source.Sql,source.Type,validatedCrossGlobal:true,scopedCacheLink:true);
+            publishedTreeIntermediatePages[alias]=targetPage;
+            foreach(var sourcePage in sourcePages)cascadeLabelPages.Add(sourcePage.Id);
+            var visible=ProjectStoredListCondition(table,owner,foreign,target,alias,sourcePages[0],targetPage,
+                parentSource?.Column.Id,control,cacheOwner);
+            return(alias,alias+".`id` IS NOT NULL"+(visible.Length==0?"":" AND ("+visible+")"),cacheOwner);
         }
 
         /// <summary>全局字典先保留物理关系，固定条件再决定多值名称的可见性及维护依赖。</summary>

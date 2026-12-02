@@ -118,8 +118,8 @@ public static partial class MySqlNonRedundantReadCompiler
             .ToHashSet(StringComparer.Ordinal);
         var candidates = paths.Where(item => item.Segments[..^1].Any(segment => foreignKeys.Contains(ForeignName(segment))))
             .Select(item => item.Column).ToHashSet();
-        var names = controls.Where(column=>nonRedundantTables.Contains(column.ConfigTableId))
-            .Concat(storedControls).Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
+        // 冗余中间表也可能产生叶名终点。这里只搜候选，控件解析和字段公开验证留在正式编译内。
+        var names = controls.Concat(storedControls).Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
         names.UnionWith(links.Select(group => group.Key).Where(field =>
             controls.Any(control => CrossTableStorageColumns.ContainsPathField(control, field))));
         names.UnionWith(candidates.Select(column => column.ColumnName));

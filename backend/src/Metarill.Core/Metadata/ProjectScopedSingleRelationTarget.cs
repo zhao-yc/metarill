@@ -402,7 +402,19 @@ public static class ProjectScopedSingleRelationTarget
     public static (PageMetadata Page,bool Scoped)? NestedPage(MetadataCatalog catalog,TableMetadata owner,
         PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,bool allowStoredTarget=false)
     {
-        if(owner.IsRongyu!=0||sourcePage.ConfigTableId!=owner.Id||!IsProjectRole(owner,foreign,target,allowStoredTarget))return null;
+        return owner.IsRongyu==0?ResolveNestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget):null;
+    }
+
+    /// <summary>树联接读取项目内已存中间记录，来源页与物理外键沿用原单值控件的验证。</summary>
+    public static PageMetadata? StoredTreeIntermediatePage(MetadataCatalog catalog,TableMetadata owner,
+        PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target)=>
+        owner.IsRongyu is 0 or 1&&target.IsRongyu==1
+            ?ResolveNestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:true)?.Page:null;
+
+    private static (PageMetadata Page,bool Scoped)? ResolveNestedPage(MetadataCatalog catalog,TableMetadata owner,
+        PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,bool allowStoredTarget)
+    {
+        if(sourcePage.ConfigTableId!=owner.Id||!IsProjectRole(owner,foreign,target,allowStoredTarget))return null;
         var pages=TargetPages(catalog,target);
         if(pages.Length==0)return null;
         using var document=Definition(foreign);
