@@ -59,15 +59,22 @@ public sealed partial class MaintenanceReadProjectionTests
     {
         var provider=new SourceProvider(["id","single_name","shared_ids"]);provider.Values["single_name"]=null;using var session=new DatabaseSession(Options,null,provider);await session.InTransactionAsync(async()=>{var row=Assert.Single(await LockedSources(session,SourceTable(),new HashSet<string>{"single_name"}));Assert.True(row.ContainsKey("single_name"));Assert.Null(row["single_name"]);Assert.False(row.ContainsKey("shared_names"));return true;});
     }
-    /// <summary>普通 JSON 沿原缓存写入和物理回读。JSON null、SQL NULL 和结构化文本保持独立。</summary>
+    /// <summary>缓存按原生值比较。二进制读回返回独立数组，截断故障必须回滚。</summary>
     [Theory]
-    [InlineData(null, "null", false)]
-    [InlineData("null", null, false)]
-    [InlineData("{}", "{\"items\": [1, 2]}", false)]
-    [InlineData("{}", "{\"items\": [1, 2]}", true)]
-    public async Task Plain_json_refresh_preserves_values_and_verifies_the_write(string? previous, string? expected, bool mismatched)
+    [InlineData("json", null, "null", false)]
+    [InlineData("json", "null", null, false)]
+    [InlineData("json", "{}", "{\"items\": [1, 2]}", false)]
+    [InlineData("json", "{}", "{\"items\": [1, 2]}", true)]
+    [InlineData("binary", null, "", false)]
+    [InlineData("binary", "", null, false)]
+    [InlineData("binary", "0000", "00FF00", false)]
+    [InlineData("binary", "0000", "00FF00", true)]
+    public async Task Native_value_refresh_preserves_values_and_verifies_the_write(
+        string logicalType, string? previous, string? expected, bool mismatched)
     {
-        var catalog = RelationMaintenanceCatalog.Compile(MixedRelationMutationPlanTests.JsonChain(true));
+        var binary = logicalType == "binary";
+        object? Value(string? encoded) => binary && encoded is not null ? Convert.FromHexString(encoded) : encoded;
+        var catalog = RelationMaintenanceCatalog.Compile(MixedRelationMutationPlanTests.NativeValueChain(true, logicalType));
         var table = Assert.Single(catalog.Mixed.Consumers).Table;
         var provider = new SourceProvider([]);
         string? stored = previous;
@@ -75,17 +82,17 @@ public sealed partial class MaintenanceReadProjectionTests
         {
             var results = new DataTable();
             results.Columns.Add("id", typeof(long));
-            results.Columns.Add("target_name", typeof(string));
+            results.Columns.Add("target_name", binary ? typeof(byte[]) : typeof(string));
             if (command.CommandText.StartsWith("SELECT c.`id`,c.`target_name`", StringComparison.Ordinal))
             {
                 Assert.EndsWith(" FOR UPDATE", command.CommandText);
-                results.Rows.Add(101L, (object?)stored ?? DBNull.Value);
+                results.Rows.Add(101L, Value(stored) ?? DBNull.Value);
             }
             else
             {
                 Assert.Contains("LEFT JOIN `maintenance_company`", command.CommandText);
                 Assert.EndsWith(" FOR SHARE", command.CommandText);
-                results.Rows.Add(101L, (object?)expected ?? DBNull.Value);
+                results.Rows.Add(101L, Value(expected) ?? DBNull.Value);
             }
             return results.CreateDataReader();
         };
@@ -93,8 +100,8 @@ public sealed partial class MaintenanceReadProjectionTests
         provider.WriteQuery = command =>
         {
             Assert.StartsWith("UPDATE `maintenance_source` SET `target_name`=@value0 WHERE `id`=@id", command.CommandText);
-            Assert.Equal((object?)expected ?? DBNull.Value, command.Parameters["value0"].Value);
-            stored = mismatched ? "false" : expected;
+            Assert.Equal(Value(expected) ?? DBNull.Value, command.Parameters["value0"].Value);
+            stored = mismatched ? (binary ? expected![..^2] : "false") : expected;
             writes++;
             return 1;
         };
@@ -102,7 +109,7 @@ public sealed partial class MaintenanceReadProjectionTests
         var executor = new RelationMaintenanceExecutor(session);
         var project = catalog.ProjectId;
         Task<IReadOnlyList<RelationRowPatch>> Refresh(string? value) => session.InTransactionAsync(() =>
-            executor.RefreshLockedAsync(table, [new() { ["id"] = 101L, ["target_name"] = value }], project, null, default));
+            executor.RefreshLockedAsync(table, [new() { ["id"] = 101L, ["target_name"] = Value(value) }], project, null, default));
         if (mismatched)
         {
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Refresh(previous));
@@ -113,7 +120,7 @@ public sealed partial class MaintenanceReadProjectionTests
         else
         {
             var patch = Assert.Single(await Refresh(previous));
-            Assert.Equal(expected, patch.Values["target_name"]);
+            Assert.Equal(Value(expected), patch.Values["target_name"]);
             Assert.Empty(await Refresh(stored));
             Assert.Equal(2, provider.Commits);
         }

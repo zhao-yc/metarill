@@ -14,24 +14,27 @@ public sealed class MixedRelationMutationPlanTests
         var model=Chain();var catalog=RelationMaintenanceCatalog.Compile(model);Assert.Equal(new[]{"maintenance_company","maintenance_target"},catalog.MixedTargets);Assert.Equal(new[]{"target_name"},catalog.MixedSourceColumns["maintenance_source"]);var sha=catalog.Fingerprint;model.ConfigTables[1].TableName="changed_after_compile";model.ConfigColumns.Clear();Assert.Equal(new[]{"maintenance_company","maintenance_target"},catalog.MixedTargets);Assert.Equal(sha,catalog.Fingerprint);Assert.Throws<NotSupportedException>(()=>((IList<string>)catalog.MixedSourceColumns["maintenance_source"])[0]="cannot_change");
     }
 
-    /// <summary>普通 JSON 通过物理终点生成回填和反向依赖，不要求中间表存在名称副本。</summary>
+    /// <summary>普通 JSON 和二进制按物理终点生成回填和反向依赖，不要求中间表存在副本。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Plain_json_cache_publishes_maintenance_and_terminal_changes(bool intermediate)
+    [InlineData(false, "json", "", "json")]
+    [InlineData(true, "json", "", "json")]
+    [InlineData(false, "binary", "16", "varbinary(16)")]
+    [InlineData(true, "binary", "", "longblob")]
+    public void Native_value_cache_publishes_maintenance_and_terminal_changes(
+        bool intermediate, string logicalType, string length, string storeType)
     {
-        var model = JsonChain(intermediate);
+        var model = NativeValueChain(intermediate, logicalType, length);
         var catalog = RelationMaintenanceCatalog.Compile(model);
         var table = catalog.Plans["source"];
         Assert.Null(table.Error);
         var read = Assert.Single(catalog.Mixed.Consumers).Read;
-        Assert.Equal("json", read.Types["target_name"]);
+        Assert.Equal(logicalType, read.Types["target_name"]);
         var terminal = intermediate ? "maintenance_company" : "maintenance_target";
         Assert.Equal(terminal, read.Origins["target_name"].Table);
         Assert.Contains(read.PhysicalReferences, item => item.Table == "maintenance_source" && item.Column.Name == "target_name" &&
-            item.Column.StoreType == "json");
+            item.Column.StoreType == storeType);
         Assert.Contains(read.PhysicalReferences, item => item.Table == terminal && item.Column.Name == "name" &&
-            item.Column.StoreType == "json");
+            item.Column.StoreType == storeType);
         var reverse = Assert.Single(read.Reverse, item => item.TargetTable == terminal);
         Assert.True(reverse.Affects("target_name", new HashSet<string> { "name" }, false, false));
         if (intermediate)
@@ -43,27 +46,30 @@ public sealed class MixedRelationMutationPlanTests
     }
 
     /// <summary>只调整普通标量描述，保留原有关系和两种存储模式。</summary>
-    internal static MetadataCatalog JsonChain(bool intermediate)
+    internal static MetadataCatalog NativeValueChain(bool intermediate, string logicalType, string length = "")
     {
         var model = intermediate ? Chain() : RelationMaintenanceCatalogTests.Catalog();
         if (!intermediate) model.ConfigTables.Single(table => table.Id == "target").IsRongyu = 1;
         foreach (var column in model.ConfigColumns.Where(column => column.Id is "cache" or "target_name" or "company_name"))
         {
-            column.LogicalType = "json";
-            column.ColumnType = "json";
+            column.LogicalType = logicalType;
+            column.ColumnType = logicalType == "binary" ? "blob" : "json";
+            column.ColumnLength = length;
         }
         return model;
     }
 
-    /// <summary>文件描述或复选数组在任一端都不能借普通 JSON 路径发布。</summary>
+    /// <summary>文件描述或复选数组在任一端都不能借普通值复制路径发布。</summary>
     [Theory]
-    [InlineData("cache", "Upload")]
-    [InlineData("target_name", "Upload")]
-    [InlineData("cache", "CheckBoxList")]
-    [InlineData("target_name", "CheckBoxList")]
-    public void Plain_json_maintenance_rejects_managed_array_contracts(string columnId, string control)
+    [InlineData("json", "cache", "Upload")]
+    [InlineData("json", "target_name", "Upload")]
+    [InlineData("json", "cache", "CheckBoxList")]
+    [InlineData("json", "target_name", "CheckBoxList")]
+    [InlineData("binary", "cache", "Upload")]
+    [InlineData("binary", "target_name", "Upload")]
+    public void Native_value_maintenance_rejects_managed_array_contracts(string logicalType, string columnId, string control)
     {
-        var model = JsonChain(false);
+        var model = NativeValueChain(false, logicalType);
         model.ConfigColumns.Single(column => column.Id == columnId).ControlKind = control;
         var catalog = RelationMaintenanceCatalog.Compile(model);
         Assert.Contains("数组", catalog.Plans["source"].Error);

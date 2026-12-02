@@ -576,9 +576,10 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>主键作为稳定排序依赖；根及每个目标分别保留软删和项目范围。</summary>
         internal MySqlNonRedundantReadPlan Compile(IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies)
         {
-            // 普通 JSON 可以整体复制。受控数组仍需自己的引用、预算和写入规则。
-            if (refreshFields?.Any(field => IsManagedJson(Column(root, field))) == true)
-                throw new NotSupportedException("维护不能将普通 JSON 写入受管文件或数组缓存。");
+            // 只有普通值可以整体复制。文件和关系数组仍需自己的引用、预算和写入规则。
+            if (refreshFields?.Select(field => Column(root, field))
+                .Any(column => column.LogicalType is ("json" or "binary") && UsesManagedCacheControl(column)) == true)
+                throw new NotSupportedException("维护不能将普通值写入受管文件或数组缓存。");
             if(SelectedMultiPage is {} publishedMultiPage)
             {
                 MultiCandidateParent??=MultiParent(catalog,publishedMultiPage,AllowsStoredExactCheckbox);
@@ -900,9 +901,7 @@ public static partial class MySqlNonRedundantReadCompiler
                             if(Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.ColumnName)||column.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList"||column.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||column.LogicalType=="json")throw new NotSupportedException("精确管理匹配路径只能使用非凭据单值列。");
                             if(!multiLabel||column.LogicalType!="time")Metarill.Core.Security.ExactDataManageValues.Unrestricted.ReadLogical(column.LogicalType);
                         }
-                        if (refreshFields is not null && alias != rootAlias &&
-                            (column.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList" ||
-                                column.LogicalType == "binary" || IsManagedJson(column)))
+                        if (refreshFields is not null && alias != rootAlias && UsesManagedCacheControl(column))
                             throw new NotSupportedException("维护派生文件或数组路径需要独立事务合同，未执行部分回填。");
                         Use(table,column);Touch(alias,column.ColumnName);origin=new(table.TableName,column.ColumnName);physicalOriginAlias=alias;
                         var expression=alias+"."+Q(column.ColumnName);
@@ -1054,10 +1053,10 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>同时匹配旧数值／字符串ID，二进制比较避免尾空格或子串误命中；表达式只来自固定计划。</summary>
         // 验收库8.4.11中WHERE EXISTS的JSON_TABLE漏判多来源行；有界标量查询保持逐行相关执行。
         private static string ArrayMember(string array, string parameter) => JsonArrayNameQuery.ArrayMemberSql(array, parameter);
-        /// <summary>按原控件用途区分普通 JSON 值和拥有单独写入合同的数组。</summary>
-        private static bool IsManagedJson(ColumnMetadata column) =>
-            column.LogicalType == "json" && (ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind) ||
-                column.ControlKind is "CheckBoxList" or "MultiList");
+        /// <summary>文件及多值控件使用专用写入合同，不能通过普通 JSON 或二进制复制绕过。</summary>
+        private static bool UsesManagedCacheControl(ColumnMetadata column) =>
+            column.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList" ||
+            column.LogicalType is ("json" or "binary") && ArrayFieldControl.IsLegacyMedia(column.ControlKind);
 
         /// <summary>校验和实际查询先匹配原外键前缀，再匹配直接声明的字段名。</summary>
         private ColumnMetadata? JoinForeign(TableMetadata table, string segment) =>

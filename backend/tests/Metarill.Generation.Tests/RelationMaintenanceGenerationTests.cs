@@ -8,21 +8,25 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class RelationMaintenanceGenerationTests
 {
-    /// <summary>从实际生成程序集核对普通 JSON 副本的来源写入及目标变更接线。</summary>
+    /// <summary>从实际生成程序集核对普通 JSON 和二进制副本的来源写入及目标变更接线。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Generated_maintenance_publishes_plain_json_cache(bool intermediate)
+    [InlineData(false, "json", "")]
+    [InlineData(true, "json", "")]
+    [InlineData(false, "binary", "16")]
+    [InlineData(true, "binary", "")]
+    public async Task Generated_maintenance_publishes_native_value_cache(bool intermediate, string logicalType, string length)
     {
-        const string prefix = "mt_json_cache";
-        const string projectNamespace = "Example.JsonCache";
+        const string prefix = "mt_value_cache";
+        const string projectNamespace = "Example.ValueCache";
+        var columnType = logicalType == "binary" ? "blob" : "json";
         var metadata = NonRedundantGeneratedFixture.Catalog(prefix);
         metadata.ConfigTables.Single(table => table.Id == "1").IsRongyu = 1;
         metadata.ConfigTables.Single(table => table.Id == "2").IsRongyu = intermediate ? 0 : 1;
         foreach (var column in metadata.ConfigColumns.Where(column => column.Id is "16" or "25"))
         {
-            column.LogicalType = "json";
-            column.ColumnType = "json";
+            column.LogicalType = logicalType;
+            column.ColumnType = columnType;
+            column.ColumnLength = length;
         }
         if (intermediate)
         {
@@ -30,10 +34,10 @@ public sealed class RelationMaintenanceGenerationTests
             notes.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
             notes.Extra["columnFullName"] = JsonSerializer.SerializeToElement("group.payload");
             metadata.ConfigColumns.Add(new() { Id = "27", ConfigTableId = "2", ColumnName = "group_id", Name = "分组", LogicalType = "int64", ColumnType = "bigint", LinkConfigTableId = "3" });
-            metadata.ConfigColumns.Add(new() { Id = "35", ConfigTableId = "3", ColumnName = "payload", Name = "内容", LogicalType = "json", ColumnType = "json" });
+            metadata.ConfigColumns.Add(new() { Id = "35", ConfigTableId = "3", ColumnName = "payload", Name = "内容", LogicalType = logicalType, ColumnType = columnType, ColumnLength = length });
             metadata.ConfigPageColumns.Add(new() { Id = "30135", ConfigPageId = "301", ConfigColumnId = "35", IsEdit = 1, IsShow = 1 });
         }
-        var boundary = Path.Combine(Path.GetTempPath(), "metarill-maintenance-json");
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-maintenance-native-value");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         var generated = Path.Combine(directory, "generated");
         try
@@ -46,11 +50,14 @@ public sealed class RelationMaintenanceGenerationTests
             Assert.Contains("customer_notes", catalog.MixedSourceColumns[prefix + "_order"]);
             Assert.Contains(prefix + "_party", catalog.MixedTargets);
             Assert.Equal(intermediate, catalog.MixedTargets.Contains(prefix + "_group"));
-            var terminalService = intermediate ? "MtJsonCacheGroupService.g.cs" : "MtJsonCachePartyService.g.cs";
+            var terminalService = intermediate ? "MtValueCacheGroupService.g.cs" : "MtValueCachePartyService.g.cs";
             var terminal = await File.ReadAllTextAsync(Path.Combine(generated, "Services", terminalService));
-            var source = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtJsonCacheOrderService.g.cs"));
+            var source = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtValueCacheOrderService.g.cs"));
             Assert.Contains("ProjectRelationMutationPropagator(session).AfterMutationAsync", terminal);
             Assert.Contains("relationPatch.ContainsKey(\"customer_notes\")", source);
+            if (logicalType == "binary")
+                Assert.Equal(typeof(byte[]), assembly.GetType(projectNamespace + ".Generated.Entities.MtValueCacheOrder", true)!
+                    .GetProperty("CustomerNotes")!.PropertyType);
         }
         finally
         {

@@ -148,7 +148,7 @@ public sealed partial class RelationMaintenanceExecutor(DatabaseSession session)
                 var newIndex=oldIndex+fields.Count;
                 var oldValue=await reader.IsDBNullAsync(oldIndex,token)?null:reader.GetValue(oldIndex);
                 var newValue=await reader.IsDBNullAsync(newIndex,token)?null:reader.GetValue(newIndex);
-                if(!Equals(oldValue,newValue))(changes??=new(StringComparer.Ordinal)).Add(fields[index].Name,newValue);
+                if(!RelationCacheStorageVerifier.SameValue(oldValue,newValue))(changes??=new(StringComparer.Ordinal)).Add(fields[index].Name,newValue);
             }
             if(changes is not null)patches.Add(new(id,new System.Collections.ObjectModel.ReadOnlyDictionary<string,object?>(changes)));
         }
@@ -380,7 +380,7 @@ public sealed partial class RelationMaintenanceExecutor(DatabaseSession session)
                 var id=(long)values["id"]!;var before=rows.Single(row=>(long)row["id"]! ==id);var patch=new Dictionary<string,object?>(StringComparer.Ordinal);
                 foreach(var field in table.Fields.Where(field=>allowed is null||allowed.Contains(field.Name)))
                 {
-                    var empty=table.Multiples.Any(multiple=>multiple.Caches.Contains(field.Name)&&before[multiple.Foreign] is null);var value=empty?null:values[field.Name];if(!Equals(before[field.Name],value))patch[field.Name]=value;
+                    var empty=table.Multiples.Any(multiple=>multiple.Caches.Contains(field.Name)&&before[multiple.Foreign] is null);var value=empty?null:values[field.Name];if(!RelationCacheStorageVerifier.SameValue(before[field.Name],value))patch[field.Name]=value;
                 }
                 if(patch.Count==0)continue;await Update(table,id,projectId,patch,transaction,token);patches.Add(new(id,new System.Collections.ObjectModel.ReadOnlyDictionary<string,object?>(patch)));
             }
