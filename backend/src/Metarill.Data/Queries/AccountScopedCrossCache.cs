@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 
@@ -167,6 +168,21 @@ public sealed class AccountScopedCrossCache
     /// <summary>保留原编译异常类型，附上实际缺少归属的字典页供配置入口定位。</summary>
     internal static InvalidOperationException MissingSourceOwnership(string pageId,bool projectScope=false) =>
         new(InvalidMessage,new SourceOwnershipFailure(pageId,projectScope));
+
+    /// <summary>配置入口只提取已找到实际字典的归属错误，未完成的定义仍由各自的配置与生成检查处理。</summary>
+    internal static (string PageId, bool ProjectScope)? FindSourceOwnershipFailure(Action verify)
+    {
+        try { verify(); }
+        catch (Exception error) when (error.InnerException is SourceOwnershipFailure failure)
+        {
+            return (failure.PageId, failure.ProjectScope);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException or KeyNotFoundException)
+        {
+            // 配置可能仍在分步录入，此处只报告确切的来源归属缺失。
+        }
+        return null;
+    }
 
     internal sealed class SourceOwnershipFailure(string pageId,bool projectScope) : Exception
     {

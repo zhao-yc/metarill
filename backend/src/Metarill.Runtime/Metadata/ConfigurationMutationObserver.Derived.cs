@@ -114,7 +114,7 @@ public sealed partial class ConfigurationMutationObserver
         {
             var control = MetadataRepository.DecodeRow<ColumnMetadata>(row);
             control.LogicalType = type;
-            await ConfigurationCascadeRules.RequireCrossCacheBindingAsync(store, owner, control, token);
+            await ConfigurationCascadeRules.RequireCascadeCacheBindingAsync(store, owner, control, token);
         }
     }
 

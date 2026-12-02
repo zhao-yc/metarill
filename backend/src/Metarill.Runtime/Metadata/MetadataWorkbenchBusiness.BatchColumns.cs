@@ -238,7 +238,7 @@ public sealed partial class MetadataWorkbenchBusiness
                             draft.LinkConfigTableId = entry.Value.LinkConfigTableId;
                             return draft;
                         });
-                        await ConfigurationCascadeRules.RequireCrossCacheBindingAsync(store, owner, candidates[row], token, candidates.Values);
+                        await ConfigurationCascadeRules.RequireCascadeCacheBindingAsync(store, owner, candidates[row], token, candidates.Values);
                     }
                 }
                 catch (BusinessRuleException error)

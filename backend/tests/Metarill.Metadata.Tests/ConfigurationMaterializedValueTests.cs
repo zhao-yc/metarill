@@ -3233,16 +3233,22 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(before, f.Snapshot());
     }
 
-    /// <summary>完整字典的门店要求在保存跨表控件时执行，不能把缺失归属留到生成时发现。</summary>
+    /// <summary>完整字典的门店要求在保存级联控件时执行，不能把缺失归属留到生成时发现。</summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Binding_cross_table_control_requires_actual_source_ownership(bool mcp, bool nested)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task Binding_cascade_control_requires_actual_source_ownership(bool mcp, bool nested, bool selfTree)
     {
         using var f = new Fixture();
-        AddCrossTableDictionary(f);
+        if (!selfTree) AddCrossTableDictionary(f);
+        else if (nested) AddNestedSelfTreeDictionary(f);
+        else AddAccountScopedSelfTree(f, account: false);
         var pageId = nested ? 33L : 32L;
         var dictionary = f.Get("config_page", pageId);
         dictionary["where_sql"] = SqlRowStore.Text(dictionary, "where_sql") + " AND store_id=@current_store_id";
@@ -3256,17 +3262,14 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         var before = f.Snapshot();
         var error = await Assert.ThrowsAsync<BusinessRuleException>(Save);
-        Assert.Contains("place_id", error.Message);
+        Assert.Contains(selfTree ? "tree_id" : "place_id", error.Message);
         Assert.Contains(pageId.ToString(CultureInfo.InvariantCulture), error.Message);
         Assert.Equal(before, f.Snapshot());
         await SavePageCondition(f, mcp)(30, "store_id=@current_store_id");
         await Save();
 
         var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
-        var proof = RedundantSharedParents.CompilePublishedCacheConditions(catalog,
-            catalog.ConfigTables.Single(table => table.Id == "10"), catalog.ConfigColumns.Single(field => field.Id == "20"));
-        Assert.Contains("32", proof.Dictionaries);
-        Assert.Contains("33", proof.Dependencies);
+        VerifyCascadeCache(catalog, selfTree, nested);
 
         Task Save() => mcp
             ? api.UpdateAsync("20", JsonSerializer.SerializeToElement(new { controlKind = "CascadeTree", controlDetail = detail }),
@@ -3281,19 +3284,25 @@ public sealed partial class ConfigurationMaterializedValueTests
 
     /// <summary>批量预检和保存共用完整目标页的账号证明，失败不写入字段或页面映射。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Cross_table_control_batch_preview_checks_source_ownership(bool mcp)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Cascade_control_batch_preview_checks_source_ownership(bool mcp, bool selfTree)
     {
         using var f = new Fixture();
-        AddCrossTableDictionary(f);
+        if (selfTree) AddNestedSelfTreeDictionary(f);
+        else AddCrossTableDictionary(f);
         f.Get("config_column", 20)["control_kind"] = "Text";
         var dictionary = f.Get("config_page", 33);
         dictionary["where_sql"] = SqlRowStore.Text(dictionary, "where_sql") + " AND store_id=@current_store_id";
-        const string detail = """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"place","columnPrefix":"alternate_place","parentField":"country_id"}]}""";
+        var detail = selfTree
+            ? """{"sourceMode":"selfTree","selfTree":{"table":"country","parentField":"parent_node_id"}}"""
+            : """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"place","columnPrefix":"alternate_place","parentField":"country_id"}]}""";
+        var name = selfTree ? "alternate_tree_id" : "alternate_place_id";
         var columns = JsonSerializer.Serialize(new[]
         {
-            new { name = "备选地点", columnName = "alternate_place_id", columnType = "bigint",
+            new { name = "备选地点", columnName = name, columnType = "bigint",
                 controlKind = "CascadeTree", controlDetail = detail }
         });
         var request = JsonSerializer.SerializeToElement(new { config_table_id = "10", content = columns });
@@ -3306,7 +3315,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         await SavePageCondition(f, mcp)(30, "store_id=@current_store_id");
         Assert.True((await Preview()).Valid);
         await Save();
-        Assert.Contains(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == "alternate_place_id");
+        Assert.Contains(f.Provider.Rows["config_column"], row => SqlRowStore.Text(row, "column_name") == name);
 
         Task<BatchColumnPreview> Preview() => mcp
             ? business.PreviewMcpColumnsAsync("10", columns, CancellationToken.None)
@@ -3335,29 +3344,38 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("CascadeTree", SqlRowStore.Text(f.Get("config_column", 20), "control_kind"));
     }
 
-    /// <summary>分步配置只在最后一次开放字典时核对已绑定跨表控件的实际回填归属。</summary>
+    /// <summary>分步配置只在最后一次开放字典时核对已绑定级联控件的实际回填归属。</summary>
     [Theory]
-    [InlineData("workbench", false)]
-    [InlineData("workbench", true)]
-    [InlineData("web_field", false)]
-    [InlineData("mcp_field", true)]
-    [InlineData("mcp_create", false)]
-    [InlineData("web_page", false)]
-    [InlineData("mcp_page", true)]
-    public async Task Publishing_a_staged_cross_table_dictionary_requires_actual_source_ownership(string entry, bool nested)
+    [InlineData("workbench", false, false)]
+    [InlineData("workbench", true, false)]
+    [InlineData("web_field", false, false)]
+    [InlineData("mcp_field", true, false)]
+    [InlineData("mcp_create", false, false)]
+    [InlineData("web_page", false, false)]
+    [InlineData("mcp_page", true, false)]
+    [InlineData("workbench", false, true)]
+    [InlineData("mcp_field", true, true)]
+    [InlineData("web_page", false, true)]
+    [InlineData("mcp_page", true, true)]
+    public async Task Publishing_a_staged_cascade_dictionary_requires_actual_source_ownership(string entry, bool nested, bool selfTree)
     {
         using var f = new Fixture();
-        AddCrossTableDictionary(f);
+        if (!selfTree) AddCrossTableDictionary(f);
+        else if (nested) AddNestedSelfTreeDictionary(f);
+        else AddAccountScopedSelfTree(f, account: false);
         var accountPageId = nested ? 33L : 32L;
         var accountPage = f.Get("config_page", accountPageId);
         accountPage["where_sql"] = SqlRowStore.Text(accountPage, "where_sql") + " AND store_id=@current_store_id";
         var activation = entry is "web_page" or "mcp_page";
-        var pageId = nested && !activation ? 33L : 34L;
-        var mapping = nested && !activation ? 74L : 76L;
+        var pageId = nested && !activation ? 33L : selfTree ? 32L : 34L;
+        var mapping = pageId switch { 32 => 72L, 33 => 74L, _ => 76L };
+        var pageRow = f.Get("config_page", pageId);
+        var independentCondition = SqlRowStore.Text(pageRow, "where_sql");
         if (activation)
         {
-            f.Get("config_page", 34)["where_sql"] = "country_id=@parentId AND yz_project_id=@current_yz_project_id";
-            f.Get("config_page", 34)["exact_data_manage_match_field"] = null;
+            var parent = selfTree ? "parent_node_id" : "country_id";
+            pageRow["where_sql"] = $"{parent}=@parentId AND {independentCondition}";
+            pageRow["exact_data_manage_match_field"] = null;
         }
         else if (entry == "mcp_create")
             f.Provider.Rows["config_page_column"].Remove(f.Get("config_page_column", mapping));
@@ -3374,22 +3392,19 @@ public sealed partial class ConfigurationMaterializedValueTests
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
         var before = f.Snapshot();
         var error = await Assert.ThrowsAsync<BusinessRuleException>(Publish);
-        Assert.Contains("place_id", error.Message);
+        Assert.Contains(selfTree ? "tree_id" : "place_id", error.Message);
         Assert.Contains($"候选页 {accountPageId}", error.Message);
         Assert.Equal(before, f.Snapshot());
         await SavePageCondition(f, mcp: false)(30, "store_id=@current_store_id");
         await Publish();
         var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
-        var proof = RedundantSharedParents.CompilePublishedCacheConditions(catalog,
-            catalog.ConfigTables.Single(table => table.Id == "10"), catalog.ConfigColumns.Single(column => column.Id == "20"));
-        Assert.Equal(["32", "34"], proof.Dictionaries);
-        Assert.Contains("33", proof.Dependencies);
+        VerifyCascadeCache(catalog, selfTree, nested);
 
         async Task Publish()
         {
             if (activation)
             {
-                await SavePageCondition(f, entry == "mcp_page")(34, "yz_project_id=@current_yz_project_id");
+                await SavePageCondition(f, entry == "mcp_page")(pageId, independentCondition);
                 return;
             }
 
@@ -3420,6 +3435,73 @@ public sealed partial class ConfigurationMaterializedValueTests
                     return true;
                 });
             }
+        }
+    }
+
+    /// <summary>按保存后的实际目录编译两种级联的名称回填与内层依赖。</summary>
+    private static void VerifyCascadeCache(MetadataCatalog catalog, bool selfTree, bool nested)
+    {
+        if (selfTree)
+        {
+            var proof = SelfTreeCache.Compile(catalog, "10", "20", "32");
+            if (nested) Assert.Contains("33", SelfTreeCache.CompileNestedConditionPages(catalog, proof));
+            _ = RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog, [], [proof]);
+        }
+        else
+        {
+            var proof = RedundantSharedParents.CompilePublishedCacheConditions(catalog,
+                catalog.ConfigTables.Single(table => table.Id == "10"), catalog.ConfigColumns.Single(column => column.Id == "20"));
+            Assert.Equal(["32", "34"], proof.Dictionaries);
+            Assert.Contains("33", proof.Dependencies);
+        }
+    }
+
+    /// <summary>按项目发布的全局树需要来源行保留项目列，目标仍是草稿时允许先保存控件。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Self_tree_binding_and_projection_require_the_source_project_column(bool draft)
+    {
+        using var f = new Fixture();
+        AddAccountScopedSelfTree(f, account: false);
+        f.Get("config_table", 10)["scope_kind"] = "global";
+        f.Get("config_table", 11)["scope_kind"] = "global";
+        f.Get("config_column", 25)["delete_no"] = DateTime.UnixEpoch;
+        f.Get("config_page", 32)["where_sql"] = "status=1 AND yz_project_id=@current_yz_project_id";
+        var control = f.Get("config_column", 20);
+        control["name"] = "树节点";
+        control["control_kind"] = "Text";
+        var metadata = new McpColumnMutationBusiness(f.Store, f.Authorization, [], [f.Observer]);
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        if (draft)
+        {
+            f.Get("config_page_column", 72)["is_in_grid"] = 0;
+            f.Get("config_page_column", 72)["is_in_edit"] = 0;
+            await Bind();
+        }
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Save);
+        Assert.Contains("自树候选页 32", error.Message);
+        Assert.Contains("项目归属", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        f.Get("config_column", 25)["delete_no"] = null;
+        await Save();
+        var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+        VerifyCascadeCache(catalog, selfTree: true, nested: false);
+
+        Task Bind() => metadata.UpdateAsync("20", JsonSerializer.SerializeToElement(new { controlKind = "CascadeTree" }),
+            null, CancellationToken.None);
+
+        async Task Save()
+        {
+            if (!draft)
+            {
+                await Bind();
+                return;
+            }
+            var current = await workbench.PageFieldsAsync("32");
+            await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[] { new { id = "72", isInEdit = 1 } }), current.Revision);
         }
     }
 

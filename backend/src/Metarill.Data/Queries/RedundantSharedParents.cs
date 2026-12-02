@@ -110,19 +110,8 @@ public static class RedundantSharedParents
 
     /// <summary>只报告完整跨表字典的来源归属缺失。尚无明确候选的配置草稿仍可逐步补齐。</summary>
     public static (string PageId,bool ProjectScope)? FindPublishedCacheOwnershipConflict(
-        MetadataCatalog catalog,TableMetadata source,ColumnMetadata control)
-    {
-        try { _=CompilePublishedCacheConditions(catalog,source,control); }
-        catch(InvalidOperationException error) when(error.InnerException is AccountScopedCrossCache.SourceOwnershipFailure failure)
-        {
-            return(failure.PageId,failure.ProjectScope);
-        }
-        catch(Exception error) when(error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException or KeyNotFoundException)
-        {
-            // 字典草稿或其它结构错误仍由原配置校验和生成器报告。
-        }
-        return null;
-    }
+        MetadataCatalog catalog,TableMetadata source,ColumnMetadata control) =>
+        AccountScopedCrossCache.FindSourceOwnershipFailure(() => CompilePublishedCacheConditions(catalog,source,control));
     /// <summary>自树同伴按原表级定义独立证明缓存，页级显示与查找设置不改变跨表父范围。</summary>
     private static bool CrossControl(MetadataCatalog catalog,TableMetadata source,PageMetadata page,ColumnMetadata control)
     {

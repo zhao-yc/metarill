@@ -26,6 +26,20 @@ public static class SelfTreeCache
         return MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[field.ColumnName],[proof]).CascadeLabelPages;
     }
 
+    /// <summary>自树已开放实际字典后，核对直接范围及用于回填的内层账号归属。</summary>
+    public static (string PageId, bool ProjectScope)? FindPublishedCacheOwnershipConflict(
+        MetadataCatalog catalog, TableMetadata source, ColumnMetadata control) =>
+        AccountScopedCrossCache.FindSourceOwnershipFailure(() =>
+        {
+            using var json = JsonDocument.Parse(control.ControlDetail);
+            var tree = json.RootElement.GetProperty("selfTree");
+            var target = catalog.ConfigTables.Single(table => table.TableName == Text(tree, "table", ""));
+            var page = MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog, target,
+                Text(tree, "nameField", "name"), Text(tree, "parentField", ""), allowSelfTree: true).Page;
+            var proof = Compile(catalog, source.Id, control.Id, page.Id);
+            _ = CompileNestedConditionPages(catalog, proof);
+        });
+
     /// <summary>单独识别新式叶名条件，以便发布时验证整链 SQL 与所有账属列。</summary>
     internal static bool HasSelfTreeScopedPage(MetadataCatalog catalog,string? pageId)=>HasScopedPage(catalog,pageId,onlySelfTree:true);
 
@@ -146,7 +160,8 @@ public static class SelfTreeCache
             // 按项目发布的树要求名称副本也有明确的来源行项目，不能绑定给跨项目共用的物理行。
             if(globalProject&&!sourceColumns.Any(column=>column.ColumnName=="yz_project_id"&&column.LogicalType is "int64" or "string"&&
                 GlobalPhysicalRelationValue.IsScalar(sourceStorage,source,column)))
-                throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
+                throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。",
+                    new AccountScopedCrossCache.SourceOwnershipFailure(page.Id,projectScope:true));
             if(scoped||stored||storedNameScope||globalSource||nodeScope||derived&&!global)
             {
                 var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true);

@@ -198,24 +198,30 @@ internal static partial class ConfigurationCascadeRules
         };
     }
 
-    /// <summary>新增或改绑冗余跨表控件时，使用当前目录和本次字段核对归属，允许字典仍在配置中。</summary>
-    internal static async Task RequireCrossCacheBindingAsync(SqlRowStore store, TableMetadata owner, ColumnMetadata control,
+    /// <summary>新增或改绑冗余级联控件时，使用当前目录和本次字段核对归属，允许字典仍在配置中。</summary>
+    internal static async Task RequireCascadeCacheBindingAsync(SqlRowStore store, TableMetadata owner, ColumnMetadata control,
         CancellationToken token, IReadOnlyCollection<ColumnMetadata>? pending = null)
     {
         if (owner.IsRongyu != 1 || owner.IsView != 0 || owner.IsFunctionTable != 0 ||
-            ReadTargetNodes(control.ControlDetail, control) is not { CrossTable: true }) return;
+            ReadTargetNodes(control.ControlDetail, control) is not { } definition) return;
 
         var catalog = await ReadConditionCatalogAsync(store, long.Parse(owner.YzProjectId, CultureInfo.InvariantCulture), token);
         var source = catalog.ConfigTables.SingleOrDefault(table => table.Id == owner.Id);
         if (source is null) return;
         catalog.ConfigColumns.RemoveAll(column => column.Id == control.Id);
         catalog.ConfigColumns.AddRange(pending ?? [control]);
-        if (RedundantSharedParents.FindPublishedCacheOwnershipConflict(catalog, source, control) is { } failure)
+        if (FindPublishedCacheOwnershipConflict(catalog, source, control, definition.CrossTable) is { } failure)
         {
             var dictionary = catalog.ConfigPages.Single(page => page.Id == failure.PageId);
-            throw CacheOwnershipError(control, dictionary, crossTable: true, changesProjectScope: failure.ProjectScope);
+            throw CacheOwnershipError(control, dictionary, definition.CrossTable, changesProjectScope: failure.ProjectScope);
         }
     }
+
+    /// <summary>以控件定义确定真实字典和回填计划，配置入口共用两类级联的语义。</summary>
+    private static (string PageId, bool ProjectScope)? FindPublishedCacheOwnershipConflict(
+        MetadataCatalog catalog, TableMetadata source, ColumnMetadata control, bool crossTable) =>
+        crossTable ? RedundantSharedParents.FindPublishedCacheOwnershipConflict(catalog, source, control)
+            : SelfTreeCache.FindPublishedCacheOwnershipConflict(catalog, source, control);
 
     private sealed record CacheScopeConflict(ColumnMetadata Cascade, PageMetadata Dictionary,
         IReadOnlySet<string> AccountVariables, bool CrossTable);
@@ -448,10 +454,11 @@ internal static partial class ConfigurationCascadeRules
         foreach (var control in previous.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
         {
             if (!sources.TryGetValue(control.ConfigTableId, out var source) ||
-                RedundantSharedParents.FindPublishedCacheOwnershipConflict(updated, source, control) is not { } failure ||
-                RedundantSharedParents.FindPublishedCacheOwnershipConflict(previous, source, control) is not null) continue;
+                ReadTargetNodes(control.ControlDetail, control) is not { } definition ||
+                FindPublishedCacheOwnershipConflict(updated, source, control, definition.CrossTable) is not { } failure ||
+                FindPublishedCacheOwnershipConflict(previous, source, control, definition.CrossTable) is not null) continue;
             var dictionary = updated.ConfigPages.Single(candidate => candidate.Id == failure.PageId);
-            throw CacheOwnershipError(control, dictionary, crossTable: true, changesProjectScope: failure.ProjectScope);
+            throw CacheOwnershipError(control, dictionary, definition.CrossTable, changesProjectScope: failure.ProjectScope);
         }
     }
 
