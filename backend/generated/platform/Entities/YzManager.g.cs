@@ -111,6 +111,9 @@ public partial class YzManager
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "yz_project_id", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("yzProjectId")]
     public long? YzProjectId { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "appearance_theme_key", IsPrimary = false, IsIdentity = false, IsNullable = true)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("appearanceThemeKey")]
+    public string? AppearanceThemeKey { get; set; }
     /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
     internal global::Metarill.Platform.Generated.Entities.YzManager CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.YzManager)MemberwiseClone();
 }

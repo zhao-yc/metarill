@@ -115,10 +115,12 @@ internal static class SecurityManagementModuleFactory
     {
         var current=ReadEmbeddedAsset(Prefix);
         if(requestedSha is null||requestedSha==current.Sha)return current;
+        var preAppearance=ReadEmbeddedAsset(Prefix+".PreAppearance");
+        if(requestedSha==preAppearance.Sha)return preAppearance;
         var legacy=ReadEmbeddedAsset(Prefix+".Legacy");
         return requestedSha==legacy.Sha?legacy:throw Rejected();
     }
-    /// <summary>只加载两份编译绑定资源；旧包摘要不能指定路径、外部资产或未知版本。</summary>
+    /// <summary>只加载编译绑定资源；旧包摘要不能指定路径、外部资产或未知版本。</summary>
     private static (Asset Asset, string Sha) ReadEmbeddedAsset(string resourcePrefix)
     {
         var assembly = typeof(SecurityManagementModuleFactory).Assembly;
@@ -139,7 +141,7 @@ internal static class SecurityManagementModuleFactory
         if (asset.SchemaVersion != 1 || asset.ModuleId != ModuleId || asset.Sources.Count != 3 || !new[]{"platformSha256","securitySha256","filesSha256"}.All(key => asset.Sources.TryGetValue(key,out var sha) && sha.Length==64 && sha.All(char.IsAsciiHexDigitLower))) throw Rejected();
         var catalog = asset.Management;
         if (catalog.YzProjectId != SourceProject || catalog.YzAdminTypes.Count != 1 || catalog.YzAdminTypes[0].Id != SourceAdmin
-            || catalog.ConfigTables.Count != 3 || catalog.ConfigColumns.Count != 69 || catalog.ConfigPages.Count != 3 || catalog.ConfigPageColumns.Count != 63
+            || catalog.ConfigTables.Count != 3 || catalog.ConfigColumns.Count is not(69 or 70) || catalog.ConfigPages.Count != 3 || catalog.ConfigPageColumns.Count != 63
             || catalog.ConfigTables.Any(table => !Tables.TryGetValue(table.Id,out var name) || table.TableName != name)
             || catalog.ConfigPages.Any(page => !Pages.TryGetValue(page.Id,out var table) || page.ConfigTableId != table || page.YzAdminTypeId != SourceAdmin)
             || catalog.ConfigMenus.Count != 6 || catalog.ConfigCustomPages.Count != 1 || catalog.ConfigButtons.Count != 1 || catalog.ConfigChildren.Count != 0

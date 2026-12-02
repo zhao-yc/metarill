@@ -1,4 +1,6 @@
 [
+  "components/yzp-appearance-settings/yzp-appearance-settings.vue",
+  "components/yzp-theme-swatches/yzp-theme-swatches.vue",
   "components/yzp-auto-pan-image/yzp-auto-pan-image.vue",
   "components/yzp-cascade-tree/yzp-cascade-tree.vue",
   "components/yzp-file-library/yzp-file-library.vue",

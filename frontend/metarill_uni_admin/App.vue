@@ -1,4 +1,8 @@
 <script>
+	// #ifdef H5
+	import AppearanceSettings from "@/components/yzp-appearance-settings/yzp-appearance-settings.vue"
+	import { startAppearance } from "@/common/yzp_runtime/appearanceRuntime"
+	// #endif
 	import {
 		createAppEnvironment
 	} from '@/common/environment'
@@ -10,6 +14,9 @@
 			environment: createAppEnvironment()
 		},
 		onLaunch: function() {
+			// #ifdef H5
+			startAppearance(AppearanceSettings)
+			// #endif
 			var that = this;
 
 			const desktopImageStyles = { ...this.$imageStyles }

@@ -29,7 +29,8 @@ async function startApp({ h5 = true, width = 390, contentWidth = 390, legacy = f
 	}
 	const options = await component('App.vue', h5, {
 		uni, window: { matchMedia(condition) { assert.ok(h5); assert.equal(condition, '(min-width: 768px)'); return query } },
-		console: { log() {} }, createAppEnvironment: () => ({})
+		console: { log() {} }, createAppEnvironment: () => ({}),
+		AppearanceSettings: {}, startAppearance() { assert.ok(h5) }
 	})
 	const app = { globalData: options.globalData, $deviceInfo: { is_pc: true }, $imageStyles: { width: 100, height: 100 } }
 	options.onLaunch.call(app)

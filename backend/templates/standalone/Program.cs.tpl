@@ -130,6 +130,7 @@ builder.Services.AddSingleton<IPageExportService>(provider => provider.GetRequir
 builder.Services.AddHostedService<ExportCleanupWorker>();
 // 文件基础设施与生成 CRUD 共享同一个 DatabaseSession，引用在原业务事务内同步。
 builder.Services.AddSingleton(provider => new SqlRowStore(provider.GetRequiredService<DatabaseSession>(), combinedInfrastructure));
+builder.Services.AddSingleton<AccountAppearanceBusiness>();
 builder.Services.AddSingleton(new FileMetadataContext([metadata]));
 builder.Services.AddSingleton(builder.Configuration.GetSection("Files").Get<FileLibraryOptions>() ?? new());
 // 对象供应商共享固定部署配置，普通启动不连接S3或创建桶。
@@ -305,6 +306,7 @@ app.MapGet("/api/admin/sys/yz_manager/getMenu", (DevelopmentNavigation navigatio
 app.MapGet("/api/admin/sys/yz_manager/getCurrentPermissions", (DevelopmentNavigation navigation, IRuntimeAuthorization authorization) => R<object>.Success(navigation.Permissions(authorization)));
 app.MapGet("/api/admin/sys/yz_manager/cap-config", (HttpContext context,LoginCapVerifier cap) => {context.Response.Headers.CacheControl="no-store";return cap.PublicConfiguration();});
 ApplicationMcpIntegration.Map(app,authenticationMode);
+if(!authenticationMode.Development) app.MapAccountAppearance(builder.Configuration.GetValue<bool>("Appearance:Enabled"));
 app.MapControllers();
 await app.RunAsync();
 

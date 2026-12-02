@@ -98,6 +98,7 @@ builder.Services.AddScoped<MenuWorkbenchBusiness>();
 builder.Services.AddScoped<Metarill.Runtime.Maintenance.SystemMaintenanceBusiness>(provider=>new(provider.GetRequiredService<TargetDatabaseSessions>().Platform,Metarill.Platform.Generated.GeneratedRelationMaintenance.Catalog,provider.GetRequiredService<HttpRuntimeAuthorization>()));
 builder.Services.AddScoped<RolePermissionBusiness>();
 builder.Services.AddRealmWriteCoordination();
+builder.Services.AddSingleton<AccountAppearanceBusiness>();
 builder.Services.AddSingleton(provider=>new ProjectAdminInitializationTargets(provider.GetRequiredService<TargetDatabaseSessions>(),
     securityMetadata,registry.Platform.YzProjectId));
 builder.Services.AddSingleton<IAdminInitializationAgentPolicy,AgentAdminInitializationPolicy>();
@@ -204,6 +205,7 @@ app.Use(async(context,next)=>
     await next(context);
 });
 app.MapGet("/api/runtime/health/check",()=>R<object>.Success(new{application="Metarill",backend="csharp",databaseProviders=DatabaseProviders.Capabilities}));
+app.MapAccountAppearance(builder.Configuration.GetValue<bool>("Metarill:Appearance:Enabled"));
 app.MapControllers();
 app.MapMcp("/api/mcp");
 await app.RunAsync();

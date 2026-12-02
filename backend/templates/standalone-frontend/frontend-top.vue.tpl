@@ -28,6 +28,9 @@
 </template>
 
 <script>
+	// #ifdef H5
+	import { appearanceState, openAppearance } from "@/common/yzp_runtime/appearanceRuntime"
+	// #endif
 	import utils from "@/common/utils.js";
 	import yzp from "@/common/yzp.js";
 	import application from "@/common/application.generated.json";
@@ -79,6 +82,9 @@
 				const actions = [
 					{ name: '修改密码', handler: () => this.editPwd() },
 					...(this.supportsAgentGrants ? [{ name: 'Agent 授权管理', handler: () => this.openAgentGrants() }] : []),
+					// #ifdef H5
+					...(appearanceState.enabled ? [{ name: "外观设置", handler: openAppearance }] : []),
+					// #endif
 					{ name: '退出', handler: () => this.exitLogin() }
 				]
 				uni.showActionSheet({

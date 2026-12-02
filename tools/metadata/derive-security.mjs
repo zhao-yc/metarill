@@ -19,6 +19,7 @@ const tables = [
     yz_role_ids: ['1692528723801219073', 'string', '500'], is_disabled: ['1679698327931891714', 'int32'],
     login_rise_time: ['1679698329148239874', 'datetime'], login_stop_time: ['1679698329278263297', 'datetime'],
     validity_time: ['1679698329404092418', 'datetime'],
+    appearance_theme_key: ['2119765246326476800', 'string', '16'],
   }],
   ['yz_role', '1692532858499969026', {
     id: ['2200000000000000209', 'int64'], delete_no: ['2200000000000000218', 'datetime'],

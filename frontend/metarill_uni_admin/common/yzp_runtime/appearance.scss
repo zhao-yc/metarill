@@ -1,0 +1,189 @@
+// #ifdef H5
+/* 仅给已接入 H5 的共用强调控件着色，业务状态使用各自语义色。 */
+html[data-yzp-appearance] {
+  uni-button[type=primary] {
+    color: var(--yzp-theme-foreground) !important;
+    background-color: var(--yzp-theme-button, var(--yzp-theme-primary)) !important;
+  }
+  uni-button[type=primary][disabled] {
+    opacity: .55;
+  }
+  uni-button[type=primary].button-hover:not([disabled]) {
+    color: var(--yzp-theme-active-foreground) !important;
+    background-color: var(--yzp-theme-active) !important;
+  }
+  .yz-button.primary,
+  .yz-button[data-variant=primary] {
+    color: var(--yzp-theme-foreground);
+    background-color: var(--yzp-theme-button, var(--yzp-theme-primary));
+    border-color: var(--yzp-theme-hover);
+    &:not(.disabled):not(:disabled):hover {
+      color: var(--yzp-theme-hover-foreground);
+      background-color: var(--yzp-theme-hover);
+    }
+    &:not(.disabled):not(:disabled):active {
+      color: var(--yzp-theme-active-foreground);
+      background-color: var(--yzp-theme-active);
+    }
+  }
+  uni-modal .uni-modal__btn_primary,
+  .uni-easyinput__content.is-focused:not(.is-input-error-border) .content-clear-icon {
+    color: var(--yzp-theme-ink) !important;
+  }
+  .uni-easyinput__content.is-focused.is-input-border:not(.is-input-error-border):not(.is-disabled) {
+    border-color: var(--yzp-theme-ink) !important;
+  }
+  .detail-page .yzp-child-tabs__item.is-active,
+  .detail-page .yzp-detail-groups__item.is-active {
+    color: var(--yzp-theme-ink);
+    border-bottom-color: var(--yzp-theme-primary);
+  }
+  .uni-pagination .current-index-text,
+  .uni-pagination .uni-pagination__num-tag:not(.page--active):hover {
+    color: var(--yzp-theme-ink);
+  }
+  .uni-pagination .uni-pagination__num-tag.page--active {
+    background-color: var(--yzp-theme-button, var(--yzp-theme-primary));
+    color: var(--yzp-theme-foreground);
+  }
+  .uni-selector-select .uni-picker-item.selected {
+    color: var(--yzp-theme-ink);
+  }
+  .list-page .list-action-link,
+  .uni-calendar__button-text,
+  .uni-datetime-picker-btn-text,
+  .popup-x-footer .confirm-text,
+  .popup-x-footer uni-text:hover,
+  .uni-calendar-item--isDay-text {
+    color: var(--yzp-theme-ink);
+  }
+
+  .uni-calendar-item--today {
+    background-color: var(--yzp-theme-ink);
+  }
+  .uni-calendar-item__weeks-box .uni-calendar-item--multiple {
+    background-color: var(--yzp-theme-subtle);
+    color: var(--yzp-theme-ink);
+  }
+  .uni-calendar-item__weeks-box :is(.uni-calendar-item--checked, .uni-calendar-item--before-checked,
+    .uni-calendar-item--after-checked, .uni-calendar-item--isDay),
+  .uni-datetime-picker--btn,
+  .yzp-file-library__view-switch-item--active {
+    background-color: var(--yzp-theme-button);
+    color: var(--yzp-theme-foreground);
+  }
+  :is(.uni-calendar-item--checked, .uni-calendar-item--before-checked,
+    .uni-calendar-item--after-checked) .uni-calendar-item--checked-text {
+    color: var(--yzp-theme-foreground);
+  }
+  .yzp-file-library__view-switch-item--active .uni-icons {
+    color: var(--yzp-theme-foreground) !important;
+  }
+  .yzp-file-library__view-switch-item--active .yzp-file-library__grid-view-icon uni-view {
+    background-color: var(--yzp-theme-foreground);
+  }
+
+  .uni-data-checklist .checklist-group .checklist-box.is-checked:not(.is-disable) {
+    &.is--button, &.is--tag, .checkbox__inner, .radio__inner {
+      border-color: var(--yzp-theme-primary);
+    }
+    &:not(.is--tag) .checklist-text {
+      color: var(--yzp-theme-ink);
+    }
+    .radio__inner .radio__inner-icon {
+      background-color: var(--yzp-theme-primary);
+    }
+    .checkobx__list {
+      border-color: var(--yzp-theme-primary) !important;
+    }
+    &.is--tag, .checkbox__inner {
+      background-color: var(--yzp-theme-button);
+    }
+    &.is--tag .checklist-text {
+      color: var(--yzp-theme-foreground);
+    }
+    .checkbox__inner-icon {
+      border-color: var(--yzp-theme-foreground);
+    }
+  }
+  .uni-table-checkbox .checkbox__inner:not(.is-disable) {
+    &:hover, &.is-checked, &.checkbox--indeterminate {
+      border-color: var(--yzp-theme-primary);
+    }
+    &.is-checked, &.checkbox--indeterminate {
+      background-color: var(--yzp-theme-button);
+    }
+    &.is-checked .checkbox__inner-icon {
+      border-color: var(--yzp-theme-foreground);
+    }
+    &.checkbox--indeterminate .checkbox__inner-icon {
+      background-color: var(--yzp-theme-foreground);
+    }
+  }
+
+  /* H5 原生控件的选中色由 uni-app 写入内联样式。 */
+  uni-switch:not([disabled]) .uni-switch-input-checked,
+  uni-radio:not([disabled]) .uni-radio-input-checked {
+    border-color: var(--yzp-theme-button) !important;
+    background-color: var(--yzp-theme-button) !important;
+  }
+  uni-radio:not([disabled]) .uni-radio-input-checked svg path {
+    fill: var(--yzp-theme-foreground);
+  }
+  uni-checkbox:not([disabled]) .uni-checkbox-input svg path,
+  uni-switch:not([disabled]) .uni-checkbox-input svg path {
+    fill: var(--yzp-theme-ink);
+  }
+  .uni-tag--primary {
+    border-color: var(--yzp-theme-primary);
+  }
+  .uni-tag--primary:not(.uni-tag--primary--inverted),
+  .uni-filter-dropdown .btn-submit {
+    background-color: var(--yzp-theme-button);
+    color: var(--yzp-theme-foreground);
+  }
+  .uni-tag--primary--inverted,
+  .uni-filter-dropdown .icon-calendar.active {
+    color: var(--yzp-theme-ink);
+  }
+  .uni-section .uni-section-header__decoration,
+  .uni-table-th .arrow.active::after,
+  .uni-filter-dropdown .icon-select.active,
+  .uni-filter-dropdown .icon-search.active .icon-search-1,
+  .uni-filter-dropdown .icon-calendar.active .icon-calendar-1,
+  .uni-filter-dropdown .icon-calendar.active .icon-calendar-0::before,
+  .uni-filter-dropdown .icon-calendar.active .icon-calendar-0::after {
+    background-color: var(--yzp-theme-primary);
+  }
+  .uni-filter-dropdown .icon-select.active {
+    border-top-color: var(--yzp-theme-primary);
+  }
+  .uni-filter-dropdown .icon-search.active .icon-search-0 {
+    border-color: var(--yzp-theme-primary);
+  }
+
+  .menu-row:hover,
+  .menu-row:focus-visible,
+  .yzp-action-menu-item:hover,
+  .yzp-action-menu-item:focus-visible {
+    background: var(--yzp-theme-subtle);
+  }
+  .menu-row.active {
+    background: var(--yzp-theme-subtle);
+    color: var(--yzp-theme-ink);
+    border-left-color: var(--yzp-theme-primary);
+  }
+  .meiye-sidebar .selected,
+  .meiye-sidebar .sidebar-row.selected:hover {
+    background: var(--yzp-theme-subtle);
+    color: var(--yzp-theme-ink);
+  }
+  .meiye-sidebar .selected .sidebar-glyph {
+    color: var(--yzp-theme-ink);
+  }
+  .yzp-action-menu-trigger:focus-visible,
+  .yz-button:focus-visible {
+    outline-color: var(--yzp-theme-ink);
+  }
+}
+// #endif

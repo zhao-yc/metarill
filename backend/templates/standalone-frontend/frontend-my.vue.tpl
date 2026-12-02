@@ -37,6 +37,9 @@
 			<uni-list-item :show-extra-icon="true" to="aboutUs" showArrow clickable
 				:extra-icon="{type: 'phone',color:'#47C9FF'}" title="联系我们" /> -->
 
+			<!-- #ifdef H5 -->
+			<uni-list-item v-if="appearance.enabled" title="外观设置" showArrow clickable @click="openAppearance" />
+			<!-- #endif -->
 			<uni-list-item :show-extra-icon="true" to="change_password" showArrow clickable class="list-shop"
 				:extra-icon="{type: 'iconfont iconfont icon-dianpu1',color:'#FF9595'}" title="修改密码" />
 		</uni-list>
@@ -66,12 +69,18 @@
 </template>
 
 <script>
+	// #ifdef H5
+	import { appearanceState, openAppearance } from "@/common/yzp_runtime/appearanceRuntime"
+	// #endif
 	import utils from "@/common/utils.js";
 	import yzp from "@/common/yzp.js";
 	var app = getApp();
 	export default {
 		data() {
 			return {
+				// #ifdef H5
+				appearance: appearanceState,
+				// #endif
 				userInfo: {
 
 				},
@@ -85,6 +94,9 @@
 			}
 		},
 		methods: {
+			// #ifdef H5
+			openAppearance,
+			// #endif
 			exitLogin: function() {
 				yzp.exitLogin();
 			},

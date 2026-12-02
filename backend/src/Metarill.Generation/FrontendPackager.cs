@@ -24,10 +24,15 @@ public sealed partial class FrontendPackager
         "common/yzp_runtime/vendor/pinyin-pro/pinyin.esm.mjs",
         "common/yzp_runtime/vendor/pinyin-pro/LICENSE"
     ];
+    internal static IReadOnlyList<string> AppearanceRuntimeAssets { get; } =
+    [
+        "common/yzp_runtime/appearanceDefault.mjs", "common/yzp_runtime/appearanceRuntime.js",
+        "common/yzp_runtime/appearance.scss", "common/yzp_runtime/appearanceTheme.mjs"
+    ];
     private static readonly string[] RuntimeModules = ["buttonVisibleRule", "detailLayoutRuntime", "exportDownload", "fileLibraryFolderTree", "fileLibraryThumbnailPan", "generationDownload", "h5DocumentTitleSync", "imageUploadCropper", "listPageRuntime", "menuRuntime", "menuRuntimeBridge", "multiSelectFieldMixin", "originalListOptionsMixin", "originalRemoteOptionsMixin", "originalSelectionPageMixin", "pageWritePayload", "relationOptionsMixin", "relationReadValues", "remoteRelationOptions", "selectionPageMixin", "spreadsheetDecimalImport", "tinyCloudEditor", "yzp-runtime"];
     // 仅原工程明确核对的logo/六张tab素材与用户授权新生成的默认头像；来源不等于额外商标或第三方分发授权。
     private static readonly string[] StaticAssets = ["static/logo.png", "static/images/home.png", "static/images/home-selected.png", "static/images/menu.png", "static/images/menu-selected.png", "static/images/my.png", "static/images/my-selected.png", "static/images/avatar.png"];
-    private static readonly string[] Components = ["yzp-auto-pan-image", "yzp-button-input-dialog", "yzp-cascade-tree", "yzp-file-library", "yzp-menu", "yzp-popup", "yzp-relation-select", "yzp-rtf-preview", "zxz-uni-data-select"];
+    private static readonly string[] Components = ["yzp-appearance-settings", "yzp-theme-swatches", "yzp-auto-pan-image", "yzp-button-input-dialog", "yzp-cascade-tree", "yzp-file-library", "yzp-menu", "yzp-popup", "yzp-relation-select", "yzp-rtf-preview", "zxz-uni-data-select"];
     private static readonly string[] UniModules = ["uni-badge", "uni-calendar", "uni-card", "uni-collapse", "uni-combox", "uni-countdown", "uni-data-checkbox", "uni-data-picker", "uni-data-select", "uni-dateformat", "uni-datetime-picker", "uni-drawer", "uni-easyinput", "uni-fab", "uni-fav", "uni-file-picker", "uni-forms", "uni-goods-nav", "uni-grid", "uni-group", "uni-icons", "uni-indexed-list", "uni-link", "uni-list", "uni-load-more", "uni-nav-bar", "uni-notice-bar", "uni-number-box", "uni-pagination", "uni-popup", "uni-rate", "uni-row", "uni-scss", "uni-search-bar", "uni-section", "uni-segmented-control", "uni-steps", "uni-swipe-action", "uni-swiper-dot", "uni-table", "uni-tag", "uni-title", "uni-tooltip", "uni-transition", "uni-ui"];
 
 
@@ -152,6 +157,13 @@ public sealed partial class FrontendPackager
         foreach (var path in new[] { "main.js", "uni.scss", "common/utils.js", "common/yzp.scss", "pages/main/rtf/rtf.vue", "THIRD-PARTY-NOTICES.md", "uni_modules/LICENSE.uni-ui", "licenses/sheetjs.LICENSE", "licenses/sheetjs-dist.LICENSE", "licenses/tinymce-vue.LICENSE.txt", "licenses/dompurify.LICENSE", "vendor/xlsx-0.20.3.tgz", "vendor/sheetjs-source.json", "common/yzp_runtime/vendor/cropperjs/cropper.esm.js", "common/yzp_runtime/vendor/cropperjs/cropper.css", "common/yzp_runtime/vendor/cropperjs/LICENSE" }) Copy(path);
         foreach (var module in RuntimeModules) Copy("common/yzp_runtime/" + module + ".js");
         foreach (var path in DropdownRuntimeAssets) Copy(path);
+        foreach (var path in AppearanceRuntimeAssets)
+        {
+            if (path.EndsWith("/appearanceDefault.mjs", StringComparison.Ordinal))
+                Text(path, "// 由项目默认主题色生成。\nexport default " + JsonSerializer.Serialize(catalog.PrimaryColor) + "\n");
+            else
+                Copy(path);
+        }
         foreach (var path in JsonSerializer.Deserialize<string[]>(Template("frontend-assets.allowlist.json.tpl"))!)
         {
             var allowed = StaticAssets.Contains(path, StringComparer.Ordinal) || Components.Any(component => path.StartsWith("components/" + component + "/", StringComparison.Ordinal)) || UniModules.Any(module => path.StartsWith("uni_modules/" + module + "/", StringComparison.Ordinal));

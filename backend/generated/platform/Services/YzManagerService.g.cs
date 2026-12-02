@@ -69,6 +69,7 @@ public partial class YzManagerService
         UpdateManagerRealName = value.UpdateManagerRealName,
         DeleteNo = value.DeleteNo,
         YzProjectId = value.YzProjectId,
+        AppearanceThemeKey = value.AppearanceThemeKey,
     };
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
@@ -497,6 +498,7 @@ public partial class YzManagerService
             ["update_manager_real_name"] = entity.UpdateManagerRealName,
             ["delete_no"] = entity.DeleteNo,
             ["yz_project_id"] = entity.YzProjectId,
+            ["appearance_theme_key"] = entity.AppearanceThemeKey,
         };
         if (!allFields) values = values.Where(item => item.Key == "id" || submitted.Contains(item.Key)).ToDictionary(item => item.Key, item => item.Value);
         var transaction = session.CurrentTransaction ?? throw new InvalidOperationException("写入观察者要求当前事务。");

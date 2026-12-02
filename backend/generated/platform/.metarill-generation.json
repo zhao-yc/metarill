@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "96c2843cafa8e6cdb67cdfb20b25a8c203eed9dc92ccbda6bdce1e741228af66",
+  "metadataSha256": "65b4c1c7cf4c5ab6779b16fa2f02c540c7f6142c1bf08140fb4c503606e40d74",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
@@ -250,7 +250,7 @@
     },
     {
       "path": "Entities/YzManager.g.cs",
-      "sha256": "bdd217fc125dc17a12354c85664d43b95015931b00b747c8ae41535f7bc5f146"
+      "sha256": "79fb61cd3298116374a391fd3e90f6eaaba1c53ca109f5cc8b825202e5debac2"
     },
     {
       "path": "Entities/YzManagerDevices.g.cs",
@@ -274,7 +274,7 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "f0bddc90b8bb5d1b45c182b517cf05addc8e9e8b229a69a036704e33f18236f5"
+      "sha256": "e09b4bdba7e1006c8aeba4778587e4dd82e00f57122103bf546e04f7383bb55d"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
@@ -450,7 +450,7 @@
     },
     {
       "path": "Services/YzManagerService.g.cs",
-      "sha256": "ba3a07e60ee69a955a61f7ff95c9751318cea3ab0cfb982fb6330bdac0ea40a5"
+      "sha256": "9d33ae3ed3d9c8dd167a3356e812c3ef846463ddf18a6c84963850dcb796a9a5"
     },
     {
       "path": "Services/YzProjectService.g.cs",

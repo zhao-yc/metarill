@@ -45,7 +45,7 @@ export function deriveSecurityManagement(platform, security, files, sourceHashes
   const tables = platform.configTables.filter(table => TABLES.has(table.id));
   if (tables.length !== TABLES.size || tables.some(table => table.tableName !== TABLES.get(table.id) || table.yzProjectId !== PROJECT)) fail();
   const columns = platform.configColumns.filter(column => TABLES.has(column.configTableId));
-  if (columns.length !== 69 || columns.some(column => column.yzProjectId !== PROJECT)) fail();
+  if (columns.length !== 70 || columns.some(column => column.yzProjectId !== PROJECT)) fail();
   const columnIds = new Set(columns.map(column => column.id));
   const pages = platform.configPages.filter(page => PAGES.has(page.id));
   if (pages.length !== PAGES.size || pages.some(page => PAGES.get(page.id) !== page.configTableId || page.yzAdminTypeId !== ADMIN || page.yzProjectId !== PROJECT)) fail();

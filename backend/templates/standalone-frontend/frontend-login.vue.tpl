@@ -228,6 +228,10 @@ page {
 	border-radius: 20px;
 }
 
+.login-register-input:focus-within {
+	box-shadow: 0 0 0 2px var(--yzp-theme-ink, #2979ff);
+}
+
 .login-native-input {
 	box-sizing: border-box;
 	width: 100%;
@@ -265,13 +269,28 @@ page {
 	box-sizing: border-box;
 	width: calc(100% - 40px);
 	margin: 10px 20px;
-	background: linear-gradient(to right, #2979ff, #2979ff);
+	background: var(--yzp-theme-button, #2979ff);
 	border: 0;
 	padding: 13px 20px;
 	border-radius: 30px;
-	color: #FFFFFF;
+	color: var(--yzp-theme-foreground, #fff);
 	font-size: 18px;
 	line-height: normal;
+}
+
+.Button:not(:disabled):hover {
+	background: var(--yzp-theme-hover, #2979ff);
+	color: var(--yzp-theme-hover-foreground, #fff);
+}
+
+.Button:not(:disabled):active {
+	background: var(--yzp-theme-active, #2979ff);
+	color: var(--yzp-theme-active-foreground, #fff);
+}
+
+.Button:focus-visible {
+	outline: 2px solid var(--yzp-theme-ink, #2979ff);
+	outline-offset: 2px;
 }
 
 .Button::after {

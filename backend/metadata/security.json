@@ -722,6 +722,18 @@
       "defaultValue": ""
     },
     {
+      "id": "2119765246326476800",
+      "configTableId": "6031906809708544",
+      "columnName": "appearance_theme_key",
+      "logicalType": "string",
+      "columnLength": "16",
+      "isDbNotNull": 0,
+      "isVirtualColumn": 0,
+      "precision": 18,
+      "scale": 2,
+      "defaultValue": ""
+    },
+    {
       "id": "2200000000000000000",
       "configTableId": "6031906809708544",
       "columnName": "id",
