@@ -475,6 +475,7 @@ public partial class ConfigPageColumnService
             ["config_page_id"] = entity.ConfigPageId,
             ["is_in_grid"] = entity.IsInGrid,
             ["is_in_edit"] = entity.IsInEdit,
+            ["control_detail"] = entity.ControlDetail,
             ["yz_project_id"] = entity.YzProjectId,
         }) : EmptyMutationScope;
     private static readonly IReadOnlyDictionary<string, object?> EmptyMutationScope = new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>());

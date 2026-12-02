@@ -136,6 +136,11 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
                 var owner = await Owned("config_page", SqlRowStore.Id(field, "config_page_id"), actor, token);
                 if (SqlRowStore.Id(owner, "config_table_id") != tableId) throw new InvalidOperationException("页面字段与所属字段不在同一配置表。");
             }
+            // 整批比较清空后的覆盖。共享名称副本可同时恢复一组页面的表级配置。
+            var cleared = fields.Where(field => !string.IsNullOrWhiteSpace(SqlRowStore.Text(field, "control_detail")))
+                .ToDictionary(field => SqlRowStore.Text(field, "id"), field => (PageColumnMetadata?)MetadataRepository.DecodeRow<PageColumnMetadata>(
+                    new Dictionary<string, object?>(field) { ["control_detail"] = "" }), StringComparer.Ordinal);
+            await ConfigurationJoinRules.RequirePageFieldChangesAsync(store, MetadataWorkbenchRules.ParseId(actor.ProjectId), cleared, token);
             foreach (var field in fields.OrderBy(row => SqlRowStore.Id(row)))
                 if (await store.UpdateAsync("config_page_column", SqlRowStore.Id(field), new Dictionary<string, object?>
                     { ["control_detail"] = "", ["update_time"] = BusinessCalendar.Now, ["update_manager_id"] = actor.AccountId, ["update_manager_real_name"] = actor.AccountName, ["update_user_name"] = actor.AccountName }, token) != 1)

@@ -71,7 +71,7 @@ internal static partial class BackendRenderer
             || platformCustomPage && CustomPagePermissionPolicy.Fields.Contains(column.Source.ColumnName)
             || platformTableConfig && column.Source.ColumnName is ("is_rongyu" or "table_name")
             || platformPageConfig && column.Source.ColumnName is ("type" or "where_sql" or "exact_data_manage_match_field")
-            || platformPageColumn && column.Source.ColumnName is ("config_page_id" or "config_column_id" or "is_in_grid" or "is_in_edit")
+            || platformPageColumn && column.Source.ColumnName is ("config_page_id" or "config_column_id" or "is_in_grid" or "is_in_edit" or "control_detail")
             || platformColumn && column.Source.ColumnName is ("config_table_id" or "column_name" or "is_virtual_column" or "control_kind" or
                 "is_join_column" or "column_type" or "logical_type" or "precision" or "scale" or "column_length" or
                 "control_detail" or "column_full_name" or "join_table" or "link_config_table_id" or "link_config_page_id"))

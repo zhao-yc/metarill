@@ -116,6 +116,32 @@ internal static class ConfigurationJoinRules
         return null;
     }
 
+    /// <summary>用单次配置或整批清空的最终覆盖，复核仍在使用这些控件的表级名称联接。</summary>
+    internal static async Task RequirePageFieldChangesAsync(SqlRowStore store, long project,
+        IReadOnlyDictionary<string, PageColumnMetadata?> replacements, CancellationToken token)
+    {
+        if (replacements.Count == 0) return;
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var rows = await store.ReadForUpdateAsync("config_column", scope, token);
+        if (!rows.Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1)) return;
+        var catalog = await ReadCatalogAsync(store, project, rows, token);
+        await LoadPlanInputsAsync(store, catalog, project, token);
+
+        var affected = catalog.ConfigPageColumns.Where(field => replacements.ContainsKey(field.Id)).Select(field => field.ConfigColumnId)
+            .Concat(replacements.Values.OfType<PageColumnMetadata>().Select(field => field.ConfigColumnId)).ToHashSet(StringComparer.Ordinal);
+        var controls = catalog.ConfigColumns.Where(column => affected.Contains(column.Id) && column.ControlKind is "List" or "SelectPage").ToArray();
+        if (controls.Length == 0) return;
+        var tables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var pages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
+        var consumers = controls.SelectMany(control => ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns,
+            tables, pages, new(ConfigurationRelationReferenceKind.Column, control.Id))).ToHashSet(StringComparer.Ordinal);
+        var candidates = catalog.ConfigColumns.Where(column => consumers.Contains(column.Id) &&
+            ConfigurationReferenceRules.IsJoinColumn(column)).ToArray();
+        RequirePreservedPlans(catalog, tables, candidates, () => catalog.ConfigPageColumns = catalog.ConfigPageColumns
+            .Where(field => !replacements.ContainsKey(field.Id)).Concat(replacements.Values.OfType<PageColumnMetadata>()).ToList(),
+            "页面控件覆盖修改");
+    }
+
     /// <summary>只保护修改前能编译的联接，允许继续修复历史未发布的配置。</summary>
     internal static void RequirePreservedPlans(MetadataCatalog catalog, IReadOnlyDictionary<string, TableMetadata> tables,
         IReadOnlyList<ColumnMetadata> candidates, Action applyChange, string subject)

@@ -63,7 +63,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6218035521716224") &&
             (validation.Operation is RecordMutationOperation.Create or RecordMutationOperation.Copy or RecordMutationOperation.Delete ||
                 validation.Operation == RecordMutationOperation.Update &&
-                validation.SubmittedFields.Any(key => key is "is_in_grid" or "is_in_edit" or "config_page_id" or "config_column_id")))
+                validation.SubmittedFields.Any(key => key is "is_in_grid" or "is_in_edit" or "config_page_id" or "config_column_id" or "control_detail")))
             return ValidateReferencedProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
@@ -258,14 +258,47 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var columnId = SqlRowStore.Id(original, "config_column_id");
         var nextPageId = SqlRowStore.Id(current, "config_page_id");
         var nextColumnId = SqlRowStore.Id(current, "config_column_id");
-        if (wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId) return;
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
+        await RequirePreservedPageFieldOverrideAsync(validation, project, token);
+        if (wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId) return;
         if (wasVisible)
             await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, project, pageId, columnId, token);
         if (willBeVisible)
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, project, nextPageId,
                 new HashSet<long> { nextColumnId }, token,
                 hiding: wasVisible && pageId == nextPageId ? new HashSet<long> { columnId } : null);
+    }
+
+    /// <summary>页面字段写入前比较实际覆盖，从真实配置行保留未提交的字段。</summary>
+    private async Task RequirePreservedPageFieldOverrideAsync(RecordMutationValidation validation, long project, CancellationToken token)
+    {
+        var original = validation.OriginalScopeValues;
+        var current = validation.ScopeValues;
+        var update = validation.Operation == RecordMutationOperation.Update;
+        var deleting = validation.Operation == RecordMutationOperation.Delete;
+        if (validation.SubmittedFields.Contains("control_detail") &&
+            (!current.ContainsKey("control_detail") || update && !original.ContainsKey("control_detail")))
+            throw new InvalidOperationException("缺少同事务的控件覆盖快照，请重新生成平台服务。");
+
+        var previousDetail = SqlRowStore.Text(original, "control_detail");
+        var nextDetail = deleting ? "" : SqlRowStore.Text(current, "control_detail");
+        if (string.IsNullOrWhiteSpace(previousDetail) && string.IsNullOrWhiteSpace(nextDetail)) return;
+        if (update && new[] { "config_page_id", "config_column_id", "control_detail", "is_in_grid", "is_in_edit" }
+            .All(field => SqlRowStore.Text(original, field) == SqlRowStore.Text(current, field))) return;
+
+        var id = validation.RecordId.ToString(CultureInfo.InvariantCulture);
+        PageColumnMetadata? replacement = null;
+        if (!deleting)
+        {
+            var row = update
+                ? (await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>
+                    { ["id"] = validation.RecordId, ["yz_project_id"] = project }, token)).Single()
+                : new Dictionary<string, object?> { ["id"] = validation.RecordId, ["yz_project_id"] = project };
+            foreach (var (field, value) in current) row[field] = value;
+            replacement = MetadataRepository.DecodeRow<PageColumnMetadata>(row);
+        }
+        await ConfigurationJoinRules.RequirePageFieldChangesAsync(store, project,
+            new Dictionary<string, PageColumnMetadata?> { [id] = replacement }, token);
     }
 
     /// <summary>表字段失效前核对控件和页面查询，复用同一锁定的原值。</summary>

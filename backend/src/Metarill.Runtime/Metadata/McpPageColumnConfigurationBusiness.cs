@@ -13,7 +13,7 @@ public sealed class McpPageColumnConfigurationBusiness(SqlRowStore store, HttpRu
 {
     private const string Page = "6218036784398336";
     private const string Table = "config_page_column";
-    private static readonly string[] ScopeKeys = ["yz_project_id", "config_page_id", "config_column_id", "is_in_grid", "is_in_edit"];
+    private static readonly string[] ScopeKeys = ["yz_project_id", "config_page_id", "config_column_id", "is_in_grid", "is_in_edit", "control_detail"];
     private static readonly HashSet<string> TextOptions = ["width", "defaultValue", "matchType", "controlDetail", "initValue",
         "queryDefaultValue", "defaultSaveValue", "combineCell", "hint", "developerRemarks", "description", "detailGroupKey"];
     private static readonly HashSet<string> Flags = ["isImportant", "isInGrid", "isInFilter", "isInEdit", "isReadOnly", "isMust",

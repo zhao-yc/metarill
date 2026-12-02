@@ -5711,6 +5711,117 @@ public sealed partial class ConfigurationMaterializedValueTests
             });
     }
 
+    /// <summary>单页覆盖修改不能让已发布的表级名称副本出现彼此矛盾的候选页。</summary>
+    [Theory]
+    [InlineData(false, "List", 0)]
+    [InlineData(true, "SelectPage", 1)]
+    public async Task Page_field_override_preserves_shared_join_binding(bool mcp, string kind, int pageType)
+    {
+        using var f = new Fixture();
+        AddScopedJoinDirectory(f, kind, pageType);
+        f.Get("config_column", 103).Remove("link_config_page_id");
+        const string project = "yz_project_id=@current_yz_project_id";
+        f.Get("config_page", 30)["where_sql"] = project;
+        f.Add("config_page", Row(("id", 34L), ("name", "其他业务页"), ("config_table_id", 10L),
+            ("yz_project_id", 1L), ("yz_admin_type_id", 90L), ("where_sql", project)));
+        f.Add("config_page", Row(("id", 32L), ("name", "另一字典页"), ("config_table_id", 11L),
+            ("yz_project_id", 1L), ("yz_admin_type_id", 90L), ("type", pageType), ("where_sql", project + " AND name <> '停用客户'")));
+        AddSelectionProjection(f, 72, 31, 113);
+        AddSelectionProjection(f, 73, 32, 113);
+        f.Add("config_page_column", Row(("id", 74L), ("name", "客户"), ("config_page_id", 30L), ("config_column_id", 103L),
+            ("yz_project_id", 1L), ("is_in_grid", 1), ("is_in_edit", 1), ("control_detail", "")));
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var catalog = await metadata.LoadProjectAsync("1");
+        NonRedundantReads.RequireJoinProjection(catalog, catalog.ConfigTables.Single(table => table.Id == "10"),
+            catalog.ConfigColumns.Single(column => column.Id == "104"));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var mappings = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("32"));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        error = await Assert.ThrowsAsync<BusinessRuleException>(() => mappings.CreateAsync("34", "103", "客户",
+            JsonSerializer.SerializeToElement(new { controlDetail = """{"tableId":"11","pageId":"32","nameField":"name"}""" }), default));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        await Save("31");
+        using var detail = JsonDocument.Parse(SqlRowStore.Text(f.Get("config_page_column", 74), "control_detail"));
+        Assert.Equal("31", detail.RootElement.GetProperty("pageId").GetString());
+
+        Task Save(string pageId)
+        {
+            var control = JsonSerializer.Serialize(new { tableId = "11", pageId, nameField = "name" });
+            if (mcp) return mappings.UpdateAsync("74", JsonSerializer.SerializeToElement(new { controlDetail = control }), default);
+            return f.Session.InTransactionAsync(async () =>
+            {
+                const string page = "6218036784398336";
+                const RecordMutationOperation operation = RecordMutationOperation.Update;
+                var actor = f.Authorization.RequireAdministrator();
+                var original = f.Get("config_page_column", 74);
+                var current = new Dictionary<string, object?>(original) { ["control_detail"] = control };
+                var patch = Row(("control_detail", control));
+                await guard.BeforeMutationAsync(new(page, "config_page_column", operation, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(page, "config_page_column", operation, 74L, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 74L, patch));
+                await f.Observer.BeforeCommitAsync(new(page, "config_page_column", 74L, actor.ProjectId, patch, false,
+                    f.Session.CurrentTransaction!));
+                return true;
+            });
+        }
+    }
+
+    /// <summary>清空按钮按最终整批状态校验，不能因临时页间差异误拒可用的批次。</summary>
+    [Fact]
+    public async Task Clearing_page_field_overrides_validates_the_entire_mapping_batch()
+    {
+        using var f = new Fixture();
+        AddScopedJoinDirectory(f, "List", 0);
+        f.Get("config_column", 103).Remove("link_config_page_id");
+        const string project = "yz_project_id=@current_yz_project_id";
+        const string overlay = """{"tableId":"11","pageId":"32","nameField":"name"}""";
+        f.Get("config_page", 31)["where_sql"] = project + " AND store_id=@current_store_id";
+        f.Get("config_page", 30)["where_sql"] = project;
+        f.Add("config_page", Row(("id", 34L), ("name", "其他业务页"), ("config_table_id", 10L),
+            ("yz_project_id", 1L), ("yz_admin_type_id", 90L), ("where_sql", project)));
+        f.Add("config_page", Row(("id", 32L), ("name", "另一字典页"), ("config_table_id", 11L),
+            ("yz_project_id", 1L), ("yz_admin_type_id", 90L), ("type", 0), ("where_sql", project + " AND name <> '停用客户'")));
+        foreach (var (id, page) in new[] { (74L, 30L), (75L, 34L) })
+            f.Add("config_page_column", Row(("id", id), ("name", "客户"), ("config_page_id", page), ("config_column_id", 103L),
+                ("yz_project_id", 1L), ("is_in_grid", 1), ("is_in_edit", 1), ("control_detail", overlay)));
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var catalog = await metadata.LoadProjectAsync("1");
+        NonRedundantReads.RequireJoinProjection(catalog, catalog.ConfigTables.Single(table => table.Id == "10"),
+            catalog.ConfigColumns.Single(column => column.Id == "104"));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var candidates = new ConfigurationCandidatesBusiness(f.Store, metadata, f.Registry, f.Authorization, guard);
+        var mappings = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => candidates.ClearPageControlDetailAsync(103, default));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        error = await Assert.ThrowsAsync<BusinessRuleException>(() => mappings.DeleteAsync("74", default));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var pages = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        await pages.UpdateAsync("31", JsonSerializer.SerializeToElement(new { whereSql = project + " AND name <> '隐藏客户'" }), default);
+        before = f.Snapshot();
+        error = await Assert.ThrowsAsync<BusinessRuleException>(() => mappings.UpdateAsync("74",
+            JsonSerializer.SerializeToElement(new { controlDetail = "" }), default));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        await candidates.ClearPageControlDetailAsync(103, default);
+        Assert.Equal("", f.Get("config_page_column", 74)["control_detail"]);
+        Assert.Equal("", f.Get("config_page_column", 75)["control_detail"]);
+    }
+
     /// <summary>建立发布的单值字典和同一外键下的名称、备注投影。</summary>
     private static void AddScopedJoinDirectory(Fixture f, string kind, int pageType)
     {
