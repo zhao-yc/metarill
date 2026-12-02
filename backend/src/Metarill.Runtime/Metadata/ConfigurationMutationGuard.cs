@@ -262,7 +262,10 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await RequirePreservedPageFieldOverrideAsync(validation, project, token);
         if (wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId) return;
         if (wasVisible)
+        {
+            await ConfigurationPageReadOnlyRules.RequireUnusedMappingAsync(store, project, pageId, columnId, token);
             await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, project, pageId, columnId, token);
+        }
         if (willBeVisible)
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, project, nextPageId,
                 new HashSet<long> { nextColumnId }, token,
@@ -331,6 +334,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             SqlRowStore.Text(current, "column_name") == name &&
             MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
         {
+            await ConfigurationPageReadOnlyRules.RequireRetainedColumnAsync(store, project, tableId,
+                validation.RecordId, original, current, token);
             var kind = SqlRowStore.Text(current, "control_kind");
             if (kind is not ("Title" or "Tab") || MetadataWorkbenchRules.StoredFlag(current["is_join_column"]) == 1)
                 return;
@@ -344,6 +349,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                     MetadataWorkbenchRules.StoredFlag(original["is_join_column"]) == 1))
                 return;
         }
+        await ConfigurationPageReadOnlyRules.RequireRetainedColumnAsync(store, project, tableId,
+            validation.RecordId, original, null, token);
         await ConfigurationSelectionRules.RequireUnusedColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
         await ConfigurationListRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
         await ConfigurationCheckboxRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);

@@ -102,6 +102,8 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                 if (wasVisible && !willBeVisible)
                 {
                     hiding.Add(column);
+                    ConfigurationPageReadOnlyRules.RequireUnusedMapping(scope.Page,
+                        scope.Columns.Single(row => SqlRowStore.Id(row) == column));
                     await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, SqlRowStore.Id(scope.Project), pageId,
                         column, cancellationToken);
                 }

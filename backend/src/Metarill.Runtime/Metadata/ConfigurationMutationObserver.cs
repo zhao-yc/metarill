@@ -116,6 +116,8 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             await ValidateAdminTypeAsync(row,project,true,token);
             var table = MetadataRepository.DecodeRow<TableMetadata>(tables[0]);
             var changedTable = context.IsCreate || context.SubmittedFields.ContainsKey("config_table_id");
+            if (changedTable || context.SubmittedFields.ContainsKey("read_only_condition"))
+                ConfigurationPageReadOnlyRules.RequireDefinition(SqlRowStore.Text(row, "read_only_condition"));
             var changedOrder = changedTable || context.SubmittedFields.ContainsKey("order_by");
             var changedCondition = changedTable || context.SubmittedFields.ContainsKey("where_sql");
             if (changedOrder || changedCondition)
