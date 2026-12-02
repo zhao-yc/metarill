@@ -22,27 +22,58 @@ public static partial class MySqlNonRedundantReadCompiler
     private static bool IsSelfTreeControl(ColumnMetadata control)=>
         control.ControlKind=="CascadeTree"&&Value(Definition(control),"sourceMode")=="selfTree";
 
-    /// <summary>全局业务表仅通过明确配置的本表树外键读取全局字典的同类型物理标量。</summary>
+    /// <summary>全局业务表只沿明确声明的树控件或非冗余中间表联接，按真实行归属证明项目范围。</summary>
     internal static bool IsPublishedGlobalTreeJoin(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value)
     {
         if(!GlobalCrossTableTarget.Declared(source)||value.ConfigTableId!=source.Id||value.IsVirtualColumn!=0||
             !CrossFlag(value,"isJoinColumn")||ExactDataManageValues.IsSensitiveField(value.ColumnName))return false;
         var path=Text(value,"columnFullName").Split('.');
-        if(path.Length!=2||path.Any(segment=>!MetadataValidation.IsIdentifier(segment)))return false;
+        if(path.Length is not(2 or 3)||path.Any(segment=>!MetadataValidation.IsIdentifier(segment)))return false;
         var sourceColumns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
         var foreign=sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]+"_id")??
             sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]);
-        if(foreign is null||!IsSelfTreeControl(foreign))return false;
+        if(foreign is null)return false;
+        if(foreign.ControlKind is "List" or "SelectPage")return IsPublishedGlobalTreeIntermediateJoin(catalog,source,foreign,path,value);
+        if(path.Length!=2||!IsSelfTreeControl(foreign))return false;
         var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);
         if(!IsPhysicalTreeKey(source,sourceStorage,foreign))return false;
         var proof=SelfTreeLabel(catalog,foreign);
         if(!GlobalCrossTableTarget.Declared(proof.Target))return false;
-        if(proof.GlobalProjectScope&&!sourceStorage.PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id"&&
-            column.LogicalType is "int64" or "string"&&GlobalPhysicalRelationValue.IsScalar(sourceStorage,source,column)))
+        if(proof.GlobalProjectScope&&!HasPhysicalTreeProject(sourceStorage,source))
             throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
         var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==proof.Target.Id&&column.ColumnName==path[1]);
         return terminal is not null&&IsOrdinaryTreeScalar(MetadataStoragePolicy.ForTable(catalog,proof.Target),proof.Target,terminal,value);
     }
+
+    /// <summary>预检联接的字段和行归属。实际来源页绑定及中间字段可见性由联接时再次证明。</summary>
+    private static bool IsPublishedGlobalTreeIntermediateJoin(MetadataCatalog catalog,TableMetadata source,
+        ColumnMetadata foreign,string[] path,ColumnMetadata output)
+    {
+        if(path.Length==2&&!path[1].EndsWith("_name",StringComparison.Ordinal))return false;
+        var intermediate=GlobalSingleRelationTarget.ResolveTarget(catalog,foreign);
+        if(intermediate.IsRongyu!=0||!GlobalCrossTableTarget.Declared(intermediate))return false;
+        var fields=catalog.ConfigColumns.Where(column=>column.ConfigTableId==intermediate.Id).ToArray();
+        var control=path.Length==2?fields.SingleOrDefault(column=>IsSelfTreeLabel(column,path[1])):
+            fields.SingleOrDefault(column=>column.ColumnName==path[1]+"_id")??fields.SingleOrDefault(column=>column.ColumnName==path[1]);
+        if(control is null||!IsSelfTreeControl(control))return false;
+        var intermediateStorage=MetadataStoragePolicy.ForTable(catalog,intermediate);
+        if(!IsPhysicalTreeKey(intermediate,intermediateStorage,control))return false;
+        var tree=SelfTreeLabel(catalog,control);
+        if((tree.GlobalProjectScope||!GlobalCrossTableTarget.Declared(tree.Target))&&
+            (!HasPhysicalTreeProject(MetadataStoragePolicy.ForTable(catalog,source),source)||
+                !HasPhysicalTreeProject(intermediateStorage,intermediate)))
+            throw new NotSupportedException("限定项目的树要求全局业务行和中间行保留真实项目归属。");
+        if(path.Length==2)
+            return output.LogicalType=="string"&&fields.Any(label=>label.ColumnName==path[1]&&label.LogicalType=="string"&&
+                label.IsVirtualColumn==0&&!intermediateStorage.IsPhysical(label));
+        var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==tree.Target.Id&&column.ColumnName==path[2]);
+        return terminal is not null&&IsOrdinaryTreeScalar(MetadataStoragePolicy.ForTable(catalog,tree.Target),tree.Target,terminal,output);
+    }
+
+    /// <summary>项目归属必须来自真实物理列，虚拟字段或联接副本不能用于范围判定。</summary>
+    private static bool HasPhysicalTreeProject(MetadataStoragePlan storage,TableMetadata table)=>
+        storage.PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id"&&column.LogicalType is "int64" or "string"&&
+            GlobalPhysicalRelationValue.IsScalar(storage,table,column));
 
     /// <summary>沿自树联接保持终点的原标量类型，并使用全局关系的物理值边界。</summary>
     private static bool IsOrdinaryTreeScalar(MetadataStoragePlan storage,TableMetadata table,ColumnMetadata terminal,ColumnMetadata output)=>
@@ -141,14 +172,17 @@ public static partial class MySqlNonRedundantReadCompiler
         private readonly Dictionary<string,PageMetadata> publishedTreeIntermediatePages=new(StringComparer.Ordinal);
 
         /// <summary>全局中间层只使用实际绑定的单值页面和该页开放的树字段。</summary>
-        private bool RequireGlobalTreeIntermediate(TableMetadata table,string alias,ColumnMetadata column)
+        private bool RequireGlobalTreeIntermediate(TableMetadata table,string alias,ColumnMetadata column,bool provedGlobalSource=false)
         {
             if(!GlobalCrossTableTarget.Declared(table))return false;
-            if(GlobalCrossTableTarget.Declared(root)||refreshFields is null&&!IsGlobalTreeBusinessRead()||
+            if((GlobalCrossTableTarget.Declared(root)&&!provedGlobalSource)||(refreshFields is null&&!IsGlobalTreeBusinessRead())||
                 !publishedTreeIntermediatePages.TryGetValue(alias,out var page)||page.ConfigTableId!=table.Id||
                 !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id&&
                     (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
                 throw new NotSupportedException("全局中间表的自树联接须使用实际发布页开放的树字段。");
+            if(provedGlobalSource&&!HasPhysicalTreeProject(storage[root.Id],root)&&
+                FixedConditionPlan.Compile(page.WhereSql,columns[table.Id].Keys).Terms.Any(GlobalMultipleRelationTarget.IsProjectScope))
+                throw new NotSupportedException("按项目发布的中间页需要全局业务行保留真实项目归属。");
             scopedGlobalCrossTarget=true;
             cascadeLabelPages.Add(page.Id);
             return true;

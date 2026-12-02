@@ -92,14 +92,15 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>字段名只预选可能的联接链，实际发布页和回填归属由同一 SQL 编译器确认。</summary>
     private static void CollectJoinedCascadePages(MetadataCatalog catalog, HashSet<string> pages, HashSet<string> owners)
     {
-        var tables = catalog.ConfigTables.Where(table => table.IsRongyu is 0 or 1 && !GlobalCrossTableTarget.Declared(table))
+        var tables = catalog.ConfigTables.Where(table => table.IsRongyu is 0 or 1)
             .ToDictionary(table => table.Id, StringComparer.Ordinal);
-        // 普通消费者可以联接全局非冗余中间表，发布目录须保留实际命中的中间页及叶名字段。
+        // 发布目录根据实际编译的联接保留中间页、树字段和账号归属证明。
         var nonRedundantTables=catalog.ConfigTables.Where(table=>table.IsRongyu==0).Select(table=>table.Id)
             .ToHashSet(StringComparer.Ordinal);
         var controls = catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree" &&
                 column.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
-                (tables.ContainsKey(column.ConfigTableId)||nonRedundantTables.Contains(column.ConfigTableId))).ToArray();
+                tables.TryGetValue(column.ConfigTableId,out var owner)&&
+                (!GlobalCrossTableTarget.Declared(owner)||nonRedundantTables.Contains(owner.Id))).ToArray();
         if (controls.Length == 0) return;
 
         var paths = catalog.ConfigColumns.Where(column => tables.ContainsKey(column.ConfigTableId) && CrossFlag(column, "isJoinColumn"))
@@ -129,6 +130,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var table = tables[column.ConfigTableId];
             try
             {
+                if(GlobalCrossTableTarget.Declared(table)&&!IsPublishedGlobalTreeJoin(catalog,table,column))continue;
                 var plan = table.IsRongyu == 0
                     ? new Builder(catalog, table.Id).Compile([column.ColumnName], [])
                     : CompileRefresh(catalog, table.Id, [column.ColumnName], []);

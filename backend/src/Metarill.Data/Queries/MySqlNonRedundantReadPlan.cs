@@ -756,7 +756,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     .Select(item=>item.Key).ToFrozenSet(StringComparer.OrdinalIgnoreCase)};
         }
         /// <summary>仅遍历真正的字段依赖，允许自关联但拒绝递归字段循环。</summary>
-        private (string Sql,string Type) Resolve(TableMetadata table,string alias,string name,CascadeCacheOwner? singleCacheOwner=null,bool forJoin=false)
+        private (string Sql,string Type) Resolve(TableMetadata table,string alias,string name,CascadeCacheOwner? singleCacheOwner=null,
+            bool forJoin=false,bool provedGlobalTreePath=false)
         {
             MetadataValidation.RequireIdentifier(name);var key=table.Id+":"+name;
             if(!resolving.Add(key))throw new InvalidOperationException("非冗余字段存在循环依赖。");
@@ -834,7 +835,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     {
                         // 实时读取按请求绑定，冗余来源回填按真正持有副本的行绑定账号。
                         var owner = singleCacheOwner ?? (refreshFields is null ? null : new CascadeCacheOwner(root, rootAlias));
-                        var globalIntermediate=RequireGlobalTreeIntermediate(table,alias,column);
+                        var globalIntermediate=RequireGlobalTreeIntermediate(table,alias,column,provedGlobalTreePath);
                         var leaf = SelfTreeLabelExpression(table, alias, tree, column, conditionOwner: owner,
                             joinedLeaf: true,globalTreeJoin:globalIntermediate);
                         cascadeLabelOutputs.Add(output);
@@ -940,7 +941,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         var path=resolvedPath.Split('.');if(path.Length<2||path.Any(string.IsNullOrWhiteSpace))throw new InvalidOperationException("联接字段缺少有效来源路径。");
                         var current=table;var currentAlias=alias;
                         var declaredRootPath=alias==rootAlias&&table.Id==root.Id&&resolvedPath==publishedPath;
-                        var globalTreeJoin=declaredRootPath&&path.Length==2&&
+                        var globalTreeJoin=declaredRootPath&&
                             (refreshFields is not null||IsGlobalTreeBusinessRead())&&IsPublishedGlobalTreeJoin(catalog,table,column);
                         List<string>? visibility=null;
                         for(var step=0;step<path.Length-1;step++)
@@ -951,14 +952,14 @@ public static partial class MySqlNonRedundantReadCompiler
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
                             var target=Target(relation,ownerAlias:currentAlias);
                             if(refreshFields is not null&&currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
-                                !GlobalCrossTableTarget.Declared(root)&&target.IsRongyu==0&&GlobalCrossTableTarget.Declared(target)&&
+                                (!GlobalCrossTableTarget.Declared(root)||globalTreeJoin)&&target.IsRongyu==0&&GlobalCrossTableTarget.Declared(target)&&
                                 UsesTreeIntermediate(target,path))
-                                singleCacheOwner??=new CascadeCacheOwner(root,rootAlias);
+                                singleCacheOwner??=new CascadeCacheOwner(root,rootAlias,GlobalSingleSource:globalTreeJoin);
                             var globalTreeField=declaredRootPath&&path.Length==3&&step==1&&
                                 GlobalCrossTableTarget.Declared(current)&&IsSelfTreeControl(relation);
                             if(globalTreeField)
                             {
-                                _=RequireGlobalTreeIntermediate(current,currentAlias,relation);
+                                _=RequireGlobalTreeIntermediate(current,currentAlias,relation,globalTreeJoin);
                                 if(!IsOrdinaryTreeScalar(storage[target.Id],target,Column(target,path[^1]),column))
                                     throw new NotSupportedException("经全局中间表联接的树字段须为同类型的普通物理标量。");
                             }
@@ -968,7 +969,7 @@ public static partial class MySqlNonRedundantReadCompiler
                             if(joined.Visibility is not null)(visibility??=new()).Add(joined.Visibility);
                             current=target;
                         }
-                        var value=Resolve(current,currentAlias,path[^1],singleCacheOwner,forJoin:forJoin);
+                        var value=Resolve(current,currentAlias,path[^1],singleCacheOwner,forJoin:forJoin,provedGlobalTreePath:globalTreeJoin);
                         if(visibility is null)return value;
                         var sql="CASE WHEN "+string.Join(" AND ",visibility)+" THEN "+value.Sql+" END";
                         // 外层字典条件也限制已投影的级联键。下一级只能用同一个已验证的物理键匹配。

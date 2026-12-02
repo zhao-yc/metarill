@@ -100,8 +100,28 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(1, "global-project", true, true)]
     [InlineData(0, "project", true, true)]
     [InlineData(1, "project", true, true)]
-    public async Task Ordinary_join_reloads_self_tree_scope_from_generated_catalog(int storage, string scope,
-        bool globalIntermediate = false, bool scalarOnly = false)
+    public Task Ordinary_join_reloads_self_tree_scope_from_generated_catalog(int storage, string scope,
+        bool globalIntermediate = false, bool scalarOnly = false) =>
+        VerifyJoinedSelfTree(storage,scope,globalIntermediate,scalarOnly,globalSource:false);
+
+    /// <summary>全局消费者按实际中间页面和树字典生成读取及冗余维护目录。</summary>
+    [Theory]
+    [InlineData(0,"global",false)]
+    [InlineData(1,"global",false)]
+    [InlineData(0,"global",true)]
+    [InlineData(1,"global",true)]
+    [InlineData(0,"global-project",false)]
+    [InlineData(1,"global-project",false)]
+    [InlineData(0,"global-project",true)]
+    [InlineData(1,"global-project",true)]
+    [InlineData(0,"project",false)]
+    [InlineData(1,"project",false)]
+    [InlineData(0,"project",true)]
+    [InlineData(1,"project",true)]
+    public Task Global_consumer_reloads_a_join_through_an_actual_self_tree_page(int storage,string scope,bool scalarOnly) =>
+        VerifyJoinedSelfTree(storage,scope,globalIntermediate:true,scalarOnly,globalSource:true);
+
+    private static async Task VerifyJoinedSelfTree(int storage,string scope,bool globalIntermediate,bool scalarOnly,bool globalSource)
     {
         const string projectNamespace = "Example.JoinedTree";
         var output = scalarOnly ? "source_status" : "source_label";
@@ -137,6 +157,16 @@ public sealed class NonRedundantSelfTreeTests
                 catalog.ConfigPages.Single(page => page.Id == "201").WhereSql = "";
             }
             catalog.ConfigPageColumns.Add(new() { Id = "40143", ConfigPageId = "401", ConfigColumnId = "43", IsShow = 1, IsEdit = 0 });
+        }
+        if(globalSource)
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="4").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            if(scope=="global")catalog.ConfigColumns.RemoveAll(column=>column.Id=="42");
+            else catalog.ConfigPages.Single(page=>page.Id=="401").WhereSql+=" AND yz_project_id=@current_yz_project_id";
+            if(storage==1)
+                catalog.ConfigColumns.Add(new() { Id="46",ConfigTableId="4",ColumnName="source_name",LogicalType="string",
+                    Extra=new() { ["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
+                        ["columnFullName"]=JsonSerializer.SerializeToElement("source.name") } });
         }
         if (scope != "project" || globalIntermediate) new FrontendPackager().Validate(catalog);
 

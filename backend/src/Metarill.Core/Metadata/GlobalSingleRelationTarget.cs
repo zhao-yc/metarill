@@ -277,7 +277,7 @@ public static class GlobalSingleRelationTarget
         return RequirePublishedTarget(catalog,owner,foreign,target,resolving,cacheControl:cached,sourcePage:sourcePage,sharedCascade:sharedCascade);
     }
     /// <summary>从原控件的表声明或目标页定位候选实体，实际页面范围和冲突声明继续由发布证明核对。</summary>
-    internal static TableMetadata ResolveTarget(MetadataCatalog catalog,ColumnMetadata foreign)
+    public static TableMetadata ResolveTarget(MetadataCatalog catalog,ColumnMetadata foreign)
     {
         using var document=ParseDefinition(foreign);
         var definition=document.RootElement;
