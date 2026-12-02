@@ -43,7 +43,7 @@ public sealed class TrustedAdminProjectOptionsTests(TrustedSecurityServiceFixtur
             Assert.Equal(JsonSerializer.Serialize(before.RootElement.GetProperty("supportedControlSubsets")),JsonSerializer.Serialize(after.RootElement.GetProperty("supportedControlSubsets")));
             var beforeGaps=JsonSerializer.Deserialize<GenerationCapabilityGap[]>(before.RootElement.GetProperty("unsupportedControls"))!;
             var afterGaps=JsonSerializer.Deserialize<GenerationCapabilityGap[]>(after.RootElement.GetProperty("unsupportedControls"))!;
-            var coordinated=beforeGaps.Where(gap=>gap.Usage=="runtime"&&gap.Column=="yz_role_ids"&&gap.Reason.Contains("Runtime A",StringComparison.Ordinal)).ToArray();
+            var coordinated=beforeGaps.Where(gap=>gap.Usage=="runtime"&&gap.Column=="yz_role_ids").ToArray();
             Assert.NotEmpty(coordinated);Assert.Equal(beforeGaps.Except(coordinated).ToArray(),afterGaps);
         }
         // 可信模块另有原权限工作台路由；隐藏项目候选不能改变其余原路由或增加项目CRUD页。

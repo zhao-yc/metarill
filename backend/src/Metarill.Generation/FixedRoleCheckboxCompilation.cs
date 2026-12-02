@@ -17,7 +17,7 @@ internal static class FixedRoleCheckboxCompilation
     internal const string RoleTable = PlatformRoleCheckboxBinding.RoleTable,
         RolePage = PlatformRoleCheckboxBinding.RolePage, AdminTable = PlatformRoleCheckboxBinding.AdminTable;
 
-    /// <summary>待验收的账号写协调属于固定安全表服务，不能因隐藏、改坏或删除角色字段声明而取消发布门禁。</summary>
+    /// <summary>账号写协调属于固定安全表服务，不能因隐藏、改坏或删除角色字段声明而取消发布门禁。</summary>
     internal static bool RequiresRuntimeCoordination(TableModel table, PageModel page) => table.Source.Id == ManagerTable && table.Source.TableName == "yz_manager"
         && (page.Source.Id == ManagerPage || page.Source.IsNew == 1 || Metarill.Core.Metadata.PageUpdatePolicy.CanUpdate(page.Source)
             || page.Source.IsDelete == 1 || page.Source.IsCopy == 1 || ImportRenderer.Enabled(page));

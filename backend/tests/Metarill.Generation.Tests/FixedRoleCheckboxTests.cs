@@ -201,7 +201,7 @@ public sealed class FixedRoleCheckboxTests
         var catalog=Catalog();var model=GenerationModel.Create(catalog,"Example.RoleCheckbox");var table=model.Tables.Single(item=>item.Source.Id==FixedRoleCheckboxCompilation.ManagerTable);var page=table.Pages.Single();
         foreach(var plan in new[]{ReadProjectionCompilation.ForPage(model,table,page).List,ReadProjectionCompilation.ForPage(model,table,page).Detail})
         {Assert.True(plan.CanCompile,string.Join(";",plan.Gaps.Select(gap=>gap.Reason)));Assert.Contains(plan.OutputFields,item=>item.JsonName=="yzRoleNames"&&item.Kind==ReadProjectionOutputKind.RoleNames);Assert.DoesNotContain(plan.PhysicalColumns,item=>item.Source.ColumnName=="yz_role_names");}
-        Assert.Contains(GenerationCapabilityAudit.Collect(model),gap=>gap.Usage=="runtime"&&gap.Reason.Contains("Runtime A"));
+        Assert.Contains(GenerationCapabilityAudit.Collect(model),gap=>gap.Usage=="runtime"&&gap.Reason.Contains("完整管理包",StringComparison.Ordinal));
         Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-role-checkbox");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         try

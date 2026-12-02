@@ -48,7 +48,7 @@ public sealed class FixedRoleCheckboxCapabilityGateTests
         var model=GenerationModel.Create(catalog,rootNamespace);var table=model.Tables.Single(item=>item.Source.Id==FixedRoleCheckboxCompilation.ManagerTable);var page=Assert.Single(table.Pages);
         Assert.Null(FixedRoleCheckboxCompilation.ForPage(model,table,page));
         if(kind!="hidden-selection")Assert.Null(FixedRoleCheckboxCompilation.ForService(model,table,page));
-        var gap=Assert.Single(RoleGaps(model,page.Source.Id));Assert.Equal("runtime",gap.Usage);Assert.Contains("Runtime A",gap.Reason);
+        var gap=Assert.Single(RoleGaps(model,page.Source.Id));Assert.Equal("runtime",gap.Usage);Assert.Contains("完整管理包",gap.Reason);
         Assert.True(ReadProjectionCompilation.ForPage(model,table,page).Detail.CanCompile);
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-role-service-gate");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         try

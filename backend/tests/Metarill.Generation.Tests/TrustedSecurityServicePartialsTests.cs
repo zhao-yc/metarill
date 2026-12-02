@@ -39,7 +39,10 @@ public sealed class TrustedSecurityServicePartialsTests(TrustedSecurityServiceFi
             var path="Services/"+name+"Service.cs";Assert.Contains(path,first.CreatedHandwrittenFiles);var file=Path.Combine(output,path);Assert.Contains("private partial void BeforeSave",File.ReadAllText(file));File.AppendAllText(file,"\n// 开发者自己的业务扩展，不能覆盖。\n");original[file]=File.ReadAllBytes(file);
             var generated=File.ReadAllText(Path.Combine(output,"Services/"+name+"Service.g.cs"));Assert.Contains("private partial void BeforeSave",generated);Assert.Contains("fixedGuards",generated);Assert.Contains("SecurityRealmMutationGuard.RequirePrepared",generated);Assert.DoesNotContain("Copy"+fixture.Catalog.ConfigPages.Single(page=>page.ConfigTableId==fixture.Catalog.ConfigTables.Single(table=>GenerationModel.Pascal(table.TableName)==name).Id).Id+"Async",generated);
         }
-        var second=generator.Generate(fixture.Models,output,TrustedSecurityServiceFixture.Namespace);Assert.Empty(second.CreatedHandwrittenFiles);foreach(var item in original)Assert.Equal(item.Value,File.ReadAllBytes(item.Key));Assert.DoesNotContain(second.Warnings,warning=>warning.Contains("Runtime A",StringComparison.Ordinal));
+        var second=generator.Generate(fixture.Models,output,TrustedSecurityServiceFixture.Namespace);Assert.Empty(second.CreatedHandwrittenFiles);foreach(var item in original)Assert.Equal(item.Value,File.ReadAllBytes(item.Key));
+        using var audit=System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output,"generation-capabilities.json")));
+        Assert.DoesNotContain(audit.RootElement.GetProperty("unsupportedControls").EnumerateArray(),
+            gap=>gap.GetProperty("usage").GetString()=="runtime"&&gap.GetProperty("column").GetString()=="yz_role_ids");
         var ordinary=GenerationModel.Create(fixture.Models.Published,TrustedSecurityServiceFixture.Namespace);
         Assert.Contains(GenerationCapabilityAudit.Collect(ordinary),gap=>gap.Usage=="runtime"&&gap.Column=="yz_role_ids");
         Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(ordinary.Catalog));

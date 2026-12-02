@@ -5,7 +5,7 @@
       "pageId": "6031906822946816",
       "column": "yz_role_ids",
       "usage": "runtime",
-      "reason": "MultiCheckBoxDatabase\u89D2\u8272\u6700\u7EC8\u5408\u5E76\u540E\u53F0\u6821\u9A8C\u53CA\u64A4\u6743\u534F\u8C03\u4ECD\u5F85Runtime A\u9A8C\u6536\u3002"
+      "reason": "MultiCheckBoxDatabase \u8D26\u53F7\u89D2\u8272\u5199\u5165\u9700\u8981\u53D7\u63A7\u7BA1\u7406\u5305\u7684\u540E\u53F0\u5F52\u5C5E\u6821\u9A8C\u548C\u64A4\u6743\u534F\u8C03\u3002\u8BF7\u4F7F\u7528\u5B8C\u6574\u7BA1\u7406\u5305\u3002"
     }
   ],
   "supportedControlSubsets": []
