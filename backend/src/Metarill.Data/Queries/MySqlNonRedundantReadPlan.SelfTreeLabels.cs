@@ -22,6 +22,30 @@ public static partial class MySqlNonRedundantReadCompiler
     private static bool IsSelfTreeControl(ColumnMetadata control)=>
         control.ControlKind=="CascadeTree"&&Value(Definition(control),"sourceMode")=="selfTree";
 
+    /// <summary>全局业务表仅通过明确配置的本表树外键读取全局字典的同类型物理标量。</summary>
+    internal static bool IsPublishedGlobalTreeJoin(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value)
+    {
+        if(!GlobalCrossTableTarget.Declared(source)||value.ConfigTableId!=source.Id||value.IsVirtualColumn!=0||
+            !CrossFlag(value,"isJoinColumn")||ExactDataManageValues.IsSensitiveField(value.ColumnName))return false;
+        var path=Text(value,"columnFullName").Split('.');
+        if(path.Length!=2||path.Any(segment=>!MetadataValidation.IsIdentifier(segment)))return false;
+        var sourceColumns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
+        var foreign=sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]+"_id")??
+            sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]);
+        if(foreign is null||!IsSelfTreeControl(foreign))return false;
+        var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);
+        if(!IsPhysicalTreeKey(source,sourceStorage,foreign))return false;
+        var proof=SelfTreeLabel(catalog,foreign);
+        if(!GlobalCrossTableTarget.Declared(proof.Target))return false;
+        if(proof.GlobalProjectScope&&!sourceStorage.PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id"&&
+            column.LogicalType is "int64" or "string"&&GlobalPhysicalRelationValue.IsScalar(sourceStorage,source,column)))
+            throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
+        var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==proof.Target.Id&&column.ColumnName==path[1]);
+        return terminal is not null&&terminal.LogicalType==value.LogicalType&&
+            !(proof.Target.TableName=="yz_manager"&&terminal.ColumnName=="salt")&&
+            GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,proof.Target),proof.Target,terminal);
+    }
+
 
     /// <summary>读取原自树配置、物理父键及唯一可读页。维持非凭据叶名和固定范围约束。</summary>
     private static SelfTreeLabelProof SelfTreeLabel(MetadataCatalog catalog,ColumnMetadata control)
@@ -151,13 +175,13 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>检查完整可见祖先链，按用途返回实际叶名或用来继续联接的节点键。</summary>
         private string SelfTreeLabelExpression(TableMetadata table,string owner,ColumnMetadata control,ColumnMetadata? column,
-            string? publishedPageId=null,CascadeCacheOwner? conditionOwner=null,bool joinedLeaf=false)
+            string? publishedPageId=null,CascadeCacheOwner? conditionOwner=null,bool joinedLeaf=false,bool globalTreeJoin=false)
         {
             if(!storage[table.Id].IsPhysical(control)||control.LogicalType is not("int64" or "string"))
                 throw new NotSupportedException("自树多值名称要求物理选择位。");
             var proof=SelfTreeLabel(catalog,control);
             var keyOnly=column is null;
-            if ((joinedLeaf||keyOnly) && (GlobalCrossTableTarget.Declared(root) || GlobalCrossTableTarget.Declared(table)))
+            if ((joinedLeaf||keyOnly) && !globalTreeJoin && (GlobalCrossTableTarget.Declared(root) || GlobalCrossTableTarget.Declared(table)))
                 throw new NotSupportedException("普通联接的自树层位要求业务来源和中间表属于当前项目。");
             var recordOrigin = !keyOnly&&(publishedPageId is not null || joinedLeaf);
             var alternate=proof.Key.ColumnName!="id";

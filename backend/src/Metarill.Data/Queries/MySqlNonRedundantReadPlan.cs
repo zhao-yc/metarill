@@ -632,6 +632,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         SelfTreeCache.UsesWholePath(catalog,root,binding.SelfTreePageId,binding.ValueColumnId));
                     if(tree is null)
                     {
+                        if(IsPublishedGlobalTreeJoin(catalog,root,field))continue;
                         var proof=GlobalCachedRelationSource.RequireCache(catalog,root,field);
                         if(proof.ScopedSingle&&!refreshMultiples.Any(binding=>binding.CacheColumnId==field.Id&&binding.ScopedSinglePageId==proof.Page.Id))
                             throw new InvalidOperationException("全局固定单值副本缺少实际发布页的维护绑定。");
@@ -932,8 +933,12 @@ public static partial class MySqlNonRedundantReadCompiler
                     }
                     if(kind==MetadataFieldStorage.Join)
                     {
-                        var path=(alias==rootAlias&&table.Id==root.Id&&refreshPaths.TryGetValue(column.ColumnName,out var refreshPath)?refreshPath:Text(column,"columnFullName")).Split('.');if(path.Length<2||path.Any(string.IsNullOrWhiteSpace))throw new InvalidOperationException("联接字段缺少有效来源路径。");
+                        var publishedPath=Text(column,"columnFullName");
+                        var resolvedPath=alias==rootAlias&&table.Id==root.Id&&refreshPaths.TryGetValue(column.ColumnName,out var refreshPath)?refreshPath:publishedPath;
+                        var path=resolvedPath.Split('.');if(path.Length<2||path.Any(string.IsNullOrWhiteSpace))throw new InvalidOperationException("联接字段缺少有效来源路径。");
                         var current=table;var currentAlias=alias;
+                        var globalTreeJoin=alias==rootAlias&&table.Id==root.Id&&path.Length==2&&resolvedPath==publishedPath&&
+                            (refreshFields is not null||IsGlobalTreeBusinessRead())&&IsPublishedGlobalTreeJoin(catalog,table,column);
                         List<string>? visibility=null;
                         foreach(var segment in path[..^1])
                         {
@@ -941,7 +946,7 @@ public static partial class MySqlNonRedundantReadCompiler
                             var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
                             var target=Target(relation,ownerAlias:currentAlias);
-                            var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner);
+                            var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner,globalTreeJoin);
                             currentAlias=joined.Alias;
                             singleCacheOwner=joined.CacheOwner;
                             if(joined.Visibility is not null)(visibility??=new()).Add(joined.Visibility);

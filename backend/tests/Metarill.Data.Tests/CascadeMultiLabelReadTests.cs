@@ -16,7 +16,11 @@ public sealed class CascadeMultiLabelReadTests
     [InlineData(true, false, false)]
     [InlineData(false, true, true)]
     [InlineData(true, true, true)]
-    public void Ordinary_join_reads_and_refreshes_a_published_global_tree(bool projectScoped, bool alternate, bool account)
+    [InlineData(false, false, false, true)]
+    [InlineData(true, false, false, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, true, true, true)]
+    public void Ordinary_join_reads_and_refreshes_a_published_global_tree(bool projectScoped, bool alternate, bool account, bool globalSource = false)
     {
         var keyType = alternate ? "string" : "int64";
         var catalog = DerivedMultipleCacheTests.Catalog(keyType, keyType);
@@ -54,6 +58,16 @@ public sealed class CascadeMultiLabelReadTests
             catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new { configIndexId = "tree_index", configColumnId = "tree_key" }));
         }
         if (account) AddAccountScope(catalog, source.Id, dictionary.Id);
+        if (globalSource)
+        {
+            source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            source.YzProjectId = catalog.YzProjectId;
+            if (!projectScoped) catalog.ConfigColumns.RemoveAll(column => column.Id == "source_project");
+            if (!account) catalog.ConfigPages.Add(new() { Id = "901", ConfigTableId = source.Id });
+            var sourcePage = catalog.ConfigPages.Single(page => page.ConfigTableId == source.Id);
+            sourcePage.YzProjectId = catalog.YzProjectId;
+            sourcePage.YzAdminTypeId = "admin";
+        }
 
         var current = NonRedundantReads.Compile(catalog, source.Id, ["leaf_status"], []).MySql;
         Assert.True(current.RequiresPublishedProjectIdentity);
@@ -72,14 +86,27 @@ public sealed class CascadeMultiLabelReadTests
         var refresh = plan.Read!;
         Assert.False(refresh.RequiresAccount);
         Assert.Equal(account, refresh.From.Contains("b.`record_owner_id`", StringComparison.Ordinal));
-        Assert.Contains("b.`yz_project_id`", refresh.Scope);
+        Assert.Equal(!globalSource || projectScoped, refresh.Scope.Contains("b.`yz_project_id`", StringComparison.Ordinal));
         Assert.Equal(projectScoped, refresh.From.Contains("r0.`yz_project_id`", StringComparison.Ordinal));
         Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_tree" &&
             reverse.Affects("leaf_status", new HashSet<string> { "parent_node_id", "status" }, false, false));
         Assert.Contains("leaf_status", maintenance.MixedSourceColumns[source.TableName]);
+        if (globalSource && projectScoped)
+        {
+            var rowProject = catalog.ConfigColumns.Single(column => column.Id == "source_project");
+            catalog.ConfigColumns.Remove(rowProject);
+            Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[source.Id].Error);
+            source.IsRongyu = 0;
+            Assert.Throws<NotSupportedException>(() => NonRedundantReads.Compile(catalog, source.Id, ["leaf_status"], []));
+            source.IsRongyu = 1;
+            catalog.ConfigColumns.Add(rowProject);
+        }
         if (account)
         {
-            catalog.ConfigPages.RemoveAll(page => page.ConfigTableId == source.Id);
+            if (globalSource)
+                catalog.ConfigPages.Single(page => page.ConfigTableId == source.Id).WhereSql = "";
+            else
+                catalog.ConfigPages.RemoveAll(page => page.ConfigTableId == source.Id);
             Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[source.Id].Error);
         }
     }

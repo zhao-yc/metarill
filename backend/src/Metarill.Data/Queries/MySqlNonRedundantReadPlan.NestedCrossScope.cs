@@ -1616,11 +1616,17 @@ public static partial class MySqlNonRedundantReadCompiler
                 return true;
             if(rootStorage.Kind(column)!=MetadataFieldStorage.Join)
                 return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,rootStorage,root,column);
+            if(IsGlobalTreeBusinessRead()&&IsPublishedGlobalTreeJoin(catalog,root,column))return true;
             var segment=Text(column,"columnFullName").Split('.',2)[0];
             var relation=columns[root.Id].GetValueOrDefault(segment+"_id")??columns[root.Id].GetValueOrDefault(segment);
             var sourcePage=relation is null?null:SingleSourcePage(rootAlias,root,relation);
             return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,rootStorage,root,column,sourcePage);
         }
+
+        /// <summary>普通业务联接不为候选、授权匹配或其它关系的名称终点增加可读字段。</summary>
+        private bool IsGlobalTreeBusinessRead()=>!matching&&!multiLabel&&!GlobalCrossCandidate&&
+            !ExactProjectSelectionRows&&candidatePage is null&&SelectedMultiPage is null&&
+            CrossNameSourcePage is null&&MultiCandidatePage is null;
 
         /// <summary>全局自动名称使用原发布证明，缺失的任意字段、跨目录关系或凭据不能借显示名读取。</summary>
         private void RequireGlobalSingleDisplay(TableMetadata table,string field)
@@ -1644,12 +1650,13 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>同一物理外键的联接字段沿用已登记范围和来源行身份，未登记的项目范围仍由普通联接门禁拒绝。</summary>
         private (string Alias,string? Visibility,CascadeCacheOwner? CacheOwner) JoinSinglePath(
-            TableMetadata table,string owner,ColumnMetadata foreign,TableMetadata target,CascadeCacheOwner? cacheOwner)
+            TableMetadata table,string owner,ColumnMetadata foreign,TableMetadata target,CascadeCacheOwner? cacheOwner,
+            bool globalTreeJoin=false)
         {
             var selfTree=IsSelfTreeControl(foreign);
             var source=selfTree
-                ?(Sql:SelfTreeLabelExpression(table,owner,foreign,null,conditionOwner:cacheOwner??
-                    (refreshFields is null?null:new CascadeCacheOwner(root,rootAlias))),Type:foreign.LogicalType)
+                ?(Sql:SelfTreeLabelExpression(table,owner,foreign,null,globalTreeJoin:globalTreeJoin,conditionOwner:cacheOwner??
+                    (refreshFields is null?null:new CascadeCacheOwner(root,rootAlias,GlobalTreeSource:globalTreeJoin))),Type:foreign.LogicalType)
                 :Resolve(table,owner,foreign.ColumnName,forJoin:true);
             if(selfTree&&GlobalCrossTableTarget.Declared(target))
             {

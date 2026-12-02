@@ -20,7 +20,11 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(1, "global")]
     [InlineData(0, "global-project")]
     [InlineData(1, "global-project")]
-    public async Task Ordinary_join_reloads_own_self_tree_node_from_generated_catalog(int storage, string scope)
+    [InlineData(0, "global", true)]
+    [InlineData(0, "global-project", true)]
+    [InlineData(1, "global", true)]
+    [InlineData(1, "global-project", true)]
+    public async Task Ordinary_join_reloads_own_self_tree_node_from_generated_catalog(int storage, string scope, bool globalSource = false)
     {
         const string projectNamespace = "Example.OwnTree";
         var catalog = Catalog("own_tree", automatic: true);
@@ -36,6 +40,15 @@ public sealed class NonRedundantSelfTreeTests
         catalog.ConfigPageColumns.Add(new() { Id = "20127", ConfigPageId = "201", ConfigColumnId = "27", IsShow = 1, IsEdit = 0,
             Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
         PublishJoinedTreeDictionary(catalog, scope);
+        if (globalSource)
+        {
+            catalog.ConfigTables.Single(table => table.Id == "2").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            if (scope == "global")
+            {
+                catalog.ConfigColumns.RemoveAll(column => column.ConfigTableId == "2" && column.ColumnName == "yz_project_id");
+                catalog.ConfigPages.Single(page => page.Id == "201").WhereSql = "store_id=@current_store_id";
+            }
+        }
         if (scope != "project") new FrontendPackager().Validate(catalog);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-own-tree");
