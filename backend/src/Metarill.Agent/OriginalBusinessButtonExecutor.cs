@@ -152,7 +152,12 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
             if (button.Page.RequiresParent) throw new NotSupportedException("该原按钮尚缺父范围传递协议，未执行业务。");
         }
         long id = 0;
-        if (!button.Page.IsFunctionTable) id = CanonicalId(request.EntityId);
+        if (!button.Page.IsFunctionTable)
+        {
+            // 原按钮把未选记录作为业务提示，非空标识仍须通过规范整数校验。
+            if (string.IsNullOrWhiteSpace(request.EntityId)) throw new BusinessRuleException("当前记录ID不能为空");
+            id = CanonicalId(request.EntityId);
+        }
         else if (!string.IsNullOrEmpty(request.EntityId)) throw new ArgumentException("功能表按钮不接受实体ID。");
         if (request.Entity is { } entity && entity.ValueKind != JsonValueKind.Null)
         {
@@ -170,9 +175,8 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
             if (!await AgentActionBinding.ValidateRecordIfPresentAsync(
                 button, access!, reader!, id, input ? request.ParentId : null, context, authorization))
             {
-                // 原弹窗用同一业务提示处理记录消失及超出页面范围，避免泄露记录是否存在。
-                if (input) throw new BusinessRuleException("当前记录不存在或无权限");
-                throw new UnauthorizedAccessException("业务记录不存在或无权访问。");
+                // 范围查询无结果时沿用各按钮的原提示，并统一处理消失、删除及移出可见范围。
+                throw new BusinessRuleException(input ? "当前记录不存在或无权限" : "当前记录不存在或已删除");
             }
         }
         return request;

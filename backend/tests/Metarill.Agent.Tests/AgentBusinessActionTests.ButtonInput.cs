@@ -118,6 +118,54 @@ public sealed partial class AgentBusinessActionTests
         Assert.Equal(0, fixture.Guard.Calls);
     }
 
+    /// <summary>已授权的原普通按钮遇到失效记录时返回业务提示，拒绝授权的分支仍由原权限守卫处理。</summary>
+    [Fact]
+    public async Task Ordinary_button_unavailable_record_returns_original_business_error()
+    {
+        using var fixture = new Fixture();
+        fixture.Reader.Visible = false;
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, []);
+        var request = new OriginalBusinessButtonRequest("31", "9007199254740993");
+        var context = fixture.Context("Preview");
+
+        fixture.Authorization.AllowButton = false;
+        await Assert.ThrowsAsync<SecurityException>(() => executor.ExecuteAsync(request, context));
+        Assert.Equal(0, fixture.Reader.Calls);
+        fixture.Authorization.AllowButton = true;
+
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request, context));
+        Assert.Equal("当前记录不存在或已删除", error.Message);
+        Assert.Equal(9007199254740993L, fixture.Reader.Id);
+        Assert.Equal(1, fixture.Reader.Calls);
+
+        fixture.Reader.Deny = true;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => executor.ExecuteAsync(request, context));
+        Assert.Equal(0, handler.ExecuteCalls);
+        Assert.Equal(0, fixture.Guard.Calls);
+    }
+
+    /// <summary>记录按钮缺少 ID 时恢复原业务提示且不查询记录，非空非法 ID 继续校验。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" \t ")]
+    public async Task Ordinary_button_missing_record_id_returns_original_business_error(string? id)
+    {
+        using var fixture = new Fixture();
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, []);
+        var request = new OriginalBusinessButtonRequest("31", id);
+        var context = fixture.Context("Preview");
+
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request, context));
+        Assert.Equal("当前记录ID不能为空", error.Message);
+        await Assert.ThrowsAsync<ArgumentException>(() => executor.ExecuteAsync(request with { EntityId = "1e2" }, context));
+        Assert.Equal(0, fixture.Reader.Calls);
+        Assert.Equal(0, handler.ExecuteCalls);
+        Assert.Equal(0, fixture.Guard.Calls);
+    }
+
     /// <summary>原中央入口对空成功响应给出业务失败，并保留有效业务回执和授权状态。</summary>
     [Theory]
     [InlineData("no-content", true)]
