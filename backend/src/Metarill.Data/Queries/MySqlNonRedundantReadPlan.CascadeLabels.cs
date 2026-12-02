@@ -9,7 +9,7 @@ public static partial class MySqlNonRedundantReadCompiler
 {
     private sealed record CascadeCacheOwner(TableMetadata Table,string Alias,bool GlobalTreeSource=false,bool GlobalSingleSource=false);
 
-    /// <summary>只保存多值名称实际依赖的级联候选页面，运行时可重新证明字段和条件。</summary>
+    /// <summary>只保存名称投影实际依赖的级联候选页面，运行时可重新证明字段和条件。</summary>
     public static IReadOnlySet<string> PublishedCascadeLabelPages(MetadataCatalog catalog)
         =>PublishedCascadeLabelPages(catalog,out _);
 
@@ -84,8 +84,51 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 // 无效配置由原控件的发布门禁报告，不冻结猜测到的范围。
             }
+        CollectJoinedSelfTreePages(catalog, pages, owners);
         ownershipPages=owners;
         return pages;
+    }
+
+    /// <summary>字段名只预选可能的联接链，实际发布页和回填归属由同一 SQL 编译器确认。</summary>
+    private static void CollectJoinedSelfTreePages(MetadataCatalog catalog, HashSet<string> pages, HashSet<string> owners)
+    {
+        var tables = catalog.ConfigTables.Where(table => table.IsRongyu is 0 or 1 && !GlobalCrossTableTarget.Declared(table))
+            .ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var names = catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree" &&
+                column.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
+                tables.TryGetValue(column.ConfigTableId, out var table) && table.IsRongyu == 0)
+            .Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
+        if (names.Count == 0) return;
+
+        var links = catalog.ConfigColumns.Where(column => column.LogicalType == "string" &&
+                tables.ContainsKey(column.ConfigTableId) && CrossFlag(column, "isJoinColumn"))
+            .Select(column => (Column: column, Path: Text(column, "columnFullName")))
+            .Where(item => item.Path.Contains('.'))
+            .ToLookup(item => item.Path[(item.Path.LastIndexOf('.') + 1)..], item => item.Column, StringComparer.Ordinal);
+        var pending = new Queue<string>(names);
+        var candidates = new HashSet<ColumnMetadata>();
+        while (pending.TryDequeue(out var name))
+            foreach (var column in links[name])
+                if (candidates.Add(column) && names.Add(column.ColumnName))
+                    pending.Enqueue(column.ColumnName);
+
+        foreach (var column in candidates)
+        {
+            var table = tables[column.ConfigTableId];
+            try
+            {
+                var plan = table.IsRongyu == 0
+                    ? new Builder(catalog, table.Id).Compile([column.ColumnName], [])
+                    : CompileRefresh(catalog, table.Id, [column.ColumnName], []);
+                pages.UnionWith(plan.CascadeLabelPages);
+                if (table.IsRongyu == 1 && plan.CascadeCacheOwnerFields.Count > 0)
+                    owners.UnionWith(catalog.ConfigPages.Where(page => page.ConfigTableId == table.Id).Select(page => page.Id));
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
+            {
+                // 生成和维护入口仍负责报告配置错误，精简目录不保留未证明的页。
+            }
+        }
     }
 
     /// <summary>只编译固定页面条件依赖的路径，保留祖先范围及实际目标页条件。</summary>

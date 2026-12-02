@@ -12,6 +12,60 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class NonRedundantSelfTreeTests
 {
+    /// <summary>真实生成的读取和维护目录均能在宿主初始化时重建自树叶名联接。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Ordinary_join_reloads_self_tree_scope_from_generated_catalog(int storage)
+    {
+        const string projectNamespace = "Example.JoinedTree";
+        var catalog = Catalog("joined_tree", "int64");
+        catalog.ConfigTables.Add(new() { Id = "4", TableName = "joined_tree_consumer", IsRongyu = storage });
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "41", ConfigTableId = "4", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+            new() { Id = "42", ConfigTableId = "4", ColumnName = "yz_project_id", LogicalType = "int64" },
+            new() { Id = "43", ConfigTableId = "4", ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "2" },
+            new() { Id = "44", ConfigTableId = "4", ColumnName = "source_label", Name = "树叶名称", LogicalType = "string",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("source.tree_name") } },
+            new() { Id = "45", ConfigTableId = "4", ColumnName = "store_id", LogicalType = "int64" },
+            new() { Id = "38", ConfigTableId = "3", ColumnName = "store_id", LogicalType = "int64" }
+        ]);
+        catalog.ConfigPages.Single(page => page.Id == "301").WhereSql += " AND store_id=@current_store_id";
+        catalog.ConfigPages.Add(new() { Id = "401", ConfigTableId = "4", IsExport = 1, WhereSql = "store_id=@current_store_id" });
+        catalog.ConfigPageColumns.Add(new() { Id = "40144", ConfigPageId = "401", ConfigColumnId = "44", IsShow = 1, IsEdit = 0,
+            Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-joined-tree");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), projectNamespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            if (storage == 0)
+            {
+                var service = assembly.GetType(projectNamespace + ".Generated.Services.JoinedTreeConsumerService", true)!;
+                var plan = (NonRedundantReadPlan)service.GetField("ReadPlan401", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                Assert.Equal("string", plan.OutputTypes["source_label"]);
+                Assert.True(plan.RequiresAccount);
+                plan.RequireScalarLabelOrigin("source_label");
+                var generated = await File.ReadAllTextAsync(Path.Combine(directory, "generated/Services/JoinedTreeConsumerService.g.cs"));
+                Assert.Contains("ReadPlan401.BindAccount(actor)", generated);
+                Assert.Contains("ExportReadPlan401.BindAccount(actor)", generated);
+            }
+            else
+            {
+                var maintenance = (Metarill.Data.Relations.RelationMaintenanceCatalog)assembly
+                    .GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
+                    .GetProperty("Catalog")!.GetValue(null)!;
+                Assert.Contains("source_label", maintenance.MixedSourceColumns["joined_tree_consumer"]);
+                Assert.Contains("joined_tree_source", maintenance.MixedTargets);
+                Assert.Contains("joined_tree_tree", maintenance.MixedTargets);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>两种ID及父键交叉编译，显式／隐式名称都不写数据库、严格DTO或手写扩展。</summary>
     [Theory]
     [InlineData("string","string",false)][InlineData("string","int64",false)]

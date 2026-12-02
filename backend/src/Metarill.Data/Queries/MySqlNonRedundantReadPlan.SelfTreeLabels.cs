@@ -147,11 +147,15 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>沿原64层、活动节点与根语义检查完整祖先链，取该链的真实叶名。</summary>
         private string SelfTreeLabelExpression(TableMetadata table,string owner,ColumnMetadata control,ColumnMetadata column,
-            string? publishedPageId=null,CascadeCacheOwner? conditionOwner=null)
+            string? publishedPageId=null,CascadeCacheOwner? conditionOwner=null,bool joinedProjectLeaf=false)
         {
             if(!storage[table.Id].IsPhysical(control)||control.LogicalType is not("int64" or "string"))
                 throw new NotSupportedException("自树多值名称要求物理选择位。");
             var proof=SelfTreeLabel(catalog,control);
+            if (joinedProjectLeaf && (GlobalCrossTableTarget.Declared(root) || GlobalCrossTableTarget.Declared(table) ||
+                GlobalCrossTableTarget.Declared(proof.Target)))
+                throw new NotSupportedException("普通联接的自树叶名要求来源、中间表及字典均属于同一项目。");
+            var recordOrigin = publishedPageId is not null || joinedProjectLeaf;
             var alternate=proof.Key.ColumnName!="id";
             var derivedBusinessKey=alternate&&!storage[proof.Target.Id].IsPhysical(proof.Name);
             if(publishedPageId is not null&&(publishedPageId!=proof.Page.Id||
@@ -214,7 +218,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 fixedTarget.CopyParametersTo(crossConstants);
                 foreach(var reference in fixedTarget.PhysicalReferences)
                     references.TryAdd((reference.Table,reference.Column.Name),reference);
-                if(publishedPageId is not null)
+                if(recordOrigin)
                 {
                     if(!fixedTarget.Origins.TryGetValue(proof.Name.ColumnName,out var valueOrigin)||
                         ExactDataManageValues.IsSensitiveField(valueOrigin.Column))
@@ -231,7 +235,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
             var nodeName=fixedTarget?.Expression(proof.Name.ColumnName)??display+"."+Q(proof.Name.ColumnName);
             var nodeFrom=fixedTarget?.From??" FROM "+targetTable+" "+display;
-            if(publishedPageId is not null&&fixedTarget is null&&storage[proof.Target.Id].IsPhysical(proof.Name))
+            if(recordOrigin&&fixedTarget is null&&storage[proof.Target.Id].IsPhysical(proof.Name))
                 origin=new(proof.Target.TableName,proof.Name.ColumnName);
             if(fixedTarget is null&&!storage[proof.Target.Id].IsPhysical(proof.Name))
             {
@@ -250,7 +254,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     throw new NotSupportedException("自树叶名必须落到固定非凭据单值终点。");
                 nodeName=nested.Expression(proof.Name.ColumnName);
                 nodeFrom=nested.From;
-                if(publishedPageId is not null)origin=terminal;
+                if(recordOrigin)origin=terminal;
                 nested.CopyParametersTo(crossConstants);
                 if(cacheOwner is {} cached)TrackNameOwner(nested,cached);
                 cascadeLabelPages.UnionWith(nested.CascadeLabelPages);

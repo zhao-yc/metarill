@@ -9,6 +9,62 @@ namespace Metarill.Data.Tests;
 
 public sealed class CascadeMultiLabelReadTests
 {
+    /// <summary>普通单值联接读取目标自树的真实叶名，回填则按已存来源行重算。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Ordinary_join_uses_the_published_self_tree_leaf_for_read_and_refresh(bool account)
+    {
+        var catalog = DerivedMultipleCacheTests.Catalog("int64", "int64");
+        catalog.ConfigTables.Single(table => table.Id == "source").IsRongyu = 0;
+        catalog.ConfigTables.Single(table => table.Id == "tree").IsRongyu = 1;
+        catalog.ConfigColumns.Single(column => column.Id == "tree_name").Extra.Clear();
+        catalog.ConfigColumns.RemoveAll(column => column.Id is "choices" or "choice_names");
+        catalog.ConfigPageColumns.Add(new() { Id = "201parent", ConfigPageId = "201", ConfigColumnId = "parent", IsShow = 1 });
+
+        var consumer = new TableMetadata { Id = "consumer", TableName = "ds_join_consumer", IsRongyu = 0 };
+        catalog.ConfigTables.Add(consumer);
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "consumer_id", ConfigTableId = consumer.Id, ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+            new() { Id = "consumer_project", ConfigTableId = consumer.Id, ColumnName = "yz_project_id", LogicalType = "int64" },
+            new() { Id = "consumer_fk", ConfigTableId = consumer.Id, ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "source" },
+            new() { Id = "consumer_label", ConfigTableId = consumer.Id, ColumnName = "source_label", LogicalType = "string",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("source.tree_name") } }
+        ]);
+        if (account) AddAccountScope(catalog, consumer.Id, "201");
+
+        var current = NonRedundantReads.Compile(catalog, consumer.Id, ["id"], ["source_label"]).MySql;
+        Assert.Equal(account, current.RequiresAccount);
+        Assert.Contains("WITH RECURSIVE", current.Expression("source_label"));
+        Assert.Contains("r0.`tree_id`", current.Expression("source_label"));
+        Assert.DoesNotContain("r0.`tree_name`", current.Expression("source_label"));
+
+        consumer.IsRongyu = 1;
+        var maintenance = RelationMaintenanceCatalog.Compile(catalog);
+        var plan = maintenance.Plans[consumer.Id];
+        Assert.Null(plan.Error);
+        var refresh = plan.Read!;
+        Assert.False(refresh.RequiresAccount);
+        Assert.Equal("ds_tree", refresh.Origins["source_label"].Table);
+        Assert.Contains("WITH RECURSIVE", refresh.Expression("source_label"));
+        Assert.Equal(account, refresh.Expression("source_label").Contains("b.`record_owner_id`", StringComparison.Ordinal));
+        Assert.Equal(account, refresh.SourceDependencies.Contains("record_owner_id", StringComparer.Ordinal));
+        Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_tree" &&
+            reverse.Affects("source_label", new HashSet<string> { "name", "parent_node_id" }, false, false));
+        Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_source" &&
+            reverse.Affects("source_label", new HashSet<string> { "tree_id" }, false, false));
+        Assert.Contains("source_label", maintenance.MixedSourceColumns[consumer.TableName]);
+        if (account)
+        {
+            // 名称回填不能借发起人身份代替表上未证明的来源归属。
+            catalog.ConfigPages.RemoveAll(page => page.ConfigTableId == consumer.Id);
+            var denied = RelationMaintenanceCatalog.Compile(catalog);
+            Assert.NotNull(denied.Plans[consumer.Id].Error);
+            Assert.DoesNotContain(consumer.TableName, denied.MixedSourceColumns.Keys);
+        }
+    }
+
     /// <summary>自树检查完整祖先链及环路，同一名称可用于筛选并记录根及父变更依赖。</summary>
     [Theory]
     [InlineData(false,"string")]

@@ -822,6 +822,16 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     if(table.IsRongyu!=0||!name.Equals(tree.ColumnName[..^3]+"_name",StringComparison.OrdinalIgnoreCase))continue;
                     var definition=Definition(tree);if(Value(definition,"sourceMode")!="selfTree")continue;
+                    if (alias != rootAlias && !matching && !multiLabel &&
+                        column is { LogicalType: "string", IsVirtualColumn: 0 } &&
+                        !storage[table.Id].IsPhysical(column) && !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(name))
+                    {
+                        // 实时读取按请求绑定，冗余来源回填按真正持有副本的行绑定账号。
+                        var owner = singleCacheOwner ?? (refreshFields is null ? null : new CascadeCacheOwner(root, rootAlias));
+                        var leaf = SelfTreeLabelExpression(table, alias, tree, column, conditionOwner: owner, joinedProjectLeaf: true);
+                        cascadeLabelOutputs.Add(output);
+                        return (leaf, "string");
+                    }
                     var scopedLeaf=SelfTreeCandidateFields.Contains(name);
                     if(matching||alias!=rootAlias||!deferCascadeNames&&!scopedLeaf)throw new NotSupportedException("级联名称要求已证明的来源图投影，不能当作精确匹配或跨表派生值。");
                     // 原叶名筛选、排序和候选条件都验证整条可见祖先链。
