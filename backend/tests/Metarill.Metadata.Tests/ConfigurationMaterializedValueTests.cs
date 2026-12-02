@@ -326,8 +326,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(0,"string",false,true)]
     [InlineData(1,"decimal",true,true)]
     [InlineData(1,"decimal",true,true,false)]
+    [InlineData(0,"string",false,false,true,true)]
+    [InlineData(1,"decimal",false,true,true,true)]
     public async Task Cascade_list_configuration_resolves_the_stored_label_source(int redundant,string kind,bool viaPage,bool repeatFilter=false,
-        bool storedLabel=true)
+        bool storedLabel=true,bool global=false)
     {
         using var f=new Fixture();
         AddCascadeRootDictionary(f);
@@ -355,19 +357,37 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Add("config_column",Row(("id",64L),("yz_project_id",1L),("config_table_id",12L),("column_name","id"),
             ("logical_type","int64"),("is_db_not_null",1)));
         f.Add("config_column",Row(("id",65L),("yz_project_id",1L),("config_table_id",12L),("column_name","caption"),("logical_type",kind)));
+        if(global)
+        {
+            foreach(var (table,page) in new[]{(11L,32L),(12L,38L)})
+            {
+                f.Get("config_table",table)["scope_kind"]="global";
+                f.Get("config_table",table)["is_rongyu"]=1;
+                f.Get("config_page",page)["yz_admin_type_id"]=90L;
+            }
+            f.Get("config_column",63)["link_config_table_id"]=12L;
+            AddSelectionProjection(f,76,38,65);
+        }
         var detail="""{"tableId":"11","pageId":"32","nameField":"lookup_caption"}""";
+        var conditionField=global?"status":"lookup_active";
         if(repeatFilter)
         {
             f.Add("config_column",Row(("id",66L),("yz_project_id",1L),("config_table_id",12L),("column_name","active"),("logical_type","int32")));
-            f.Add("config_column",Row(("id",67L),("yz_project_id",1L),("config_table_id",11L),("column_name","lookup_active"),
-                ("logical_type","int32"),("is_join_column",1),("column_full_name","lookup.active")));
-            f.Get("config_page",32)["where_sql"]="lookup_active=1";
-            detail="""{"tableId":"11","pageId":"32","nameField":"lookup_caption","whereSql":"lookup_active = 1"}""";
+            var filter=Row(("id",67L),("yz_project_id",1L),("config_table_id",11L),("column_name",conditionField),
+                ("logical_type","int32"));
+            if(!global)
+            {
+                filter["is_join_column"]=1;
+                filter["column_full_name"]="lookup.active";
+            }
+            f.Add("config_column",filter);
+            f.Get("config_page",32)["where_sql"]=conditionField+"=1";
+            detail=$$"""{"tableId":"11","pageId":"32","nameField":"lookup_caption","whereSql":"{{conditionField}} = 1"}""";
         }
         await Save("config_column",21,new() { ["control_kind"]="List",["control_detail"]=detail });
         Assert.Equal(11L,f.Get("config_column",21)["link_config_table_id"]);
         Assert.Equal(detail,f.Get("config_column",21)["control_detail"]);
-        var overlay=repeatFilter?"""{"orderBy":"lookup_caption DESC","whereSql":"(`LOOKUP_ACTIVE`=1)"}""":
+        var overlay=repeatFilter?$$"""{"orderBy":"lookup_caption DESC","whereSql":"(`{{conditionField.ToUpperInvariant()}}`=1)"}""":
             """{"orderBy":"lookup_caption DESC"}""";
         await Save("config_page_column",41,new() { ["control_detail"]=overlay });
         Assert.Equal(overlay,f.Get("config_page_column",41)["control_detail"]);
@@ -375,8 +395,16 @@ public sealed partial class ConfigurationMaterializedValueTests
         {
             var valid=f.Snapshot();
             await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",41,
-                new() { ["control_detail"]="""{"whereSql":"lookup_active=0"}""" }));
+                new() { ["control_detail"]=$$"""{"whereSql":"{{conditionField}}=0"}""" }));
             Assert.Equal(valid,f.Snapshot());
+        }
+        if(global)
+        {
+            f.Get("config_page",32)["yz_admin_type_id"]=999L;
+            var unpublished=f.Snapshot();
+            await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",41,new(){["control_detail"]="{}"}));
+            Assert.Equal(unpublished,f.Snapshot());
+            f.Get("config_page",32)["yz_admin_type_id"]=90L;
         }
 
         var terminal=f.Get("config_column",storedLabel?65:66);

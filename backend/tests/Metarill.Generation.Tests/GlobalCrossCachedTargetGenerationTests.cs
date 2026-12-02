@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Data;
+using System.Data.Common;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
@@ -12,6 +14,105 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class GlobalCrossCachedTargetGenerationTests
 {
+    /// <summary>普通业务页中的原下拉和级联共用全局发布字典，只维护当前层名称。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,true)]
+    public async Task Global_dictionary_list_can_share_an_original_cross_level(int mode,bool shared)
+    {
+        const string ns="Example.SharedGlobalDictionary";
+        var catalog=shared?GlobalCrossCachedTargetFixture.CreateShared(mode,"string","int64",shorter:false):
+            GlobalCrossCachedTargetFixture.Create(mode,0,"string","int64");
+        var role=shared?"area":"country";
+        var levelField=role+"_id";
+        var label=catalog.ConfigColumns.Single(column=>column.Id=="114");
+        object raw=shared?1234567890.123456m:"共享名称";
+        if(shared)
+        {
+            label.LogicalType="decimal";
+            catalog.ConfigColumns.Single(column=>column.Id=="205").LogicalType="decimal";
+        }
+        var list=new ColumnMetadata { Id="340",ConfigTableId="3",YzProjectId="100",ColumnName=levelField,LogicalType="string",
+            Name="共享字典下拉",ControlKind="List",LinkConfigTableId="1",
+            ControlDetail="""{"tableId":"1","table":"cached_global","pageId":"10","nameField":"lookup_name","whereSql":"status=1"}""" };
+        catalog.ConfigColumns.Add(list);
+        catalog.ConfigPageColumns.Add(new(){Id="30_340",ConfigPageId="30",ConfigColumnId=list.Id,YzProjectId="100",IsShow=1,IsEdit=1});
+
+        var model=GenerationModel.Create(catalog,ns);
+        var owner=model.Tables.Single(table=>table.Source.Id=="3");
+        var page=Assert.Single(owner.Pages);
+        var control=owner.Columns.Single(column=>column.Source.Id=="334");
+        var write=CrossTableWriteCompilation.Resolve(model,owner,page,control);
+        Assert.True(write.Definition is not null,write.Reason);
+        var level=Assert.Single(write.Definition.Levels,item=>item.Id.Source.Id==list.Id);
+        Assert.Equal("10",level.Read.Page.Source.Id);
+        Assert.Equal(role+"_name",level.Name.Source.ColumnName);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        new FrontendPackager().Validate(catalog);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-shared-global-dictionary");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(root,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var service=assembly.GetType(ns+".Generated.Services.CrossConsumerService",true)!;
+            Assert.NotNull(service.GetMethod("OptionsSelected30_340Async"));
+            Assert.NotNull(service.GetMethod("CrossOptions30_334Async"));
+            var actor=new RuntimeActor(901,"全局级联下拉",false,"100","9");
+            using var runtime=new SharedExcelReadTransport(assembly,ns,"CrossConsumer",pageId:"30",actor:actor,
+                authorization:new CrossDictionaryAuthorization(actor),mysqlDialect:true);
+            var id=shared?21L:11L;
+            var row=new Dictionary<string,object?> { ["Id"]=id,["LookupName"]=raw,["Status"]=1 };
+            if(shared)
+            {
+                row["CountryId"]=11L;
+                runtime.Add("CrossOtherA",new Dictionary<string,object?> { ["Id"]=11L,["Name"]="国甲",["YzProjectId"]=100L,["Status"]=1 });
+            }
+            runtime.Add("CachedGlobal",row);
+            runtime.Add("CachedGlobal",new Dictionary<string,object?>(row) { ["Id"]=91L,["Status"]=0 });
+            var candidate=await runtime.CrossOptions("334",new CascadeTreeOptionsRequest { LevelKey=role,
+                SelectedPath=JsonSerializer.SerializeToElement(shared?new Dictionary<string,string> { ["countryId"]="11" }:new()) });
+            var expected=MultiValueLabel.Text(label.LogicalType,raw);
+            Assert.Equal(expected,Assert.Single(candidate).Text);
+            var imported=await runtime.Parse(new() { ["共享字典下拉"]=expected });
+            Assert.Equal(id.ToString(),imported[role+"Id"].GetString());
+            // 已选回读必须保留发布页的状态筛选，不能借全局目标加载停用业务数据。
+            runtime.Transport.QueryRows=(sql,parameters)=>
+            {
+                Assert.Contains("FROM `cached_global`",sql);
+                Assert.Contains("`status`",sql);
+                Assert.Contains(" AS `lookup_name`",sql);
+                Assert.DoesNotContain("`yz_project_id`",sql);
+                Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()=="1");
+                var selectedId=Assert.Single(parameters.Cast<DbParameter>(),parameter=>
+                    Equals(id,parameter.Value)||Equals(91L,parameter.Value));
+                var rows=new DataTable();
+                rows.Columns.Add("id",typeof(long));
+                rows.Columns.Add("lookup_name",raw.GetType());
+                if(Equals(id,selectedId.Value))rows.Rows.Add(id,raw);
+                return rows;
+            };
+            var selected=await runtime.SelectedOptions("340",new RelationOptionsSelectedRequest { SelectedIds=[id.ToString()] });
+            Assert.Equal((id,expected),Assert.Single(selected));
+            var hidden=await Assert.ThrowsAsync<InvalidOperationException>(()=>
+                runtime.SelectedOptions("340",new RelationOptionsSelectedRequest { SelectedIds=["91"] }));
+            Assert.Contains("不在当前可选范围",hidden.Message);
+            if(mode==1)
+            {
+                var bindings=RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model));
+                var binding=Assert.Single(bindings,item=>item.Source.Source.Id=="3"&&item.Foreign.Source.Id==list.Id);
+                Assert.Equal(role+"_name",binding.Cache.Source.ColumnName);
+                Assert.Equal("10",binding.CrossTablePageId);
+                var output=Path.Combine(root,"package");
+                new ApplicationPackager().Create(catalog,output,ns,NonRedundantApplicationFixture.Root());
+                foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
+    }
+
     /// <summary>列表辅助名称仍可显示，但只有实际开放字段的页面能提供原跨表级联和 Excel 范围。</summary>
     [Theory]
     [InlineData(0,0)]

@@ -163,8 +163,6 @@ internal static partial class ConfigurationCascadeRules
             if (list is null || list.Table.TableName != level.Table || list.NameField != level.NameField ||
                 !list.Columns.Contains(list.Display))
                 throw Conflict();
-            var target = list.Table;
-            var name = list.Display;
             var joined = list.Columns.Any(IsJoinColumn);
             var filters = new Dictionary<string, object?> { ["yz_project_id"] = project };
             var catalog = new MetadataCatalog
@@ -175,8 +173,15 @@ internal static partial class ConfigurationCascadeRules
                 // 名称或筛选副本的终点可能跨多表或仅通过页面定位，使用同项目的当前锁读。
                 ConfigColumns = joined
                     ? (await store.ReadForUpdateAsync("config_column", filters, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList()
-                    : [..list.Columns]
+                    : [..list.Columns],
+                YzAdminTypes = GlobalCrossTableTarget.Declared(list.Table)
+                    ? (await store.ReadForUpdateAsync("yz_admin_type", filters, token)).Select(MetadataRepository.DecodeRow<AdminTypeMetadata>).ToList()
+                    : []
             };
+            // 全局缓存证明按当前锁读目录中的表和字段验证，避免用单次下拉查询的副本代替发布对象。
+            var target = catalog.ConfigTables.SingleOrDefault(table => table.Id == list.Table.Id) ?? throw Conflict();
+            var name = catalog.ConfigColumns.SingleOrDefault(field => field.Id == list.Display.Id && field.ConfigTableId == target.Id)
+                ?? throw Conflict();
             var parent = list.Columns.SingleOrDefault(field => field.ColumnName == level.ParentField);
             if (level.ParentField.Length > 0 && (parent is null || parent.IsVirtualColumn != 0 || IsJoinColumn(parent) ||
                 parent.LogicalType is not ("int64" or "string") || !MetadataStoragePolicy.ForTable(catalog, target).IsPhysical(parent)))

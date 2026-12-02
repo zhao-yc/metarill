@@ -40,20 +40,27 @@ public static class CrossTableStorageColumns
             field.Extra.TryGetValue(key,out var enabled)?enabled.ValueKind==JsonValueKind.True||enabled.ToString()=="1":fallback==1;
     }
 
-    /// <summary>只共用明确指向同一项目字典的下拉。重复的固定条件须已由同一发布页执行。</summary>
+    /// <summary>下拉和级联共用同一发布字典页，名称和重复的固定条件均须通过实际存储证明。</summary>
     public static bool MatchesDictionaryList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata column,
         TableMetadata target,PageMetadata targetPage,ColumnMetadata name,bool allowMissingSourcePages=false)
     {
+        var global=GlobalCrossTableTarget.Declared(target);
         if(column.ControlKind!="List"||column.LinkConfigTableId!=target.Id||column.ConfigTableId!=source.Id||
             source.YzProjectId!=catalog.YzProjectId||target.YzProjectId!=catalog.YzProjectId||
             targetPage.YzProjectId!=catalog.YzProjectId||targetPage.ConfigTableId!=target.Id||
-            GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)||
+            GlobalCrossTableTarget.Declared(source)||global&&target.IsRongyu!=1||
             target.IsFunctionTable!=0||target.IsView!=0||name.ColumnName=="id"||
             (name.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.LogicalType))||
-            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn")&&!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name)||
+            name.IsVirtualColumn!=0||
             ArrayFieldControl.UsesJsonArray(name.LogicalType,name.ControlKind)||ExactDataManageValues.IsSensitiveField(name.ColumnName))return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         if(!storage.IsPhysical(name))return false;
+        if(global)
+        {
+            if(!catalog.YzAdminTypes.Any(admin=>admin.Id==targetPage.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))return false;
+            GlobalCrossTableTarget.RequireCrossTableName(catalog,target,targetPage,name,allowAccount:true);
+        }
+        else if(Enabled(name,"isJoinColumn")&&!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name))return false;
         // 原工作台将已验证的关联表名一并保存。相同表名是映射，不能指向另一张表。
         var joinedTable=column.Extra.GetValueOrDefault("joinTable").ToString();
         if(joinedTable.Length>0&&joinedTable!=target.TableName||

@@ -160,7 +160,7 @@ internal static class DerivedRelationNamesCompilation
         if(relation.Target.Source.IsRongyu!=1)return [];
         var owner=model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId);
         var names=new HashSet<string>(StringComparer.Ordinal);
-        if(SelectionDisplayFieldCompilation.UsesSharedCascadeDictionary(model,owner,relation.SourceColumn,
+        if(!relation.Target.IsGlobal&&SelectionDisplayFieldCompilation.UsesSharedCascadeDictionary(model,owner,relation.SourceColumn,
             relation.Target,relation.TargetPage,relation.NameColumn))
         {
             if(ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,relation.Target.Source,relation.NameColumn.Source))

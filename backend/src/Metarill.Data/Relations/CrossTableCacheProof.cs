@@ -155,7 +155,7 @@ internal static class CrossTableCacheProof
             if(previous is not null){var parent=columns.SingleOrDefault(x=>x.ColumnName==Text(level,"parentField",""));if(parent is null||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||parent.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList"||parent.LogicalType is not("string" or "int64")||!storage.IsPhysical(parent)||Enabled(parent)||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=previous.Id)throw new InvalidOperationException("跨表名称缓存父键不是已声明物理关系。");}
             if(key==definition.CrossTableLevelKey)
             {
-                var sharedList=alternate is null&&foreign.ControlKind=="List"&&!global&&
+                var sharedList=alternate is null&&foreign.ControlKind=="List"&&
                     CrossTableStorageColumns.MatchesDictionaryList(catalog,source,foreign,node,NamePage(catalog,node,name,definition).Page,name);
                 if(alternate?.LogicalType=="string"&&foreign.LogicalType!="string"||
                     foreign.Id!=control.Id&&!CrossTableStorageColumns.IsPlainAuxiliary(foreign)&&!sharedList||
