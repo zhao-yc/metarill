@@ -723,6 +723,15 @@ public sealed class CascadeMultiLabelGenerationTests
         CompileCascadeLabel(kind,mode,selfTree:false,indirect:false,selectedPage:true,physical:mode==1,globalRowProject:rowProject,
             parent:true,sourceLogicalParent:sourceLogical,globalParent:true,parentWithoutProject:noParentProject,parentAccount:parentAccount);
 
+    /// <summary>全局复选字典的物理父键可由业务页两条已发布级联的共用父级还原。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task Shared_cascade_source_preserves_checkbox_physical_parent(bool rowProject)=>
+        CompileCascadeLabel("MultiCheckBoxDatabase",0,selfTree:false,indirect:false,selectedPage:true,physical:true,
+            globalRowProject:rowProject,parent:true,sourceLogicalParent:true,globalParent:true,parentWithoutProject:true,
+            parentAccount:true,sharedCheckboxSource:true);
+
     /// <summary>普通物理字典外键使用真实主键，不能把同表的 bigint 业务键作为外键参数。</summary>
     [Theory]
     [InlineData("MultiCheckBoxDatabase",null)]
@@ -958,7 +967,8 @@ public sealed class CascadeMultiLabelGenerationTests
         string? customCheckboxParentType=null,bool customCheckboxTypeTwo=false,string? repeatDictionaryWhere=null,bool storedDictionary=false,
         bool alternateCheckboxName=false,bool alternateMultiName=false,bool businessParent=false,bool textBusinessParent=false,
         bool rejectPhysicalBusinessParent=false,bool controlPhysicalParent=false,bool projectLocalTree=false,int? targetPageType=2,
-        bool projectLogicalParent=false,bool checkboxConditions=false,string? checkboxLabelType=null,bool joinedCheckboxLabel=false)
+        bool projectLogicalParent=false,bool checkboxConditions=false,string? checkboxLabelType=null,bool joinedCheckboxLabel=false,
+        bool sharedCheckboxSource=false)
     {
         const string ns="Example.CascadeLabels";
         var exactGlobalPhysicalDictionary=exact&&globalRowProject is not null&&physical&&parent&&!storedDictionary&&!logicalParent;
@@ -1173,6 +1183,14 @@ public sealed class CascadeMultiLabelGenerationTests
                         new{table="label_cross_area",columnPrefix="source_area",parentField="label_cross_country_id"}}
                 })});
                 catalog.ConfigPageColumns.Add(new(){Id="901915",ConfigPageId="901",ConfigColumnId="915",IsEdit=1,IsShow=1});
+                if(sharedCheckboxSource)
+                {
+                    var original=catalog.ConfigColumns.Single(column=>column.Id=="915");
+                    catalog.ConfigColumns.Add(new(){Id="918",ConfigTableId="9",ColumnName="source_alt_id",LogicalType="int64",
+                        LinkConfigTableId="4",ControlKind="CascadeTree",
+                        ControlDetail=original.ControlDetail.Replace("source_area","source_alt",StringComparison.Ordinal)});
+                    catalog.ConfigPageColumns.Add(new(){Id="901918",ConfigPageId="901",ConfigColumnId="918",IsEdit=1,IsShow=1});
+                }
             }
             if(formParent)
             {
@@ -1503,6 +1521,18 @@ public sealed class CascadeMultiLabelGenerationTests
                 _=NonRedundantReadCompilation.ForPage(model,sourceModel,sourcePage);
         }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if(sharedCheckboxSource)
+        {
+            var source=model.Tables.Single(table=>table.Source.Id=="9");
+            var page=source.Pages.Single(item=>item.Source.Id=="901");
+            var field=source.Columns.Single(column=>column.Source.Id=="95");
+            var group=Assert.Single(SharedCrossTableCompilation.ForPage(model,source,page).Groups);
+            Assert.Equal(2,group.Plans.Count);
+            var definition=Assert.IsType<DatabaseCheckboxModel>(DatabaseCheckboxCompilation.Resolve(model,source,page,field).Definition);
+            Assert.True(definition.LogicalSourceParent);
+            Assert.Equal("source_scope_id",definition.SourceParent?.Source.ColumnName);
+            Assert.Contains(definition.Scopes,scope=>scope.Source=="parent"&&scope.Column.Source.ColumnName=="target_scope_id");
+        }
         if(checkboxLabelType is not null)
         {
             var owner=model.Tables.Single(item=>item.Source.Id=="9");
@@ -1621,7 +1651,7 @@ public sealed class CascadeMultiLabelGenerationTests
                 {
                     // 非冗余复选的逻辑目标父级由复选计划承接，校验真实目标页和显示列。
                     // 无行项目列的全局复选沿实际发布字典编译固定名称范围。
-                    var publishedGlobalCheckbox=mode==0&&globalParent&&globalRowProject==false&&sourceLogicalParent&&!physical;
+                    var publishedGlobalCheckbox=mode==0&&globalParent&&globalRowProject==false&&sourceLogicalParent&&(!physical||sharedCheckboxSource);
                     var compiler=exact?"CompileExactMultiLabel":
                         kind=="MultiCheckBoxDatabase"&&(storedDictionary||mode==0&&logicalParent||customCheckboxParentType is not null||
                             publishedGlobalCheckbox||mode==1&&joinedCheckboxLabel)

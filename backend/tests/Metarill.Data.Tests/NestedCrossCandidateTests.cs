@@ -1331,6 +1331,12 @@ public sealed class NestedCrossCandidateTests
                 Assert.DoesNotContain("` cross0 ON ",readProjection.Joins);
             }
             Assert.Contains("980",MySqlNonRedundantReadCompiler.PublishedCascadeLabelPages(catalog));
+            if(sharedSource&&kind=="MultiCheckBoxDatabase"&&globalParent&&!logicalParent)
+            {
+                // 冻结目录须证明所有来源页共用同一父级，另一页不能借共享叶子的范围读取名称。
+                catalog.ConfigPages.Add(new(){Id="981",ConfigTableId="98",WhereSql="source_alt_id=@parentId"});
+                Assert.Throws<InvalidOperationException>(()=>MySqlNonRedundantReadCompiler.Compile(catalog,"98",[field]));
+            }
             return;
         }
 

@@ -277,10 +277,10 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
     public MultiSourceParent Source(MetadataCatalog catalog,TableMetadata source,ColumnMetadata relation,PageMetadata sourcePage)=>
         ResolveSource(catalog,source,relation,single:false,allowLogical:true,sourcePageId:sourcePage.Id);
 
-    /// <summary>共享的复选名称必须从各来源页同一个真实外键读回，独立表单页须实际开放该字段。</summary>
+    /// <summary>共享的复选名称使用各来源页一致的父键。非冗余页可由已发布级联还原，独立表单仍要求实际开放的物理外键。</summary>
     public MultiSourceParent CheckboxSource(MetadataCatalog catalog,TableMetadata source,ColumnMetadata relation,
         bool allowProjectPhysicalColumns=false)=>
-        ResolveSource(catalog,source,relation,single:false,allowLogical:false,checkbox:true,allowFormParent:true,
+        ResolveSource(catalog,source,relation,single:false,allowLogical:source.IsRongyu==0,checkbox:true,allowFormParent:true,
             allowProjectPhysicalCheckbox:allowProjectPhysicalColumns);
 
     /// <summary>复选仍从当前页已声明的父范围取值，支持通过关联表已明确的自定义字段名。</summary>
