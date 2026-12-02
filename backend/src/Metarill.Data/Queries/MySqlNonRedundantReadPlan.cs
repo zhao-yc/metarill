@@ -754,7 +754,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     .Select(item=>item.Key).ToFrozenSet(StringComparer.OrdinalIgnoreCase)};
         }
         /// <summary>仅遍历真正的字段依赖，允许自关联但拒绝递归字段循环。</summary>
-        private (string Sql,string Type) Resolve(TableMetadata table,string alias,string name,CascadeCacheOwner? singleCacheOwner=null)
+        private (string Sql,string Type) Resolve(TableMetadata table,string alias,string name,CascadeCacheOwner? singleCacheOwner=null,bool forJoin=false)
         {
             MetadataValidation.RequireIdentifier(name);var key=table.Id+":"+name;
             if(!resolving.Add(key))throw new InvalidOperationException("非冗余字段存在循环依赖。");
@@ -875,7 +875,9 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(sparse.Slots.Any(slot=>slot.ColumnName.Equals(name,StringComparison.OrdinalIgnoreCase)||(slot.ColumnName[..^3]+"_name").Equals(name,StringComparison.OrdinalIgnoreCase)))
                     {
                         if(!crossTables.TryGetValue(tree.Id,out var binding)||matching||refreshFields is not null)throw new NotSupportedException("非冗余跨表逻辑路径缺少明确目标页绑定或当前用途尚未接线。");
-                        return shared is null?CrossValue(table,alias,tree,sparse,binding,name):SharedCrossValue(table,alias,shared,name);
+                        var followPublishedKey=forJoin&&alias==rootAlias&&table.Id==root.Id;
+                        return shared is null?CrossValue(table,alias,tree,sparse,binding,name,followPublishedKey:followPublishedKey):
+                            SharedCrossValue(table,alias,shared,name,followPublishedKey:followPublishedKey);
                     }
                 }
                 // 多值显示先识别明确的_ids关系，聚合留在相关子查询内，不扩张根结果的基数。
@@ -937,14 +939,14 @@ public static partial class MySqlNonRedundantReadCompiler
                             MetadataValidation.RequireIdentifier(segment);
                             var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
-                            var target=Target(relation);
+                            var target=Target(relation,allowPublishedCross:currentAlias==rootAlias);
                             var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner);
                             currentAlias=joined.Alias;
                             singleCacheOwner=joined.CacheOwner;
                             if(joined.Visibility is not null)(visibility??=new()).Add(joined.Visibility);
                             current=target;
                         }
-                        var value=Resolve(current,currentAlias,path[^1],singleCacheOwner);
+                        var value=Resolve(current,currentAlias,path[^1],singleCacheOwner,forJoin:forJoin);
                         if(visibility is null)return value;
                         var sql="CASE WHEN "+string.Join(" AND ",visibility)+" THEN "+value.Sql+" END";
                         // 外层字典条件也限制已投影的级联键。下一级只能用同一个已验证的物理键匹配。
@@ -1103,9 +1105,12 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>按原优先级解析明确单值关系，所有目标必须在同项目内。</summary>
-        private TableMetadata Target(ColumnMetadata relation)
+        private TableMetadata Target(ColumnMetadata relation,bool allowPublishedCross=false)
         {
-            if(!MetadataStoragePolicy.IsRelationColumn(relation)||relation.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||relation.ControlKind is "CascadeTree" or "MultiSelectPage" or "MultiCheckBoxDatabase")throw new NotSupportedException("当前路径仅支持明确单值关系。");
+            var publishedCross=allowPublishedCross&&!matching&&root.IsRongyu==0&&relation.ConfigTableId==root.Id&&crossTables.ContainsKey(relation.Id);
+            if(!MetadataStoragePolicy.IsRelationColumn(relation)||relation.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||
+                relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"||relation.ControlKind=="CascadeTree"&&!publishedCross)
+                throw new NotSupportedException("当前路径仅支持明确单值关系或已发布的跨表级联层位。");
             var definition=Definition(relation);TableMetadata? target=null;
             var id=Value(definition,"tableId");if(id.Length>0)target=tables.GetValueOrDefault(id);
             var pageId=Value(definition,"pageId");if(target is null&&pageId.Length>0)target=PageTarget(pageId);

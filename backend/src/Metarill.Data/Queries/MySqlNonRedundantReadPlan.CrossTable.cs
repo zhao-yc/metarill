@@ -40,9 +40,10 @@ public static partial class MySqlNonRedundantReadCompiler
             =>!joinedLabel?owner+":"+source:owner+":"+source+":joined-label:"+cacheOwner?.Alias;
 
         /// <summary>从末层向根还原整条路径，联接名称保留已证明的物理终点。</summary>
-        private (string Sql,string Type) CrossValue(TableMetadata table,string owner,ColumnMetadata source,CrossTableSparseSelection selection,NonRedundantCrossTableScope binding,string name,bool labelPath=false,bool scopeOnly=false,CascadeCacheOwner? cacheOwner=null,bool joinedLabel=false)
+        private (string Sql,string Type) CrossValue(TableMetadata table,string owner,ColumnMetadata source,CrossTableSparseSelection selection,NonRedundantCrossTableScope binding,string name,bool labelPath=false,bool scopeOnly=false,CascadeCacheOwner? cacheOwner=null,bool joinedLabel=false,bool followPublishedKey=false)
         {
             origin=null;var key=CrossValueKey(owner,source.Id,joinedLabel,cacheOwner);
+            var rootPath=!scopeOnly&&table.Id==root.Id&&owner==rootAlias;
             if(!crossValues.TryGetValue(key,out var values))
             {
                 if(!labelPath&&!scopeOnly&&(table.Id!=root.Id||owner!=rootAlias))
@@ -168,7 +169,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(slot.LogicalType=="string")idExpression="CONVERT(("+idExpression+") USING utf8mb4) COLLATE utf8mb4_bin";
                     result.Add(slot.ColumnName,(idExpression,slot.LogicalType));
                     var level=levels[index];
-                    if(joinedLabel)joinedCrossOrigins.Add((key,slot.ColumnName),new(level.Table.TableName,level.KeyColumn));
+                    if(joinedLabel||rootPath)joinedCrossOrigins.Add((key,slot.ColumnName),new(level.Table.TableName,level.KeyColumn));
                     var labelAlias=targetAliases[index];
                     if(trackReverse&&(labelPath||scopeOnly)&&level.Table.IsRongyu==1)Touch(labelAlias,level.Name.ColumnName);
                     CascadeCacheOwner? nameOwner=null;
@@ -198,10 +199,26 @@ public static partial class MySqlNonRedundantReadCompiler
                 }
                 (scopeOnly?scopedCrossProjections:crossProjections).Add(key,new(selection,new ReadOnlyDictionary<string,string>(raw),valid,"("+string.Join(" OR ",paths)+")"));values=new ReadOnlyDictionary<string,(string Sql,string Type)>(result);crossValues.Add(key,values);
             }
+            var value=values[name];
+            if(followPublishedKey)
+            {
+                var projection=crossProjections[key];
+                var sql="CASE WHEN ("+projection.Validity+") AND "+projection.Reachable+" THEN "+value.Sql+" END";
+                return BindPublishedCrossKey((sql,value.Type),joinedCrossOrigins.GetValueOrDefault((key,name)));
+            }
             // 联接终点用于标识匹配及回填目录，表达式仍须校验整条路径。
             origin=joinedLabel?joinedCrossOrigins.GetValueOrDefault((key,name)):null;
             if(joinedLabel)physicalOriginAlias=null;
-            return values[name];
+            return value;
+        }
+
+        /// <summary>只有已发布并且可达的层位才可作为普通联接键，保留其具体目标表和键。</summary>
+        private (string Sql,string Type) BindPublishedCrossKey((string Sql,string Type) value, MySqlValueOrigin? key)
+        {
+            origin=key??throw new NotSupportedException("续接字段须为级联已发布的层位标识。");
+            physicalOriginAlias=null;
+            joinedCrossIdentifiers[value.Sql]=origin;
+            return value;
         }
         /// <summary>文本槽保留原字节，纯空白是坏记录，空串和 null 沿用旧未选择表示。</summary>
         private static string ValidCrossSlot(string value,string type,bool textKey)

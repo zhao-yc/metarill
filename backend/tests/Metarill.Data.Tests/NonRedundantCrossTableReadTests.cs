@@ -9,6 +9,64 @@ namespace Metarill.Data.Tests;
 public sealed class NonRedundantCrossTableReadTests
 {
     internal const string BlockedTitle="不应进入SQL'条件";
+
+    /// <summary>业务表直接续接自己级联中的祖先和叶节点，须通过原路径有效性及发布页筛选。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Ordinary_root_join_follows_only_its_visible_cross_table_key(bool shared, bool alternate)
+    {
+        var catalog = shared ? SharedCrossTableReadTests.Catalog("root_join", "string", "string") :
+            Catalog("root_join", "string", "string");
+        var first = catalog.ConfigColumns.SingleOrDefault(column => column.ConfigTableId == "1" && column.ColumnName == "country_id");
+        if (first is null)
+        {
+            first = new() { Id = "root_country", ConfigTableId = "1", ColumnName = "country_id", LogicalType = "string", ColumnLength = "50" };
+            catalog.ConfigColumns.Add(first);
+        }
+        first.LinkConfigTableId = "2";
+        catalog.ConfigColumns.Single(column => column.ConfigTableId == "1" && column.ColumnName == "place_id").LinkConfigTableId = "4";
+        if (alternate)
+        {
+            foreach (var control in catalog.ConfigColumns.Where(column => column.ConfigTableId == "1" && column.ControlKind == "CascadeTree"))
+            {
+                var definition = System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+                definition["levels"]![0]!["idField"] = "business_key";
+                control.ControlDetail = definition.ToJsonString();
+            }
+            catalog.ConfigColumns.Add(new() { Id = "root_key", ConfigTableId = "2", ColumnName = "business_key",
+                LogicalType = "string", ColumnLength = "50", IsDbNotNull = 1 });
+            catalog.ConfigIndexes.Add(JsonSerializer.SerializeToElement(new { id = "210", configTableId = "2", isUnique = 1 }));
+            catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new { configIndexId = "210", configColumnId = "root_key" }));
+        }
+        var label = shared ? "name" : "title";
+        foreach (var role in new[] { "country", "place" })
+            catalog.ConfigColumns.Add(new() { Id = role + "_joined", ConfigTableId = "1", ColumnName = role + "_text", LogicalType = "string",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(role + "." + label) } });
+
+        var scopes = shared ? SharedCrossTableReadTests.Scopes(catalog) : Scopes(catalog);
+        var plan = NonRedundantReads.CompileWithCrossTables(catalog, "1", ["country_id", "place_id", "country_text", "place_text"], scopes).MySql;
+        // 页面仍回显旧直接 ID，进一步读取字典字段前则必须看到有效且实际可达的候选路径。
+        Assert.Contains("THEN b.`country_id`", plan.Expression("country_id"));
+        Assert.DoesNotContain("<=1", plan.Expression("country_id"));
+        var joins = plan.From.Split(" LEFT JOIN ", StringSplitOptions.None);
+        var countryJoin = Assert.Single(joins, join => join.StartsWith("`root_join_country` r", StringComparison.Ordinal));
+        var placeJoin = Assert.Single(joins, join => join.StartsWith("`root_join_place` r", StringComparison.Ordinal));
+        Assert.Contains(alternate ? ".`business_key`=BINARY" : ".`id` AS CHAR)=BINARY", countryJoin);
+        foreach (var join in new[] { countryJoin, placeJoin })
+        {
+            Assert.Contains("<=1", join);
+            Assert.Matches("cross[0-9]+.`id` IS NOT NULL", join);
+        }
+        Assert.Contains(plan.Constants.Values, value => Equals(value, shared ? 1 : BlockedTitle));
+        Assert.Equal(shared ? 2 : 1, plan.Crosses.Count);
+        Assert.Equal(shared ? 2 : 1, plan.From.Split("LEFT JOIN `root_join_country` cross", StringSplitOptions.None).Length - 1);
+        Assert.Throws<NotSupportedException>(() => NonRedundantReads.Compile(catalog, "1", ["country_text"]));
+    }
+
     /// <summary>一个三层控件只联接三次，目标常量只进参数，源元数据及绑定数组后改不污染计划。</summary>
     [Theory][InlineData("string","string","string")][InlineData("string","int64","string")][InlineData("int64","string","string")][InlineData("int64","int64","string")]
     [InlineData("int64","int64","int64")]

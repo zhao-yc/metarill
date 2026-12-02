@@ -1646,7 +1646,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private (string Alias,string? Visibility,CascadeCacheOwner? CacheOwner) JoinSinglePath(
             TableMetadata table,string owner,ColumnMetadata foreign,TableMetadata target,CascadeCacheOwner? cacheOwner)
         {
-            var source=Resolve(table,owner,foreign.ColumnName);
+            var source=Resolve(table,owner,foreign.ColumnName,forJoin:true);
             if(refreshFields is not null&&table.Id==root.Id&&owner==rootAlias&&
                 refreshMultiples.FirstOrDefault(binding=>!binding.Multiple&&binding.ScopedSinglePageId is not null&&
                     binding.ForeignColumnId==foreign.Id&&binding.TargetTableId==target.Id&&binding.SourceTableId==table.Id) is {} registered)

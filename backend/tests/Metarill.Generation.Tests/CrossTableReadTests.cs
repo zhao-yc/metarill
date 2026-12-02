@@ -107,6 +107,44 @@ public sealed class CrossTableReadTests
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class CrossTablePackageTests
 {
+    /// <summary>用同一页的实际级联继续联接普通字段，生成列表、详情及 Excel 计划均能加载。</summary>
+    [Fact]
+    public async Task Root_join_reloads_published_cross_table_keys_from_generated_catalog()
+    {
+        const string projectNamespace = "Example.RootCrossJoin";
+        var catalog = CrossTableReadTests.Catalog("root_cross");
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = 0;
+        catalog.ConfigPages.Single(page => page.Id == "201").IsExport = 1;
+        catalog.ConfigColumns.Add(new() { Id = "26", ConfigTableId = "2", ColumnName = "country_id", LogicalType = "string",
+            ColumnLength = "64", LinkConfigTableId = "3" });
+        foreach (var (id, role) in new[] { ("27", "country"), ("28", "place") })
+        {
+            catalog.ConfigColumns.Add(new() { Id = id, ConfigTableId = "2", ColumnName = role + "_status", Name = role + "状态",
+                LogicalType = "int32", Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(role + ".status") } });
+            catalog.ConfigPageColumns.Add(new() { Id = "201" + id, ConfigPageId = "201", ConfigColumnId = id, IsShow = 1,
+                IsEdit = 0, Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+        }
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-root-cross-join");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), projectNamespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service = assembly.GetType(projectNamespace + ".Generated.Services.RootCrossSourceService", true)!;
+            foreach (var field in new[] { "ReadPlan201", "ExportReadPlan201" })
+            {
+                var plan = (NonRedundantReadPlan)service.GetField(field, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                foreach (var output in new[] { "country_status", "place_status" })
+                {
+                    Assert.Equal("int32", plan.OutputTypes[output]);
+                    plan.RequireScalarLabelOrigin(output);
+                }
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>生成目录保留直接名称、显式多段路径和通过独立投影键联接的同一祖先范围。</summary>
     [Theory]
     [InlineData(0, "source.country_name")]

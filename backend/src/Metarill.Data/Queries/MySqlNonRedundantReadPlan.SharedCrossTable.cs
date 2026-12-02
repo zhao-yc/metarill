@@ -16,7 +16,7 @@ public static partial class MySqlNonRedundantReadCompiler
         }
         /// <summary>显式绑定所有同伴范围，冲突值使计数和每行读取均失败，不静默选COALESCE的第一个来源。</summary>
         private (string Sql,string Type) SharedCrossValue(TableMetadata table,string owner,SharedCrossTableSparseSelection group,string name,bool labelPath=false,
-            IReadOnlyDictionary<string,NonRedundantCrossTableScope>? scopedBindings=null,CascadeCacheOwner? cacheOwner=null,bool joinedLabel=false)
+            IReadOnlyDictionary<string,NonRedundantCrossTableScope>? scopedBindings=null,CascadeCacheOwner? cacheOwner=null,bool joinedLabel=false,bool followPublishedKey=false)
         {
             var projections=scopedBindings is null?crossProjections:scopedCrossProjections;
             var bindings=scopedBindings??crossTables;
@@ -59,11 +59,20 @@ public static partial class MySqlNonRedundantReadCompiler
                 merged=new ReadOnlyDictionary<string,(string Sql,string Type)>(result);sharedCrossValues.Add(groupKey,merged);
             }
             origin=null;
-            if(joinedLabel)
+            if(joinedLabel||followPublishedKey)
             {
                 var terminals=group.Branches.Select(branch=>joinedCrossOrigins.GetValueOrDefault((BranchKey(branch),name)))
                     .OfType<MySqlValueOrigin>().Distinct().ToArray();
                 if(terminals.Length!=1)throw new NotSupportedException("共享级联的联接字段要求唯一的物理终点。");
+                if(followPublishedKey)
+                {
+                    // 共享祖先可以从任一有效分支还原，各分支只提交自己的可见值。
+                    var visible=group.Branches.Select(BranchKey).Where(key=>crossValues[key].ContainsKey(name))
+                        .Select(key=>"CASE WHEN "+projections[key].Reachable+" THEN "+crossValues[key][name].Sql+" END").ToArray();
+                    var value=visible.Length==1?visible[0]:"COALESCE("+string.Join(",",visible)+")";
+                    var sql="CASE WHEN "+projections[BranchKey(group.Branches[0])].Validity+" THEN "+value+" END";
+                    return BindPublishedCrossKey((sql,merged[name].Type),terminals[0]);
+                }
                 origin=terminals[0];
                 physicalOriginAlias=null;
             }
