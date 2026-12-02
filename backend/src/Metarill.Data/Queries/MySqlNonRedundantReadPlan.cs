@@ -324,10 +324,14 @@ public static partial class MySqlNonRedundantReadCompiler
     }
 
     /// <summary>配置快照只重建本联接所需的发布绑定，避免未完成的其他关系影响保存。</summary>
-    internal static MySqlNonRedundantReadPlan CompileJoinRefresh(MetadataCatalog catalog, string tableId, string field)
+    internal static MySqlNonRedundantReadPlan CompileJoinRefresh(MetadataCatalog catalog, string tableId, string field,
+        ISet<string>? scopePages = null)
     {
         RequireRefreshCatalog(catalog);
-        return new Builder(catalog, tableId, field).Compile(["id", field], []);
+        var builder = new Builder(catalog, tableId, field);
+        var plan = builder.Compile(["id", field], []);
+        if (scopePages is not null) builder.CollectJoinScopePages(scopePages);
+        return plan;
     }
 
     /// <summary>保存校验与维护共用 MySQL 回填目录约束。</summary>
@@ -475,6 +479,14 @@ public static partial class MySqlNonRedundantReadCompiler
             : this(catalog, tableId, refreshFields: new HashSet<string>(StringComparer.Ordinal) { joinField })
         {
             refreshMultiples = JoinProjectionBindings(Column(root, joinField));
+        }
+
+        /// <summary>只收集编译时选定的发布页，包含名称回填实际经过的嵌套范围。</summary>
+        internal void CollectJoinScopePages(ISet<string> pages)
+        {
+            pages.UnionWith(refreshMultiples.Select(binding => binding.ScopedSinglePageId).OfType<string>());
+            pages.UnionWith(singleCachePages.Values.Select(page => page.Id));
+            pages.UnionWith(cascadeLabelPages);
         }
 
         internal Builder(MetadataCatalog catalog,string tableId,bool matching=false,bool deferCascadeNames=false,IReadOnlySet<string>? refreshFields=null,IReadOnlyList<RelationCacheDefinition>? refreshMultiples=null,IReadOnlyDictionary<string,string>? refreshPaths=null,IReadOnlyList<NonRedundantCrossTableScope>? crossTables=null,string rootAlias="b",string aliasPrefix="r",bool trackReverse=false,PageMetadata? candidatePage=null,bool multiLabel=false,string? cascadeLabelField=null,CascadeCacheOwner? cascadeCacheOwner=null,bool scopedPhysicalCandidate=false,IReadOnlyList<RedundantSharedParentPlan>? candidateParents=null,bool accountPhysicalCandidate=false,bool exactSingleCandidate=false,bool globalCandidate=false,MultiTargetParentScope? storedMultiParent=null)

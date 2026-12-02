@@ -91,6 +91,31 @@ internal static class ConfigurationJoinRules
             (column.ConfigTableId == owner || consumers.Contains(column.Id))).ToArray();
     }
 
+    /// <summary>删除页时补查未显式登记页 ID 的固定回填，实际使用的范围不可随删除自动消失。</summary>
+    internal static async Task<ColumnMetadata?> FindScopedPageConsumerAsync(SqlRowStore store, MetadataCatalog catalog,
+        IReadOnlyDictionary<string, TableMetadata> tables, long project, string pageId, CancellationToken token)
+    {
+        var page = catalog.ConfigPages.SingleOrDefault(item => item.Id == pageId);
+        if (page is null) return null;
+        var candidates = FindPageConsumers(catalog, tables, page.ConfigTableId)
+            .Where(column => tables[column.ConfigTableId].IsRongyu == 1).ToArray();
+        if (candidates.Length == 0) return null;
+        await LoadPlanInputsAsync(store, catalog, project, token);
+        foreach (var column in candidates)
+        {
+            try
+            {
+                if (NonRedundantReads.JoinRefreshUsesPage(catalog, tables[column.ConfigTableId], column, pageId))
+                    return column;
+            }
+            catch (Exception error) when (Unpublished(error))
+            {
+                // 历史无效草稿无法证明实际发布页，继续检查其他使用方。
+            }
+        }
+        return null;
+    }
+
     /// <summary>只保护修改前能编译的联接，允许继续修复历史未发布的配置。</summary>
     internal static void RequirePreservedPlans(MetadataCatalog catalog, IReadOnlyDictionary<string, TableMetadata> tables,
         IReadOnlyList<ColumnMetadata> candidates, Action applyChange, string subject)
@@ -111,11 +136,15 @@ internal static class ConfigurationJoinRules
             NonRedundantReads.RequireJoinProjection(catalog, tables[column.ConfigTableId], column);
             return true;
         }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException or KeyNotFoundException)
+        catch (Exception error) when (Unpublished(error))
         {
             return false;
         }
     }
+
+    /// <summary>保存与删除沿用同一组目录和编译错误作为未成功发布的依据。</summary>
+    private static bool Unpublished(Exception error) =>
+        error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException or KeyNotFoundException;
 
     /// <summary>提示具体受影响的联接来源，便于调整实际配置。</summary>
     private static BusinessRuleException Conflict(IReadOnlyDictionary<string, TableMetadata> tables, ColumnMetadata column, string subject) =>

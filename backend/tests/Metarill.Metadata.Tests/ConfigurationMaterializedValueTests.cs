@@ -5653,6 +5653,64 @@ public sealed partial class ConfigurationMaterializedValueTests
             });
     }
 
+    /// <summary>删除页面须识别实际选中的默认下拉范围，未使用页或解除范围后仍可删除。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Scoped_join_protects_the_implicit_dictionary_page_from_deletion(bool mcp)
+    {
+        using var f = new Fixture();
+        AddScopedJoinDirectory(f, "List", 0);
+        const string projectScope = "yz_project_id=@current_yz_project_id";
+        var foreign = f.Get("config_column", 103);
+        foreign.Remove("link_config_page_id");
+        foreign["control_detail"] = JsonSerializer.Serialize(new { tableId = "11" });
+        f.Get("config_page", 30)["where_sql"] = projectScope + " AND store_id=@current_store_id";
+        f.Get("config_page", 31)["where_sql"] = projectScope + " AND store_id=@current_store_id";
+        f.Add("config_page", Row(("id", 32L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("yz_admin_type_id", 90L), ("type", 0), ("where_sql", projectScope)));
+        AddSelectionProjection(f, 72, 31, 113);
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var catalog = await metadata.LoadProjectAsync("1");
+        NonRedundantReads.RequireJoinProjection(catalog, catalog.ConfigTables.Single(table => table.Id == "10"),
+            catalog.ConfigColumns.Single(column => column.Id == "104"));
+
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var pages = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Delete(31));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        await Delete(32);
+        Assert.IsType<DateTime>(f.Get("config_page", 32)["delete_no"]);
+        Assert.Null(f.Get("config_page", 31).GetValueOrDefault("delete_no"));
+        await pages.UpdateAsync("31", JsonSerializer.SerializeToElement(new { whereSql = projectScope }), default);
+        await Delete(31);
+        Assert.IsType<DateTime>(f.Get("config_page", 31)["delete_no"]);
+        Assert.IsType<DateTime>(f.Get("config_page_column", 72)["delete_no"]);
+
+        Task Delete(long id) => mcp
+            ? pages.DeleteAsync(id.ToString(CultureInfo.InvariantCulture), default)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                const string page = "6191175925956608";
+                const RecordMutationOperation operation = RecordMutationOperation.Delete;
+                var actor = f.Authorization.RequireAdministrator();
+                var original = f.Get("config_page", id);
+                var patch = Row(("delete_no", DateTime.UtcNow));
+                await guard.BeforeMutationAsync(new(page, "config_page", operation, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(page, "config_page", operation, id, actor, original, original,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_page", id, patch));
+                await f.Observer.BeforeCommitAsync(new(page, "config_page", id, actor.ProjectId, patch, true, f.Session.CurrentTransaction!));
+                return true;
+            });
+    }
+
     /// <summary>建立发布的单值字典和同一外键下的名称、备注投影。</summary>
     private static void AddScopedJoinDirectory(Fixture f, string kind, int pageType)
     {

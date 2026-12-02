@@ -167,11 +167,24 @@ public static class NonRedundantReads
     public static NonRedundantReadPlan Compile(MetadataCatalog metadata,string tableId,IReadOnlyList<string> outputs,IReadOnlyList<string>? dependencies=null,bool deferCascadeNames=false)=>CompileWithCrossTables(metadata,tableId,outputs,[],dependencies,deferCascadeNames);
 
     /// <summary>配置保存复用生成查询和带实际目标页的回填编译器，核对联接结果类型。</summary>
-    public static void RequireJoinProjection(MetadataCatalog metadata, TableMetadata table, ColumnMetadata column)
+    public static void RequireJoinProjection(MetadataCatalog metadata, TableMetadata table, ColumnMetadata column) =>
+        RequireJoinProjection(metadata, table, column, null);
+
+    /// <summary>通过有效回填计划定位实际使用的范围页，包含下拉按表选中的默认页。</summary>
+    public static bool JoinRefreshUsesPage(MetadataCatalog metadata, TableMetadata table, ColumnMetadata column, string pageId)
+    {
+        if (table.IsRongyu != 1) return false;
+        var pages = new HashSet<string>(StringComparer.Ordinal);
+        RequireJoinProjection(metadata, table, column, pages);
+        return pages.Contains(pageId);
+    }
+
+    /// <summary>回填依赖查询和配置保存共用联接结果的类型校验。</summary>
+    private static void RequireJoinProjection(MetadataCatalog metadata, TableMetadata table, ColumnMetadata column, ISet<string>? scopePages)
     {
         var fields = new[] { column.ColumnName };
         var type = table.IsRongyu == 1
-            ? MySqlNonRedundantReadCompiler.CompileJoinRefresh(metadata, table.Id, column.ColumnName).Types[column.ColumnName]
+            ? MySqlNonRedundantReadCompiler.CompileJoinRefresh(metadata, table.Id, column.ColumnName, scopePages).Types[column.ColumnName]
             : Compile(metadata, table.Id, fields).OutputTypes[column.ColumnName];
         if (type != column.LogicalType)
             throw new InvalidOperationException("联接结果类型与字段配置不一致。");
