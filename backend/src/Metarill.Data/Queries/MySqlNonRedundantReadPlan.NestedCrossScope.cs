@@ -194,6 +194,7 @@ public static partial class MySqlNonRedundantReadCompiler
             ActiveSinglePages=activePages,
             MultiCandidateParent=projectSingle&&parent?.AdditionalTargets.Count is not >0?null:parent,
             MultiCandidatePage=page,
+            PublishedSelfTreeProjectScope=projectCascadeScope&&treeNames.Count>0,
             MultiCandidateProjectScoped=projectBusinessRows||projectSelectionRows||projectListScope||projectCascadeScope||multiProject||parent is {Logical:false}&&
                 (accountParentPageType=="2"&&GlobalMultipleRelationTarget.IsProjectParentPage(table,page,syntax)||
                  physicalParent is not null&&(GlobalCrossTableTarget.IsSingleProjectParentPage(page,syntax)||
@@ -1988,7 +1989,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     cascadeLabelPages.UnionWith(bindings.Values.SelectMany(binding=>binding.Levels.Select(target=>target.PageId)));
                 }
                 var parameterPrefix=ConditionParameterPrefix("mt_nested_"+(multiLabel?aliasPrefix:"")+owner);
-                var allowProjectTree=publishedProjectScope&&(UsesProjectBoundExactBusinessRows(table,level.Page)||
+                var allowProjectTree=publishedProjectScope&&(HasPublishedTreeRowProject(table,level.Page)||
+                    UsesProjectBoundExactBusinessRows(table,level.Page)||
                     HasExactCandidateProjectIdentity(catalog,table,level.Page));
                 string Projection(string field)
                 {

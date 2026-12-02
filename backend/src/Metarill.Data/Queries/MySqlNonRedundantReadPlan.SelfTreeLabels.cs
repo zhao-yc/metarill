@@ -107,9 +107,14 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         private int selfTreeLabelCount;
         private bool BindPublishedTreeCacheOwner{get;init;}
-        private bool PublishedSelfTreeProjectScope{get;init;}
+        internal bool PublishedSelfTreeProjectScope{get;init;}
         internal IReadOnlySet<string> SelfTreeCandidateFields{get;init;}=new HashSet<string>(StringComparer.Ordinal);
         internal HashSet<(string TableId,string ControlId)> ActiveSelfTreeScopes{get;init;}=[];
+
+        /// <summary>内层项目树只继承实际树字典页的已验证项目范围，其他候选层位仍用自己的发布证明。</summary>
+        private bool HasPublishedTreeRowProject(TableMetadata table,PageMetadata? page)=>
+            PublishedSelfTreeProjectScope&&MultiCandidateProjectScoped&&table.Id==root.Id&&page is not null&&
+            (SelectedMultiPage??MultiCandidatePage)?.Id==page.Id;
 
         /// <summary>只开放实际发布树的选择键和逻辑叶名。全局共享行不能依赖调用方的项目私有树。</summary>
         private bool PublishedGlobalSelfTreeField(ColumnMetadata column)
@@ -130,8 +135,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 return false;
             var proof=SelfTreeLabel(catalog,control);
             // 业务行读取已在根查询内固定项目，可以复用该项目的树。共享候选只能使用显式全局树。
-            if((!HasGlobalRowProject(root)||GlobalCrossCandidate&&!ExactProjectBusinessRows&&
-                    !(ExactProjectSelectionRows&&MultiCandidateProjectScoped))&&
+            var projectBound=ExactProjectBusinessRows||ExactProjectSelectionRows&&MultiCandidateProjectScoped||
+                HasPublishedTreeRowProject(root,SelectedMultiPage??MultiCandidatePage);
+            if((!HasGlobalRowProject(root)||GlobalCrossCandidate&&!projectBound)&&
                 !GlobalCrossTableTarget.Declared(proof.Target))
                 throw new NotSupportedException("全局共享候选要求显式全局的内部目标树。");
             ValidateTarget(proof.Target);
@@ -290,8 +296,10 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             var label=MySqlMultiValueLabel.Text(nodeName,proof.Name.LogicalType);
             var empty=publishedPageId is not null&&control.LogicalType=="string"?" WHEN BINARY "+source+"=BINARY '' THEN ''":"";
+            // 业务键可仅在项目内唯一，名称回读必须与已通过校验的节点使用同一项目范围。
+            var displayScope=projectScoped?WithScope(Scope(proof.Target,display)):"";
             return "CASE"+empty+" WHEN "+reachesRoot+" THEN (SELECT "+label+nodeFrom+
-                " WHERE BINARY CAST("+display+"."+nodeKey+" AS CHAR)=BINARY "+leafKey+" LIMIT 1"+NestedReadLockMarker+") END";
+                " WHERE BINARY CAST("+display+"."+nodeKey+" AS CHAR)=BINARY "+leafKey+displayScope+" LIMIT 1"+NestedReadLockMarker+") END";
 
             // 同一拓扑用于实际可见读取和失效后的反向定位。
             string WalkCte(string seedScope,string ancestorScope)=>
