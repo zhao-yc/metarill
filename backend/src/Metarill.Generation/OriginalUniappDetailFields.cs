@@ -154,7 +154,11 @@ internal static class OriginalUniappDetailFields
 {{{name}}}Change() { this.{{{name}}}SelectAll=JSON.stringify(this.{{{name}}}List.map(item=>String(item.id)).sort())===JSON.stringify(yzp.relationArray(this.entity.{{{name}}}).map(String).sort()) ? [1] : [];{{{updateNames}}} },
 """);
                 return Choice(ro, $"readonlyDisplayText(entity.{checkboxDisplay})", $"<view><uni-data-checkbox multiple v-model='{name}SelectAll' :disabled='{ro}' :localdata='$multiCheckboxRange' @change='{name}SelectAllChange' /></view><uni-data-checkbox multiple v-model='entity.{name}' :disabled='{ro}' :localdata='{name}List' @change='{name}Change' />") + Hidden(f);
-            case "TextArea": return $"<uni-easyinput primaryColor=\"{primary}\" :disabled='{ro}' type='textarea' maxlength='{(InputLength(c,f) == "max" ? "-1" : Html(InputLength(c,f)))}' v-model='entity.{name}' />";
+            case "TextArea":
+                // 只读时沿用原 V8 文本展示，保留换行并允许连续长文本在字段内折行。
+                var maximum = InputLength(c,f);
+                return $"<uni-easyinput primaryColor=\"{primary}\" v-if='!{ro}' type='textarea' maxlength='{(maximum == "max" ? "-1" : Html(maximum))}' v-model='entity.{name}' />\n"
+                    + $"<text v-else style='max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere;'>{{{{entity.{name}}}}}</text>";
             case "CustomControl":
                 if (!IsCustomTag(f.Detail)) throw new InvalidOperationException("原详情自定义组件名称无效。");
                 c.Methods.AppendLine($"receive{column.Source.Id}(newEntity) {{ if(this.{ro}) return; this.entity=newEntity; }},");

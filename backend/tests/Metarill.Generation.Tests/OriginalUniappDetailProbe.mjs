@@ -70,6 +70,24 @@ if(scenario!=='selection'&&scenario!=='json-visibility'){
 {
  const f=fixture();try{
  await f.loaded();assert.equal(f.state.originalChildrenReady,true);assert.equal(f.state.entity.rtf,null);assert.equal(f.state.entity.protectedFiles,null);f.state.receiveCascadeTree516({cascadeId:'9007199254746000',cascadeName:'原分类'});assert.equal(f.state.entity.cascadeId,'9007199254746000');assert.equal(f.state.entity.cascadeName,'原分类')
+ // 同一个实际表单切换只读状态时仍展示完整文本，可再次编辑且不触发网络写入。
+ const find=(node,predicate)=>predicate(node)?node:node.children.map(child=>find(child,predicate)).find(Boolean)
+ const notes=()=>find(f.tree,node=>node.props.name==='notes')
+ const input=()=>find(notes(),node=>node.props.type==='textarea')
+ const readable=()=>find(notes(),node=>node.props.style?.['white-space']==='pre-wrap')
+ const value='首行\n第二行 '+ '长文本'.repeat(40)
+ const originalRequestCount=f.requests.length
+ f.state.entity.notes=value;await f.flush()
+ assert.equal(input().props.modelValue,value);assert.equal(input().props.maxlength,'-1')
+ f.setParentReadonly(true);await f.flush()
+ assert.equal(Boolean(input()),false,'只读时不应挂载多行输入框')
+ const display=readable();assert.equal(display.props.style['overflow-wrap'],'anywhere')
+ const content=()=>find(display,node=>node.text===f.state.entity.notes)
+ assert(content())
+ f.state.entity.notes=null;await f.flush()
+ assert.equal(Boolean(find(readable(),node=>node.text.length>0)),false)
+ f.setParentReadonly(false);await f.flush()
+ assert.equal(input().props.modelValue,null);assert.equal(f.requests.length,originalRequestCount)
  f.state.saveEntity();await f.flush();const save=f.requests.find(request=>request.url.includes('/update?'));assert(save);assert.strictEqual(save.data,f.state.entity);assert.equal(save.data.readOnlyEcho,'服务端只读回显');assert.equal(save.data.notes,null);assert.equal(save.data.rtf,null);assert.equal(save.data.amount,0);assert.equal(save.data.isEnabled,0);assert.equal(save.data.id,id);assert.equal(save.data.yzProjectId,undefined);assert.equal(save.data.parentId,undefined);assert.match(save.url,/parentId=9007199254742000/);assert.equal(f.validations(),1)
  f.respond(save,{...f.row,notes:'保存后'});assert.equal(f.state.saving,false)
  f.state.rtfRtfDo('edit');const editor=f.navigations.at(-1);editor.events.onReceiveRtf('');assert.equal(f.state.entity.rtf,null);editor.events.onReceiveRtf('<p>修改</p>');assert.equal(f.state.entity.rtf,'<p>修改</p>')

@@ -30,7 +30,8 @@
 </uni-forms-item>
 
 <uni-forms-item label='Where' name='whereSql'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: ""}, entity)'>
-<uni-easyinput primaryColor="#007aff" :disabled='whereSqlReadOnly' type='textarea' maxlength='-1' v-model='entity.whereSql' />
+<uni-easyinput primaryColor="#007aff" v-if='!whereSqlReadOnly' type='textarea' maxlength='-1' v-model='entity.whereSql' />
+<text v-else style='max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere;'>{{entity.whereSql}}</text>
 
 </uni-forms-item>
 

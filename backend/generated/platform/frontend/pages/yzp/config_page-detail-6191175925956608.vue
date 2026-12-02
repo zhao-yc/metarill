@@ -14,7 +14,8 @@
 <uni-easyinput primaryColor="#0ab3ad" v-if='!orderByReadOnly' v-model='entity.orderBy' maxlength='500'   /><text v-if='orderByReadOnly'>{{entity.orderBy}}</text>
 </uni-forms-item>
 <uni-forms-item label='Where' name='whereSql'  v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
-<uni-easyinput primaryColor="#0ab3ad" :disabled='whereSqlReadOnly' type='textarea' maxlength='-1' v-model='entity.whereSql' />
+<uni-easyinput primaryColor="#0ab3ad" v-if='!whereSqlReadOnly' type='textarea' maxlength='-1' v-model='entity.whereSql' />
+<text v-else style='max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere;'>{{entity.whereSql}}</text>
 </uni-forms-item>
 <uni-forms-item label='配置表' name='configTableId' required v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
 <text v-if='configTableIdReadOnly'>{{readonlyDisplayText(entity.configTableName)}}</text><template v-if='!configTableIdReadOnly'><zxz-uni-data-select v-model='entity.configTableId' :localdata='config_table_list' filterable :disabled='configTableIdReadOnly' dataKey='name' dataValue='id' remote :key="'original-options-1671100304320462849-'+originalRemoteOptions['1671100304320462849'].revision" :remote-selected="originalRemoteOptions['1671100304320462849'].selected" :remote-loading="originalRemoteOptions['1671100304320462849'].loading" :remote-has-more="originalRemoteOptions['1671100304320462849'].hasMore" @open="openOriginalRemoteOptions('1671100304320462849')" @inputChange="searchOriginalRemoteOptions('1671100304320462849',$event)" @loadMore="moreOriginalRemoteOptions('1671100304320462849')" @change='configTableIdDetailChange' /></template>

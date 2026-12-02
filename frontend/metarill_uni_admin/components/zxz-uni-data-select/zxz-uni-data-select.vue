@@ -783,9 +783,16 @@
 		/* #endif */
 		line-height: 35px;
 		font-size: 14px;
-		text-align: center;
 		/* border-bottom: solid 1px $uni-border-3; */
 		padding: 0px 10px;
+	}
+
+	.uni-select__selector-empty {
+		text-align: center;
+	}
+
+	.uni-select__selector-item {
+		text-align: left;
 	}
 
 	.uni-select__selector-item:hover {

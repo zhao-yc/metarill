@@ -37,6 +37,10 @@ function fixture(props = {}) {
 
 const rows = [{ id: '9000000000000000001', name: '客户甲' }, { id: '9000000000000000002', name: '客户乙' }, { id: '禁用', name: '禁用客户', disable: true }]
 
+test('原候选文字左对齐，空态与加载提示仍居中', () => {
+ assert.match(component, /^\s*\.uni-select__selector-item\s*\{\s*text-align:\s*left;/m)
+ assert.match(component, /^\s*\.uni-select__selector-empty\s*\{\s*text-align:\s*center;/m)
+})
 test('原单选支持自定义显示字段、搜索及对象回调，长字符串ID不转数字', () => {
  const { state, events } = fixture({ localdata: rows, dataKey: 'name', dataValue: 'id', filterable: true })
  state.filterInput = '乙'
