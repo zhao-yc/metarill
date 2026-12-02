@@ -1,7 +1,10 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
 using Metarill.Core.Cascades;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
+using Metarill.Data.Relations;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -104,6 +107,65 @@ public sealed class CrossTableReadTests
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class CrossTablePackageTests
 {
+    /// <summary>真实生成的服务在加载目录后保留祖先名称的读、筛选、导出与回填范围。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Ordinary_join_reloads_sparse_cross_table_scope_from_generated_catalog(int storage)
+    {
+        const string projectNamespace = "Example.JoinedCross";
+        var catalog = CrossTableReadTests.Catalog("joined_cross");
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = 0;
+        catalog.ConfigTables.Add(new() { Id = "6", TableName = "joined_cross_consumer", IsRongyu = storage });
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "38", ConfigTableId = "3", ColumnName = "store_id", LogicalType = "int64" },
+            new() { Id = "61", ConfigTableId = "6", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+            new() { Id = "62", ConfigTableId = "6", ColumnName = "yz_project_id", LogicalType = "int64" },
+            new() { Id = "63", ConfigTableId = "6", ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "2" },
+            new() { Id = "64", ConfigTableId = "6", ColumnName = "country_text", Name = "国家名称", LogicalType = "string",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("source.country_name") } },
+            new() { Id = "65", ConfigTableId = "6", ColumnName = "store_id", LogicalType = "int64" }
+        ]);
+        catalog.ConfigPages.Single(page => page.Id == "301").WhereSql += " AND store_id=@current_store_id";
+        catalog.ConfigPages.Add(new() { Id = "601", ConfigTableId = "6", IsExport = 1, WhereSql = "store_id=@current_store_id" });
+        catalog.ConfigPageColumns.Add(new() { Id = "60164", ConfigPageId = "601", ConfigColumnId = "64", IsShow = 1, IsEdit = 0,
+            Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-joined-cross");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), projectNamespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            if (storage == 0)
+            {
+                var service = assembly.GetType(projectNamespace + ".Generated.Services.JoinedCrossConsumerService", true)!;
+                foreach (var field in new[] { "ReadPlan601", "ExportReadPlan601" })
+                {
+                    var plan = (NonRedundantReadPlan)service.GetField(field, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                    Assert.Equal("string", plan.OutputTypes["country_text"]);
+                    Assert.True(plan.RequiresAccount);
+                    plan.RequireScalarLabelOrigin("country_text");
+                }
+                var generated = await File.ReadAllTextAsync(Path.Combine(directory, "generated/Services/JoinedCrossConsumerService.g.cs"));
+                Assert.Contains("ReadPlan601.BindAccount(actor)", generated);
+                Assert.Contains("ExportReadPlan601.BindAccount(actor)", generated);
+            }
+            else
+            {
+                var maintenance = (RelationMaintenanceCatalog)assembly
+                    .GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
+                    .GetProperty("Catalog")!.GetValue(null)!;
+                Assert.Contains("country_text", maintenance.MixedSourceColumns["joined_cross_consumer"]);
+                Assert.Contains("joined_cross_source", maintenance.MixedTargets);
+                Assert.Contains("joined_cross_country", maintenance.MixedTargets);
+                Assert.Contains("joined_cross_place", maintenance.MixedTargets);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>CI与本机均从源码位置确定基础工程，不依赖本机私有环境变量。</summary>
     private static string SourceRoot([System.Runtime.CompilerServices.CallerFilePath]string file="")=>Environment.GetEnvironmentVariable("METARILL_PACKAGE_SOURCE_ROOT")??Environment.GetEnvironmentVariable("METARILL_REPOSITORY_ROOT")??Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!,"../../.."));
     /// <summary>BackendOnly包含新算法并实际构建，未明确发布权限目录的FullApplication仍拒绝。</summary>

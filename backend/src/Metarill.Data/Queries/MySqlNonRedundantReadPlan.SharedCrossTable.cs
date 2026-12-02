@@ -16,11 +16,13 @@ public static partial class MySqlNonRedundantReadCompiler
         }
         /// <summary>显式绑定所有同伴范围，冲突值使计数和每行读取均失败，不静默选COALESCE的第一个来源。</summary>
         private (string Sql,string Type) SharedCrossValue(TableMetadata table,string owner,SharedCrossTableSparseSelection group,string name,bool labelPath=false,
-            IReadOnlyDictionary<string,NonRedundantCrossTableScope>? scopedBindings=null,CascadeCacheOwner? cacheOwner=null)
+            IReadOnlyDictionary<string,NonRedundantCrossTableScope>? scopedBindings=null,CascadeCacheOwner? cacheOwner=null,bool joinedLabel=false)
         {
             var projections=scopedBindings is null?crossProjections:scopedCrossProjections;
             var bindings=scopedBindings??crossTables;
-            origin=null;var groupKey=owner+":shared:"+group.Branches[0].SourceColumnId;if(!sharedCrossValues.TryGetValue(groupKey,out var merged))
+            string BranchKey(SharedCrossTableSelectionBranch branch)=>CrossValueKey(owner,branch.SourceColumnId,joinedLabel,cacheOwner);
+            var groupKey=joinedLabel?BranchKey(group.Branches[0])+":shared":owner+":shared:"+group.Branches[0].SourceColumnId;
+            origin=null;if(!sharedCrossValues.TryGetValue(groupKey,out var merged))
             {
                 var scopes=new Dictionary<string,NonRedundantCrossTableTargetScope>(StringComparer.Ordinal);
                 foreach(var branch in group.Branches)
@@ -35,13 +37,13 @@ public static partial class MySqlNonRedundantReadCompiler
                         // 各分支随后由 CrossValue 核验同一套目标页资格、条件及实际字段。
                         if(scopes.TryGetValue(slot.ColumnName,out var old)&&(old.PageId!=scope.PageId||!SameSharedCondition(old.Condition,scope.Condition)))throw new InvalidOperationException("共享稀疏同一槽的候选页或固定条件不一致。");scopes[slot.ColumnName]=scope;
                     }
-                    _=CrossValue(table,owner,control,group.BranchSelection(branch.SourceColumnId),binding,branch.Slots[^1].ColumnName,labelPath,scopeOnly:scopedBindings is not null,cacheOwner:cacheOwner);
+                    _=CrossValue(table,owner,control,group.BranchSelection(branch.SourceColumnId),binding,branch.Slots[^1].ColumnName,labelPath,scopeOnly:scopedBindings is not null,cacheOwner:cacheOwner,joinedLabel:joinedLabel);
                 }
-                var values=group.Branches.Select(b=>crossValues[owner+":"+b.SourceColumnId]).ToArray();var clauses=new List<string>();
+                var values=group.Branches.Select(b=>crossValues[BranchKey(b)]).ToArray();var clauses=new List<string>();
                 foreach(var slot in group.Slots)
                 {
                     var peers=values.Where(v=>v.ContainsKey(slot.ColumnName)).Select(v=>v[slot.ColumnName].Sql).ToArray();
-                    var text=group.Branches.Select(branch=>projections[owner+":"+branch.SourceColumnId].Selection)
+                    var text=group.Branches.Select(branch=>projections[BranchKey(branch)].Selection)
                         .Any(selection=>selection.Slots.Select((field,index)=>(field,index))
                             .Any(entry=>entry.field.ColumnName==slot.ColumnName&&selection.TextKeys[entry.index]));
                     string Bytes(string sql)=>text?"BINARY ("+sql+")":"BINARY CAST(("+sql+") AS CHAR)";
@@ -53,10 +55,19 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     var peers=values.Where(v=>v.ContainsKey(field)).Select(v=>v[field]).ToArray();if(peers.Select(p=>p.Type).Distinct(StringComparer.Ordinal).Count()!=1)throw new InvalidOperationException("共享逻辑字段类型不一致。");var sql=peers.Length==1?peers[0].Sql:"COALESCE("+string.Join(",",peers.Select(p=>"("+p.Sql+")"))+")";result.Add(field,(sql,peers[0].Type));
                 }
-                var keys=group.Branches.Select(b=>owner+":"+b.SourceColumnId).ToArray();var validity=string.Join(" AND ",keys.Select(k=>"("+projections[k].Validity+")").Concat(clauses));for(var index=0;index<keys.Length;index++){var projection=projections[keys[index]];projections[keys[index]]=projection with{SharedGroupKey=groupKey,RequireRowValidity=index==0,Validity=index==0?validity:projection.Validity};}
+                var keys=group.Branches.Select(BranchKey).ToArray();var validity=string.Join(" AND ",keys.Select(k=>"("+projections[k].Validity+")").Concat(clauses));for(var index=0;index<keys.Length;index++){var projection=projections[keys[index]];projections[keys[index]]=projection with{SharedGroupKey=groupKey,RequireRowValidity=index==0,Validity=index==0?validity:projection.Validity};}
                 merged=new ReadOnlyDictionary<string,(string Sql,string Type)>(result);sharedCrossValues.Add(groupKey,merged);
             }
-            origin=null;return merged[name];
+            origin=null;
+            if(joinedLabel)
+            {
+                var terminals=group.Branches.Select(branch=>joinedCrossOrigins.GetValueOrDefault((BranchKey(branch),name)))
+                    .OfType<MySqlValueOrigin>().Distinct().ToArray();
+                if(terminals.Length!=1)throw new NotSupportedException("共享级联的联接名称要求唯一的物理终点。");
+                origin=terminals[0];
+                physicalOriginAlias=null;
+            }
+            return merged[name];
         }
         /// <summary>同一共享槽不合并不同的读取范围；空计划和未指定计划也保持明确区别。</summary>
         private static bool SameSharedCondition(FixedConditionSqlPlan? left,FixedConditionSqlPlan? right)=>left is null?right is null:right is not null&&left.SameConstants(right);

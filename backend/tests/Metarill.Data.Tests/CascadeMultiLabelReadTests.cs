@@ -9,6 +9,73 @@ namespace Metarill.Data.Tests;
 
 public sealed class CascadeMultiLabelReadTests
 {
+    /// <summary>普通联接在独立及共享级联中实时还原祖先名称，并按来源行权限维护每个副本。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Ordinary_join_uses_the_published_sparse_cross_table_name_for_read_and_refresh(bool shared, bool account)
+    {
+        var catalog = shared ? SharedCrossTableReadTests.Catalog("join_cross", "string", "int64") :
+            NonRedundantCrossTableReadTests.Catalog("join_cross", "string", "int64");
+        foreach (var page in catalog.ConfigPages)
+            foreach (var column in catalog.ConfigColumns.Where(column => column.ConfigTableId == page.ConfigTableId &&
+                column.ColumnName is "name" or "title" or "country_id" or "area_id"))
+                catalog.ConfigPageColumns.Add(new() { Id = page.Id + column.Id, ConfigPageId = page.Id, ConfigColumnId = column.Id, IsShow = 1 });
+
+        var consumer = new TableMetadata { Id = "9", TableName = "join_cross_consumer", IsRongyu = 0 };
+        catalog.ConfigTables.Add(consumer);
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "91", ConfigTableId = consumer.Id, ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+            new() { Id = "92", ConfigTableId = consumer.Id, ColumnName = "yz_project_id", LogicalType = "int64" },
+            new() { Id = "93", ConfigTableId = consumer.Id, ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "1" }
+        ]);
+        foreach (var field in new[] { "country_text", "country_copy" })
+            catalog.ConfigColumns.Add(new() { Id = field, ConfigTableId = consumer.Id, ColumnName = field, LogicalType = "string",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("source.country_name") } });
+        var countryPage = shared ? "201" : "21";
+        if (account) AddAccountScope(catalog, consumer.Id, countryPage);
+
+        var current = NonRedundantReads.Compile(catalog, consumer.Id, ["id", "country_text"], ["country_copy"]).MySql;
+        Assert.Equal(account, current.RequiresAccount);
+        Assert.Contains("LEFT JOIN `join_cross_country`", current.From);
+        Assert.Contains("LEFT JOIN `join_cross_place`", current.From);
+        Assert.Equal(shared, current.From.Contains("LEFT JOIN `join_cross_warehouse`", StringComparison.Ordinal));
+        Assert.Contains("CASE WHEN", current.Expression("country_text"));
+        Assert.DoesNotContain("r0.`country_name`", current.Expression("country_text"));
+        Assert.Empty(current.Crosses); // 中间行的坏存储隐藏名称，业务根行保持可读。
+        Assert.Contains(countryPage, current.CascadeLabelPages);
+
+        consumer.IsRongyu = 1;
+        var maintenance = RelationMaintenanceCatalog.Compile(catalog);
+        var plan = maintenance.Plans[consumer.Id];
+        Assert.Null(plan.Error);
+        var refresh = plan.Read!;
+        Assert.False(refresh.RequiresAccount);
+        Assert.Equal(refresh.Expression("country_text"), refresh.Expression("country_copy"));
+        var label = shared ? "name" : "title";
+        foreach (var field in new[] { "country_text", "country_copy" })
+        {
+            Assert.Equal(new MySqlValueOrigin("join_cross_country", label), refresh.Origins[field]);
+            Assert.Equal(account, refresh.Expression(field).Contains("b.`record_owner_id`", StringComparison.Ordinal));
+            Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "join_cross_country" && reverse.Outputs.TryGetValue(field, out var changed) && changed.Contains(label));
+            Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "join_cross_place" &&
+                reverse.Outputs.TryGetValue(field, out var affected) && affected.Contains("area_id"));
+            Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "join_cross_source" && reverse.Outputs[field].Contains("place_id"));
+            Assert.Contains(field, maintenance.MixedSourceColumns[consumer.TableName]);
+        }
+        var published = MySqlNonRedundantReadCompiler.PublishedCascadeLabelPages(catalog, out var owners);
+        Assert.Contains(countryPage, published);
+        Assert.Equal(account, owners.Contains("901"));
+        if (account)
+        {
+            catalog.ConfigPages.RemoveAll(page => page.ConfigTableId == consumer.Id);
+            Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[consumer.Id].Error);
+        }
+    }
+
     /// <summary>普通单值联接读取目标自树的真实叶名，回填则按已存来源行重算。</summary>
     [Theory]
     [InlineData(false)]

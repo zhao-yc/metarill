@@ -17,6 +17,7 @@ public static partial class MySqlNonRedundantReadCompiler
         internal string CrossAliasPrefix{get;init;}="cross";
         private readonly Dictionary<string,MySqlCrossTableProjection> crossProjections=new(StringComparer.Ordinal);
         private readonly Dictionary<string,IReadOnlyDictionary<string,(string Sql,string Type)>> crossValues=new(StringComparer.Ordinal);
+        private readonly Dictionary<(string Path,string Field),MySqlValueOrigin> joinedCrossOrigins=new();
         private readonly Dictionary<string,object?> crossConstants=new(StringComparer.Ordinal);
         private readonly Dictionary<string,PageMetadata> crossNameSourcePages=new(StringComparer.Ordinal);
         internal PageMetadata? CrossNameSourcePage { get; init; }
@@ -33,10 +34,14 @@ public static partial class MySqlNonRedundantReadCompiler
             internal bool TextKey=>AlternateKey?.LogicalType=="string";
         }
 
-        /// <summary>一个控件只生成一条从末层向根的线性联接链，全部用途复用逻辑字段表达式。</summary>
-        private (string Sql,string Type) CrossValue(TableMetadata table,string owner,ColumnMetadata source,CrossTableSparseSelection selection,NonRedundantCrossTableScope binding,string name,bool labelPath=false,bool scopeOnly=false,CascadeCacheOwner? cacheOwner=null)
+        /// <summary>中间行使用独立的级联路径；按请求取值和按持有副本的行取值采用各自的绑定。</summary>
+        private static string CrossValueKey(string owner,string source,bool joinedLabel,CascadeCacheOwner? cacheOwner)
+            =>!joinedLabel?owner+":"+source:owner+":"+source+":joined-label:"+cacheOwner?.Alias;
+
+        /// <summary>从末层向根还原整条路径，联接名称保留已证明的物理终点。</summary>
+        private (string Sql,string Type) CrossValue(TableMetadata table,string owner,ColumnMetadata source,CrossTableSparseSelection selection,NonRedundantCrossTableScope binding,string name,bool labelPath=false,bool scopeOnly=false,CascadeCacheOwner? cacheOwner=null,bool joinedLabel=false)
         {
-            origin=null;var key=owner+":"+source.Id;
+            origin=null;var key=CrossValueKey(owner,source.Id,joinedLabel,cacheOwner);
             if(!crossValues.TryGetValue(key,out var values))
             {
                 if(!labelPath&&!scopeOnly&&(table.Id!=root.Id||owner!=rootAlias))
@@ -176,15 +181,25 @@ public static partial class MySqlNonRedundantReadCompiler
                             nameOwner=row;
                         }
                     }
+                    origin=null;
                     var label=level.Table.IsRongyu==0?Resolve(level.Table,labelAlias,level.Name.ColumnName,nameOwner).Sql:
                         labelAlias+"."+Q(level.Name.ColumnName);
                     var text=MySqlMultiValueLabel.Text(label,level.Name.LogicalType);
-                    result.Add(slot.ColumnName[..^3]+"_name",("CASE WHEN "+string.Join(" OR ",paths.Skip(index))+" THEN "+text+" END","string"));
+                    var nameField=slot.ColumnName[..^3]+"_name";
+                    if(joinedLabel)
+                    {
+                        var terminal=level.Table.IsRongyu==0?origin:new(level.Table.TableName,level.Name.ColumnName);
+                        MySqlNonRedundantReadPlan.RequireScalarLabelOrigin(terminal);
+                        joinedCrossOrigins.Add((key,nameField),terminal!);
+                    }
+                    result.Add(nameField,("CASE WHEN "+string.Join(" OR ",paths.Skip(index))+" THEN "+text+" END","string"));
                 }
                 (scopeOnly?scopedCrossProjections:crossProjections).Add(key,new(selection,new ReadOnlyDictionary<string,string>(raw),valid,"("+string.Join(" OR ",paths)+")"));values=new ReadOnlyDictionary<string,(string Sql,string Type)>(result);crossValues.Add(key,values);
             }
-            // 有条件的整条路径不能冒充单一物理来源；派生名称编译的临时origin不得泄漏到其它输出。
-            origin=null;return values[name];
+            // 联接名称的终点只用于依赖和回填目录，表达式仍须校验整条路径。
+            origin=joinedLabel?joinedCrossOrigins.GetValueOrDefault((key,name)):null;
+            if(joinedLabel)physicalOriginAlias=null;
+            return values[name];
         }
         /// <summary>文本槽保留原字节，纯空白是坏记录，空串和 null 沿用旧未选择表示。</summary>
         private static string ValidCrossSlot(string value,string type,bool textKey)

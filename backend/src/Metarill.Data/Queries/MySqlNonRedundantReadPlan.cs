@@ -757,7 +757,7 @@ public static partial class MySqlNonRedundantReadCompiler
             try
             {
                 var column=columns[table.Id].GetValueOrDefault(name);
-                if(column is not null&&TryCascadeLabel(table,alias,column) is {} label)return label;
+                if(column is not null&&TryCascadeLabel(table,alias,column,singleCacheOwner) is {} label)return label;
                 if(alias==rootAlias&&table.Id==root.Id&&refreshFields?.Contains(name)==true&&refreshMultiples.SingleOrDefault(item=>item.CacheColumnId==column?.Id) is{} refresh)
                 {
                     var foreign=columns[table.Id].Values.Single(item=>item.Id==refresh.ForeignColumnId);var target=tables[refresh.TargetTableId];var value=columns[target.Id].Values.Single(item=>item.Id==refresh.ValueColumnId);
@@ -1337,7 +1337,11 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>每个输出分别登记目标字段依赖，复用别名也不能丢失第二个缓存的传播条件。</summary>
         private void Touch(string alias,string field)
         {
-            if(!trackReverse)return;if(!aliasFields.TryGetValue(alias,out var fields))aliasFields[alias]=fields=new(StringComparer.Ordinal);if(!fields.TryGetValue(output,out var names))fields[output]=names=new(StringComparer.Ordinal);names.Add(field);
+            if(!trackReverse)return;
+            activeJoinedCascadeDependencies?.Add((alias,field));
+            if(!aliasFields.TryGetValue(alias,out var fields))aliasFields[alias]=fields=new(StringComparer.Ordinal);
+            if(!fields.TryGetValue(output,out var names))fields[output]=names=new(StringComparer.Ordinal);
+            names.Add(field);
         }
         /// <summary>来源依赖独立记录；只有回填用途编译物理结构，普通读取不增加执行期结构预检。</summary>
         /// <summary>反向定位按物理记录事件取得当前及旧业务键，物理删除后仍能找到受影响来源。</summary>
