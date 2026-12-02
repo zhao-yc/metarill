@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
@@ -164,6 +165,8 @@ internal static partial class ConfigurationCascadeRules
                 !list.Columns.Contains(list.Display))
                 throw Conflict();
             var joined = list.Columns.Any(IsJoinColumn);
+            var global = GlobalCrossTableTarget.Declared(list.Table);
+            var projectDerived = !global && list.Table.IsRongyu == 0 && IsJoinColumn(list.Display);
             var filters = new Dictionary<string, object?> { ["yz_project_id"] = project };
             var catalog = new MetadataCatalog
             {
@@ -174,11 +177,11 @@ internal static partial class ConfigurationCascadeRules
                 ConfigColumns = joined
                     ? (await store.ReadForUpdateAsync("config_column", filters, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList()
                     : [..list.Columns],
-                YzAdminTypes = GlobalCrossTableTarget.Declared(list.Table)
+                YzAdminTypes = global || projectDerived
                     ? (await store.ReadForUpdateAsync("yz_admin_type", filters, token)).Select(MetadataRepository.DecodeRow<AdminTypeMetadata>).ToList()
                     : []
             };
-            // 全局缓存证明按当前锁读目录中的表和字段验证，避免用单次下拉查询的副本代替发布对象。
+            // 发布证明按当前锁读目录中的表和字段验证，避免用单次下拉查询的副本代替发布对象。
             var target = catalog.ConfigTables.SingleOrDefault(table => table.Id == list.Table.Id) ?? throw Conflict();
             var name = catalog.ConfigColumns.SingleOrDefault(field => field.Id == list.Display.Id && field.ConfigTableId == target.Id)
                 ?? throw Conflict();
@@ -197,15 +200,22 @@ internal static partial class ConfigurationCascadeRules
                     .Select(MetadataRepository.DecodeRow<PageMetadata>));
             }
             filters.Remove("config_table_id");
-            foreach (var columnId in new[] { name.Id, column.Id, parent?.Id ?? "" }.Where(id => id.Length > 0).Distinct(StringComparer.Ordinal))
+            // 实时联接按中间页的实际控件覆盖解析，锁读同项目的页面字段。
+            if (projectDerived)
+                catalog.ConfigPageColumns = (await store.ReadForUpdateAsync("config_page_column", filters, token))
+                    .Select(MetadataRepository.DecodeRow<PageColumnMetadata>).ToList();
+            else foreach (var columnId in new[] { name.Id, column.Id, parent?.Id ?? "" }.Where(id => id.Length > 0).Distinct(StringComparer.Ordinal))
             {
                 filters["config_column_id"] = long.Parse(columnId, CultureInfo.InvariantCulture);
                 catalog.ConfigPageColumns.AddRange((await store.ReadForUpdateAsync("config_page_column", filters, token))
                     .Select(MetadataRepository.DecodeRow<PageColumnMetadata>));
             }
             column.LinkConfigTableId = target.Id;
+            // 首次保存时，稀疏层在同一锁读目录中也需看到已核对的关联，实际持久化仍在完整证明之后。
+            if (projectDerived && catalog.ConfigColumns.SingleOrDefault(field => field.Id == column.Id && field.ConfigTableId == owner.Id) is { } pending)
+                pending.LinkConfigTableId = target.Id;
             var page = CrossTableStorageColumns.DictionaryListPage(catalog, target, name, level.ParentField);
-            if (page is null || !CrossTableStorageColumns.MatchesDictionaryList(catalog, owner, column, target, page, name, allowMissingSourcePages: true))
+            if (page is null || !NonRedundantReads.MatchesCrossTableDictionaryList(catalog, owner, column, target, page, name, allowMissingSourcePages: true))
                 throw Conflict();
             if (missingLink && persistLink &&
                 await store.UpdateAsync("config_column", long.Parse(column.Id, CultureInfo.InvariantCulture),

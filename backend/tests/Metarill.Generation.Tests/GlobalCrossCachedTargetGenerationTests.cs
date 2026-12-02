@@ -28,12 +28,28 @@ public sealed class GlobalCrossCachedTargetGenerationTests
     public Task Global_derived_dictionary_list_can_share_an_original_cross_level(int mode,bool shared)=>
         VerifySharedDictionary(mode,shared,derived:true);
 
-    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived)
+    /// <summary>项目内字典的联接名称按实际项目范围供原下拉和级联共同使用。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,true)]
+    public Task Project_derived_dictionary_list_can_share_an_original_cross_level(int mode,bool shared)=>
+        VerifySharedDictionary(mode,shared,derived:true,projectScoped:true);
+
+    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived,bool projectScoped=false)
     {
         const string ns="Example.SharedGlobalDictionary";
         var catalog=shared?GlobalCrossCachedTargetFixture.CreateShared(mode,"string","int64",shorter:false):
             GlobalCrossCachedTargetFixture.Create(mode,0,"string","int64");
         if(derived)catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=0;
+        if(projectScoped)
+        {
+            foreach(var table in catalog.ConfigTables.Where(table=>table.Id is "1" or "2"))
+            {
+                table.Extra.Remove("scopeKind");
+                catalog.ConfigColumns.Add(new(){Id=table.Id+"03",ConfigTableId=table.Id,YzProjectId="100",
+                    ColumnName="yz_project_id",LogicalType="int64"});
+            }
+        }
         var role=shared?"area":"country";
         var levelField=role+"_id";
         var label=catalog.ConfigColumns.Single(column=>column.Id=="114");
@@ -106,7 +122,7 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 var bindings=RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model));
                 var binding=Assert.Single(bindings,item=>item.Source.Source.Id=="3"&&item.Foreign.Source.Id==list.Id);
                 Assert.Equal(role+"_name",binding.Cache.Source.ColumnName);
-                Assert.Equal("10",binding.CrossTablePageId);
+                Assert.Equal(projectScoped?null:"10",binding.CrossTablePageId);
                 var output=Path.Combine(root,"package");
                 new ApplicationPackager().Create(catalog,output,ns,NonRedundantApplicationFixture.Root());
                 foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);
@@ -118,7 +134,12 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 Assert.Contains("FROM `cached_global`",sql);
                 Assert.Contains("`status`",sql);
                 Assert.Contains(" AS `lookup_name`",sql);
-                Assert.DoesNotContain("`yz_project_id`",sql);
+                if(projectScoped)
+                {
+                    Assert.Contains("`yz_project_id`",sql);
+                    Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()==catalog.YzProjectId);
+                }
+                else Assert.DoesNotContain("`yz_project_id`",sql);
                 if(derived)Assert.Contains("JOIN `lookup`",sql);
                 Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()=="1");
                 if(selectedId.HasValue)Assert.Contains(parameters.Cast<DbParameter>(),parameter=>Equals(selectedId.Value,parameter.Value));

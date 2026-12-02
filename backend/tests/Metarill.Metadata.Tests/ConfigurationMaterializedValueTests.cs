@@ -330,8 +330,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1,"decimal",false,true,true,true)]
     [InlineData(0,"string",false,false,true,true,true)]
     [InlineData(1,"decimal",false,true,true,true,true)]
+    [InlineData(0,"string",false,false,true,false,true)]
+    [InlineData(1,"decimal",false,true,true,false,true)]
     public async Task Cascade_list_configuration_resolves_the_stored_label_source(int redundant,string kind,bool viaPage,bool repeatFilter=false,
-        bool storedLabel=true,bool global=false,bool globalDerived=false)
+        bool storedLabel=true,bool global=false,bool derived=false)
     {
         using var f=new Fixture();
         AddCascadeRootDictionary(f);
@@ -359,25 +361,29 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Add("config_column",Row(("id",64L),("yz_project_id",1L),("config_table_id",12L),("column_name","id"),
             ("logical_type","int64"),("is_db_not_null",1)));
         f.Add("config_column",Row(("id",65L),("yz_project_id",1L),("config_table_id",12L),("column_name","caption"),("logical_type",kind)));
-        if(global)
+        if(global||derived)
         {
             foreach(var (table,page) in new[]{(11L,32L),(12L,38L)})
             {
-                f.Get("config_table",table)["scope_kind"]="global";
-                f.Get("config_table",table)["is_rongyu"]=globalDerived&&table==11?0:1;
+                if(global)f.Get("config_table",table)["scope_kind"]="global";
+                f.Get("config_table",table)["is_rongyu"]=derived&&table==11?0:1;
                 f.Get("config_page",page)["yz_admin_type_id"]=90L;
             }
             f.Get("config_column",63)["link_config_table_id"]=12L;
             AddSelectionProjection(f,76,38,65);
+            if(!global)
+                foreach(var (table,id) in new[]{(11L,68L),(12L,69L)})
+                    f.Add("config_column",Row(("id",id),("yz_project_id",1L),("config_table_id",table),
+                        ("column_name","yz_project_id"),("logical_type","int64")));
         }
         var detail="""{"tableId":"11","pageId":"32","nameField":"lookup_caption"}""";
-        var conditionField=global?"status":"lookup_active";
+        var conditionField=global||derived?"status":"lookup_active";
         if(repeatFilter)
         {
             f.Add("config_column",Row(("id",66L),("yz_project_id",1L),("config_table_id",12L),("column_name","active"),("logical_type","int32")));
             var filter=Row(("id",67L),("yz_project_id",1L),("config_table_id",11L),("column_name",conditionField),
                 ("logical_type","int32"));
-            if(!global)
+            if(!global&&!derived)
             {
                 filter["is_join_column"]=1;
                 filter["column_full_name"]="lookup.active";
@@ -400,7 +406,7 @@ public sealed partial class ConfigurationMaterializedValueTests
                 new() { ["control_detail"]=$$"""{"whereSql":"{{conditionField}}=0"}""" }));
             Assert.Equal(valid,f.Snapshot());
         }
-        if(global)
+        if(global||derived)
         {
             f.Get("config_page",32)["yz_admin_type_id"]=999L;
             var unpublished=f.Snapshot();

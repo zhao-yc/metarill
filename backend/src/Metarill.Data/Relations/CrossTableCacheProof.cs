@@ -156,7 +156,7 @@ internal static class CrossTableCacheProof
             if(key==definition.CrossTableLevelKey)
             {
                 var sharedList=alternate is null&&foreign.ControlKind=="List"&&
-                    CrossTableStorageColumns.MatchesDictionaryList(catalog,source,foreign,node,NamePage(catalog,node,name,definition).Page,name);
+                    NonRedundantReads.MatchesCrossTableDictionaryList(catalog,source,foreign,node,NamePage(catalog,node,name,definition).Page,name);
                 if(alternate?.LogicalType=="string"&&foreign.LogicalType!="string"||
                     foreign.Id!=control.Id&&!CrossTableStorageColumns.IsPlainAuxiliary(foreign)&&!sharedList||
                     foreign.ColumnName!=prefix+"_id"||cache.ColumnName!=prefix+"_name"||target.Id!=node.Id||value.Id!=name.Id)

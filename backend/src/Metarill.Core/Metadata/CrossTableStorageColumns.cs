@@ -42,7 +42,8 @@ public static class CrossTableStorageColumns
 
     /// <summary>下拉和级联共用同一发布字典页，名称和重复的固定条件均须通过实际存储证明。</summary>
     public static bool MatchesDictionaryList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata column,
-        TableMetadata target,PageMetadata targetPage,ColumnMetadata name,bool allowMissingSourcePages=false)
+        TableMetadata target,PageMetadata targetPage,ColumnMetadata name,bool allowMissingSourcePages=false,
+        Func<bool>? proveProjectLabel=null)
     {
         var global=GlobalCrossTableTarget.Declared(target);
         if(column.ControlKind!="List"||column.LinkConfigTableId!=target.Id||column.ConfigTableId!=source.Id||
@@ -61,8 +62,15 @@ public static class CrossTableStorageColumns
             if(target.IsRongyu==0)GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,targetPage,name);
             else GlobalCrossTableTarget.RequireCrossTableName(catalog,target,targetPage,name,allowAccount:true);
         }
-        else if(!storage.IsPhysical(name)||Enabled(name,"isJoinColumn")&&
-            !ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name))return false;
+        else if(!storage.IsPhysical(name))
+        {
+            // 项目内实时名称须由调用方按实际发布页编译，并验证同类型单值终点。
+            if(target.IsRongyu!=0||name.ControlKind is not("" or "Text" or "TextArea")||
+                storage.Kind(name)!=MetadataFieldStorage.Join||!Enabled(name,"isJoinColumn")||
+                !catalog.YzAdminTypes.Any(admin=>admin.Id==targetPage.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
+                proveProjectLabel?.Invoke()!=true)return false;
+        }
+        else if(Enabled(name,"isJoinColumn")&&!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name))return false;
         // 原工作台将已验证的关联表名一并保存。相同表名是映射，不能指向另一张表。
         var joinedTable=column.Extra.GetValueOrDefault("joinTable").ToString();
         if(joinedTable.Length>0&&joinedTable!=target.TableName||

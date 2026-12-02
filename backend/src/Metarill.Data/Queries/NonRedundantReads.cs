@@ -649,6 +649,28 @@ public static class NonRedundantReads
         return new(MySqlNonRedundantReadCompiler.CompilePublishedScalarMatch(catalog,tableId,pageId,field));
     }
 
+    /// <summary>配置、生成和回填按同一发布页确认级联共用下拉的单值名称。</summary>
+    public static bool MatchesCrossTableDictionaryList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign,
+        TableMetadata target,PageMetadata page,ColumnMetadata name,bool allowMissingSourcePages=false)
+    {
+        return CrossTableStorageColumns.MatchesDictionaryList(catalog,source,foreign,target,page,name,
+            allowMissingSourcePages,ProveProjectLabel);
+
+        // 固定读取编译器核对实际联接、类型及非凭据终点，配置阶段只检查计划。
+        bool ProveProjectLabel()
+        {
+            try
+            {
+                var read=CompilePublishedScalarMatch(catalog,target.Id,page.Id,name.ColumnName);
+                return read.OutputTypes[name.ColumnName]==name.LogicalType;
+            }
+            catch(Exception error) when(error is ArgumentException or NotSupportedException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+    }
+
     /// <summary>生成期取得固定单值名称实际读取的来源物理列；同表其它角色可能形成安全超集，不返回SQL。</summary>
     public static IReadOnlyList<string> CompileSourceDependencies(MetadataCatalog metadata,string tableId,string field)
     {

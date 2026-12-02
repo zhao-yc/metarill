@@ -1,4 +1,5 @@
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 namespace Metarill.Generation;
 internal sealed record CrossTableWriteLevel(CrossTableLevelModel Read,ColumnModel Id,ColumnModel Name);
 internal sealed record CrossTableWriteModel(CrossTableReadModel Read,IReadOnlyList<CrossTableWriteLevel> Levels);
@@ -10,7 +11,7 @@ internal static class CrossTableWriteCompilation
     /// <summary>辅助下拉和所在级联层共用同一主键与候选页，附加范围仍须独立证明。</summary>
     internal static bool SupportsAuxiliary(GenerationModel model,TableModel owner,CrossTableLevelModel level,ColumnModel column)=>
         CrossTableStorageColumns.IsPlainAuxiliary(column.Source)||
-        level.AlternateKey is null&&CrossTableStorageColumns.MatchesDictionaryList(
+        level.AlternateKey is null&&NonRedundantReads.MatchesCrossTableDictionaryList(
             model.Catalog,owner.Source,column.Source,level.Target.Source,level.Page.Source,level.Name.Source);
 
     /// <summary>隐藏控件也在默认值、复制和钩子更新后执行，不能靠页面隐藏绕过规则。</summary>
