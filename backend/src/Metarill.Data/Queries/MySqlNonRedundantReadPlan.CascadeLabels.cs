@@ -96,7 +96,7 @@ public static partial class MySqlNonRedundantReadCompiler
             .ToDictionary(table => table.Id, StringComparer.Ordinal);
         var controls = catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree" &&
                 column.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
-                tables.TryGetValue(column.ConfigTableId, out var table) && table.IsRongyu == 0).ToArray();
+                tables.ContainsKey(column.ConfigTableId)).ToArray();
         if (controls.Length == 0) return;
 
         var paths = catalog.ConfigColumns.Where(column => tables.ContainsKey(column.ConfigTableId) && CrossFlag(column, "isJoinColumn"))
@@ -106,11 +106,12 @@ public static partial class MySqlNonRedundantReadCompiler
         // 多段路径可以只借用级联 ID 作为中间键，实际输出是下一个表的任意单值字段。
         static string ForeignName(string segment) => segment.EndsWith("_id", StringComparison.Ordinal) ? segment : segment + "_id";
         var foreignKeys = paths.SelectMany(item => item.Segments[..^1]).Select(ForeignName).Distinct(StringComparer.Ordinal)
-            .Where(field => controls.Any(control => CrossTableStorageColumns.ContainsPathField(control, field)))
+            .Where(field => controls.Any(control => control.ColumnName==field||CrossTableStorageColumns.ContainsPathField(control, field)))
             .ToHashSet(StringComparer.Ordinal);
         var candidates = paths.Where(item => item.Segments[..^1].Any(segment => foreignKeys.Contains(ForeignName(segment))))
             .Select(item => item.Column).ToHashSet();
-        var names = controls.Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
+        var names = controls.Where(column=>tables[column.ConfigTableId].IsRongyu==0)
+            .Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
         names.UnionWith(links.Select(group => group.Key).Where(field =>
             controls.Any(control => CrossTableStorageColumns.ContainsPathField(control, field))));
         names.UnionWith(candidates.Select(column => column.ColumnName));
@@ -988,8 +989,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var validity=string.Join(" AND ",controls.Select(controlId=>"("+projections[CrossValueKey(owner,controlId,joined,cacheOwner)].Validity+")"));
             var sql="CASE WHEN "+validity+" THEN "+expression.Sql+" END";
             if(joined&&field.EndsWith("_id",StringComparison.Ordinal))
-                joinedCrossIdentifiers[sql]=origin??throw new InvalidOperationException("级联标识缺少已发布的物理键。");
-            else cascadeLabelOutputs.Add(output);
+                return BindPublishedRelationKey((sql,expression.Type),origin);
+            cascadeLabelOutputs.Add(output);
             return(sql,expression.Type);
         }
     }

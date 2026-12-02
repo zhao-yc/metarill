@@ -71,7 +71,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         .Select(key=>"CASE WHEN "+projections[key].Reachable+" THEN "+crossValues[key][name].Sql+" END").ToArray();
                     var value=visible.Length==1?visible[0]:"COALESCE("+string.Join(",",visible)+")";
                     var sql="CASE WHEN "+projections[BranchKey(group.Branches[0])].Validity+" THEN "+value+" END";
-                    return BindPublishedCrossKey((sql,merged[name].Type),terminals[0]);
+                    return BindPublishedRelationKey((sql,merged[name].Type),terminals[0]);
                 }
                 origin=terminals[0];
                 physicalOriginAlias=null;

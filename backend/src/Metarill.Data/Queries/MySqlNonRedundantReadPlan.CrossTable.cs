@@ -18,7 +18,6 @@ public static partial class MySqlNonRedundantReadCompiler
         private readonly Dictionary<string,MySqlCrossTableProjection> crossProjections=new(StringComparer.Ordinal);
         private readonly Dictionary<string,IReadOnlyDictionary<string,(string Sql,string Type)>> crossValues=new(StringComparer.Ordinal);
         private readonly Dictionary<(string Path,string Field),MySqlValueOrigin> joinedCrossOrigins=new();
-        private readonly Dictionary<string,MySqlValueOrigin> joinedCrossIdentifiers=new(StringComparer.Ordinal);
         private readonly Dictionary<string,object?> crossConstants=new(StringComparer.Ordinal);
         private readonly Dictionary<string,PageMetadata> crossNameSourcePages=new(StringComparer.Ordinal);
         internal PageMetadata? CrossNameSourcePage { get; init; }
@@ -204,7 +203,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var projection=crossProjections[key];
                 var sql="CASE WHEN ("+projection.Validity+") AND "+projection.Reachable+" THEN "+value.Sql+" END";
-                return BindPublishedCrossKey((sql,value.Type),joinedCrossOrigins.GetValueOrDefault((key,name)));
+                return BindPublishedRelationKey((sql,value.Type),joinedCrossOrigins.GetValueOrDefault((key,name)));
             }
             // 联接终点用于标识匹配及回填目录，表达式仍须校验整条路径。
             origin=joinedLabel?joinedCrossOrigins.GetValueOrDefault((key,name)):null;
@@ -212,14 +211,6 @@ public static partial class MySqlNonRedundantReadCompiler
             return value;
         }
 
-        /// <summary>只有已发布并且可达的层位才可作为普通联接键，保留其具体目标表和键。</summary>
-        private (string Sql,string Type) BindPublishedCrossKey((string Sql,string Type) value, MySqlValueOrigin? key)
-        {
-            origin=key??throw new NotSupportedException("续接字段须为级联已发布的层位标识。");
-            physicalOriginAlias=null;
-            joinedCrossIdentifiers[value.Sql]=origin;
-            return value;
-        }
         /// <summary>文本槽保留原字节，纯空白是坏记录，空串和 null 沿用旧未选择表示。</summary>
         private static string ValidCrossSlot(string value,string type,bool textKey)
         {

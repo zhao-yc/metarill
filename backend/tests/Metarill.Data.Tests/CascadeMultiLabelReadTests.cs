@@ -10,6 +10,71 @@ namespace Metarill.Data.Tests;
 
 public sealed class CascadeMultiLabelReadTests
 {
+    /// <summary>原自树叶键可联接普通字段，实时和回填均判断完整祖先链。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Ordinary_join_follows_the_visible_self_tree_leaf_for_read_and_refresh(bool alternate, bool account)
+    {
+        var catalog = DerivedMultipleCacheTests.Catalog("string", "string");
+        var source = catalog.ConfigTables.Single(table => table.Id == "source");
+        source.IsRongyu = 0;
+        catalog.ConfigTables.Single(table => table.Id == "tree").IsRongyu = 1;
+        catalog.ConfigColumns.Single(column => column.Id == "tree_name").Extra.Clear();
+        catalog.ConfigColumns.RemoveAll(column => column.Id is "choices" or "choice_names");
+        catalog.ConfigPageColumns.Add(new() { Id = "201parent", ConfigPageId = "201", ConfigColumnId = "parent", IsShow = 1 });
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "node_status", ConfigTableId = "tree", ColumnName = "status", LogicalType = "int32" },
+            new() { Id = "leaf_status", ConfigTableId = source.Id, ColumnName = "leaf_status", LogicalType = "int32",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("tree.status") } }
+        ]);
+        var page = catalog.ConfigPages.Single(item => item.Id == "201");
+        page.WhereSql += " AND status=1";
+        if (alternate)
+        {
+            var control = catalog.ConfigColumns.Single(column => column.Id == "foreign");
+            var detail = System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+            detail["selfTree"]!["idField"] = "business_key";
+            control.ControlDetail = detail.ToJsonString();
+            catalog.ConfigColumns.Add(new() { Id = "tree_key", ConfigTableId = "tree", ColumnName = "business_key",
+                LogicalType = "string", ColumnLength = "64", IsDbNotNull = 1 });
+            catalog.ConfigIndexes.Add(JsonSerializer.SerializeToElement(new { id = "tree_index", configTableId = "tree", isUnique = 1 }));
+            catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new { configIndexId = "tree_index", configColumnId = "tree_key" }));
+        }
+        if (account) AddAccountScope(catalog, source.Id, page.Id);
+
+        var read = NonRedundantReads.Compile(catalog, source.Id, ["leaf_status"], []).MySql;
+        Assert.Equal(account, read.RequiresAccount);
+        Assert.Contains("WITH RECURSIVE", read.From);
+        Assert.Contains("parent_key IS NULL", read.From);
+        Assert.Contains(alternate ? ".`business_key`=BINARY CASE WHEN" : ".`id` AS CHAR)=BINARY CASE WHEN", read.From);
+        Assert.Equal(new MySqlValueOrigin("ds_tree", "status"), read.Origins["leaf_status"]);
+
+        source.IsRongyu = 1;
+        var maintenance = RelationMaintenanceCatalog.Compile(catalog);
+        var plan = maintenance.Plans[source.Id];
+        Assert.Null(plan.Error);
+        var refresh = plan.Read!;
+        Assert.False(refresh.RequiresAccount);
+        Assert.Equal(account, refresh.From.Contains("b.`record_owner_id`", StringComparison.Ordinal));
+        Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_tree" &&
+            reverse.ForeignType == "predicate" && reverse.Outputs["leaf_status"].Contains("parent_node_id"));
+        Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_tree" &&
+            reverse.ForeignType == "string" && reverse.Outputs["leaf_status"].Contains("status"));
+        Assert.Contains("leaf_status", maintenance.MixedSourceColumns["ds_source"]);
+        var published = MySqlNonRedundantReadCompiler.PublishedCascadeLabelPages(catalog, out var owners);
+        Assert.Contains(page.Id, published);
+        Assert.Equal(account, owners.Contains("901"));
+        if (account)
+        {
+            catalog.ConfigPages.RemoveAll(item => item.ConfigTableId == source.Id);
+            Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[source.Id].Error);
+        }
+    }
+
     /// <summary>投影和继续联接共用实际级联父键。文本键或字符串形式的主键均按字节保持原值。</summary>
     [Theory]
     [InlineData("int64", false, false)]

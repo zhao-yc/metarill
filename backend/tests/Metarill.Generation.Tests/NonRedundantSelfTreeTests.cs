@@ -12,6 +12,55 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class NonRedundantSelfTreeTests
 {
+    /// <summary>业务表沿自树节点读取已配置的普通字段，生成读取和维护目录均保留实际节点页。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Ordinary_join_reloads_own_self_tree_node_from_generated_catalog(int storage)
+    {
+        const string projectNamespace = "Example.OwnTree";
+        var catalog = Catalog("own_tree", automatic: true);
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = storage;
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "27", ConfigTableId = "2", ColumnName = "leaf_status", Name = "节点状态", LogicalType = "int32",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("tree.status") } },
+            new() { Id = "28", ConfigTableId = "2", ColumnName = "store_id", LogicalType = "int64" },
+            new() { Id = "38", ConfigTableId = "3", ColumnName = "store_id", LogicalType = "int64" }
+        ]);
+        foreach (var page in catalog.ConfigPages) page.WhereSql += " AND store_id=@current_store_id";
+        catalog.ConfigPageColumns.Add(new() { Id = "20127", ConfigPageId = "201", ConfigColumnId = "27", IsShow = 1, IsEdit = 0,
+            Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-own-tree");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), projectNamespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            if (storage == 0)
+            {
+                var service = assembly.GetType(projectNamespace + ".Generated.Services.OwnTreeSourceService", true)!;
+                foreach (var field in new[] { "ReadPlan201", "ExportReadPlan201" })
+                {
+                    var plan = (NonRedundantReadPlan)service.GetField(field, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                    Assert.Equal("int32", plan.OutputTypes["leaf_status"]);
+                    Assert.True(plan.RequiresAccount);
+                    plan.RequireScalarLabelOrigin("leaf_status");
+                }
+            }
+            else
+            {
+                var maintenance = (Metarill.Data.Relations.RelationMaintenanceCatalog)assembly
+                    .GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
+                    .GetProperty("Catalog")!.GetValue(null)!;
+                Assert.Contains("leaf_status", maintenance.MixedSourceColumns["own_tree_source"]);
+                Assert.Contains("own_tree_tree", maintenance.MixedTargets);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>真实生成的读取和维护目录均能在宿主初始化时重建自树叶名联接。</summary>
     [Theory]
     [InlineData(0)]

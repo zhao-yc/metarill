@@ -443,6 +443,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private readonly Dictionary<(string,string),MySqlPhysicalReference> references=new();
         private readonly HashSet<string> sourceDependencies=new(StringComparer.Ordinal);
         private MySqlValueOrigin? origin;
+        private readonly Dictionary<string,MySqlValueOrigin> publishedJoinKeys=new(StringComparer.Ordinal);
         private string? physicalOriginAlias;
         private readonly HashSet<string> directSaveAliases=new(StringComparer.Ordinal);
         private readonly Dictionary<string,HashSet<string>> directSaveOutputs=new(StringComparer.Ordinal);
@@ -750,7 +751,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 : null;
             return new(" FROM "+Q(root.TableName)+" "+rootAlias+string.Concat(joins),catalog.YzProjectId,scope,expressions,types,outputs.ToArray(),expressions.Where(item=>multiPredicates.ContainsKey(item.Value)).ToDictionary(item=>item.Key,item=>multiPredicates[item.Value],StringComparer.OrdinalIgnoreCase),expressions.Where(item=>multiProjections.ContainsKey(item.Value)).ToDictionary(item=>item.Key,item=>multiProjections[item.Value],StringComparer.OrdinalIgnoreCase),expressions.Where(item=>idSources.ContainsKey(item.Value)).ToDictionary(item=>item.Key,item=>idSources[item.Value],StringComparer.OrdinalIgnoreCase),System.Array.AsReadOnly(references.Values.ToArray()),new ReadOnlyDictionary<string,MySqlValueOrigin>(origins),System.Array.AsReadOnly(reversePlans),System.Array.AsReadOnly(crossProjections.Values.ToArray()),new ReadOnlyDictionary<string,object?>(crossConstants),System.Array.AsReadOnly(sourceDependencies.Order(StringComparer.Ordinal).ToArray()),refreshFields is null?null:new MySqlMaintenanceReadFrom(" FROM "+Q(root.TableName)+" "+rootAlias,maintenanceJoins.Select(join=>(join.Sql,(IEnumerable<string>)aliasFields[join.Alias].Keys)))){HasPublishedCandidateCondition=CrossCandidateCondition is not null||
                 MultiCandidateParent is {Logical:true}&&ScopedRootControls.Count>0,RequiredMultiParent=MultiParentOwner is null&&!UseStoredGlobalParent?MultiCandidateParent?.Target.ColumnName:null,CandidateParents=candidateParents,AggregateFrom=aggregateFrom,ControlConditionJoins=ControlConditionJoins,CascadeLabelOutputs=cascadeLabelOutputs.ToFrozenSet(StringComparer.OrdinalIgnoreCase),CascadeLabelPages=cascadeLabelPages.ToFrozenSet(StringComparer.Ordinal),CascadeCacheOwnerFields=cascadeCacheOwnerFields.ToFrozenSet(StringComparer.Ordinal),ImportMatchLock=importLock,ScalarCacheTarget=maintenanceJoins.Count==1?scalarCacheTarget:null,RequiresPublishedProjectIdentity=globalSource||globalDerivedSource||physicalCandidate||storedMultiParentCandidate||trackReverse&&globalDerivedAliases.Count>0||publishedArrayIdentity||scopedGlobalCrossTarget,
-                JoinedCrossTextKeys=expressions.Where(item=>types[item.Key]=="string"&&joinedCrossIdentifiers.ContainsKey(item.Value))
+                JoinedCrossTextKeys=expressions.Where(item=>types[item.Key]=="string"&&publishedJoinKeys.ContainsKey(item.Value))
                     .Select(item=>item.Key).ToFrozenSet(StringComparer.OrdinalIgnoreCase)};
         }
         /// <summary>仅遍历真正的字段依赖，允许自关联但拒绝递归字段循环。</summary>
@@ -939,7 +940,7 @@ public static partial class MySqlNonRedundantReadCompiler
                             MetadataValidation.RequireIdentifier(segment);
                             var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
-                            var target=Target(relation,allowPublishedCross:currentAlias==rootAlias);
+                            var target=Target(relation,ownerAlias:currentAlias);
                             var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner);
                             currentAlias=joined.Alias;
                             singleCacheOwner=joined.CacheOwner;
@@ -950,7 +951,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         if(visibility is null)return value;
                         var sql="CASE WHEN "+string.Join(" AND ",visibility)+" THEN "+value.Sql+" END";
                         // 外层字典条件也限制已投影的级联键。下一级只能用同一个已验证的物理键匹配。
-                        if(joinedCrossIdentifiers.TryGetValue(value.Sql,out var logicalKey))joinedCrossIdentifiers[sql]=logicalKey;
+                        if(publishedJoinKeys.TryGetValue(value.Sql,out var logicalKey))publishedJoinKeys[sql]=logicalKey;
                         return(sql,value.Type);
                     }
                     if(kind is MetadataFieldStorage.Virtual or MetadataFieldStorage.Layout)throw new NotSupportedException("当前单值计划不支持虚拟或布局读取字段。");
@@ -1105,12 +1106,14 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>按原优先级解析明确单值关系，所有目标必须在同项目内。</summary>
-        private TableMetadata Target(ColumnMetadata relation,bool allowPublishedCross=false)
+        private TableMetadata Target(ColumnMetadata relation,string? ownerAlias=null)
         {
-            var publishedCross=allowPublishedCross&&!matching&&root.IsRongyu==0&&relation.ConfigTableId==root.Id&&crossTables.ContainsKey(relation.Id);
+            if(ownerAlias is not null&&!matching&&IsSelfTreeControl(relation))
+                return SelfTreeLabel(catalog,relation).Target;
+            var publishedCross=ownerAlias==rootAlias&&!matching&&root.IsRongyu==0&&relation.ConfigTableId==root.Id&&crossTables.ContainsKey(relation.Id);
             if(!MetadataStoragePolicy.IsRelationColumn(relation)||relation.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||
                 relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"||relation.ControlKind=="CascadeTree"&&!publishedCross)
-                throw new NotSupportedException("当前路径仅支持明确单值关系或已发布的跨表级联层位。");
+                throw new NotSupportedException("当前路径仅支持明确单值关系或已发布的级联层位。");
             var definition=Definition(relation);TableMetadata? target=null;
             var id=Value(definition,"tableId");if(id.Length>0)target=tables.GetValueOrDefault(id);
             var pageId=Value(definition,"pageId");if(target is null&&pageId.Length>0)target=PageTarget(pageId);
@@ -1136,18 +1139,27 @@ public static partial class MySqlNonRedundantReadCompiler
             if(target.IsFunctionTable!=0||target.IsView!=0)throw new InvalidOperationException("关联目标必须为同项目实体表。");
             var key=Column(target,"id");if(key.LogicalType!="int64"||key.IsDbNotNull!=1||!storage[target.Id].IsPhysical(key))throw new InvalidOperationException("关联目标必须使用非空int64物理主键。");
         }
+        /// <summary>保留通过完整发布路径校验的实际联接表和键。</summary>
+        private (string Sql,string Type) BindPublishedRelationKey((string Sql,string Type) value,MySqlValueOrigin? key)
+        {
+            origin=key??throw new NotSupportedException("续接字段须为已发布的级联标识。");
+            physicalOriginAlias=null;
+            publishedJoinKeys[value.Sql]=origin;
+            return value;
+        }
+
         /// <summary>同一路径复用别名，不同角色到同表和自关联分别命名。</summary>
         private string Join(string ownerAlias,ColumnMetadata relation,TableMetadata target,string source,string sourceType,bool validatedCrossGlobal=false,bool ordinaryRelation=false,PageMetadata? cachePage=null,AccountScopedCrossCache? account=null,bool scopedCacheLink=false,string? targetKey=null,bool reverseAlternate=false,bool projectScopedCross=false)
         {
-            // 逻辑层位可能引用唯一业务键。与下一级联接共享真实键，不按主键猜测类型或归属。
-            var logicalCrossKey=joinedCrossIdentifiers.GetValueOrDefault(source);
-            if(logicalCrossKey is not null)
+            // 逻辑层位可能引用唯一业务键，按已发布的实际列继续联接。
+            var publishedKey=publishedJoinKeys.GetValueOrDefault(source);
+            if(publishedKey is not null)
             {
-                if(logicalCrossKey.Table!=target.TableName||targetKey is not null&&targetKey!=logicalCrossKey.Column)
+                if(publishedKey.Table!=target.TableName||targetKey is not null&&targetKey!=publishedKey.Column)
                     throw new InvalidOperationException("连续联接的目标与级联已发布的物理键不一致。");
-                if(logicalCrossKey.Column!="id")
+                if(publishedKey.Column!="id")
                 {
-                    targetKey=logicalCrossKey.Column;
+                    targetKey=publishedKey.Column;
                     reverseAlternate=true;
                 }
             }
@@ -1206,7 +1218,7 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             // 全局文本外键用主键的十进制字节串匹配，至多命中一个目标。
             // 普通混合键仍用原隐式比较，多个相邻高位整数可能被转换成同一个浮点值。
-            var exactTextKey = sourceType == "string" && (refreshFields is not null || global || reverseAlternate || logicalCrossKey is not null);
+            var exactTextKey = sourceType == "string" && (refreshFields is not null || global || reverseAlternate || publishedKey is not null);
             aggregateJoinsPreserveCardinality &= sourceType is "int64" or "int32" || exactTextKey;
             var path=ownerAlias+":"+relation.Id+(cachePage is null?"":":"+cachePage.Id)+(account is null?"":":account:"+account.PageId)+
                 (scopedCacheLink?":scoped-cache:"+output:"")+(targetKey is null?"":":key:"+targetKey);

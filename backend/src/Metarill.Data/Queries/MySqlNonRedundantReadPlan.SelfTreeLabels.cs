@@ -16,7 +16,11 @@ public static partial class MySqlNonRedundantReadCompiler
     private static bool IsSelfTreeLabel(ColumnMetadata control,string field)=>
         control.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&
         field==control.ColumnName[..^3]+"_name"&&
-        Value(Definition(control),"sourceMode")=="selfTree";
+        IsSelfTreeControl(control);
+
+    /// <summary>识别实际自树控件，普通联接随后复核已发布的节点页。</summary>
+    private static bool IsSelfTreeControl(ColumnMetadata control)=>
+        control.ControlKind=="CascadeTree"&&Value(Definition(control),"sourceMode")=="selfTree";
 
 
     /// <summary>读取原自树配置、物理父键及唯一可读页。维持非凭据叶名和固定范围约束。</summary>
@@ -145,17 +149,18 @@ public static partial class MySqlNonRedundantReadCompiler
             return true;
         }
 
-        /// <summary>沿原64层、活动节点与根语义检查完整祖先链，取该链的真实叶名。</summary>
-        private string SelfTreeLabelExpression(TableMetadata table,string owner,ColumnMetadata control,ColumnMetadata column,
+        /// <summary>检查完整可见祖先链，按用途返回实际叶名或用来继续联接的节点键。</summary>
+        private string SelfTreeLabelExpression(TableMetadata table,string owner,ColumnMetadata control,ColumnMetadata? column,
             string? publishedPageId=null,CascadeCacheOwner? conditionOwner=null,bool joinedProjectLeaf=false)
         {
             if(!storage[table.Id].IsPhysical(control)||control.LogicalType is not("int64" or "string"))
                 throw new NotSupportedException("自树多值名称要求物理选择位。");
             var proof=SelfTreeLabel(catalog,control);
-            if (joinedProjectLeaf && (GlobalCrossTableTarget.Declared(root) || GlobalCrossTableTarget.Declared(table) ||
+            var keyOnly=column is null;
+            if ((joinedProjectLeaf||keyOnly) && (GlobalCrossTableTarget.Declared(root) || GlobalCrossTableTarget.Declared(table) ||
                 GlobalCrossTableTarget.Declared(proof.Target)))
-                throw new NotSupportedException("普通联接的自树叶名要求来源、中间表及字典均属于同一项目。");
-            var recordOrigin = publishedPageId is not null || joinedProjectLeaf;
+                throw new NotSupportedException("普通联接的自树层位要求来源、中间表及字典均属于同一项目。");
+            var recordOrigin = !keyOnly&&(publishedPageId is not null || joinedProjectLeaf);
             var alternate=proof.Key.ColumnName!="id";
             var derivedBusinessKey=alternate&&!storage[proof.Target.Id].IsPhysical(proof.Name);
             if(publishedPageId is not null&&(publishedPageId!=proof.Page.Id||
@@ -163,7 +168,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new InvalidOperationException("自树缓存与实际固定目标页不一致。");
             ValidateTarget(proof.Target);
             cascadeLabelPages.Add(proof.Page.Id);
-            if(Text(column,"columnFullName") is {Length:>0} path&&
+            if(column is not null&&Text(column,"columnFullName") is {Length:>0} path&&
                 path!=control.ColumnName[..^3]+"."+proof.Name.ColumnName&&path!=control.ColumnName+"."+proof.Name.ColumnName)
                 throw new NotSupportedException("自树名称的已声明来源路径与原控件不符。");
             var global=GlobalCrossTableTarget.Declared(proof.Target);
@@ -193,7 +198,7 @@ public static partial class MySqlNonRedundantReadCompiler
             MySqlNonRedundantReadPlan? fixedTarget=null;
             if(proof.Scoped)
             {
-                var fields=new[]{"id",proof.Name.ColumnName};
+                var fields=keyOnly?["id"]:new[]{"id",proof.Name.ColumnName};
                 // 候选和维护都拒绝同一树控件再次进入递归条件。
                 var key=(table.Id,control.Id);
                 if(!ActiveSelfTreeScopes.Add(key))throw new NotSupportedException("自树候选条件存在循环依赖。");
@@ -233,11 +238,11 @@ public static partial class MySqlNonRedundantReadCompiler
             var reachesRoot="("+cte+"SELECT 1 FROM "+walk+
                 " WHERE "+walk+".parent_key IS NULL OR CAST("+walk+".parent_key AS CHAR) REGEXP '^[[:space:]]*$' LIMIT 1) IS NOT NULL";
 
-            var nodeName=fixedTarget?.Expression(proof.Name.ColumnName)??display+"."+Q(proof.Name.ColumnName);
+            var nodeName=keyOnly?"":fixedTarget?.Expression(proof.Name.ColumnName)??display+"."+Q(proof.Name.ColumnName);
             var nodeFrom=fixedTarget?.From??" FROM "+targetTable+" "+display;
             if(recordOrigin&&fixedTarget is null&&storage[proof.Target.Id].IsPhysical(proof.Name))
                 origin=new(proof.Target.TableName,proof.Name.ColumnName);
-            if(fixedTarget is null&&!storage[proof.Target.Id].IsPhysical(proof.Name))
+            if(!keyOnly&&fixedTarget is null&&!storage[proof.Target.Id].IsPhysical(proof.Name))
             {
                 var nestedPage=global&&HasGlobalRowProject(proof.Target)?proof.Page:null;
                 var nested=new Builder(catalog,proof.Target.Id,matching:!global,rootAlias:display,aliasPrefix:prefix+"label_",
@@ -277,7 +282,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 Use(proof.Target,Column(proof.Target,"id"));
                 if(alternate)Use(proof.Target,proof.Key);
                 Use(proof.Target,proof.Parent);
-                if(storage[proof.Target.Id].IsPhysical(proof.Name))Use(proof.Target,proof.Name);
+                if(!keyOnly&&storage[proof.Target.Id].IsPhysical(proof.Name))Use(proof.Target,proof.Name);
                 // 失效节点不能截断反向路径；名称重算再执行各层实际可见性。
                 var reverseCte=!alternate&&fixedTarget is null&&publishedPageId is null&&conditionOwner is null?cte:WalkCte(
                     Scope(proof.Target,seed,projectScoped:projectScoped,includeDeleted:true),
@@ -291,12 +296,20 @@ public static partial class MySqlNonRedundantReadCompiler
                     }
                 var predicate="("+MatchesEventKey(leafKey)+" OR ("+reverseCte+"SELECT 1 FROM "+walk+
                     " WHERE "+walk+".node_id=@target_id OR "+MatchesEventKey(ComparableKey(walk+".parent_key"))+" LIMIT 1) IS NOT NULL)";
-                var fields=new[]{proof.Parent.ColumnName,proof.Name.ColumnName,proof.Key.ColumnName,"id","yz_project_id","delete_no"};
+                var fields=new List<string>{proof.Parent.ColumnName,proof.Key.ColumnName,"id","yz_project_id","delete_no"};
+                if(!keyOnly)fields.Add(proof.Name.ColumnName);
                 var eventKey=alternate?new MySqlReverseNodeKey(proof.Key.ColumnName,proof.Key.LogicalType,
                     projectScoped?Column(proof.Target,"yz_project_id").LogicalType:""):null;
                 // 逻辑叶名的选择键不在页面条件文本内，也必须在换选时触发传播。
                 AddReverse(proof.Target.TableName,predicate,fields.Concat(ConditionFields()).Concat(fixedTarget?.SourceDependencies??[]),eventKey);
                 if(global)publishedArrayIdentity=true;
+            }
+            if(keyOnly)
+            {
+                // 整数键沿原自树规范恢复，文本业务键保留实际字节。
+                var value=control.LogicalType=="string"?leafKey:source;
+                return BindPublishedRelationKey(("CASE WHEN "+reachesRoot+" THEN "+value+" END",control.LogicalType),
+                    new(proof.Target.TableName,proof.Key.ColumnName)).Sql;
             }
             var label=MySqlMultiValueLabel.Text(nodeName,proof.Name.LogicalType);
             var empty=publishedPageId is not null&&control.LogicalType=="string"?" WHEN BINARY "+source+"=BINARY '' THEN ''":"";
