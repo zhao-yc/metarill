@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { readFile } from 'node:fs/promises'
+import { buildDropdownPinyinIndex, filterDropdownOptions } from '../common/yzp_runtime/dropdownPinyin.mjs'
 const selector = await readFile(new URL('../components/zxz-uni-data-select/zxz-uni-data-select.vue', import.meta.url), 'utf8')
 const wrapper = await readFile(new URL('../components/yzp-relation-select/yzp-relation-select.vue', import.meta.url), 'utf8')
 const runtimeSource = await readFile(new URL('../common/yzp_runtime/remoteRelationOptions.js', import.meta.url), 'utf8')
@@ -10,10 +11,10 @@ const { createRemoteRelationOptions } = await import('data:text/javascript;base6
 const plain = value => JSON.parse(JSON.stringify(value))
 const option = (id, text = id) => ({ id, name: text, value: id, text })
 /** 实际 Vue 脚本只替换 uni 宿主和网络，保留组件方法/计算属性。 */
-function evaluate(source, context) { const script = source.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/^import .*;\s*$/gm, '').replace('export default', 'globalThis.options='); vm.runInNewContext(script, context); return context.options }
+function evaluate(source, context) { const script = source.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/^\s*import .*;\s*$/gm, '').replace('export default', 'globalThis.options='); vm.runInNewContext(script, context); return context.options }
 function methods(options, state) { for (const [key, method] of Object.entries(options.methods)) state[key] = method.bind(state); for (const [key, getter] of Object.entries(options.computed || {})) Object.defineProperty(state, key, { get: () => getter.call(state) }); return state }
 function selectorFixture({ remote = false, multiple = false, value = '' } = {}) {
- const events = [], options = evaluate(selector, { uniCloud: { mixinDatacom: {} }, console: { log() {} } })
+ const events = [], options = evaluate(selector, { buildDropdownPinyinIndex, filterDropdownOptions, uniCloud: { mixinDatacom: {} }, console: { log() {} } })
  const state = methods(options, { ...options.data(), remote, multiple, modelValue: value, dataKey: 'text', dataValue: 'value', disabled: false, filterable: true, remoteLoading: false, remoteHasMore: true, collection: '', format: '', defItem: 0, filterInput: '甲', remoteSelected: [option('old', '跨页名称')], mixinDatacomResData: [option('1', '甲'), option('2', '乙')], $emit: (...args) => events.push(args) })
  return { state, events, options }
 }

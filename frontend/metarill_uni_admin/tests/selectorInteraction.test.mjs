@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import test from 'node:test'
+import { buildDropdownPinyinIndex, filterDropdownOptions } from '../common/yzp_runtime/dropdownPinyin.mjs'
 
 const component = await readFile(new URL('../components/zxz-uni-data-select/zxz-uni-data-select.vue', import.meta.url), 'utf8')
 
@@ -13,15 +14,18 @@ function vue3Script(source) {
   if (line.includes('// #ifndef VUE3')) { branches.push(false); continue }
   if (line.includes('// #ifdef VUE3')) { branches.push(true); continue }
   if (line.includes('// #endif')) { branches.pop(); continue }
-  if (branches.every(Boolean)) lines.push(line)
+  if (branches.every(Boolean) && !/^\s*import /.test(line)) lines.push(line)
  }
  return lines.join('\n').replace('export default', 'globalThis.options =')
 }
 
 /** 模拟 uni-app 的组件环境；事件保存快照，避免后续选择改变已发出的断言值。 */
-function fixture(props = {}) {
+function fixture(props = {}, { finePointer = false, rect = { left: 270, width: 105, top: 700, bottom: 735 } } = {}) {
  const events = [], storage = {}, context = { uniCloud: { mixinDatacom: {} }, console: { log() {} },
-  setTimeout, clearTimeout, uni: { getSystemInfoSync: () => ({ windowHeight: 800 }),
+  setTimeout, clearTimeout, buildDropdownPinyinIndex, filterDropdownOptions,
+  window: { matchMedia: () => ({ matches: finePointer }) },
+  uni: { getSystemInfoSync: () => ({ windowHeight: 800, windowWidth: 390 }),
+   createSelectorQuery: () => ({ in() { return this }, select() { return this }, boundingClientRect(callback) { this.callback = callback; return this }, exec() { this.callback(rect) } }),
    getStorageSync: key => storage[key], setStorageSync: (key, value) => { storage[key] = value } } }
  vm.runInNewContext(vue3Script(component), context)
  const options = context.options, defaults = Object.fromEntries(Object.entries(options.props).map(([key, value]) =>
@@ -36,6 +40,68 @@ function fixture(props = {}) {
 }
 
 const rows = [{ id: '9000000000000000001', name: '客户甲' }, { id: '9000000000000000002', name: '客户乙' }, { id: '禁用', name: '禁用客户', disable: true }]
+
+test('原展开面板独立搜索及候选数，远程只提示已加载数量', () => {
+ const body = component.slice(component.indexOf('<template>'), component.indexOf('</template>'))
+ const search = body.indexOf('class="uni-select__search-input"'), scroll = body.indexOf('<scroll-view')
+ assert.ok(search > body.indexOf('<view class="uni-select__selector"') && search < scroll)
+ assert.match(body, /remote \? '已加载' : '共'/)
+ assert.match(body, /uni-select__search-total[^>]*>\{\{ filterMixinDatacomResData.length \}\}/)
+})
+
+test('本地普通下拉按原文、全拼、首字母与姓氏检索，保留原顺序和绑定值', () => {
+ const candidates = [
+  { id: '9007199254741993', name: '张无忌' }, { id: '9007199254741994', name: '郭靖' },
+  { id: '9007199254741995', name: '张无忌' }, { id: '9007199254741996', name: '单晓明' },
+  { id: '9007199254741997', name: '重庆' }, { id: '9007199254741998', name: '吕布' }
+ ]
+ const { state, events } = fixture({ localdata: candidates, dataKey: 'name', dataValue: 'id',
+  modelValue: candidates[2].id, filterable: true })
+ for (const [keyword, indices] of [['张无', [0, 2]], ['Zhang Wu Ji', [0, 2]], ['zwj', [0, 2]],
+  ['sxm', [3]], ['danxiaoming', [3]], ['cq', [4]], ['lü bu', [5]], ['找不到', []], [' ', [0, 1, 2, 3, 4, 5]]]) {
+  state.inputChange({ detail: { value: keyword } })
+  assert.equal(events.pop().value, keyword)
+  assert.deepEqual(Array.from(state.filterMixinDatacomResData, item => item.id), indices.map(index => candidates[index].id), keyword)
+ }
+ assert.equal(state.current, candidates[2].name)
+ assert.equal(state.isOptionSelected(candidates[0]), false)
+ assert.equal(state.isOptionSelected(candidates[2]), true)
+ state.inputChange({ detail: { value: 'zwj' } })
+ state.change(candidates[0])
+ assert.equal(events.at(-2).value, candidates[0].id)
+ assert.equal(state.filterInput, '')
+})
+
+test('窄屏右侧展开可容纳搜索行，桌面单选聚焦，触屏和多选不自动聚焦', () => {
+ for (const [finePointer, multiple, focus] of [[true, false, true], [false, false, false], [true, true, false]]) {
+  const { state } = fixture({ localdata: rows, dataKey: 'name', dataValue: 'id', filterable: true, multiple }, { finePointer })
+  state.toggleSelector()
+  assert.equal(state.showSelector, true)
+  assert.equal(state.searchAutoFocus, focus)
+  assert.equal(state.isDown, false)
+  assert.equal(state.selectorStyle.width, '260px')
+  assert.equal(state.selectorStyle.left, '-148px')
+  assert.equal(state.selectorScrollStyle.maxHeight, '200px')
+  state.inputChange({ detail: { value: '甲' } })
+  state.toggleSelector()
+  assert.equal(state.filterInput, '')
+ }
+})
+
+test('分页候选按原请求发搜索词，保留服务端结果和跨页已选对象', () => {
+ const selected = { id: '9007199254740999', name: '跨页旧值' }
+ const { state, events } = fixture({ remote: true, remoteHasMore: true, remoteSelected: [selected],
+  localdata: rows, modelValue: selected.id, dataKey: 'name', dataValue: 'id', filterable: true })
+ state.toggleSelector()
+ assert.equal(events.at(-1).name, 'open')
+ state.inputChange({ detail: { value: 'kehu' } })
+ assert.deepEqual(events.at(-1), { name: 'inputChange', value: 'kehu' })
+ assert.equal(state.current, selected.name)
+ assert.equal(state.searchPlaceholder, '输入名称')
+ assert.deepEqual(Array.from(state.filterMixinDatacomResData, item => item.id), rows.map(item => item.id))
+ state.loadMore()
+ assert.equal(events.at(-1).name, 'loadMore')
+})
 
 test('原候选文字左对齐，空态与加载提示仍居中', () => {
  assert.match(component, /^\s*\.uni-select__selector-item\s*\{\s*text-align:\s*left;/m)

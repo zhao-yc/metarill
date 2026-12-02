@@ -24,39 +24,38 @@
 						<view v-if="current.length>collapseTagsNum&&collapseTags" class="tag-calss">
 							<span class="text">+{{current.length-collapseTagsNum}}</span>
 						</view>
-						<input v-if="filterable&&!disabled" @input="inputChange" class="uni-select__input-text"
-							type="text" style="font-size: 12px;height: 52rpx;margin-left: 6px;width: auto;"
-							placeholder="请输入" v-model="filterInput">
 					</view>
-					<view v-else-if="current&&current.length>0&&!showSelector" class="uni-select__input-text">
+					<view v-else-if="current&&current.length>0" class="uni-select__input-text">
 						{{current}}
 					</view>
-					<input v-else-if="filterable&&showSelector" :focus="isFocus" @input="inputChange"
-						:disabled="disabled" @click.stop="" class="uni-select__input-text" type="text"
-						style="font-size: 12px;position: absolute;z-index: 1;" :placeholder="placeholderOld"
-						v-model="filterInput">
 					<view v-else class="uni-select__input-text uni-select__input-placeholder">{{typePlaceholder}}</view>
 					<uni-icons v-if="(current.length>0 && clear&&!disabled)||(currentArr.length>0&&clear&&!disabled)"
-						type="clear" color="#c0c4cc" size="24" style="position: absolute;right: 0;" @click="clearVal" />
+						type="clear" color="#c0c4cc" size="24" style="position: absolute;right: 0;" @click.stop="clearVal" />
 					<uni-icons style="right: 0;position: absolute;" v-else :type="showSelector? 'top' : 'bottom'"
 						size="14" color="#999" />
 				</view>
 				<view class="uni-select--mask" v-if="showSelector" @click="toggleSelector" />
-				<view class="uni-select__selector"
-					:class="isDown?'uni-select__selector__down':'uni-select__selector__upwards'" v-if="showSelector">
+				<view class="uni-select__selector" v-if="showSelector" :style="selectorStyle"
+					:class="isDown?'uni-select__selector__down':'uni-select__selector__upwards'">
 					<view class="uni-popper__arrow"></view>
-					<scroll-view scroll-y="true" class="uni-select__selector-scroll" @scrolltolower="loadMore">
+					<view v-if="filterable" class="uni-select__search-row">
+						<input class="uni-select__search-input" type="text" confirm-type="search"
+							:placeholder="searchPlaceholder" :aria-label="searchPlaceholder"
+							:focus="searchAutoFocus" :value="filterInput" @input="inputChange" />
+						<text class="uni-select__search-count" aria-live="polite">{{ remote ? '已加载' : '共' }} <text class="uni-select__search-total">{{ filterMixinDatacomResData.length }}</text> 项</text>
+					</view>
+					<scroll-view scroll-y="true" class="uni-select__selector-scroll" @scrolltolower="loadMore" :style="selectorScrollStyle">
 						<view class="uni-select__selector-empty" v-if="filterMixinDatacomResData.length === 0">
 							<span>{{emptyTips}}</span>
 						</view>
-						<view v-else :class="['uni-select__selector-item', {'uni-select_selector-item_active' :multiple
-							&& selectedContains(item[dataValue])}]"
+						<view v-else class="uni-select__selector-item"
+							:class="{'uni-select_selector-item_active': isOptionSelected(item)}"
 							style="display: flex;justify-content: space-between;align-items: center;"
 							v-for="(item,index) in filterMixinDatacomResData" :key="index" @click="change(item)">
 							<span
 								:class="{'uni-select__selector__disabled': item.disable}">{{formatItemName(item)}}</span>
-							<uni-icons v-if="multiple&&selectedContains(item[dataValue])" type="checkmarkempty"
-								color="#007aff" />
+							<uni-icons v-if="isOptionSelected(item)" type="checkmarkempty"
+								color="currentColor" />
 						</view>
 						<view v-if="remote && remoteLoading" class="uni-select__selector-empty"><text>加载中…</text></view>
 						<view v-else-if="remote && remoteHasMore" class="uni-select__selector-empty" @click.stop="loadMore"><text>加载更多</text></view>
@@ -68,6 +67,8 @@
 </template>
 
 <script>
+	import { buildDropdownPinyinIndex, filterDropdownOptions } from '@/common/yzp_runtime/dropdownPinyin.mjs';
+
 	/**
 	 * DataChecklist 数据选择器
 	 * @description 通过数据渲染的下拉框组件
@@ -176,17 +177,18 @@
 				apps: [],
 				channels: [],
 				cacheKey: "uni-data-select-lastSelectedValue",
-				placeholderOld: "",
 				currentArr: [],
 				filterInput: "",
-				isFocus: false,
-				windowHeight: 0,
+				selectorStyle: null,
+				selectorScrollStyle: null,
 				isDown: true, //下拉框是否朝下
 			};
 		},
 		created() {
-			this.windowHeight = uni.getSystemInfoSync().windowHeight
-			if (this.multiple) {
+			// 已选回显来自独立回读结果，首次挂载时也不能用当前候选覆盖。
+			if (this.remote) {
+				this.initRemoteValue()
+			} else if (this.multiple) {
 				// #ifndef VUE3
 				this.currentArr = this.value || []
 				// #endif
@@ -238,7 +240,6 @@
 				}
 				// #endif
 			}
-			this.placeholderOld = this.placeholder
 			this.debounceGet = this.debounce(() => {
 				this.query();
 			}, 300);
@@ -247,13 +248,29 @@
 			}
 		},
 		computed: {
+			searchPlaceholder() {
+				return this.remote || this.collection ? '输入名称' : '输入名称、拼音或首字母'
+			},
+			// 桌面单选展开即可输入，触屏和多选继续由用户点击搜索框。
+			searchAutoFocus() {
+				// #ifdef H5
+				return this.showSelector && !this.multiple && typeof window !== 'undefined'
+					&& window.matchMedia?.('(hover: hover) and (pointer: fine)')?.matches === true;
+				// #endif
+				// #ifndef H5
+				return false;
+				// #endif
+			},
+			dropdownPinyinIndex() {
+				return buildDropdownPinyinIndex(this.mixinDatacomResData, this.dataKey);
+			},
 			filterMixinDatacomResData() {
-				if (this.remote) return this.mixinDatacomResData
-				if (this.filterable && this.filterInput) {
-					return this.mixinDatacomResData.filter(e => e[this.dataKey].includes(this.filterInput))
-				} else {
-					return this.mixinDatacomResData
+				const options = this.mixinDatacomResData;
+				if (this.remote || !this.filterable || !this.filterInput) return options;
+				if (this.collection) {
+					return options.filter(option => option[this.dataKey].includes(this.filterInput));
 				}
+				return filterDropdownOptions(options, this.dataKey, this.filterInput, () => this.dropdownPinyinIndex);
 			},
 			typePlaceholder() {
 				const text = {
@@ -278,7 +295,12 @@
 		},
 		watch: {
 			remoteSelected: { deep: true, handler() { if (this.remote) this.initDefVal() } },
-			disabled(value) { if (this.remote && value) this.showSelector = false },
+			disabled(value) {
+				if (value && this.showSelector) {
+					this.showSelector = false
+					this.filterInput = ""
+				}
+			},
 			localdata: {
 				immediate: true,
 				handler(val, old) {
@@ -319,19 +341,41 @@
 				this.currentArr = values
 				this.current = this.multiple ? selected : selected.length ? this.formatItemName(selected[0]) : ''
 			},
-			getIsDown() {
-				const query = uni.createSelectorQuery().in(this);
-				const _this = this
-				query
-					.select(".uni-stat-box")
-					.boundingClientRect((data) => {
-						if (_this.windowHeight - data.top > 200) {
-							_this.isDown = true
-						} else {
-							_this.isDown = false
-						}
-					})
-					.exec();
+			// 单选以绑定值为准，避免搜索时因显示文字变化或选项重名而标错。
+			isOptionSelected(item) {
+				const value = item[this.dataValue];
+				if (this.multiple) return this.selectedContains(value);
+				const selected = this.valueCom;
+				return selected != null && selected !== '' && value != null && value !== ''
+					&& String(value) === String(selected);
+			},
+			// 搜索栏占固定高度，展开时按视口为候选滚动区留出空间。
+			placeSelector() {
+				const {windowWidth, windowHeight} = uni.getWindowInfo ? uni.getWindowInfo() : uni.getSystemInfoSync()
+				uni.createSelectorQuery().in(this).select('.uni-select').boundingClientRect((rect) => {
+					if (!rect || !this.showSelector) return
+					const below = windowHeight - rect.bottom
+					if (!this.filterable) {
+						this.isDown = windowHeight - rect.top > 200
+						this.selectorStyle = this.selectorScrollStyle = null
+						return
+					}
+					const gutter = 8
+					const width = Math.min(Math.max(rect.width, 260), windowWidth - 2 * gutter)
+					const left = Math.max(gutter, Math.min(rect.left, windowWidth - gutter - width))
+					const offset = left - rect.left
+					this.selectorStyle = {
+						width: width + 'px',
+						left: offset + 'px',
+						'--yzp-select-arrow-left': Math.max(8, Math.min(width - 16, rect.width * 0.1 - offset)) + 'px'
+					}
+					const maxListHeight = 200
+					const panelInsets = 70
+					this.isDown = below >= maxListHeight + panelInsets || below >= rect.top
+					const availableHeight = this.isDown ? below : rect.top
+					const listHeight = Math.max(35, Math.min(maxListHeight, availableHeight - panelInsets))
+					this.selectorScrollStyle = {maxHeight: listHeight + 'px'}
+				}).exec()
 			},
 			debounce(fn, time = 100) {
 				let timer = null
@@ -409,8 +453,10 @@
 				})
 				return isDisabled;
 			},
+			// 搜索词只控制候选与数量，保留原 inputChange 事件。
 			inputChange(e) {
-				this.$emit('inputChange', e.detail.value)
+				this.filterInput = e.detail.value
+				this.$emit('inputChange', this.filterInput)
 			},
 			clearVal() {
 				if (this.disabled) {
@@ -428,12 +474,11 @@
 				if (this.collection) {
 					this.removeCache()
 				}
-				this.placeholderOld = this.placeholder
 				this.filterInput = ""
 				if (this.remote) this.$emit('inputChange', '')
 			},
 			change(item) {
-				if (this.remote && this.disabled) return
+				if (this.disabled) return
 				if (!item.disable) {
 					if (this.multiple) {
 						if (!this.current) {
@@ -460,9 +505,7 @@
 					} else {
 						this.showSelector = false
 						this.current = this.formatItemName(item)
-						if (this.filterable) {
-							this.filterInput = item[this.dataKey]
-						}
+						this.filterInput = ""
 						this.emit(item[this.dataValue])
 					}
 				}
@@ -506,37 +549,15 @@
 					this.setCache(val);
 				}
 			},
+			// 每次打开从完整候选开始，已选值继续在触发框中显示。
 			toggleSelector() {
-				if (this.disabled) {
-					return
-				}
-				// if (this.filterable && this.filterInput && this.mixinDatacomResData.findIndex(e => {
-				// 		return e[this.dataKey] == this
-				// 			.filterInput
-				// 	}) < 0) {
-				// 	if (!this.multiple) {
-				// 		this.filterInput = ""
-				// 	}
-
-				// }
-				this.getIsDown()
-				this.showSelector = !this.showSelector
-				if (this.remote && this.showSelector) this.$emit('open')
-				this.isFocus = this.showSelector
-				if (this.filterable && this.current && this.showSelector) {
-					if (!this.multiple) {
-						this.placeholderOld = this.current
-						// this.filterInput = ""
-					}
-				} else if (this.filterable && !this.current && !this.showSelector) {
-					if (this.placeholderOld != this.placeholder) {
-						if (!this.multiple) {
-							this.current = this.placeholderOld
-						}
-					}
-				}
+				if (this.disabled) return
 				this.filterInput = ""
-
+				this.showSelector = !this.showSelector
+				if (this.showSelector) {
+					this.placeSelector()
+					if (this.remote) this.$emit('open')
+				}
 			},
 			formatItemName(item) {
 				if (!item) {
@@ -768,6 +789,44 @@
 		padding: 4px 0;
 	}
 
+	.uni-select__search-row {
+		display: flex;
+		align-items: center;
+		padding: 4px 8px 8px;
+		border-bottom: 1px solid #EBEEF5;
+	}
+
+	.uni-select__search-input {
+		flex: 1;
+		min-width: 0;
+		height: 32px;
+		box-sizing: border-box;
+		border: 1px solid $uni-border-3;
+		border-radius: 4px;
+		padding: 0 8px;
+		font-size: 13px;
+		color: $uni-main-color;
+
+		/* #ifdef H5 */
+		&:focus-within {
+			border-color: var(--yzp-theme-ink, #{$uni-primary});
+		}
+		/* #endif */
+	}
+
+	.uni-select__search-count {
+		flex-shrink: 0;
+		margin-left: 8px;
+		font-size: 12px;
+		color: $uni-base-color;
+		white-space: nowrap;
+	}
+
+	.uni-select__search-total {
+		color: var(--yzp-theme-ink, #{mix(#000, $uni-primary, 30%)});
+		font-weight: 600;
+	}
+
 	.uni-select__selector-scroll {
 		/* #ifndef APP-NVUE */
 		max-height: 200px;
@@ -806,10 +865,10 @@
 		/* #endif */
 	}
 
-	.uni-select_selector-item_active {
-		color: #409eff;
+	.uni-select__selector-item.uni-select_selector-item_active {
+		color: var(--yzp-theme-ink, #{mix(#000, $uni-primary, 30%)});
 		font-weight: bold;
-		background-color: #f5f7fa;
+		background-color: var(--yzp-theme-subtle, #{mix(#fff, $uni-primary, 88%)});
 		border-radius: 3px;
 	}
 
@@ -833,7 +892,7 @@
 	.uni-popper__arrow {
 		filter: drop-shadow(0 2px 12px rgba(0, 0, 0, 0.03));
 
-		left: 10%;
+		left: var(--yzp-select-arrow-left, 10%);
 		margin-right: 3px;
 		border-top-width: 0;
 		border-bottom-color: #EBEEF5;
