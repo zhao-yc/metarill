@@ -22,7 +22,7 @@ public static partial class MySqlNonRedundantReadCompiler
     private static bool IsSelfTreeControl(ColumnMetadata control)=>
         control.ControlKind=="CascadeTree"&&Value(Definition(control),"sourceMode")=="selfTree";
 
-    /// <summary>全局业务表只沿明确声明的树控件或非冗余中间表联接，按真实行归属证明项目范围。</summary>
+    /// <summary>全局业务表只沿明确声明的树控件和已发布中间页联接，按真实行归属证明项目范围。</summary>
     internal static bool IsPublishedGlobalTreeJoin(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value)
     {
         if(!GlobalCrossTableTarget.Declared(source)||value.ConfigTableId!=source.Id||value.IsVirtualColumn!=0||
@@ -49,9 +49,10 @@ public static partial class MySqlNonRedundantReadCompiler
     private static bool IsPublishedGlobalTreeIntermediateJoin(MetadataCatalog catalog,TableMetadata source,
         ColumnMetadata foreign,string[] path,ColumnMetadata output)
     {
-        if(path.Length==2&&!path[1].EndsWith("_name",StringComparison.Ordinal))return false;
+        if(!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal)||
+            path.Length==2&&!path[1].EndsWith("_name",StringComparison.Ordinal))return false;
         var intermediate=GlobalSingleRelationTarget.ResolveTarget(catalog,foreign);
-        if(intermediate.IsRongyu!=0||!GlobalCrossTableTarget.Declared(intermediate))return false;
+        if(intermediate.IsRongyu is not(0 or 1)||!GlobalCrossTableTarget.Declared(intermediate))return false;
         var fields=catalog.ConfigColumns.Where(column=>column.ConfigTableId==intermediate.Id).ToArray();
         var control=path.Length==2?fields.SingleOrDefault(column=>IsSelfTreeLabel(column,path[1])):
             fields.SingleOrDefault(column=>column.ColumnName==path[1]+"_id")??fields.SingleOrDefault(column=>column.ColumnName==path[1]);
@@ -64,10 +65,23 @@ public static partial class MySqlNonRedundantReadCompiler
                 !HasPhysicalTreeProject(intermediateStorage,intermediate)))
             throw new NotSupportedException("限定项目的树要求全局业务行和中间行保留真实项目归属。");
         if(path.Length==2)
-            return output.LogicalType=="string"&&fields.Any(label=>label.ColumnName==path[1]&&label.LogicalType=="string"&&
-                label.IsVirtualColumn==0&&!intermediateStorage.IsPhysical(label));
+        {
+            var label=fields.SingleOrDefault(column=>column.ColumnName==path[1]);
+            if(output.LogicalType!="string"||label is not {LogicalType:"string",IsVirtualColumn:0}||
+                intermediateStorage.IsPhysical(label)!=(intermediate.IsRongyu==1))return false;
+            if(intermediate.IsRongyu==1)RequireStoredTreeLabel(catalog,intermediate,control,label,tree.Page.Id);
+            return true;
+        }
         var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==tree.Target.Id&&column.ColumnName==path[2]);
         return terminal is not null&&IsOrdinaryTreeScalar(MetadataStoragePolicy.ForTable(catalog,tree.Target),tree.Target,terminal,output);
+    }
+
+    /// <summary>冗余叶名必须指向已发布树定义实际维护的物理副本。</summary>
+    private static void RequireStoredTreeLabel(MetadataCatalog catalog,TableMetadata table,ColumnMetadata control,
+        ColumnMetadata label,string pageId)
+    {
+        var proof=SelfTreeCache.Compile(catalog,table.Id,control.Id,pageId);
+        if(proof.CacheColumnId!=label.Id)throw new NotSupportedException("全局中间表的叶名不是已发布自树的实际副本。");
     }
 
     /// <summary>项目归属必须来自真实物理列，虚拟字段或联接副本不能用于范围判定。</summary>
@@ -192,6 +206,21 @@ public static partial class MySqlNonRedundantReadCompiler
         private bool UsesTreeIntermediate(TableMetadata table,string[] path)=>path.Length==2
             ?columns[table.Id].Values.Any(control=>IsSelfTreeLabel(control,path[^1]))
             :path.Length==3&&JoinForeign(table,path[1]) is {} tree&&IsSelfTreeControl(tree);
+
+        /// <summary>先检查中间页和实际树范围，再读取中间表的物理叶名，保留该副本的传播依赖。</summary>
+        private (string Sql,string Type) StoredIntermediateTreeLabel(TableMetadata table,string alias,ColumnMetadata control,
+            ColumnMetadata label,CascadeCacheOwner? cacheOwner,bool provedGlobalSource)
+        {
+            _=RequireGlobalTreeIntermediate(table,alias,label,provedGlobalSource);
+            var page=SelfTreeLabel(catalog,control).Page;
+            RequireStoredTreeLabel(catalog,table,control,label,page.Id);
+            var owner=cacheOwner??(refreshFields is null?null:new CascadeCacheOwner(root,rootAlias,GlobalSingleSource:provedGlobalSource));
+            var key=SelfTreeLabelExpression(table,alias,control,null,conditionOwner:owner,globalTreeJoin:true);
+            Use(table,label);Touch(alias,label.ColumnName);
+            origin=new(table.TableName,label.ColumnName);physicalOriginAlias=alias;
+            cascadeLabelOutputs.Add(output);
+            return ("CASE WHEN "+key+" IS NOT NULL THEN "+alias+"."+Q(label.ColumnName)+" END","string");
+        }
 
         private bool BindPublishedTreeCacheOwner{get;init;}
         internal bool PublishedSelfTreeProjectScope{get;init;}

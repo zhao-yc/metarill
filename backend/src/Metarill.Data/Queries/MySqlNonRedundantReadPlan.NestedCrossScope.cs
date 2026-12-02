@@ -1651,7 +1651,7 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>同一物理外键的联接字段沿用已登记范围和来源行身份，未登记的项目范围仍由普通联接门禁拒绝。</summary>
         private (string Alias,string? Visibility,CascadeCacheOwner? CacheOwner) JoinSinglePath(
             TableMetadata table,string owner,ColumnMetadata foreign,TableMetadata target,CascadeCacheOwner? cacheOwner,
-            bool globalTreeJoin=false)
+            bool globalTreeJoin=false,bool treeIntermediate=false)
         {
             var selfTree=IsSelfTreeControl(foreign);
             var source=selfTree
@@ -1710,7 +1710,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 singleCachePages[alias]=projectNested.Page;
                 return(alias,null,cacheOwner);
             }
-            var joined=Join(owner,foreign,target,source.Sql,source.Type,ordinaryRelation:true);
+            var joined=Join(owner,foreign,target,source.Sql,source.Type,ordinaryRelation:true,
+                publishedTreeIntermediate:treeIntermediate);
             if(refreshFields is null&&GlobalCrossTableTarget.Declared(target)&&ProjectSingleBinding(owner,foreign,target) is {} binding)
             {
                 // 全局联接继续使用原发布范围。附加条件随当前别名的输出一起计算，零匹配显示为空。
@@ -1802,7 +1803,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var sourceFrom=owner==rootAlias&&sourceParent is null?null:" FROM "+Q(root.TableName)+" "+rootAlias+string.Concat(joins);
             var alias=Join(owner,foreign,target,source.Sql,source.Type,validatedCrossGlobal:true,scopedCacheLink:true);
             singleCachePages[alias]=page;
-            if(target.IsRongyu==0&&GlobalCrossTableTarget.Declared(target))publishedTreeIntermediatePages[alias]=page;
+            if(GlobalCrossTableTarget.Declared(target))publishedTreeIntermediatePages[alias]=page;
             var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,foreign.ControlKind);
             var textPath=parent is {Logical:false}?StoredTextCacheParent(table,binding!,target,page,parent):null;
             // 共用冗余文本父路径已独立验证，页面条件按同一物理副本重算可见性。

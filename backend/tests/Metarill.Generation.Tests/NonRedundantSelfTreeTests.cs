@@ -121,7 +121,31 @@ public sealed class NonRedundantSelfTreeTests
     public Task Global_consumer_reloads_a_join_through_an_actual_self_tree_page(int storage,string scope,bool scalarOnly) =>
         VerifyJoinedSelfTree(storage,scope,globalIntermediate:true,scalarOnly,globalSource:true);
 
-    private static async Task VerifyJoinedSelfTree(int storage,string scope,bool globalIntermediate,bool scalarOnly,bool globalSource)
+    /// <summary>冗余中间记录的叶名和普通字段仍使用实际的树范围与维护目录。</summary>
+    [Theory]
+    [InlineData(0,"global",false,false,"List")]
+    [InlineData(1,"global",true,false,"List")]
+    [InlineData(0,"global",true,true,"SelectPage")]
+    [InlineData(1,"global",false,true,"SelectPage")]
+    [InlineData(0,"global-project",true,false,"SelectPage")]
+    [InlineData(1,"global-project",false,false,"SelectPage")]
+    [InlineData(0,"global-project",false,true,"List")]
+    [InlineData(1,"global-project",true,true,"List")]
+    [InlineData(0,"project",false,true,"SelectPage")]
+    [InlineData(1,"project",true,true,"List")]
+    public Task Tree_join_reloads_a_published_stored_intermediate(int storage,string scope,bool scalarOnly,bool globalSource,
+        string intermediateControl) => VerifyJoinedSelfTree(storage,scope,globalIntermediate:true,scalarOnly,globalSource,
+        storedIntermediate:true,intermediateControl:intermediateControl);
+
+    /// <summary>只有常量范围的共享中间页也须在生成宿主重建固定联接。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public Task Tree_join_reloads_a_fixed_stored_intermediate(int storage) => VerifyJoinedSelfTree(storage,"global",
+        globalIntermediate:true,scalarOnly:false,globalSource:false,storedIntermediate:true,fixedIntermediate:true);
+
+    private static async Task VerifyJoinedSelfTree(int storage,string scope,bool globalIntermediate,bool scalarOnly,bool globalSource,
+        bool storedIntermediate=false,string intermediateControl="List",bool fixedIntermediate=false)
     {
         const string projectNamespace = "Example.JoinedTree";
         var output = scalarOnly ? "source_status" : "source_label";
@@ -143,18 +167,36 @@ public sealed class NonRedundantSelfTreeTests
         catalog.ConfigPageColumns.Add(new() { Id = "40144", ConfigPageId = "401", ConfigColumnId = "44", IsShow = 1, IsEdit = 0,
             Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
         PublishJoinedTreeDictionary(catalog, scope);
+        if(fixedIntermediate)
+        {
+            catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql="status=1";
+            catalog.ConfigPages.Single(page=>page.Id=="401").WhereSql="";
+        }
         if (globalIntermediate)
         {
             if(scope=="project")RedundantMultiNameCacheTests.Published(catalog);
-            catalog.ConfigTables.Single(table => table.Id == "2").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            var intermediate=catalog.ConfigTables.Single(table => table.Id == "2");
+            intermediate.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
             var relation = catalog.ConfigColumns.Single(column => column.Id == "43");
-            relation.ControlKind = "List";
+            relation.ControlKind = intermediateControl;
             relation.ControlDetail = "{\"tableId\":\"2\",\"pageId\":\"201\",\"nameField\":\"name\"}";
             catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == (scalarOnly ? "25" : "26")).IsShow = 1;
             if (scope == "global")
             {
                 catalog.ConfigColumns.RemoveAll(column => column.Id == "23");
                 catalog.ConfigPages.Single(page => page.Id == "201").WhereSql = "";
+            }
+            if(storedIntermediate)
+            {
+                intermediate.IsRongyu=1;
+                catalog.ConfigColumns.Add(new(){Id="28",ConfigTableId=intermediate.Id,ColumnName="store_id",LogicalType="int64"});
+                var dictionary=catalog.ConfigPages.Single(page=>page.Id=="201");
+                var ownerScope=fixedIntermediate?"store_id=1":"store_id=@current_store_id";
+                dictionary.WhereSql=string.Join(" AND ",new[]{dictionary.WhereSql,ownerScope}.Where(term=>term.Length>0));
+                if(intermediateControl=="SelectPage")dictionary.Extra["type"]=JsonSerializer.SerializeToElement(1);
+                if(!scalarOnly)
+                    catalog.ConfigPages.Add(new(){Id="202",ConfigTableId=intermediate.Id,YzProjectId=dictionary.YzProjectId,
+                        YzAdminTypeId=dictionary.YzAdminTypeId,WhereSql=dictionary.WhereSql});
             }
             catalog.ConfigPageColumns.Add(new() { Id = "40143", ConfigPageId = "401", ConfigColumnId = "43", IsShow = 1, IsEdit = 0 });
         }
@@ -163,11 +205,11 @@ public sealed class NonRedundantSelfTreeTests
             catalog.ConfigTables.Single(table=>table.Id=="4").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
             if(scope=="global")catalog.ConfigColumns.RemoveAll(column=>column.Id=="42");
             else catalog.ConfigPages.Single(page=>page.Id=="401").WhereSql+=" AND yz_project_id=@current_yz_project_id";
-            if(storage==1)
-                catalog.ConfigColumns.Add(new() { Id="46",ConfigTableId="4",ColumnName="source_name",LogicalType="string",
+        }
+        if(storage==1&&(globalSource||storedIntermediate))
+            catalog.ConfigColumns.Add(new() { Id="46",ConfigTableId="4",ColumnName="source_name",LogicalType="string",
                     Extra=new() { ["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
                         ["columnFullName"]=JsonSerializer.SerializeToElement("source.name") } });
-        }
         if (scope != "project" || globalIntermediate) new FrontendPackager().Validate(catalog);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-joined-tree");
@@ -181,11 +223,14 @@ public sealed class NonRedundantSelfTreeTests
                 var service = assembly.GetType(projectNamespace + ".Generated.Services.JoinedTreeConsumerService", true)!;
                 var plan = (NonRedundantReadPlan)service.GetField("ReadPlan401", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
                 Assert.Equal(outputType, plan.OutputTypes[output]);
-                Assert.True(plan.RequiresAccount);
+                Assert.Equal(!fixedIntermediate,plan.RequiresAccount);
                 plan.RequireScalarLabelOrigin(output);
                 var generated = await File.ReadAllTextAsync(Path.Combine(directory, "generated/Services/JoinedTreeConsumerService.g.cs"));
-                Assert.Contains("ReadPlan401.BindAccount(actor)", generated);
-                Assert.Contains("ExportReadPlan401.BindAccount(actor)", generated);
+                if(!fixedIntermediate)
+                {
+                    Assert.Contains("ReadPlan401.BindAccount(actor)", generated);
+                    Assert.Contains("ExportReadPlan401.BindAccount(actor)", generated);
+                }
             }
             else
             {

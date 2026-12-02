@@ -827,8 +827,16 @@ public static partial class MySqlNonRedundantReadCompiler
                 }
                 foreach(var tree in columns[table.Id].Values.Where(item=>item.ControlKind=="CascadeTree"&&item.ColumnName.EndsWith("_id",StringComparison.Ordinal)))
                 {
-                    if(table.IsRongyu!=0||!name.Equals(tree.ColumnName[..^3]+"_name",StringComparison.OrdinalIgnoreCase))continue;
+                    if(!name.Equals(tree.ColumnName[..^3]+"_name",StringComparison.OrdinalIgnoreCase))continue;
+                    if(table.IsRongyu!=0&&(table.IsRongyu!=1||alias==rootAlias||!GlobalCrossTableTarget.Declared(table)||
+                        refreshFields is null&&!IsGlobalTreeBusinessRead()))continue;
                     var definition=Definition(tree);if(Value(definition,"sourceMode")!="selfTree")continue;
+                    if(table.IsRongyu!=0)
+                    {
+                        if(column is {LogicalType:"string",IsVirtualColumn:0}&&storage[table.Id].IsPhysical(column))
+                            return StoredIntermediateTreeLabel(table,alias,tree,column,singleCacheOwner,provedGlobalTreePath);
+                        continue;
+                    }
                     if (alias != rootAlias && !matching && !multiLabel &&
                         column is { LogicalType: "string", IsVirtualColumn: 0 } &&
                         !storage[table.Id].IsPhysical(column) && !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(name))
@@ -951,9 +959,10 @@ public static partial class MySqlNonRedundantReadCompiler
                             var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
                             var target=Target(relation,ownerAlias:currentAlias);
-                            if(refreshFields is not null&&currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
-                                (!GlobalCrossTableTarget.Declared(root)||globalTreeJoin)&&target.IsRongyu==0&&GlobalCrossTableTarget.Declared(target)&&
-                                UsesTreeIntermediate(target,path))
+                            var treeIntermediate=currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
+                                (!GlobalCrossTableTarget.Declared(root)||globalTreeJoin)&&GlobalCrossTableTarget.Declared(target)&&
+                                UsesTreeIntermediate(target,path);
+                            if(refreshFields is not null&&treeIntermediate)
                                 singleCacheOwner??=new CascadeCacheOwner(root,rootAlias,GlobalSingleSource:globalTreeJoin);
                             var globalTreeField=declaredRootPath&&path.Length==3&&step==1&&
                                 GlobalCrossTableTarget.Declared(current)&&IsSelfTreeControl(relation);
@@ -963,7 +972,8 @@ public static partial class MySqlNonRedundantReadCompiler
                                 if(!IsOrdinaryTreeScalar(storage[target.Id],target,Column(target,path[^1]),column))
                                     throw new NotSupportedException("经全局中间表联接的树字段须为同类型的普通物理标量。");
                             }
-                            var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner,globalTreeJoin||globalTreeField);
+                            var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner,globalTreeJoin||globalTreeField,
+                                treeIntermediate);
                             currentAlias=joined.Alias;
                             singleCacheOwner=joined.CacheOwner;
                             if(joined.Visibility is not null)(visibility??=new()).Add(joined.Visibility);
@@ -1171,7 +1181,7 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>同一路径复用别名，不同角色到同表和自关联分别命名。</summary>
-        private string Join(string ownerAlias,ColumnMetadata relation,TableMetadata target,string source,string sourceType,bool validatedCrossGlobal=false,bool ordinaryRelation=false,PageMetadata? cachePage=null,AccountScopedCrossCache? account=null,bool scopedCacheLink=false,string? targetKey=null,bool reverseAlternate=false,bool projectScopedCross=false)
+        private string Join(string ownerAlias,ColumnMetadata relation,TableMetadata target,string source,string sourceType,bool validatedCrossGlobal=false,bool ordinaryRelation=false,PageMetadata? cachePage=null,AccountScopedCrossCache? account=null,bool scopedCacheLink=false,string? targetKey=null,bool reverseAlternate=false,bool projectScopedCross=false,bool publishedTreeIntermediate=false)
         {
             // 逻辑层位可能引用唯一业务键，按已发布的实际列继续联接。
             var publishedKey=publishedJoinKeys.GetValueOrDefault(source);
@@ -1202,6 +1212,7 @@ public static partial class MySqlNonRedundantReadCompiler
             PageMetadata? publishedPage=cachePage;
             PageMetadata? crossNameTargetPage=null;
             PageMetadata? treeIntermediatePage=null;
+            var fixedTreeIntermediate=false;
             var scopedSingle=false;
             var scopedCrossTable=false;
             var scopedAccount=false;
@@ -1220,7 +1231,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 var proof=owner.IsRongyu==1?GlobalSingleRelationTarget.RequireCached(catalog,owner,relation,target):
                     actualPage is not null?GlobalSingleRelationTarget.Require(catalog,owner,relation,target,actualPage):
                     GlobalSingleRelationTarget.Require(catalog,owner,relation,target);
-                if(ordinaryRelation&&target.IsRongyu==0)treeIntermediatePage=proof.Page;
+                if(ordinaryRelation)treeIntermediatePage=proof.Page;
                 if(CrossNamePage(ownerAlias) is not null)
                     crossNameTargetPage=proof.Page;
                 scopedSingle=proof.ScopedLogicalPage;
@@ -1231,7 +1242,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 parentBinding=proof.SourceParent;
                 // 已发布的项目或账号条件跟随该目录，不能切换到其它项目标识。
                 if(scopedAccount||scopedProject)scopedGlobalCrossTarget=true;
-                if(proof.UsesListPageScope||proof.UsesSelectionPageScope||proof.RequiresScopedPage||HasGlobalRowProject(target)||owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&
+                // 共享中间页只有常量筛选时，树联接仍须沿实际发布页执行范围。
+                fixedTreeIntermediate=publishedTreeIntermediate&&proof.FixedPhysicalConstantPage;
+                if(fixedTreeIntermediate||proof.UsesListPageScope||proof.UsesSelectionPageScope||proof.RequiresScopedPage||HasGlobalRowProject(target)||owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&
                     columns[owner.Id].ContainsKey("yz_project_id"))publishedPage=proof.Page;
                 // 冗余字典不走非冗余子计划，物理常量直接留在这段联接的可见性条件中。
                 if(AllowsStoredExactCheckbox&&actualPage is not null&&target.IsRongyu==1&&!string.IsNullOrWhiteSpace(proof.Page.WhereSql))
@@ -1245,7 +1258,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var exactTextKey = sourceType == "string" && (refreshFields is not null || global || reverseAlternate || publishedKey is not null);
             aggregateJoinsPreserveCardinality &= sourceType is "int64" or "int32" || exactTextKey;
             var path=ownerAlias+":"+relation.Id+(cachePage is null?"":":"+cachePage.Id)+(account is null?"":":account:"+account.PageId)+
-                (scopedCacheLink?":scoped-cache:"+output:"")+(targetKey is null?"":":key:"+targetKey);
+                (scopedCacheLink?":scoped-cache:"+output:"")+(targetKey is null?"":":key:"+targetKey)+
+                (fixedTreeIntermediate?":fixed-tree-page:"+publishedPage!.Id:"");
             var directSave=refreshFields is not null&&ordinaryRelation&&ownerAlias==rootAlias&&storage[root.Id].IsPhysical(relation)&&source==ownerAlias+"."+Q(relation.ColumnName);
             if(aliases.TryGetValue(path,out var existing))
             {

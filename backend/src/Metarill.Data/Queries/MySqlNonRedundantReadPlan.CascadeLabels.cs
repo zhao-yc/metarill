@@ -101,7 +101,10 @@ public static partial class MySqlNonRedundantReadCompiler
                 column.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
                 tables.TryGetValue(column.ConfigTableId,out var owner)&&
                 (!GlobalCrossTableTarget.Declared(owner)||nonRedundantTables.Contains(owner.Id))).ToArray();
-        if (controls.Length == 0) return;
+        var storedControls=catalog.ConfigColumns.Where(column=>column.ControlKind=="CascadeTree"&&
+            column.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&tables.TryGetValue(column.ConfigTableId,out var owner)&&
+            owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)).ToArray();
+        if (controls.Length == 0&&storedControls.Length==0) return;
 
         var paths = catalog.ConfigColumns.Where(column => tables.ContainsKey(column.ConfigTableId) && CrossFlag(column, "isJoinColumn"))
             .Select(column => (Column: column, Segments: Text(column, "columnFullName").Split('.')))
@@ -110,12 +113,13 @@ public static partial class MySqlNonRedundantReadCompiler
         // 多段路径可以只借用级联 ID 作为中间键，实际输出是下一个表的任意单值字段。
         static string ForeignName(string segment) => segment.EndsWith("_id", StringComparison.Ordinal) ? segment : segment + "_id";
         var foreignKeys = paths.SelectMany(item => item.Segments[..^1]).Select(ForeignName).Distinct(StringComparer.Ordinal)
-            .Where(field => controls.Any(control => control.ColumnName==field||CrossTableStorageColumns.ContainsPathField(control, field)))
+            .Where(field => controls.Any(control => control.ColumnName==field||CrossTableStorageColumns.ContainsPathField(control, field))||
+                storedControls.Any(control=>control.ColumnName==field))
             .ToHashSet(StringComparer.Ordinal);
         var candidates = paths.Where(item => item.Segments[..^1].Any(segment => foreignKeys.Contains(ForeignName(segment))))
             .Select(item => item.Column).ToHashSet();
         var names = controls.Where(column=>nonRedundantTables.Contains(column.ConfigTableId))
-            .Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
+            .Concat(storedControls).Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
         names.UnionWith(links.Select(group => group.Key).Where(field =>
             controls.Any(control => CrossTableStorageColumns.ContainsPathField(control, field))));
         names.UnionWith(candidates.Select(column => column.ColumnName));
