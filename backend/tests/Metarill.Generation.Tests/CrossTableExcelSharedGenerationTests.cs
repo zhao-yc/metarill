@@ -2055,7 +2055,10 @@ internal sealed class SharedExcelReadTransport:IDisposable
             var term=terms[0];
             var accepts=LookupFilter(term.Groups[1].Value,parameters[term.Groups[2].Value]);
             var status=type.GetProperty("Status")!;
-            return row=>Convert.ToInt32(status.GetValue(row),CultureInfo.InvariantCulture)==1&&accepts(row);
+            var stores=Regex.Matches(sql,@"`store_id`\s*=\s*@([A-Za-z0-9_]+)").Cast<Match>().ToArray();
+            Assert.Equal(actor.StoreId.HasValue?1:0,stores.Length);
+            var owned=stores.Length==0?(Func<object,bool>)(_=>true):StoreFilter(parameters[stores[0].Groups[1].Value]);
+            return row=>Convert.ToInt32(status.GetValue(row),CultureInfo.InvariantCulture)==1&&accepts(row)&&owned(row);
         }
         // 仅处理本测试明确声明的物理精确范围列，检查参数绑定和真实字段读值。
         const string exactPattern=@"^\x60scope_key\x60 IN \((@[A-Za-z0-9_]+(?:,@[A-Za-z0-9_]+)*)\)$";
@@ -2069,7 +2072,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
             var property=type.GetProperty("ScopeKey")!;
             return row=>accepted.Contains(property.GetValue(row));
         }
-        const string comparison=@"\x60(status|code|amount|dealer_id|record_dealer_id|dict_active|lookup_name)\x60\s*(>=|=|LIKE)\s*@([A-Za-z0-9_]+)";
+        const string comparison=@"\x60(status|code|amount|dealer_id|record_dealer_id|dict_active|lookup_name|store_id)\x60\s*(>=|=|LIKE)\s*@([A-Za-z0-9_]+)";
         var matches=Regex.Matches(sql,comparison).Cast<Match>().ToArray();var structure=Regex.Replace(Regex.Replace(sql,comparison,"#"),@"\s+","");
         Assert.Matches(@"^\(*#\)*(?:AND\(*#\)*)*$",structure);
         var balance=0;foreach(var value in structure){if(value=='(')balance++;if(value==')')balance--;Assert.True(balance>=0,"固定SQL括号次序无效。");}Assert.Equal(0,balance);
@@ -2094,7 +2097,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
         else if(fields.Contains("lookup_name"))
         {
             Assert.Equal("CachedGlobal",type.Name);
-            Assert.Equal(new[]{"lookup_name","status"},fields);
+            Assert.Equal(actor.StoreId.HasValue?new[]{"lookup_name","status","store_id"}:new[]{"lookup_name","status"},fields);
         }
         else if(matches.Length!=1)
         {
@@ -2112,6 +2115,13 @@ internal sealed class SharedExcelReadTransport:IDisposable
                 Reads.Add("scope:"+field);
                 continue;
             }
+            if(field=="store_id")
+            {
+                Assert.Equal("=",operation);
+                tests.Add(StoreFilter(expected));
+                Reads.Add("scope:"+field);
+                continue;
+            }
             var property=type.GetProperty(GenerationModel.Pascal(field))??throw new InvalidOperationException("固定条件属性缺失。");
             Assert.Equal(field=="amount"?">=":"=",operation);
             if(field=="code")Assert.Equal("e",Assert.IsType<string>(expected));
@@ -2123,6 +2133,15 @@ internal sealed class SharedExcelReadTransport:IDisposable
             Reads.Add("scope:"+field);
         }
         return row=>tests.All(test=>test(row));
+
+        // 合成字典范围必须绑定真实账号的 bigint，另一门店的同名行不能入选。
+        Func<object,bool> StoreFilter(object? expected)
+        {
+            var key=Assert.IsType<long>(expected);
+            Assert.Equal(actor.StoreId,key);
+            var store=type.GetProperty("StoreId")!;
+            return row=>store.GetValue(row) is long value&&value==key;
+        }
 
         // 只解释当前字典模型的两种合成阈值，避免测试替身吞掉未知条件。
         Func<object,bool> LookupFilter(string operation,object? expected)

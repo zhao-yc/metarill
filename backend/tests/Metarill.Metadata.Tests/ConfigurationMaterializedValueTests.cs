@@ -335,8 +335,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1,"decimal",false,true,true,true,false,true)]
     [InlineData(0,"decimal",false,true,true,true,true,true)]
     [InlineData(1,"decimal",false,true,true,false,true,true)]
+    [InlineData(0,"decimal",false,true,true,true,true,true,true)]
+    [InlineData(1,"decimal",false,true,true,false,true,true,true)]
     public async Task Cascade_list_configuration_resolves_the_stored_label_source(int redundant,string kind,bool viaPage,bool repeatFilter=false,
-        bool storedLabel=true,bool global=false,bool derived=false,bool nameFilter=false)
+        bool storedLabel=true,bool global=false,bool derived=false,bool nameFilter=false,bool accountFilter=false)
     {
         using var f=new Fixture();
         AddCascadeRootDictionary(f);
@@ -395,13 +397,18 @@ public sealed partial class ConfigurationMaterializedValueTests
                 }
                 f.Add("config_column",filter);
             }
-            f.Get("config_page",32)["where_sql"]=conditionField+"=1";
-            detail=$$"""{"tableId":"11","pageId":"32","nameField":"lookup_caption","whereSql":"{{conditionField}} = 1"}""";
+            var account=accountFilter?" AND store_id=@current_store_id":"";
+            if(accountFilter)
+                f.Add("config_column",Row(("id",77L),("yz_project_id",1L),("config_table_id",11L),
+                    ("column_name","store_id"),("logical_type","int64")));
+            f.Get("config_page",32)["where_sql"]=conditionField+"=1"+account;
+            detail=$$"""{"tableId":"11","pageId":"32","nameField":"lookup_caption","whereSql":"{{conditionField}} = 1{{account}}"}""";
         }
         await Save("config_column",21,new() { ["control_kind"]="List",["control_detail"]=detail });
         Assert.Equal(11L,f.Get("config_column",21)["link_config_table_id"]);
         Assert.Equal(detail,f.Get("config_column",21)["control_detail"]);
-        var overlay=repeatFilter?$$"""{"orderBy":"lookup_caption DESC","whereSql":"(`{{conditionField.ToUpperInvariant()}}`=1)"}""":
+        var accountOverlay=accountFilter?" AND (`STORE_ID` = @CURRENT_STORE_ID)":"";
+        var overlay=repeatFilter?$$"""{"orderBy":"lookup_caption DESC","whereSql":"(`{{conditionField.ToUpperInvariant()}}`=1){{accountOverlay}}"}""":
             """{"orderBy":"lookup_caption DESC"}""";
         await Save("config_page_column",41,new() { ["control_detail"]=overlay });
         Assert.Equal(overlay,f.Get("config_page_column",41)["control_detail"]);
@@ -411,6 +418,15 @@ public sealed partial class ConfigurationMaterializedValueTests
             await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",41,
                 new() { ["control_detail"]=$$"""{"whereSql":"{{conditionField}}=0"}""" }));
             Assert.Equal(valid,f.Snapshot());
+            if(accountFilter)
+            {
+                foreach(var invalid in new[]{"store_id=@current_dealer_id","store_id=1","store_id>=@current_store_id"})
+                {
+                    await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",41,
+                        new() { ["control_detail"]=$$"""{"whereSql":"{{invalid}}"}""" }));
+                    Assert.Equal(valid,f.Snapshot());
+                }
+            }
         }
         if(global||derived)
         {

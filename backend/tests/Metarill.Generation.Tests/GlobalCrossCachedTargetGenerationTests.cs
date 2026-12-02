@@ -51,7 +51,16 @@ public sealed class GlobalCrossCachedTargetGenerationTests
     public Task Shared_derived_dictionary_list_keeps_the_published_join_filter(int mode,bool shared,bool projectScoped)=>
         VerifySharedDictionary(mode,shared,derived:true,projectScoped:projectScoped,nameFilter:true);
 
-    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived,bool projectScoped=false,bool nameFilter=false)
+    /// <summary>共用下拉重复门店条件时，发布页仍以当前账号限定候选和 Excel。</summary>
+    [Theory]
+    [InlineData(0,false,true,false)]
+    [InlineData(1,true,false,false)]
+    [InlineData(0,false,true,true)]
+    [InlineData(1,true,true,true)]
+    public Task Shared_dictionary_list_keeps_the_published_account_filter(int mode,bool shared,bool derived,bool projectScoped)=>
+        VerifySharedDictionary(mode,shared,derived,projectScoped,nameFilter:true,accountFilter:true);
+
+    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived,bool projectScoped=false,bool nameFilter=false,bool accountFilter=false)
     {
         const string ns="Example.SharedGlobalDictionary";
         var catalog=shared?GlobalCrossCachedTargetFixture.CreateShared(mode,"string","int64",shorter:false):
@@ -77,10 +86,21 @@ public sealed class GlobalCrossCachedTargetGenerationTests
         }
         var fixedFilter=shared?"lookup_name >= 1200":"lookup_name LIKE '共享%'";
         if(nameFilter)catalog.ConfigPages.Single(page=>page.Id=="10").WhereSql+=" AND "+fixedFilter;
+        const string accountWhere="store_id=@current_store_id";
+        if(accountFilter)
+        {
+            foreach(var (tableId,pageId) in new[]{("1","10"),("3","30")})
+            {
+                catalog.ConfigColumns.Add(new(){Id=tableId+"66",ConfigTableId=tableId,YzProjectId="100",ColumnName="store_id",LogicalType="int64"});
+                var published=catalog.ConfigPages.Single(page=>page.Id==pageId);
+                published.WhereSql=string.Join(" AND ",new[]{published.WhereSql,accountWhere}.Where(value=>!string.IsNullOrWhiteSpace(value)));
+            }
+        }
+        var listWhere=(nameFilter?fixedFilter:"status=1")+(accountFilter?" AND "+accountWhere:"");
         var list=new ColumnMetadata { Id="340",ConfigTableId="3",YzProjectId="100",ColumnName=levelField,LogicalType="string",
             Name="共享字典下拉",ControlKind="List",LinkConfigTableId="1",
             ControlDetail=JsonSerializer.Serialize(new {tableId="1",table="cached_global",pageId="10",nameField="lookup_name",
-                whereSql=nameFilter?fixedFilter:"status=1"}) };
+                whereSql=listWhere}) };
         catalog.ConfigColumns.Add(list);
         catalog.ConfigPageColumns.Add(new(){Id="30_340",ConfigPageId="30",ConfigColumnId=list.Id,YzProjectId="100",IsShow=1,IsEdit=1});
 
@@ -107,23 +127,27 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             var service=assembly.GetType(ns+".Generated.Services.CrossConsumerService",true)!;
             Assert.NotNull(service.GetMethod("OptionsSelected30_340Async"));
             Assert.NotNull(service.GetMethod("CrossOptions30_334Async"));
-            var actor=new RuntimeActor(901,"全局级联下拉",false,"100","9");
+            var actor=new RuntimeActor(901,"全局级联下拉",false,"100","9") { StoreId=accountFilter?9007199254740993L:null };
             using var runtime=new SharedExcelReadTransport(assembly,ns,"CrossConsumer",pageId:"30",actor:actor,
                 authorization:new CrossDictionaryAuthorization(actor),mysqlDialect:true);
             var id=shared?21L:11L;
             var row=new Dictionary<string,object?> { ["Id"]=id,["LookupName"]=raw,["Status"]=1 };
+            if(accountFilter)row["StoreId"]=actor.StoreId;
             if(shared)
             {
                 row["CountryId"]=11L;
                 runtime.Add("CrossOtherA",new Dictionary<string,object?> { ["Id"]=11L,["Name"]="国甲",["YzProjectId"]=100L,["Status"]=1 });
             }
             runtime.Add("CachedGlobal",row);
-            runtime.Add("CachedGlobal",new Dictionary<string,object?>(row) { ["Id"]=91L,["Status"]=nameFilter?1:0,
-                ["LookupName"]=nameFilter?(shared?0m:"不匹配名称"):raw });
+            var denied=new Dictionary<string,object?>(row) { ["Id"]=91L,["Status"]=nameFilter?1:0,
+                ["LookupName"]=nameFilter&&!accountFilter?(shared?0m:"不匹配名称"):raw };
+            if(accountFilter)denied["StoreId"]=actor.StoreId+1;
+            runtime.Add("CachedGlobal",denied);
             long? selectedId=null;
-            if(derived||nameFilter)runtime.Transport.QueryRows=ReadDictionary;
-            var candidate=await runtime.CrossOptions("334",new CascadeTreeOptionsRequest { LevelKey=role,
-                SelectedPath=JsonSerializer.SerializeToElement(shared?new Dictionary<string,string> { ["countryId"]="11" }:new()) });
+            if(derived||nameFilter||accountFilter)runtime.Transport.QueryRows=ReadDictionary;
+            var request=new CascadeTreeOptionsRequest { LevelKey=role,
+                SelectedPath=JsonSerializer.SerializeToElement(shared?new Dictionary<string,string> { ["countryId"]="11" }:new()) };
+            var candidate=await runtime.CrossOptions("334",request);
             var expected=MultiValueLabel.Text(label.LogicalType,raw);
             Assert.Equal(expected,Assert.Single(candidate).Text);
             var imported=await runtime.Parse(new() { ["共享字典下拉"]=expected });
@@ -137,12 +161,28 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             var hidden=await Assert.ThrowsAsync<InvalidOperationException>(()=>
                 runtime.SelectedOptions("340",new RelationOptionsSelectedRequest { SelectedIds=["91"] }));
             Assert.Contains("不在当前可选范围",hidden.Message);
+            if(accountFilter)
+            {
+                var missing=actor with{StoreId=null};
+                using var noStore=new SharedExcelReadTransport(assembly,ns,"CrossConsumer",pageId:"30",actor:missing,
+                    authorization:new CrossDictionaryAuthorization(missing),mysqlDialect:true);
+                if(shared)noStore.Add("CrossOtherA",new Dictionary<string,object?> { ["Id"]=11L,["Name"]="国甲",["YzProjectId"]=100L,["Status"]=1 });
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>noStore.CrossOptions("334",request));
+            }
             if(mode==1)
             {
-                var bindings=RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model));
-                var binding=Assert.Single(bindings,item=>item.Source.Source.Id=="3"&&item.Foreign.Source.Id==list.Id);
-                Assert.Equal(role+"_name",binding.Cache.Source.ColumnName);
-                Assert.Equal(projectScoped?null:"10",binding.CrossTablePageId);
+                if(accountFilter)
+                {
+                    var maintenance=MixedRelationPropagationCompilation.ForModel(model);
+                    Assert.Contains(role+"_name",maintenance.MixedSourceColumns["cross_consumer"]);
+                }
+                else
+                {
+                    var bindings=RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model));
+                    var binding=Assert.Single(bindings,item=>item.Source.Source.Id=="3"&&item.Foreign.Source.Id==list.Id);
+                    Assert.Equal(role+"_name",binding.Cache.Source.ColumnName);
+                    Assert.Equal(projectScoped?null:"10",binding.CrossTablePageId);
+                }
                 var output=Path.Combine(root,"package");
                 new ApplicationPackager().Create(catalog,output,ns,NonRedundantApplicationFixture.Root());
                 foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);
@@ -168,6 +208,13 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                     var field=derived?"name":"lookup_name";
                     Assert.Single(System.Text.RegularExpressions.Regex.Matches(sql,$@"`{field}`(?:\s+END)?\s*{op}\s*@").Cast<System.Text.RegularExpressions.Match>());
                     Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()==(shared?"1200":"共享%"));
+                }
+                if(accountFilter)
+                {
+                    var account=Assert.Single(System.Text.RegularExpressions.Regex.Matches(sql,
+                        @"`store_id`\s*=\s*@([A-Za-z0-9_]+)").Cast<System.Text.RegularExpressions.Match>());
+                    Assert.Equal(actor.StoreId,Assert.IsType<long>(parameters.Cast<DbParameter>()
+                        .Single(parameter=>parameter.ParameterName.TrimStart('@')==account.Groups[1].Value).Value));
                 }
                 if(selectedId.HasValue)Assert.Contains(parameters.Cast<DbParameter>(),parameter=>Equals(selectedId.Value,parameter.Value));
                 var rows=new DataTable();
