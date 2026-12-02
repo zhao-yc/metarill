@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 const source = await readFile(new URL('../common/yzp_runtime/menuRuntime.js', import.meta.url), 'utf8')
-const { createMenuRuntime, menuBoolean, MENU_ID_QUERY } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
+const { collectMenuCountIds, createMenuRuntime, menuBoolean, MENU_ID_QUERY } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 
 /** 创建带结构化页面身份的菜单，测试不依赖平台自身表与业务入口。 */
 function leaf(id = '入口甲', { pageId = '页面甲', tableName = 'sample', route, count = false, endpoint, type = 'GENERATED_PAGE' } = {}) {
@@ -13,7 +13,7 @@ function leaf(id = '入口甲', { pageId = '页面甲', tableName = 'sample', ro
 }
 
 /** 模拟网络不保证取消有效，允许显式触发已经取消请求的迟到回调。 */
-function fixture({ concurrency = 2, requestOverride, navigateOverride } = {}) {
+function fixture({ concurrency = 2, countMode, requestOverride, navigateOverride } = {}) {
 	const calls = [], navigations = [], commits = [], observations = [], timers = new Map()
 	let context = { identity: '账号甲', projectId: '项目甲' }, authenticated = true, route = '', timerId = 0
 	const runtime = createMenuRuntime({
@@ -23,6 +23,7 @@ function fixture({ concurrency = 2, requestOverride, navigateOverride } = {}) {
 		commitPermissions: permissions => commits.push(permissions),
 		onChange: state => observations.push({ state, committed: commits.at(-1) }),
 		countConcurrency: concurrency,
+		countMode,
 		schedule(fn) { const id = ++timerId; timers.set(id, fn); return id },
 		cancelScheduled(id) { timers.delete(id) },
 		request(options) {
@@ -489,4 +490,91 @@ test('同步返回菜单和多个计数请求时，无递归队列卡死且数�
 	assert.equal(runtime.getState().menus.length, 50)
 	assert.ok(runtime.getState().menus.every(node => node.count === '7' && !node.countLoading))
 	runtime.dispose()
+})
+
+test('按需模式首屏没有计数，路由定位和手动展开只调度相应的一级组', () => {
+	const f = fixture({ countMode: 'expanded' })
+	const view = f.runtime.registerCountView()
+	const customer = leaf('修改档案', { count: true })
+	const member = leaf('会员', { pageId: '会员', count: true })
+	const orders = leaf('订单', { pageId: '订单', count: true })
+	const standalone = leaf('单入口', { pageId: '单入口', count: true })
+	f.runtime.load()
+	f.success(0, { code: 200, permissions: {}, menu: [
+		{ menu_id: '客户', children: [customer, { menu_id: '内层目录', children: [member] }] },
+		{ menu_id: '订单组', children: [orders] }, standalone
+	] })
+	const update = expanded => {
+		const { menus, activeMenuId } = f.runtime.getState()
+		view.update(collectMenuCountIds(menus, expanded, activeMenuId))
+		f.flush()
+	}
+	update({})
+	assert.equal(f.calls.length, 1)
+	f.runtime.syncRoute(customer.target.route)
+	update(Object.fromEntries(f.runtime.getState().expandedMenuIds.map(id => [id, true])))
+	assert.deepEqual(f.calls.slice(1).map(call => call.options.url), [customer.target.countEndpoint, member.target.countEndpoint])
+	f.success(1, { code: 200, data: 4 })
+	f.success(2, { code: 200, data: 6 })
+	update({ 订单组: true })
+	assert.equal(f.calls[3].options.url, orders.target.countEndpoint)
+	f.runtime.syncRoute(standalone.target.route)
+	update({})
+	assert.equal(f.calls[4].options.url, standalone.target.countEndpoint)
+})
+
+test('收起或卸载停止补发，多个宿主按接口共享在途结果和缓存', () => {
+	const f = fixture({ countMode: 'expanded', concurrency: 1 })
+	const desktop = f.runtime.registerCountView()
+	const mobile = f.runtime.registerCountView()
+	f.runtime.load()
+	f.menus([leaf('甲', { count: true }), leaf('同接口乙', { count: true }), leaf('排队', { pageId: '排队', count: true })])
+	desktop.update(['甲', '排队'])
+	mobile.update(['同接口乙'])
+	f.flush()
+	assert.equal(f.calls.length, 2)
+	desktop.update([])
+	mobile.release()
+	f.success(1, { code: 200, data: 7 })
+	assert.equal(f.calls.length, 2)
+	assert.equal(child(f.runtime.getState(), '同接口乙').count, '7')
+	desktop.update(['甲', '排队'])
+	f.flush()
+	assert.equal(f.calls.length, 3)
+	assert.match(f.calls[2].options.url, /排队\/count$/)
+})
+
+test('写入延后刷新收起范围，单项失败重试和切换身份均不扩大请求范围', () => {
+	const f = fixture({ countMode: 'expanded' })
+	const view = f.runtime.registerCountView()
+	f.runtime.load()
+	f.menus([leaf('甲', { count: true }), leaf('同表乙', { pageId: '乙', count: true })])
+	view.update(['甲', '同表乙'])
+	f.flush()
+	f.fail(1)
+	f.success(2, { code: 200, data: 8 })
+	f.runtime.retryCount('甲')
+	f.flush()
+	assert.equal(f.calls.length, 4)
+	assert.equal(f.calls[3].options.url, f.calls[1].options.url)
+	f.success(3, { code: 200, data: 9 })
+	view.update(['甲'])
+	f.runtime.invalidateCounts({ tableName: 'sample' })
+	f.flush()
+	assert.equal(f.calls.length, 5)
+	assert.equal(f.calls[4].options.url, f.calls[1].options.url)
+	view.update(['同表乙'])
+	f.flush()
+	assert.equal(f.calls[5].options.url, f.calls[2].options.url)
+	f.setContext({ identity: '账号乙' })
+	f.runtime.load()
+	f.success(4, { code: 200, data: 90 })
+	f.success(5, { code: 200, data: 80 })
+	f.menus([leaf('甲', { count: true })], {}, 6)
+	f.flush()
+	assert.equal(f.calls.length, 7)
+	assert.equal(child(f.runtime.getState(), '甲').count, undefined)
+	view.update(['甲'])
+	f.flush()
+	assert.equal(f.calls.length, 8)
 })

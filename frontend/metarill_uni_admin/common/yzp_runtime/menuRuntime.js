@@ -56,14 +56,39 @@ function pageNode(node) {
 	return node.nodeType !== 'DIRECTORY' && !(Array.isArray(node.children) && node.children.length)
 }
 
+/** 计数地址只信任当前菜单快照声明的页面目标。 */
+function countEndpoint(node) {
+	const endpoint = node.target && node.target.countEndpoint
+	return pageNode(node) && menuBoolean(node.isShowCount) && typeof endpoint === 'string' && /^\/(?!\/)/.test(endpoint)
+		? endpoint : ''
+}
+
+/** 展开一级目录时收集这一组的角标，独立一级页面在选中后查询。 */
+export function collectMenuCountIds(menus, expanded, activeMenuId) {
+	const ids = []
+	function collect(nodes) {
+		for (const node of nodes) {
+			if (countEndpoint(node)) ids.push(node.menu_id)
+			if (Array.isArray(node.children)) collect(node.children)
+		}
+	}
+	for (const node of menus) {
+		if (expanded[node.menu_id] && Array.isArray(node.children)) collect(node.children)
+		if (node.menu_id === activeMenuId && countEndpoint(node)) ids.push(node.menu_id)
+	}
+	return ids
+}
+
 /** 创建 V8 公共菜单状态机；宿主只需提供请求、身份上下文与导航适配。 */
 export function createMenuRuntime({ request, getContext = () => '', isAuthenticated = () => true,
 	getCurrentRoute = () => '', navigate, onChange, commitPermissions = () => {},
-	menuEndpoint = '/admin/sys/yz_manager/getMenu', countConcurrency = 3, countDebounceMs = 80,
+	menuEndpoint = '/admin/sys/yz_manager/getMenu', countConcurrency = 3, countDebounceMs = 80, countMode = 'eager',
 	schedule = setTimeout, cancelScheduled = clearTimeout } = {}) {
 	if (typeof request !== 'function') throw new TypeError('菜单运行时需要请求适配器')
 	const listeners = new Set(typeof onChange === 'function' ? [onChange] : [])
 	const concurrency = Math.max(1, Math.min(8, Math.floor(Number(countConcurrency) || 3)))
+	const countOnExpand = countMode === 'expanded'
+	const countViews = new Map()
 	let contextKey, generation = 0, menuPending = null, navigationPending = null, disposed = false
 	let baseMenus = [], nodes = new Map(), groups = new Map(), countTimer = null, pumping = false
 	let currentRoute = '', lastMenuId = ''
@@ -80,7 +105,7 @@ export function createMenuRuntime({ request, getContext = () => '', isAuthentica
 		return menus.map(node => {
 			const group = node.target && groups.get(node.target.countEndpoint)
 			return { ...node, target: node.target ? { ...node.target } : undefined,
-				...(group && menuBoolean(node.isShowCount) ? { count: group.count, countLoading: !!group.active || group.dirty, countError: group.error } : {}),
+				...(group && menuBoolean(node.isShowCount) ? { count: group.count, countLoading: !!group.active || group.dirty && canRequestCount(group), countError: group.error } : {}),
 				...(Array.isArray(node.children) ? { children: displayMenus(node.children) } : {}) }
 		})
 	}
@@ -106,6 +131,7 @@ export function createMenuRuntime({ request, getContext = () => '', isAuthentica
 		navigationPending = null
 		const counts = Array.from(groups.values()).map(group => group.active)
 		groups = new Map()
+		countViews.forEach(ids => ids.clear())
 		if (countTimer !== null) cancelScheduled(countTimer)
 		countTimer = null
 		abort(previous)
@@ -159,12 +185,40 @@ export function createMenuRuntime({ request, getContext = () => '', isAuthentica
 	/** 同一计数接口只请求一次，返回数量同时供多个菜单入口使用。 */
 	function buildCounts() {
 		nodes.forEach(({ node }) => {
-			const endpoint = node.target && node.target.countEndpoint
-			if (!pageNode(node) || !menuBoolean(node.isShowCount) || typeof endpoint !== 'string' || !/^\/(?!\/)/.test(endpoint)) return
-			if (!groups.has(endpoint)) groups.set(endpoint, { endpoint, targets: [], version: 1,
+			const endpoint = countEndpoint(node)
+			if (!endpoint) return
+			if (!groups.has(endpoint)) groups.set(endpoint, { endpoint, targets: [], menuIds: [], version: 1,
 				dirty: true, active: null, count: undefined, error: '' })
-			groups.get(endpoint).targets.push(node.target)
+			const group = groups.get(endpoint)
+			group.targets.push(node.target)
+			group.menuIds.push(node.menu_id)
 		})
+	}
+
+	/** 桌面和移动宿主共享队列，只要有一个宿主仍显示该组就允许查询。 */
+	function canRequestCount(group) {
+		if (!countOnExpand) return true
+		for (const ids of countViews.values()) {
+			if (group.menuIds.some(id => ids.has(id))) return true
+		}
+		return false
+	}
+
+	/** 收起或卸载只撤回调度范围；已经发出的请求可收尾并缓存结果。 */
+	function registerCountView() {
+		const key = Symbol()
+		countViews.set(key, new Set())
+		return {
+			update(menuIds) {
+				if (!countViews.has(key) || !ensureContext() || state.status !== 'ready') return
+				const previous = countViews.get(key)
+				const next = new Set(menuIds)
+				if (previous.size === next.size && [...next].every(id => previous.has(id))) return
+				countViews.set(key, next)
+				scheduleCounts()
+			},
+			release() { countViews.delete(key) }
+		}
 	}
 
 	/** 详情没有独立菜单时，使用明确的表身份关联对应入口。 */
@@ -316,7 +370,7 @@ export function createMenuRuntime({ request, getContext = () => '', isAuthentica
 		pumping = true
 		try {
 			while (Array.from(groups.values()).filter(group => group.active).length < concurrency) {
-				const next = Array.from(groups.values()).find(group => group.dirty && !group.active)
+				const next = Array.from(groups.values()).find(group => group.dirty && !group.active && canRequestCount(group))
 				if (!next) break
 				startCount(next)
 			}
@@ -326,7 +380,7 @@ export function createMenuRuntime({ request, getContext = () => '', isAuthentica
 
 	/** 集中防抖兼容旧的无参数刷新事件，同时合并同一轮多个写入通知。 */
 	function scheduleCounts() {
-		if (countTimer !== null || !Array.from(groups.values()).some(group => group.dirty)) return
+		if (countTimer !== null || !Array.from(groups.values()).some(group => group.dirty && canRequestCount(group))) return
 		countTimer = schedule(() => { countTimer = null; pumpCounts() }, Math.max(0, Number(countDebounceMs) || 0))
 	}
 
@@ -340,6 +394,17 @@ export function createMenuRuntime({ request, getContext = () => '', isAuthentica
 				group.dirty = true
 			}
 		})
+		scheduleCounts()
+	}
+
+	/** 角标重试精确到该菜单的接口，避免刷新同表的其他页面。 */
+	function retryCount(menuId) {
+		if (!ensureContext()) return
+		const entry = nodes.get(menuId)
+		const group = entry && groups.get(countEndpoint(entry.node))
+		if (!group || !group.error || !canRequestCount(group)) return
+		group.version++
+		group.dirty = true
 		scheduleCounts()
 	}
 
@@ -392,6 +457,9 @@ export function createMenuRuntime({ request, getContext = () => '', isAuthentica
 		syncRoute(route) { if (ensureContext()) publish(alignRoute(route)) },
 		navigateTo,
 		invalidateCounts,
+		countOnExpand,
+		registerCountView,
+		retryCount,
 		/** 返回最新公共快照，调用方不可修改内部任务和计数队列。 */
 		getState() { ensureContext(); return state },
 		/** 多个菜单视图共享一份运行时；取消订阅不销毁其他视图使用的实例。 */
@@ -407,6 +475,7 @@ export function createMenuRuntime({ request, getContext = () => '', isAuthentica
 			if (disposed) return
 			disposed = true
 			invalidateTasks()
+			countViews.clear()
 			listeners.clear()
 		}
 	}

@@ -52,6 +52,10 @@ public sealed partial class FrontendPackagerTests : IAsyncLifetime
         string Original(string path)=>File.ReadAllText(Path.Combine(SourceRoot(),"frontend/metarill_uni_admin",path)).Replace("\r\n","\n");
         string Result(string path)=>File.ReadAllText(Path.Combine(output,"frontend",path));
         foreach(var path in new[]{"App.vue","pages/main/left.vue","pages/main/menu.vue"})Assert.Equal(Original(path),Result(path));
+        // 新完整包的标准入口须和使用同一调度协议的原组件、运行时一并交付。
+        foreach (var path in new[] { "main.js", "components/yzp-menu/yzp-menu.vue", "common/yzp_runtime/menuRuntime.js", "common/yzp_runtime/menuRuntimeBridge.js" })
+            Assert.Equal(Original(path), Result(path));
+        Assert.Contains("installMenuRuntime(mixin => app.mixin(mixin), { countMode: 'expanded' })", Result("main.js"));
         Assert.Equal(Original("pages/main/my.vue").Replace("<uni-icons type=\"person-filled\" size=\"28\" color=\"#0ab3ad\" />","<image src=\"/static/images/avatar.png\"></image>"),Result("pages/main/my.vue"));
         foreach(var path in new[]{"pages/main/top.vue","pages/main/index.vue","pages/main/change_password.vue"})
         {

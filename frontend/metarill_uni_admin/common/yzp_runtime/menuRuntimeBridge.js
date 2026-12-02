@@ -48,9 +48,10 @@ export function currentMenuRoute() {
 }
 
 /** 单例桥接只管理公共导航；客户端上下文用于隔离请求，授权仍由服务端判断。 */
-export function getMenuRuntime() {
+export function getMenuRuntime(countMode) {
 	if (bridge) return bridge
 	bridge = createMenuRuntime({
+		countMode,
 		request: options => yzp.request(options),
 		isAuthenticated: () => yzp.checkLogin(),
 		getContext: () => ({ loginStateId: uni.getStorageSync('loginStateId'),
@@ -63,10 +64,10 @@ export function getMenuRuntime() {
 }
 
 /** 应用启动时注册一次；页面或左右窗口反复挂载不会重复监听和请求。 */
-export function installMenuRuntime(registerMixin) {
+export function installMenuRuntime(registerMixin, { countMode } = {}) {
 	if (installMenuRuntime.installed) return
 	installMenuRuntime.installed = true
-	const runtime = getMenuRuntime()
+	const runtime = getMenuRuntime(countMode)
 	const reload = () => runtime.load({ force: true })
 	const syncRoute = () => runtime.syncRoute(currentMenuRoute())
 	uni.$on('onLoginLoadMenu', reload)

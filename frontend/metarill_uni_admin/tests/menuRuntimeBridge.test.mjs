@@ -78,3 +78,13 @@ test('tabBar 不能静默丢弃业务参数，失败后保持当前页面', () =
 	assert.equal(f.navigations.length, 1)
 	assert.match(failures[0].errMsg, /不支持入口参数/)
 })
+
+test('标准入口可启用按需角标，未指定模式的手写宿主仍沿用旧方式', () => {
+	const original = fixture(), expanded = fixture()
+	original.installMenuRuntime(() => {})
+	expanded.installMenuRuntime(() => {}, { countMode: 'expanded' })
+	assert.equal(original.getMenuRuntime().countOnExpand, false)
+	assert.equal(expanded.getMenuRuntime().countOnExpand, true)
+	original.getMenuRuntime().dispose()
+	expanded.getMenuRuntime().dispose()
+})

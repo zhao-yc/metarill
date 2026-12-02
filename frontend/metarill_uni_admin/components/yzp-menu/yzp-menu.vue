@@ -23,6 +23,7 @@
 
 <script>
 import { getMenuRuntime } from '@/common/yzp_runtime/menuRuntimeBridge'
+import { collectMenuCountIds } from '@/common/yzp_runtime/menuRuntime'
 
 export default {
 	name: 'YzpMenu',
@@ -30,6 +31,9 @@ export default {
 		return { state: { menus: [], status: 'idle', expandedMenuIds: [] }, expanded: {}, unsubscribe: null, lastActive: '' }
 	},
 	computed: {
+		countMenuIds() {
+			return this.state.status === 'ready' ? collectMenuCountIds(this.state.menus, this.expanded, this.state.activeMenuId) : []
+		},
 		/** 将展开节点摊平成展示行，任意合法层级使用同一套交互。 */
 		rows() {
 			const rows = []
@@ -42,15 +46,19 @@ export default {
 			return rows
 		}
 	},
+	watch: {
+		countMenuIds(ids) { if (this.countView) this.countView.update(ids) }
+	},
 	mounted() {
 		const runtime = getMenuRuntime()
+		if (runtime.countOnExpand) this.countView = runtime.registerCountView()
 		this.unsubscribe = runtime.subscribe(state => {
 			if (state.status === 'idle' || state.status === 'loading') this.expanded = {}
-			if (state.activeMenuId !== this.lastActive || this.state.menus !== state.menus && !Object.keys(this.expanded).length) {
+			if (state.status === 'ready' && (this.state.status !== 'ready' || state.activeMenuId !== this.lastActive)) {
 				const expanded = { ...this.expanded }
 				state.expandedMenuIds.forEach(id => { expanded[id] = true })
-				// 初次进入时展开顶层，空目录仍可见，当前路由的父级总是自动展开。
-				if (!Object.keys(expanded).length) state.menus.forEach(node => { expanded[node.menu_id] = true })
+				// 按需模式只自动展开当前路由的父级，兼容模式保持原有的首屏展开方式。
+				if (!runtime.countOnExpand && !Object.keys(expanded).length) state.menus.forEach(node => { expanded[node.menu_id] = true })
 				this.expanded = expanded
 			}
 			this.lastActive = state.activeMenuId
@@ -61,15 +69,20 @@ export default {
 	beforeUnmount() { this.release() },
 	beforeDestroy() { this.release() },
 	methods: {
-		/** 组件卸载只释放自己的订阅，其他菜单窗口继续共享请求状态。 */
-		release() { if (this.unsubscribe) this.unsubscribe(); this.unsubscribe = null },
+		/** 组件卸载撤回自身的请求范围，其他菜单窗口仍可使用同一队列。 */
+		release() {
+			if (this.unsubscribe) this.unsubscribe()
+			if (this.countView) this.countView.release()
+			this.unsubscribe = null
+			this.countView = null
+		},
 		/** 目录展开与实际页面选中分开处理，跳转失败不会提前改变高亮。 */
 		select(row) {
 			if (row.directory) this.expanded = { ...this.expanded, [row.node.menu_id]: !this.expanded[row.node.menu_id] }
 			else getMenuRuntime().navigateTo(row.node.menu_id)
 		},
 		retry() { getMenuRuntime().retry() },
-		retryCount(node) { getMenuRuntime().invalidateCounts(node.target) }
+		retryCount(node) { getMenuRuntime().retryCount(node.menu_id) }
 	}
 }
 </script>

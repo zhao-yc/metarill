@@ -55,7 +55,7 @@ import Vue from 'vue'
 
 Vue.config.productionTip = false
 installGlobalProperties(Vue.prototype)
-installMenuRuntime(mixin => Vue.mixin(mixin))
+installMenuRuntime(mixin => Vue.mixin(mixin), { countMode: 'expanded' })
 
 // #ifdef H5
 setupH5DocumentTitleSync((mixin) => {
@@ -77,7 +77,7 @@ import {
 export function createApp() {
 	const app = createSSRApp(App)
 	installGlobalProperties(app.config.globalProperties)
-	installMenuRuntime(mixin => app.mixin(mixin))
+	installMenuRuntime(mixin => app.mixin(mixin), { countMode: 'expanded' })
 	// #ifdef H5
 	setupH5DocumentTitleSync((mixin) => {
 		app.mixin(mixin)
