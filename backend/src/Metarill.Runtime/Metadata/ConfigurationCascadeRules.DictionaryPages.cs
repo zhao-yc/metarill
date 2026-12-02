@@ -61,7 +61,10 @@ internal static partial class ConfigurationCascadeRules
         changedPage.WhereSql = condition;
         var updated = WithPages(previous, previous.ConfigPages.Select(page => page.Id == changedPage.Id ? changedPage : page));
         if (checkTree && TreeCacheConflicts(previous, updated, changedPage).FirstOrDefault() is { Cascade: { } field, Dictionary: var dictionary })
-            throw TreeCacheOwnershipError(field, dictionary, addsProjectScope);
+        {
+            var dependentPage = changedPage.ConfigTableId != field.ConfigTableId && changedPage.Id != dictionary.Id ? changedPage.Id : null;
+            throw TreeCacheOwnershipError(field, dictionary, addsProjectScope, dependentPage);
+        }
         if (lists.Count > 0)
             await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
                 (cascade, overlay) => Task.FromResult(Conflict(cascade, overlay)), token, requireActivePageOwner: true);
@@ -115,13 +118,12 @@ internal static partial class ConfigurationCascadeRules
         var original = previous.ConfigPages.FirstOrDefault(page => page.ConfigTableId == source.Id);
         if (original is null) return null;
         var conflicts = TreeCacheConflicts(previous, current, created, sourceOnly: true)
-            .Where(issue => ConditionVariables(issue.Dictionary.WhereSql).Any(AccountConditionVariables.IsSupported)).ToArray();
+            .Where(issue => issue.AccountVariables.Count > 0).ToArray();
         if (conflicts.Length == 0) return null;
         if (!fromTable) throw TreeCacheOwnershipError(conflicts[0].Cascade, conflicts[0].Dictionary);
 
         // 原页面各有自己的常量条件，新页只继承使表级名称副本成立的同一组物理账号等值。
-        var required = conflicts.SelectMany(issue => FixedConditionPlan.ReadVariableReferences(issue.Dictionary.WhereSql))
-            .Where(AccountConditionVariables.IsSupported).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var required = conflicts.SelectMany(issue => issue.AccountVariables).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var columns = MetadataStoragePolicy.ForTable(previous, source).PhysicalColumns.Select(column => column.ColumnName).ToArray();
         var accountTerms = FixedConditionPlan.Compile(original.WhereSql, columns).Terms.Where(term =>
             term.Comparison == FixedConditionComparison.Equal && term.Values.Count == 1 &&
@@ -152,20 +154,27 @@ internal static partial class ConfigurationCascadeRules
             (await store.ReadForUpdateAsync(table, scope, token)).Select(MetadataRepository.DecodeRow<T>).ToList();
     }
 
-    /// <summary>比较同一目录的页面集合，表及字段元数据继续引用同一已核对对象。</summary>
-    private static MetadataCatalog WithPages(MetadataCatalog catalog, IEnumerable<PageMetadata> pages) => new()
+    /// <summary>复制页面时字段可能先于校验写入，旧目录只保留原有页面及其字段投影。</summary>
+    private static MetadataCatalog WithPages(MetadataCatalog catalog, IEnumerable<PageMetadata> pages)
     {
-        YzProjectId = catalog.YzProjectId, ConfigTables = catalog.ConfigTables, ConfigColumns = catalog.ConfigColumns,
-        ConfigPageColumns = catalog.ConfigPageColumns, YzAdminTypes = catalog.YzAdminTypes, ConfigPages = pages.ToList(),
-        ConfigIndexes = catalog.ConfigIndexes, ConfigIndexColumns = catalog.ConfigIndexColumns
-    };
+        var selected = pages.ToList();
+        var ids = selected.Select(page => page.Id).ToHashSet(StringComparer.Ordinal);
+        return new()
+        {
+            YzProjectId = catalog.YzProjectId, ConfigTables = catalog.ConfigTables, ConfigColumns = catalog.ConfigColumns,
+            ConfigPageColumns = catalog.ConfigPageColumns.Where(field => ids.Contains(field.ConfigPageId)).ToList(),
+            YzAdminTypes = catalog.YzAdminTypes, ConfigPages = selected,
+            ConfigIndexes = catalog.ConfigIndexes, ConfigIndexColumns = catalog.ConfigIndexColumns
+        };
+    }
 
     /// <summary>提示可以定位到受影响的来源字段和字典页。</summary>
-    private static BusinessRuleException TreeCacheOwnershipError(ColumnMetadata field, PageMetadata dictionary, bool addsProjectScope = false) =>
-        new($"字段 {field.ColumnName} 正在使用自树候选页 {dictionary.Id} 的{(addsProjectScope ? "项目归属或账号归属" : "账号归属")}，请先调整来源页与字典页的数据条件。");
+    private static BusinessRuleException TreeCacheOwnershipError(ColumnMetadata field, PageMetadata dictionary,
+        bool addsProjectScope = false, string? dependentPage = null) =>
+        new($"字段 {field.ColumnName} 正在使用自树候选页 {dictionary.Id}{(dependentPage is null ? "" : $"（关联字典页 {dependentPage}）")} 的{(addsProjectScope ? "项目归属或账号归属" : "账号归属")}，请先调整来源页与字典页的数据条件。");
 
     /// <summary>修改来源或字典页后，检查已发布自树缓存仍能从来源行确定归属。</summary>
-    private static IEnumerable<(ColumnMetadata Cascade, PageMetadata Dictionary)> TreeCacheConflicts(
+    private static IEnumerable<(ColumnMetadata Cascade, PageMetadata Dictionary, IReadOnlySet<string> AccountVariables)> TreeCacheConflicts(
         MetadataCatalog previous, MetadataCatalog updated, PageMetadata changedPage, bool sourceOnly = false)
     {
         foreach (var cascade in previous.ConfigColumns.Where(column => column.ControlKind == "CascadeTree" &&
@@ -174,31 +183,35 @@ internal static partial class ConfigurationCascadeRules
             if (ReadTargetNodes(cascade.ControlDetail, cascade) is not { CrossTable: false } parsed ||
                 previous.ConfigTables.SingleOrDefault(table => table.Id == cascade.ConfigTableId) is not { IsRongyu: 1 } source ||
                 !previous.ConfigPages.Any(page => page.ConfigTableId == source.Id) ||
-                previous.ConfigTables.SingleOrDefault(table => table.TableName == StringValue(parsed.Nodes[0], "table")) is not { } target ||
-                changedPage.ConfigTableId != source.Id && changedPage.ConfigTableId != target.Id) continue;
+                previous.ConfigTables.SingleOrDefault(table => table.TableName == StringValue(parsed.Nodes[0], "table")) is not { } target) continue;
 
             var node = parsed.Nodes[0];
             var nameField = StringValue(node, "nameField");
             var name = previous.ConfigColumns.SingleOrDefault(column => column.ConfigTableId == target.Id &&
                 column.ColumnName == (string.IsNullOrWhiteSpace(nameField) ? "name" : nameField));
             if (name is null || StringValue(node, "parentField") is not { Length: > 0 } parent) continue;
-            var original = CanMaintain(previous);
-            if (original is null || changedPage.ConfigTableId != source.Id && original.Id != changedPage.Id ||
-                CanMaintain(updated) is not null) continue;
-            yield return (cascade, original);
+            var direct = changedPage.ConfigTableId == source.Id || changedPage.ConfigTableId == target.Id;
+            if (CanMaintain(previous) is not { } original) continue;
+            if (changedPage.ConfigTableId != source.Id && original.Page.Id != changedPage.Id &&
+                !original.Dependencies.Contains(changedPage.Id)) continue;
+            if (CanMaintain(updated) is not null) continue;
+            var accountVariables = previous.ConfigPages.Where(page => page.Id == original.Page.Id || original.Dependencies.Contains(page.Id))
+                .SelectMany(page => ConditionVariables(page.WhereSql)).Where(AccountConditionVariables.IsSupported)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            yield return (cascade, original.Page, accountVariables);
 
-            PageMetadata? CanMaintain(MetadataCatalog catalog)
+            (PageMetadata Page, IReadOnlySet<string> Dependencies)? CanMaintain(MetadataCatalog catalog)
             {
                 try
                 {
                     var page = CrossTableStorageColumns.DictionaryListPage(catalog, target, name, parent);
-                    if (page is null) return null;
+                    if (page is null || !direct && !SelfTreeCache.HasScopedPage(catalog, page.Id)) return null;
                     var retainPage = GlobalCrossTableTarget.Declared(target) || GlobalCrossTableTarget.Declared(source) ||
                         CascadeTreeStorageColumns.DeclaresAlternateNodeKey(cascade) || SelfTreeCache.IsPublishedStoredName(catalog, target, name) ||
                         !MetadataStoragePolicy.ForTable(catalog, target).IsPhysical(name) ||
                         SelfTreeCache.UsesWholePath(catalog, source, page.Id, name.Id);
-                    _ = SelfTreeCache.Compile(catalog, source.Id, cascade.Id, retainPage ? page.Id : null);
-                    return page;
+                    var proof = SelfTreeCache.Compile(catalog, source.Id, cascade.Id, retainPage ? page.Id : null);
+                    return (page, SelfTreeCache.CompileNestedConditionPages(catalog, proof));
                 }
                 catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
                 {

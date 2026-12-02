@@ -11,6 +11,7 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Data.Relations;
 using Metarill.Runtime.Compatibility;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
@@ -3040,6 +3041,68 @@ public sealed partial class ConfigurationMaterializedValueTests
             await save(32, "status=2");
             Assert.Equal("status=2", SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
         }
+    }
+
+    /// <summary>内层树字典的账号条件仍由最终缓存来源行证明，修改内层或来源页都需保护该依赖。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Nested_self_tree_dictionary_preserves_cache_account_ownership(bool mcp)
+    {
+        using var f = new Fixture();
+        AddNestedSelfTreeDictionary(f);
+        var save = SavePageCondition(f, mcp);
+        const string innerCondition = "status=1 AND store_id=@current_store_id";
+        await VerifyMaintenance();
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => save(33, innerCondition));
+        Assert.Contains("tree_id", error.Message);
+        Assert.Contains("33", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        await save(30, "store_id=@current_store_id");
+        await save(33, innerCondition);
+        await VerifyMaintenance();
+        before = f.Snapshot();
+        await Assert.ThrowsAsync<BusinessRuleException>(() => save(30, "store_id=1"));
+        Assert.Equal(before, f.Snapshot());
+        var created = await Actions(f).CreatePageAsync("10");
+        var condition = SqlRowStore.Text(f.Get("config_page", long.Parse(created.PageId, CultureInfo.InvariantCulture)), "where_sql");
+        Assert.Equal(["current_yz_project_id", "current_store_id"], FixedConditionPlan.ReadVariableReferences(condition));
+        var copied = await Actions(f).CopyPageAsync("30");
+        Assert.Equal("store_id=@current_store_id", SqlRowStore.Text(f.Get("config_page", long.Parse(copied.PageId, CultureInfo.InvariantCulture)), "where_sql"));
+        await VerifyMaintenance();
+
+        async Task VerifyMaintenance()
+        {
+            var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+            var proof = SelfTreeCache.Compile(catalog, "10", "20", "32");
+            _ = RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog, [], [proof]);
+        }
+    }
+
+    /// <summary>外层树按原内层自树叶名过滤，最终业务表为冗余来源。</summary>
+    private static void AddNestedSelfTreeDictionary(Fixture f)
+    {
+        AddAccountScopedSelfTree(f, account: false);
+        f.Get("config_table", 11)["is_rongyu"] = 0;
+        f.Get("config_page", 32)["where_sql"] = "status=1 AND area_name <> '不可用'";
+        f.Add("config_column", Row(("id", 67L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "area_id"), ("logical_type", "int64"), ("control_kind", "CascadeTree"),
+            ("link_config_table_id", 12L), ("control_detail", """{"sourceMode":"selfTree","selfTree":{"table":"area_tree","parentField":"parent_node_id"}}""")));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "area_tree"), ("is_rongyu", 1)));
+        f.Add("config_page", Row(("id", 33L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("yz_admin_type_id", 90L), ("where_sql", "status=1"), ("exact_data_manage_match_field", null)));
+        foreach (var (id, name, type) in new (long, string, string)[]
+        {
+            (81, "id", "int64"), (82, "yz_project_id", "int64"), (83, "name", "string"),
+            (84, "parent_node_id", "int64"), (85, "status", "int32"), (86, "store_id", "int64")
+        })
+            f.Add("config_column", Row(("id", id), ("config_table_id", 12L), ("yz_project_id", 1L),
+                ("column_name", name), ("logical_type", type), ("is_db_not_null", name == "id" ? 1 : 0)));
+        AddSelectionProjection(f, 73, 33, 83);
+        AddSelectionProjection(f, 74, 33, 84);
     }
 
     /// <summary>通过原 Web 写入守卫或 MCP 工作台保存数据条件。</summary>

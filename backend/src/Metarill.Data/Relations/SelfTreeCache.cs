@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
@@ -14,6 +15,16 @@ public static class SelfTreeCache
 
     /// <summary>实际自树页含级联或已发布的联表条件时，整条路径参与传播。</summary>
     public static bool HasScopedPage(MetadataCatalog catalog,string? pageId)=>HasScopedPage(catalog,pageId,onlySelfTree:false);
+
+    /// <summary>按实际刷新表达式证明递归字典的依赖页，供配置写入保护已经发布的计划。</summary>
+    public static IReadOnlySet<string> CompileNestedConditionPages(MetadataCatalog catalog,RelationCacheDefinition proof)
+    {
+        if(!HasScopedPage(catalog,proof.SelfTreePageId))return FrozenSet<string>.Empty;
+        var source=catalog.ConfigTables.Single(table=>table.Id==proof.SourceTableId);
+        var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id));
+        var field=columns.Single(column=>column.Id==proof.CacheColumnId);
+        return MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[field.ColumnName],[proof]).CascadeLabelPages;
+    }
 
     /// <summary>单独识别新式叶名条件，以便发布时验证整链 SQL 与所有账属列。</summary>
     internal static bool HasSelfTreeScopedPage(MetadataCatalog catalog,string? pageId)=>HasScopedPage(catalog,pageId,onlySelfTree:true);
