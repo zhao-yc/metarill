@@ -776,6 +776,9 @@ public sealed class NestedCrossCandidateTests
         var maintenance=RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog,[],[binding]);
         var consumer=Assert.Single(maintenance.Mixed.Consumers,item=>item.Table.Option.Id==source.Id);
         var label=consumer.Read.Expression("shared_name");
+        var checkedJoin=MySqlNonRedundantReadCompiler.CompileJoinRefresh(catalog,source.Id,"shared_name");
+        Assert.Equal(label,checkedJoin.Expression("shared_name"));
+        Assert.Equal(consumer.Read.Constants,checkedJoin.Constants);
         Assert.Equal(!physicalOnly,label.Contains("b.`store_id`",StringComparison.Ordinal));
         if(physicalOnly)
         {
@@ -844,6 +847,10 @@ public sealed class NestedCrossCandidateTests
                 Assert.Contains(both.Read.Reverse,item=>item.TargetTable=="nested_outer_leaf"&&item.Outputs.ContainsKey("shared_note"));
             Assert.Equal(note,withNote.Plans[source.Id].Read!.Expression("shared_note"));
             Assert.Throws<InvalidOperationException>(()=>MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,["shared_note"],[]));
+            var checkedNote=MySqlNonRedundantReadCompiler.CompileJoinRefresh(catalog,source.Id,"shared_note");
+            Assert.Contains(".`note` END",checkedNote.Expression("shared_note"));
+            Assert.Equal(withParent,checkedNote.Expression("shared_note").Contains("b.`group_id`",StringComparison.Ordinal));
+            if(physicalAccount)Assert.Contains("目标页隐藏",checkedNote.Constants.Values);
         }
 
         if(kind=="SelectPage")

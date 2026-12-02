@@ -166,12 +166,12 @@ public static class NonRedundantReads
     /// <summary>输出与隐藏查询依赖分别声明；后者不会自动出现在返回记录中。</summary>
     public static NonRedundantReadPlan Compile(MetadataCatalog metadata,string tableId,IReadOnlyList<string> outputs,IReadOnlyList<string>? dependencies=null,bool deferCascadeNames=false)=>CompileWithCrossTables(metadata,tableId,outputs,[],dependencies,deferCascadeNames);
 
-    /// <summary>配置改绑使用生成查询和整表回填的编译器，校验联接结果仍与保存的逻辑类型一致。</summary>
+    /// <summary>配置保存复用生成查询和带实际目标页的回填编译器，核对联接结果类型。</summary>
     public static void RequireJoinProjection(MetadataCatalog metadata, TableMetadata table, ColumnMetadata column)
     {
         var fields = new[] { column.ColumnName };
         var type = table.IsRongyu == 1
-            ? MySqlNonRedundantReadCompiler.CompileRefresh(metadata, table.Id, fields, []).Types[column.ColumnName]
+            ? MySqlNonRedundantReadCompiler.CompileJoinRefresh(metadata, table.Id, column.ColumnName).Types[column.ColumnName]
             : Compile(metadata, table.Id, fields).OutputTypes[column.ColumnName];
         if (type != column.LogicalType)
             throw new InvalidOperationException("联接结果类型与字段配置不一致。");

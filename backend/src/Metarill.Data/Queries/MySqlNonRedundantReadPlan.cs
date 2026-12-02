@@ -319,9 +319,22 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>维护用途只重算声明的物理副本；普通读取仍坚持原冗余／非冗余边界。</summary>
     internal static MySqlNonRedundantReadPlan CompileRefresh(MetadataCatalog catalog,string tableId,IReadOnlyList<string> fields,IReadOnlyList<RelationCacheDefinition> multiple,IReadOnlyDictionary<string,string>? paths=null)
     {
+        RequireRefreshCatalog(catalog);
+        return new Builder(catalog,tableId,refreshFields:fields.ToHashSet(StringComparer.Ordinal),refreshMultiples:multiple,refreshPaths:paths).Compile(["id",..fields,..multiple.Where(item=>item.Multiple).Select(item=>catalog.ConfigColumns.Single(column=>column.Id==item.ForeignColumnId).ColumnName).Distinct(StringComparer.Ordinal)],[]);
+    }
+
+    /// <summary>配置快照只重建本联接所需的发布绑定，避免未完成的其他关系影响保存。</summary>
+    internal static MySqlNonRedundantReadPlan CompileJoinRefresh(MetadataCatalog catalog, string tableId, string field)
+    {
+        RequireRefreshCatalog(catalog);
+        return new Builder(catalog, tableId, field).Compile(["id", field], []);
+    }
+
+    /// <summary>保存校验与维护共用 MySQL 回填目录约束。</summary>
+    private static void RequireRefreshCatalog(MetadataCatalog catalog)
+    {
         MetadataValidation.Validate(catalog);
         if(catalog.DatabaseProvider!="mysql")throw new NotSupportedException("维护回填尚未完成该方言验收。");
-        return new Builder(catalog,tableId,refreshFields:fields.ToHashSet(StringComparer.Ordinal),refreshMultiples:multiple,refreshPaths:paths).Compile(["id",..fields,..multiple.Where(item=>item.Multiple).Select(item=>catalog.ConfigColumns.Single(column=>column.Id==item.ForeignColumnId).ColumnName).Distinct(StringComparer.Ordinal)],[]);
     }
     /// <summary>先完整验证目录，再以专用用途编译单一匹配字段；最终物理列必须仍为非凭据标量。</summary>
     public static MySqlNonRedundantReadPlan CompileMatch(MetadataCatalog catalog,string tableId,string field)=>
@@ -456,6 +469,14 @@ public static partial class MySqlNonRedundantReadCompiler
         private readonly bool accountPhysicalCandidate;
         private readonly bool storedMultiParentCandidate;
         private readonly bool explicitProjectCandidate;
+
+        /// <summary>先建同一读取目录，再从根字段还原实际发布的固定单值关系。</summary>
+        internal Builder(MetadataCatalog catalog, string tableId, string joinField)
+            : this(catalog, tableId, refreshFields: new HashSet<string>(StringComparer.Ordinal) { joinField })
+        {
+            refreshMultiples = JoinProjectionBindings(Column(root, joinField));
+        }
+
         internal Builder(MetadataCatalog catalog,string tableId,bool matching=false,bool deferCascadeNames=false,IReadOnlySet<string>? refreshFields=null,IReadOnlyList<RelationCacheDefinition>? refreshMultiples=null,IReadOnlyDictionary<string,string>? refreshPaths=null,IReadOnlyList<NonRedundantCrossTableScope>? crossTables=null,string rootAlias="b",string aliasPrefix="r",bool trackReverse=false,PageMetadata? candidatePage=null,bool multiLabel=false,string? cascadeLabelField=null,CascadeCacheOwner? cascadeCacheOwner=null,bool scopedPhysicalCandidate=false,IReadOnlyList<RedundantSharedParentPlan>? candidateParents=null,bool accountPhysicalCandidate=false,bool exactSingleCandidate=false,bool globalCandidate=false,MultiTargetParentScope? storedMultiParent=null)
         {
             this.scopedPhysicalCandidate = scopedPhysicalCandidate;
@@ -883,7 +904,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         foreach(var segment in path[..^1])
                         {
                             MetadataValidation.RequireIdentifier(segment);
-                            var relation=columns[current.Id].GetValueOrDefault(segment+"_id")??columns[current.Id].GetValueOrDefault(segment)
+                            var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
                             var target=Target(relation);
                             var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner);
@@ -1015,6 +1036,32 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>同时匹配旧数值／字符串ID，二进制比较避免尾空格或子串误命中；表达式只来自固定计划。</summary>
         // 验收库8.4.11中WHERE EXISTS的JSON_TABLE漏判多来源行；有界标量查询保持逐行相关执行。
         private static string ArrayMember(string array, string parameter) => JsonArrayNameQuery.ArrayMemberSql(array, parameter);
+        /// <summary>校验和实际查询先匹配原外键前缀，再匹配直接声明的字段名。</summary>
+        private ColumnMetadata? JoinForeign(TableMetadata table, string segment) =>
+            columns[table.Id].GetValueOrDefault(segment + "_id") ?? columns[table.Id].GetValueOrDefault(segment);
+
+        /// <summary>名称副本按字段归属定位，备注等联接字段沿首段外键复用其页面绑定。</summary>
+        private IReadOnlyList<RelationCacheDefinition> JoinProjectionBindings(ColumnMetadata column)
+        {
+            var path = Text(column, "columnFullName").Split('.');
+            var pathForeign = path.Length >= 2 ? JoinForeign(root, path[0]) : null;
+            var bindings = new List<RelationCacheDefinition>();
+            foreach (var foreign in columns[root.Id].Values.Where(candidate =>
+                candidate is { ControlKind: "List" or "SelectPage", IsVirtualColumn: 0 } &&
+                candidate.ColumnName.EndsWith("_id", StringComparison.Ordinal)))
+            {
+                var stem = foreign.ColumnName[..^3];
+                if (foreign.Id != pathForeign?.Id && !column.ColumnName.StartsWith(stem + "_", StringComparison.Ordinal)) continue;
+                var display = Value(Definition(foreign), "nameField");
+                if (display.Length == 0) display = "name";
+                if (display == "id" || !columns[root.Id].TryGetValue(stem + "_" + display, out var cache) ||
+                    foreign.Id != pathForeign?.Id && cache.Id != column.Id) continue;
+                if (DerivedCrossTableCaches.FindScopedJoinBinding(catalog, root, foreign, Target(foreign), cache) is { } binding)
+                    bindings.Add(binding);
+            }
+            return bindings;
+        }
+
         /// <summary>按原优先级解析明确单值关系，所有目标必须在同项目内。</summary>
         private TableMetadata Target(ColumnMetadata relation)
         {

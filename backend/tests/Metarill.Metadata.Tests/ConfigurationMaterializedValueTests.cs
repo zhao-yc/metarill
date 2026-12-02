@@ -5509,6 +5509,63 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>带固定页面条件的名称和附属列参与原字段事务的兼容检查。</summary>
+    [Theory]
+    [InlineData("List", 0)]
+    [InlineData("SelectPage", 1)]
+    public async Task Scoped_join_uses_the_fixed_page_binding_during_configuration_save(string kind, int pageType)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = 1;
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "client"), ("is_rongyu", 0)));
+        f.Add("config_page", Row(("id", 31L), ("yz_project_id", 1L), ("config_table_id", 11L), ("yz_admin_type_id", 90L),
+            ("type", pageType), ("where_sql", "yz_project_id=@current_yz_project_id AND name <> '隐藏客户'")));
+        foreach (var table in new[] { 10L, 11L })
+        {
+            Field(table * 10 + 1, table, "id", "int64");
+            Field(table * 10 + 2, table, "yz_project_id", "int64");
+        }
+        var foreign = Field(103, 10, "client_id", "int64", kind);
+        foreign["link_config_table_id"] = 11L;
+        foreign["link_config_page_id"] = 31L;
+        foreign["control_detail"] = JsonSerializer.Serialize(new { tableId = "11", pageId = "31" });
+        Field(104, 10, "client_name", "string", path: "client.name");
+        Field(105, 10, "client_note", "string", path: "client.note");
+        Field(113, 11, "name", "string");
+        Field(114, 11, "note", "string")["column_length"] = "50";
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var fields = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        foreach (var (id, join) in new[] { ("113", "client_name"), ("114", "client_note") })
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync(id,
+                JsonSerializer.SerializeToElement(new { columnType = "bigint" }), null, default));
+            Assert.Contains(join, error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        await fields.UpdateAsync("114", JsonSerializer.SerializeToElement(new { columnLength = "180" }), null, default);
+        Assert.Equal("180", SqlRowStore.Text(f.Get("config_column", 114L), "column_length"));
+        var catalog = await metadata.LoadProjectAsync("1");
+        var binding = new RelationCacheDefinition("10", "103", "11", "113", "104", false) { ScopedSinglePageId = "31" };
+        Assert.Contains("client_note", RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog, [], [binding])
+            .MixedSourceColumns["actual_table"]);
+
+        Dictionary<string, object?> Field(long id, long table, string name, string type, string kind = "", string? path = null)
+        {
+            var row = Row(("id", id), ("yz_project_id", 1L), ("config_table_id", table), ("column_name", name), ("name", name),
+                ("control_kind", kind), ("is_join_column", path is null ? 0 : 1), ("column_full_name", path),
+                ("is_virtual_column", 0), ("is_db_not_null", name == "id" ? 1 : 0), ("logical_type", type),
+                ("column_type", type == "string" ? "nvarchar" : "bigint"));
+            f.Add("config_column", row);
+            return row;
+        }
+    }
+
     private static Dictionary<string,object?> Row(params(string Key,object? Value)[] fields)=>fields.ToDictionary(field=>field.Key,field=>field.Value,StringComparer.Ordinal);
     private sealed class Fixture:IDisposable
     {

@@ -165,30 +165,54 @@ public static class DerivedCrossTableCaches
         var foreign=fields.Single(column=>column.Id==definition.ForeignColumnId);
         var cache=fields.Single(column=>column.Id==definition.CacheColumnId);
         var proof=ScopedSingleTarget(catalog,source,foreign,target);
-        var stem=foreign.ColumnName[..^3];
-        var storage=MetadataStoragePolicy.ForTable(catalog,source);
-        var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();
-        if(proof.Page.Id!=definition.ScopedSinglePageId||proof.Name.Id!=definition.ValueColumnId||
-            cache.Id==foreign.Id||cache.ColumnName!=stem+"_"+proof.Name.ColumnName||cache.LogicalType!=proof.Name.LogicalType||
-            !storage.IsPhysical(cache)||!Enabled(cache)||cache.IsVirtualColumn!=0||cache.ControlKind is not("" or "TextArea")||
-            cache.LinkConfigTableId.Length>0||cache.Extra.GetValueOrDefault("joinTable").ToString().Length>0||
-            cache.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0||
-            new[]{foreign,cache,proof.Name}.Any(column=>column.YzProjectId.Length>0&&column.YzProjectId!=catalog.YzProjectId)||
-            ExactDataManageValues.IsSensitiveField(cache.ColumnName)||
-            path!=stem+"."+proof.Name.ColumnName&&path!=foreign.ColumnName+"."+proof.Name.ColumnName)
-            throw new InvalidOperationException("固定单值缓存与实际目标页或名称声明不一致。");
-        if(GlobalCrossTableTarget.Declared(source))
-        {
-            var published=GlobalCachedRelationSource.RequireCache(catalog,source,cache);
-            if(!published.ScopedSingle||published.Foreign.Id!=foreign.Id||published.Target.Id!=target.Id||published.Page.Id!=proof.Page.Id)
-                throw new InvalidOperationException("全局固定副本须与明确发布的物理单值关系一致。");
-        }
+        RequireScopedJoinBinding(catalog,source,foreign,target,cache,definition,proof.Page,proof.Name);
         // 完整编译固定路径和行归属。任何缺失的内层证明都阻断生成。
         _=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[cache.ColumnName],[definition]);
     }
 
+    /// <summary>配置快照沿实际外键和固定目标页重建名称副本，使用与发布相同的字段约束。</summary>
+    internal static RelationCacheDefinition? FindScopedJoinBinding(MetadataCatalog catalog, TableMetadata source,
+        ColumnMetadata foreign, TableMetadata target, ColumnMetadata cache)
+    {
+        if (ResolveScopedSingleTarget(catalog, source, foreign, target) is not { } proof) return null;
+        var binding = new RelationCacheDefinition(source.Id, foreign.Id, target.Id, proof.Name.Id, cache.Id, false)
+            { ScopedSinglePageId = proof.Page.Id };
+        RequireScopedJoinBinding(catalog, source, foreign, target, cache, binding, proof.Page, proof.Name);
+        return binding;
+    }
+
+    /// <summary>发布和配置保存共用副本、名称类型及目标页归属校验。</summary>
+    private static void RequireScopedJoinBinding(MetadataCatalog catalog, TableMetadata source, ColumnMetadata foreign,
+        TableMetadata target, ColumnMetadata cache, RelationCacheDefinition definition, PageMetadata page, ColumnMetadata name)
+    {
+        var stem=foreign.ColumnName[..^3];
+        var storage=MetadataStoragePolicy.ForTable(catalog,source);
+        var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();
+        if(page.Id!=definition.ScopedSinglePageId||name.Id!=definition.ValueColumnId||
+            cache.Id==foreign.Id||cache.ColumnName!=stem+"_"+name.ColumnName||cache.LogicalType!=name.LogicalType||
+            !storage.IsPhysical(cache)||!Enabled(cache)||cache.IsVirtualColumn!=0||cache.ControlKind is not("" or "TextArea")||
+            cache.LinkConfigTableId.Length>0||cache.Extra.GetValueOrDefault("joinTable").ToString().Length>0||
+            cache.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0||
+            new[]{foreign,cache,name}.Any(column=>column.YzProjectId.Length>0&&column.YzProjectId!=catalog.YzProjectId)||
+            ExactDataManageValues.IsSensitiveField(cache.ColumnName)||
+            path!=stem+"."+name.ColumnName&&path!=foreign.ColumnName+"."+name.ColumnName)
+            throw new InvalidOperationException("固定单值缓存与实际目标页或名称声明不一致。");
+        if(GlobalCrossTableTarget.Declared(source))
+        {
+            var published=GlobalCachedRelationSource.RequireCache(catalog,source,cache);
+            if(!published.ScopedSingle||published.Foreign.Id!=foreign.Id||published.Target.Id!=target.Id||published.Page.Id!=page.Id)
+                throw new InvalidOperationException("全局固定副本须与明确发布的物理单值关系一致。");
+        }
+    }
+
     /// <summary>实际目标页和名称由表级关系证明；不能用维护输入更换范围。</summary>
     internal static (PageMetadata Page,ColumnMetadata Name,FixedConditionPlan? Control) ScopedSingleTarget(MetadataCatalog catalog,
+        TableMetadata source,ColumnMetadata foreign,TableMetadata target) =>
+        ResolveScopedSingleTarget(catalog,source,foreign,target) ??
+            throw new InvalidOperationException("固定单值缓存缺少已发布的目标页范围。");
+
+    /// <summary>普通无范围字典继续走原联接，固定范围字典必须保留实际目标页证明。</summary>
+    private static (PageMetadata Page,ColumnMetadata Name,FixedConditionPlan? Control)? ResolveScopedSingleTarget(MetadataCatalog catalog,
         TableMetadata source,ColumnMetadata foreign,TableMetadata target)
     {
         if(GlobalCrossTableTarget.Declared(target))
@@ -198,7 +222,7 @@ public static class DerivedCrossTableCaches
         }
         else if(ProjectScopedSingleRelationTarget.Resolve(catalog,source,foreign,target) is {} project)
             return(project.Page,project.Name,ProjectScopedSingleRelationTarget.ControlScope(catalog,source,foreign,target));
-        throw new InvalidOperationException("固定单值缓存缺少已发布的目标页范围。");
+        return null;
     }
 
     /// <summary>只沿原明确联接标志，不把任意文本解释为关系。</summary>
