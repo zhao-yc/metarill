@@ -30,7 +30,8 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
         var route = action.AttributeRouteInfo?.Template ?? "";
         if (methods.Length != 1 || methods[0] != "POST" || !route.TrimStart('/').StartsWith("api/", StringComparison.Ordinal)) return null;
         var path = "/" + route.TrimStart('/')[4..]; var button = catalog.FindButton(declaration.ButtonId);
-        if (button is null || !AgentHostCatalog.IsApplicationPath(path) || button.Path != path) return null;
+        // 弹窗使用已发布的 Web 准备和提交协议，普通 Agent 声明不能绕过字段与预览检查。
+        if (button is null || button.InputDialog is not null || !AgentHostCatalog.IsApplicationPath(path) || button.Path != path) return null;
         var parameters = action.Parameters.OfType<ControllerParameterDescriptor>()
             .Where(parameter => parameter.ParameterType != typeof(CancellationToken) && parameter.BindingInfo?.BindingSource != BindingSource.Services).ToArray();
         var bodies = parameters.Where(parameter => parameter.BindingInfo?.BindingSource == BindingSource.Body).ToArray();

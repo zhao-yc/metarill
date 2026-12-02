@@ -102,6 +102,13 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
                 Assert.Equal(HttpStatusCode.NoContent, scoped.StatusCode);
                 Assert.Equal("supported", Assert.Single(scoped.Headers.GetValues("X-Original-Route-Probe")));
             }
+            // 原输入按钮准备与提交都进入已登记的中央入口。
+            foreach (var operation in new[] { "prepare_input", "execute" })
+            {
+                using var button = await client.PostAsync("/api/admin/sys/config_button/" + operation, null);
+                Assert.Equal(HttpStatusCode.NoContent, button.StatusCode);
+                Assert.Equal("supported", Assert.Single(button.Headers.GetValues("X-Original-Route-Probe")));
+            }
             // 原菜单排序的打开、列表和保存共用同一实际 MVC 路由。
             foreach (var action in new[] { "", "&action=list", "&action=save" })
             {

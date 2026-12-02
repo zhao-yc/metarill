@@ -3,6 +3,7 @@
   "components/yzp-cascade-tree/yzp-cascade-tree.vue",
   "components/yzp-file-library/yzp-file-library.vue",
   "components/yzp-menu/yzp-menu.vue",
+  "components/yzp-button-input-dialog/yzp-button-input-dialog.vue",
   "components/yzp-popup/yzp-popup.vue",
   "components/yzp-relation-select/yzp-relation-select.vue",
   "components/yzp-rtf-preview/yzp-rtf-preview.vue",

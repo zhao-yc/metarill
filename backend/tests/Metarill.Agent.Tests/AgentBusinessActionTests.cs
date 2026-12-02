@@ -508,7 +508,7 @@ namespace Metarill.Agent.Tests
                 string calendarLogicalType="date",string calendarControl="month",bool? timeIsClock=null)
             {
                 Metadata = new() { YzProjectId = "100", ConfigTables = [new() { Id = "11", TableName = "action_fixture", IsFunctionTable = variant == "function" ? 1 : 0, YzProjectId = variant == "table-foreign" ? "200" : "100" }],
-                    ConfigPages = [new() { Id = "21", Name = "合同", ConfigTableId = "11", YzProjectId = variant == "page-foreign" ? "200" : "100", WhereSql = variant == "parent" ? "parent_id=@parentId" : "" }] };
+                    ConfigPages = [new() { Id = "21", Name = "合同", ConfigTableId = "11", YzProjectId = variant == "page-foreign" ? "200" : "100", WhereSql = variant is "parent" or "dialog-parent" ? "parent_id=@parentId" : "" }] };
                 Metadata.ConfigColumns.Add(new(){Id="12",ConfigTableId="11",ColumnName="real_name",Name="名称",YzProjectId="100"});
                 Metadata.ConfigColumns.Add(new(){Id="15",ConfigTableId="11",ColumnName="HTTP_status",Name="大小写字段",YzProjectId="100"});
                 Metadata.ConfigColumns.Add(new(){Id="14",ConfigTableId="11",ColumnName="computed_name",Name="派生名称",YzProjectId="100"});
@@ -541,6 +541,24 @@ namespace Metarill.Agent.Tests
                     Metadata.ConfigButtons.Add(JsonSerializer.SerializeToElement(new { id, configPageId = "21", configTableId = variant == "wrong-table" ? "12" : "11", yzProjectId = variant == "wrong-project" ? "200" : "100",
                         actionType = variant == "not-business" ? 0 : 1, sql = "/admin/custom/agent-fixture/" + (variant == "wrong-path" ? "missing" : method), isNeedConfirm = confirm, confirmMsg = "确认处理？",
                         visibleRuleJson=rule??"", visibleScheme = variant == "unknown-visibility" ? "OnlyDeve" : variant is "writable" or "unsupported-readonly-expression" ? "VisibleWhenWritable" : "Normal" }));
+                if (variant is "dialog-parent" or "dialog-direct")
+                {
+                    Metadata.ConfigColumns.Add(new() { Id = "46", ConfigTableId = "11", ColumnName = "parent_id", LogicalType = "int64", YzProjectId = "100" });
+                    Metadata.ConfigButtons[0] = JsonSerializer.SerializeToElement(new
+                    {
+                        id = "31", name = "原输入", configPageId = "21", actionType = 1, place = "Edit", saveOption = "NotSave",
+                        visibleScheme = "Normal", isNeedConfirm = 1, confirmMsg = "",
+                        sql = JsonSerializer.Serialize(new
+                        {
+                            path = "/admin/custom/agent-fixture/preview",
+                            inputDialog = new
+                            {
+                                previewPath = variant == "dialog-parent" ? "/admin/custom/agent-fixture/prepare" : null,
+                                fields = new[] { new { key = "memo", label = "说明", type = "textarea", maxLength = 2 } }
+                            }
+                        })
+                    });
+                }
                 if (variant == "duplicate-button") Metadata.ConfigButtons.Add(Metadata.ConfigButtons[0]);
                 Resources = new(Metadata);
                 var services = new ServiceCollection(); services.AddLogging(); services.AddControllers().AddApplicationPart(typeof(ActionFixtureController).Assembly);

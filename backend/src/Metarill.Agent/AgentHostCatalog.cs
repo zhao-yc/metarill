@@ -51,6 +51,8 @@ public sealed record AgentPublishedPage(string ProjectId, string Id, string Name
 public sealed record AgentPublishedButton(string Id, AgentPublishedPage Page, string Path, bool ConfirmationRequired,
     string ConfirmationMessage, string Visibility)
 {
+    internal string Name { get; init; } = "";
+    internal ButtonInputDialog? InputDialog { get; init; }
     internal ButtonVisibilityRule? Rule {get;init;}
     internal IReadOnlySet<string> JsonRuleFields { get; init; } = FrozenSet<string>.Empty;
     internal ReadOnlyConditionRule? ReadOnlyRule {get;init;}
@@ -164,7 +166,11 @@ public sealed class AgentHostCatalog
     private AgentPublishedButton? PublishButton(MetadataCatalog catalog, JsonElement button)
     {
         if (button.ValueKind != JsonValueKind.Object || Text(button, "actionType") != "1") return null;
-        var id = Text(button, "id"); var page = FindPage(Text(button, "configPageId")); var path = Text(button, "sql");
+        ButtonInputAction? input;
+        try { input = ButtonInputAction.Parse(button); }
+        catch (ArgumentException) { return null; }
+        var id = Text(button, "id"); var page = FindPage(Text(button, "configPageId")); var path = input?.Path ?? Text(button, "sql");
+        if (input is not null && page is { IsFunctionTable: true }) return null;
         if (string.IsNullOrWhiteSpace(id) || page is null || !page.HasOwnedActionSource || page.ProjectId != catalog.YzProjectId
             || Text(button, "yzProjectId") is var project && project.Length != 0 && project != page.ProjectId
             || Text(button, "configTableId") is var table && table.Length != 0 && table != page.TableId || !IsApplicationPath(path)) return null;
@@ -199,6 +205,7 @@ public sealed class AgentHostCatalog
         return new(id, page, path, Text(button, "isNeedConfirm") == "1" || Text(button, "isNeedConfirm").Equals("true", StringComparison.OrdinalIgnoreCase), Text(button, "confirmMsg"), visibility)
         {
             Rule=rule, ReadOnlyRule=readOnly, RecordNames=names.ToFrozenDictionary(StringComparer.Ordinal),
+            Name = Text(button, "name"), InputDialog = input?.Dialog,
             JsonRuleFields=jsonFields.ToFrozenSet(StringComparer.Ordinal)
         };
     }

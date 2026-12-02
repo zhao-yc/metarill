@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Metarill.Core.Metadata;
 using static Metarill.Generation.OriginalDetailContext;
 
 namespace Metarill.Generation;
@@ -14,6 +15,7 @@ internal static class OriginalUniappDetailButtons
         var buttons=c.Model.Catalog.ConfigButtons.Where(value=>value.ValueKind==JsonValueKind.Object && Property(value,"configPageId")==c.Page.Source.Id && Property(value,"place") is "Edit" or "EditAndGrid" && Property(value,"visibleScheme","Normal") is "Normal" or "AlwaysVisible" or "VisibleWhenWritable" or "OnlyDeve")
             .OrderBy(value=>value.TryGetProperty("sortNo",out var order)?Integer(order,0):0).ThenBy(value=>Property(value,"id"),StringComparer.Ordinal).ToArray();
         var output=new StringBuilder(); var descriptors=new List<object>();
+        var hasInputDialog = false;
         if(c.Table.Source.IsFunctionTable==0&&c.Page.Source.IsCopy==1)
         {
             output.AppendLine("<button type='primary' size='mini' v-if='canCopyOriginalRecord' @click='copyEntity()'>复制</button>");
@@ -28,10 +30,36 @@ internal static class OriginalUniappDetailButtons
             var style=button.TryGetProperty("type",out var t)?Integer(t,0):0;if(style is <0 or >2)throw new InvalidOperationException("原详情按钮样式无效。");
             var config = OriginalVisibilityCompilation.Button(c.Model,c.Table,c.Page, id,
                 Property(button, "visibleScheme", "Normal"), Property(button, "visibleRuleJson"));
-            c.Computed.AppendLine($"customerButtonShow{id}() {{ this.permissionVersion;return yzp.isButtonVisible({Js(config)},this.entity,this.readOnlyCondition); }},");
-            output.AppendLine($"<button size='mini' type='{(style==1?"primary":style==2?"warn":"default")}' v-if='customerButtonShow{id}' @click='customerButtonHandler{id}'>{Html(name)}</button>");
-            c.Methods.AppendLine($"customerButtonHandler{id}() {{ this.runOriginalButton({Js(id)}); }},");
-            descriptors.Add(new {id,name,action,save,confirm=button.TryGetProperty("isNeedConfirm",out var confirm)&&Integer(confirm,0)==1,confirmMsg=Property(button,"confirmMsg","您确定"+name+"吗？"),target=Property(button,"sql"),close=button.TryGetProperty("isAutoCloseAfterAction",out var close)&&Integer(close,0)==1});
+            var input = ButtonInputAction.Parse(button);
+            if (input is not null && c.Table.Source.IsFunctionTable != 0) throw new InvalidOperationException("输入弹窗须绑定已保存的标准详情记录。");
+            var gate = input is null ? "" : "this.recordReady && Boolean(this.id) && ";
+            var buttonType = style == 1 ? "primary" : style == 2 ? "warn" : "default";
+            var closeAfterAction = button.TryGetProperty("isAutoCloseAfterAction", out var close) && Integer(close, 0) == 1;
+            c.Computed.AppendLine($"customerButtonShow{id}() {{ this.permissionVersion;return {gate}yzp.isButtonVisible({Js(config)},this.entity,this.readOnlyCondition); }},");
+            output.AppendLine($"<button size='mini' type='{buttonType}' v-if='customerButtonShow{id}' @click='customerButtonHandler{id}'>{Html(name)}</button>");
+            if (input is null) c.Methods.AppendLine($"customerButtonHandler{id}() {{ this.runOriginalButton({Js(id)}); }},");
+            else
+            {
+                hasInputDialog = true;
+                // 弹窗绑定打开时的记录、父范围和身份。迟到响应不能刷新或关闭下一条详情。
+                c.Methods.AppendLine($$"""
+customerButtonHandler{{id}}() {
+ const current=this.originalContext(),active=()=>current()&&this.customerButtonShow{{id}};
+ if(!active())return;
+ this.$refs.buttonInputDialog?.open({buttonId:{{Js(id)}},entityId:this.id,parentId:this.parent_id||undefined},res=>{
+  if(!active())return;
+  if(res.code===200)this.notifyMenuMutation();
+  yzp.customButtonHandler(res,this,{{(closeAfterAction ? "true" : "false")}},'detail');
+ },{{Js(buttonType)}},active,request=>this.originalRequest(request));
+},
+""");
+            }
+            descriptors.Add(new {id,name,action,save,confirm=button.TryGetProperty("isNeedConfirm",out var confirm)&&Integer(confirm,0)==1,confirmMsg=Property(button,"confirmMsg","您确定"+name+"吗？"),target=input is null?Property(button,"sql"):"",close=closeAfterAction});
+        }
+        if (hasInputDialog)
+        {
+            c.Import("YzpButtonInputDialog", "@/components/yzp-button-input-dialog/yzp-button-input-dialog.vue");
+            c.Popups.AppendLine("<yzp-button-input-dialog v-if='recordReady' :key=\"id+'-'+parent_id\" ref='buttonInputDialog' />");
         }
         c.Data.Append("originalButtons:").Append(Js(descriptors)).Append(',');
         c.Computed.AppendLine("hasVisibleCustomerButtons() { this.permissionVersion;return this.originalButtons.some(button=>this['customerButtonShow'+button.id]); },");

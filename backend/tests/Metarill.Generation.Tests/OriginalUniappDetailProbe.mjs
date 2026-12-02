@@ -10,6 +10,9 @@ const multiSource=await readFile(new URL('../../../frontend/metarill_uni_admin/c
 const visibleRuleSource=scenario==='json-visibility'
  ? await readFile(new URL('../../../frontend/metarill_uni_admin/common/yzp_runtime/buttonVisibleRule.js',import.meta.url),'utf8')
  : null
+const buttonSource=scenario==='button-dialog'
+ ? await readFile(new URL('../../../frontend/metarill_uni_admin/components/yzp-button-input-dialog/yzp-button-input-dialog.vue',import.meta.url),'utf8')
+ : null
 const source=await readFile(join(process.argv[2],'detail.vue'),'utf8')
 const {descriptor,errors}=parse(source);assert.deepEqual(errors,[])
 const layoutSource=await readFile(new URL('../../../frontend/metarill_uni_admin/common/yzp_runtime/detailLayoutRuntime.js',import.meta.url),'utf8')
@@ -29,6 +32,10 @@ function fixture(loadOptions={id,parent_id:'9007199254742000'}){
  const createMultiSelectFieldMixin=new Function('uni',multiSource.replace('export function','function')+';return createMultiSelectFieldMixin')(uni)
  const linked=Object.fromEntries([...descriptor.script.content.matchAll(/^import (\w+) from [^\n]*pages\/yzp[^\n]*$/gm)].map(match=>[match[1],{props:['parent_id','parentReadOnlyCondition','parent_page_sn','is_son_page','child_page_open_type','selectedIds','selectedNames','selectedNameField'],emits:['onPopSelect','onPopClose'],methods:{refreshData(){childRefreshes++}},render(){return h('linked-page')}}]))
  if(descriptor.script.content.includes('import YzpRtfPreview '))linked.YzpRtfPreview={props:['html'],render(){return h('rtf-preview')}}
+ if(buttonSource){
+  const original=parse(buttonSource).descriptor.script.content.replace(/^import[^\n]*\n/gm,'').replace('export default','return')
+  linked.YzpButtonInputDialog={...new Function('yzp',original)(yzp),render(){return h('button-input-dialog')}}
+ }
  const script=descriptor.script.content.replace(/^import[^\n]*\n/gm,'').replace('export default','return')
  const options=new Function('utils','yzp','project','uni','getApp','createDetailLayoutMixin','createMultiSelectFieldMixin',...Object.keys(linked),script)(utils,yzp,{},uni,()=>({globalData:{readOnly:false}}),createDetailLayoutMixin,createMultiSelectFieldMixin,...Object.values(linked))
  options.render=compile(descriptor.template.content)
@@ -66,7 +73,7 @@ if(scenario==='json-visibility'){
   assert.equal(hasRemark(f.tree),true)
  }finally{f.app.unmount()}
 }
-if(scenario!=='selection'&&scenario!=='json-visibility'){
+if(!['selection','json-visibility','button-dialog'].includes(scenario)){
 {
  const f=fixture();try{
  await f.loaded();assert.equal(f.state.originalChildrenReady,true);assert.equal(f.state.entity.rtf,null);assert.equal(f.state.entity.protectedFiles,null);f.state.receiveCascadeTree516({cascadeId:'9007199254746000',cascadeName:'原分类'});assert.equal(f.state.entity.cascadeId,'9007199254746000');assert.equal(f.state.entity.cascadeName,'原分类')
@@ -133,4 +140,33 @@ if(scenario==='selection'){
  f.state.openSelect25();await f.flush();f.setParentReadonly(true);await f.flush();f.state.onPopSelect25([]);assert.equal(f.state.entity.targetIds.length,2);f.state.onPopClose25();f.state.openSelect28();assert.equal(f.state.originalSelection28,false)
  }finally{f.app.unmount()}
  console.log('通过：原选择页props/events、长ID、取消不写、完整row[]、父切换/父只读与迟到确认隔离')
+}
+if(scenario==='button-dialog'){
+ const f=fixture();try{
+  assert.equal(f.state.$refs.buttonInputDialog==null,true)
+  await f.loaded()
+  f.state.customerButtonHandler903()
+  const prepare=f.requests.at(-1)
+  assert.equal(prepare.url,'/admin/sys/config_button/prepare_input')
+  assert.deepEqual(plain(prepare.data),{buttonId:'903',entityId:id,parentId:'9007199254742000'})
+  const dialog=f.state.$refs.buttonInputDialog
+  const prepared={dialog:{title:'填写说明',fields:[{key:'memo',label:'说明',type:'textarea',required:true,maxLength:2}]},confirmMsg:'请确认',lines:['影响一条'],previewToken:'v1'}
+  f.respond(prepare,prepared);await f.flush()
+  assert.equal(dialog.field.label,'说明');assert.deepEqual(plain(dialog.lines),['影响一条'])
+  dialog.submit();assert.equal(dialog.error,'请填写说明');assert.equal(f.requests.at(-1),prepare)
+  dialog.value=' 甲😀 ';assert.equal(dialog.length,2);dialog.submit()
+  const execute=f.requests.at(-1)
+  assert.equal(execute.url,'/admin/sys/config_button/execute')
+  assert.deepEqual(plain(execute.data),{...plain(prepare.data),values:{memo:'甲😀'},previewToken:'v1'})
+  execute.success({code:500,msg:'业务状态已变化'});execute.complete({});assert.equal(dialog.needsPreview,true)
+  dialog.prepare();const retry=f.requests.at(-1);assert.equal(retry.url,'/admin/sys/config_button/prepare_input')
+  f.respond(retry,{...prepared,previewToken:'v2'});assert.equal(dialog.value,' 甲😀 ')
+  dialog.submit();assert.equal(f.requests.at(-1).data.previewToken,'v2');f.respond(f.requests.at(-1),{})
+  assert.equal(dialog.request,null)
+
+  f.state.customerButtonHandler903();const late=f.requests.at(-1)
+  f.state.initPage({id:'9007199254740994',parent_id:'9007199254742001'});await f.flush()
+  f.respond(late,prepared);assert.equal(f.state.$refs.buttonInputDialog==null,true)
+ }finally{f.app.unmount()}
+ console.log('通过：原输入弹窗使用父记录范围、Unicode 长度、失败后预览、迟到响应隔离')
 }

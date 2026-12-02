@@ -28,6 +28,26 @@ public sealed class OriginalUniappDetailTests
         try {await File.WriteAllTextAsync(Path.Combine(output,"detail.vue"),detail);await RunProbe(output);}
         finally {await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
+    /// <summary>实际详情模板挂载原输入弹窗，并通过准备、重试和提交只传发布字段及父上下文。</summary>
+    [Fact]
+    public async Task Original_detail_input_button_mounts_the_dialog_and_keeps_record_context()
+    {
+        var catalog = Catalog();
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "903", name = "填写说明", configPageId = catalog.ConfigPages.Single().Id, place = "Edit",
+            visibleScheme = "Normal", actionType = 1, saveOption = "NotSave", type = 2,
+            sql = """{"path":"/admin/custom/sample/commit","inputDialog":{"previewPath":"/admin/custom/sample/preview","fields":[{"key":"memo","label":"说明","type":"textarea","maxLength":2}]}}"""
+        }));
+        MetadataValidation.Validate(catalog);
+        var model = GenerationModel.Create(catalog, "Example.ButtonDialog");
+        var table = model.Tables.Single();
+        var detail = OriginalUniappDetailRenderer.Render(model, table, table.Pages.Single(), []);
+        Assert.Contains("ref='buttonInputDialog'", detail);
+        Assert.DoesNotContain("/admin/custom/sample/commit", detail);
+        await Probe(detail, "button-dialog");
+    }
+
     /// <summary>详情字段和只含该字段的分组共同使用 JSON 子属性，原表单状态保持字符串。</summary>
     [Fact]
     public async Task Detail_json_visibility_preserves_fixed_projection_and_original_tabs()

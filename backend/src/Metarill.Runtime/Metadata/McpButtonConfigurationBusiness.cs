@@ -1,4 +1,5 @@
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Runtime.Persistence;
@@ -49,6 +50,7 @@ public sealed class McpButtonConfigurationBusiness(SqlRowStore store, Configurat
             patch["config_custom_page_id"] = customPageId;
             patch["config_table_id"] = tableId;
             patch["is_batch_select_button"] = isBatchSelectButton ?? 0;
+            NormalizeInputDefinition(new(), patch);
             await ValidateAsync(RecordMutationOperation.Create, id, actor, new(), patch, patch.Keys, token);
             Audit(patch, actor, creating: true);
             await store.InsertAsync(Table, patch, token);
@@ -86,7 +88,11 @@ public sealed class McpButtonConfigurationBusiness(SqlRowStore store, Configurat
             // 归属字段无修改入口，活动授权检查由配置守卫与原 Web 写入共用。
             await ValidateAsync(operation, id, actor, row, row, patch.Keys, token);
             if (patch.Count == 0) return id;
-            if (operation == RecordMutationOperation.Update) Audit(patch, actor, creating: false);
+            if (operation == RecordMutationOperation.Update)
+            {
+                NormalizeInputDefinition(row, patch);
+                Audit(patch, actor, creating: false);
+            }
             RecordWriteRejectedException.RequireOne(await store.UpdateAsync(Table, id, patch, token), operation);
             await NotifyAsync(operation, id, actor, patch, token);
             return id;
@@ -100,7 +106,7 @@ public sealed class McpButtonConfigurationBusiness(SqlRowStore store, Configurat
         if ((creating || value.Place is not null) && value.Place is not ("Edit" or "List" or "EditAndGrid" or "Grid") ||
             (creating || value.ActionType is not null) && value.ActionType is not (1 or 2 or 3 or 4) ||
             value.IsNeedConfirm is not (null or 0 or 1) || value.IsAutoCloseAfterAction is not (null or 0 or 1) ||
-            value.Type is not (null or 0 or 1 or 2) || value.ConfirmMsg?.Length > 50 || value.Sql?.Length > 500 ||
+            value.Type is not (null or 0 or 1 or 2) || value.ConfirmMsg?.Length > 50 || (value.Sql?.Length > 500 && !ButtonInputAction.IsDefinition(value.Sql)) ||
             value.VisibleScheme?.Length > 50 || value.SaveOption?.Length > 50 || value.VisibleRuleJson?.Length > 2000)
             throw new ArgumentException("按钮参数格式无效。");
         return new Dictionary<string, object?>
@@ -114,6 +120,25 @@ public sealed class McpButtonConfigurationBusiness(SqlRowStore store, Configurat
             ["save_option"] = creating && string.IsNullOrWhiteSpace(value.SaveOption) ? "NotSave" : value.SaveOption,
             ["is_auto_close_after_action"] = value.IsAutoCloseAfterAction ?? (creating ? 0 : null), ["after_action"] = creating ? "" : null
         }.Where(pair => pair.Value is not null).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+    }
+
+    /// <summary>按原局部更新合并按钮选项，再检查并压缩本次提交的弹窗配置。</summary>
+    private static void NormalizeInputDefinition(Dictionary<string, object?> before, Dictionary<string, object?> patch)
+    {
+        object? Value(string field) => patch.TryGetValue(field, out var incoming) ? incoming : before.GetValueOrDefault(field);
+        string? Get(string field) => Convert.ToString(Value(field), System.Globalization.CultureInfo.InvariantCulture);
+        var sql = Get("sql");
+        if (!ButtonInputAction.IsDefinition(sql)) return;
+        if (!long.TryParse(Get("config_page_id"), out var pageId) || pageId <= 0 ||
+            long.TryParse(Get("config_custom_page_id"), out var customId) && customId > 0)
+            throw new BusinessRuleException("输入弹窗须绑定标准详情页面");
+        try
+        {
+            var normalized = ButtonInputAction.Normalize(sql, Get("name"), Get("place"), Get("action_type") == "1",
+                Get("save_option"), Get("is_batch_select_button") == "1");
+            if (patch.ContainsKey("sql")) patch["sql"] = normalized;
+        }
+        catch (ArgumentException error) { throw new BusinessRuleException(error.Message); }
     }
 
     private static void Audit(Dictionary<string, object?> patch, RuntimeActor actor, bool creating)

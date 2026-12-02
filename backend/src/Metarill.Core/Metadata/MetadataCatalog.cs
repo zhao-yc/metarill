@@ -160,6 +160,14 @@ public static class MetadataValidation
             if (!tables.ContainsKey(page.ConfigTableId)) throw new InvalidOperationException("页面引用不存在的表。");
         foreach (var field in catalog.ConfigPageColumns)
             if (!pages.ContainsKey(field.ConfigPageId) || !columns.ContainsKey(field.ConfigColumnId)) throw new InvalidOperationException("页面字段引用无效。");
+        // 输入弹窗只发布到实际标准详情页，包括页面不渲染按钮的配置分支。
+        foreach (var button in catalog.ConfigButtons)
+        {
+            if (ButtonInputAction.Parse(button) is null) continue;
+            if (!button.TryGetProperty("configPageId", out var owner) || !pages.TryGetValue(owner.ToString(), out var page) ||
+                tables[page.ConfigTableId].IsFunctionTable != 0)
+                throw new InvalidOperationException("输入弹窗须绑定已保存记录的标准详情页。");
+        }
     }
     /// <summary>按完整字符串验证数据库标识符，供元数据、结构服务和 CLI 共用。</summary>
     public static bool IsIdentifier(string? identifier) =>

@@ -15,6 +15,7 @@ public static class AdminAccountInitializationHttp
     public static async Task<IActionResult?> TryExecuteAsync(OriginalBusinessButtonRequest request,HttpContext context,CancellationToken token=default)
     {
         if(request.ButtonId!=AdminAccountInitializationBusiness.ButtonId)return null;
+        OriginalBusinessButtonExecutor.RejectUnexpectedInput(request);
         var accessor=context.RequestServices.GetService<ISecurityIdentityAccessor>()??throw new UnauthorizedAccessException("初始化账号需要正式Web身份。");
         var identity=accessor.RequireIdentity();
         if(identity.GrantId is not null||context.Items[typeof(AgentRequestIdentity)] is AgentRequestIdentity{Kind:"agent"})

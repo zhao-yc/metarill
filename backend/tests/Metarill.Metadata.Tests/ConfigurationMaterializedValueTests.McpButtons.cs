@@ -85,6 +85,31 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(90L, await pages.DeleteAsync("90", default));
     }
 
+    /// <summary>原 sql JSON 归一后写入，改变按钮位置或批选不能留下不可执行的定义。</summary>
+    [Fact]
+    public async Task Mcp_button_input_configuration_compacts_and_validates_the_merged_options()
+    {
+        using var fixture = new Fixture();
+        var writer = McpButtonWriter(fixture);
+        var sql = "{" + new string(' ', 525) +
+            """
+            "path":"/admin/custom/billing/complete","inputDialog":{"fields":[{"key":"memo","label":"业务说明","type":"textarea"}]}}
+            """;
+        var options = new McpButtonOptions("原弹窗", "Edit", 1, null, null, null, null, sql, null, null, "NotSave", null);
+        var before = fixture.Snapshot();
+        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.CreateStandardAsync("30", options, "10", "1", 1, default));
+        Assert.Equal(before, fixture.Snapshot());
+        var record = await writer.CreateStandardAsync("30", options, "10", "1", null, default);
+        var normalized = Assert.IsType<string>(record["sql"]);
+        Assert.InRange(normalized.Length, 1, 500);
+        Assert.Contains("业务说明", normalized);
+        var id = SqlRowStore.Id(record).ToString(CultureInfo.InvariantCulture);
+        before = fixture.Snapshot();
+        var patch = new McpButtonOptions(null, "Grid", null, null, null, null, null, null, null, null, null, null);
+        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.UpdateAsync(id, patch, default));
+        Assert.Equal(before, fixture.Snapshot());
+    }
+
     private static McpButtonConfigurationBusiness McpButtonWriter(Fixture f)
     {
         var metadata = new MetadataRepository(f.Store, f.Registry);

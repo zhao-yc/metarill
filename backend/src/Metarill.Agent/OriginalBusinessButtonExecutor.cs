@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Core.Persistence;
 using Metarill.Runtime.Security;
@@ -13,54 +15,148 @@ namespace Metarill.Runtime.Agent;
 
 /// <summary>保留原前端按钮正文；实体与可见规则均不能选择服务端动作或权限。</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record OriginalBusinessButtonRequest(string ButtonId,string? EntityId,JsonElement? Entity=null,string? VisibleScheme=null,string? VisibleRuleJson=null);
+public sealed record OriginalBusinessButtonRequest(string ButtonId, string? EntityId, JsonElement? Entity = null, string? VisibleScheme = null,
+    string? VisibleRuleJson = null, string? ParentId = null, JsonElement? Values = null, string? PreviewToken = null)
+{
+    internal bool HasDialogArguments => ParentId is not null || Values is not null || PreviewToken is not null;
+}
 
-/// <summary>手写业务显式注册原按钮及固定发布路径；不会自动公开为Agent能力。</summary>
+/// <summary>手写业务显式注册原按钮及固定发布路径。</summary>
 public interface IOriginalBusinessButtonHandler
 {
-    string ButtonId {get;}
-    string Path {get;}
-    /// <summary>权限和记录范围由执行器先验证，处理器负责真实业务、事务及原R响应。</summary>
-    Task<IActionResult> ExecuteAsync(OriginalBusinessButtonRequest request,CancellationToken cancellationToken);
+    string ButtonId { get; }
+    string Path { get; }
+    /// <summary>执行器先验证记录范围。处理器负责同事务当前授权、业务状态及预览版本校验。</summary>
+    Task<IActionResult> ExecuteAsync(OriginalBusinessButtonRequest request, CancellationToken cancellationToken);
+}
+
+/// <summary>预览路径由已发布按钮绑定，只调用同应用内显式注册的只读业务处理器。</summary>
+public interface IOriginalBusinessButtonPreviewHandler
+{
+    string ButtonId { get; }
+    string Path { get; }
+    Task<R<JsonElement?>> PreviewAsync(OriginalBusinessButtonRequest request, CancellationToken cancellationToken);
 }
 
 /// <summary>原中央按钮只分发到唯一手写处理器，先验证真实Web身份、按钮和生成记录范围。</summary>
-public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources,IRuntimeAuthorization authorization,
-    IServiceProvider services,IActionDescriptorCollectionProvider actions,IEnumerable<IOriginalBusinessButtonHandler> handlers,IBusinessButtonExecutionGuard execution)
+public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources, IRuntimeAuthorization authorization,
+    IServiceProvider services, IActionDescriptorCollectionProvider actions, IEnumerable<IOriginalBusinessButtonHandler> handlers,
+    IBusinessButtonExecutionGuard execution, IEnumerable<IOriginalBusinessButtonPreviewHandler>? previews = null)
 {
     /// <summary>仅声明的手写按钮进入此分支；平台配置按钮继续原数据库白名单。</summary>
-    public bool IsRegistered(string buttonId)=>handlers.Any(handler=>handler.ButtonId==buttonId);
-    /// <summary>发布按钮决定页面与路径，客户端原实体仅在全部范围校验后交给手写业务。</summary>
-    public async Task<IActionResult> ExecuteAsync(OriginalBusinessButtonRequest request,HttpContext context,CancellationToken cancellationToken=default)
+    public bool IsRegistered(string buttonId) => handlers.Any(handler => handler.ButtonId == buttonId);
+
+    /// <summary>按当前发布配置及记录范围准备弹窗。预览失败沿用业务原回执。</summary>
+    public async Task<IActionResult> PrepareInputAsync(OriginalBusinessButtonRequest request, HttpContext context, CancellationToken cancellationToken = default)
     {
-        var identity=services.GetService(typeof(ISecurityIdentityAccessor)) is ISecurityIdentityAccessor accessor?accessor.RequireIdentity():throw new UnauthorizedAccessException("原按钮执行需要真实Web身份。");
-        if(identity.GrantId is not null||context.Items[typeof(AgentRequestIdentity)] is AgentRequestIdentity{Kind:"agent"}
-            ||identity.Actor!=authorization.RequireActor())throw new UnauthorizedAccessException("原按钮执行需要真实Web身份。");
-        var matches=handlers.Where(handler=>handler.ButtonId==request.ButtonId).ToArray();
-        if(matches.Length!=1)throw new NotSupportedException("业务按钮未注册或存在重复处理器。");
-        var button=resources.AgentCatalog.FindButton(request.ButtonId)??throw new NotSupportedException("业务按钮未发布或当前可见规则尚不支持。");
-        if(button.Page.ProjectId!=identity.Actor.ProjectId||matches[0].Path!=button.Path)throw new UnauthorizedAccessException("业务按钮与发布路径不匹配。");
-        authorization.RequireButtonPermission(button.Page.Id,button.Id);
-        if(button.Visibility=="VisibleWhenWritable")authorization.RequirePagePermission(button.Page.Id,"update");
-        if(button.Page.RequiresParent)throw new NotSupportedException("该原按钮尚缺父范围传递协议，未执行业务。");
-        long id=0;
-        if(!button.Page.IsFunctionTable)id=CanonicalId(request.EntityId);
-        else if(!string.IsNullOrEmpty(request.EntityId))throw new ArgumentException("功能表按钮不接受实体ID。");
-        if(request.Entity is{} entity&&entity.ValueKind!=JsonValueKind.Null)
+        var (button, _) = RequireButton(request.ButtonId, context);
+        var dialog = button.InputDialog ?? throw new BusinessRuleException("当前按钮未启用输入弹窗，请刷新页面");
+        if (request.Values is not null || request.PreviewToken is not null)
+            throw new BusinessRuleException("准备输入弹窗只接受记录标识");
+        var scoped = await RequireRecordAsync(button, request, context);
+        var confirm = button.ConfirmationRequired
+            ? string.IsNullOrWhiteSpace(button.ConfirmationMessage) ? "您确定" + button.Name + "吗？" : button.ConfirmationMessage
+            : "";
+        var result = new Dictionary<string, object?> { ["dialog"] = dialog, ["confirmMsg"] = confirm };
+        if (dialog.PreviewPath is not null)
         {
-            if(entity.ValueKind!=JsonValueKind.Object)throw new ArgumentException("按钮实体必须是对象。");
-            var keys=entity.EnumerateObject().Where(value=>value.Name.Equals("id",StringComparison.OrdinalIgnoreCase)).ToArray();
-            if(keys.Length>1||keys.Length==1&&(keys[0].Name!="id"||CanonicalId(keys[0].Value.ValueKind==JsonValueKind.String?keys[0].Value.GetString():keys[0].Value.GetRawText())!=id))
+            var matches = (previews ?? []).Where(handler => handler.ButtonId == button.Id && handler.Path == dialog.PreviewPath).ToArray();
+            if (matches.Length != 1) throw new BusinessRuleException("当前按钮的预览处理器未正确注册");
+            var preview = await matches[0].PreviewAsync(scoped, cancellationToken);
+            if (preview.Code != 200) return new OkObjectResult(preview);
+            if (preview.Data is not { ValueKind: JsonValueKind.Object } data)
+                throw new BusinessRuleException("按钮预览内容无效");
+            if (data.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "path")
+                return new OkObjectResult(preview);
+            if (!data.TryGetProperty("previewToken", out var token) || token.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(token.GetString()) ||
+                !data.TryGetProperty("lines", out var lines) || lines.ValueKind != JsonValueKind.Array ||
+                lines.EnumerateArray().Any(line => line.ValueKind != JsonValueKind.String))
+                throw new BusinessRuleException("按钮预览内容无效");
+            result["lines"] = lines;
+            result["previewToken"] = token;
+        }
+        return new OkObjectResult(R<object>.Success(result));
+    }
+
+    /// <summary>发布按钮决定页面与路径，提交时重验授权和实际行。输入只通过已发布的字段协议。</summary>
+    public async Task<IActionResult> ExecuteAsync(OriginalBusinessButtonRequest request, HttpContext context, CancellationToken cancellationToken = default)
+    {
+        var (button, handler) = RequireButton(request.ButtonId, context);
+        var scoped = await RequireRecordAsync(button, request, context);
+        if (button.InputDialog is { } dialog)
+        {
+            if (dialog.PreviewPath is not null && string.IsNullOrWhiteSpace(scoped.PreviewToken))
+                throw new BusinessRuleException("请先预览并确认操作");
+            if (dialog.PreviewPath is null && scoped.PreviewToken is not null)
+                throw new BusinessRuleException("按钮配置已变更，请刷新页面");
+            scoped = scoped with { Values = dialog.ValidateValues(scoped.Values) };
+        }
+        return await execution.ExecuteAsync(button.Page.ProjectId, button.Id, () => handler.ExecuteAsync(scoped, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>发布定义和手写路径必须一致，普通 Web 按钮不接受 Agent 身份。</summary>
+    private (AgentPublishedButton Button, IOriginalBusinessButtonHandler Handler) RequireButton(string buttonId, HttpContext context)
+    {
+        var identity = services.GetService(typeof(ISecurityIdentityAccessor)) is ISecurityIdentityAccessor accessor
+            ? accessor.RequireIdentity() : throw new UnauthorizedAccessException("原按钮执行需要真实Web身份。");
+        if (identity.GrantId is not null || context.Items[typeof(AgentRequestIdentity)] is AgentRequestIdentity { Kind: "agent" } ||
+            identity.Actor != authorization.RequireActor()) throw new UnauthorizedAccessException("原按钮执行需要真实Web身份。");
+        var matches = handlers.Where(handler => handler.ButtonId == buttonId).ToArray();
+        if (matches.Length != 1) throw new NotSupportedException("业务按钮未注册或存在重复处理器。");
+        var button = resources.AgentCatalog.FindButton(buttonId) ?? throw new NotSupportedException("业务按钮未发布或当前可见规则尚不支持。");
+        if (button.Page.ProjectId != identity.Actor.ProjectId || matches[0].Path != button.Path)
+            throw new UnauthorizedAccessException("业务按钮与发布路径不匹配。");
+        authorization.RequireButtonPermission(button.Page.Id, button.Id);
+        if (button.Visibility == "VisibleWhenWritable") authorization.RequirePagePermission(button.Page.Id, "update");
+        return (button, matches[0]);
+    }
+
+    /// <summary>输入弹窗要求已保存记录、页面查询权限和与发布范围一致的父键。</summary>
+    private async Task<OriginalBusinessButtonRequest> RequireRecordAsync(AgentPublishedButton button, OriginalBusinessButtonRequest request, HttpContext context)
+    {
+        var input = button.InputDialog is not null;
+        if (input)
+        {
+            if (button.Page.IsFunctionTable || request.Entity is { ValueKind: not JsonValueKind.Null })
+                throw new BusinessRuleException("输入弹窗只接受已保存记录的标识及已配置字段");
+            if (button.Page.RequiresParent ? string.IsNullOrWhiteSpace(request.ParentId) : !string.IsNullOrEmpty(request.ParentId))
+                throw new BusinessRuleException("按钮的父记录标识与当前页面范围不一致");
+            authorization.RequirePagePermission(button.Page.Id, "detail");
+            request = request with { Entity = null, VisibleScheme = null, VisibleRuleJson = null };
+        }
+        else
+        {
+            RejectUnexpectedInput(request);
+            if (button.Page.RequiresParent) throw new NotSupportedException("该原按钮尚缺父范围传递协议，未执行业务。");
+        }
+        long id = 0;
+        if (!button.Page.IsFunctionTable) id = CanonicalId(request.EntityId);
+        else if (!string.IsNullOrEmpty(request.EntityId)) throw new ArgumentException("功能表按钮不接受实体ID。");
+        if (request.Entity is { } entity && entity.ValueKind != JsonValueKind.Null)
+        {
+            if (entity.ValueKind != JsonValueKind.Object) throw new ArgumentException("按钮实体必须是对象。");
+            var keys = entity.EnumerateObject().Where(value => value.Name.Equals("id", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (keys.Length > 1 || keys.Length == 1 && (keys[0].Name != "id" ||
+                CanonicalId(keys[0].Value.ValueKind == JsonValueKind.String ? keys[0].Value.GetString() : keys[0].Value.GetRawText()) != id))
                 throw new ArgumentException("按钮对象标识冲突。");
         }
-        if(!button.Page.IsFunctionTable)
+        if (!button.Page.IsFunctionTable)
         {
-            var registered=actions.ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToArray();
-            if(!AgentActionBinding.TryRecordAccess(button,registered,out var access,out var reader))throw new NotSupportedException("业务按钮缺少唯一的正式生成记录入口。");
-            await AgentActionBinding.RequireRecordAsync(button,access!,reader!,id,null,context,authorization);
+            var registered = actions.ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToArray();
+            if (!AgentActionBinding.TryRecordAccess(button, registered, out var access, out var reader))
+                throw new NotSupportedException("业务按钮缺少唯一的正式生成记录入口。");
+            await AgentActionBinding.RequireRecordAsync(button, access!, reader!, id, input ? request.ParentId : null, context, authorization);
         }
-        return await execution.ExecuteAsync(button.Page.ProjectId,button.Id,()=>matches[0].ExecuteAsync(request,cancellationToken),cancellationToken);
+        return request;
     }
+
+    /// <summary>旧按钮分发不能消费输入弹窗的父键、字段或预览版本。</summary>
+    public static void RejectUnexpectedInput(OriginalBusinessButtonRequest request)
+    {
+        if (request.HasDialogArguments) throw new BusinessRuleException("按钮配置已变更，请刷新页面");
+    }
+
     /// <summary>原字符串ID不经浮点；拒绝非正数、指数表示及相互冲突的实体来源。</summary>
-    private static long CanonicalId(string? raw)=>long.TryParse(raw,NumberStyles.None,CultureInfo.InvariantCulture,out var id)&&id>0&&raw==id.ToString(CultureInfo.InvariantCulture)?id:throw new ArgumentException("按钮对象标识无效。");
+    private static long CanonicalId(string? raw) => long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var id) &&
+        id > 0 && raw == id.ToString(CultureInfo.InvariantCulture) ? id : throw new ArgumentException("按钮对象标识无效。");
 }

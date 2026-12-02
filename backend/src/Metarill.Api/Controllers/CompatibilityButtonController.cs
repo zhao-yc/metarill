@@ -15,43 +15,58 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 namespace Metarill.Api.Controllers;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ExecuteCompatibilityButtonRequest(string ButtonId, string? EntityId, JsonElement? Entity = null, string? VisibleScheme = null, string? VisibleRuleJson = null);
+public sealed record ExecuteCompatibilityButtonRequest(string ButtonId, string? EntityId, JsonElement? Entity = null, string? VisibleScheme = null,
+    string? VisibleRuleJson = null, string? ParentId = null, JsonElement? Values = null, string? PreviewToken = null)
+{
+    internal OriginalBusinessButtonRequest ToOriginal() => new(ButtonId, EntityId, Entity, VisibleScheme, VisibleRuleJson, ParentId, Values, PreviewToken);
+}
 
 /// <summary>旧前端按钮协议边界；实体及列表显示规则只保留接收兼容，绝不参与动作和权限判定。</summary>
 [ApiController]
 public sealed class CompatibilityButtonController(CompatibilityButtonBusiness business,Metarill.Runtime.Agent.OriginalBusinessButtonExecutor buttons) : ControllerBase
 {
+    /// <summary>读取已发布输入弹窗及可选预览，和提交使用同一按钮与记录校验。</summary>
+    [HttpPost("api/admin/sys/config_button/prepare_input")]
+    public Task<IActionResult> PrepareInput(OriginalBusinessButtonRequest request, CancellationToken cancellationToken) =>
+        buttons.PrepareInputAsync(request, HttpContext, cancellationToken);
+
     /// <summary>已注册业务按钮进入统一记录守卫，平台配置按钮继续原白名单与领域事务。</summary>
     [HttpPost("api/admin/sys/config_button/execute")]
     public async Task<IActionResult> Execute(ExecuteCompatibilityButtonRequest request,CancellationToken cancellationToken)
     {
-        var initialized=await AdminAccountInitializationHttp.TryExecuteAsync(new(request.ButtonId,request.EntityId,request.Entity,request.VisibleScheme,request.VisibleRuleJson),HttpContext,cancellationToken);
+        var original = request.ToOriginal();
+        var initialized=await AdminAccountInitializationHttp.TryExecuteAsync(original,HttpContext,cancellationToken);
         if(initialized is not null)return initialized;
         if(request.ButtonId==CompatibilityButtonBusiness.ProjectRuntimeButtonId)
         {
+            OriginalBusinessButtonExecutor.RejectUnexpectedInput(original);
             Response.Headers.CacheControl = "private, no-store";
             if(Request.Query.Count!=0)throw new InvalidOperationException("项目详情按钮只接受原记录标识。");
             return Ok(await LegacyRuntimeBatchController.ExecuteProjectAsync(HttpContext, request.EntityId, cancellationToken));
         }
         if (request.ButtonId == CompatibilityButtonBusiness.ClearControlDetailButtonId)
         {
+            OriginalBusinessButtonExecutor.RejectUnexpectedInput(original);
             AgentRequestAuthentication.RequireWeb(HttpContext);
             var candidates = HttpContext.RequestServices.GetRequiredService<ConfigurationCandidatesBusiness>();
             return Ok(R<string>.Success(await business.ClearControlDetailAsync(request.EntityId, candidates, cancellationToken)));
         }
         if (request.ButtonId == PlatformTableCopy.ButtonId)
         {
+            OriginalBusinessButtonExecutor.RejectUnexpectedInput(original);
             if (!string.IsNullOrEmpty(request.EntityId)) throw new ArgumentException("复制表功能页不接受记录标识。");
             return Ok(await LegacyCopyTableController.ExecuteAsync(HttpContext, business, request.Entity, cancellationToken));
         }
         if (request.ButtonId == CompatibilityButtonBusiness.CustomPageMenuButtonId)
         {
+            OriginalBusinessButtonExecutor.RejectUnexpectedInput(original);
             AgentRequestAuthentication.RequireWeb(HttpContext);
             var menu = await business.CreateCustomPageMenuAsync(request.EntityId, ReadCustomPageDirectory(request.Entity),
                 HttpContext.RequestServices.GetRequiredService<MenuWorkbenchBusiness>(), cancellationToken);
             return Ok(R<CompatibilityButtonResult>.Success(menu));
         }
-        if(buttons.IsRegistered(request.ButtonId))return await buttons.ExecuteAsync(new(request.ButtonId,request.EntityId,request.Entity,request.VisibleScheme,request.VisibleRuleJson),HttpContext,cancellationToken);
+        if(buttons.IsRegistered(request.ButtonId))return await buttons.ExecuteAsync(original,HttpContext,cancellationToken);
+        OriginalBusinessButtonExecutor.RejectUnexpectedInput(original);
         var result = await business.ExecuteAsync(request.ButtonId, request.EntityId, cancellationToken);
         if (result.GenerationPageId is { } pageId)
         {
