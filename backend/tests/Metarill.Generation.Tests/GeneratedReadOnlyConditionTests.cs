@@ -149,6 +149,47 @@ public sealed class GeneratedReadOnlyConditionTests
         finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
+    /// <summary>实际生成的详情与服务端用同一语义比较 JSON 内部数值，并区分数字、文本和空值。</summary>
+    [Fact]
+    public async Task Json_readonly_keeps_exact_numeric_leaves_and_original_value_types()
+    {
+        var catalog = Catalog();
+        catalog.ConfigColumns.Add(new() { Id = "18", ConfigTableId = "1", ColumnName = "payload", LogicalType = "json" });
+        catalog.ConfigPageColumns.Add(new() { Id = "118", ConfigPageId = "101", ConfigColumnId = "18", IsEdit = 1 });
+        const string expression = "(payload.account.id === 9007199254740993 && payload.amount >= 0.10000000000000000001) || payload.locked === true";
+        catalog.ConfigPages.Single().Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement(expression);
+        var cases = new (string Json, bool ReadOnly)[]
+        {
+            ("""{"account":{"id":9007199254740992},"amount":0.10000000000000000002,"locked":false}""", false),
+            ("""{"account":{"id":9007199254740993},"amount":0.10000000000000000000,"locked":false}""", false),
+            ("""{"account":{"id":9007199254740993},"amount":0.10000000000000000001,"locked":false}""", true),
+            ("""{"account":{"id":9007199254740993},"amount":1.0000000000000000001e-1,"locked":false}""", true),
+            ("""{"account":{"id":"9007199254740993"},"amount":0.10000000000000000001,"locked":false}""", false),
+            ("""{"account":{"id":null},"amount":null,"locked":"true"}""", false),
+            ("""{"account":{"id":null},"amount":null,"locked":true}""", true)
+        };
+        var server = Metarill.Core.Metadata.ReadOnlyConditionRule.Compile(expression);
+        foreach (var (json, expected) in cases)
+        {
+            using var document = JsonDocument.Parse(json);
+            Assert.Equal(expected, server.IsReadOnly(new Dictionary<string, object?> { ["payload"] = document.RootElement }));
+        }
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-json-precision-readonly");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, output, "Example.JsonPrecisionReadonly");
+            var browserCases = cases.Select(item => new { json = item.Json, readOnly = item.ReadOnly });
+            await File.WriteAllTextAsync(Path.Combine(output, "json-readonly-probe.json"), JsonSerializer.Serialize(browserCases));
+            await Probe(output, "json-precision");
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+    }
+
     /// <summary>真实生成详情在原自动保存的两笔请求之间保留本地编辑，回显与撤权仍走原规则。</summary>
     [Fact]
     public async Task Autosave_keeps_edits_made_while_the_previous_save_is_in_flight()

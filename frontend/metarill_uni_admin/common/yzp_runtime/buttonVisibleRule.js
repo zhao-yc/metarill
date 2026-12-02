@@ -327,12 +327,12 @@ function readDeclaredJsonMember(value, path) {
 	}
 }
 
-function readObjectMember(value, path) {
+function readObjectMember(value, path, missing = null) {
 	for (const segment of path) {
 		if (['__proto__', 'prototype', 'constructor'].includes(segment) ||
 			!value || typeof value !== 'object' || Array.isArray(value) ||
 			!Object.prototype.hasOwnProperty.call(value, segment)) {
-			return null
+			return missing
 		}
 		value = value[segment]
 	}
@@ -441,6 +441,7 @@ function readOnlyInteger(value) {
 
 // 内部标记只为保留声明的数值类型，记录中的普通 JSON 对象不能冒充数值。
 const exactReadOnlyNumber = Symbol()
+const missingReadOnlyPath = Symbol()
 const isReadOnlyNumber = value => typeof value === 'number' || Boolean(value?.[exactReadOnlyNumber])
 
 /** 对照服务端的数值转换。数值文本接受 Java trim 和 BMP 的十进制数字。 */
@@ -464,11 +465,26 @@ function readReadOnlyNumber(value) {
 }
 
 function readOnlyNumberTruth(value) {
+	if (value === missingReadOnlyPath) return false
 	return value?.[exactReadOnlyNumber] ? value[exactReadOnlyNumber].sign !== 0 : Boolean(value)
 }
 
 /** 只读表达式中的精确数值保留类型。逻辑运算返回实际选中的操作数。 */
 const readOnlyNumbers = {
+	jsonPath(value, path, isNew) {
+		let parsed = value
+		if (typeof value === 'string') {
+			try { parsed = JSON.parse(value) } catch { parsed = null }
+		}
+		const member = readObjectMember(parsed, path, missingReadOnlyPath)
+		if (member === missingReadOnlyPath) return isNew ? missingReadOnlyPath : undefined
+		if (typeof member !== 'number') return member
+		// 先确定实际 JSON 类型，再从原文取数字词元。数字字符串仍是字符串，精度不依赖已解析的 Number。
+		if (typeof value === 'string') return readOnlyNumbers.from(readObjectMember(parseJsonWithExactNumbers(value), path))
+		if (!Number.isFinite(member) || Number.isInteger(member) && !Number.isSafeInteger(member))
+			throw new Error('只读条件的 JSON 数字已经失去精度')
+		return member
+	},
 	from(value, integer = false) {
 		if (integer) value = readOnlyInteger(value)
 		if (value === null) return null
@@ -481,8 +497,14 @@ const readOnlyNumbers = {
 	},
 	compare(operation, left, right) {
 		if (left === undefined || right === undefined) throw new Error('只读条件的字段缺失')
-		const compareNumbers = () => compareRuleDecimals(readReadOnlyNumber(left), readReadOnlyNumber(right))
 		const equality = ['==', '===', '!=', '!=='].includes(operation)
+		if (left === missingReadOnlyPath || right === missingReadOnlyPath) {
+			// 新增页未填写的 JSON 路径保持原 undefined 语义，已保存记录的缺失仍在上方拒绝。
+			if (!equality) return false
+			const equal = left === right || operation.length === 2 && (left === null || right === null)
+			return operation.startsWith('!') ? !equal : equal
+		}
+		const compareNumbers = () => compareRuleDecimals(readReadOnlyNumber(left), readReadOnlyNumber(right))
 		if (equality) {
 			let equal
 			if (left === null || right === null) equal = left === right

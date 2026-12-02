@@ -63,15 +63,18 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             return EntityAccess(columns[field].JsonName);
         }
         bool IsInt64(string field) => !field.Contains('.') && !displays.Contains(field) && columns[field].Type is ("long" or "long?");
-        bool IsExactField(string field) => field.Contains('.')
-            ? paths.Any(path => path.Field == field && path.ArrayLength)
-            : !displays.Contains(field) && columns[field].Type is ("long" or "long?" or "decimal?");
+        // JSON 叶值可能是高精度数字或文本，公共读取保留实际类型后交给精确比较器。
+        bool IsObjectPath(string field) => paths.Any(path => path.Field == field && !path.ArrayLength);
+        bool IsExactField(string field) => field.Contains('.') ||
+            !displays.Contains(field) && columns[field].Type is ("long" or "long?" or "decimal?");
         var numbers = rule.Fields.Any(IsExactField);
         var typedRuntime=temporals.Length>0?"yzp.readOnlyValues":"yzp.readOnlyNumbers";
-        var javascript = numbers||temporals.Length>0 ? rule.ToJavaScript(BindField,
-            field => temporalBindings.TryGetValue(field,out var temporal) ? temporal : IsExactField(field)
-                ? $"{typedRuntime}.from({BindField(field)}{(IsInt64(field) ? ",true" : "")})" : null,
-            typedRuntime) : rule.ToJavaScript(BindField);
+        var javascript = numbers||temporals.Length>0 ? rule.ToJavaScript(BindField, field =>
+        {
+            if (temporalBindings.TryGetValue(field, out var temporal)) return temporal;
+            if (IsObjectPath(field)) return BindField(field);
+            return IsExactField(field) ? $"{typedRuntime}.from({BindField(field)}{(IsInt64(field) ? ",true" : "")})" : null;
+        }, typedRuntime) : rule.ToJavaScript(BindField);
         if(paths.Length>0)
         {
             // 已保存记录缺少条件值时维持只读；新增仍能输入对象，显式 null 保留原比较语义。

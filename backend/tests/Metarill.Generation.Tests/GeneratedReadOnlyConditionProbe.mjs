@@ -231,6 +231,38 @@ if (process.argv[3] === 'int64') {
  } finally {fixture.app.unmount()}
  process.exit(0)
 }
+if (process.argv[3] === 'json-precision') {
+ const cases = JSON.parse(await readFile(join(process.argv[2], 'json-readonly-probe.json'), 'utf8'))
+ const fixture = mountGenerated(source, {}, {id:'7'})
+ try {
+  await fixture.flush()
+  fixture.respond(fixture.requests.find(request => request.options.url.includes('/detail/7')),
+    {id:'7', name:'JSON 数值', payload:cases[0].json})
+  for (const { json, readOnly } of cases) {
+   fixture.state.entity.payload = json
+   await fixture.flush()
+   assert.equal(fixture.state.readOnlyCondition, readOnly, json)
+  }
+  await fixture.state.saveEntity()
+  assert.equal(fixture.writes().length, 0)
+  for (const payload of [null, '坏 JSON', '{"account":{}}', {account:[],amount:0,locked:false},
+    {account:{id:Number.MAX_SAFE_INTEGER + 1},amount:0,locked:false}]) {
+   fixture.state.entity.payload = payload
+   await fixture.flush()
+   assert.equal(fixture.state.readOnlyCondition, true, '无法可靠取值的已保存记录保持只读')
+  }
+  fixture.state.entity.payload = {account:{id:1},amount:0.25,locked:false}
+  await fixture.flush()
+  assert.equal(fixture.state.readOnlyCondition, false)
+ } finally { fixture.app.unmount() }
+
+ const draft = mountGenerated(source, {}, {})
+ try {
+  await draft.flush()
+  assert.equal(draft.state.readOnlyCondition, false, '新增页仍可填写缺省的 JSON 字段')
+ } finally { draft.app.unmount() }
+ process.exit(0)
+}
 if (process.argv[3] === 'json-form') {
  const fixture=mountGenerated(source,{}, {id:'7'})
  try {

@@ -10,17 +10,9 @@ namespace Metarill.Generation;
 internal static class OriginalUniappDetailRenderer
 {
     private const string ReadOnlyObjectPath="""
-    // 只读取元数据声明的JSON对象自身属性，兼容旧接口的对象文本回显。
+    // 只读取元数据声明的 JSON 对象路径，由公共规则保留数值的实际精度和类型。
     originalReadOnlyPath(field, path) {
-      let value = this.entity[field];
-      if (typeof value === 'string') {
-        try { value = JSON.parse(value); } catch { return undefined; }
-      }
-      for (const key of path) {
-        if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.prototype.hasOwnProperty.call(value, key)) return undefined;
-        value = value[key];
-      }
-      return value;
+      return yzp.readOnlyNumbers.jsonPath(this.entity[field], path, !this.id);
     },
 """;
     private const string ReadOnlyArrayLength="""
