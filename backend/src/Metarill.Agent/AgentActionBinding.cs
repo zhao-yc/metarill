@@ -109,10 +109,12 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
         if (Button.Page.IsFunctionTable) return;
         var raw = ReadValue(context, value, RecordProperty, RecordBinding, RecordName, options);
         if (!long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0) throw InvalidRequest();
-        await RequireRecordAsync(Button,Access!,Reader!,id,parent,context,authorization);
+        if (!await ValidateRecordIfPresentAsync(Button, Access!, Reader!, id, parent, context, authorization))
+            throw new UnauthorizedAccessException("业务记录不存在或无权访问。");
     }
-    /// <summary>每次使用请求Scope中唯一的真实生成Service，两个入口均不接受客户端存在性证明。</summary>
-    internal static async Task RequireRecordAsync(AgentPublishedButton button,GeneratedPageAccessAttribute access,MethodInfo reader,long id,string? parent,HttpContext context,IRuntimeAuthorization authorization)
+    /// <summary>使用当前请求的真实生成 Service。仅在范围查询无结果时返回 false，授权和读取异常沿用既有处理。</summary>
+    internal static async Task<bool> ValidateRecordIfPresentAsync(AgentPublishedButton button, GeneratedPageAccessAttribute access,
+        MethodInfo reader, long id, string? parent, HttpContext context, IRuntimeAuthorization authorization)
     {
         // 每次解析当前scope内真实Service；不能随意选第一个注册项或把bool回调视为记录证明。
         var services = context.RequestServices.GetServices(access.ServiceType).ToArray();
@@ -124,9 +126,10 @@ internal sealed record AgentActionBinding(AgentPublishedButton Button, Type Body
         try { await task; }
         catch (SecurityException) { throw new UnauthorizedAccessException("业务记录未授权。"); }
         var record=task.GetType().GetProperty("Result")?.GetValue(task);
-        if (record is null) throw new UnauthorizedAccessException("业务记录不存在或无权访问。");
+        if (record is null) return false;
         var options=context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
         AgentButtonVisibility.Require(button,record,access.EntityType,options);
+        return true;
     }
     /// <summary>拒绝多值/冲突来源，DTO使用实际JSON绑定名，不能校验一条记录后执行另一条。</summary>
     private static string? ReadValue(HttpContext context, object body, PropertyInfo? property, string? binding, string name, JsonSerializerOptions options)

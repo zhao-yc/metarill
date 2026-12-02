@@ -145,7 +145,13 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
             var registered = actions.ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToArray();
             if (!AgentActionBinding.TryRecordAccess(button, registered, out var access, out var reader))
                 throw new NotSupportedException("业务按钮缺少唯一的正式生成记录入口。");
-            await AgentActionBinding.RequireRecordAsync(button, access!, reader!, id, input ? request.ParentId : null, context, authorization);
+            if (!await AgentActionBinding.ValidateRecordIfPresentAsync(
+                button, access!, reader!, id, input ? request.ParentId : null, context, authorization))
+            {
+                // 原弹窗用同一业务提示处理记录消失及超出页面范围，避免泄露记录是否存在。
+                if (input) throw new BusinessRuleException("当前记录不存在或无权限");
+                throw new UnauthorizedAccessException("业务记录不存在或无权访问。");
+            }
         }
         return request;
     }

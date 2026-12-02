@@ -83,6 +83,41 @@ public sealed partial class AgentBusinessActionTests
         Assert.Equal(1, handler.ExecuteCalls);
     }
 
+    /// <summary>已登录且有动作权限时，页面内查询无记录应返回原业务提示，并且不开始业务执行。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Input_dialog_unavailable_record_returns_original_business_error(bool withParent, bool execute)
+    {
+        using var fixture = new Fixture(withParent ? "dialog-parent" : "dialog-direct");
+        fixture.Authorization.AllowPage = true;
+        fixture.Reader.Visible = false;
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, withParent ? [handler] : []);
+        var context = fixture.Context("Preview");
+        var request = new OriginalBusinessButtonRequest("31", "9007199254740993", ParentId: withParent ? "901" : null);
+        if (execute)
+            request = request with
+            {
+                Values = JsonSerializer.SerializeToElement(new { memo = "甲" }),
+                PreviewToken = withParent ? "v1" : null
+            };
+
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => execute
+            ? executor.ExecuteAsync(request, context)
+            : executor.PrepareInputAsync(request, context));
+
+        Assert.Equal("当前记录不存在或无权限", error.Message);
+        Assert.Equal(9007199254740993L, fixture.Reader.Id);
+        Assert.Equal(request.ParentId, fixture.Reader.Parent);
+        Assert.Equal(1, fixture.Reader.Calls);
+        Assert.Equal(0, handler.PreviewCalls);
+        Assert.Equal(0, handler.ExecuteCalls);
+        Assert.Equal(0, fixture.Guard.Calls);
+    }
+
     private static OriginalBusinessButtonExecutor InputExecutor(Fixture fixture, InputHandler handler, IOriginalBusinessButtonPreviewHandler[] previews) =>
         new(fixture.Resources, fixture.Authorization, fixture.Services,
             fixture.Services.GetRequiredService<IActionDescriptorCollectionProvider>(), [handler], fixture.Guard, previews);
