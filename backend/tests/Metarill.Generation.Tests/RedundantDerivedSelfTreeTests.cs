@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Data.Relations;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -16,6 +17,46 @@ public sealed class RedundantDerivedSelfTreeTests
             var c=Catalog("r1_self",type,parent,shape);var before=JsonSerializer.Serialize(c);var model=GenerationModel.Create(c,"Example.DerivedSelf");var source=model.Tables.Single(t=>t.Source.Id=="2");Assert.Empty(GenerationCapabilityAudit.Collect(model));var derived=RelationPropagationCompilation.DerivedBindings(model);var cache=MixedRelationPropagationCompilation.ForModel(model);Assert.NotEmpty(derived);foreach(var page in source.Pages)foreach(var plan in CascadeTreeWriteCompilation.ForService(model,source,page)){Assert.True(plan.Read.DerivedName);Assert.True(RedundantSelfTreeSubset.Supports(model,source,page,plan.Read.Source));Assert.Contains(derived,b=>b.Foreign.Source.Id==plan.Read.Source.Source.Id&&b.Cache.Source.Id==plan.Name.Source.Id);Assert.Contains(plan.Name.Source.ColumnName,cache.MixedSourceColumns[source.Source.TableName]);Assert.DoesNotContain(page.Writable,x=>x.Source.Id==plan.Name.Source.Id);Assert.True(MetadataStoragePolicy.ForTable(model.Catalog,source.Source).IsPhysical(plan.Name.Source));Assert.False(MetadataStoragePolicy.ForTable(model.Catalog,plan.Read.Target.Source).IsPhysical(plan.Read.Name.Source));}Assert.Equal(before,JsonSerializer.Serialize(c));
         }
     }
+    /// <summary>正式生成目录重载后，项目内物理名称和派生名称仍从实际树页检查各级节点。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Published_project_self_tree_builds_scoped_propagation_and_maintenance(bool derived)
+    {
+        const string ns = "Example.PublishedTreeScope";
+        const string prefix = "published_tree_scope";
+        var catalog = derived ? Catalog(prefix, "string", "int64", "explicit") :
+            RedundantPhysicalSelfTreeTests.Catalog(prefix, "string", "int64", "explicit");
+        var page = catalog.ConfigPages.Single(item => item.ConfigTableId == "3");
+        if (!catalog.ConfigColumns.Any(column => column.ConfigTableId == "3" && column.ColumnName == "status"))
+            catalog.ConfigColumns.Add(new() { Id = "79031", ConfigTableId = "3", ColumnName = "status",
+                LogicalType = "int32", YzProjectId = catalog.YzProjectId });
+        page.WhereSql = "yz_project_id=@current_yz_project_id AND status=1";
+        var model = GenerationModel.Create(catalog, ns);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var binding = Assert.Single(RelationPropagationCompilation.DerivedBindings(model));
+        Assert.Equal(page.Id, binding.SelfTreePageId);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-published-tree-scope");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var generated = assembly.GetType(ns + ".Generated.GeneratedRelationMaintenance", throwOnError: true)!;
+            var maintenance = Assert.IsType<RelationMaintenanceCatalog>(generated.GetProperty("Catalog")!.GetValue(null));
+            const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var plans = Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans", hidden)!.GetValue(maintenance));
+            var source = plans["2"]!;
+            Assert.Null(source.GetType().GetProperty("Error")!.GetValue(source));
+            var read = Assert.IsAssignableFrom<object>(source.GetType().GetProperty("Read")!.GetValue(source));
+            var expression = Assert.IsType<string>(read.GetType().GetMethod("Expression", hidden)!
+                .Invoke(read, [binding.Cache.Source.ColumnName]));
+            Assert.Contains("WITH RECURSIVE", expression);
+            Assert.Contains("ancestor.`status`", expression);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>原完整包实际构建、原Vue挂载、重复更新与手写partial保护，不能仅凭能力清单通过。</summary>
     [Theory][InlineData("string","int64","explicit")][InlineData("int64","string","nested")][InlineData("string","string","mixed")][InlineData("int64","int64","shared")][InlineData("int64","string","globalShared")][InlineData("string","int64","double")]
     public async Task Complete_packages_build_original_vue_and_keep_handwritten_business(string type,string parent,string shape)

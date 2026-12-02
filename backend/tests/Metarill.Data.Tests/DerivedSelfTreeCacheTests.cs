@@ -44,6 +44,60 @@ public sealed class DerivedSelfTreeCacheTests
         Assert.Contains("caption",propagation.Read.Reverse.Single(item=>item.TargetTable=="ds_company").Outputs["tree_name"]);
         Assert.Equal(propagation.Read.From,maintenance.Plans["source"].Read!.From);
     }
+    /// <summary>实际发布的项目树须校验叶子和祖先，重算不得使用维护发起者的门店。</summary>
+    [Theory]
+    [InlineData(1, false, false)]
+    [InlineData(0, false, false)]
+    [InlineData(0, true, false)]
+    [InlineData(0, true, true)]
+    public void Project_published_tree_rechecks_leaf_and_ancestors_when_backfilling(int storageMode, bool derived, bool account)
+    {
+        var catalog = Catalog("string", "int64");
+        foreach (var table in catalog.ConfigTables) table.YzProjectId = catalog.YzProjectId;
+        catalog.ConfigTables.Single(table => table.Id == "tree").IsRongyu = storageMode;
+        if (!derived) catalog.ConfigColumns.Single(column => column.Id == "tree_name").Extra.Clear();
+        catalog.YzAdminTypes.Add(new() { Id = "admin", YzProjectId = catalog.YzProjectId });
+        catalog.ConfigColumns.Add(new() { Id = "tree_status", ConfigTableId = "tree", ColumnName = "status", LogicalType = "int32" });
+        catalog.ConfigPages.Add(new() { Id = "tree_page", ConfigTableId = "tree", YzAdminTypeId = "admin",
+            YzProjectId = catalog.YzProjectId, WhereSql = "yz_project_id=@current_yz_project_id AND status=1" });
+        catalog.ConfigPageColumns.AddRange([
+            new() { Id = "tree_display", ConfigPageId = "tree_page", ConfigColumnId = "tree_name", IsShow = 1 },
+            new() { Id = "tree_parent", ConfigPageId = "tree_page", ConfigColumnId = "parent", IsShow = 1 }
+        ]);
+        if (account)
+        {
+            catalog.ConfigColumns.AddRange([
+                new() { Id = "source_store", ConfigTableId = "source", ColumnName = "store_id", LogicalType = "int64" },
+                new() { Id = "tree_store", ConfigTableId = "tree", ColumnName = "store_id", LogicalType = "int64" }
+            ]);
+            catalog.ConfigPages.Add(new() { Id = "source_page", ConfigTableId = "source",
+                YzProjectId = catalog.YzProjectId, YzAdminTypeId = "admin", WhereSql = "store_id=@current_store_id" });
+            catalog.ConfigPages.Single(page => page.Id == "tree_page").WhereSql += " AND store_id=@current_store_id";
+        }
+        var definition = SelfTreeCache.Compile(catalog, "source", "foreign", "tree_page");
+        var maintenance = RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog, [], [definition]);
+        var consumer = Assert.Single(maintenance.Mixed.Consumers);
+        var read = maintenance.Plans["source"].Read!;
+        var expression = read.Expression("tree_name");
+        Assert.Contains("WITH RECURSIVE", expression);
+        Assert.Matches(@"leaf\.`status`=@[A-Za-z0-9_]+", expression);
+        Assert.Matches(@"ancestor\.`status`=@[A-Za-z0-9_]+", expression);
+        Assert.Contains("ancestor.`delete_no` IS NULL", expression);
+        Assert.Contains("ancestor.`yz_project_id`=@project_scope_number", expression);
+        var tree = Assert.Single(consumer.Read.Reverse, item => item.TargetTable == "ds_tree");
+        Assert.Contains("status", tree.Outputs["tree_name"]);
+        Assert.DoesNotContain(".`status`=", tree.TargetPredicate);
+        if (derived)
+            Assert.Contains(consumer.Read.Reverse, item => item.TargetTable == "ds_company" &&
+                item.Outputs["tree_name"].Contains("caption"));
+        if (account)
+        {
+            Assert.Contains("b.`store_id`", expression);
+            Assert.Contains("store_id", read.SourceDependencies);
+            Assert.False(read.RequiresAccount);
+        }
+    }
+
     /// <summary>逻辑列需要真正的单值终点、物理父结构与固定缓存，不能借后缀取得权限。</summary>
     [Theory][InlineData("missingPath")][InlineData("array")][InlineData("credential")][InlineData("global")][InlineData("virtualParent")][InlineData("derivedParent")][InlineData("cachePath")][InlineData("foreignType")]
     public void Unproven_derived_name_or_topology_stays_closed(string kind)
