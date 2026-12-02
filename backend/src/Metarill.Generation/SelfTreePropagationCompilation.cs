@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using Metarill.Core.Metadata;
 using Metarill.Data.Relations;
 namespace Metarill.Generation;
 
@@ -14,7 +13,7 @@ internal static class SelfTreePropagationCompilation
     /// <summary>按固定范围筛选的路径保留实际页，派生叶名也固定该页来读取内部字典。</summary>
     internal static string? PageId(GenerationModel model,TableModel owner,CascadeTreeReadModel read)=>
         owner.IsGlobal||read.Target.IsGlobal||read.ScopedCondition||read.DerivedName||!read.Key.IsId||SelfTreeCache.HasStoredScope(model.Catalog,read.TargetPage.Source.Id)||
-            ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,read.Target.Source,read.Name.Source)
+            SelfTreeCache.IsPublishedStoredName(model.Catalog,read.Target.Source,read.Name.Source)
             ?read.TargetPage.Source.Id:null;
 
     /// <summary>BackendOnly保留未证明用途的原门槛；Full另逐字段拒绝，不能借有效同伴发布坏字段。</summary>

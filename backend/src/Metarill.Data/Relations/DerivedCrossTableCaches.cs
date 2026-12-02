@@ -98,7 +98,7 @@ public static class DerivedCrossTableCaches
                 _=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[cache.ColumnName],[d]);
             // 固定路径条件的归属要在整条 SQL 中证明，候选单独通过不足以发布副本。
             if(self&&(SelfTreeCache.HasSelfTreeScopedPage(catalog,d.SelfTreePageId)||SelfTreeCache.HasStoredScope(catalog,d.SelfTreePageId)||
-                d.SelfTreePageId is not null&&ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,value)))
+                d.SelfTreePageId is not null&&SelfTreeCache.UsesStoredNameScope(catalog,target,value,d.SelfTreePageId)))
                 _=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[cache.ColumnName],[d]);
             if(Enabled(cache)){var stem=foreign.ColumnName[..(foreign.ColumnName.Length-(d.Multiple?4:3))];var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();if(!(self&&path.Length==0)&&path!=stem+"."+value.ColumnName&&path!=foreign.ColumnName+"."+value.ColumnName)throw new InvalidOperationException("派生级联缓存路径与固定定义不一致。");}
         }

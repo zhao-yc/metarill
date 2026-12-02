@@ -44,7 +44,12 @@ public static class GlobalPhysicalRelationValue
 
     /// <summary>有类型的物理名称副本必须通过全局 List 上游、真实字段及同类型终点证明。</summary>
     public static bool IsPublishedTypedCache(MetadataCatalog catalog,MetadataStoragePlan storage,TableMetadata target,ColumnMetadata column)
-        =>target.IsRongyu==1&&GlobalCrossTableTarget.Declared(target)&&MultiValueLabel.IsTyped(column.LogicalType)&&
+        =>MultiValueLabel.IsTyped(column.LogicalType)&&IsPublishedStoredCache(catalog,storage,target,column);
+
+    /// <summary>全局已存标签允许文本和原标量，必须是可追溯到同目录单值字典的物理副本。</summary>
+    public static bool IsPublishedStoredCache(MetadataCatalog catalog,MetadataStoragePlan storage,TableMetadata target,ColumnMetadata column)
+        =>target.IsRongyu==1&&GlobalCrossTableTarget.Declared(target)&&
+          (column.LogicalType=="string"||MultiValueLabel.IsTyped(column.LogicalType))&&
           storage.IsPhysical(column)&&!IsScalar(storage,target,column)&&IsPublishedScalar(catalog,storage,target,column);
 
     /// <summary>物理值保持原合同；名称缓存须逐层证明属于同一发布目录。</summary>

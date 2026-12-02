@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Data.Relations;
 
 namespace Metarill.Generation;
 
@@ -72,9 +73,7 @@ internal static class CascadeTreeReadCompilation
             bool Physical(ColumnModel column)=>NonRedundantReadCompilation.Physical(model,target,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")&&!column.IsJsonArray&&!ManagerCredentialCompilation.IsCredential(target,column);
             if(name is null || parent is null || name.Source.Id==parent.Source.Id || name.IsJsonArray || name.Source.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.Source.LogicalType) || parent.Type is not("string?" or "long?") || !Physical(parent)||parent.IsSystem)return Gap("名称/父字段必须为非凭据物理标量，父字段为字符串或int64。");
             var derived=!NonRedundantReadCompilation.Physical(model,target,name);
-            var storedName=!derived&&!Physical(name)&&(target.IsGlobal
-                ?GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source)
-                :ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,target.Source,name.Source));
+            var storedName=!derived&&!Physical(name)&&SelfTreeCache.IsPublishedStoredName(model.Catalog,target.Source,name.Source);
             if(!derived&&!storedName&&!Physical(name))return Gap("物理Join名称仍需独立缓存证明。");
             if(!string.IsNullOrWhiteSpace(parent.Source.LinkConfigTableId)&&parent.Source.LinkConfigTableId!=target.Source.Id)return Gap("父字段未指向自身。");
             if(table.IsGlobal&&table.Source.IsRongyu==0)

@@ -157,17 +157,38 @@ public sealed class StoredConditionSelfTreeTests
     [InlineData(false,true,true)]
     [InlineData(true,false,false)]
     [InlineData(true,true,true)]
-    public async Task Frozen_tree_displays_the_published_project_cache(bool redundant,bool account,bool typed)
+    public Task Frozen_tree_displays_the_published_project_cache(bool redundant,bool account,bool typed)=>
+        CheckPublishedTreeCache(redundant,account,typed,globalTarget:false,globalSource:false);
+
+    /// <summary>项目及全局来源使用全局冗余树的已存文本名称，门店条件可独立于显示列筛选。</summary>
+    [Theory]
+    [InlineData(false,false,false)]
+    [InlineData(false,true,false)]
+    [InlineData(true,false,false)]
+    [InlineData(true,true,false)]
+    [InlineData(true,true,true)]
+    public Task Frozen_tree_displays_the_published_global_text_cache(bool redundant,bool account,bool globalSource)=>
+        CheckPublishedTreeCache(redundant,account,typed:false,globalTarget:true,globalSource);
+
+    /// <summary>全局标量名称页只设门店条件时，同样按来源行归属维护祖先路径。</summary>
+    [Fact]
+    public Task Frozen_global_scalar_tree_keeps_account_only_scope()=>
+        CheckPublishedTreeCache(redundant:true,account:true,typed:true,globalTarget:true,globalSource:false);
+
+    private static async Task CheckPublishedTreeCache(bool redundant,bool account,bool typed,bool globalTarget,bool globalSource)
     {
         const string ns="Example.StoredTreeName";
-        var catalog=Catalog(global:false,account);
+        var catalog=Catalog(globalTarget,account);
         var source=catalog.ConfigTables.Single(item=>item.Id=="2");
         var target=catalog.ConfigTables.Single(item=>item.Id=="3");
         var upstream=catalog.ConfigTables.Single(item=>item.Id=="4");
         source.IsRongyu=redundant?1:0;
-        upstream.IsRongyu=0;
-        var upstreamPage=catalog.ConfigPages.Single(item=>item.Id=="401");
-        upstreamPage.WhereSql+=" AND name<>''";
+        if(globalSource)source.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(!globalTarget)
+        {
+            upstream.IsRongyu=0;
+            catalog.ConfigPages.Single(item=>item.Id=="401").WhereSql+=" AND name<>''";
+        }
         catalog.ConfigPageColumns.Single(item=>item.Id=="4001").IsShow=1;
         var stored=catalog.ConfigColumns.Single(item=>item.Id=="39");
         var foreign=catalog.ConfigColumns.Single(item=>item.Id=="38");
@@ -182,11 +203,15 @@ public sealed class StoredConditionSelfTreeTests
             stored.ColumnName="company_reference_code";
             stored.LogicalType="decimal";
             stored.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.reference_code");
-            targetPage.WhereSql=targetPage.WhereSql.Replace("company_name LIKE '可见%'","company_reference_code>=12.34",StringComparison.Ordinal);
         }
+        if(globalTarget)
+            targetPage.WhereSql=account?"status=1 AND store_id=@current_store_id":"status=1";
+        else if(typed)
+            targetPage.WhereSql=targetPage.WhereSql.Replace("company_name LIKE '可见%'","company_reference_code>=12.34",StringComparison.Ordinal);
         else
             targetPage.WhereSql=targetPage.WhereSql.Replace("company_name LIKE '可见%'","status=1",StringComparison.Ordinal);
-        Assert.Equal("401",ProjectScopedSingleRelationTarget.Resolve(catalog,target,foreign,upstream)?.Page.Id);
+        Assert.Equal("401",globalTarget?GlobalCachedRelationSource.RequireCache(catalog,target,stored).Page.Id:
+            ProjectScopedSingleRelationTarget.Resolve(catalog,target,foreign,upstream)?.Page.Id);
         var display=new PageColumnMetadata{Id="30139",ConfigPageId="301",ConfigColumnId=stored.Id,
             YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1};
         catalog.ConfigPageColumns.Add(display);
@@ -237,7 +262,15 @@ public sealed class StoredConditionSelfTreeTests
                 Assert.Contains("WITH RECURSIVE",sql);
                 Assert.Contains(".`"+stored.ColumnName+"`",sql);
                 Assert.Equal(account,sql.Contains("b.`store_id`",StringComparison.Ordinal));
-                if(!account)
+                if(globalTarget&&account)
+                {
+                    var original=sourcePage.WhereSql;
+                    sourcePage.WhereSql=original.Replace(" AND store_id=@current_store_id","",StringComparison.Ordinal);
+                    var error=Assert.Throws<InvalidOperationException>(()=>SelfTreeCache.Compile(catalog,source.Id,control.Id,targetPage.Id));
+                    Assert.Contains("物理账号归属",error.Message);
+                    sourcePage.WhereSql=original;
+                }
+                if(!account||globalSource)
                 {
                     var package=Path.Combine(directory,"package");
                     new ApplicationPackager().Create(catalog,package,ns,NonRedundantApplicationFixture.Root());

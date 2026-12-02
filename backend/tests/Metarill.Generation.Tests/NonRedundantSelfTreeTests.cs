@@ -337,6 +337,7 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData("bool",true,true)]
     [InlineData("double",true,true)]
     [InlineData("time",true,true)]
+    [InlineData("string",true,true)]
     public async Task Scalar_self_tree_labels_roundtrip_through_generated_options_and_excel(string kind,bool globalTarget,bool cachedLabel=false)
     {
         var catalog=Catalog("typed_tree",automatic:true);
@@ -357,6 +358,7 @@ public sealed class NonRedundantSelfTreeTests
         new FrontendPackager().Validate(catalog);
         (object value,string expected)=kind switch
         {
+            "string"=>("已存集团名称","已存集团名称"),
             "bool" when cachedLabel=>((object)false,"false"),
             "bool"=>((object)true,"true"),
             "decimal"=>((object)1234567890.123456m,"1234567890.123456"),
