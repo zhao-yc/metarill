@@ -620,6 +620,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var hiddenImportParameter=hiddenImportSlots.Count==0?"":", IReadOnlyDictionary<string,JsonElement>? crossImportValues=null";
         var importFiles = ImportRenderer.IsStandard(page) && HasPhysicalFileColumns(model, table);
         var operationAwareImport = ImportRenderer.IsStandard(page) && (HasPhysicalFileColumns(model,table)||ExactDataManageCompilation.Declared(page)||ImportRenderer.RelationOperationAware(model,table,page));
+        var initializedImportColumn = ImportRenderer.InitializedOverwriteKey(model, table, page)?.Column;
+        var importInitialKeyParameter = initializedImportColumn is null ? "" : $", Optional<{initializedImportColumn.Type}> importInitialKey = default";
         var mergeParent=GlobalCachedParentCompilation.ForAppendRecheck(model,table,page);
         var checkedParent=MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null||
             GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null;
@@ -631,7 +633,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 result.AppendLine($"    // 未实现的可选 partial 在编译时消失；存在手写规则时保持两次原校验。")
                     .AppendLine($"    private static readonly bool HasBeforeSave{suffix} = typeof({table.Name}Service).GetMethod(\"BeforeSave\", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.NonPublic, null, new[] {{ typeof({table.EntityType}), typeof(RuntimeActor), typeof(bool), typeof(ISet<string>) }}, null) is not null;");
             result.AppendLine("    /// <summary>新增使用页级白名单及真实身份补齐系统字段。</summary>")
-                .AppendLine(mergeParent is null?MutationEntry(table,page,"Create",operationAwareImport,hiddenImportParameter):
+                .AppendLine(mergeParent is null?MutationEntry(table,page,"Create",operationAwareImport,hiddenImportParameter,importInitialKeyParameter):
                     $"    public Task<{page.Name}Vo> Create{suffix}Async({page.Name}CreateRequest request, string? parentId, RuntimeActor actor, CancellationToken cancellationToken) => Create{suffix}WithParentRecheckAsync(request, parentId, actor, null, cancellationToken);\n"+
                     $"    private Task<{page.Name}Vo> Create{suffix}WithParentRecheckAsync({page.Name}CreateRequest request, string? parentId, RuntimeActor actor, Metarill.Data.Queries.MySqlExactParentCandidate.ImportRecheck? parentRecheck, CancellationToken cancellationToken{(deferParent?PackedAppendRenderer.CreateArguments(table):"")}) => session.InTransactionAsync(async () =>")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request);")
@@ -657,7 +659,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                     result.AppendLine($"        else entity.{column.Property} = {DefaultExpression(column)};");
             }
             result.Append(CrossTableExcelRenderer.AssignHiddenImportSlots(page,hiddenImportSlots))
-                .Append(PageInitialization(model,table,page)).Append(Audit(table, true));
+                .Append(PageInitialization(model,table,page,initializedImportColumn)).Append(Audit(table, true));
             foreach (var (column, source) in page.Scopes.Where(x => x.Source == "parent"))
                 result.AppendLine("        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException(\"当前页面要求 parentId。\");")
                     .AppendLine($"        entity.{column.Property} = {(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||SharedRedundantParentCompilation.IsText(model,table,page,column)?"parentId!":ScopeValue(column, "parentId"))};");
@@ -827,14 +829,15 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
     internal static bool HasPhysicalFileColumns(GenerationModel model, TableModel table) => table.Columns.Any(column =>
         column.Source.ControlKind == "FileLibrary" && MetadataStoragePolicy.ForTable(model.Catalog, table.Source).IsPhysical(column.Source));
 
-    /// <summary>公开签名保持原样；只有编译出的私有导入路径能携带导入来源，客户端不能选择操作。</summary>
-    private static string MutationEntry(TableModel table, PageModel page, string action, bool importFiles,string hiddenImportParameter)
+    /// <summary>导入来源和已用于锁定匹配的首列初始值只通过私有入口传递，公开签名保持原样。</summary>
+    private static string MutationEntry(TableModel table, PageModel page, string action, bool importFiles,
+        string hiddenImportParameter, string importInitialKeyParameter = "")
     {
         var signature = $"    public Task<{page.Name}Vo> {action}{page.Source.Id}Async({page.Name}{action}Request request, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)";
-        if(!importFiles)return signature+" => session.InTransactionAsync(async () =>";
-        return signature+$" => {action}{page.Source.Id}CoreAsync(request, parentId, actor, null, cancellationToken);\n"
+        if(!importFiles && importInitialKeyParameter.Length==0)return signature+" => session.InTransactionAsync(async () =>";
+        return signature+$" => {action}{page.Source.Id}CoreAsync(request, parentId, actor, {(importFiles?"null, ":"")}cancellationToken);\n"
             +"    /// <summary>真实对象写入及观察者共用同一事务，原入口操作仅由生成代码传入。</summary>\n"
-            +$"    private Task<{page.Name}Vo> {action}{page.Source.Id}CoreAsync({page.Name}{action}Request request, string? parentId, RuntimeActor actor, RecordMutationOperation? authorizationOperation, CancellationToken cancellationToken{hiddenImportParameter}) => session.InTransactionAsync(async () =>";
+            +$"    private Task<{page.Name}Vo> {action}{page.Source.Id}CoreAsync({page.Name}{action}Request request, string? parentId, RuntimeActor actor, {(importFiles?"RecordMutationOperation? authorizationOperation, ":"")}CancellationToken cancellationToken{hiddenImportParameter}{importInitialKeyParameter}) => session.InTransactionAsync(async () =>";
     }
 
     /// <summary>观察者在数据库事务内执行，异常会让本次对象写入一同回滚。</summary>

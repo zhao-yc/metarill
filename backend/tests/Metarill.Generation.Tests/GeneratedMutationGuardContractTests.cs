@@ -399,6 +399,9 @@ public sealed class GeneratedMutationGuardRun : IDisposable
     public Action<object>? SeedRow { get; set; }
     public Action<object>? SeedMutationResult { get; set; }
     public Action<System.Linq.Expressions.LambdaExpression>? ObserveWhere { get; set; }
+    // 覆盖导入专项用真实生成的 Where 筛选种子，避免把任意代表行误当作首列匹配。
+    internal bool FilterSeededLists { get; set; }
+    internal object? LastWrittenEntity => lastWrittenEntity;
     public GeneratedMutationGuardRun(Assembly assembly,Action<TimeSpan>? validateTime=null,Func<string,TimeSpan?,TimeSpan?>? persistedTime=null)
     {
         this.assembly = assembly; entityType = assembly.GetType("Example.GuardContract.Generated.Entities.Customer", true)!;
@@ -454,9 +457,14 @@ public sealed class GeneratedMutationGuardRun : IDisposable
     private object Select(Type type)
     {
         var forUpdate = false;
+        List<System.Linq.Expressions.LambdaExpression>? filters = FilterSeededLists ? [] : null;
         object? query = null; query = Proxy(typeof(ISelect<>).MakeGenericType(type), (method, args) =>
         {
-            if (method.Name == "Where" && args is [System.Linq.Expressions.LambdaExpression predicate]) ObserveWhere?.Invoke(predicate);
+            if (method.Name == "Where" && args is [System.Linq.Expressions.LambdaExpression predicate])
+            {
+                ObserveWhere?.Invoke(predicate);
+                filters?.Add(predicate);
+            }
             if (method.Name == "ForUpdate") { forUpdate = true; Trace.Add("read:ForUpdate"); }
             if (method.Name == "FirstAsync")
             {
@@ -491,7 +499,8 @@ public sealed class GeneratedMutationGuardRun : IDisposable
                 seed(row);
                 var listType = typeof(List<>).MakeGenericType(type);
                 var rows = (System.Collections.IList)Activator.CreateInstance(listType)!;
-                rows.Add(selectRow.Compile().DynamicInvoke(row));
+                if (filters is null || filters.All(filter => (bool)filter.Compile().DynamicInvoke(row)!))
+                    rows.Add(selectRow.Compile().DynamicInvoke(row));
                 return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(listType).Invoke(null, [rows]);
             }
             if (method.Name == "CountAsync") return Task.FromResult(1L);

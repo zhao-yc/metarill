@@ -6,6 +6,76 @@ namespace Metarill.Generation.Tests;
 
 public sealed class PageInitializationTests
 {
+    /// <summary>覆盖匹配和新增使用同一首列值，重复导入更新同一行，其它初始值仅在新增时执行。</summary>
+    [Fact]
+    public async Task Overwrite_matches_the_same_initialized_first_key_that_create_persists()
+    {
+        var catalog = GeneratorTests.Catalog();
+        var page = catalog.ConfigPages.Single();
+        page.IsImport = 1;
+        page.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "12").Extra["initValue"] =
+            JsonSerializer.SerializeToElement("初始键");
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "13").Extra["initValue"] =
+            JsonSerializer.SerializeToElement("仅新增");
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-initialized-overwrite");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.GuardContract");
+            await File.WriteAllTextAsync(Path.Combine(directory, "Directory.Build.props"),
+                "<Project><PropertyGroup><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup></Project>");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var run = new GeneratedMutationGuardRun(assembly) { FilterSeededLists = true };
+            var service = run.Service([]);
+            var operation = Metarill.Core.Persistence.RecordMutationOperation.Import;
+            var request = run.Request(operation, """{"requestJson":[{"名称":"表格键","备注":"本次备注"}]}""");
+
+            // 库内只有与 Excel 原值同名的干扰行，必须走新增。
+            run.SeedRow = row =>
+            {
+                row.GetType().GetProperty("Id")!.SetValue(row, 1L);
+                row.GetType().GetProperty("YzProjectId")!.SetValue(row, 100L);
+                row.GetType().GetProperty("Name")!.SetValue(row, "表格键");
+            };
+            await run.Invoke(service, operation, request);
+            Assert.Contains("read:ForUpdate", run.Trace);
+            Assert.Contains("commit", run.Trace);
+            Assert.Equal("write:Insert", Assert.Single(run.Trace, item => item.StartsWith("write:", StringComparison.Ordinal)));
+            var inserted = run.LastWrittenEntity;
+            Assert.NotNull(inserted);
+            Assert.Equal("初始键", Property(inserted, "Name"));
+            Assert.Equal("仅新增", Property(inserted, "Remark"));
+            Assert.NotEqual(1L, Property(inserted, "Id"));
+
+            // 按真实写入实体作为下一次查询的已提交数据，核对同一 ID 更新。
+            run.SeedRow = row =>
+            {
+                foreach (var property in inserted.GetType().GetProperties())
+                    property.SetValue(row, property.GetValue(inserted));
+            };
+            await AssertUpdatesSameRecord(request, "本次备注");
+            await AssertUpdatesSameRecord(run.Request(operation, """{"requestJson":[{"备注":"首列省略"}]}"""), "首列省略");
+
+            async Task AssertUpdatesSameRecord(object? import, string remark)
+            {
+                run.Trace.Clear();
+                await run.Invoke(service, operation, import);
+                Assert.Contains("read:ForUpdate", run.Trace);
+                Assert.Contains("commit", run.Trace);
+                Assert.Equal("write:Update", Assert.Single(run.Trace, item => item.StartsWith("write:", StringComparison.Ordinal)));
+                var written = run.LastWrittenEntity;
+                Assert.NotNull(written);
+                Assert.Equal(Property(inserted, "Id"), Property(written, "Id"));
+                Assert.Equal("初始键", Property(written, "Name"));
+                Assert.Equal(remark, Property(written, "Remark"));
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+
+        static object? Property(object row, string name) => row.GetType().GetProperty(name)!.GetValue(row);
+    }
+
     /// <summary>项目和账号初始值采用实际认证值，新增与追加导入均在写入前校验物理容量。</summary>
     [Fact]
     public async Task Account_initializers_validate_actual_identity_on_generated_create_and_import()

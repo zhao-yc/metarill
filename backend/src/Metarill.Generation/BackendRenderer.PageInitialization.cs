@@ -10,12 +10,17 @@ namespace Metarill.Generation;
 internal static partial class BackendRenderer
 {
     /// <summary>原页面新建初始值由服务端在提交值后填写，再进入默认审计、父归属、钩子和关系校验。</summary>
-    private static string PageInitialization(GenerationModel model,TableModel table,PageModel page)
+    private static string PageInitialization(GenerationModel model,TableModel table,PageModel page,ColumnModel? initializedImportColumn)
     {
         var result=new StringBuilder();
         foreach(var column in table.Columns)
             if(PageInitialValue(model,table,page,column) is {} value)
+            {
+                // 覆盖导入的首列已用于锁定匹配，新增复用同一值，普通新增仍按原规则求值。
+                if (column.Source.Id == initializedImportColumn?.Source.Id)
+                    value = $"importInitialKey.IsSpecified ? importInitialKey.Value : {value}";
                 result.AppendLine($"        entity.{column.Property} = {value}; submitted.Add({Literal(column.Source.ColumnName)});");
+            }
         return result.ToString();
     }
 

@@ -20,6 +20,16 @@ internal static class ImportRenderer
                 table.Source.IsRongyu==0||multi.ImportCondition is not null&&Columns(page).Contains(multi.Source)));
     /// <summary>读取已声明导入策略，默认追加。</summary>
     public static string Mode(PageModel page) => PageExcelPolicy.ImportMethod(page.Source);
+
+    /// <summary>覆盖匹配以与新增相同的表级首列为准，只冻结该列已声明的初始值。</summary>
+    internal static (ColumnModel Column, string Expression)? InitializedOverwriteKey(GenerationModel model, TableModel table, PageModel page)
+    {
+        if (!IsStandard(page) || Mode(page) != "OverWriteByFirstColumn") return null;
+        var columns = Columns(page);
+        var key = table.Columns.FirstOrDefault(columns.Contains);
+        return key is not null && BackendRenderer.PageInitialValue(model, table, page, key) is { } expression
+            ? (key, expression) : null;
+    }
     /// <summary>Excel只取原显式编辑列；父键由页面上下文绑定，不接受覆盖。</summary>
     public static IReadOnlyList<ColumnModel> Columns(PageModel page)
     {
@@ -116,6 +126,10 @@ public sealed partial class {{page.Name}}ImportRequest
         if (overwrite && columns.Count == 0) throw new InvalidOperationException("覆盖导入至少需要一个可导入字段。");
         var overwriteKey = overwrite ? table.Columns.First(columns.Contains) : null;
         if (overwriteKey?.IsJsonArray == true) throw new InvalidOperationException("覆盖匹配字段不能为数组。");
+        var initialized = InitializedOverwriteKey(model, table, page);
+        var initializedArgument = initialized is null ? "" : ", initializedKey";
+        var initializedParameter = initialized is { } keyValue ? $", {keyValue.Column.Type} initializedKey" : "";
+        var createKeyArgument = initialized is { } createKey ? $", importInitialKey: new Optional<{createKey.Column.Type}>(initializedKey)" : "";
         var crossOverwrite=overwrite&&(hasCross||CrossTableExcelRenderer.HasFixedPath(page));
         var logicalMatch=NonRedundantImportMatchRenderer.Resolve(model,table,page,dependency);
         var logicalContext=logicalMatch is { Context.Count:>0 };
@@ -144,7 +158,9 @@ public sealed partial class {{page.Name}}ImportRequest
         // 覆盖先匹配并锁定原对象，再解析其余列；旧父与默认值只作候选上下文，不作为提交字段。
         var parsed = contextual && overwrite ? "keyValues" : "values";
         var initialContext = contextual ? ", null, " + (overwrite ? "true" : "false") : "";
-        result.AppendLine($"                var {parsed} = await ParseImport{page.Source.Id}Async(row, request.ParentId, actor{initialContext}{fixedCrossParameter}, cancellationToken);");
+        if (initialized is { } initial)
+            result.AppendLine($"                {initial.Column.Type} initializedKey = {initial.Expression};");
+        result.AppendLine($"                var {parsed} = await ParseImport{page.Source.Id}Async(row, request.ParentId, actor{initialContext}{fixedCrossParameter}{initializedArgument}, cancellationToken);");
         if (overwriteKey is { } first)
         {
             var missingKey = requireExplicitKey
@@ -177,7 +193,7 @@ public sealed partial class {{page.Name}}ImportRequest
             {
                 if(!logicalContext)result.AppendLine("                if (existing.Count == 1) importExisting = existing[0];");
                 else result.Append(NonRedundantImportMatchRenderer.Context(page));
-                result.AppendLine($"                var values = await ParseImport{page.Source.Id}Async(row, request.ParentId, actor, importExisting, false{fixedCrossParameter}, cancellationToken);");
+                result.AppendLine($"                var values = await ParseImport{page.Source.Id}Async(row, request.ParentId, actor, importExisting, false{fixedCrossParameter}{initializedArgument}, cancellationToken);");
                 // 旧联动值可以补足省略的其它列，但不能将覆盖匹配键换成另一条同名候选。
                 if (dependency.Dependencies.ContainsKey(first.Source.Id))
                     result.AppendLine($"                if (importExisting is not null && (!values.TryGetValue({Literal(first.JsonName)}, out var resolvedMatchValue) || !JsonElement.DeepEquals(matchValue, resolvedMatchValue))) throw PageImportException.Input(PageImportError.OverwriteKeyChanged, columnName: {Literal(Header(first))});");
@@ -191,7 +207,7 @@ public sealed partial class {{page.Name}}ImportRequest
         result.AppendLine($"                var create = ReadRow<{page.Name}CreateRequest>(values);")
             .AppendLine(mergeParent
                 ?$"                await Create{page.Source.Id}WithParentRecheckAsync(create, request.ParentId, actor, parentRecheck, cancellationToken{(packedAppend?", canPackRows ? QueuePackedRow : null, canPackRows ? FlushPackedRowsAsync : null, reuseInitialParentLock: canPackRows && !sharedParentLocked && rowNumber == 1":"")});"
-                :$"                await Create{page.Source.Id}{(fileImport?"Core":"")}Async(create, request.ParentId, actor{(fileImport?", RecordMutationOperation.Import":"")}, cancellationToken{hiddenArgument});")
+                :$"                await Create{page.Source.Id}{(fileImport||initialized is not null?"Core":"")}Async(create, request.ParentId, actor{(fileImport?", RecordMutationOperation.Import":"")}, cancellationToken{hiddenArgument}{createKeyArgument});")
             .Append(packedAppend?PackedAppendRenderer.FlushAfterRow:"")
             .AppendLine("            }");
         if(packedAppend)
@@ -229,11 +245,14 @@ public sealed partial class {{page.Name}}ImportRequest
             .AppendLine(displayHeaders.Length == 0
                 ? "    /// <summary>仅按当前页已开放的中文标题读取单元格，未知、系统和父键列均拒绝。</summary>"
                 : "    /// <summary>按当前页已开放的标题读取导入列，工作簿中的纯显示列跳过，父键继续由页面绑定。</summary>")
-            .AppendLine($"    private async Task<Dictionary<string, JsonElement>> ParseImport{page.Source.Id}Async(JsonElement row, string? parentId, RuntimeActor actor{(contextual?", "+(logicalContext?"ImportExistingContext"+page.Source.Id:table.EntityType)+"? existing, bool keyOnly":"")}{(hasFixedCross?", Func<Task<IReadOnlyDictionary<string,JsonElement>>> readFixedCrossParent":"")}, CancellationToken cancellationToken)")
+            .AppendLine($"    private async Task<Dictionary<string, JsonElement>> ParseImport{page.Source.Id}Async(JsonElement row, string? parentId, RuntimeActor actor{(contextual?", "+(logicalContext?"ImportExistingContext"+page.Source.Id:table.EntityType)+"? existing, bool keyOnly":"")}{(hasFixedCross?", Func<Task<IReadOnlyDictionary<string,JsonElement>>> readFixedCrossParent":"")}{initializedParameter}, CancellationToken cancellationToken)")
             .AppendLine("    {").AppendLine("        await Task.CompletedTask;")
             .AppendLine("        if (row.ValueKind != JsonValueKind.Object) throw PageImportException.Input(PageImportError.RowObject);")
             .AppendLine("        var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);")
             .AppendLine("        var seen = new HashSet<string>(StringComparer.Ordinal);");
+        if (initialized is { } initializedKey)
+            result.AppendLine("        var effectiveKey = JsonSerializer.SerializeToElement(initializedKey, JsonOptions);")
+                .AppendLine($"        values[{Literal(initializedKey.Column.JsonName)}] = effectiveKey;");
         if(hasCross)
         {
             var textKeys=crosses.SelectMany(plan=>plan.Levels).Where(level=>level.Read.TextKey).Select(level=>level.Id.JsonName).Distinct(StringComparer.Ordinal).ToArray();
@@ -256,6 +275,11 @@ public sealed partial class {{page.Name}}ImportRequest
                 .ToLookup(scope => scope.Column.Source.Id, scope => scope.Value, StringComparer.Ordinal);
             foreach(var parent in dependency.ContextValues)
             {
+                if (parent.Source.Id == initialized?.Column.Source.Id)
+                {
+                    result.AppendLine($"        relationContext[{Literal(parent.JsonName)}] = effectiveKey;");
+                    continue;
+                }
                 var initializer = BackendRenderer.PageInitialValue(model, table, page, parent);
                 var fallback = initializer
                     ?? accountDefaults[parent.Source.Id].LastOrDefault()
@@ -373,6 +397,9 @@ public sealed partial class {{page.Name}}ImportRequest
                     .AppendLine($"                        throw PageImportException.Input(PageImportError.{ErrorKind(column)}, columnName: {Literal(Header(column))}, inner: error);")
                     .AppendLine("                    }");
             }
+            // 保留单元格类型及候选校验，初始值随后覆盖首列，并供后续同行关联使用。
+            if (column.Source.Id == initialized?.Column.Source.Id)
+                result.AppendLine($"                    values[{Literal(column.JsonName)}] = effectiveKey;");
             if(contextual&&hasCross&&(auxiliaries.ContainsKey(column.Source.Id)||
                 column.Source.ControlKind=="CascadeTree"&&CrossTableWriteCompilation.Resolve(model,table,page,column).Definition is not null))
             {
