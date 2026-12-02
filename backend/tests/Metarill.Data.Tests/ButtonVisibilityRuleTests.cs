@@ -52,6 +52,24 @@ public sealed class ButtonVisibilityRuleTests
         var timestamp=ButtonVisibilityRule.Compile("{\"conditions\":[{\"field\":\"value\",\"value\":\"2026-10-29 10:20:30.1234\"}]}");
         Assert.True(timestamp.Matches(new Dictionary<string,object?>{{"value",new DateTime(2026,10,29,10,20,30).AddTicks(1234000)}}));
     }
+    /// <summary>零个附件与缺少附件不同，声明为对象的字段只按对象属性解释。</summary>
+    [Fact]
+    public void Array_length_preserves_null_and_declared_object_semantics()
+    {
+        var rule = ButtonVisibilityRule.Compile("""{"conditions":[{"field":"files.length","value":"0"}]}""");
+        var objectFields = new HashSet<string>(StringComparer.Ordinal) { "files" };
+        var values = new Dictionary<string, object?> { ["files"] = JsonSerializer.SerializeToElement(Array.Empty<string>()) };
+        Assert.True(rule.Matches(values));
+        Assert.False(rule.Matches(values, objectFields));
+        values["files"] = new List<string>();
+        Assert.True(rule.Matches(values));
+        Assert.False(rule.Matches(values, objectFields));
+        values["files"] = null;
+        Assert.False(rule.Matches(values));
+        values["files"] = """{"length":0}""";
+        Assert.True(rule.Matches(values, objectFields));
+    }
+
     /// <summary>同一 TIME 字段的实际持久值与 Web 回显应产生一致的显示结果。</summary>
     [Theory]
     [InlineData("12:34:56.120000", "12:34:56.12")]

@@ -93,6 +93,27 @@ for (const fixture of [detail, list]) {
   fixture.yzp.isButtonVisible = real.isButtonVisible
 }
 const hasRemark = node => node.props.id === 'yzp-detail-field-remark' || node.children.some(hasRemark)
+if (process.argv[3] === 'array-length') {
+  try {
+    await detail.flush()
+    const attachments = [{ name: '甲', url: 'https://example.test/a.txt' }, { name: '乙', url: 'https://example.test/b.txt' }]
+    detail.respond(detail.requests.find(item => item.options.url.includes('/detail/7')),
+      { id: '7', name: '记录', attachmentItems: attachments.slice(0, 1) })
+    await new Promise(resolve => setTimeout(resolve, 320))
+    await detail.flush()
+    assert.equal(detail.state.loadEntitySuccess, true)
+    for (const [value, visible] of [[null, false], [[], false], [attachments.slice(0, 1), false], [attachments, true], [[], false]]) {
+      detail.state.entity.attachmentItems = value
+      await detail.flush()
+      assert.equal(hasRemark(detail.tree), visible, '附件数量和字段显隐同步')
+      assert.deepEqual(detail.state.visibleDetailGroups.map(group => group.key), visible ? ['review'] : [])
+    }
+  } finally {
+    detail.app.unmount()
+    list.app.unmount()
+  }
+  process.exit(0)
+}
 if (process.argv[3] === 'constant-display') {
   try {
     await detail.flush()

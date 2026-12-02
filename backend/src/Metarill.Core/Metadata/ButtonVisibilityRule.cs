@@ -72,6 +72,10 @@ public sealed partial class ButtonVisibilityRule
             segments.All(part=>!string.IsNullOrWhiteSpace(part)&&part is not("__proto__" or "prototype" or "constructor"))
             ? segments[0] : null;
     }
+
+    /// <summary>原数组仅开放直接 length，数组元素及其属性仍不参与规则字段绑定。</summary>
+    public static string? ArrayLengthRoot(string path) =>
+        JsonPathRoot(path) is { } root && path[(root.Length + 1)..] == "length" ? root : null;
     /// <summary>完整验证所有分组后才执行；OR分支不能隐藏非法运算符或无限递归。</summary>
     private static Group ParseGroup(JsonElement value,List<string> fields,ref int budget,int depth)
     {
@@ -147,6 +151,12 @@ public sealed partial class ButtonVisibilityRule
         }
         foreach(var part in segments.Skip(1))
         {
+            // 显式按 JSON 对象发布的字段保留原对象路径语义，历史数组不冒充对象的 length 属性。
+            if (segments.Length == 2 && part == "length" && jsonObjectFields?.Contains(name) != true)
+            {
+                if (current is JsonElement { ValueKind: JsonValueKind.Array } array) return array.GetArrayLength();
+                if (current is IList list) return list.Count;
+            }
             if(current is IReadOnlyDictionary<string,object?> dictionary)current=dictionary.GetValueOrDefault(part);
             else if(current is IDictionary map)current=map.Contains(part)?map[part]:null;
             else if(current is JsonElement{ValueKind:JsonValueKind.Object} element)current=element.TryGetProperty(part,out var found)?found:null;

@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -7,6 +9,79 @@ namespace Metarill.Generation.Tests;
 /// <summary>字段、分组及行按钮共用同一套原可见规则。</summary>
 public sealed class OriginalVisibilityGenerationTests
 {
+    /// <summary>实际生成的原详情和分组随附件增删重新计算，同一字段可用物理名或前端名引用。</summary>
+    [Fact]
+    public Task Original_field_and_group_follow_the_current_array_length() =>
+        Probe(ArrayLengthCatalog(), "array-length");
+
+    /// <summary>修改省略附件时读取旧记录，替换附件后统一按实际数量判断必填。</summary>
+    [Fact]
+    public async Task Array_length_controls_real_generated_required_writes()
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-required-array-length");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        const string one = """[{"name":"甲","url":"https://example.test/a.txt"}]""";
+        const string two = """[{"name":"甲","url":"https://example.test/a.txt"},{"name":"乙","url":"https://example.test/b.txt"}]""";
+        try
+        {
+            new CSharpGenerator().Generate(ArrayLengthCatalog(), Path.Combine(directory, "generated"), "Example.GuardContract");
+            await File.WriteAllTextAsync(Path.Combine(directory, "Directory.Build.props"),
+                "<Project><PropertyGroup><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup></Project>");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var run = new GeneratedMutationGuardRun(assembly);
+            var service = run.Service([]);
+            run.SeedRow = row => row.GetType().GetProperty("AttachmentItems")!.SetValue(row, two);
+            var create = RecordMutationOperation.Create;
+            var update = RecordMutationOperation.Update;
+            var import = RecordMutationOperation.Import;
+
+            await Require(create, $$"""{"name":"新表单","attachmentItems":{{two}}}""");
+            await Require(update, """{"id":"1"}""");
+            await Require(RecordMutationOperation.Copy, "");
+            var excel = await Assert.ThrowsAsync<PageImportException>(() => Run(import,
+                $$"""{"requestJson":[{"名称":"工作簿","附件":{{two}}}]}"""));
+            Assert.Equal(PageImportError.Required, excel.Code);
+            Assert.DoesNotContain(run.Trace, item => item.StartsWith("write:", StringComparison.Ordinal));
+
+            await Run(create, $$"""{"name":"单附件","attachmentItems":{{one}}}""");
+            await Run(create, """{"name":"无附件","attachmentItems":null}""");
+            await Run(update, """{"id":"1","attachmentItems":[]}""");
+            await Run(update, """{"id":"1","remark":"已补说明"}""");
+            await Run(import, $$"""{"requestJson":[{"名称":"工作簿","附件":{{one}}}]}""");
+            Assert.Equal(5, run.Trace.Count(item => item is "write:Insert" or "write:Update"));
+
+            Task Run(RecordMutationOperation operation, string body) => run.Invoke(service, operation, run.Request(operation, body));
+            async Task Require(RecordMutationOperation operation, string body)
+            {
+                var rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => Run(operation, body));
+                Assert.Equal("备注", rejected.RequiredFieldName);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>同一配置覆盖详情显隐、分组和保存时的必填判断。</summary>
+    private static MetadataCatalog ArrayLengthCatalog()
+    {
+        var catalog = GeneratorTests.Catalog();
+        var page = catalog.ConfigPages.Single();
+        page.IsNew = page.IsCopy = page.IsImport = 1;
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "16", ConfigTableId = "1", ColumnName = "attachment_items", Name = "附件",
+            LogicalType = "string", ColumnLength = "max", ControlKind = "Upload", ControlDetail = "4"
+        });
+        catalog.ConfigPageColumns.Add(new() { Id = "116", ConfigPageId = page.Id, ConfigColumnId = "16", IsShow = 1, IsEdit = 1 });
+        var remark = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "13");
+        remark.IsRequired = 1;
+        remark.Extra["detailGroupKey"] = JsonSerializer.SerializeToElement("review");
+        page.Extra["detailLayout"] = JsonSerializer.SerializeToElement(
+            """{"version":1,"mode":"tabs","groups":[{"key":"review","name":"附件说明"}]}""");
+        catalog.ConfigColumns.Single(column => column.Id == "13").Extra["visibleCondition"] = JsonSerializer.SerializeToElement(
+            """{"conditions":[{"field":"attachment_items.length","operator":"gte","value":2},{"field":"attachmentItems.length","operator":"in","valueList":["2","3","4"]}]}""");
+        return catalog;
+    }
+
     /// <summary>字段和分组按当前下拉值读取显示名，同时保留响应中的只读回显。</summary>
     [Fact]
     public Task Original_field_and_group_follow_the_current_constant_display()

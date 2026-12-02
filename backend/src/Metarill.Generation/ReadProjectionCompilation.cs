@@ -578,7 +578,8 @@ internal static class ReadProjectionCompilation
             }
             catch (InvalidOperationException error) { Gap("", error.Message); }
             foreach (var column in page.DetailColumns)
-                if (column.Source.Extra.TryGetValue("visibleCondition", out var rule)) Rule(rule, "详情可见条件：" + column.JsonName, column.Source.Id);
+                if (column.Source.Extra.TryGetValue("visibleCondition", out var rule))
+                    Rule(rule, "详情可见条件：" + column.JsonName, column.Source.Id, allowArrayLength: true);
         }
 
         /// <summary>自动名称已由实际页面证明，只登记其回显，实时名称不计为物理列。</summary>
@@ -610,7 +611,7 @@ internal static class ReadProjectionCompilation
         }
 
         /// <summary>仅收集原JSON规则明确读取的field；value/valueList始终是常量，不递归猜列。</summary>
-        private void Rule(JsonElement value, string reason, string owner)
+        private void Rule(JsonElement value, string reason, string owner, bool allowArrayLength = false)
         {
             if (value.ValueKind == JsonValueKind.Null || value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString())) return;
             try
@@ -637,6 +638,13 @@ internal static class ReadProjectionCompilation
                             if (string.IsNullOrWhiteSpace(key)) continue;
                             if (key.Contains('.'))
                             {
+                                if (allowArrayLength && OriginalVisibilityCompilation.ResolveArrayLengthField(page, key,
+                                    name => OriginalVisibilityCompilation.ImplicitDetailName(model, table, page, name)) is { } array)
+                                {
+                                    if (page.Readable.Any(column => column.Source.Id == array.Source.Id)) Add(array, reason, false);
+                                    else AddRuleAlias(array, reason);
+                                    continue;
+                                }
                                 var root = VisibilityJsonRoot(page, key);
                                 if (root is null) throw new InvalidOperationException("JSON点路径必须绑定本页可读的 JSON 对象：" + key);
                                 Add(root, reason, false);

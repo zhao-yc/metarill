@@ -105,8 +105,8 @@ internal static partial class BackendRenderer
             }
             if(field.IsJsonArray)
             {
-                if(segments.Length!=1||!rule.UsesOnlyBlankChecks(path))
-                    throw new InvalidOperationException("必填显示条件的数组字段只允许直接判空或判非空："+root);
+                if(ButtonVisibilityRule.ArrayLengthRoot(path) is null && (segments.Length!=1||!rule.UsesOnlyBlankChecks(path)))
+                    throw new InvalidOperationException("必填显示条件的数组字段只允许判空、判非空或比较长度："+root);
             }
             else if(segments.Length>1)
             {

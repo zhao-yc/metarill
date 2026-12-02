@@ -20,6 +20,12 @@ internal static class OriginalVisibilityCompilation
         page.Readable.SingleOrDefault(column => column.JsonName + "Show" == name &&
             column.Source.ControlKind is "ConstList" or "ConstDownList");
 
+    /// <summary>详情可依赖实际发布的数组计数，普通文本和未发布字段不能通过 length 获得额外回显。</summary>
+    internal static ColumnModel? ResolveArrayLengthField(PageModel page, string path, Func<string, ColumnModel?>? implicitName) =>
+        ButtonVisibilityRule.ArrayLengthRoot(path) is { } root &&
+        (ResolveField(page, root) ?? implicitName?.Invoke(root)) is { IsJsonArray: true } field &&
+        !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(field.Source.ColumnName) ? field : null;
+
     /// <summary>只允许原详情已发布的自动关系名称参与条件，不从隐藏配置或请求猜测别名。</summary>
     internal static ColumnModel? ImplicitDetailName(GenerationModel model,TableModel table,PageModel page,string name)
     {
@@ -73,7 +79,10 @@ internal static class OriginalVisibilityCompilation
         {
             var names = path.Split('.', 2);
             var nested = names.Length == 2;
-            var column = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path) : ResolveField(page, names[0]);
+            var jsonRoot = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path) : null;
+            var column = nested
+                ? jsonRoot ?? (forDetail ? ResolveArrayLengthField(page, path, implicitName) : null)
+                : ResolveField(page, names[0]);
             if (column is null && !nested && forDetail && ResolveConstantDisplayField(page, names[0]) is { } constant)
             {
                 // 使用实际发布的标签。页级选项覆盖只改变控件选项，既有 VO 仍用字段标签。
@@ -86,7 +95,7 @@ internal static class OriginalVisibilityCompilation
             }
             if (column is null && !nested) column = implicitName?.Invoke(names[0]);
             if (column is null) continue;
-            if (nested) jsonFields.Add(column.JsonName);
+            if (jsonRoot is not null) jsonFields.Add(column.JsonName);
             if (!nested && CalendarDateOnly(column) is { } dateOnly)
                 calendars.TryAdd(names[0],dateOnly);
             if (!nested && TimeIsClock(column) is { } clock)

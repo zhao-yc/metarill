@@ -130,11 +130,13 @@ public sealed class PageConditionalRequiredTests
 
     /// <summary>冗余名称按锁定旧值或本次重算值判断，分别验证显式与自动名称缓存。</summary>
     [Theory]
-    [InlineData(false,false)]
-    [InlineData(false,true)]
-    [InlineData(true,false)]
-    [InlineData(true,true)]
-    public async Task Stored_multivalue_names_use_the_retained_or_refreshed_array(bool checkbox,bool automatic)
+    [InlineData(false,false,false)]
+    [InlineData(false,true,false)]
+    [InlineData(true,false,false)]
+    [InlineData(true,true,false)]
+    [InlineData(false,true,true)]
+    [InlineData(true,true,true)]
+    public async Task Stored_multivalue_names_use_the_retained_or_refreshed_array(bool checkbox,bool automatic,bool useLength)
     {
         const string ns="Example.RequiredStoredName";
         var catalog=RedundantMultiNameCacheTests.Catalog(checkbox,"storedname");
@@ -142,7 +144,7 @@ public sealed class PageConditionalRequiredTests
         var name=catalog.ConfigColumns.Single(column=>column.Id=="22");
         name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
         {
-            conditions=new[]{new {field="target_names",@operator="isNotBlank"}}
+            conditions=new[]{new {field=useLength?"target_names.length":"target_names",@operator=useLength?"gt":"isNotBlank",value="0"}}
         });
         var configured=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==name.Id);
         configured.IsEdit=configured.IsRequired=1;
@@ -236,10 +238,12 @@ public sealed class PageConditionalRequiredTests
 
     /// <summary>条件只消费原详情已回显的自动名称，测试真实生成的保存及名称批读。</summary>
     [Theory]
-    [InlineData("List","target_name","targetName")]
-    [InlineData("MultiSelectPage","target_names","targetNames")]
-    [InlineData("MultiCheckBoxDatabase","target_names","targetNames")]
-    public async Task Published_automatic_relation_names_can_require_a_visible_field(string control,string storage,string alias)
+    [InlineData("List","target_name","targetName",false)]
+    [InlineData("MultiSelectPage","target_names","targetNames",false)]
+    [InlineData("MultiCheckBoxDatabase","target_names","targetNames",false)]
+    [InlineData("MultiSelectPage","target_names","targetNames",true)]
+    [InlineData("MultiCheckBoxDatabase","target_names","targetNames",true)]
+    public async Task Published_automatic_relation_names_can_require_a_visible_field(string control,string storage,string alias,bool useLength)
     {
         const string ns="Example.RequiredAutomaticName";
         var array=control!="List";
@@ -256,7 +260,7 @@ public sealed class PageConditionalRequiredTests
         var name=catalog.ConfigColumns.Single(column=>column.Id=="22");
         name.Extra["visibleCondition"]=JsonSerializer.SerializeToElement(new
         {
-            conditions=new[]{new {field=storage,@operator="isNotBlank"}}
+            conditions=new[]{new {field=useLength?storage+".length":storage,@operator=useLength?"gt":"isNotBlank",value="0"}}
         });
         var configured=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==name.Id);
         configured.IsEdit=configured.IsRequired=1;
@@ -473,7 +477,7 @@ public sealed class PageConditionalRequiredTests
                 conditions = new[] { new { field, @operator = "eq", value = "旧附件" } }
             });
             var error=Assert.Throws<InvalidOperationException>(()=>new CSharpGenerator().Generate(catalog,rejectedOutput,"Example.GuardContract"));
-            Assert.Contains("数组字段只允许直接判空或判非空",error.Message);
+            Assert.Contains("数组字段只允许判空、判非空或比较长度",error.Message);
             Assert.False(Directory.Exists(rejectedOutput));
 
             Task Run(RecordMutationOperation operation,string body)=>run.Invoke(service,operation,run.Request(operation,body));

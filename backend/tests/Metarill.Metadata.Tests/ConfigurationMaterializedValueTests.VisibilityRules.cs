@@ -91,6 +91,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("source_column", "", "string", "column_name", "renamed", false)]
     [InlineData("sourceColumnShow", "ConstList", "string", "control_kind", "Input", false)]
     [InlineData("sourceColumn.flag", "", "json", "logical_type", "string", false)]
+    [InlineData("sourceColumn.length", "Upload", "string", "control_kind", "Input", false)]
     [InlineData("sourceColumn", "", "string", "delete_no", "", true)]
     public async Task Field_visibility_blocks_incompatible_dependency_changes_in_the_same_form(string path, string control,
         string logical, string key, string replacement, bool delete)

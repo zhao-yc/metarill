@@ -99,13 +99,14 @@ internal static class ConfigurationFieldVisibilityRules
         try { rule = ButtonVisibilityRule.Compile(definition); }
         catch (ArgumentException) { return false; }
         return rule.Fields.Any(path => before.Matches(path) &&
-            (after is null || !after.Value.Matches(path) || SupportsObjectPath(before, path) && !SupportsObjectPath(after.Value, path)));
+            (after is null || !after.Value.Matches(path) || SupportsNestedPath(before, path) && !SupportsNestedPath(after.Value, path)));
     }
 
-    /// <summary>详情显隐只支持已声明 JSON 对象的子属性，数组直接判空。</summary>
-    private static bool SupportsObjectPath(ConditionField field, string path) =>
-        ButtonVisibilityRule.JsonPathRoot(path) is not null && field.LogicalType.Equals("json", StringComparison.OrdinalIgnoreCase) &&
-        !ArrayFieldControl.UsesJsonArray(field.LogicalType, field.Control);
+    /// <summary>保护已声明的 JSON 对象路径与数组计数，普通文本不能替代它们。</summary>
+    private static bool SupportsNestedPath(ConditionField field, string path) =>
+        ArrayFieldControl.UsesJsonArray(field.LogicalType, field.Control)
+            ? ButtonVisibilityRule.ArrayLengthRoot(path) is not null
+            : field.LogicalType.Equals("json", StringComparison.OrdinalIgnoreCase) && ButtonVisibilityRule.JsonPathRoot(path) is not null;
 
     private static BusinessRuleException InUse(IReadOnlyDictionary<string, object?> page, ConditionField field,
         IReadOnlyDictionary<string, object?> consumer) =>
