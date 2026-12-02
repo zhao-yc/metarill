@@ -277,6 +277,26 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await ConfigurationPageQueryRules.RequireUnusedColumnAsync(store, project, tableId, name, token);
         await ConfigurationRelationFormReferences.RequireUnusedAsync(store, project, tableId, name, token,
             deletedControl: deleting ? validation.RecordId : null);
+        await RequireUnusedJoinColumnAsync(project, validation.RecordId, name, token);
+    }
+
+    /// <summary>在写入锁下复用原引用查询，保护联接实际经过的外键、别名和最终字段。</summary>
+    private async Task RequireUnusedJoinColumnAsync(long project, long columnId, string name, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var columns = await store.ReadForUpdateAsync("config_column", scope, token);
+        if (!columns.Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1)) return;
+        var tables = (await store.ReadForUpdateAsync("config_table", scope, token)).Select(MetadataRepository.DecodeRow<TableMetadata>)
+            .ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var pages = (await store.ReadForUpdateAsync("config_page", scope, token)).Select(MetadataRepository.DecodeRow<PageMetadata>)
+            .Where(page => tables.ContainsKey(page.ConfigTableId)).ToDictionary(page => page.Id, StringComparer.Ordinal);
+        var declared = columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>)
+            .Where(column => tables.ContainsKey(column.ConfigTableId)).ToArray();
+        var consumers = ConfigurationReferenceRules.FindJoinConsumers(declared, tables, pages,
+            columnId.ToString(CultureInfo.InvariantCulture));
+        var dependent = declared.FirstOrDefault(column => consumers.Contains(column.Id));
+        if (dependent is not null)
+            throw new BusinessRuleException($"联接字段 {tables[dependent.ConfigTableId].TableName}.{dependent.ColumnName} 正在使用字段 {name}，请先调整引用。");
     }
 
     /// <summary>类型、时间控件、精度或文本宽度变化时，按同事务的归一后快照复核已有初始值。</summary>

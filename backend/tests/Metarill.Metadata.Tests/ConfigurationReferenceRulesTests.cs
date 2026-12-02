@@ -102,6 +102,42 @@ public sealed class ConfigurationReferenceRulesTests
         Assert.Throws<UnauthorizedAccessException>(() => ConfigurationReferenceRules.Build(catalog, "11"));
     }
 
+    /// <summary>多级联接报告实际中间外键和末端字段，也能经过已经保存的联接别名。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Multi_level_join_references_follow_persisted_keys_and_target_pages(bool throughAlias)
+    {
+        var catalog = Catalog();
+        catalog.ConfigTables.Add(new() { Id = "3", TableName = "middle_table", YzProjectId = "1" });
+        catalog.ConfigColumns.Single(column => column.Id == "21").LinkConfigTableId = "3";
+        var middle = new ColumnMetadata { Id = "32", ConfigTableId = "3", ColumnName = "location_id", YzProjectId = "1" };
+        middle.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("100");
+        var joined = new ColumnMetadata { Id = "22", ConfigTableId = "2", ColumnName = "copied_title", YzProjectId = "1" };
+        joined.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+        joined.Extra["columnFullName"] = JsonSerializer.SerializeToElement(throughAlias ? "relation.location_title" : "relation.location.title");
+        catalog.ConfigColumns.AddRange([middle, joined]);
+        if (throughAlias)
+        {
+            var alias = new ColumnMetadata { Id = "33", ConfigTableId = "3", ColumnName = "location_title", YzProjectId = "1" };
+            alias.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+            alias.Extra["columnFullName"] = JsonSerializer.SerializeToElement("location.title");
+            catalog.ConfigColumns.Add(alias);
+        }
+        foreach (var id in new[] { "21", "32", "11" })
+        {
+            var result = ConfigurationReferenceRules.Build(catalog, id);
+            var reference = Assert.Single(result.Controls, item => item.ColumnId == "22");
+            Assert.Equal("columnFullName", reference.ReferencePath);
+            Assert.Equal(result.ColumnName, reference.ReferencedField);
+        }
+
+        // 同名前缀存在也不能替代明确登记但已失效的关联页。
+        catalog.ConfigTables.Single(table => table.Id == "1").TableName = "location";
+        middle.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("999");
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
+    }
+
     /// <summary>只包含明确结构定义，名字相似的字段或原文 SQL 都不能成为命中。</summary>
     private static MetadataCatalog Catalog() => new()
     {

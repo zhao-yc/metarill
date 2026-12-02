@@ -5171,6 +5171,80 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>改动多级联接中的外键或末端字段时，原 Web 和 MCP 的字段事务保护已配置引用。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Join_dependencies_block_renaming_or_deleting_a_referenced_column(bool mcp, bool intermediate)
+    {
+        using var f = new Fixture();
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "client_records")));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "regions")));
+        f.Add("config_page", Row(("id", 32L), ("yz_project_id", 1L), ("config_table_id", 12L)));
+        AddField(21, 10, "buyer_id", "int64")["link_config_table_id"] = 11L;
+        AddField(22, 11, "location_id", "int64")["link_config_page_id"] = 32L;
+        AddField(23, 12, "title", "string");
+        var joined = AddField(24, 10, "buyer_location_title", "string");
+        joined["is_join_column"] = 1;
+        joined["column_full_name"] = "buyer.location.title";
+        var other = AddField(25, 10, "title", "string");
+        var targetId = intermediate ? 22L : 23L;
+        var referenced = intermediate ? "location_id" : "title";
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var fields = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var actor = f.Authorization.RequireAdministrator();
+        var configPage = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6217714881724416").Id;
+
+        await Write(SqlRowStore.Id(other), deleting: false, "other_title");
+        var before = f.Snapshot();
+        foreach (var deleting in new[] { false, true })
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Write(targetId, deleting, "changed_column"));
+            Assert.Contains("buyer_location_title", error.Message);
+            Assert.Contains(referenced, error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+        await Write(24, deleting: true, null);
+        await Write(targetId, deleting: false, "changed_column");
+        Assert.Equal("changed_column", SqlRowStore.Text(f.Get("config_column", targetId), "column_name"));
+
+        Dictionary<string, object?> AddField(long id, long table, string name, string type)
+        {
+            var row = Row(("id", id), ("yz_project_id", 1L), ("config_table_id", table), ("column_name", name), ("name", name),
+                ("control_kind", "Text"), ("is_join_column", 0), ("is_virtual_column", 0),
+                ("column_type", type == "int64" ? "bigint" : "nvarchar"), ("logical_type", type));
+            f.Add("config_column", row);
+            return row;
+        }
+
+        Task Write(long id, bool deleting, string? name)
+        {
+            var key = id.ToString(CultureInfo.InvariantCulture);
+            if (mcp)
+                return deleting ? fields.DeleteAsync(key, default)
+                    : fields.UpdateAsync(key, JsonSerializer.SerializeToElement(new { columnName = name }), null, default);
+            return f.Session.InTransactionAsync(async () =>
+            {
+                var operation = deleting ? RecordMutationOperation.Delete : RecordMutationOperation.Update;
+                var patch = deleting ? Row(("delete_no", DateTime.UtcNow)) : Row(("column_name", name));
+                var original = f.Get("config_column", id);
+                var current = new Dictionary<string, object?>(original);
+                foreach (var (field, value) in patch) current[field] = value;
+                await guard.BeforeMutationAsync(new(configPage, "config_column", operation, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(configPage, "config_column", operation, id, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", id, patch));
+                await f.Observer.BeforeCommitAsync(new(configPage, "config_column", id, actor.ProjectId, patch,
+                    deleting, f.Session.CurrentTransaction!));
+                return true;
+            });
+        }
+    }
+
     private static Dictionary<string,object?> Row(params(string Key,object? Value)[] fields)=>fields.ToDictionary(field=>field.Key,field=>field.Value,StringComparer.Ordinal);
     private sealed class Fixture:IDisposable
     {
