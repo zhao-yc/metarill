@@ -107,11 +107,15 @@ public sealed class CrossTableReadTests
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class CrossTablePackageTests
 {
-    /// <summary>真实生成的服务在加载目录后保留祖先名称的读、筛选、导出与回填范围。</summary>
+    /// <summary>生成目录保留直接名称、显式多段路径和通过独立投影键联接的同一祖先范围。</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task Ordinary_join_reloads_sparse_cross_table_scope_from_generated_catalog(int storage)
+    [InlineData(0, "source.country_name")]
+    [InlineData(1, "source.country_name")]
+    [InlineData(0, "source.country.name")]
+    [InlineData(1, "source.country.name")]
+    [InlineData(0, "source_country.name")]
+    [InlineData(1, "source_country.name")]
+    public async Task Ordinary_join_reloads_sparse_cross_table_scope_from_generated_catalog(int storage, string path)
     {
         const string projectNamespace = "Example.JoinedCross";
         var catalog = CrossTableReadTests.Catalog("joined_cross");
@@ -124,13 +128,23 @@ public sealed class CrossTablePackageTests
             new() { Id = "63", ConfigTableId = "6", ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "2" },
             new() { Id = "64", ConfigTableId = "6", ColumnName = "country_text", Name = "国家名称", LogicalType = "string",
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement("source.country_name") } },
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(path) } },
             new() { Id = "65", ConfigTableId = "6", ColumnName = "store_id", LogicalType = "int64" }
         ]);
         catalog.ConfigPages.Single(page => page.Id == "301").WhereSql += " AND store_id=@current_store_id";
         catalog.ConfigPages.Add(new() { Id = "601", ConfigTableId = "6", IsExport = 1, WhereSql = "store_id=@current_store_id" });
         catalog.ConfigPageColumns.Add(new() { Id = "60164", ConfigPageId = "601", ConfigColumnId = "64", IsShow = 1, IsEdit = 0,
             Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+        catalog.ConfigColumns.Add(new() { Id = "26", ConfigTableId = "2", ColumnName = "country_id", LogicalType = "string",
+            ColumnLength = "64", LinkConfigTableId = "3" });
+        var projected = path == "source_country.name";
+        if (projected)
+        {
+            catalog.ConfigColumns.Add(new() { Id = "66", ConfigTableId = "6", ColumnName = "source_country_id", Name = "国家 ID",
+                LogicalType = "string", ColumnLength = "64", LinkConfigTableId = "3", Extra = new()
+                { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement("source.country_id") } });
+            catalog.ConfigPageColumns.Add(new() { Id = "60166", ConfigPageId = "601", ConfigColumnId = "66", IsShow = 1, IsEdit = 0 });
+        }
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-joined-cross");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -147,6 +161,7 @@ public sealed class CrossTablePackageTests
                     Assert.Equal("string", plan.OutputTypes["country_text"]);
                     Assert.True(plan.RequiresAccount);
                     plan.RequireScalarLabelOrigin("country_text");
+                    if (projected) Assert.Equal("string", plan.OutputTypes["source_country_id"]);
                 }
                 var generated = await File.ReadAllTextAsync(Path.Combine(directory, "generated/Services/JoinedCrossConsumerService.g.cs"));
                 Assert.Contains("ReadPlan601.BindAccount(actor)", generated);
@@ -158,6 +173,7 @@ public sealed class CrossTablePackageTests
                     .GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
                     .GetProperty("Catalog")!.GetValue(null)!;
                 Assert.Contains("country_text", maintenance.MixedSourceColumns["joined_cross_consumer"]);
+                if (projected) Assert.Contains("source_country_id", maintenance.MixedSourceColumns["joined_cross_consumer"]);
                 Assert.Contains("joined_cross_source", maintenance.MixedTargets);
                 Assert.Contains("joined_cross_country", maintenance.MixedTargets);
                 Assert.Contains("joined_cross_place", maintenance.MixedTargets);

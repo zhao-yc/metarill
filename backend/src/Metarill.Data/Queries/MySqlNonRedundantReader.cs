@@ -457,8 +457,10 @@ public sealed class MySqlNonRedundantReader(DatabaseSession session)
             return keys.Count==0?"1=0":"BINARY ("+expression+") IN ("+
                 string.Join(",",Enumerable.Range(0,keys.Count).Select(item=>"BINARY "+parameter+"_"+item))+")";
         }
+        // 级联文本键的比较保持原字节，名称搜索仍使用原文本操作符。
+        var compare=plan.JoinedCrossTextKeys.Contains(filter.Field)?"BINARY ("+expression+")":expression;
         if(filter.Comparison==FixedReadComparison.In)
-        {var items=(IReadOnlyList<object?>)value!;var indexes=Enumerable.Range(0,items.Count).Where(item=>items[item] is not null).ToArray();var member=indexes.Length==0?"":expression+" IN ("+string.Join(",",indexes.Select(item=>MatchParameter(plan,filter,parameter+"_"+item)))+")";var hasNull=items.Any(item=>item is null);return member.Length==0?hasNull?expression+" IS NULL":"1=0":hasNull?"("+member+" OR "+expression+" IS NULL)":member;}
+        {var items=(IReadOnlyList<object?>)value!;var indexes=Enumerable.Range(0,items.Count).Where(item=>items[item] is not null).ToArray();var member=indexes.Length==0?"":compare+" IN ("+string.Join(",",indexes.Select(item=>MatchParameter(plan,filter,parameter+"_"+item)))+")";var hasNull=items.Any(item=>item is null);return member.Length==0?hasNull?expression+" IS NULL":"1=0":hasNull?"("+member+" OR "+expression+" IS NULL)":member;}
         if(value is not(null or string or byte[] or long or int or decimal or double or float or bool or DateTime or DateTimeOffset or TimeSpan))throw new InvalidOperationException("固定筛选值必须是受支持的标量。");
         if(filter.Comparison is FixedReadComparison.IsNull or FixedReadComparison.IsNotNull)
         {if(value is not null)throw new InvalidOperationException("空值筛选不能同时带值。");return expression+(filter.Comparison==FixedReadComparison.IsNull?" IS NULL":" IS NOT NULL");}
@@ -487,10 +489,11 @@ public sealed class MySqlNonRedundantReader(DatabaseSession session)
         if(value is null)return filter.Comparison switch{FixedReadComparison.Equal=>expression+" IS NULL",FixedReadComparison.NotEqual=>expression+" IS NOT NULL",_=>throw new InvalidOperationException("范围比较不能使用null。")};
         if(filter.ExactParentText||filter.Field==plan.RequiredMultiParent&&filter.Comparison==FixedReadComparison.Equal&&value is string)
             return "BINARY ("+expression+")=BINARY "+parameter;
-        return expression+(filter.Comparison switch{FixedReadComparison.Equal=>"=",FixedReadComparison.NotEqual=>"<>",FixedReadComparison.Greater=>">",FixedReadComparison.GreaterOrEqual=>">=",FixedReadComparison.Less=>"<",FixedReadComparison.LessOrEqual=>"<=",_=>throw new InvalidOperationException("未知固定筛选操作。")})+MatchParameter(plan,filter,parameter);
+        return compare+(filter.Comparison switch{FixedReadComparison.Equal=>"=",FixedReadComparison.NotEqual=>"<>",FixedReadComparison.Greater=>">",FixedReadComparison.GreaterOrEqual=>">=",FixedReadComparison.Less=>"<",FixedReadComparison.LessOrEqual=>"<=",_=>throw new InvalidOperationException("未知固定筛选操作。")})+MatchParameter(plan,filter,parameter);
     }
     /// <summary>点字段的两端都由 MySQL 从原生点值转成同一文本格式，避免跨格式器比较。</summary>
     private static string MatchParameter(MySqlNonRedundantReadPlan plan,FixedReadFilter filter,string parameter) =>
+        plan.JoinedCrossTextKeys.Contains(filter.Field)?"BINARY "+parameter:
         plan.Types[filter.Field]=="point" ? MySqlPointSql.Read(MySqlPointSql.Write(parameter)) : parameter;
     /// <summary>同一已绑定父范围参与候选计数与明细；缺少真实账号时停止于创建命令之前。</summary>
     /// <summary>根记录锁不覆盖子查询，仅在事务当前读展开已声明的子查询锁。</summary>

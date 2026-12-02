@@ -18,6 +18,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private readonly Dictionary<string,MySqlCrossTableProjection> crossProjections=new(StringComparer.Ordinal);
         private readonly Dictionary<string,IReadOnlyDictionary<string,(string Sql,string Type)>> crossValues=new(StringComparer.Ordinal);
         private readonly Dictionary<(string Path,string Field),MySqlValueOrigin> joinedCrossOrigins=new();
+        private readonly Dictionary<string,MySqlValueOrigin> joinedCrossIdentifiers=new(StringComparer.Ordinal);
         private readonly Dictionary<string,object?> crossConstants=new(StringComparer.Ordinal);
         private readonly Dictionary<string,PageMetadata> crossNameSourcePages=new(StringComparer.Ordinal);
         internal PageMetadata? CrossNameSourcePage { get; init; }
@@ -167,6 +168,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(slot.LogicalType=="string")idExpression="CONVERT(("+idExpression+") USING utf8mb4) COLLATE utf8mb4_bin";
                     result.Add(slot.ColumnName,(idExpression,slot.LogicalType));
                     var level=levels[index];
+                    if(joinedLabel)joinedCrossOrigins.Add((key,slot.ColumnName),new(level.Table.TableName,level.KeyColumn));
                     var labelAlias=targetAliases[index];
                     if(trackReverse&&(labelPath||scopeOnly)&&level.Table.IsRongyu==1)Touch(labelAlias,level.Name.ColumnName);
                     CascadeCacheOwner? nameOwner=null;
@@ -196,7 +198,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 }
                 (scopeOnly?scopedCrossProjections:crossProjections).Add(key,new(selection,new ReadOnlyDictionary<string,string>(raw),valid,"("+string.Join(" OR ",paths)+")"));values=new ReadOnlyDictionary<string,(string Sql,string Type)>(result);crossValues.Add(key,values);
             }
-            // 联接名称的终点只用于依赖和回填目录，表达式仍须校验整条路径。
+            // 联接终点用于标识匹配及回填目录，表达式仍须校验整条路径。
             origin=joinedLabel?joinedCrossOrigins.GetValueOrDefault((key,name)):null;
             if(joinedLabel)physicalOriginAlias=null;
             return values[name];

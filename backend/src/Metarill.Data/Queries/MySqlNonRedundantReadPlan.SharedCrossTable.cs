@@ -63,7 +63,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var terminals=group.Branches.Select(branch=>joinedCrossOrigins.GetValueOrDefault((BranchKey(branch),name)))
                     .OfType<MySqlValueOrigin>().Distinct().ToArray();
-                if(terminals.Length!=1)throw new NotSupportedException("共享级联的联接名称要求唯一的物理终点。");
+                if(terminals.Length!=1)throw new NotSupportedException("共享级联的联接字段要求唯一的物理终点。");
                 origin=terminals[0];
                 physicalOriginAlias=null;
             }

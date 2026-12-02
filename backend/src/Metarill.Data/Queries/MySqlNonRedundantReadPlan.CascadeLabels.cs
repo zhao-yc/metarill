@@ -84,13 +84,13 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 // 无效配置由原控件的发布门禁报告，不冻结猜测到的范围。
             }
-        CollectJoinedCascadeLabelPages(catalog, pages, owners);
+        CollectJoinedCascadePages(catalog, pages, owners);
         ownershipPages=owners;
         return pages;
     }
 
     /// <summary>字段名只预选可能的联接链，实际发布页和回填归属由同一 SQL 编译器确认。</summary>
-    private static void CollectJoinedCascadeLabelPages(MetadataCatalog catalog, HashSet<string> pages, HashSet<string> owners)
+    private static void CollectJoinedCascadePages(MetadataCatalog catalog, HashSet<string> pages, HashSet<string> owners)
     {
         var tables = catalog.ConfigTables.Where(table => table.IsRongyu is 0 or 1 && !GlobalCrossTableTarget.Declared(table))
             .ToDictionary(table => table.Id, StringComparer.Ordinal);
@@ -99,16 +99,22 @@ public static partial class MySqlNonRedundantReadCompiler
                 tables.TryGetValue(column.ConfigTableId, out var table) && table.IsRongyu == 0).ToArray();
         if (controls.Length == 0) return;
 
-        var links = catalog.ConfigColumns.Where(column => column.LogicalType == "string" &&
-                tables.ContainsKey(column.ConfigTableId) && CrossFlag(column, "isJoinColumn"))
-            .Select(column => (Column: column, Path: Text(column, "columnFullName")))
-            .Where(item => item.Path.Contains('.'))
-            .ToLookup(item => item.Path[(item.Path.LastIndexOf('.') + 1)..], item => item.Column, StringComparer.Ordinal);
+        var paths = catalog.ConfigColumns.Where(column => tables.ContainsKey(column.ConfigTableId) && CrossFlag(column, "isJoinColumn"))
+            .Select(column => (Column: column, Segments: Text(column, "columnFullName").Split('.')))
+            .Where(item => item.Segments.Length > 1).ToArray();
+        var links = paths.ToLookup(item => item.Segments[^1], item => item.Column, StringComparer.Ordinal);
+        // 多段路径可以只借用级联 ID 作为中间键，实际输出是下一个表的任意单值字段。
+        static string ForeignName(string segment) => segment.EndsWith("_id", StringComparison.Ordinal) ? segment : segment + "_id";
+        var foreignKeys = paths.SelectMany(item => item.Segments[..^1]).Select(ForeignName).Distinct(StringComparer.Ordinal)
+            .Where(field => controls.Any(control => CrossTableStorageColumns.ContainsPathField(control, field)))
+            .ToHashSet(StringComparer.Ordinal);
+        var candidates = paths.Where(item => item.Segments[..^1].Any(segment => foreignKeys.Contains(ForeignName(segment))))
+            .Select(item => item.Column).ToHashSet();
         var names = controls.Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
-        names.UnionWith(links.Select(group => group.Key).Where(field => field.EndsWith("_name", StringComparison.Ordinal) &&
+        names.UnionWith(links.Select(group => group.Key).Where(field =>
             controls.Any(control => CrossTableStorageColumns.ContainsPathField(control, field))));
+        names.UnionWith(candidates.Select(column => column.ColumnName));
         var pending = new Queue<string>(names);
-        var candidates = new HashSet<ColumnMetadata>();
         while (pending.TryDequeue(out var name))
             foreach (var column in links[name])
                 if (candidates.Add(column) && names.Add(column.ColumnName))
@@ -900,21 +906,23 @@ public static partial class MySqlNonRedundantReadCompiler
             return declaredMultiLabelFields.Contains(output);
         }
 
-        /// <summary>名称读取复用完整稀疏路径。普通联接在中间行校验存储，且回填按持有副本的行绑定范围。</summary>
-        private (string Sql,string Type)? TryCascadeLabel(TableMetadata table,string owner,ColumnMetadata column,
+        /// <summary>从中间行的完整路径还原名称或标识，回填按持有副本的行绑定范围。</summary>
+        private (string Sql,string Type)? TryCascadeProjection(TableMetadata table,string owner,ColumnMetadata column,
             CascadeCacheOwner? singleCacheOwner)
         {
             var field=column.ColumnName;
             var importPath=table.Id==root.Id&&owner==rootAlias&&MultiImportCrossFields.Contains(field);
+            var joinedPath=!multiLabel&&!matching&&owner!=rootAlias&&
+                !GlobalCrossTableTarget.Declared(table)&&!GlobalCrossTableTarget.Declared(root);
+            var joinedId=joinedPath&&field.EndsWith("_id",StringComparison.Ordinal)&&column.LogicalType is "string" or "int64";
             if(table.IsRongyu!=0||column.IsVirtualColumn!=0||ExactDataManageValues.IsSensitiveField(field)||
-                !importPath&&(column.LogicalType!="string"||storage[table.Id].IsPhysical(column)||!field.EndsWith("_name",StringComparison.Ordinal)))
+                !importPath&&!joinedId&&(column.LogicalType!="string"||storage[table.Id].IsPhysical(column)||!field.EndsWith("_name",StringComparison.Ordinal)))
                 return null;
             var control=columns[table.Id].Values.FirstOrDefault(item=>item.ControlKind=="CascadeTree"&&
                 (CrossTableStorageColumns.ContainsPathField(item,field)||IsSelfTreeLabel(item,field)));
             if(control is null)return null;
             var selfTree=IsSelfTreeLabel(control,field);
-            var joined=!selfTree&&!multiLabel&&!matching&&owner!=rootAlias&&
-                !GlobalCrossTableTarget.Declared(table)&&!GlobalCrossTableTarget.Declared(root);
+            var joined=!selfTree&&joinedPath;
             if(!joined&&!AllowsCascadeLabel(table,owner))return null;
             if(selfTree)
             {
@@ -925,21 +933,21 @@ public static partial class MySqlNonRedundantReadCompiler
             var group=SharedCrossGroup(table,control.Id);
             var cacheOwner=joined?(singleCacheOwner??(refreshFields is null?null:new CascadeCacheOwner(root,rootAlias))):null;
             if(!joined||!trackReverse)
-                return CompileCrossCascadeLabel(table,owner,control,group,field,joined,cacheOwner);
+                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner);
 
             // 同一路径可以供应多个名称副本。复用联接时为当前副本补齐整条路径的反查字段。
             var key=CrossValueKey(owner,group?.Branches[0].SourceColumnId??control.Id,joined,cacheOwner);
             if(joinedCascadeDependencies.TryGetValue(key,out var existing))
             {
                 foreach(var dependency in existing)Touch(dependency.Alias,dependency.Field);
-                return CompileCrossCascadeLabel(table,owner,control,group,field,joined,cacheOwner);
+                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner);
             }
             var parent=activeJoinedCascadeDependencies;
             var captured=new HashSet<(string Alias,string Field)>();
             activeJoinedCascadeDependencies=captured;
             try
             {
-                var expression=CompileCrossCascadeLabel(table,owner,control,group,field,joined,cacheOwner);
+                var expression=CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner);
                 joinedCascadeDependencies.Add(key,captured);
                 parent?.UnionWith(captured);
                 return expression;
@@ -947,8 +955,8 @@ public static partial class MySqlNonRedundantReadCompiler
             finally{activeJoinedCascadeDependencies=parent;}
         }
 
-        /// <summary>从已发布的各级页面编译可见性。中间联接的稀疏校验只控制联接名称。</summary>
-        private (string Sql,string Type) CompileCrossCascadeLabel(TableMetadata table,string owner,ColumnMetadata control,
+        /// <summary>中间路径无效时返回空值，继续联接时只使用已证明的实际目标键。</summary>
+        private (string Sql,string Type) CompileCrossCascadeProjection(TableMetadata table,string owner,ColumnMetadata control,
             SharedCrossTableSparseSelection? group,string field,bool joined,CascadeCacheOwner? cacheOwner)
         {
             (string Sql,string Type) expression;
@@ -978,8 +986,11 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             var projections=joined?scopedCrossProjections:crossProjections;
             var validity=string.Join(" AND ",controls.Select(controlId=>"("+projections[CrossValueKey(owner,controlId,joined,cacheOwner)].Validity+")"));
-            cascadeLabelOutputs.Add(output);
-            return("CASE WHEN "+validity+" THEN "+expression.Sql+" END",expression.Type);
+            var sql="CASE WHEN "+validity+" THEN "+expression.Sql+" END";
+            if(joined&&field.EndsWith("_id",StringComparison.Ordinal))
+                joinedCrossIdentifiers[sql]=origin??throw new InvalidOperationException("级联标识缺少已发布的物理键。");
+            else cascadeLabelOutputs.Add(output);
+            return(sql,expression.Type);
         }
     }
 }

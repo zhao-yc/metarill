@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Reflection;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data.Queries;
@@ -9,6 +10,104 @@ namespace Metarill.Data.Tests;
 
 public sealed class CascadeMultiLabelReadTests
 {
+    /// <summary>投影和继续联接共用实际级联父键。文本键或字符串形式的主键均按字节保持原值。</summary>
+    [Theory]
+    [InlineData("int64", false, false)]
+    [InlineData("string", false, true)]
+    [InlineData("string", true, false)]
+    [InlineData("string", true, true)]
+    public void Ordinary_join_can_project_and_follow_the_published_sparse_parent_key(string type, bool alternate, bool shared)
+    {
+        var catalog = shared ? SharedCrossTableReadTests.Catalog("join_key", type, "string") :
+            NonRedundantCrossTableReadTests.Catalog("join_key", type, "string");
+        var slot = catalog.ConfigColumns.SingleOrDefault(column => column.ConfigTableId == "1" && column.ColumnName == "country_id");
+        if (slot is null)
+        {
+            slot = new() { Id = "key_slot", ConfigTableId = "1", ColumnName = "country_id", LogicalType = type, ColumnLength = "50" };
+            catalog.ConfigColumns.Add(slot);
+        }
+        slot.LinkConfigTableId = "2";
+        var key = alternate ? "business_key" : "id";
+        if (alternate)
+        {
+            foreach (var control in catalog.ConfigColumns.Where(column => column.ConfigTableId == "1" && column.ControlKind == "CascadeTree"))
+            {
+                var definition = System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+                definition["levels"]![0]!["idField"] = key;
+                control.ControlDetail = definition.ToJsonString();
+            }
+            catalog.ConfigColumns.Add(new() { Id = "business_key", ConfigTableId = "2", ColumnName = key,
+                LogicalType = "string", ColumnLength = "50", IsDbNotNull = 1 });
+            catalog.ConfigIndexes.Add(JsonSerializer.SerializeToElement(new { id = "210", configTableId = "2", isUnique = 1 }));
+            catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new { configIndexId = "210", configColumnId = "business_key" }));
+        }
+        foreach (var page in catalog.ConfigPages)
+            foreach (var column in catalog.ConfigColumns.Where(column => column.ConfigTableId == page.ConfigTableId &&
+                column.ColumnName is "name" or "title" or "country_id" or "area_id"))
+                catalog.ConfigPageColumns.Add(new() { Id = page.Id + column.Id, ConfigPageId = page.Id, ConfigColumnId = column.Id, IsShow = 1 });
+
+        var consumer = new TableMetadata { Id = "9", TableName = "join_key_consumer", IsRongyu = 0 };
+        catalog.ConfigTables.Add(consumer);
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "91", ConfigTableId = consumer.Id, ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+            new() { Id = "92", ConfigTableId = consumer.Id, ColumnName = "yz_project_id", LogicalType = "int64" },
+            new() { Id = "93", ConfigTableId = consumer.Id, ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "1" },
+            new() { Id = "94", ConfigTableId = consumer.Id, ColumnName = "source_country_id", LogicalType = type,
+                LinkConfigTableId = "2", Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("source.country_id") } },
+            new() { Id = "95", ConfigTableId = consumer.Id, ColumnName = "country_title", LogicalType = "string",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(shared ? "source_country.name" : "source_country.title") } }
+        ]);
+        AddAccountScope(catalog, consumer.Id, shared ? "201" : "21");
+
+        var current = NonRedundantReads.Compile(catalog, consumer.Id, ["id", "country_title"], ["source_country_id"]).MySql;
+        Assert.Equal(type, current.Types["source_country_id"]);
+        Assert.Equal(new MySqlValueOrigin("join_key_country", key), current.Origins["source_country_id"]);
+        Assert.Contains("CASE WHEN", current.Expression("source_country_id"));
+        Assert.Contains("LEFT JOIN `join_key_place`", current.From);
+        Assert.Contains("LEFT JOIN `join_key_country` r", current.From);
+        Assert.True(current.RequiresAccount);
+        var bound = current.BindAccount(new RuntimeActor(9007199254740993L, "操作人", true, catalog.YzProjectId, "1"));
+        Assert.Equal(type == "string", bound.JoinedCrossTextKeys.Contains("source_country_id"));
+        if (type == "string")
+        {
+            Assert.Contains("=BINARY CASE WHEN", current.From);
+            Assert.Contains(alternate ? ".`business_key`=BINARY" : ".`id` AS CHAR)=BINARY", current.From);
+            var filter = typeof(MySqlNonRedundantReader).GetMethod("Filter", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var equal = new FixedReadFilter("source_country_id", FixedReadComparison.Equal, "001");
+            var list = new FixedReadFilter("source_country_id", FixedReadComparison.In, new object?[] { "001", "1", null });
+            var equalSql = (string)filter.Invoke(null, [bound, equal, 0])!;
+            var listSql = (string)filter.Invoke(null, [bound, list, 0])!;
+            Assert.EndsWith(")=BINARY @filter_0", equalSql);
+            Assert.Contains(" IN (BINARY @filter_0_0,BINARY @filter_0_1)", listSql);
+            Assert.DoesNotContain("001", listSql);
+        }
+
+        consumer.IsRongyu = 1;
+        var maintenance = RelationMaintenanceCatalog.Compile(catalog);
+        var entry = maintenance.Plans[consumer.Id];
+        Assert.Null(entry.Error);
+        var refresh = entry.Read!;
+        Assert.False(refresh.RequiresAccount);
+        Assert.Contains("b.`record_owner_id`", refresh.Expression("source_country_id"));
+        Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "join_key_place" &&
+            reverse.Outputs.TryGetValue("source_country_id", out var fields) && fields.Contains("area_id"));
+        Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "join_key_country" &&
+            reverse.Outputs.TryGetValue("country_title", out var fields) && fields.Contains(shared ? "name" : "title"));
+        Assert.Contains("source_country_id", maintenance.MixedSourceColumns[consumer.TableName]);
+        Assert.Contains("country_title", maintenance.MixedSourceColumns[consumer.TableName]);
+        var published = MySqlNonRedundantReadCompiler.PublishedCascadeLabelPages(catalog, out var owners);
+        Assert.Contains(shared ? "201" : "21", published);
+        Assert.Contains("901", owners);
+
+        consumer.IsRongyu = 0;
+        var projection = catalog.ConfigColumns.Single(column => column.Id == "94");
+        projection.LinkConfigTableId = "3";
+        var conflict = Assert.Throws<InvalidOperationException>(() => NonRedundantReads.Compile(catalog, consumer.Id, ["country_title"], []));
+        Assert.Contains("级联已发布的物理键不一致", conflict.Message);
+    }
+
     /// <summary>普通联接在独立及共享级联中实时还原祖先名称，并按来源行权限维护每个副本。</summary>
     [Theory]
     [InlineData(false, false)]
