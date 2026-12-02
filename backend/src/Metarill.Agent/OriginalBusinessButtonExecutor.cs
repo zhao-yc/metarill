@@ -63,6 +63,7 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
             var matches = (previews ?? []).Where(handler => handler.ButtonId == button.Id && handler.Path == dialog.PreviewPath).ToArray();
             if (matches.Length != 1) throw new BusinessRuleException("当前按钮的预览处理器未正确注册");
             var preview = await matches[0].PreviewAsync(scoped, cancellationToken);
+            if (preview is null) return EmptyReply();
             if (preview.Code != 200) return new OkObjectResult(preview);
             if (preview.Data is not { ValueKind: JsonValueKind.Object } data)
                 throw new BusinessRuleException("按钮预览内容无效");
@@ -91,7 +92,28 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
                 throw new BusinessRuleException("按钮配置已变更，请刷新页面");
             scoped = scoped with { Values = dialog.ValidateValues(scoped.Values) };
         }
-        return await execution.ExecuteAsync(button.Page.ProjectId, button.Id, () => handler.ExecuteAsync(scoped, cancellationToken), cancellationToken);
+        var result = await execution.ExecuteAsync(button.Page.ProjectId, button.Id,
+            () => handler.ExecuteAsync(scoped, cancellationToken), cancellationToken);
+        return !context.Response.HasStarted && IsEmptySuccess(result, context.Response.StatusCode) ? EmptyReply() : result;
+    }
+
+    /// <summary>恢复原中央转发遇到空业务回执时的提示，已开始响应的处理器继续拥有自己的回执。</summary>
+    private static OkObjectResult EmptyReply() => new(R<object>.Error("按钮执行失败：返回内容为空"));
+
+    /// <summary>只处理没有业务响应体的成功结果，权限状态和有效业务回执继续交给宿主。</summary>
+    private static bool IsEmptySuccess(IActionResult? result, int responseStatus)
+    {
+        var status = (result as IStatusCodeActionResult)?.StatusCode ?? responseStatus;
+        if (status is < 200 or >= 300) return false;
+        if (status is StatusCodes.Status204NoContent or StatusCodes.Status205ResetContent) return true;
+        return result switch
+        {
+            null or EmptyResult or StatusCodeResult => true,
+            ObjectResult { Value: null } or JsonResult { Value: null } => true,
+            ObjectResult { Value: string text } => string.IsNullOrWhiteSpace(text),
+            ContentResult content => string.IsNullOrWhiteSpace(content.Content),
+            _ => false
+        };
     }
 
     /// <summary>发布定义和手写路径必须一致，普通 Web 按钮不接受 Agent 身份。</summary>

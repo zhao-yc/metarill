@@ -118,6 +118,80 @@ public sealed partial class AgentBusinessActionTests
         Assert.Equal(0, fixture.Guard.Calls);
     }
 
+    /// <summary>原中央入口对空成功响应给出业务失败，并保留有效业务回执和授权状态。</summary>
+    [Theory]
+    [InlineData("no-content", true)]
+    [InlineData("ordinary-no-content", true)]
+    [InlineData("empty-status", true)]
+    [InlineData("empty-result", true)]
+    [InlineData("empty-object", true)]
+    [InlineData("empty-json", true)]
+    [InlineData("blank-content", true)]
+    [InlineData("blank-object", true)]
+    [InlineData("business-error", false)]
+    [InlineData("unauthorized", false)]
+    public async Task Original_button_returns_business_error_when_handler_has_no_reply(string kind, bool empty)
+    {
+        var hasDialog = kind != "ordinary-no-content";
+        using var fixture = new Fixture(hasDialog ? "dialog-direct" : "");
+        fixture.Authorization.AllowPage = true;
+        var handler = new InputHandler
+        {
+            Reply = kind switch
+            {
+                "no-content" or "ordinary-no-content" => new NoContentResult(),
+                "empty-status" => new StatusCodeResult(202),
+                "empty-result" => new EmptyResult(),
+                "empty-object" => new OkObjectResult(null),
+                "empty-json" => new JsonResult(null),
+                "blank-content" => new ContentResult { Content = "  " },
+                "blank-object" => new OkObjectResult("  "),
+                "business-error" => new OkObjectResult(R<object>.Error("原业务拒绝")),
+                _ => new UnauthorizedResult()
+            }
+        };
+        var request = new OriginalBusinessButtonRequest("31", "7",
+            Values: hasDialog ? JsonSerializer.SerializeToElement(new { memo = "甲" }) : null);
+
+        var result = await InputExecutor(fixture, handler, []).ExecuteAsync(request, fixture.Context("Preview"));
+
+        if (empty)
+            AssertEmptyButtonReply(result);
+        else
+            Assert.Same(handler.Reply, result);
+        Assert.Equal(1, handler.ExecuteCalls);
+        Assert.Equal(1, fixture.Guard.Released);
+    }
+
+    /// <summary>原预览没有返回业务对象时，也返回相同回执且不进入执行租约。</summary>
+    [Fact]
+    public async Task Input_dialog_returns_original_error_when_preview_has_no_reply()
+    {
+        using var fixture = new Fixture("dialog-parent");
+        fixture.Authorization.AllowPage = true;
+        var handler = new InputHandler { ReturnEmptyPreview = true };
+        var request = new OriginalBusinessButtonRequest("31", "7", ParentId: "901");
+
+        var result = await InputExecutor(fixture, handler, [handler]).PrepareInputAsync(request, fixture.Context("Preview"));
+
+        AssertEmptyButtonReply(result);
+        Assert.Equal(1, handler.PreviewCalls);
+        Assert.Equal(0, handler.ExecuteCalls);
+        Assert.Equal(0, fixture.Guard.Calls);
+    }
+
+    /// <summary>空回执保持 HTTP 200 和原页面统一业务失败对象。</summary>
+    private static void AssertEmptyButtonReply(IActionResult result)
+    {
+        var response = Assert.IsType<OkObjectResult>(result);
+        Assert.Equal(200, response.StatusCode);
+        var reply = Assert.IsType<R<object>>(response.Value);
+        Assert.Equal(500, reply.Code);
+        Assert.Equal("按钮执行失败：返回内容为空", reply.Msg);
+        Assert.Null(reply.Data);
+        Assert.Empty(reply.Map);
+    }
+
     private static OriginalBusinessButtonExecutor InputExecutor(Fixture fixture, InputHandler handler, IOriginalBusinessButtonPreviewHandler[] previews) =>
         new(fixture.Resources, fixture.Authorization, fixture.Services,
             fixture.Services.GetRequiredService<IActionDescriptorCollectionProvider>(), [handler], fixture.Guard, previews);
@@ -129,10 +203,13 @@ public sealed partial class AgentBusinessActionTests
         string IOriginalBusinessButtonPreviewHandler.Path => "/admin/custom/agent-fixture/prepare";
         internal int PreviewCalls, ExecuteCalls;
         internal OriginalBusinessButtonRequest? Request;
+        internal IActionResult? Reply;
+        internal bool ReturnEmptyPreview;
 
         public Task<R<JsonElement?>> PreviewAsync(OriginalBusinessButtonRequest request, CancellationToken cancellationToken)
         {
             PreviewCalls++;
+            if (ReturnEmptyPreview) return Task.FromResult<R<JsonElement?>>(null!);
             return Task.FromResult(R<JsonElement?>.Success(JsonSerializer.SerializeToElement(new { lines = new[] { "预览" }, previewToken = "v1" })));
         }
 
@@ -140,7 +217,7 @@ public sealed partial class AgentBusinessActionTests
         {
             ExecuteCalls++;
             Request = request;
-            return Task.FromResult<IActionResult>(new OkObjectResult(request.PreviewToken is null or "v1"
+            return Task.FromResult(Reply ?? new OkObjectResult(request.PreviewToken is null or "v1"
                 ? R<object>.Success() : R<object>.Error("预览状态已变化")));
         }
     }
