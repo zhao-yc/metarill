@@ -126,6 +126,7 @@ internal static class RelationPropagationCompilation
         var pages=new HashSet<string>(StringComparer.Ordinal);
         var staticPages=new HashSet<string>(StringComparer.Ordinal);
         staticMultiPages=staticPages;
+        pages.UnionWith(PublishedCrossProjectPages(model,definitions));
         foreach(var definition in definitions)
         {
             // 冻结后仍从同表发布页重验全局物理级联的真实项目归属。
@@ -189,6 +190,10 @@ internal static class RelationPropagationCompilation
         var fields=new HashSet<(string,string)>();
         var listPages=new HashSet<string>(StringComparer.Ordinal);
         rootListPages=listPages;
+        // 逐行账号缓存的实际全局层也须保留字典字段，重启后重新验证发布资格。
+        var scopedCrossPages=PublishedCrossProjectPages(model,definitions);
+        fields.UnionWith(model.Catalog.ConfigPageColumns.Where(field=>scopedCrossPages.Contains(field.ConfigPageId))
+            .Select(field=>(field.ConfigPageId,field.ConfigColumnId)));
         foreach(var definition in definitions)
         {
             // 字典页的名称和父键可见性也属于精简目录的发布证明。
@@ -351,5 +356,15 @@ internal static class RelationPropagationCompilation
 
     /// <summary>映射按稳定键比较，不把字典引用或插入顺序当作不同权限范围。</summary>
     internal static string PagesIdentity(IReadOnlyDictionary<string,string>? pages)=>pages is null?"":System.Text.Json.JsonSerializer.Serialize(pages.OrderBy(pair=>pair.Key,StringComparer.Ordinal).ToArray());
+
+    /// <summary>只保留实际跨表路径中明确限定项目的全局字典页。</summary>
+    private static IReadOnlySet<string> PublishedCrossProjectPages(GenerationModel model,IEnumerable<RelationCacheDefinition> definitions)
+    {
+        var published=definitions.SelectMany(definition=>definition.CrossTableGlobalPages?.Values??[])
+            .Concat(definitions.Select(definition=>definition.CrossTablePageId).OfType<string>())
+            .ToHashSet(StringComparer.Ordinal);
+        return model.Tables.Where(table=>table.IsGlobal).SelectMany(table=>table.Pages.Where(page=>published.Contains(page.Source.Id)&&
+            page.Scopes.Any(scope=>scope.Source=="project")).Select(page=>page.Source.Id)).ToHashSet(StringComparer.Ordinal);
+    }
 
 }

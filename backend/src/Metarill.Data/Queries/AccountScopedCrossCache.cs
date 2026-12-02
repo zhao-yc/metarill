@@ -27,6 +27,11 @@ public sealed class AccountScopedCrossCache
             allowStoredPageCaches:target.IsRongyu==1);
     }
 
+    /// <summary>实际跨表层的项目由层联接绑定，账号按来源行的有效归属读取。</summary>
+    public static AccountScopedCrossCache CompileForCrossLevel(MetadataCatalog catalog,TableMetadata source,TableMetadata target,
+        PageMetadata page)=>GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true)
+            ?CompileGlobalMulti(catalog,source,target,page):Compile(catalog,source,target,page);
+
     /// <summary>已证明的独立父键单独校验，账号范围仍从实际来源行绑定。项目内固定单值副本允许纯常量或物理父级。</summary>
     internal static AccountScopedCrossCache Compile(MetadataCatalog catalog,TableMetadata source,TableMetadata target,
         PageMetadata targetPage,bool globalTreeSource,ColumnMetadata? multiParent=null,bool globalSingleSource=false,

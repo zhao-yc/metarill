@@ -46,7 +46,8 @@ internal static class SharedRedundantParentCompilation
             if(FixedPageConditionCompilation.HasLogicalFields(level.Page))
                 NonRedundantCrossTargetsCompilation.RequireGlobal(model,level.Target,level.Page,level.Name);
             else
-                GlobalCrossTableTarget.RequireCrossTableName(model.Catalog,level.Target.Source,level.Page.Source,level.Name.Source,allowAccount:true);
+                GlobalCrossTableTarget.RequireCrossTableName(model.Catalog,level.Target.Source,level.Page.Source,level.Name.Source,
+                    allowAccount:true,projectBoundLevel:true);
         }
         return result;
     }

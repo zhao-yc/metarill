@@ -83,7 +83,7 @@ public static class DerivedCrossTableCaches
                 if(!cross||d.Multiple||d.SelfTreePageId is not null)throw new InvalidOperationException("账号过滤仅支持固定跨表名称缓存。");
                 var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==pageId&&item.ConfigTableId==target.Id)
                     ??throw new InvalidOperationException("账号过滤名称缓存缺少已发布目标页。");
-                _=Metarill.Data.Queries.AccountScopedCrossCache.Compile(catalog,source,target,page);
+                _=Metarill.Data.Queries.AccountScopedCrossCache.CompileForCrossLevel(catalog,source,target,page);
             }
             var self=SelfTreeCache.Require(catalog,source,foreign,target,value,cache,d,cross);
             if(d.Multiple)DerivedMultipleCacheProof.Require(catalog,source,foreign,target,value,cache,d.CheckboxTargetPageId,d.CheckboxSourceParentId);

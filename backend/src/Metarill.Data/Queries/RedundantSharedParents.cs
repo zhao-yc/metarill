@@ -145,14 +145,18 @@ public static class RedundantSharedParents
             }
             else
             {
-                if(global)GlobalCrossTableTarget.RequireCrossTableName(catalog,target,chosen.Page,display,allowAccount:true);
-                if(chosen.Condition.Plan?.Variables.Count>0)_=AccountScopedCrossCache.Compile(catalog,source,target,chosen.Page);
+                if(global)GlobalCrossTableTarget.RequireCrossTableName(catalog,target,chosen.Page,display,
+                    allowAccount:true,projectBoundLevel:true);
+                if(chosen.Condition.Plan?.Variables.Count>0)_=AccountScopedCrossCache.CompileForCrossLevel(catalog,source,target,chosen.Page);
             }
             var deleted=targetColumns.SingleOrDefault(c=>c.ColumnName=="delete_no");
             if(deleted is not null&&(deleted.LogicalType!="datetime"||deleted.IsDbNotNull!=0||!ts.IsPhysical(deleted)))throw Unsupported();
             var id=sourceColumns.Single(c=>c.ColumnName==prefix+"_id");var name=sourceColumns.Single(c=>c.ColumnName==prefix+"_name");if(id.LogicalType is not("string" or "int64")||id.IsDbNotNull!=0||!sourceStorage.IsPhysical(id)||id.IsVirtualColumn!=0||Join(id)||id.ControlKind.Length>0&&!(id.ControlKind=="CascadeTree"&&controls.Any(c=>c.Id==id.Id))||id.LinkConfigTableId.Length>0&&id.LinkConfigTableId!=target.Id||name.LogicalType!="string"||name.IsDbNotNull!=0||!sourceStorage.IsPhysical(name))throw Unsupported();
             if(textKey&&id.LogicalType!="string")throw Unsupported();
-            result.Add(new(key,prefix,target.Id,target.TableName,chosen.Page.Id,display.Id,parent?.ColumnName,global?null:project!.LogicalType,deleted is not null,chosen.Page.WhereSql,chosen.Condition.Plan)
+            // 是否声明全局与本页是否按项目读取是两种独立的元数据事实。
+            var projectScoped=!global||!chosen.Condition.HasLogical&&
+                GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,chosen.Page,allowListPage:true);
+            result.Add(new(key,prefix,target.Id,target.TableName,chosen.Page.Id,display.Id,parent?.ColumnName,projectScoped?project!.LogicalType:null,deleted is not null,chosen.Page.WhereSql,chosen.Condition.Plan)
             {
                 AlternateKey=alternate?.ColumnName,
                 TextKey=textKey,
@@ -174,13 +178,15 @@ public static class RedundantSharedParents
         var physical=new List<RelationCacheDefinition>();var derived=new List<RelationCacheDefinition>();
         foreach(var uses in branches.SelectMany(b=>b.Ids.Select((id,index)=>(Branch:b,Id:id,Index:index))).GroupBy(x=>x.Id.Id,StringComparer.Ordinal))
         {
-            var chosen=uses.OrderBy(x=>x.Branch.Control.Id==x.Id.Id?0:1).ThenBy(x=>x.Branch.Control.Id,StringComparer.Ordinal).First();var b=chosen.Branch;var level=b.Levels[chosen.Index];var target=catalog.ConfigTables.Single(t=>t.Id==level.TableId);var value=catalog.ConfigColumns.Single(c=>c.ConfigTableId==target.Id&&c.Id==level.NameId);var globals=b.Levels.Where(l=>l.ProjectType is null).ToDictionary(l=>l.Key,l=>l.PageId,StringComparer.Ordinal);
+            var chosen=uses.OrderBy(x=>x.Branch.Control.Id==x.Id.Id?0:1).ThenBy(x=>x.Branch.Control.Id,StringComparer.Ordinal).First();var b=chosen.Branch;var level=b.Levels[chosen.Index];var target=catalog.ConfigTables.Single(t=>t.Id==level.TableId);var value=catalog.ConfigColumns.Single(c=>c.ConfigTableId==target.Id&&c.Id==level.NameId);
+            var globals=b.Levels.Where(l=>GlobalCrossTableTarget.Declared(catalog.ConfigTables.Single(table=>table.Id==l.TableId)))
+                .ToDictionary(l=>l.Key,l=>l.PageId,StringComparer.Ordinal);
             var recursivePage=level.RecursiveCandidate is not null?level.PageId:null;
             var accountPage=recursivePage is null&&level.Condition?.Variables.Count>0?level.PageId:null;
             var definition=new RelationCacheDefinition(source.Id,chosen.Id.Id,target.Id,value.Id,b.Names[chosen.Index].Id,false)
             {
                 CrossTableColumnId=b.Control.Id,CrossTableLevelKey=level.Key,
-                CrossTablePageId=level.ProjectType is null?level.PageId:null,
+                CrossTablePageId=GlobalCrossTableTarget.Declared(target)?level.PageId:null,
                 CrossTableGlobalPages=globals.Count==0?null:new ReadOnlyDictionary<string,string>(globals),
                 CrossTableAccountPageId=accountPage,
                 CrossTableRecursivePageId=recursivePage

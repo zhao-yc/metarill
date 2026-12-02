@@ -21,6 +21,25 @@ public sealed class FileRedundantSharedParentScopeTests
             c.ConfigColumns.Single(column=>column.Id=="16").ControlDetail="{}";Assert.Single(registry.PageScope(frozen,frozen.ConfigPages.Single(p=>p.Id=="101")).Crosses);
         }
     }
+
+    /// <summary>共用分支的全局中层同时保留发布页身份与真实文本项目列。</summary>
+    [Fact]
+    public void Shared_redundant_file_parent_preserves_the_global_dictionary_project()
+    {
+        var catalog=Catalog("string","int64");
+        ApplyGlobal(catalog,"3",false);
+        var dictionary=catalog.ConfigPages.Single(page=>page.ConfigTableId=="3");
+        dictionary.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+        catalog.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="yz_project_id").LogicalType="string";
+        var plans=RedundantSharedParents.Compile(catalog,"1","103");
+        var path=Assert.Single(plans.Values);
+        var level=Assert.Single(path.Levels,item=>item.TableId=="3");
+        Assert.Equal(dictionary.Id,level.PageId);
+        Assert.Equal("string",level.ProjectType);
+        var context=new FileMetadataContext([catalog]);
+        var frozen=context.Catalogs.Single();
+        Assert.Single(context.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="103")).Crosses);
+    }
     /// <summary>单链复用附件范围入口，根、中层和末级都取实际存储父键。</summary>
     [Fact]
     public void Independent_parent_page_uses_the_actual_physical_scope()
@@ -75,7 +94,7 @@ public sealed class FileRedundantSharedParentScopeTests
         if(kind is "variable" or "physicalPage")
         {
             ApplyGlobal(catalog,"2",false);
-            if(kind=="variable")catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql="yz_project_id=@current_yz_project_id";
+            if(kind=="variable")catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql="yz_project_id<>@current_yz_project_id";
             else catalog.ConfigColumns.Single(column=>column.Id=="18").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("301");
         }
         var pageId=kind=="physicalPage"?"105":"101";

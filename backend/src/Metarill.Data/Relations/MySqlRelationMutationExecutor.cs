@@ -21,7 +21,8 @@ internal sealed class MySqlRelationMutationExecutor(DatabaseSession session)
         while(pending.TryDequeue(out var change))
         {
             token.ThrowIfCancellationRequested();
-            foreach(var group in plan.Bindings.Where(binding=>binding.Target.Name==change.Table&&(change.All||change.Fields.Contains(binding.Value)||binding.TargetKey is {} targetKey&&change.Fields.Contains(targetKey)||binding.PublishedCondition?.Fields.Any(change.Fields.Contains)==true)).GroupBy(binding=>(binding.Source.Name,binding.Foreign)))
+            foreach(var group in plan.Bindings.Where(binding=>binding.Target.Name==change.Table&&
+                (change.All||binding.DependencyFields().Any(change.Fields.Contains))).GroupBy(binding=>(binding.Source.Name,binding.Foreign)))
             {
                 var bindings=group.ToArray();long after=0;
                 var targetKeys=await TargetKeys(bindings[0],change.Id,change.Previous,transaction,projectId,token);

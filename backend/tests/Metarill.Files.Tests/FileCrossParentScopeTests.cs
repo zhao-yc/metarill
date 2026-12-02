@@ -16,6 +16,23 @@ public sealed class FileCrossParentScopeTests
         var catalog=Catalog("file_cross",type,parentType);var context=new FileMetadataContext([catalog]);var frozen=context.Catalogs.Single();var scope=context.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="101"));Assert.Empty(scope.Parents);var cross=Assert.Single(scope.Crosses);Assert.True(context.HasLogicalFileParents);Assert.Equal(0,cross.Level);Assert.Equal(new[]{"country_id","area_id","place_id"},cross.StorageNames);
         catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql="invalid";Assert.Same(scope,context.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="101")));Assert.Throws<InvalidOperationException>(()=>context.PageScope(catalog,catalog.ConfigPages[0]));
     }
+
+    /// <summary>附件沿实际发布的全局根或中间层读取当前项目，继续保留原逻辑父。</summary>
+    [Theory]
+    [InlineData("2")]
+    [InlineData("3")]
+    public void File_cross_parent_accepts_the_published_global_project_level(string level)
+    {
+        var catalog=Catalog("file_global_project","string","int64");
+        catalog.YzAdminTypes.Add(new(){Id="9",YzProjectId=catalog.YzProjectId});
+        foreach(var page in catalog.ConfigPages)page.YzAdminTypeId="9";
+        catalog.ConfigTables.Single(table=>table.Id==level).Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        var registry=new FileMetadataContext([catalog]);
+        var frozen=registry.Catalogs.Single();
+        var scope=registry.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="101"));
+        Assert.Empty(scope.Parents);
+        Assert.Single(scope.Crosses);
+    }
     /// <summary>业务附件同时保留原逻辑父范围和已认证账号等值，缺少归属时不可生成无条件命令。</summary>
     [Fact]
     public void File_source_binds_the_same_account_values_as_the_parent_page()

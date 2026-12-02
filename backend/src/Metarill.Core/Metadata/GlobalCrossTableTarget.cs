@@ -147,12 +147,17 @@ public static class GlobalCrossTableTarget
     }
 
     /// <summary>仅跨表固定用途接受由完整路径读取的逻辑条件，名称和发布身份仍按原规则校验。</summary>
-    public static void RequireCrossTableCandidate(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata? name=null)
+    public static void RequireCrossTableCandidate(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata? name=null,
+        bool projectBoundLevel=false)
     {
         var scopedFields=table.IsRongyu==1?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page):
             PageJoinedConditionFields(catalog,table,page);
+        // 调用方须先确定当前层实际发布的页，并在当前层 SQL 绑定认证项目。
+        var project=projectBoundLevel&&IsProjectSinglePage(catalog,table,page,allowListPage:true);
+        if(project&&name is not null)RequirePublishedCrossLevel(catalog,table,page,name);
         if(name is null)RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,joinedFields:scopedFields);
-        else RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,joinedFields:scopedFields);
+        else RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,
+            joinedFields:scopedFields,allowStoredProject:project);
     }
 
     /// <summary>全局下拉条件只解析实际发布页上的联接标量，逐段核对非凭据终点与来源页。</summary>
@@ -488,9 +493,24 @@ public static class GlobalCrossTableTarget
     /// <summary>仅供单值候选证明R0逻辑名称，跨表原入口不会因此放开。</summary>
     public static void RequireSingleName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)=>RequirePublishedName(catalog,table,page,name,true);
     /// <summary>跨表层名称可来自已发布的业务标量，路径和级联缓存使用统一文本。</summary>
-    public static void RequireCrossTableName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name,bool allowAccount=false)
-        =>RequirePublishedName(catalog,table,page,name,true,allowAccount,allowTyped:true,
-            joinedFields:GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page));
+    public static void RequireCrossTableName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name,
+        bool allowAccount=false,bool projectBoundLevel=false)
+    {
+        var project=projectBoundLevel&&IsProjectSinglePage(catalog,table,page,allowListPage:true);
+        if(project)RequirePublishedCrossLevel(catalog,table,page,name);
+        RequirePublishedName(catalog,table,page,name,true,allowAccount,allowTyped:true,
+            joinedFields:GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page),
+            allowStoredProject:project);
+    }
+
+    /// <summary>显式项目层必须是本目录实际发布且开放本层名称的字典。</summary>
+    private static void RequirePublishedCrossLevel(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)
+    {
+        RequirePublishedSinglePage(catalog,table,page);
+        if(!catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
+            (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
+            throw new NotSupportedException("全局跨表项目层必须开放本层字典名称。");
+    }
 
     /// <summary>自树选项和缓存使用同一已发布的名称，按统一文本格式展示业务标量。</summary>
     public static void RequireSelfTreeName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)

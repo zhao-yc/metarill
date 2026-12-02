@@ -22,7 +22,11 @@ public sealed class CrossTableCachePlanTests
     [InlineData("place", 0, false)]
     [InlineData("country", 1, true)]
     [InlineData("area", 0, true)]
-    public void Physical_primary_key_uses_the_published_cross_scope(string layer, int targetMode, bool global)
+    [InlineData("country", 1, true, true)]
+    [InlineData("area", 0, true, true)]
+    [InlineData("place", 1, true, true)]
+    public void Physical_primary_key_uses_the_published_cross_scope(string layer, int targetMode, bool global,
+        bool publishedProject = false)
     {
         var catalog = Catalog("string", "caption");
         var target = catalog.ConfigTables.Single(table => table.Id == layer);
@@ -32,7 +36,7 @@ public sealed class CrossTableCachePlanTests
         catalog.ConfigColumns.Add(new() { Id = layer + "_enabled", ConfigTableId = layer, ColumnName = "enabled", LogicalType = "bool" });
         const string candidate = "actual_dictionary";
         catalog.ConfigPages.Add(new() { Id = candidate, ConfigTableId = layer, YzProjectId = catalog.YzProjectId,
-            YzAdminTypeId = "8", WhereSql = "enabled=1" + (global ? "" : " AND yz_project_id=@current_yz_project_id") });
+            YzAdminTypeId = "8", WhereSql = "enabled=1" + (global && !publishedProject ? "" : " AND yz_project_id=@current_yz_project_id") });
         catalog.ConfigPageColumns.Add(new() { Id = "visible_name", ConfigPageId = candidate, ConfigColumnId = layer + "_label", IsShow = 1 });
         if (layer != "country")
             catalog.ConfigPageColumns.Add(new() { Id = "visible_parent", ConfigPageId = candidate, ConfigColumnId = layer + "_parent", IsShow = 1 });
@@ -49,6 +53,11 @@ public sealed class CrossTableCachePlanTests
         var mutation = Assert.Single(plan.Propagation.Bindings, item => item.Target.Name == target.TableName);
         Assert.Equal(new[] { "enabled" }, mutation.PublishedCondition?.Fields);
         Assert.Contains("enabled", mutation.DependencyFields());
+        if (publishedProject)
+        {
+            Assert.Equal("int64", mutation.Target.ProjectType);
+            Assert.Contains("yz_project_id", mutation.DependencyFields());
+        }
         Assert.Equal(candidate, RelationMutationPlan.PublishedStoredCrossPageId(catalog,
             definitions.Single(binding => binding.CrossTableLevelKey == layer)));
         var table = plan.Plans["source"];
@@ -56,7 +65,7 @@ public sealed class CrossTableCachePlanTests
         var read = Assert.IsType<Metarill.Data.Queries.MySqlNonRedundantReadPlan>(table.Read);
         var join = Assert.Single(read.From.Split(" LEFT JOIN "), part => part.StartsWith("`" + target.TableName + "` ", StringComparison.Ordinal));
         Assert.Matches(@"\.\x60enabled\x60=@[A-Za-z0-9_]+", join);
-        if (global) Assert.DoesNotContain("yz_project_id", join);
+        if (global && !publishedProject) Assert.DoesNotContain("yz_project_id", join);
         else Assert.Contains("`yz_project_id`=@project_scope_number", join);
         Assert.Contains("`delete_no` IS NULL", join);
         Assert.Contains(read.PhysicalReferences, reference => reference.Table == target.TableName && reference.Column.Name == "enabled");

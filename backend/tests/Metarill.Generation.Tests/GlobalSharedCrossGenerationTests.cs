@@ -88,7 +88,19 @@ public sealed class GlobalSharedCrossGenerationTests
     [Theory][InlineData("overlay")][InlineData("variable")][InlineData("unpublished")][InlineData("foreignPage")][InlineData("globalR0TargetExact")][InlineData("sourceGlobal")]
     public void Invalid_global_peer_cannot_publish_partial_group(string kind)
     {
-        var c=Catalog("string","int64",false,1,false);var target=c.ConfigTables.Single(t=>t.Id=="3");var page=c.ConfigPages.Single(p=>p.Id=="301");if(kind=="overlay"){var overlay=System.Text.Json.Nodes.JsonNode.Parse(c.ConfigColumns.Single(column=>column.Id=="10080").ControlDetail)!;overlay["levels"]![0]!["nameField"]="missing";c.ConfigPageColumns.Single(p=>p.ConfigPageId=="1201"&&p.ConfigColumnId=="10080").Extra["controlDetail"]=JsonSerializer.SerializeToElement(overlay.ToJsonString());}if(kind=="variable")page.WhereSql="yz_project_id=@current_yz_project_id";if(kind=="unpublished")target.YzProjectId="";if(kind=="foreignPage")page.YzProjectId="999";if(kind=="globalR0TargetExact"){target.IsRongyu=0;page.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("name");}if(kind=="sourceGlobal")c.ConfigTables.Single(t=>t.Id=="12").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");var model=GenerationModel.Create(c,"Example.GlobalSharedReject");var table=model.Tables.Single(t=>t.Source.Id=="12");var group=SharedCrossTableCompilation.ForPage(model,table,Assert.Single(table.Pages));Assert.Empty(group.Groups);Assert.NotEmpty(group.Gaps);
+        var c=Catalog("string","int64",false,1,false);var target=c.ConfigTables.Single(t=>t.Id=="3");var page=c.ConfigPages.Single(p=>p.Id=="301");if(kind=="overlay"){var overlay=System.Text.Json.Nodes.JsonNode.Parse(c.ConfigColumns.Single(column=>column.Id=="10080").ControlDetail)!;overlay["levels"]![0]!["nameField"]="missing";c.ConfigPageColumns.Single(p=>p.ConfigPageId=="1201"&&p.ConfigColumnId=="10080").Extra["controlDetail"]=JsonSerializer.SerializeToElement(overlay.ToJsonString());}if(kind=="variable")page.WhereSql="yz_project_id<>@current_yz_project_id";if(kind=="unpublished")target.YzProjectId="";if(kind=="foreignPage")page.YzProjectId="999";if(kind=="globalR0TargetExact"){target.IsRongyu=0;page.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("name");}if(kind=="sourceGlobal"){var owner=c.ConfigTables.Single(t=>t.Id=="12");owner.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");owner.YzProjectId="";}
+        // 非等值项目条件和不属于当前发布目录的来源，在页模型阶段就会拒绝。
+        if(kind=="variable")
+        {
+            Assert.Throws<InvalidOperationException>(()=>GenerationModel.Create(c,"Example.GlobalSharedReject"));
+            return;
+        }
+        if(kind=="sourceGlobal")
+        {
+            Assert.Throws<NotSupportedException>(()=>GenerationModel.Create(c,"Example.GlobalSharedReject"));
+            return;
+        }
+        var model=GenerationModel.Create(c,"Example.GlobalSharedReject");var table=model.Tables.Single(t=>t.Source.Id=="12");var group=SharedCrossTableCompilation.ForPage(model,table,Assert.Single(table.Pages));Assert.Empty(group.Groups);Assert.NotEmpty(group.Gaps);
     }
     /// <summary>普通共享正式元数据只改显式全局目标；不允许派生全局名称或改变原页面。</summary>
     internal static MetadataCatalog Catalog(string type,string parent,bool shorter,int mask,bool noProject)

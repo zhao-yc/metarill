@@ -355,13 +355,29 @@ public sealed class GlobalCrossCachedTargetGenerationTests
     [InlineData(0,0,false)]
     [InlineData(1,1,false)]
     [InlineData(1,2,true)]
-    public async Task Global_stored_cross_condition_is_kept_in_reads_and_maintenance(int mode,int role,bool account)
+    [InlineData(0,0,false,"int64")]
+    [InlineData(1,1,false,"string")]
+    [InlineData(1,2,true,"int64")]
+    public async Task Global_stored_cross_condition_is_kept_in_reads_and_maintenance(int mode,int role,bool account,
+        string? projectType=null)
     {
         const string application="Example.GlobalStoredCrossCondition";
         var catalog=GlobalCrossCachedTargetFixture.Create(mode,role,"string","int64");
         var target=catalog.ConfigPages.Single(page=>page.Id=="10");
         var source=catalog.ConfigPages.Single(page=>page.Id=="30");
         target.WhereSql+=" AND lookup_name LIKE '可选%'";
+        if(projectType is not null)
+        {
+            // 此处测试项目限定的物理名称，避免把字典自身的普通全局名称副本配置带入。
+            catalog.ConfigColumns.RemoveAll(column=>column.Id=="113");
+            catalog.ConfigPageColumns.RemoveAll(column=>column.ConfigColumnId=="113");
+            var name=catalog.ConfigColumns.Single(column=>column.Id=="114");
+            name.Extra.Remove("isJoinColumn");
+            name.Extra.Remove("columnFullName");
+            catalog.ConfigColumns.Add(new(){Id="103",ConfigTableId="1",YzProjectId="100",ColumnName="yz_project_id",LogicalType=projectType});
+            if(mode==0)catalog.ConfigTables.Single(item=>item.Id=="1").IsRongyu=0;
+            target.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+        }
         if(account)
         {
             catalog.ConfigColumns.AddRange([
@@ -389,6 +405,9 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             var code=await File.ReadAllTextAsync(Path.Combine(generated,"Services/CrossConsumerService.g.cs"));
             Assert.Contains($"CrossCondition30_334_{role}",code);
             Assert.Contains("CrossExcelResolve",code);
+            if(projectType is not null)
+                Assert.Contains("query=query.Where(row=>row.YzProjectId=="+
+                    (projectType=="string"?"actor.ProjectId":"long.Parse(actor.ProjectId,CultureInfo.InvariantCulture)")+");",code);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var service=assembly.GetType(application+".Generated.Services.CrossConsumerService",true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
@@ -399,6 +418,7 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 var mysql=Assert.IsType<MySqlNonRedundantReadPlan>(typeof(NonRedundantReadPlan).GetProperty("MySql",hidden)!.GetValue(read));
                 var sql=Assert.IsType<string>(mysql.GetType().GetProperty("From",hidden)!.GetValue(mysql));
                 Assert.Contains(".`lookup_name` LIKE",sql);
+                if(projectType is not null)Assert.Contains(".`yz_project_id`=@project_scope_number",CrossJoin(sql));
             }
             else
             {
@@ -414,6 +434,7 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                     var from=Assert.IsType<string>(read.GetType().GetProperty("From",hidden)!.GetValue(read));
                     Assert.Contains(".`lookup_name` LIKE",from);
                     Assert.Contains("b.`store_id`",from);
+                    if(projectType is not null)Assert.Contains(".`yz_project_id`=@project_scope_number",CrossJoin(from));
                     Assert.Contains(cache,maintenance.MixedSourceColumns["cross_consumer"]);
                 }
                 else
@@ -423,6 +444,8 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                     var binding=Assert.Single(values.Cast<object>(),item=>item.GetType().GetProperty("Cache")!.GetValue(item) as string==cache);
                     var condition=binding.GetType().GetProperty("PublishedCondition")!.GetValue(binding);
                     Assert.NotNull(condition);
+                    if(projectType is not null)
+                        Assert.True(Assert.IsType<bool>(binding.GetType().GetProperty("PublishedTargetProject")!.GetValue(binding)));
                     Assert.Contains("lookup_name",Assert.IsAssignableFrom<IReadOnlyList<string>>(condition.GetType().GetProperty("Fields")!.GetValue(condition)));
                     var generatedMutation=assembly.GetType(application+".Generated.GeneratedRelationMutation",true)!;
                     Assert.NotNull(generatedMutation.GetField("Plan",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
@@ -435,6 +458,9 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             Assert.Equal(before,JsonSerializer.Serialize(catalog));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        static string CrossJoin(string from)=>Assert.Single(from.Split(" LEFT JOIN "),
+            part=>part.StartsWith("`cached_global` ",StringComparison.Ordinal));
     }
 
     /// <summary>即使显示使用物理字段，筛选副本仍须通过同一实际字典的终点证明。</summary>

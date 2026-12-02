@@ -743,8 +743,10 @@ public static partial class MySqlNonRedundantReadCompiler
                     var pageId=refresh.SelfTreePageId??(crossGlobal&&(projectBoundSource||target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType))&&
                         refresh.CrossTableAccountPageId is null?refresh.CrossTablePageId:null);
                     var publishedPage=pageId is null?null:catalog.ConfigPages.Single(page=>page.Id==pageId);
-                    var account=refresh.CrossTableAccountPageId is{} accountPage
-                        ?AccountScopedCrossCache.Compile(catalog,table,target,catalog.ConfigPages.Single(page=>page.Id==accountPage))
+                    var accountTargetPage=refresh.CrossTableAccountPageId is {} accountPage
+                        ?catalog.ConfigPages.Single(page=>page.Id==accountPage):null;
+                    var account=accountTargetPage is not null
+                        ?AccountScopedCrossCache.CompileForCrossLevel(catalog,table,target,accountTargetPage)
                         :null;
                     var id=Resolve(table,alias,foreign.ColumnName);
                     // 普通树仍按已保存的叶键更新，仅名称的字典联接需要新的页级证明。
@@ -758,8 +760,12 @@ public static partial class MySqlNonRedundantReadCompiler
                         joinPage=crossGlobal
                             ?catalog.ConfigPages.Single(page=>page.Id==refresh.CrossTablePageId&&page.ConfigTableId==target.Id)
                             :CrossTableCacheProof.NamePage(catalog,target,value,refresh).Page;
+                    var scopedCrossPage=accountTargetPage??joinPage;
+                    var projectScopedCross=crossGlobal&&scopedCrossPage is not null&&
+                        GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,scopedCrossPage,allowListPage:true);
                     var targetAlias=Join(alias,foreign,target,id.Sql,id.Type,crossGlobal||joinPage is not null,cachePage:joinPage,account:account,
-                        scopedCacheLink:crossRootList||fixedScope is not null,targetKey:treeKey?.ColumnName??crossKey?.ColumnName,reverseAlternate:crossKey is not null);
+                        scopedCacheLink:crossRootList||fixedScope is not null,targetKey:treeKey?.ColumnName??crossKey?.ColumnName,
+                        reverseAlternate:crossKey is not null,projectScopedCross:projectScopedCross);
                     CascadeCacheOwner? nameOwner=null;
                     // 旧项目内纯物理联接定义可以没有目标页，仍沿原项目及物理终点校验。
                     if((joinedCross||joinedTree)&&(crossGlobal||catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id)))
@@ -1039,7 +1045,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var key=Column(target,"id");if(key.LogicalType!="int64"||key.IsDbNotNull!=1||!storage[target.Id].IsPhysical(key))throw new InvalidOperationException("关联目标必须使用非空int64物理主键。");
         }
         /// <summary>同一路径复用别名，不同角色到同表和自关联分别命名。</summary>
-        private string Join(string ownerAlias,ColumnMetadata relation,TableMetadata target,string source,string sourceType,bool validatedCrossGlobal=false,bool ordinaryRelation=false,PageMetadata? cachePage=null,AccountScopedCrossCache? account=null,bool scopedCacheLink=false,string? targetKey=null,bool reverseAlternate=false)
+        private string Join(string ownerAlias,ColumnMetadata relation,TableMetadata target,string source,string sourceType,bool validatedCrossGlobal=false,bool ordinaryRelation=false,PageMetadata? cachePage=null,AccountScopedCrossCache? account=null,bool scopedCacheLink=false,string? targetKey=null,bool reverseAlternate=false,bool projectScopedCross=false)
         {
             // 单值读取和已证明的缓存联接都按物理外键的规范整数文本匹配，避免相邻 bigint 被折叠。
             var fixedTextKey = sourceType=="string" && (ordinaryRelation||scopedCacheLink) &&
@@ -1060,7 +1066,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var scopedSingle=false;
             var scopedCrossTable=false;
             var scopedAccount=false;
-            var scopedProject=false;
+            var scopedProject=projectScopedCross;
+            if(projectScopedCross)scopedGlobalCrossTarget=true;
             MultiTargetParentScope? accountParent=null;
             MultiSourceParent? parentBinding=null;
             var globalSourceParent=!global&&refreshFields is not null&&ownerAlias==rootAlias&&
@@ -1122,7 +1129,7 @@ public static partial class MySqlNonRedundantReadCompiler
             aliases.Add(path,alias);
             if(global){globalSingleAliases.Add(alias);if(target.IsRongyu==0)globalDerivedAliases.Add(alias);}
             var prefix=" FROM "+Q(root.TableName)+" "+rootAlias+string.Concat(joins);
-            var scope=publishedPage is null?Scope(target,alias,projectScoped:!global):
+            var scope=publishedPage is null?Scope(target,alias,projectScoped:!global||scopedProject):
                 PublishedScope(target,alias,publishedPage,alias,allowAccount:scopedAccount,projectParent:projectParent,
                     scopedSingle:scopedSingle,scopedCrossTable:scopedCrossTable,accountParent:accountParent,
                     sourceParent:accountParent?.Logical==true?sourceParent:null,explicitProject:scopedProject);

@@ -59,8 +59,9 @@ public static class CrossTableStorageColumns
         {
             if(!catalog.YzAdminTypes.Any(admin=>admin.Id==targetPage.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))return false;
             // 非冗余字典按实际发布页证明联接终点，名称仍实时读取。
-            if(target.IsRongyu==0)GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,targetPage,name);
-            else GlobalCrossTableTarget.RequireCrossTableName(catalog,target,targetPage,name,allowAccount:true);
+            if(target.IsRongyu==0)GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,targetPage,name,
+                projectBoundLevel:GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,targetPage).Count==0);
+            else GlobalCrossTableTarget.RequireCrossTableName(catalog,target,targetPage,name,allowAccount:true,projectBoundLevel:true);
         }
         else if(!storage.IsPhysical(name))
         {

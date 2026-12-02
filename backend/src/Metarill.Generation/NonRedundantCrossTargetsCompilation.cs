@@ -24,7 +24,8 @@ internal static class NonRedundantCrossTargetsCompilation
     {
         if(FixedPageConditionCompilation.HasSelfTreeFields(page))
             Metarill.Core.Metadata.GlobalCrossTableTarget.RequireScopedSelfTreeName(model.Catalog,target.Source,page.Source,name.Source);
-        else Metarill.Core.Metadata.GlobalCrossTableTarget.RequireCrossTableCandidate(model.Catalog,target.Source,page.Source,name.Source);
+        else GlobalCrossTableTarget.RequireCrossTableCandidate(model.Catalog,target.Source,page.Source,name.Source,
+            projectBoundLevel:!FixedPageConditionCompilation.HasLogicalFields(page));
     }
 
     /// <summary>名称、父键、账号归属及逻辑条件分别走实际固定字段证明。</summary>

@@ -56,12 +56,16 @@ internal sealed record RelationCache(RelationTable Source,string Foreign,string 
     /// <summary>文本业务键与规范整数键使用不同的值绑定与集合比较。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool TextTargetKey{get;init;}
+    /// <summary>全局层的显式项目列参与传播依赖，目标离开项目时清除旧名称。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PublishedTargetProject{get;init;}
 
     /// <summary>名称、实际业务键和筛选副本都可能改变下游结果，须同时进入循环校验。</summary>
     internal IEnumerable<string> DependencyFields()
     {
         yield return Value;
         if(TargetKey is not null)yield return TargetKey;
+        if(PublishedTargetProject)yield return "yz_project_id";
         if(PublishedCondition is not null)
             foreach(var field in PublishedCondition.Fields)yield return field;
     }
@@ -136,6 +140,7 @@ public sealed class RelationMutationPlan
             // 全局来源的跨表副本仍按物理行项目传播，须先证明其所有发布页都限定当前项目。
             var rowProjectSource=cross&&CrossTableCacheProof.UsesProjectBoundSource(catalog,source,definition);
             var storedCrossPage=cross?CrossTableCacheProof.StoredConditionPage(catalog,target,value,definition):null;
+            var projectBoundTarget=false;
             MySqlPublishedRelationCondition? publishedCondition=null;
             if(!global&&definition.CheckboxTargetPageId is {} checkboxPage)
             {
@@ -160,7 +165,12 @@ public sealed class RelationMutationPlan
                     // 级联缓存和维护共用同一全局叶子／层的发布条件，避免目标改名时读到页面外记录。
                     var pageId=definition.SelfTreePageId??(rowProjectSource||target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType)
                         ?definition.CrossTablePageId:null);
-                    if(pageId is not null&&storedCrossPage is null)publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,catalog.ConfigPages.Single(page=>page.Id==pageId));
+                    if(pageId is not null&&storedCrossPage is null)
+                    {
+                        var page=catalog.ConfigPages.Single(page=>page.Id==pageId);
+                        projectBoundTarget=cross&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true);
+                        publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,page,storedProject:projectBoundTarget);
+                    }
                 }
                 else
                 {
@@ -193,17 +203,28 @@ public sealed class RelationMutationPlan
             if(!global&&targetKey is not null&&definition.SelfTreePageId is {} treePage)
                 publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,catalog.ConfigPages.Single(page=>page.Id==treePage),projectParent:true);
             if(storedCrossPage is not null)
+            {
+                projectBoundTarget=global&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,storedCrossPage,allowListPage:true);
                 publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,storedCrossPage,projectParent:!global,
-                    allowStoredConditionCaches:true);
+                    storedProject:projectBoundTarget,allowStoredConditionCaches:true);
+            }
             else if(cross)
             {
                 // 普通主键的层也要监听实际候选条件变化，业务键和共用下拉仍须有已发布目标页。
                 var page=CrossTableCacheProof.FixedConditionPage(catalog,target,value,definition);
                 if(page is null&&(targetKey is not null||foreign.ControlKind=="List"))
                     page=CrossTableCacheProof.NamePage(catalog,target,value,definition).Page;
-                if(page is not null)publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,page,projectParent:!global);
+                if(page is not null)
+                {
+                    projectBoundTarget=global&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true);
+                    publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,page,projectParent:!global,storedProject:projectBoundTarget);
+                }
             }
-            result.Add(new(Table(source.Id,rowProjectSource:rowProjectSource),foreign.ColumnName,foreign.LogicalType,Table(target.Id,global),value.ColumnName,value.LogicalType,cache.ColumnName,definition.Multiple,foreign.ControlKind=="MultiSelectPage"?200:5000){PublishedCondition=publishedCondition,TextScalar=(selfTree||cross)&&MultiValueLabel.IsTyped(value.LogicalType),TargetKey=targetKey?.ColumnName,TextTargetKey=targetKey?.LogicalType=="string"});
+            result.Add(new(Table(source.Id,rowProjectSource:rowProjectSource),foreign.ColumnName,foreign.LogicalType,
+                Table(target.Id,globalTarget:global&&!projectBoundTarget,rowProjectSource:projectBoundTarget),value.ColumnName,
+                value.LogicalType,cache.ColumnName,definition.Multiple,foreign.ControlKind=="MultiSelectPage"?200:5000)
+            {PublishedCondition=publishedCondition,PublishedTargetProject=projectBoundTarget,
+                TextScalar=(selfTree||cross)&&MultiValueLabel.IsTyped(value.LogicalType),TargetKey=targetKey?.ColumnName,TextTargetKey=targetKey?.LogicalType=="string"});
         }
         var sorted=result.Distinct().OrderBy(binding=>binding.Source.Name,StringComparer.Ordinal).ThenBy(binding=>binding.Cache,StringComparer.Ordinal).ToArray();if(sorted.GroupBy(binding=>(binding.Source.Name,binding.Foreign)).Any(group=>group.Select(binding=>(binding.Target,binding.TargetKey,binding.PublishedCondition?.Definition)).Distinct().Count()!=1))throw new InvalidOperationException("同一外键不能绑定不同传播目标。");if(sorted.GroupBy(binding=>(binding.Source.Name,binding.Cache)).Any(group=>group.Count()!=1))throw new InvalidOperationException("同一缓存存在多个传播定义。");
         // 拒绝字段级循环；普通自关联的物理名称不是派生列，不属于此循环。

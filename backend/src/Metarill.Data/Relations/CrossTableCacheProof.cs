@@ -168,9 +168,10 @@ internal static class CrossTableCacheProof
                 }
                 else
                 {
-                    GlobalCrossTableTarget.RequireCrossTableName(catalog,node,page,name,allowAccount:true);
-                    if(globalSource&&syntax.Variables.Count>0)_=AccountScopedCrossCache.Compile(catalog,source,node,page);
-                    if(key==definition.CrossTableLevelKey&&syntax.Variables.Count>0&&definition.CrossTableAccountPageId!=page.Id)
+                    GlobalCrossTableTarget.RequireCrossTableName(catalog,node,page,name,allowAccount:true,projectBoundLevel:true);
+                    var account=syntax.Variables.Any(AccountConditionVariables.IsSupported);
+                    if(globalSource&&account)_=AccountScopedCrossCache.CompileForCrossLevel(catalog,source,node,page);
+                    if(key==definition.CrossTableLevelKey&&account&&definition.CrossTableAccountPageId!=page.Id)
                         throw new InvalidOperationException("全局账号名称缓存必须绑定该层的逐行回填计划。");
                 }
             }
@@ -191,6 +192,7 @@ internal static class CrossTableCacheProof
         if(definition.CrossTableGlobalPages is{} complete&&!globalKeys.SetEquals(complete.Keys))throw new InvalidOperationException("共享全局层页映射必须完整且仅含当前控制列的全局层。");
         if(!found||control.ColumnName!=last+"_id")throw new InvalidOperationException("跨表名称缓存层位或末级列不匹配。");return true;
     }
+
     /// <summary>传播键取自已发布控制列和指定层位，目标表、字段和唯一约束均来自元数据。</summary>
     internal static ColumnMetadata? AlternateKey(MetadataCatalog catalog, TableMetadata target, RelationCacheDefinition definition)
     {

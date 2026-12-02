@@ -28,6 +28,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private sealed record CrossLevel(TableMetadata Table,ColumnMetadata Name,ColumnMetadata? Parent,NonRedundantCrossTableTargetScope Scope,PageMetadata Page,IReadOnlySet<string> LogicalFields,IReadOnlySet<string>? SelfTreeFields=null,ColumnMetadata? AlternateKey=null,IReadOnlySet<string>? JoinedFields=null)
         {
             internal bool HasNestedScope=>LogicalFields.Count>0||JoinedFields is {Count:>0};
+            internal bool PublishedProjectScope{get;init;}
             internal string KeyColumn=>AlternateKey?.ColumnName??"id";
             internal bool TextKey=>AlternateKey?.LogicalType=="string";
         }
@@ -64,10 +65,18 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(display.ColumnName=="id"||(display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType))||ExactDataManageValues.IsSensitiveField(display.ColumnName))
                         throw new NotSupportedException("跨表名称须为已证明的非凭据单值。");
                     var selfTreeFields=PublishedSelfTreeConditionFields(catalog,target,page,columns[target.Id].Values.ToArray());
+                    var joined=PublishedCascadeJoinedFields(catalog,target,page);
+                    var publishedProject=false;
                     if(global)
                     {
                         if(selfTreeFields.Count>0)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,page,display);
-                        else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,page,display);
+                        else
+                        {
+                            var projectBoundLevel=joined.Count==0&&!FixedConditionPlan.Compile(page.WhereSql,columns[target.Id].Keys)
+                                .Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(target,catalog.ConfigColumns,field));
+                            GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,page,display,projectBoundLevel);
+                            publishedProject=projectBoundLevel&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true);
+                        }
                     }
                     if(target.IsRongyu==0)
                     {
@@ -87,10 +96,10 @@ public static partial class MySqlNonRedundantReadCompiler
                     }
                     var slot=columns[table.Id][selection.Slots[index].ColumnName];if(slot.LinkConfigTableId.Length>0&&slot.LinkConfigTableId!=target.Id)throw new InvalidOperationException("跨表来源ID位与目标表声明不一致。");
                     var label=selection.Slots[index].ColumnName[..^3]+"_name";if(columns[table.Id].TryGetValue(label,out var declared)&&declared.LogicalType.ToLowerInvariant()!="string")throw new InvalidOperationException("跨表来源显示字段类型与逻辑名称不符。");
-                    var joined=PublishedCascadeJoinedFields(catalog,target,page);
                     var logical=RequireCrossCondition(target,page,binding.Levels[index].Condition,selfTreeFields:selfTreeFields,joinedFields:joined);
-                    var level=new CrossLevel(target,display,parent,binding.Levels[index],page,logical,selfTreeFields,alternate,joined);
-                    if(global&&(level.HasNestedScope||scopeOnly&&cacheOwner is not null))scopedGlobalCrossTarget=true;
+                    var level=new CrossLevel(target,display,parent,binding.Levels[index],page,logical,selfTreeFields,alternate,joined)
+                    {PublishedProjectScope=publishedProject};
+                    if(global&&(publishedProject||level.HasNestedScope||scopeOnly&&cacheOwner is not null))scopedGlobalCrossTarget=true;
                     levels.Add(level);
                 }
                 if(levels.Any(level=>level.TextKey))selection=selection.WithTextKeys(levels.Select(level=>level.TextKey).ToArray());
@@ -118,11 +127,11 @@ public static partial class MySqlNonRedundantReadCompiler
                         if(level.Parent is {} parent)Touch(alias,parent.ColumnName);
                         RegisterReverse(alias,level.Table," FROM "+Q(root.TableName)+" "+rootAlias+string.Concat(joins),effective,"string",level.AlternateKey);
                     }
-                    var scope=Scope(level.Table,alias,projectScoped:!GlobalCrossTableTarget.Declared(level.Table));
+                    var scope=Scope(level.Table,alias,projectScoped:level.PublishedProjectScope||!GlobalCrossTableTarget.Declared(level.Table));
                     if(level.Scope.Condition is{} condition&&!level.HasNestedScope)
                     {
                         var conditionSql=CascadeLabelCondition(level.Table,level.Page,condition,alias,
-                            "mt_cross_scope_"+(multiLabel?aliasPrefix:"")+alias,cacheOwner);
+                            "mt_cross_scope_"+(multiLabel?aliasPrefix:"")+alias,cacheOwner,globalProjectScope:level.PublishedProjectScope);
                         // 缓存可见性从外层已锁来源行取值，校验有效路径时再使用它。
                         if((cacheOwner??cascadeCacheOwner) is not null&&condition.Variables.Count>0)
                             rowConditions[index]=" AND "+conditionSql;
@@ -145,7 +154,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     }
                 }
                 var paths=Enumerable.Range(0,levels.Count).Select(deepest=>"("+selected[deepest]+" AND "+string.Join(" AND ",targetAliases.Take(deepest+1).Select((alias,index)=>alias+".`id` IS NOT NULL"+rowConditions[index]))+")").ToArray();
-                var requireVisible=scopeOnly||GlobalCrossCandidate||ScopedRootControls.Contains(source.Id)||levels.Any(level=>level.Scope.Condition?.Variables.Count>0||level.HasNestedScope);
+                var requireVisible=scopeOnly||GlobalCrossCandidate||ScopedRootControls.Contains(source.Id)||
+                    levels.Any(level=>level.PublishedProjectScope||level.Scope.Condition?.Variables.Count>0||level.HasNestedScope);
                 var result=new Dictionary<string,(string Sql,string Type)>(StringComparer.OrdinalIgnoreCase);
                 for(var index=0;index<levels.Count;index++)
                 {

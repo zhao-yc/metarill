@@ -76,7 +76,7 @@ internal static class CrossTableReadCompilation
                 // 递归R1的完整来源行归属在混合传播目录中一次性校验。
                 if(!FixedPageConditionCompilation.HasLogicalFields(pages[0])&&
                     FixedPageConditionCompilation.HasAccountVariables(pages[0])&&table.Source.IsRongyu==1&&table.Source.IsFunctionTable==0)
-                    _=Metarill.Data.Queries.AccountScopedCrossCache.Compile(model.Catalog,table.Source,target.Source,pages[0].Source);
+                    _=Metarill.Data.Queries.AccountScopedCrossCache.CompileForCrossLevel(model.Catalog,table.Source,target.Source,pages[0].Source);
                 if(target.IsGlobal)
                     NonRedundantCrossTargetsCompilation.RequireGlobal(model,target,pages[0],name);
                 var order = GenerationModel.ValidateOrderBy(Text(entry,"orderBy",name.Source.ColumnName+" asc"),target.Columns).ToList();
