@@ -3335,6 +3335,94 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("CascadeTree", SqlRowStore.Text(f.Get("config_column", 20), "control_kind"));
     }
 
+    /// <summary>分步配置只在最后一次开放字典时核对已绑定跨表控件的实际回填归属。</summary>
+    [Theory]
+    [InlineData("workbench", false)]
+    [InlineData("workbench", true)]
+    [InlineData("web_field", false)]
+    [InlineData("mcp_field", true)]
+    [InlineData("mcp_create", false)]
+    [InlineData("web_page", false)]
+    [InlineData("mcp_page", true)]
+    public async Task Publishing_a_staged_cross_table_dictionary_requires_actual_source_ownership(string entry, bool nested)
+    {
+        using var f = new Fixture();
+        AddCrossTableDictionary(f);
+        var accountPageId = nested ? 33L : 32L;
+        var accountPage = f.Get("config_page", accountPageId);
+        accountPage["where_sql"] = SqlRowStore.Text(accountPage, "where_sql") + " AND store_id=@current_store_id";
+        var activation = entry is "web_page" or "mcp_page";
+        var pageId = nested && !activation ? 33L : 34L;
+        var mapping = nested && !activation ? 74L : 76L;
+        if (activation)
+        {
+            f.Get("config_page", 34)["where_sql"] = "country_id=@parentId AND yz_project_id=@current_yz_project_id";
+            f.Get("config_page", 34)["exact_data_manage_match_field"] = null;
+        }
+        else if (entry == "mcp_create")
+            f.Provider.Rows["config_page_column"].Remove(f.Get("config_page_column", mapping));
+        else
+        {
+            f.Get("config_page_column", mapping)["is_in_grid"] = 0;
+            f.Get("config_page_column", mapping)["is_in_edit"] = 0;
+        }
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var fields = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Publish);
+        Assert.Contains("place_id", error.Message);
+        Assert.Contains($"候选页 {accountPageId}", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        await SavePageCondition(f, mcp: false)(30, "store_id=@current_store_id");
+        await Publish();
+        var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+        var proof = RedundantSharedParents.CompilePublishedCacheConditions(catalog,
+            catalog.ConfigTables.Single(table => table.Id == "10"), catalog.ConfigColumns.Single(column => column.Id == "20"));
+        Assert.Equal(["32", "34"], proof.Dictionaries);
+        Assert.Contains("33", proof.Dependencies);
+
+        async Task Publish()
+        {
+            if (activation)
+            {
+                await SavePageCondition(f, entry == "mcp_page")(34, "yz_project_id=@current_yz_project_id");
+                return;
+            }
+
+            var page = pageId.ToString(CultureInfo.InvariantCulture);
+            var field = mapping.ToString(CultureInfo.InvariantCulture);
+            var display = JsonSerializer.SerializeToElement(new { isInGrid = 1 });
+            if (entry == "mcp_create")
+                await fields.CreateAsync(page, "94", "国家", display, CancellationToken.None);
+            else if (entry == "mcp_field")
+                await fields.UpdateAsync(field, display, CancellationToken.None);
+            else if (entry == "workbench")
+            {
+                var initial = await workbench.PageFieldsAsync(page);
+                await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[] { new { id = field, isInGrid = 1 } }), initial.Revision);
+            }
+            else
+            {
+                await f.Session.InTransactionAsync(async () =>
+                {
+                    var original = f.Get("config_page_column", mapping);
+                    var patch = Row(("is_in_grid", 1));
+                    var current = new Dictionary<string, object?>(original) { ["is_in_grid"] = 1 };
+                    var configPage = f.Registry.Platform.ConfigPages.First(row => row.ConfigTableId == "6218035521716224").Id;
+                    await guard.BeforeWriteAsync(new(configPage, "config_page_column", RecordMutationOperation.Update, mapping,
+                        f.Authorization.RequireAdministrator(), original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                    Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", mapping, patch));
+                    await f.Observer.BeforeCommitAsync(f.Context("config_page_column", mapping, patch));
+                    return true;
+                });
+            }
+        }
+    }
+
     /// <summary>复用原表和页面夹具，跨表根引用有项目范围的非冗余字典及其独立内层树。</summary>
     private static void AddCrossTableDictionary(Fixture f)
     {
