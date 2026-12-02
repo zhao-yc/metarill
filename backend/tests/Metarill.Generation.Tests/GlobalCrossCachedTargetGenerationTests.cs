@@ -12,6 +12,102 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class GlobalCrossCachedTargetGenerationTests
 {
+    /// <summary>列表辅助名称仍可显示，但只有实际开放字段的页面能提供原跨表级联和 Excel 范围。</summary>
+    [Theory]
+    [InlineData(0,0)]
+    [InlineData(1,1)]
+    public async Task Stored_cross_name_selects_the_explicit_dictionary_page(int mode,int role)
+    {
+        const string ns="Example.CrossExplicitDictionary";
+        var catalog=GlobalCrossCachedTargetFixture.Create(mode,role,"string","int64");
+        catalog.ConfigPages.Add(new(){Id="11",ConfigTableId="1",YzProjectId="100",YzAdminTypeId="9",WhereSql="status=2"});
+        catalog.ConfigPageColumns.Add(new(){Id="11_113",ConfigPageId="11",ConfigColumnId="113",YzProjectId="100"});
+        if(role>0)
+            catalog.ConfigPageColumns.Add(new(){Id="11_parent",ConfigPageId="11",ConfigColumnId="p"+role,YzProjectId="100"});
+        var model=GenerationModel.Create(catalog,ns);
+        var target=model.Tables.Single(table=>table.Source.Id=="1");
+        var auxiliary=target.Pages.Single(page=>page.Source.Id=="11");
+        Assert.Contains(auxiliary.Readable,column=>column.Source.Id=="114");
+        Assert.DoesNotContain(auxiliary.ListColumns.Concat(auxiliary.DetailColumns),column=>column.Source.Id=="114");
+        var owner=model.Tables.Single(table=>table.Source.Id=="3");
+        var page=Assert.Single(owner.Pages);
+        var control=owner.Columns.Single(column=>column.Source.Id=="334");
+        var read=CrossTableReadCompilation.Resolve(model,owner,page,control);
+        Assert.True(read.Definition is not null,read.Reason);
+        Assert.Equal("10",read.Definition.Levels[role].Page.Source.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-explicit-dictionary");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(root,"generated"),ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var actor=new RuntimeActor(901,"级联字典测试",false,"100","9");
+            using var runtime=new SharedExcelReadTransport(assembly,ns,"CrossConsumer",pageId:"30",actor:actor,
+                authorization:new CrossDictionaryAuthorization(actor),mysqlDialect:true);
+            var names=new[]{"国甲","区甲","城甲"};
+            var keys=new[]{"country","area","place"};
+            for(var index=0;index<keys.Length;index++)
+            {
+                var level=read.Definition.Levels[index];
+                var row=new Dictionary<string,object?> { ["Id"]=11L+index*10, ["Status"]=1,
+                    [level.Name.Property]=names[index] };
+                if(!level.Target.IsGlobal)row["YzProjectId"]=100L;
+                if(index>0)row[level.Parent!.Property]=1L+index*10;
+                runtime.Add(level.Target.Name,row);
+                if(index!=role)continue;
+                row["Id"]=91L;
+                row["Status"]=2;
+                row[level.Name.Property]="其他字典页";
+                runtime.Add(level.Target.Name,row);
+            }
+            var selectedPath=role==0?new Dictionary<string,string>():new() { ["countryId"]="11" };
+            var options=await runtime.CrossOptions("334",new CascadeTreeOptionsRequest { LevelKey=keys[role],
+                SelectedPath=JsonSerializer.SerializeToElement(selectedPath) });
+            Assert.Equal(names[role],Assert.Single(options).Text);
+            var path=string.Join('/',names);
+            var parsed=await runtime.Parse(new() { ["区域"]=path });
+            Assert.Equal("31",parsed["placeId"].GetString());
+            if(mode==1)
+            {
+                runtime.Add("CrossConsumer",new Dictionary<string,object?> { ["Id"]=101L,["YzProjectId"]=100L,
+                    ["CountryId"]="11",["AreaId"]="21",["PlaceId"]="31" });
+                var exported=await runtime.Export();
+                var column=exported.Headers.ToList().IndexOf("区域");
+                Assert.True(column>=0);
+                Assert.Equal(path,Assert.IsType<string>(Assert.Single(exported.Rows)[column]));
+                var maintenance=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(assembly.GetType(
+                    ns+".Generated.GeneratedRelationMaintenance",true)!.GetProperty("Catalog")!.GetValue(null));
+                Assert.Contains("lookup_name",maintenance.MixedSourceColumns["cached_global"]);
+                var output=Path.Combine(root,"package");
+                new ApplicationPackager().Create(catalog,output,ns,NonRedundantApplicationFixture.Root());
+                foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);
+            }
+
+            var extra=new PageColumnMetadata { Id="11_114",ConfigPageId="11",ConfigColumnId="114",YzProjectId="100" };
+            catalog.ConfigPageColumns.Add(extra);
+            Assert.NotEmpty(GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog,ns)));
+            catalog.ConfigPageColumns.Remove(extra);
+            var published=catalog.ConfigPageColumns.Single(column=>column.Id=="10_114");
+            published.IsShow=published.IsEdit=0;
+            Assert.NotEmpty(GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog,ns)));
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
+    }
+
+    /// <summary>离线回执只允许原业务页面和参与路径的真实字典页。</summary>
+    private sealed class CrossDictionaryAuthorization(RuntimeActor actor):IRuntimeAuthorization
+    {
+        public RuntimeActor RequireActor()=>actor;
+        public void RequirePagePermission(string page,string operation)
+        {
+            if(operation=="export"){Assert.Equal("30",page);return;}
+            Assert.Equal("list",operation);
+            Assert.Contains(page,new[]{"10","30","40","50"});
+        }
+    }
+
     /// <summary>全局层条件直接读取已发布的名称副本，覆盖首、中、末层和按来源行回填。</summary>
     [Theory]
     [InlineData(0,0,false)]

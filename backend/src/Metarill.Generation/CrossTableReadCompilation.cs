@@ -67,7 +67,12 @@ internal static class CrossTableReadCompilation
                     if(!string.IsNullOrWhiteSpace(parent.Source.LinkConfigTableId)&&parent.Source.LinkConfigTableId!=result[^1].Target.Source.Id)return Gap("父键未指向上一层。");
                 }
                 if(!target.IsGlobal&&!target.Columns.Any(column=>column.Source.ColumnName=="yz_project_id"))return Gap("目标缺少项目归属或明确全局声明。");
-                var pages=target.Pages.Where(candidate=>!candidate.Scopes.Any(scope=>scope.Source=="parent")&&!ExactDataManageCompilation.Declared(candidate)&&candidate.Readable.Any(column=>column.Source.Id==name.Source.Id)&&(parent is null||candidate.Readable.Any(column=>column.Source.Id==parent.Source.Id))).ToArray();if(pages.Length!=1)return Gap("每级需要唯一且无目标父参数的可读页面。");
+                // 普通下拉附带的名称投影不能成为级联字典。已存联接名称须在实际页面配置中开放。
+                var pages=target.Pages.Where(candidate=>!candidate.Scopes.Any(scope=>scope.Source=="parent")&&!ExactDataManageCompilation.Declared(candidate)&&
+                    candidate.Readable.Any(column=>column.Source.Id==name.Source.Id)&&
+                    (!storedName||candidate.ListColumns.Concat(candidate.DetailColumns).Any(column=>column.Source.Id==name.Source.Id))&&
+                    (parent is null||candidate.Readable.Any(column=>column.Source.Id==parent.Source.Id))).ToArray();
+                if(pages.Length!=1)return Gap("每级需要唯一且无目标父参数的可读页面。");
                 // 递归R1的完整来源行归属在混合传播目录中一次性校验。
                 if(!FixedPageConditionCompilation.HasLogicalFields(pages[0])&&
                     FixedPageConditionCompilation.HasAccountVariables(pages[0])&&table.Source.IsRongyu==1&&table.Source.IsFunctionTable==0)
