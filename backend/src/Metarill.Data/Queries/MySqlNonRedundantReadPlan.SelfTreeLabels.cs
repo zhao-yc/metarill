@@ -41,10 +41,14 @@ public static partial class MySqlNonRedundantReadCompiler
             column.LogicalType is "int64" or "string"&&GlobalPhysicalRelationValue.IsScalar(sourceStorage,source,column)))
             throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
         var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==proof.Target.Id&&column.ColumnName==path[1]);
-        return terminal is not null&&terminal.LogicalType==value.LogicalType&&
-            !(proof.Target.TableName=="yz_manager"&&terminal.ColumnName=="salt")&&
-            GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,proof.Target),proof.Target,terminal);
+        return terminal is not null&&IsOrdinaryTreeScalar(MetadataStoragePolicy.ForTable(catalog,proof.Target),proof.Target,terminal,value);
     }
+
+    /// <summary>沿自树联接保持终点的原标量类型，并使用全局关系的物理值边界。</summary>
+    private static bool IsOrdinaryTreeScalar(MetadataStoragePlan storage,TableMetadata table,ColumnMetadata terminal,ColumnMetadata output)=>
+        terminal.LogicalType==output.LogicalType&&!ExactDataManageValues.IsSensitiveField(output.ColumnName)&&
+        !(table.TableName=="yz_manager"&&terminal.ColumnName=="salt")&&
+        GlobalPhysicalRelationValue.IsScalar(storage,table,terminal);
 
 
     /// <summary>读取原自树配置、物理父键及唯一可读页。维持非凭据叶名和固定范围约束。</summary>
@@ -136,19 +140,24 @@ public static partial class MySqlNonRedundantReadCompiler
         private int selfTreeLabelCount;
         private readonly Dictionary<string,PageMetadata> publishedTreeIntermediatePages=new(StringComparer.Ordinal);
 
-        /// <summary>全局中间层只能使用实际单值关系所选的页面和该页开放的树叶名。</summary>
-        private bool RequireGlobalTreeIntermediate(TableMetadata table,string alias,ColumnMetadata label)
+        /// <summary>全局中间层只使用实际绑定的单值页面和该页开放的树字段。</summary>
+        private bool RequireGlobalTreeIntermediate(TableMetadata table,string alias,ColumnMetadata column)
         {
             if(!GlobalCrossTableTarget.Declared(table))return false;
             if(GlobalCrossTableTarget.Declared(root)||refreshFields is null&&!IsGlobalTreeBusinessRead()||
                 !publishedTreeIntermediatePages.TryGetValue(alias,out var page)||page.ConfigTableId!=table.Id||
-                !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==label.Id&&
+                !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id&&
                     (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
-                throw new NotSupportedException("全局中间表的自树联接须使用实际发布页开放的叶名。");
+                throw new NotSupportedException("全局中间表的自树联接须使用实际发布页开放的树字段。");
             scopedGlobalCrossTarget=true;
             cascadeLabelPages.Add(page.Id);
             return true;
         }
+
+        /// <summary>为冗余联接识别实际使用的中间树外键或逻辑叶名，两段条件都随来源行回填。</summary>
+        private bool UsesTreeIntermediate(TableMetadata table,string[] path)=>path.Length==2
+            ?columns[table.Id].Values.Any(control=>IsSelfTreeLabel(control,path[^1]))
+            :path.Length==3&&JoinForeign(table,path[1]) is {} tree&&IsSelfTreeControl(tree);
 
         private bool BindPublishedTreeCacheOwner{get;init;}
         internal bool PublishedSelfTreeProjectScope{get;init;}

@@ -94,18 +94,27 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(1, "global-project", true)]
     [InlineData(0, "project", true)]
     [InlineData(1, "project", true)]
-    public async Task Ordinary_join_reloads_self_tree_scope_from_generated_catalog(int storage, string scope, bool globalIntermediate = false)
+    [InlineData(0, "global", true, true)]
+    [InlineData(1, "global", true, true)]
+    [InlineData(0, "global-project", true, true)]
+    [InlineData(1, "global-project", true, true)]
+    [InlineData(0, "project", true, true)]
+    [InlineData(1, "project", true, true)]
+    public async Task Ordinary_join_reloads_self_tree_scope_from_generated_catalog(int storage, string scope,
+        bool globalIntermediate = false, bool scalarOnly = false)
     {
         const string projectNamespace = "Example.JoinedTree";
+        var output = scalarOnly ? "source_status" : "source_label";
+        var outputType = scalarOnly ? "int32" : "string";
         var catalog = Catalog("joined_tree", "int64");
         catalog.ConfigTables.Add(new() { Id = "4", TableName = "joined_tree_consumer", IsRongyu = storage });
         catalog.ConfigColumns.AddRange([
             new() { Id = "41", ConfigTableId = "4", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
             new() { Id = "42", ConfigTableId = "4", ColumnName = "yz_project_id", LogicalType = "int64" },
             new() { Id = "43", ConfigTableId = "4", ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "2" },
-            new() { Id = "44", ConfigTableId = "4", ColumnName = "source_label", Name = "树叶名称", LogicalType = "string",
+            new() { Id = "44", ConfigTableId = "4", ColumnName = output, Name = scalarOnly ? "节点状态" : "树叶名称", LogicalType = outputType,
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement("source.tree_name") } },
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(scalarOnly ? "source.tree.status" : "source.tree_name") } },
             new() { Id = "45", ConfigTableId = "4", ColumnName = "store_id", LogicalType = "int64" },
             new() { Id = "38", ConfigTableId = "3", ColumnName = "store_id", LogicalType = "int64" }
         ]);
@@ -121,7 +130,7 @@ public sealed class NonRedundantSelfTreeTests
             var relation = catalog.ConfigColumns.Single(column => column.Id == "43");
             relation.ControlKind = "List";
             relation.ControlDetail = "{\"tableId\":\"2\",\"pageId\":\"201\",\"nameField\":\"name\"}";
-            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "26").IsShow = 1;
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == (scalarOnly ? "25" : "26")).IsShow = 1;
             if (scope == "global")
             {
                 catalog.ConfigColumns.RemoveAll(column => column.Id == "23");
@@ -141,9 +150,9 @@ public sealed class NonRedundantSelfTreeTests
             {
                 var service = assembly.GetType(projectNamespace + ".Generated.Services.JoinedTreeConsumerService", true)!;
                 var plan = (NonRedundantReadPlan)service.GetField("ReadPlan401", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-                Assert.Equal("string", plan.OutputTypes["source_label"]);
+                Assert.Equal(outputType, plan.OutputTypes[output]);
                 Assert.True(plan.RequiresAccount);
-                plan.RequireScalarLabelOrigin("source_label");
+                plan.RequireScalarLabelOrigin(output);
                 var generated = await File.ReadAllTextAsync(Path.Combine(directory, "generated/Services/JoinedTreeConsumerService.g.cs"));
                 Assert.Contains("ReadPlan401.BindAccount(actor)", generated);
                 Assert.Contains("ExportReadPlan401.BindAccount(actor)", generated);
@@ -154,7 +163,7 @@ public sealed class NonRedundantSelfTreeTests
                     .GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
                     .GetProperty("Catalog")!.GetValue(null)!;
                 Assert.True(maintenance.MixedSourceColumns.TryGetValue("joined_tree_consumer", out var fields));
-                Assert.Contains("source_label", fields);
+                Assert.Contains(output, fields);
                 Assert.Contains("joined_tree_source", maintenance.MixedTargets);
                 Assert.Contains("joined_tree_tree", maintenance.MixedTargets);
             }

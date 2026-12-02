@@ -353,8 +353,12 @@ public sealed class CascadeMultiLabelReadTests
     [InlineData(true, "global", true, true)]
     [InlineData(true, "global", true, false, "SelectPage")]
     [InlineData(true, "global-project", true, true, "SelectPage")]
+    [InlineData(true, "global", true, false, "List", true)]
+    [InlineData(true, "global", true, true, "List", true)]
+    [InlineData(true, "global-project", true, true, "SelectPage", true)]
+    [InlineData(true, "project", true, true, "List", true)]
     public void Ordinary_join_uses_the_published_self_tree_leaf_for_read_and_refresh(bool account, string scope,
-        bool globalIntermediate = false, bool scopedIntermediate = false, string intermediateControl = "List")
+        bool globalIntermediate = false, bool scopedIntermediate = false, string intermediateControl = "List", bool scalarOnly = false)
     {
         var catalog = DerivedMultipleCacheTests.Catalog("int64", "int64");
         catalog.ConfigTables.Single(table => table.Id == "source").IsRongyu = 0;
@@ -376,15 +380,19 @@ public sealed class CascadeMultiLabelReadTests
             catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "tree_name").IsShow = 1;
         }
 
+        var output=scalarOnly?"source_status":"source_label";
+        var terminal=scalarOnly?"status":"name";
+        var outputType=scalarOnly?"int32":"string";
+        if(scalarOnly)catalog.ConfigColumns.Add(new() { Id="tree_status",ConfigTableId="tree",ColumnName=terminal,LogicalType=outputType });
         var consumer = new TableMetadata { Id = "consumer", TableName = "ds_join_consumer", IsRongyu = 0 };
         catalog.ConfigTables.Add(consumer);
         catalog.ConfigColumns.AddRange([
             new() { Id = "consumer_id", ConfigTableId = consumer.Id, ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
             new() { Id = "consumer_project", ConfigTableId = consumer.Id, ColumnName = "yz_project_id", LogicalType = "int64" },
             new() { Id = "consumer_fk", ConfigTableId = consumer.Id, ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "source" },
-            new() { Id = "consumer_label", ConfigTableId = consumer.Id, ColumnName = "source_label", LogicalType = "string",
+            new() { Id = "consumer_label", ConfigTableId = consumer.Id, ColumnName = output, LogicalType = outputType,
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement("source.tree_name") } }
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(scalarOnly?"source.tree.status":"source.tree_name") } }
         ]);
         if (account) AddAccountScope(catalog, consumer.Id, "201");
         if (globalIntermediate)
@@ -408,24 +416,26 @@ public sealed class CascadeMultiLabelReadTests
                 Extra=new() { ["type"]=JsonSerializer.SerializeToElement(intermediateControl=="SelectPage"?1:0) } });
             // 同表另页可见不能代替本关系实际选中的中间页。
             catalog.ConfigPages.Add(new() { Id="102",ConfigTableId=intermediate.Id,YzProjectId=catalog.YzProjectId,YzAdminTypeId="admin" });
+            var intermediateField=scalarOnly?"foreign":"cache";
             catalog.ConfigPageColumns.AddRange([
                 new() { Id="101title",ConfigPageId="101",ConfigColumnId="intermediate_title",IsShow=1 },
-                new() { Id="101label",ConfigPageId="101",ConfigColumnId="cache",IsShow=1,IsEdit=0 },
-                new() { Id="102label",ConfigPageId="102",ConfigColumnId="cache",IsShow=1,IsEdit=0 }
+                new() { Id="101tree",ConfigPageId="101",ConfigColumnId=intermediateField,IsShow=1,IsEdit=0 },
+                new() { Id="102tree",ConfigPageId="102",ConfigColumnId=intermediateField,IsShow=1,IsEdit=0 }
             ]);
         }
 
-        var current = NonRedundantReads.Compile(catalog, consumer.Id, ["id"], ["source_label"]).MySql;
+        var current = NonRedundantReads.Compile(catalog, consumer.Id, ["id"], [output]).MySql;
+        var readSql=current.From+current.Expression(output);
         Assert.Equal(account, current.RequiresAccount);
         Assert.Equal(scope != "project" || globalIntermediate, current.RequiresPublishedProjectIdentity);
-        Assert.Contains("WITH RECURSIVE", current.Expression("source_label"));
-        Assert.Contains("r0.`tree_id`", current.Expression("source_label"));
-        Assert.DoesNotContain("r0.`tree_name`", current.Expression("source_label"));
+        Assert.Contains("WITH RECURSIVE", readSql);
+        Assert.Contains("r0.`tree_id`", readSql);
+        Assert.DoesNotContain("r0.`tree_name`", readSql);
         if (globalIntermediate)
         {
             Assert.Contains("101",current.CascadeLabelPages);
             Assert.Contains("201",current.CascadeLabelPages);
-            Assert.Equal(scopedIntermediate,(current.From+current.Expression("source_label")).Contains("r0.`yz_project_id`",StringComparison.Ordinal));
+            Assert.Equal(scopedIntermediate,readSql.Contains("r0.`yz_project_id`",StringComparison.Ordinal));
         }
 
         consumer.IsRongyu = 1;
@@ -433,17 +443,19 @@ public sealed class CascadeMultiLabelReadTests
         var plan = maintenance.Plans[consumer.Id];
         Assert.Null(plan.Error);
         var refresh = plan.Read!;
+        var refreshSql=refresh.From+refresh.Expression(output);
         Assert.False(refresh.RequiresAccount);
-        Assert.Equal("ds_tree", refresh.Origins["source_label"].Table);
-        Assert.Contains("WITH RECURSIVE", refresh.Expression("source_label"));
-        Assert.Equal(scope != "global", refresh.Expression("source_label").Contains("rtree0_ancestor.`yz_project_id`", StringComparison.Ordinal));
-        Assert.Equal(account, refresh.Expression("source_label").Contains("b.`record_owner_id`", StringComparison.Ordinal));
+        Assert.Equal(new MySqlValueOrigin("ds_tree",terminal), refresh.Origins[output]);
+        Assert.Equal(outputType,refresh.Types[output]);
+        Assert.Contains("WITH RECURSIVE", refreshSql);
+        Assert.Equal(scope != "global", refreshSql.Contains("rtree0_ancestor.`yz_project_id`", StringComparison.Ordinal));
+        Assert.Equal(account, refreshSql.Contains("b.`record_owner_id`", StringComparison.Ordinal));
         Assert.Equal(account, refresh.SourceDependencies.Contains("record_owner_id", StringComparer.Ordinal));
         Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_tree" &&
-            reverse.Affects("source_label", new HashSet<string> { "name", "parent_node_id" }, false, false));
+            reverse.Affects(output, new HashSet<string> { terminal, "parent_node_id" }, false, false));
         Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_source" &&
-            reverse.Affects("source_label", new HashSet<string> { "tree_id" }, false, false));
-        Assert.Contains("source_label", maintenance.MixedSourceColumns[consumer.TableName]);
+            reverse.Affects(output, new HashSet<string> { "tree_id" }, false, false));
+        Assert.Contains(output, maintenance.MixedSourceColumns[consumer.TableName]);
         if (globalIntermediate)
         {
             Assert.Contains("101",refresh.CascadeLabelPages);
@@ -453,17 +465,17 @@ public sealed class CascadeMultiLabelReadTests
             Assert.Contains("901",ownershipPages);
             if(scopedIntermediate)
             {
-                Assert.Contains("r0.`access_owner_id`",refresh.Expression("source_label"));
+                Assert.Contains("r0.`access_owner_id`",refreshSql);
                 Assert.Contains(refresh.Reverse,reverse=>reverse.TargetTable=="ds_source"&&
-                    reverse.Affects("source_label",new HashSet<string> { "access_owner_id" },false,false));
+                    reverse.Affects(output,new HashSet<string> { "access_owner_id" },false,false));
             }
-            var visibleLabel=catalog.ConfigPageColumns.Single(field=>field.Id=="101label");
-            visibleLabel.IsShow=0;
+            var visibleTree=catalog.ConfigPageColumns.Single(field=>field.Id=="101tree");
+            visibleTree.IsShow=0;
             Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[consumer.Id].Error);
             consumer.IsRongyu=0;
-            Assert.Throws<NotSupportedException>(()=>NonRedundantReads.Compile(catalog,consumer.Id,["source_label"],[]));
+            Assert.Throws<NotSupportedException>(()=>NonRedundantReads.Compile(catalog,consumer.Id,[output],[]));
             consumer.IsRongyu=1;
-            visibleLabel.IsShow=1;
+            visibleTree.IsShow=1;
         }
         if (account)
         {

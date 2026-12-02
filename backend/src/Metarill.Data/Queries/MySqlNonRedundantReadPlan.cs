@@ -939,20 +939,30 @@ public static partial class MySqlNonRedundantReadCompiler
                         var resolvedPath=alias==rootAlias&&table.Id==root.Id&&refreshPaths.TryGetValue(column.ColumnName,out var refreshPath)?refreshPath:publishedPath;
                         var path=resolvedPath.Split('.');if(path.Length<2||path.Any(string.IsNullOrWhiteSpace))throw new InvalidOperationException("联接字段缺少有效来源路径。");
                         var current=table;var currentAlias=alias;
-                        var globalTreeJoin=alias==rootAlias&&table.Id==root.Id&&path.Length==2&&resolvedPath==publishedPath&&
+                        var declaredRootPath=alias==rootAlias&&table.Id==root.Id&&resolvedPath==publishedPath;
+                        var globalTreeJoin=declaredRootPath&&path.Length==2&&
                             (refreshFields is not null||IsGlobalTreeBusinessRead())&&IsPublishedGlobalTreeJoin(catalog,table,column);
                         List<string>? visibility=null;
-                        foreach(var segment in path[..^1])
+                        for(var step=0;step<path.Length-1;step++)
                         {
+                            var segment=path[step];
                             MetadataValidation.RequireIdentifier(segment);
                             var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
                             var target=Target(relation,ownerAlias:currentAlias);
-                            if(refreshFields is not null&&currentAlias==rootAlias&&path.Length==2&&
+                            if(refreshFields is not null&&currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
                                 !GlobalCrossTableTarget.Declared(root)&&target.IsRongyu==0&&GlobalCrossTableTarget.Declared(target)&&
-                                columns[target.Id].Values.Any(control=>IsSelfTreeLabel(control,path[^1])))
+                                UsesTreeIntermediate(target,path))
                                 singleCacheOwner??=new CascadeCacheOwner(root,rootAlias);
-                            var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner,globalTreeJoin);
+                            var globalTreeField=declaredRootPath&&path.Length==3&&step==1&&
+                                GlobalCrossTableTarget.Declared(current)&&IsSelfTreeControl(relation);
+                            if(globalTreeField)
+                            {
+                                _=RequireGlobalTreeIntermediate(current,currentAlias,relation);
+                                if(!IsOrdinaryTreeScalar(storage[target.Id],target,Column(target,path[^1]),column))
+                                    throw new NotSupportedException("经全局中间表联接的树字段须为同类型的普通物理标量。");
+                            }
+                            var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner,globalTreeJoin||globalTreeField);
                             currentAlias=joined.Alias;
                             singleCacheOwner=joined.CacheOwner;
                             if(joined.Visibility is not null)(visibility??=new()).Add(joined.Visibility);

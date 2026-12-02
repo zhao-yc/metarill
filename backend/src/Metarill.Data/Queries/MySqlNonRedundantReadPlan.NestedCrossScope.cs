@@ -1658,7 +1658,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?(Sql:SelfTreeLabelExpression(table,owner,foreign,null,globalTreeJoin:globalTreeJoin,conditionOwner:cacheOwner??
                     (refreshFields is null?null:new CascadeCacheOwner(root,rootAlias,GlobalTreeSource:globalTreeJoin))),Type:foreign.LogicalType)
                 :Resolve(table,owner,foreign.ColumnName,forJoin:true);
-            if(selfTree&&GlobalCrossTableTarget.Declared(target))
+            if(selfTree&&(globalTreeJoin||GlobalCrossTableTarget.Declared(target)))
             {
                 // 叶键只有在实际字典的祖先链可见时才可用。末端联接必须使用同一项目范围，不能改按普通下拉解释。
                 var proof=SelfTreeLabel(catalog,foreign);
