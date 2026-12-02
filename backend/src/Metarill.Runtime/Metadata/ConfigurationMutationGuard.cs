@@ -201,6 +201,10 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await ConfigurationCheckboxRules.RequireDeletableTargetAsync(store, project, validation.RecordId, deletingTable, token);
         if (deletingTable) await ConfigurationCascadeRules.RequireUnusedTargetAsync(store, project, validation.RecordId, token);
         else await ConfigurationCascadeRules.RequireUnusedDictionaryPageAsync(store, project, validation.RecordId, token, deletingPage: true);
+        var id = validation.RecordId.ToString(CultureInfo.InvariantCulture);
+        await RequireUnusedRelationTargetAsync(project,
+            new(deletingTable ? ConfigurationRelationReferenceKind.Table : ConfigurationRelationReferenceKind.Page, id),
+            (deletingTable ? "表 " : "页面 ") + id, token);
     }
 
     /// <summary>从事务快照核对映射的可读性变化，保护原回执和唯一字典候选。</summary>
@@ -277,26 +281,34 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await ConfigurationPageQueryRules.RequireUnusedColumnAsync(store, project, tableId, name, token);
         await ConfigurationRelationFormReferences.RequireUnusedAsync(store, project, tableId, name, token,
             deletedControl: deleting ? validation.RecordId : null);
-        await RequireUnusedJoinColumnAsync(project, validation.RecordId, name, token);
+        await RequireUnusedRelationTargetAsync(project,
+            new(ConfigurationRelationReferenceKind.Column, validation.RecordId.ToString(CultureInfo.InvariantCulture)), "字段 " + name, token);
     }
 
-    /// <summary>在写入锁下复用原引用查询，保护联接实际经过的外键、别名和最终字段。</summary>
-    private async Task RequireUnusedJoinColumnAsync(long project, long columnId, string name, CancellationToken token)
+    /// <summary>在当前事务保护仍存续的消费者。整表删除会同时移除表内的引用。</summary>
+    private async Task RequireUnusedRelationTargetAsync(long project, ConfigurationRelationReference target,
+        string subject, CancellationToken token)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var columns = await store.ReadForUpdateAsync("config_column", scope, token);
-        if (!columns.Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1)) return;
+        if (!columns.Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1 ||
+            target.Kind != ConfigurationRelationReferenceKind.Column &&
+            (SqlRowStore.Id(row, "link_config_table_id") > 0 || SqlRowStore.Id(row, "link_config_page_id") > 0))) return;
         var tables = (await store.ReadForUpdateAsync("config_table", scope, token)).Select(MetadataRepository.DecodeRow<TableMetadata>)
             .ToDictionary(table => table.Id, StringComparer.Ordinal);
         var pages = (await store.ReadForUpdateAsync("config_page", scope, token)).Select(MetadataRepository.DecodeRow<PageMetadata>)
             .Where(page => tables.ContainsKey(page.ConfigTableId)).ToDictionary(page => page.Id, StringComparer.Ordinal);
         var declared = columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>)
             .Where(column => tables.ContainsKey(column.ConfigTableId)).ToArray();
-        var consumers = ConfigurationReferenceRules.FindJoinConsumers(declared, tables, pages,
-            columnId.ToString(CultureInfo.InvariantCulture));
-        var dependent = declared.FirstOrDefault(column => consumers.Contains(column.Id));
+        var consumers = ConfigurationReferenceRules.FindRelationConsumers(declared, tables, pages, target);
+        var dependent = declared.Where(column => consumers.Contains(column.Id) &&
+                (target.Kind != ConfigurationRelationReferenceKind.Table || column.ConfigTableId != target.Id))
+            .OrderByDescending(ConfigurationReferenceRules.IsJoinColumn).FirstOrDefault();
         if (dependent is not null)
-            throw new BusinessRuleException($"联接字段 {tables[dependent.ConfigTableId].TableName}.{dependent.ColumnName} 正在使用字段 {name}，请先调整引用。");
+        {
+            var kind = ConfigurationReferenceRules.IsJoinColumn(dependent) ? "联接字段" : "关联字段";
+            throw new BusinessRuleException($"{kind} {tables[dependent.ConfigTableId].TableName}.{dependent.ColumnName} 正在使用{subject}，请先调整引用。");
+        }
     }
 
     /// <summary>类型、时间控件、精度或文本宽度变化时，按同事务的归一后快照复核已有初始值。</summary>

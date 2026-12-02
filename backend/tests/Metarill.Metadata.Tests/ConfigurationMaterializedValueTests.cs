@@ -5245,6 +5245,89 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>整表和独立页的删除事务只拒绝仍会存在的实际联接与普通外键引用。</summary>
+    [Theory]
+    [InlineData("middle_table")]
+    [InlineData("terminal_table")]
+    [InlineData("web_page")]
+    [InlineData("mcp_page")]
+    public async Task Join_dependencies_protect_the_actual_table_or_page_from_deletion(string entry)
+    {
+        using var f = new Fixture();
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "client_records"), ("yz_admin_type_id", 90L)));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "regions"), ("yz_admin_type_id", 90L)));
+        f.Add("config_page", Row(("id", 32L), ("yz_project_id", 1L), ("config_table_id", 12L), ("yz_admin_type_id", 90L)));
+        f.Add("config_page", Row(("id", 33L), ("yz_project_id", 1L), ("config_table_id", 12L), ("yz_admin_type_id", 90L)));
+        Field(21, 10, "buyer_id")["link_config_table_id"] = 11L;
+        Field(22, 11, "location_id")["link_config_page_id"] = 32L;
+        Field(23, 12, "title");
+        var projection = Field(24, 10, "buyer_location_title");
+        projection["is_join_column"] = 1;
+        projection["column_full_name"] = "buyer.location.title";
+
+        // 随目标表一起删除的同表关联，无须先单独解除。
+        Field(25, 12, "parent_id")["link_config_table_id"] = 12L;
+        var internalJoin = Field(26, 12, "parent_title");
+        internalJoin["is_join_column"] = 1;
+        internalJoin["column_full_name"] = "parent.title";
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var mcpPages = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var deletingTable = entry is "middle_table" or "terminal_table";
+        var target = entry == "middle_table" ? 11L : deletingTable ? 12L : 32L;
+        var table = deletingTable ? "config_table" : "config_page";
+        await Delete("config_page", 33L);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Delete(table, target));
+        Assert.Contains("buyer_location_title", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        f.Get("config_column", 24)["delete_no"] = DateTime.UnixEpoch;
+        var relation = target == 11L ? 21L : 22L;
+        before = f.Snapshot();
+        error = await Assert.ThrowsAsync<BusinessRuleException>(() => Delete(table, target));
+        Assert.Contains(target == 11L ? "buyer_id" : "location_id", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        f.Get("config_column", relation)[target == 11L ? "link_config_table_id" : "link_config_page_id"] = null;
+        await Delete(table, target);
+        Assert.IsType<DateTime>(f.Get(table, target)["delete_no"]);
+        if (target == 12L) Assert.IsType<DateTime>(f.Get("config_column", 26)["delete_no"]);
+        if (!deletingTable) Assert.Null(f.Get("config_table", 12).GetValueOrDefault("delete_no"));
+
+        Dictionary<string, object?> Field(long id, long owner, string name)
+        {
+            var row = Row(("id", id), ("yz_project_id", 1L), ("config_table_id", owner), ("column_name", name),
+                ("name", name), ("control_kind", "Text"), ("is_join_column", 0), ("is_virtual_column", 0));
+            f.Add("config_column", row);
+            return row;
+        }
+
+        Task Delete(string resource, long id)
+        {
+            if (entry == "mcp_page" && resource == "config_page")
+                return mcpPages.DeleteAsync(id.ToString(CultureInfo.InvariantCulture), default);
+            return f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                var scope = f.Registry.Platform.ConfigTables.Single(item => item.TableName == resource).Id;
+                var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == scope).Id;
+                var original = f.Get(resource, id);
+                var patch = Row(("delete_no", DateTime.UtcNow));
+                const RecordMutationOperation operation = RecordMutationOperation.Delete;
+                await guard.BeforeMutationAsync(new(page, resource, operation, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(page, resource, operation, id, actor, original, original,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync(resource, id, patch));
+                await f.Observer.BeforeCommitAsync(new(page, resource, id, actor.ProjectId, patch, true, f.Session.CurrentTransaction!));
+                return true;
+            });
+        }
+    }
+
     private static Dictionary<string,object?> Row(params(string Key,object? Value)[] fields)=>fields.ToDictionary(field=>field.Key,field=>field.Value,StringComparer.Ordinal);
     private sealed class Fixture:IDisposable
     {

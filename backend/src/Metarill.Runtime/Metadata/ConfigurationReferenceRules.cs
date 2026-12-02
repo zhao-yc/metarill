@@ -12,6 +12,9 @@ public sealed record ConfigurationControlReference(string SourceType, string Col
 public sealed record ConfigurationColumnReferences(string ColumnId, string ColumnName, string ColumnLabel, string TableId, string TableName, string ProjectId,
     IReadOnlyList<ConfigurationPageReference> Pages, IReadOnlyList<ConfigurationIndexReference> Indexes, IReadOnlyList<ConfigurationControlReference> Controls, IReadOnlyList<string> Coverage);
 
+internal enum ConfigurationRelationReferenceKind { Column, Table, Page }
+internal readonly record struct ConfigurationRelationReference(ConfigurationRelationReferenceKind Kind, string Id);
+
 /// <summary>字段引用是纯元数据精确映射扫描，不执行控件 SQL、不推断手写脚本，也不扩张关系生成能力。</summary>
 internal static class ConfigurationReferenceRules
 {
@@ -41,7 +44,7 @@ internal static class ConfigurationReferenceRules
                 overridden ? "含页面覆盖明细，按控件规则生效" : "继承表字段控件明细");
         }).ToArray();
         var controls = new List<ConfigurationControlReference>();
-        var joinConsumers = FindJoinConsumers(columns, tables, pages, target.Id,
+        var joinConsumers = FindRelationConsumers(columns, tables, pages, new(ConfigurationRelationReferenceKind.Column, target.Id),
             source => coverage.Add("未能解析字段 " + source.Id + " 的关联列映射，需打开原配置核对。"));
         foreach (var source in columns)
         {
@@ -129,20 +132,26 @@ internal static class ConfigurationReferenceRules
         }
     }
 
-    /// <summary>解析已保存的联接路径，再按字段 ID 向外寻找引用。间接别名和多段路径共用同一套规则。</summary>
-    internal static IReadOnlySet<string> FindJoinConsumers(IReadOnlyList<ColumnMetadata> columns,
+    /// <summary>解析已保存的联接及普通外键，再按字段、表或页的实际标识查找引用。</summary>
+    internal static IReadOnlySet<string> FindRelationConsumers(IReadOnlyList<ColumnMetadata> columns,
         IReadOnlyDictionary<string, TableMetadata> tables, IReadOnlyDictionary<string, PageMetadata> pages,
-        string targetId, Action<ColumnMetadata>? invalid = null)
+        ConfigurationRelationReference target, Action<ColumnMetadata>? invalid = null)
     {
         var byName = columns.ToLookup(column => (column.ConfigTableId, column.ColumnName));
         var tableNames = tables.Values.ToLookup(table => table.TableName, StringComparer.Ordinal);
-        var dependents = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var source in columns.Where(column => Flag(Extra(column, "isJoinColumn")) && column.IsVirtualColumn == 0))
+        var dependents = new Dictionary<ConfigurationRelationReference, List<string>>();
+        foreach (var source in columns.Where(column => column.IsVirtualColumn == 0))
         {
             try
             {
-                if (ReadPath(source) is not { } path) continue;
-                foreach (var dependency in path.Distinct(StringComparer.Ordinal))
+                var joined = IsJoinColumn(source);
+                var ordinaryBinding = target.Kind != ConfigurationRelationReferenceKind.Column && HasExplicitOrdinaryTarget(source);
+                if (!joined && !ordinaryBinding) continue;
+                var path = joined ? ReadPath(source) : [];
+                if (path is null) continue;
+                if (ordinaryBinding)
+                    _ = ResolveTarget(source, source.ColumnName[..^3], path);
+                foreach (var dependency in path.Distinct())
                 {
                     if (!dependents.TryGetValue(dependency, out var consumers)) dependents.Add(dependency, consumers = []);
                     consumers.Add(source.Id);
@@ -154,47 +163,49 @@ internal static class ConfigurationReferenceRules
             }
         }
 
-        var found = new HashSet<string>(StringComparer.Ordinal) { targetId };
-        var remaining = new Queue<string>();
-        remaining.Enqueue(targetId);
-        while (remaining.TryDequeue(out var id))
-            if (dependents.TryGetValue(id, out var consumers))
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        var remaining = new Queue<ConfigurationRelationReference>();
+        remaining.Enqueue(target);
+        while (remaining.TryDequeue(out var reference))
+            if (dependents.TryGetValue(reference, out var consumers))
                 foreach (var consumer in consumers)
-                    if (found.Add(consumer)) remaining.Enqueue(consumer);
-        found.Remove(targetId);
+                    if (found.Add(consumer)) remaining.Enqueue(new(ConfigurationRelationReferenceKind.Column, consumer));
+        if (target.Kind == ConfigurationRelationReferenceKind.Column) found.Remove(target.Id);
         return found;
 
         // 完整路径由当前目录中的实际关系与目标字段组成。任一层无效时不从相似名称推断引用。
-        List<string>? ReadPath(ColumnMetadata source)
+        List<ConfigurationRelationReference>? ReadPath(ColumnMetadata source)
         {
             var parts = Extra(source, "columnFullName").Split('.');
             if (parts.Length < 2 || parts.Any(part => !MetadataValidation.IsIdentifier(part))) return null;
             var tableId = source.ConfigTableId;
-            var ids = new List<string>();
+            var ids = new List<ConfigurationRelationReference>();
             foreach (var segment in parts[..^1])
             {
                 var relation = byName[(tableId, segment + "_id")].SingleOrDefault() ??
                     byName[(tableId, segment)].SingleOrDefault() ??
                     (parts.Length == 2 ? byName[(tableId, segment + "_ids")].SingleOrDefault() : null);
-                if (relation is null || relation.IsVirtualColumn != 0 || ResolveTarget(relation, segment) is not { } target)
+                if (relation is null || relation.IsVirtualColumn != 0 || ResolveTarget(relation, segment, ids) is not { } table)
                     return null;
-                ids.Add(relation.Id);
-                tableId = target.Id;
+                ids.Add(new(ConfigurationRelationReferenceKind.Column, relation.Id));
+                tableId = table.Id;
             }
             var leaf = byName[(tableId, parts[^1])].SingleOrDefault();
             if (leaf is null || leaf.IsVirtualColumn != 0) return null;
-            ids.Add(leaf.Id);
+            ids.Add(new(ConfigurationRelationReferenceKind.Column, leaf.Id));
             return ids;
         }
 
-        TableMetadata? ResolveTarget(ColumnMetadata relation, string segment)
+        TableMetadata? ResolveTarget(ColumnMetadata relation, string segment, List<ConfigurationRelationReference> path)
         {
             var detail = relation.ControlKind is "List" or "SelectPage" or "MultiSelectPage"
                 ? Definition(relation.ControlDetail) : new JsonObject();
+            var savedPage = Extra(relation, "linkConfigPageId");
+            var declaredPage = Value(detail, "pageId");
             var references = new (string Key, Func<string, TableMetadata?> Resolve)[]
             {
                 (relation.LinkConfigTableId, ById), (Value(detail, "tableId"), ById),
-                (Extra(relation, "linkConfigPageId"), ByPage), (Value(detail, "pageId"), ByPage),
+                (savedPage, ByPage), (declaredPage, ByPage),
                 (Extra(relation, "joinTable"), ByName), (Value(detail, "table"), ByName)
             };
             TableMetadata? resolved = null;
@@ -204,18 +215,33 @@ internal static class ConfigurationReferenceRules
                 if (resolve(key) is not { } candidate || resolved is not null && candidate.Id != resolved.Id) return null;
                 resolved = candidate;
             }
-            if (resolved is not null) return resolved;
-            if (relation.ControlKind == "List") return ByName(MetadataNames.LegacySingleTargetName(relation));
-            if (!string.IsNullOrWhiteSpace(relation.ControlDetail) ||
-                !(relation.ColumnName.EndsWith("_id", StringComparison.Ordinal) || relation.ColumnName.EndsWith("_ids", StringComparison.Ordinal)))
-                return null;
-            return ByName(segment.EndsWith("_id", StringComparison.Ordinal) ? segment[..^3] : segment);
+            if (resolved is null)
+            {
+                if (relation.ControlKind == "List") resolved = ByName(MetadataNames.LegacySingleTargetName(relation));
+                else if (string.IsNullOrWhiteSpace(relation.ControlDetail) &&
+                    (relation.ColumnName.EndsWith("_id", StringComparison.Ordinal) || relation.ColumnName.EndsWith("_ids", StringComparison.Ordinal)))
+                    resolved = ByName(segment.EndsWith("_id", StringComparison.Ordinal) ? segment[..^3] : segment);
+            }
+            if (resolved is null) return null;
+            path.Add(new(ConfigurationRelationReferenceKind.Table, resolved.Id));
+            if (!string.IsNullOrWhiteSpace(savedPage)) path.Add(new(ConfigurationRelationReferenceKind.Page, savedPage));
+            if (!string.IsNullOrWhiteSpace(declaredPage)) path.Add(new(ConfigurationRelationReferenceKind.Page, declaredPage));
+            return resolved;
         }
 
         TableMetadata? ById(string id) => tables.GetValueOrDefault(id);
         TableMetadata? ByPage(string id) => pages.TryGetValue(id, out var page) ? ById(page.ConfigTableId) : null;
         TableMetadata? ByName(string name) => tableNames[name].SingleOrDefault();
     }
+
+    /// <summary>沿原布尔标志识别实际的联接字段。</summary>
+    internal static bool IsJoinColumn(ColumnMetadata source) => Flag(Extra(source, "isJoinColumn"));
+
+    /// <summary>普通外键的已登记标识也参与生成关系校验，选择和级联控件继续沿各自守卫。</summary>
+    private static bool HasExplicitOrdinaryTarget(ColumnMetadata source) =>
+        source.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
+        source.ControlKind is not ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree") &&
+        (!string.IsNullOrWhiteSpace(source.LinkConfigTableId) || !string.IsNullOrWhiteSpace(Extra(source, "linkConfigPageId")));
 
     /// <summary>结构化定义允许空值，重复键、数组或其它根节点不被解释为映射。</summary>
     private static JsonObject Definition(string text)
