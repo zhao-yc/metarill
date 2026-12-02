@@ -75,6 +75,35 @@ public static class RedundantSharedParents
         }
         return new ReadOnlyDictionary<string,RedundantSharedParentPlan>(result);
     }
+
+    /// <summary>按实际跨表发布层编译名称副本及其递归字典依赖，供配置保存核对旧计划。</summary>
+    public static (IReadOnlyList<string> Dictionaries,IReadOnlySet<string> Dependencies) CompilePublishedCacheConditions(
+        MetadataCatalog catalog,TableMetadata source,ColumnMetadata control)
+    {
+        var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id).ToArray();
+        if(source.IsRongyu!=1||source.IsView!=0||source.IsFunctionTable!=0||pages.Length==0||
+            control.ConfigTableId!=source.Id||!IsCrossControl(control))
+            throw Unsupported();
+        var pageIds=pages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        if(catalog.ConfigPageColumns.Any(field=>field.ConfigColumnId==control.Id&&pageIds.Contains(field.ConfigPageId)&&
+            !CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,field.Extra.GetValueOrDefault("controlDetail").ToString())))
+            throw Unsupported();
+
+        var declared=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
+        var columns=RelationStorageColumns.Expand(source,declared);
+        var controls=declared.Where(column=>column.ControlKind=="CascadeTree"&&IsCrossControl(column)).ToArray();
+        var branch=CompileBranch(catalog,source,pages[0],control,columns,controls,allowDictionaryList:true);
+        var derived=Prove(catalog,source,[branch]);
+        var dependencies=new HashSet<string>(StringComparer.Ordinal);
+        if(derived.Count>0)
+        {
+            // 完整刷新表达式使用最终业务行归属，记录实际执行的子路径条件页。
+            var fields=derived.Select(binding=>columns.Single(column=>column.Id==binding.CacheColumnId).ColumnName).ToArray();
+            var read=MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,fields,derived);
+            dependencies.UnionWith(read.CascadeLabelPages);
+        }
+        return(branch.Levels.Select(level=>level.PageId).Distinct(StringComparer.Ordinal).ToArray(),dependencies);
+    }
     /// <summary>自树同伴按原表级定义独立证明缓存，页级显示与查找设置不改变跨表父范围。</summary>
     private static bool CrossControl(MetadataCatalog catalog,TableMetadata source,PageMetadata page,ColumnMetadata control)
     {
@@ -94,7 +123,8 @@ public static class RedundantSharedParents
     }
 
     /// <summary>完整目标、页面及每个物理ID／缓存先冻结；坏同伴、变化覆盖和额外SQL不能被忽略。</summary>
-    private static Branch CompileBranch(MetadataCatalog catalog,TableMetadata source,PageMetadata page,ColumnMetadata control,IReadOnlyList<ColumnMetadata> sourceColumns,IReadOnlyList<ColumnMetadata> controls)
+    private static Branch CompileBranch(MetadataCatalog catalog,TableMetadata source,PageMetadata page,ColumnMetadata control,
+        IReadOnlyList<ColumnMetadata> sourceColumns,IReadOnlyList<ColumnMetadata> controls,bool allowDictionaryList=false)
     {
         var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);if(control.IsVirtualColumn!=0||Join(control)||!sourceStorage.IsPhysical(control)||control.LogicalType is not("string" or "int64"))throw Unsupported();
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(f=>f.ConfigPageId==page.Id&&f.ConfigColumnId==control.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
@@ -152,7 +182,13 @@ public static class RedundantSharedParents
             }
             var deleted=targetColumns.SingleOrDefault(c=>c.ColumnName=="delete_no");
             if(deleted is not null&&(deleted.LogicalType!="datetime"||deleted.IsDbNotNull!=0||!ts.IsPhysical(deleted)))throw Unsupported();
-            var id=sourceColumns.Single(c=>c.ColumnName==prefix+"_id");var name=sourceColumns.Single(c=>c.ColumnName==prefix+"_name");if(id.LogicalType is not("string" or "int64")||id.IsDbNotNull!=0||!sourceStorage.IsPhysical(id)||id.IsVirtualColumn!=0||Join(id)||id.ControlKind.Length>0&&!(id.ControlKind=="CascadeTree"&&controls.Any(c=>c.Id==id.Id))||id.LinkConfigTableId.Length>0&&id.LinkConfigTableId!=target.Id||name.LogicalType!="string"||name.IsDbNotNull!=0||!sourceStorage.IsPhysical(name))throw Unsupported();
+            var id=sourceColumns.Single(c=>c.ColumnName==prefix+"_id");var name=sourceColumns.Single(c=>c.ColumnName==prefix+"_name");
+            var sharedList=allowDictionaryList&&alternate is null&&id.ControlKind=="List"&&
+                NonRedundantReads.MatchesCrossTableDictionaryList(catalog,source,id,target,chosen.Page,display);
+            var plain=allowDictionaryList?CrossTableStorageColumns.IsPlainAuxiliary(id):id.ControlKind.Length==0;
+            if(id.LogicalType is not("string" or "int64")||id.IsDbNotNull!=0||!sourceStorage.IsPhysical(id)||id.IsVirtualColumn!=0||Join(id)||
+                !plain&&!(id.ControlKind=="CascadeTree"&&controls.Any(c=>c.Id==id.Id))&&!sharedList||
+                id.LinkConfigTableId.Length>0&&id.LinkConfigTableId!=target.Id||name.LogicalType!="string"||name.IsDbNotNull!=0||!sourceStorage.IsPhysical(name))throw Unsupported();
             if(textKey&&id.LogicalType!="string")throw Unsupported();
             // 是否声明全局与本页是否按项目读取是两种独立的元数据事实。
             var projectScoped=!global||GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,chosen.Page,allowListPage:true);
@@ -172,7 +208,7 @@ public static class RedundantSharedParents
         return new(control,Array.AsReadOnly(result.ToArray()),Array.AsReadOnly(ids.ToArray()),Array.AsReadOnly(names.ToArray()));
     }
     /// <summary>共享前缀由协调器验证；单链和共享链均由正式数据层证明缓存归属及派生名称。</summary>
-    private static void Prove(MetadataCatalog catalog,TableMetadata source,IReadOnlyList<Branch> branches)
+    private static IReadOnlyList<RelationCacheDefinition> Prove(MetadataCatalog catalog,TableMetadata source,IReadOnlyList<Branch> branches)
     {
         if(branches.Count>1)_=new SharedCrossTableCoordinator(branches.Select(b=>new SharedCrossTableBranch(b.Control.Id,b.Levels.Select((level,index)=>new SharedCrossTableSlot(b.Ids[index].ColumnName,b.Names[index].ColumnName,b.Ids[index].LogicalType,LevelIdentity(level)){TextKey=level.TextKey}).ToArray())).ToArray());
         var physical=new List<RelationCacheDefinition>();var derived=new List<RelationCacheDefinition>();
@@ -194,6 +230,7 @@ public static class RedundantSharedParents
             if(accountPage is null&&recursivePage is null&&MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(value))physical.Add(definition);else derived.Add(definition);
         }
         _=RelationMutationPlan.Compile(catalog,physical);DerivedCrossTableCaches.Validate(catalog,derived,physical);
+        return derived;
     }
     /// <summary>目标角色包含完整祖先，重复表名或数值ID不代表同一父身份。</summary>
     internal static string Identity(RedundantSharedParentPlan plan)=>JsonSerializer.Serialize(plan.Levels.Select(LevelIdentity));

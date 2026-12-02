@@ -11,6 +11,7 @@ using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Data.Queries;
 using Metarill.Data.Relations;
 using Metarill.Runtime.Compatibility;
 using Metarill.Runtime.Metadata;
@@ -3161,6 +3162,100 @@ public sealed partial class ConfigurationMaterializedValueTests
                 await f.Observer.BeforeCommitAsync(f.Context("config_page", id, patch));
                 return true;
             });
+    }
+
+    /// <summary>原 Web 和 MCP 保存必须保护已发布跨表副本的直接及内层账号归属。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Cross_table_dictionary_conditions_preserve_cache_ownership(bool mcp, bool nested)
+    {
+        using var f = new Fixture();
+        AddCrossTableDictionary(f);
+        var dictionary = nested ? 33L : 32L;
+        var oldCondition = SqlRowStore.Text(f.Get("config_page", dictionary), "where_sql");
+        var condition = oldCondition + " AND store_id=@current_store_id";
+        var save = SavePageCondition(f, mcp);
+        await VerifyMaintenance();
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => save(dictionary, condition));
+        Assert.Contains("place_id", error.Message);
+        Assert.Contains(dictionary.ToString(CultureInfo.InvariantCulture), error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        await save(30, "store_id=@current_store_id");
+        await save(dictionary, condition);
+        Assert.Equal(condition, SqlRowStore.Text(f.Get("config_page", dictionary), "where_sql"));
+        before = f.Snapshot();
+        await Assert.ThrowsAsync<BusinessRuleException>(() => save(30, "store_id=5"));
+        Assert.Equal(before, f.Snapshot());
+
+        var created = await Actions(f).CreatePageAsync("10");
+        var copied = await Actions(f).CopyPageAsync("30");
+        Assert.Equal(["current_yz_project_id", "current_store_id"], FixedConditionPlan.ReadVariableReferences(
+            SqlRowStore.Text(f.Get("config_page", long.Parse(created.PageId, CultureInfo.InvariantCulture)), "where_sql")));
+        Assert.Equal("store_id=@current_store_id", SqlRowStore.Text(
+            f.Get("config_page", long.Parse(copied.PageId, CultureInfo.InvariantCulture)), "where_sql"));
+        await VerifyMaintenance();
+
+        async Task VerifyMaintenance()
+        {
+            var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+            var source = catalog.ConfigTables.Single(table => table.Id == "10");
+            var control = catalog.ConfigColumns.Single(column => column.Id == "20");
+            var proof = RedundantSharedParents.CompilePublishedCacheConditions(catalog, source, control);
+            Assert.Equal(["32", "34"], proof.Dictionaries);
+            Assert.Contains("33", proof.Dependencies);
+        }
+    }
+
+    /// <summary>全局冗余业务来源的项目条件是跨表回填依据，变为共享页时须整笔回滚。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cross_table_source_project_scope_cannot_be_removed_from_a_published_cache(bool mcp)
+    {
+        using var f = new Fixture();
+        AddCrossTableDictionary(f);
+        f.Get("config_table", 10)["scope_kind"] = "global";
+        f.Get("config_page", 30)["where_sql"] = ConfigurationPageDefaults.ProjectCondition;
+        var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+        var proof = RedundantSharedParents.CompilePublishedCacheConditions(catalog,
+            catalog.ConfigTables.Single(table => table.Id == "10"), catalog.ConfigColumns.Single(column => column.Id == "20"));
+        Assert.Contains("32", proof.Dictionaries);
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => SavePageCondition(f, mcp)(30, "store_id=5"));
+        Assert.Contains("place_id", error.Message);
+        Assert.Contains("项目归属", error.Message);
+        Assert.Equal(before, f.Snapshot());
+    }
+
+    /// <summary>复用原表和页面夹具，跨表根引用有项目范围的非冗余字典及其独立内层树。</summary>
+    private static void AddCrossTableDictionary(Fixture f)
+    {
+        AddNestedSelfTreeDictionary(f);
+        f.Get("config_table", 11)["scope_kind"] = "global";
+        var rootPage = f.Get("config_page", 32);
+        rootPage["where_sql"] = SqlRowStore.Text(rootPage, "where_sql") + " AND yz_project_id=@current_yz_project_id";
+        var control = f.Get("config_column", 20);
+        control["column_name"] = "place_id";
+        control["link_config_table_id"] = 13L;
+        control["control_detail"] = """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"place","parentField":"country_id"}]}""";
+        f.Get("config_column", 22)["column_name"] = "place_name";
+        f.Add("config_table", Row(("id", 13L), ("yz_project_id", 1L), ("table_name", "place"), ("is_rongyu", 1)));
+        f.Add("config_page", Row(("id", 34L), ("yz_project_id", 1L), ("config_table_id", 13L),
+            ("yz_admin_type_id", 90L), ("where_sql", "yz_project_id=@current_yz_project_id")));
+        foreach (var (id, name, type) in new (long, string, string)[]
+        {
+            (91, "id", "int64"), (92, "yz_project_id", "int64"), (93, "name", "string"), (94, "country_id", "int64")
+        })
+            f.Add("config_column", Row(("id", id), ("config_table_id", 13L), ("yz_project_id", 1L),
+                ("column_name", name), ("logical_type", type), ("is_db_not_null", name == "id" ? 1 : 0)));
+        AddSelectionProjection(f, 75, 34, 93);
+        AddSelectionProjection(f, 76, 34, 94);
     }
 
     /// <summary>新来源页和原来源页必须使用一致的物理账号归属，选项错误时回滚整页。</summary>

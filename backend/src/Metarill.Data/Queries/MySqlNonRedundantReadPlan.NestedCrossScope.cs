@@ -1988,7 +1988,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 var pathsForScope=crossFields.Count==0?[]:CrossMembershipBindings(catalog,table,level.Page,crossFields);
                 var bindings=pathsForScope.ToDictionary(path=>path.SourceColumnId,StringComparer.Ordinal);
                 // 精简运行目录必须保留实际使用的内层候选页条件及控件定义。
-                if(multiLabel)
+                if(multiLabel||refreshFields is not null)
                 {
                     cascadeLabelPages.Add(level.Page.Id);
                     cascadeLabelPages.UnionWith(bindings.Values.SelectMany(binding=>binding.Levels.Select(target=>target.PageId)));

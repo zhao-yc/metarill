@@ -124,7 +124,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
                     changedOrder ? SqlRowStore.Text(row, "order_by") : "",
                     changedCondition ? SqlRowStore.Text(row, "where_sql") : "",
                     fromTable && context.IsCreate, token);
-            if (context.IsCreate && await ConfigurationCascadeRules.CheckNewTreeSourcePageAsync(store, project, table,
+            if (context.IsCreate && await ConfigurationCascadeRules.CheckNewCascadeSourcePageAsync(store, project, table,
                 row, fromTable, token) is { } inherited)
             {
                 await ConfigurationPageQueryRules.RequireValidAsync(store, project, tableId, table, "", inherited, false, token);
