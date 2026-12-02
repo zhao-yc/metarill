@@ -28,6 +28,53 @@ public sealed class JoinColumnWorkbenchRulesTests
         var f=new Sample();f.Relation["join_table"]="";f.Relation["control_kind"]=kind;f.Relation["control_detail"]=detail;if(kind.Length==0)f.Relation["column_name"]="customer_id";
         Assert.Equal("2",Assert.Single(f.Build().Detail.Groups).TargetTableId);
     }
+
+    /// <summary>词法前缀是本表别名，已登记关联表或页面才是候选字段的来源。</summary>
+    [Theory]
+    [InlineData("table")]
+    [InlineData("saved_page")]
+    [InlineData("list_page")]
+    public void Explicit_relation_bindings_resolve_the_real_workbench_target(string binding)
+    {
+        var f = new Sample();
+        f.Relation["join_table"] = "";
+        f.Relation["control_detail"] = binding == "list_page" ? """{"pageId":"71"}""" : "{}";
+        if (binding == "table") f.Relation["link_config_table_id"] = 2L;
+        if (binding == "saved_page") f.Relation["link_config_page_id"] = 71L;
+        var group = Assert.Single(f.Build().Detail.Groups);
+        Assert.Equal("2", group.TargetTableId);
+        Assert.Contains(group.Fields, field => field.ColumnFullName == "buyer.notes");
+    }
+
+    /// <summary>已经登记的目标缺失时返回原诊断，不能使用碰巧同名的活跃表。</summary>
+    [Theory]
+    [InlineData("link_config_table_id")]
+    [InlineData("link_config_page_id")]
+    public void Missing_explicit_binding_does_not_fall_back_to_the_relation_prefix(string key)
+    {
+        var f = new Sample();
+        f.Relation["join_table"] = "";
+        f.Relation["control_detail"] = "{}";
+        f.Relation[key] = 99L;
+        f.Tables.Add(Row(7, ("table_name", "buyer")));
+        var group = Assert.Single(f.Build().Detail.Groups);
+        Assert.Empty(group.TargetTableId);
+        Assert.Empty(group.Fields);
+        Assert.StartsWith("未找到关联目标表", group.ResolveMessage);
+    }
+
+    /// <summary>联接表名与原关联 ID 各有有效目标时，明示矛盾并避免保存错误路径。</summary>
+    [Theory]
+    [InlineData("link_config_table_id", 3L)]
+    [InlineData("link_config_page_id", 72L)]
+    public void Conflicting_explicit_target_does_not_override_the_effective_relation(string key, long value)
+    {
+        var f = new Sample();
+        f.Pages.Add(Row(72, ("config_table_id", 3L)));
+        f.Relation[key] = value;
+        var error = Assert.Throws<InvalidOperationException>(() => f.Build());
+        Assert.Contains("不一致", error.Message);
+    }
     /// <summary>未找到目标也保留原分组诊断，不读取另一个项目的同名表。</summary>
     [Fact]
     public void Missing_target_returns_empty_fields_and_original_resolve_message()

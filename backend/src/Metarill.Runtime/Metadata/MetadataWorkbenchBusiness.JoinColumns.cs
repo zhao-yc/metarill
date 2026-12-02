@@ -36,6 +36,9 @@ public sealed partial class MetadataWorkbenchBusiness
                 };
                 foreach(var key in new[]{"column_type","column_length","logical_type","control_kind","control_detail"})values[key]=SqlRowStore.Text(plan.Target,key);
                 foreach(var key in new[]{"precision","scale"})values[key]=plan.Target.GetValueOrDefault(key);
+                // 投影得到的外键续用原字段的已验证表和页面，生成时可继续读取该关系。
+                if (plan.LinkedTableId is { } linkedTable) values["link_config_table_id"] = linkedTable;
+                if (plan.LinkedPageId is { } linkedPage) values["link_config_page_id"] = linkedPage;
                 if(string.IsNullOrWhiteSpace(Convert.ToString(values["column_type"],CultureInfo.InvariantCulture)))values["column_type"]="nvarchar";
                 foreach(var key in new[]{"is_auto_post_back","is_auto_post_back_query","is_hide_select_grid","is_auto_update","is_sort"})values[key]=0;
                 ConfigurationColumnDefaults.Fill(values,registry.Platform);await store.InsertAsync("config_column",values,token);

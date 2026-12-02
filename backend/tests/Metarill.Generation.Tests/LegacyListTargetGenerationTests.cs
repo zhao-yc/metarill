@@ -67,6 +67,20 @@ public sealed class LegacyListTargetGenerationTests
         Assert.False(Directory.Exists(output));
     }
 
+    /// <summary>普通外键的已登记关联页失效时，生成禁止回退到同名目标。</summary>
+    [Fact]
+    public void Ordinary_foreign_key_with_missing_linked_page_does_not_use_the_legacy_alias()
+    {
+        var catalog = Catalog("stem", 0);
+        var source = catalog.ConfigColumns.Single(column => column.Id == "15");
+        source.ControlKind = "Text";
+        source.ControlDetail = "";
+        source.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("999");
+        var model = GenerationModel.Create(catalog, "Example.MissingLinkedPage");
+        var column = model.Tables.Single(table => table.Source.Id == "1").Columns.Single(field => field.Source.Id == source.Id);
+        Assert.Null(ForeignValidationRenderer.Target(model, column));
+    }
+
     /// <summary>保留真实派生名称、目标权限及候选条件，只切换旧目标声明方式。</summary>
     private static MetadataCatalog Catalog(string mode, int storage)
     {

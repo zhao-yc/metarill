@@ -25,23 +25,21 @@ internal static class ForeignValidationRenderer
             if (Declared("table", out var tableName)) return model.Tables.SingleOrDefault(table => table.Source.TableName == tableName.ToString());
             if (Declared("pageId", out var pageId)) return model.Tables.SingleOrDefault(table => table.Pages.Any(page => page.Source.Id == pageId.ToString()));
         }
-        if (single)
-        {
-            var linkedPage = column.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
-            // 仅从当前发布目录内找后备目标。显式页面找不到时不能降级到同名表。
-            bool Owned(MetadataRecord record) =>
-                record.YzProjectId.Length == 0 || record.YzProjectId == model.Catalog.YzProjectId;
-            if (!string.IsNullOrWhiteSpace(linkedPage))
-                return model.Tables.SingleOrDefault(table => Owned(table.Source) &&
-                    table.Pages.Any(page => page.Source.Id == linkedPage && Owned(page.Source)));
-            if (list)
-                return model.Tables.SingleOrDefault(table=>Owned(table.Source)&&
-                    table.Source.TableName==MetadataNames.LegacySingleTargetName(column.Source));
-        }
+        var linkedPage = column.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+        // 明确关联页的普通外键和选择控件共用发布目录。目标页缺失时不按字段别名串到其它表。
+        if (!string.IsNullOrWhiteSpace(linkedPage))
+            return model.Tables.SingleOrDefault(table => Owned(table.Source) &&
+                table.Pages.Any(page => page.Source.Id == linkedPage && Owned(page.Source)));
+        if (list)
+            return model.Tables.SingleOrDefault(table => Owned(table.Source) &&
+                table.Source.TableName == MetadataNames.LegacySingleTargetName(column.Source));
         var suffix = column.Source.ColumnName.EndsWith("_ids", StringComparison.Ordinal) ? "_ids" : "_id";
         if (!column.Source.ColumnName.EndsWith(suffix, StringComparison.Ordinal)) return null;
         var name = column.Source.ColumnName[..^suffix.Length];
         return model.Tables.SingleOrDefault(table => table.Source.TableName == name);
+
+        bool Owned(MetadataRecord record) =>
+            record.YzProjectId.Length == 0 || record.YzProjectId == model.Catalog.YzProjectId;
     }
     /// <summary>调用 Service 规则后的实体值必须仍指向当前项目有效记录。</summary>
     public static string Render(GenerationModel model, TableModel table, PageModel page)

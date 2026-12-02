@@ -13,6 +13,7 @@ using Metarill.Core.Security;
 using Metarill.Data;
 using Metarill.Data.Queries;
 using Metarill.Data.Relations;
+using Metarill.Generation;
 using Metarill.Runtime.Compatibility;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
@@ -5074,6 +5075,100 @@ public sealed partial class ConfigurationMaterializedValueTests
     {
         if(state!="missing-index")f.Add("config_index",Row(("id",50L),("yz_project_id",1L),("config_table_id",10L),("is_enabled",state=="disabled"?0:1),("delete_no",state=="deleted-index"?DateTime.UtcNow:null)));
         f.Add("config_index_column",Row(("id",60L),("yz_project_id",1L),("config_index_id",50L),("config_column_id",20L)));
+    }
+
+    /// <summary>原工作台保存两段关系的列后，非冗余查询和冗余回填使用同一个已登记目标。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Join_workbench_uses_the_persisted_business_targets_through_two_levels(bool redundant)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = redundant ? 1 : 0;
+        AddColumn(21, 10, "id", "int64", required: true);
+        AddColumn(22, 10, "yz_project_id", "int64");
+        AddColumn(23, 10, "buyer_id", "int64")["link_config_table_id"] = 11L;
+        AddDictionary(11, 31, "client_records", redundant: false);
+        AddDictionary(12, 32, "regional_dictionary", redundant: true);
+        AddColumn(26, 11, "region_id", "int64")["link_config_page_id"] = 32L;
+        var name = AddColumn(27, 11, "region_name", "string");
+        name["is_join_column"] = 1;
+        name["column_full_name"] = "region.name";
+        AddColumn(28, 12, "name", "string");
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var candidates = await workbench.JoinColumnCandidatesAsync(JsonSerializer.SerializeToElement(new { configTableId = "10" }));
+        var buyer = Assert.Single(candidates.Groups, group => group.SourceColumnId == "23");
+        Assert.Equal("11", buyer.TargetTableId);
+        var region = Assert.Single(buyer.Fields, field => field.TargetColumnId == "26");
+        Assert.Equal("regional_dictionary", region.JoinTable);
+        Assert.Contains(buyer.Fields, field => field.ColumnFullName == "buyer.region_name");
+
+        await workbench.SaveJoinColumnsAsync(JsonSerializer.SerializeToElement(new
+        {
+            configTableId = "10",
+            selections = new[]
+            {
+                new { sourceColumnId = "23", targetColumnId = "26" },
+                new { sourceColumnId = "23", targetColumnId = "27" }
+            }
+        }));
+        var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+        var key = Assert.Single(catalog.ConfigColumns, column => column.ConfigTableId == "10" && column.ColumnName == "buyer_region_id");
+        Assert.Equal("12", key.LinkConfigTableId);
+        Assert.Equal("32", key.Extra.GetValueOrDefault("linkConfigPageId").ToString());
+        var display = Assert.Single(catalog.ConfigColumns, column => column.ConfigTableId == "10" && column.ColumnName == "buyer_region_name");
+        Assert.Equal("buyer.region_name", display.Extra["columnFullName"].ToString());
+        Assert.Contains(catalog.ConfigPageColumns, field => field.ConfigPageId == "30" && field.ConfigColumnId == display.Id);
+
+        if (redundant)
+        {
+            var maintenance = RelationMaintenanceCatalog.Compile(catalog);
+            Assert.Contains("buyer_region_name", maintenance.MixedSourceColumns["actual_table"]);
+            Assert.Contains("client_records", maintenance.MixedTargets);
+            Assert.Contains("regional_dictionary", maintenance.MixedTargets);
+        }
+        else
+        {
+            var query = NonRedundantReads.Compile(catalog, "10", ["buyer_region_id", "buyer_region_name"]);
+            Assert.Equal("int64", query.OutputTypes["buyer_region_id"]);
+            Assert.Equal("string", query.OutputTypes["buyer_region_name"]);
+            query.RequireScalarLabelOrigin("buyer_region_name");
+        }
+
+        var output = Directory.CreateTempSubdirectory("metarill-join-catalog-");
+        try
+        {
+            var generated = new CSharpGenerator().Generate(catalog, output.FullName, "Example.JoinCatalog");
+            Assert.Contains("Services/ActualTableService.g.cs", generated.GeneratedFiles);
+            Assert.DoesNotContain(generated.Warnings, warning => warning.Contains("buyer_region_", StringComparison.Ordinal));
+            var service = File.ReadAllText(Path.Combine(output.FullName, "Services", "ActualTableService.g.cs"));
+            Assert.Contains("BuyerRegionName", service);
+        }
+        finally
+        {
+            var temporaryRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+            if (Path.GetDirectoryName(output.FullName) == temporaryRoot && output.LinkTarget is null)
+                output.Delete(recursive: true);
+        }
+
+        Dictionary<string, object?> AddColumn(long id, long table, string name, string type, bool required = false)
+        {
+            var column = Row(("id", id), ("config_table_id", table), ("yz_project_id", 1L), ("name", name),
+                ("column_name", name), ("logical_type", type), ("column_type", type == "string" ? "nvarchar" : "bigint"),
+                ("is_db_not_null", required ? 1 : 0), ("control_kind", "Text"));
+            f.Add("config_column", column);
+            return column;
+        }
+
+        void AddDictionary(long id, long page, string table, bool redundant)
+        {
+            f.Add("config_table", Row(("id", id), ("yz_project_id", 1L), ("name", table), ("table_name", table),
+                ("is_rongyu", redundant ? 1 : 0), ("yz_admin_type_id", 90L)));
+            f.Add("config_page", Row(("id", page), ("config_table_id", id), ("yz_project_id", 1L), ("yz_admin_type_id", 90L)));
+            AddColumn(id * 10, id, "id", "int64", required: true);
+            AddColumn(id * 10 + 1, id, "yz_project_id", "int64");
+        }
     }
 
     private static Dictionary<string,object?> Row(params(string Key,object? Value)[] fields)=>fields.ToDictionary(field=>field.Key,field=>field.Value,StringComparer.Ordinal);

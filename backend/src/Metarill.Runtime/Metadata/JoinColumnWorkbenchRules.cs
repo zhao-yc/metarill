@@ -8,7 +8,8 @@ namespace Metarill.Runtime.Metadata;
 public sealed record JoinColumnField(string TargetColumnId,string Name,string ColumnName,string ColumnType,string ColumnLength,string JoinColumnName,string ColumnFullName,string JoinTable);
 public sealed record JoinColumnGroup(string SourceColumnId,string SourceColumnName,string SourceName,string SourcePrefix,string TargetTableId,string TargetTableName,string TargetName,string ResolveMessage,IReadOnlyList<JoinColumnField> Fields);
 public sealed record JoinColumnCandidates(string ConfigTableId,string ConfigTableName,string TableName,IReadOnlyList<JoinColumnGroup> Groups);
-internal sealed record JoinColumnPlan(Dictionary<string,object?> Source,Dictionary<string,object?> Target,JoinColumnField Field);
+internal sealed record JoinColumnPlan(Dictionary<string,object?> Source,Dictionary<string,object?> Target,JoinColumnField Field,
+    long? LinkedTableId,long? LinkedPageId);
 internal sealed record JoinColumnSnapshot(JoinColumnCandidates Detail,IReadOnlyList<JoinColumnPlan> Plans);
 
 /// <summary>只解释原关系声明并计算联接字段候选，不执行配置SQL或读取业务表。</summary>
@@ -32,8 +33,11 @@ internal static class JoinColumnWorkbenchRules
                 var full=prefix+"."+columnName;var joined=prefix+"_"+columnName;
                 if(joined.Equals(T(relation,"column_name"),StringComparison.OrdinalIgnoreCase)||joined.Equals(auxiliary,StringComparison.OrdinalIgnoreCase)||names.Contains(joined)||paths.Contains(full))continue;
                 MetadataValidation.RequireIdentifier(joined);
-                var next=columnName.EndsWith("_id",StringComparison.Ordinal)?Resolve(column,tables,pages).Name:"";
-                var field=new JoinColumnField(T(column,"id"),T(column,"name"),columnName,T(column,"column_type"),T(column,"column_length"),joined,full,next);fields.Add(field);plans.Add(new(relation,column,field));
+                var next = columnName.EndsWith("_id", StringComparison.Ordinal) ? Resolve(column, tables, pages) : default;
+                var field = new JoinColumnField(T(column, "id"), T(column, "name"), columnName, T(column, "column_type"),
+                    T(column, "column_length"), joined, full, next.Name ?? "");
+                fields.Add(field);
+                plans.Add(new(relation, column, field, next.Table is null ? null : L(next.Table, "id"), next.LinkedPageId));
             }
             groups.Add(new(T(relation,"id"),T(relation,"column_name"),T(relation,"name"),prefix,target.Table is null?"":T(target.Table,"id"),target.Name,target.Table is null?"":T(target.Table,"name"),target.Table is null?"未找到关联目标表："+target.Name:"",fields));
         }
@@ -52,22 +56,43 @@ internal static class JoinColumnWorkbenchRules
         // 顺序仍沿原关系/目标字段排序，客户端选择数组顺序不改变原排序规则。
         return snapshot.Plans.Where(result.Contains).ToArray();
     }
-    /// <summary>原优先级为joinTable、控件声明、字段前缀；目标始终限定当前项目，不回退到其它项目。</summary>
-    private static (Dictionary<string,object?>? Table,string Name) Resolve(Dictionary<string,object?> column,IReadOnlyList<Dictionary<string,object?>> tables,IReadOnlyList<Dictionary<string,object?>> pages)
+    /// <summary>已登记的库内表和页是实际关系，原表名和控件声明须指向同一目标。只有未绑定关系按前缀查找。</summary>
+    private static (Dictionary<string, object?>? Table, string Name, long? LinkedPageId) Resolve(
+        Dictionary<string, object?> column, IReadOnlyList<Dictionary<string, object?>> tables,
+        IReadOnlyList<Dictionary<string, object?>> pages)
     {
-        Dictionary<string,object?>? ByName(string name)=>tables.SingleOrDefault(table=>T(table,"table_name")==name);
-        var name=T(column,"join_table");var target=name.Length==0?null:ByName(name);var kind=T(column,"control_kind");var detail=Definition(column);
-        if(target is null&&kind=="List")
-        {
-            var id=Value(detail,"tableId");name=Value(detail,"table");target=id.Length>0?tables.SingleOrDefault(table=>T(table,"id")==id):null;if(target is null&&name.Length>0)target=ByName(name);
-            if(target is not null&&name.Length>0&&T(target,"table_name")!=name)throw new InvalidOperationException("关系声明中的目标表ID与表名不一致。");
-        }
-        if(target is null&&kind is "SelectPage" or "MultiSelectPage")
-        {
-            var page=pages.SingleOrDefault(page=>T(page,"id")==Value(detail,"pageId"));if(page is not null)target=tables.SingleOrDefault(table=>L(table,"id")==L(page,"config_table_id"));
-        }
-        if(target is null){name=T(column,"column_name");name=name.EndsWith("_id",StringComparison.Ordinal)?name[..^3]:name;target=ByName(name);}
-        return(target,target is null?name:T(target,"table_name"));
+        var detail = Definition(column);
+        var prefix = T(column, "column_name");
+        if (prefix.EndsWith("_id", StringComparison.Ordinal)) prefix = prefix[..^3];
+        var joinedName = T(column, "join_table");
+        var declaredName = Value(detail, "table");
+        var tableId = L(column, "link_config_table_id");
+        var pageId = L(column, "link_config_page_id");
+        var declaredPage = Value(detail, "pageId");
+        var linkedTable = tableId > 0 ? ById(T(column, "link_config_table_id")) : null;
+        var linkedPageTable = pageId > 0 ? PageTable(T(column, "link_config_page_id")) : null;
+        var declaredPageTable = PageTable(declaredPage);
+        var declaredTable = ById(Value(detail, "tableId"));
+        var targets = new[] { linkedTable, linkedPageTable, declaredPageTable, declaredTable,
+                ByName(joinedName), ByName(declaredName) }
+            .OfType<Dictionary<string, object?>>().DistinctBy(table => L(table, "id")).ToArray();
+        if (targets.Length > 1 || declaredTable is not null && declaredName.Length > 0 && T(declaredTable, "table_name") != declaredName)
+            throw new InvalidOperationException("关系声明中的目标表或页面不一致。");
+        if (tableId > 0 && linkedTable is null || pageId > 0 && linkedPageTable is null ||
+            declaredPage.Length > 0 && declaredPageTable is null)
+            return (null, prefix, null);
+        var target = targets.SingleOrDefault() ?? ByName(prefix);
+        return (target, target is null ? prefix : T(target, "table_name"), pageId > 0 ? pageId : null);
+
+        Dictionary<string, object?>? ByName(string name) =>
+            name.Length == 0 ? null : tables.SingleOrDefault(table => T(table, "table_name") == name);
+
+        Dictionary<string, object?>? ById(string id) =>
+            id.Length == 0 ? null : tables.SingleOrDefault(table => T(table, "id") == id);
+
+        Dictionary<string, object?>? PageTable(string id) =>
+            id.Length > 0 && pages.SingleOrDefault(page => T(page, "id") == id) is { } page
+                ? ById(T(page, "config_table_id")) : null;
     }
     /// <summary>控件JSON只读取目标与显示字段，SQL条件保持文本，绝不执行；重复键拒绝歧义。</summary>
     private static JsonElement Definition(Dictionary<string,object?> column)
