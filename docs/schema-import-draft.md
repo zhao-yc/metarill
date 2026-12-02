@@ -144,3 +144,11 @@ HTTP、MCP 和 CLI 返回的草案通过 `pendingChecks` 指向现有 `import/pr
 生成的 FreeSql 映射以参数调用 MySQL 的 `ST_PointFromText`，读取时由 `ST_AsText` 输出坐标并保留非零 SRID。原页面按配置使用文本搜索或精确坐标筛选。普通投影和非冗余固定查询均覆盖点值。Excel 沿用原追加、首列匹配和列表／详情导出链路，坐标单元格使用相同的文本合同。建表、数据库默认值和列级 SRID 约束仍按 A42 的结构规则处理。 [MySQL WKT 输入](https://dev.mysql.com/doc/refman/8.0/en/gis-wkt-functions.html) [MySQL 几何格式转换](https://dev.mysql.com/doc/refman/8.0/en/gis-format-conversion-functions.html)
 
 122 项数据层及 15 项生成定向回归通过。涵盖实际 FreeSql 方言的参数化读写 SQL、非冗余绑定、生成的新增和清空、原详情输入模板、筛选与 Excel 单元格解析，以及包含首列覆盖的独立包构建。MySQL 实库往返、正式浏览器和真实工作簿待验。
+
+## A44 含反斜杠的文本默认值往返
+
+`VARCHAR`、`TEXT` 和 `LONGTEXT` 的默认文本可以包含路径分隔符、引号、Unicode 字符和控制字符。需要逐字保留的值使用 UTF-8 十六进制字面量。长文本采用 MySQL 要求的括号表达式，并以固定的 UTF-8 转换避免受会话反斜杠模式影响。 [MySQL 字符集引入符](https://dev.mysql.com/doc/refman/8.4/en/charset-introducer.html) [MySQL 建表默认值](https://dev.mysql.com/doc/refman/8.4/en/create-table.html)
+
+反查从普通字符串列取得原值，从长文本读取已识别的旧字面量或固定 UTF-8 转换。导入草案保存还原文字，结构比较按同一字节值归一。非法 UTF-8、未知转义和其它表达式仍由现有导入校验拦截。
+
+Server-200 的独占 MySQL 8.4.11 容器在普通模式及 `NO_BACKSLASH_ESCAPES` 下实际建表、插入缺省列并核对字节。回读验证覆盖三种文本列、零字节和旧 UTF-8 长文本默认值。测试容器已精确清理并复核。完整管理端浏览器验收另行跟踪。

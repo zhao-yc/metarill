@@ -124,8 +124,8 @@ public static class SchemaImportDraftCompiler
         {
             if (column.LogicalType == "string")
             {
-                if (!MySqlTextDefault.TryNormalize(value, out var normalized)) throw new NotSupportedException("默认值不是已证明的字符串常量。");
-                column.DefaultValue = normalized![2..^2].Replace("''", "'", StringComparison.Ordinal);
+                if (!MySqlTextDefault.TryRead(value, out var textDefault)) throw new NotSupportedException("默认值不是已证明的字符串常量。");
+                column.DefaultValue = textDefault;
                 if (column.DefaultValue.Length == 0) throw new NotSupportedException("现有元数据不能区分空字符串默认值与没有默认值。");
             }
             else if(column.LogicalType=="binary")

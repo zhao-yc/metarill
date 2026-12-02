@@ -193,9 +193,9 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                     var type = NormalizeType(reader.GetString(1));
                     var logicalString = reader.GetString(6) is "varchar" or "char" or "text" or "longtext" or "mediumtext" or "tinytext";
                     var rawDefault = reader.IsDBNull(4) ? null : Convert.ToString(reader.GetValue(4), CultureInfo.InvariantCulture);
-                    var defaultSql = rawDefault is null ? null : logicalString ? "'" + rawDefault.Replace("\\", "\\\\").Replace("'", "''") + "'" : rawDefault;
+                    var defaultSql = rawDefault is null ? null : logicalString ? MySqlTextDefault.Format(rawDefault) : rawDefault;
                     var extra=reader.GetString(5);var generated=!string.IsNullOrWhiteSpace(extra);
-                    // DEFAULT_GENERATED不是生成列；仅对已证明的TEXT常量解除保护，函数及未知EXTRA继续拒绝修改。
+                    // DEFAULT_GENERATED 同时用于表达式默认值，只有可无损还原的文本常量允许受管修改。
                     if(type is "text" or "longtext"&&extra.Equals("DEFAULT_GENERATED",StringComparison.Ordinal)&&MySqlTextDefault.TryNormalize(rawDefault,out var normalized)){defaultSql=normalized;generated=false;}
                     // 仅固定审计时间的已证明CURRENT_TIMESTAMP默认可解除DEFAULT_GENERATED，未知EXTRA继续保护。
                     if(extra.Equals("DEFAULT_GENERATED",StringComparison.Ordinal)&&MySqlSchemaPlanner.TryAuditTimestampDefault(reader.GetString(0),type,rawDefault,out var auditDefault)){defaultSql=auditDefault;generated=false;}

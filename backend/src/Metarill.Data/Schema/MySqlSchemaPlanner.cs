@@ -81,10 +81,10 @@ public static class MySqlSchemaPlanner
                 "date" or "datetime" => CompileCalendarDefault(sqlType, column.DefaultValue),
                 "time" => CompileTimeDefault(column),
                 "binary" => MySqlBinaryDefault.Compile(column, sqlType),
+                "string" => string.IsNullOrEmpty(column.DefaultValue)?null:
+                    MySqlTextDefault.Format(column.DefaultValue, longText: sqlType is "text" or "longtext"),
                 _ => CompileDefault(column.DefaultValue, logical)
             };
-        // MySQL 8.0.13及以后要求TEXT常量也使用表达式括号；仍不接受原生表达式。
-        if(defaultSql is not null&&sqlType is "text" or "longtext")defaultSql="("+defaultSql+")";
         return new ColumnSchema(column.ColumnName, sqlType, column.IsDbNotNull == 0, isId, defaultSql);
     }
 
@@ -175,6 +175,8 @@ public static class MySqlSchemaPlanner
         }
         // 二进制只按明确字节归一大小写/字面量包装，不把字符默认或函数当作相同值。
         if(MySqlBinaryDefault.Supports(column.StoreType)&&MySqlBinaryDefault.TryNormalize(value,out var binary))return binary;
+        if(MySqlTextDefault.Supports(column.StoreType)&&MySqlTextDefault.TryRead(value,out var text))
+            return MySqlTextDefault.Format(text,longText:column.StoreType is "text" or "longtext");
         // DOUBLE默认值按真实浮点往返格式归一，避免MySQL指数大小写与尾零导致重复差异；decimal仍走精确文本。
         if(value is not null&&column.StoreType=="double"&&Metarill.Core.Contracts.ExactNumericValue.TryDouble(value,out var floating))return (floating==0?"0":global::Metarill.Core.Contracts.ExactNumericValue.FormatDouble(floating));
         if(value is null||!System.Text.RegularExpressions.Regex.IsMatch(column.StoreType,@"^decimal[(][0-9]+,[0-9]+[)]$")||!System.Text.RegularExpressions.Regex.IsMatch(value,@"^[+-]?[0-9]+(?:[.][0-9]+)?$"))return value;
@@ -310,10 +312,8 @@ public static class MySqlSchemaPlanner
     private static string? CompileDefault(string value, string logical)
     {
         if (string.IsNullOrEmpty(value)) return null;
-        if (logical == "string" && value.Contains((char)92)) throw new InvalidOperationException("首期结构默认值不支持反斜杠，请由 Service 设置默认值。");
         return logical switch
         {
-            "string" => "'" + value.Replace("\\", "\\\\").Replace("'", "''") + "'",
             "int32" when int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) => i.ToString(CultureInfo.InvariantCulture),
             "int64" when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l) => l.ToString(CultureInfo.InvariantCulture),
             "decimal" when ExactNumericValue.TryDecimal(value, out var d) => d.ToString(CultureInfo.InvariantCulture),
