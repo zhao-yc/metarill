@@ -141,8 +141,9 @@ internal static partial class OriginalUniappListRenderer
                 {
                     "ConstList" or "ConstDownList" => J(ConstantValue(column, value, scalar: true)),
                     "CheckBox" when column.Type == "bool?" => J(StandardCheckboxValue(ConstantValue(column, value))),
+                    // 整数筛选的数字默认值先解析再序列化，避免前导零和千位分隔符进入脚本。
                     // 普通小数输入沿用原文本，保留发出首次请求前的完整精度。
-                    _ => column.Type == "int?" && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _) ? value : J(value)
+                    _ => column.Type == "int?" && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? J(number) : J(value)
                 };
                 defaults.Append("this.filters.").Append(inputKey).Append('=').Append(literal).Append(';');
             }

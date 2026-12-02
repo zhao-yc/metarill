@@ -9,6 +9,7 @@ const require = createRequire(path.join(root, 'frontend/metarill_uni_admin/packa
 const Vue = require('vue'), { parse } = require('@vue/compiler-sfc'), { compile } = require('@vue/compiler-dom')
 const runtime = path.join(root, 'frontend/metarill_uni_admin/common/yzp_runtime')
 const output = process.argv[2], longId = '9007199254740993'
+const expectedFilters = JSON.parse(process.argv[3] ?? '{}')
 const plain = value => JSON.parse(JSON.stringify(value))
 
 /** 从实际源码建立运行时，只替换宿主网络，不复制生成逻辑。 */
@@ -33,7 +34,7 @@ function fixture(page, props = {}, isPc = true) {
  assert.deepEqual(errors,[])
  const template=compile(descriptor.template.content,{mode:'function',onError:error=>{throw error}})
  let script=descriptor.script.content.replace(/import\s+(.+?)\s+from\s+(['"])([^'"]+)\2\s*;/g,(_,name,q,id)=>`const ${name}=imports[${JSON.stringify(id)}]||{};`).replace('export default','return')
- const component=new Function('imports','uni','getApp',script)(imports,uni,()=>({globalData:{readOnly:false}}))
+ const component=new Function('imports','uni','getApp',`'use strict';\n${script}`)(imports,uni,()=>({globalData:{readOnly:false}}))
  component.render=new Function('Vue',template.code)(Vue)
  const element=(tag,text='')=>({tag,text,props:{},children:[],parent:null})
  const renderer=Vue.createRenderer({createElement:tag=>element(tag),createText:text=>element('#text',text),createComment:text=>element('#comment',text),setElementText(node,text){node.text=text;node.children=[]},setText(node,text){node.text=text},patchProp(node,key,previous,value){node.props[key]=value},insert(node,parent,anchor){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);const i=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(i<0?parent.children.length:i,0,node);node.parent=parent},remove(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);node.parent=null},parentNode:node=>node.parent,nextSibling:node=>node.parent?.children[node.parent.children.indexOf(node)+1]||null})
@@ -51,9 +52,9 @@ const normal=fixture('101')
 try{
  assert.equal(normal.vm.page_is_update,false);assert.equal(normal.vm.page_is_new,true);assert.equal(normal.vm.readOnlyCondition,false)
  assert.equal(pageRequests(normal).length,1)
- const first=pageRequests(normal)[0];assert.equal(first.options.data.pageNo,1);assert.deepEqual(plain(first.options.data.filters),{})
+ const first=pageRequests(normal)[0];assert.equal(first.options.data.pageNo,1);assert.deepEqual(plain(first.options.data.filters),expectedFilters)
  normal.vm.billingMonthMonthFilterChange({detail:{value:'2024-02'}});assert.deepEqual(plain(normal.vm.filters.billingMonth),['2024-02-01','2024-02-29']);normal.vm.billingMonthMonthFilterChange({detail:{value:''}});assert.deepEqual(plain(normal.vm.filters.billingMonth),[])
- normal.vm.filters.name='未提交';assert.deepEqual(plain(first.options.data.filters),{})
+ normal.vm.filters.name='未提交';assert.deepEqual(plain(first.options.data.filters),expectedFilters)
  success(first,{records:[{id:longId,name:'原名称'}],total:41,pages:3});await Vue.nextTick();assert.equal(normal.vm.list[0].name,'原名称')
  normal.vm.filterList();const filtered=pageRequests(normal).at(-1);assert.equal(filtered.options.data.filters.name,'未提交')
  success(filtered,{records:[{id:longId,name:'筛选结果'}],total:41,pages:3})

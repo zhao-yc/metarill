@@ -32,6 +32,49 @@ public sealed class OriginalUniappListTests
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
+    /// <summary>整数筛选默认值应生成合法的模块脚本，并按原数字类型进入首次请求。</summary>
+    [Fact]
+    public async Task Integer_filter_defaults_keep_their_numeric_value_in_the_first_request()
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-list");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var catalog = Catalog(1);
+            var cases = new (string Column, string LogicalType, string ConfiguredValue)[]
+            {
+                ("padded_count", "int", "0008"),
+                ("signed_count", "int", "-0002"),
+                ("grouped_count", "int", "1,200"),
+                ("integral_count", "int", "42.0"),
+                ("exact_amount", "decimal", "9007199254740993.01")
+            };
+            foreach (var (column, logicalType, configuredValue) in cases)
+            {
+                catalog.ConfigColumns.Add(new()
+                {
+                    Id = column, ConfigTableId = "1", ColumnName = column, LogicalType = logicalType, Name = column
+                });
+                catalog.ConfigPageColumns.Add(new()
+                {
+                    Id = column + "_filter", ConfigPageId = "101", ConfigColumnId = column,
+                    Extra = new()
+                    {
+                        ["isSearch"] = JsonSerializer.SerializeToElement(1),
+                        ["queryDefaultValue"] = JsonSerializer.SerializeToElement(configuredValue)
+                    }
+                });
+            }
+
+            new CSharpGenerator().Generate(catalog, output, "Example.OriginalIntegerFilter");
+            await Probe(output, JsonSerializer.Serialize(new
+            {
+                paddedCount = 8, signedCount = -2, groupedCount = 1200, integralCount = 42, exactAmount = "9007199254740993.01"
+            }));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
+    }
+
     /// <summary>原常量、日期、下拉框和确认按钮均保留，来源列路由不改成新远程组件。</summary>
     [Fact]
     public async Task Original_controls_and_buttons_keep_their_declared_contracts()
@@ -80,10 +123,11 @@ public sealed class OriginalUniappListTests
         }
         return catalog;
     }
-    private static async Task Probe(string output,[CallerFilePath]string source="")
+    private static async Task Probe(string output, string? expectedFilters = null, [CallerFilePath]string source="")
     {
         var start=new ProcessStartInfo(Environment.GetEnvironmentVariable("NODE_HOST_PATH")??"node"){RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false,CreateNoWindow=true};
         start.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(source)!,"OriginalListVueProbe.mjs"));start.ArgumentList.Add(output);
+        if (expectedFilters is not null) start.ArgumentList.Add(expectedFilters);
         using var process=Process.Start(start)!;var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));await process.WaitForExitAsync(timeout.Token);Assert.True(process.ExitCode==0,await stdout+await stderr);
     }
