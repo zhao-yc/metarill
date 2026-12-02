@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 const source = await readFile(new URL('../common/yzp_runtime/permissionWorkbench.js', import.meta.url), 'utf8')
-const { PERMISSION_ACTIONS, copyPermissionGrants, permissionFingerprint, permissionMenuRows, changePermissionGrant,
+const { PERMISSION_ACTIONS, copyPermissionGrants, permissionFingerprint, permissionMenuRows, permissionMenuGroups, changePermissionGrant, isSuperRole,
 	selectedPageActions, invalidPermissionGrants, createPermissionRequestLane, createPermissionWorkbench } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 
 /** 同一页面具有两个菜单入口，另一页面没有菜单，按钮授权仍单独存在。 */
@@ -90,7 +90,7 @@ function fixture() {
 	return { workbench, calls, states, saved, succeed, context(value) { context = value },
 		async start(value = snapshot()) {
 			const pending = workbench.loadRoles('角色乙')
-			succeed(0, { supported: true, roles: [{ id: '角色甲', name: '管理员', isSuper: true }, { id: '角色乙', name: '客服', isSuper: false }] })
+			succeed(0, { supported: true, roles: [{ id: '角色甲', name: '管理员', isSuper: true }, { id: '角色乙', name: '客服', isSuper: false }, { id: '角色丙', name: '销售', isSuper: false }] })
 			await Promise.resolve()
 			assert.equal(calls[1].options.data.roleId, '角色乙')
 			succeed(1, value); await pending
@@ -155,11 +155,11 @@ test('未知授权模式或损坏文档不进入可编辑界面', async () => {
 
 test('角色切换隔离乱序响应，登出清空角色与授权且旧 complete 不回写', async () => {
 	const f = fixture(); await f.start(snapshot('RESOURCE'))
-	const first = f.workbench.loadRole('角色甲'), second = f.workbench.loadRole('角色乙')
-	f.succeed(2, { ...snapshot('RESOURCE'), roleId: '角色甲' }); f.succeed(3, snapshot('RESOURCE'))
+	const first = f.workbench.loadRole('角色丙'), second = f.workbench.loadRole('角色乙')
+	f.succeed(2, { ...snapshot('RESOURCE'), roleId: '角色丙' }); f.succeed(3, snapshot('RESOURCE'))
 	await Promise.all([first, second]); assert.equal(f.workbench.getState().roleId, '角色乙')
-	const pending = f.workbench.loadRole('角色甲'); f.workbench.clear()
-	f.succeed(4, { ...snapshot('RESOURCE'), roleId: '角色甲' }); await pending
+	const pending = f.workbench.loadRole('角色丙'); f.workbench.clear()
+	f.succeed(4, { ...snapshot('RESOURCE'), roleId: '角色丙' }); await pending
 	assert.equal(f.workbench.getState().snapshot, null); assert.deepEqual(f.workbench.getState().roles, [])
 })
 
@@ -179,4 +179,60 @@ test('请求未发起与 complete-only 均结束加载，同步成功不被空�
 	assert.deepEqual(await lane.run('roles'), { current: true, data: { supported: false } })
 	const f = fixture(), pending = f.workbench.loadRoles(); f.calls[0].options.complete(null); await pending
 	assert.equal(f.workbench.getState().busy, false); assert.equal(f.workbench.getState().status, 'error')
+})
+
+test('角色下拉按服务端标记过滤并默认打开首个普通角色', async () => {
+	const f = fixture(), pending = f.workbench.loadRoles()
+	f.succeed(0, { supported: true, roles: [{ id: '超甲', name: '管理员', isSuper: true },
+		{ id: '超乙', name: '编辑员', isSuper: '1' }, { id: '超丙', name: '支持', isSuper: 1 },
+		{ id: '角色乙', name: '超级管理员', isSuper: false }] })
+	await Promise.resolve()
+	assert.equal(f.calls[1].options.data.roleId, '角色乙')
+	f.succeed(1, snapshot('RESOURCE')); await pending
+	assert.deepEqual(f.workbench.getState().roles.filter(role => !isSuperRole(role)).map(role => role.id), ['角色乙'])
+})
+
+test('仅有超级角色时显示空态，旧链接转到超级权限说明且不读写授权明细', async () => {
+	const f = fixture(), roles = [{ id: '9007199254740993456', name: '拥有全部权限', isSuper: '1' }]
+	const initial = f.workbench.loadRoles()
+	f.succeed(0, { supported: true, roles })
+	await Promise.resolve()
+	assert.equal(f.calls.length, 1)
+	await initial
+	assert.equal(f.workbench.getState().roleId, '')
+	const linked = f.workbench.loadRoles(roles[0].id)
+	f.succeed(1, { supported: true, roles }); await Promise.resolve()
+	assert.equal(f.calls.length, 2)
+	await linked
+	assert.equal(f.workbench.getState().status, 'super-role')
+	assert.equal(f.workbench.getState().snapshot, null)
+	assert.equal(await f.workbench.save(), false)
+	assert.equal(await f.workbench.activate(), false)
+	assert.equal(f.calls.length, 2)
+})
+
+test('切到超级角色会取消旧普通角色请求并清空未完成的编辑视图', async () => {
+	const f = fixture(); await f.start(snapshot('RESOURCE'))
+	const loading = f.workbench.loadRole('角色丙')
+	const showing = f.workbench.loadRole('角色甲')
+	assert.equal(f.calls.length, 3)
+	f.succeed(2, { ...snapshot('RESOURCE'), roleId: '角色丙' }); await Promise.all([loading, showing])
+	assert.equal(f.workbench.getState().status, 'super-role')
+	assert.equal(f.workbench.getState().roleId, '角色甲')
+	assert.deepEqual(f.workbench.getState().grants, copyPermissionGrants())
+})
+
+test('一级菜单默认展开，搜索命中展开且清空恢复先前折叠', () => {
+	const catalog = snapshot().catalog
+	catalog.menus.roots.push({ id: '分组乙', name: '客户', children: [{ id: '客户甲', name: '客户资料' }] })
+	const before = JSON.stringify(catalog)
+	assert.deepEqual(permissionMenuGroups(catalog).map(group => group.open), [true, true])
+	const collapsed = { 分组: true }
+	assert.equal(permissionMenuGroups(catalog, '', collapsed)[0].open, false)
+	const filtered = permissionMenuGroups(catalog, '待处理', collapsed)
+	assert.deepEqual(filtered.map(group => [group.name, group.open, group.rows.map(row => row.id)]), [['业务', true, ['菜单乙']]])
+	assert.equal(permissionMenuGroups(catalog, '业务', collapsed)[0].rows.length, 2)
+	assert.equal(permissionMenuGroups(catalog, '', collapsed)[0].open, false)
+	assert.deepEqual(collapsed, { 分组: true })
+	assert.equal(JSON.stringify(catalog), before)
 })

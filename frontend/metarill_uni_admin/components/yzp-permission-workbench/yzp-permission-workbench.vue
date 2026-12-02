@@ -3,12 +3,12 @@
 		<slot v-if="state.status === 'unsupported'" name="unsupported"><view class="permission-state">当前项目继续使用原角色权限配置。</view></slot>
 		<template v-else>
 			<view class="permission-heading"><view><text class="permission-title">角色权限</text><text class="permission-subtitle">分别配置导航入口、页面操作和按钮权限。</text></view><button size="mini" :disabled="state.busy" @click="refresh">重新读取</button></view>
-			<view class="role-bar"><text class="field-label">选择角色</text><zxz-uni-data-select :key="selectorVersion" :model-value="state.roleId" :localdata="state.roles" dataKey="name" dataValue="id" :clear="false" filterable :disabled="state.busy" placeholder="选择角色" @change="changeRole" /><text v-if="state.snapshot" class="mode-tag">{{ legacy ? '旧授权预览' : '独立授权已启用' }}</text></view>
+			<view class="role-bar"><text class="field-label">选择角色</text><zxz-uni-data-select :key="selectorVersion" :model-value="state.status === 'super-role' ? '' : state.roleId" :localdata="editableRoles" dataKey="name" dataValue="id" :clear="false" filterable :disabled="state.busy" placeholder="选择角色" @change="changeRole" /><text v-if="state.snapshot" class="mode-tag">{{ legacy ? '旧授权预览' : '独立授权已启用' }}</text></view>
 			<view v-if="state.status === 'loading'" class="permission-state">正在读取角色与授权配置…</view>
 			<view v-else-if="state.status === 'error'" class="permission-state error-message"><text>{{ state.error }}</text><button size="mini" @click="refresh">重试</button></view>
+			<view v-else-if="state.status === 'super-role'" class="permission-notice">超级管理员默认拥有系统所有权限</view>
 			<view v-else-if="!state.snapshot" class="permission-state">暂无可配置的角色，请先完成角色配置。</view>
 			<template v-else>
-				<view v-if="superRole" class="permission-notice">此角色具有超级权限。修改下方授权不会撤销它的超级权限。</view>
 				<view v-if="legacy" class="migration-notice"><view><text class="notice-title">先核对现有授权，再启用独立配置</text><text>下方展示旧授权转换后的结果。启用前保持原授权方式；启用后，菜单可见性与页面、按钮权限分别维护。</text></view><button size="mini" class="primary-button" :disabled="state.busy || issues.length > 0" @click="activate">确认并启用</button></view>
 				<view v-if="issues.length" class="issues-box"><text class="notice-title">{{ legacy ? '请先处理以下问题，暂不能启用' : '配置需要核对' }}</text><text v-for="(issue, index) in issues" :key="index">{{ index + 1 }}. {{ issue }}</text></view>
 				<view v-if="!legacy && invalidGrants.length" class="issues-box"><text class="notice-title">失效授权</text><text>可从当前草稿移除，保存后才正式撤销。</text><view v-for="item in invalidGrants" :key="item.key" class="invalid-grant"><text>{{ item.text }}</text><button size="mini" :disabled="state.busy" @click="removeInvalid(item)">从草稿移除</button></view></view>
@@ -18,9 +18,20 @@
 					<input v-model="search" class="permission-search" placeholder="搜索名称" aria-label="搜索授权项目" />
 					<template v-if="activeTab === 'menus'">
 						<text class="section-description">只控制导航入口是否可见。勾选菜单或目录，不会授予页面操作和按钮权限。</text>
-						<view v-if="!menuRows.length" class="permission-empty">没有匹配的菜单。</view>
-						<view v-for="row in menuRows" :key="row.id" class="menu-grant-row" :class="{ group: !row.grantable }" :style="{ paddingLeft: (12 + row.depth * 18) + 'px' }">
-							<text v-if="!row.grantable">{{ row.name }}</text><checkbox-group v-else @change="changeMenu(row.id, $event)"><label><checkbox :value="row.id" :checked="state.grants.menuIds.includes(row.id)" :disabled="readOnly" color="#245a81" /><text>{{ row.name }}</text><text v-if="row.kind === 'DIRECTORY'" class="resource-note">目录入口</text></label></checkbox-group>
+						<view v-if="!menuGroups.length" class="permission-empty">没有匹配的菜单。</view>
+						<view v-for="group in menuGroups" :key="group.id" class="menu-grant-group">
+							<view class="menu-grant-row group">
+								<text v-if="search.trim() || !group.rows.length">{{ group.name }}</text>
+								<button v-else size="mini" class="menu-group-toggle" :aria-expanded="group.open" @click="toggleMenuGroup(group.id)">
+									<uni-icons :type="group.open ? 'bottom' : 'right'" size="13" />
+									<text>{{ group.name }}</text>
+								</button>
+							</view>
+							<template v-if="group.open">
+								<view v-for="row in group.rows" :key="row.id" class="menu-grant-row" :style="{ paddingLeft: (12 + row.depth * 18) + 'px' }">
+									<checkbox-group @change="changeMenu(row.id, $event)"><label><checkbox :value="row.id" :checked="state.grants.menuIds.includes(row.id)" :disabled="readOnly" color="#245a81" /><text>{{ row.name }}</text><text v-if="row.kind === 'DIRECTORY'" class="resource-note">目录入口</text></label></checkbox-group>
+								</view>
+							</template>
 						</view>
 					</template>
 					<template v-else-if="activeTab === 'pages'">
@@ -46,13 +57,13 @@
 <script>
 import yzp from '@/common/yzp_runtime/yzp-runtime'
 import { PERMISSION_ACTIONS, createPermissionWorkbench, permissionContext, permissionFingerprint,
-	permissionMenuRows, selectedPageActions, invalidPermissionGrants } from '@/common/yzp_runtime/permissionWorkbench'
+	permissionMenuRows, permissionMenuGroups, selectedPageActions, invalidPermissionGrants, isSuperRole } from '@/common/yzp_runtime/permissionWorkbench'
 
 export default {
 	name: 'YzpPermissionWorkbench',
 	props: { initialRoleId: { type: String, default: '' } },
 	emits: ['dirty-change', 'saved'],
-	data() { return { state: { status: 'idle', roles: [], roleId: '', snapshot: null, grants: { menuIds: [], pagePermissions: {}, buttonIds: [] }, baseline: '', busy: false }, activeTab: 'menus', search: '', selectorVersion: 0, actionNames: PERMISSION_ACTIONS } },
+	data() { return { state: { status: 'idle', roles: [], roleId: '', snapshot: null, grants: { menuIds: [], pagePermissions: {}, buttonIds: [] }, baseline: '', busy: false }, activeTab: 'menus', search: '', collapsedMenuGroups: {}, selectorVersion: 0, actionNames: PERMISSION_ACTIONS } },
 	computed: {
 		legacy() { return this.state.snapshot && this.state.snapshot.mode === 'LEGACY' },
 		readOnly() { return this.state.busy || this.legacy },
@@ -60,14 +71,15 @@ export default {
 		catalog() { return this.state.snapshot && this.state.snapshot.catalog || {} },
 		issues() { return [...new Set([...(this.state.snapshot && this.state.snapshot.issues || []), ...(this.catalog.issues || [])])] },
 		invalidGrants() { return invalidPermissionGrants(this.catalog, this.state.grants) },
-		superRole() { const role = this.state.roles.find(item => item.id === this.state.roleId); return !!role && [true, 1, '1'].includes(role.isSuper) },
-		menuRows() { return permissionMenuRows(this.catalog).filter(row => this.matches(row.name)) },
+		editableRoles() { return this.state.roles.filter(role => !isSuperRole(role)) },
+		menuGroups() { return permissionMenuGroups(this.catalog, this.search, this.collapsedMenuGroups) },
 		pages() { return (this.catalog.pages || []).filter(page => this.matches(page.name, page.tableName)) },
 		buttons() { return (this.catalog.buttons || []).filter(button => this.matches(button.name, this.pageName(button.pageId))) },
 		tabs() { return [{ id: 'menus', name: '菜单可见', count: permissionMenuRows(this.catalog).filter(row => row.grantable).length }, { id: 'pages', name: '页面操作', count: (this.catalog.pages || []).length }, { id: 'buttons', name: '按钮权限', count: (this.catalog.buttons || []).length }] }
 	},
 	watch: {
 		initialRoleId(value) { if (this._workbench) this._workbench.loadRoles(value) },
+		'state.roleId'() { this.collapsedMenuGroups = {} },
 		dirty(value) { this.$emit('dirty-change', value) }
 	},
 	/** 公共组件只持有自己的状态机，版本支持和角色范围均由服务端确认。 */
@@ -94,6 +106,8 @@ export default {
 	beforeUnmount() { this.release() },
 	beforeDestroy() { this.release() },
 	methods: {
+		/** 手动收起只影响当前角色的展示，不修改授权草稿。 */
+		toggleMenuGroup(id) { this.collapsedMenuGroups = { ...this.collapsedMenuGroups, [id]: !this.collapsedMenuGroups[id] } },
 		/** 名称过滤只影响展示，不影响隐藏行已配置的授权。 */
 		matches(...values) { const query = this.search.trim().toLowerCase(); return !query || values.some(value => String(value || '').toLowerCase().includes(query)) },
 		/** 未配置导航入口的页面仍然保留在资源目录中。 */
@@ -166,6 +180,7 @@ export default {
 .invalid-grant { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 10px; }.invalid-grant > text { overflow-wrap: anywhere; }.invalid-grant button { flex-shrink: 0; }
 .page-grants { flex: 1; min-width: 260px; }.full-permission { border-bottom: 1px solid #edf1ed; padding-bottom: 6px; margin-bottom: 7px; }
 .permission-tabs { border-bottom: 1px solid #dce5df; gap: 0; margin-top: 22px; }.permission-tabs button { border-radius: 0; background: transparent; line-height: 48px; border-bottom: 2px solid transparent; padding: 0 22px; }.permission-tabs button.active { border-bottom-color: #245a81; color: #245a81; font-weight: 600; }.permission-tabs button text { margin-left: 7px; color: #8e9b92; font-size: 11px; }.dirty-label { color: #aa7a35; font-size: 12px; margin-left: auto; }
-.permission-content { border: 1px solid #e2e8e4; border-top: 0; padding: 18px; min-height: 250px; }.permission-search { max-width: 340px; border: 1px solid #dce5df; height: 36px; border-radius: 5px; padding: 0 12px; font-size: 14px; }.section-description { color: #829187; font-size: 12px; line-height: 1.7; margin: 14px 0 18px; }.menu-grant-row { min-height: 42px; display: flex; align-items: center; border-bottom: 1px solid #f0f3f0; }.menu-grant-row.group { font-weight: 600; background: #f7f9f7; }.permission-content label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; cursor: pointer; }.permission-content checkbox { transform: scale(.82); }.resource-note { color: #96a198; font-size: 11px; margin-left: 10px; font-weight: 400; }.resource-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px; padding: 16px 0; border-bottom: 1px solid #edf1ed; }.resource-label { width: 250px; flex-shrink: 0; line-height: 1.8; }.resource-label > text { display: block; }.resource-label .resource-note { margin-left: 0; }.action-options { display: flex; flex-wrap: wrap; gap: 12px; flex: 1; min-width: 260px; }.no-menu-tag { color: #7c8ca0; font-size: 11px; }.permission-state { padding: 55px 20px; display: flex; align-items: center; flex-direction: column; gap: 16px; color: #7e8d83; text-align: center; line-height: 1.7; }.permission-empty { padding: 40px 12px; color: #8c9b91; }.permission-actions { justify-content: flex-end; padding-top: 18px; }.permission-actions > text { margin-right: auto; color: #8a978e; font-size: 12px; }
+.permission-content { border: 1px solid #e2e8e4; border-top: 0; padding: 18px; min-height: 250px; }.permission-search { max-width: 340px; border: 1px solid #dce5df; height: 36px; border-radius: 5px; padding: 0 12px; font-size: 14px; }.section-description { color: #829187; font-size: 12px; line-height: 1.7; margin: 14px 0 18px; }.menu-grant-row { min-height: 42px; display: flex; align-items: center; border-bottom: 1px solid #f0f3f0; }.menu-grant-row.group { padding-left: 12px; font-weight: 600; background: #f7f9f7; }
+.permission-workbench .menu-group-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 0; background: transparent; color: inherit; font-weight: inherit; }.permission-content label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; cursor: pointer; }.permission-content checkbox { transform: scale(.82); }.resource-note { color: #96a198; font-size: 11px; margin-left: 10px; font-weight: 400; }.resource-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px; padding: 16px 0; border-bottom: 1px solid #edf1ed; }.resource-label { width: 250px; flex-shrink: 0; line-height: 1.8; }.resource-label > text { display: block; }.resource-label .resource-note { margin-left: 0; }.action-options { display: flex; flex-wrap: wrap; gap: 12px; flex: 1; min-width: 260px; }.no-menu-tag { color: #7c8ca0; font-size: 11px; }.permission-state { padding: 55px 20px; display: flex; align-items: center; flex-direction: column; gap: 16px; color: #7e8d83; text-align: center; line-height: 1.7; }.permission-empty { padding: 40px 12px; color: #8c9b91; }.permission-actions { justify-content: flex-end; padding-top: 18px; }.permission-actions > text { margin-right: auto; color: #8a978e; font-size: 12px; }
 @media (max-width: 650px) { .permission-workbench { padding: 14px; }.permission-heading { gap: 10px; }.permission-title { font-size: 20px; }.permission-heading button { white-space: nowrap; }.role-bar { flex-wrap: wrap; padding: 12px; }.role-bar > :nth-child(2) { min-width: 170px; }.mode-tag { width: 100%; margin-left: 0; }.migration-notice { flex-direction: column; align-items: stretch; }.permission-tabs button { padding: 0 10px; font-size: 12px; }.permission-tabs { flex-wrap: wrap; }.dirty-label { padding: 7px 0; }.permission-content { padding: 12px; }.permission-search { font-size: 16px; }.resource-label { width: 100%; }.action-options { min-width: 0; gap: 4px 10px; }.permission-actions { flex-wrap: wrap; }.permission-actions > text { width: 100%; } }
 </style>

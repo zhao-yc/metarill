@@ -29,6 +29,28 @@ export function permissionMenuRows(catalog = {}) {
 	return rows
 }
 
+/** 用一级目录分组展示，搜索自动展开命中分组，原收起状态只由用户操作改变。 */
+export function permissionMenuGroups(catalog, search = '', collapsed = {}) {
+	const query = search.trim().toLowerCase(), groups = []
+	const matches = name => String(name || '').toLowerCase().includes(query)
+	let group
+	for (const row of permissionMenuRows(catalog)) {
+		if (row.depth === 0) {
+			group = { id: row.id, name: row.name, rows: [] }
+			groups.push(group)
+		} else group.rows.push(row)
+	}
+	return groups.flatMap(group => {
+		const titleMatches = matches(group.name)
+		const rows = titleMatches ? group.rows : group.rows.filter(row => matches(row.name))
+		return titleMatches || rows.length ? [{ ...group, rows, open: !!query || !collapsed[group.id] }] : []
+	})
+}
+
+/** 超级权限由服务端标记，兼容原列表协议中的数字与字符串。 */
+export function isSuperRole(role) { return [true, 1, '1'].includes(role?.isSuper) }
+
+
 /** 修改单项授权时保留其他维度，页面动作只更新当前页面。 */
 export function changePermissionGrant(grants, type, id, value) {
 	const next = copyPermissionGrants(grants)
@@ -134,8 +156,16 @@ export function createPermissionWorkbench({ request, getContext, onChange = () =
 	const loadRole = async roleId => {
 		if (!currentIdentity()) return
 		const version = ++generation
-		publish({ status: 'loading', roleId: String(roleId), snapshot: null, grants: copyPermissionGrants(), baseline: '', busy: true, error: '', mutationError: '' })
-		try { const result = await lane.run('snapshot', { roleId: String(roleId) }); if (result.current && version === generation) accept(result.data) }
+		roleId = String(roleId)
+		const selected = { ...empty(), roles: state.roles, roleId }
+		if (isSuperRole(selected.roles.find(role => role.id === roleId))) {
+			// 直达超级角色只展示说明，同时让先前普通角色的响应失效。
+			lane.cancel()
+			publish({ ...selected, status: 'super-role' })
+			return
+		}
+		publish({ ...selected, status: 'loading', busy: true })
+		try { const result = await lane.run('snapshot', { roleId }); if (result.current && version === generation) accept(result.data) }
 		catch (error) { if (version === generation) publish({ status: 'error', error: error.message }) }
 		finally { if (version === generation) publish({ busy: false }) }
 	}
@@ -167,7 +197,7 @@ export function createPermissionWorkbench({ request, getContext, onChange = () =
 				if (!result.data.supported) { publish({ status: 'unsupported', busy: false }); return }
 				const roles = (result.data.roles || []).map(role => ({ ...role, id: String(role.id) }))
 				publish({ roles, status: 'ready', busy: false })
-				const selected = roles.find(role => role.id === String(preferredRoleId)) || roles[0]
+				const selected = roles.find(role => role.id === String(preferredRoleId)) || roles.find(role => !isSuperRole(role))
 				if (selected) await loadRole(selected.id)
 			} catch (error) { if (version === generation) publish({ status: 'error', error: error.message, busy: false }) }
 		},
