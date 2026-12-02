@@ -18,11 +18,22 @@ public sealed class GlobalCrossCachedTargetGenerationTests
     [Theory]
     [InlineData(0,false)]
     [InlineData(1,true)]
-    public async Task Global_dictionary_list_can_share_an_original_cross_level(int mode,bool shared)
+    public Task Global_dictionary_list_can_share_an_original_cross_level(int mode,bool shared)=>
+        VerifySharedDictionary(mode,shared,derived:false);
+
+    /// <summary>共用的全局非冗余字典必须从实际联接读取名称，原下拉和级联使用同一发布页。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,true)]
+    public Task Global_derived_dictionary_list_can_share_an_original_cross_level(int mode,bool shared)=>
+        VerifySharedDictionary(mode,shared,derived:true);
+
+    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived)
     {
         const string ns="Example.SharedGlobalDictionary";
         var catalog=shared?GlobalCrossCachedTargetFixture.CreateShared(mode,"string","int64",shorter:false):
             GlobalCrossCachedTargetFixture.Create(mode,0,"string","int64");
+        if(derived)catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu=0;
         var role=shared?"area":"country";
         var levelField=role+"_id";
         var label=catalog.ConfigColumns.Single(column=>column.Id=="114");
@@ -46,6 +57,7 @@ public sealed class GlobalCrossCachedTargetGenerationTests
         Assert.True(write.Definition is not null,write.Reason);
         var level=Assert.Single(write.Definition.Levels,item=>item.Id.Source.Id==list.Id);
         Assert.Equal("10",level.Read.Page.Source.Id);
+        Assert.Equal(derived,level.Read.DerivedName);
         Assert.Equal(role+"_name",level.Name.Source.ColumnName);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);
@@ -72,6 +84,8 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             }
             runtime.Add("CachedGlobal",row);
             runtime.Add("CachedGlobal",new Dictionary<string,object?>(row) { ["Id"]=91L,["Status"]=0 });
+            long? selectedId=null;
+            if(derived)runtime.Transport.QueryRows=ReadDictionary;
             var candidate=await runtime.CrossOptions("334",new CascadeTreeOptionsRequest { LevelKey=role,
                 SelectedPath=JsonSerializer.SerializeToElement(shared?new Dictionary<string,string> { ["countryId"]="11" }:new()) });
             var expected=MultiValueLabel.Text(label.LogicalType,raw);
@@ -79,23 +93,11 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             var imported=await runtime.Parse(new() { ["共享字典下拉"]=expected });
             Assert.Equal(id.ToString(),imported[role+"Id"].GetString());
             // 已选回读必须保留发布页的状态筛选，不能借全局目标加载停用业务数据。
-            runtime.Transport.QueryRows=(sql,parameters)=>
-            {
-                Assert.Contains("FROM `cached_global`",sql);
-                Assert.Contains("`status`",sql);
-                Assert.Contains(" AS `lookup_name`",sql);
-                Assert.DoesNotContain("`yz_project_id`",sql);
-                Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()=="1");
-                var selectedId=Assert.Single(parameters.Cast<DbParameter>(),parameter=>
-                    Equals(id,parameter.Value)||Equals(91L,parameter.Value));
-                var rows=new DataTable();
-                rows.Columns.Add("id",typeof(long));
-                rows.Columns.Add("lookup_name",raw.GetType());
-                if(Equals(id,selectedId.Value))rows.Rows.Add(id,raw);
-                return rows;
-            };
+            runtime.Transport.QueryRows=ReadDictionary;
+            selectedId=id;
             var selected=await runtime.SelectedOptions("340",new RelationOptionsSelectedRequest { SelectedIds=[id.ToString()] });
             Assert.Equal((id,expected),Assert.Single(selected));
+            selectedId=91L;
             var hidden=await Assert.ThrowsAsync<InvalidOperationException>(()=>
                 runtime.SelectedOptions("340",new RelationOptionsSelectedRequest { SelectedIds=["91"] }));
             Assert.Contains("不在当前可选范围",hidden.Message);
@@ -108,6 +110,25 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 var output=Path.Combine(root,"package");
                 new ApplicationPackager().Create(catalog,output,ns,NonRedundantApplicationFixture.Root());
                 foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);
+            }
+
+            // 按生成查询的投影返回字典行。派生名称必须经过实际联接，而不是读取 R0 中不存在的物理列。
+            DataTable ReadDictionary(string sql,DbParameterCollection parameters)
+            {
+                Assert.Contains("FROM `cached_global`",sql);
+                Assert.Contains("`status`",sql);
+                Assert.Contains(" AS `lookup_name`",sql);
+                Assert.DoesNotContain("`yz_project_id`",sql);
+                if(derived)Assert.Contains("JOIN `lookup`",sql);
+                Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()=="1");
+                if(selectedId.HasValue)Assert.Contains(parameters.Cast<DbParameter>(),parameter=>Equals(selectedId.Value,parameter.Value));
+                var rows=new DataTable();
+                rows.Columns.Add("id",typeof(long));
+                rows.Columns.Add("lookup_name",raw.GetType());
+                var includeParent=sql.Contains(" AS `country_id`",StringComparison.Ordinal);
+                if(includeParent)rows.Columns.Add("country_id",typeof(long));
+                if(selectedId!=91L)rows.Rows.Add(includeParent?[id,raw,11L]:[id,raw]);
+                return rows;
             }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}

@@ -328,8 +328,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1,"decimal",true,true,false)]
     [InlineData(0,"string",false,false,true,true)]
     [InlineData(1,"decimal",false,true,true,true)]
+    [InlineData(0,"string",false,false,true,true,true)]
+    [InlineData(1,"decimal",false,true,true,true,true)]
     public async Task Cascade_list_configuration_resolves_the_stored_label_source(int redundant,string kind,bool viaPage,bool repeatFilter=false,
-        bool storedLabel=true,bool global=false)
+        bool storedLabel=true,bool global=false,bool globalDerived=false)
     {
         using var f=new Fixture();
         AddCascadeRootDictionary(f);
@@ -362,7 +364,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             foreach(var (table,page) in new[]{(11L,32L),(12L,38L)})
             {
                 f.Get("config_table",table)["scope_kind"]="global";
-                f.Get("config_table",table)["is_rongyu"]=1;
+                f.Get("config_table",table)["is_rongyu"]=globalDerived&&table==11?0:1;
                 f.Get("config_page",page)["yz_admin_type_id"]=90L;
             }
             f.Get("config_column",63)["link_config_table_id"]=12L;

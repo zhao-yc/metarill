@@ -48,19 +48,21 @@ public static class CrossTableStorageColumns
         if(column.ControlKind!="List"||column.LinkConfigTableId!=target.Id||column.ConfigTableId!=source.Id||
             source.YzProjectId!=catalog.YzProjectId||target.YzProjectId!=catalog.YzProjectId||
             targetPage.YzProjectId!=catalog.YzProjectId||targetPage.ConfigTableId!=target.Id||
-            GlobalCrossTableTarget.Declared(source)||global&&target.IsRongyu!=1||
+            GlobalCrossTableTarget.Declared(source)||global&&target.IsRongyu is not(0 or 1)||
             target.IsFunctionTable!=0||target.IsView!=0||name.ColumnName=="id"||
             (name.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.LogicalType))||
             name.IsVirtualColumn!=0||
             ArrayFieldControl.UsesJsonArray(name.LogicalType,name.ControlKind)||ExactDataManageValues.IsSensitiveField(name.ColumnName))return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        if(!storage.IsPhysical(name))return false;
         if(global)
         {
             if(!catalog.YzAdminTypes.Any(admin=>admin.Id==targetPage.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))return false;
-            GlobalCrossTableTarget.RequireCrossTableName(catalog,target,targetPage,name,allowAccount:true);
+            // 非冗余字典按实际发布页证明联接终点，名称仍实时读取。
+            if(target.IsRongyu==0)GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,targetPage,name);
+            else GlobalCrossTableTarget.RequireCrossTableName(catalog,target,targetPage,name,allowAccount:true);
         }
-        else if(Enabled(name,"isJoinColumn")&&!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name))return false;
+        else if(!storage.IsPhysical(name)||Enabled(name,"isJoinColumn")&&
+            !ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name))return false;
         // 原工作台将已验证的关联表名一并保存。相同表名是映射，不能指向另一张表。
         var joinedTable=column.Extra.GetValueOrDefault("joinTable").ToString();
         if(joinedTable.Length>0&&joinedTable!=target.TableName||
