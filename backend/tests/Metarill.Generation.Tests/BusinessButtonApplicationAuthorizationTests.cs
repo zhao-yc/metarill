@@ -21,7 +21,15 @@ public sealed class BusinessButtonApplicationAuthorizationTests
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-business-button-full");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));const string ns="Example.BusinessButtonAuthorization.OriginalBusinessButtonExecutor.OriginalBusinessButtonRequest";AssemblyLoadContext? loadContext=null;
         try
         {
-            var metadata=GlobalCachedSourceGenerationTests.Catalog();new ApplicationPackager().Create(metadata,directory,ns,NonRedundantApplicationFixture.Root());
+            var metadata=GlobalCachedSourceGenerationTests.Catalog();
+            const string inputButtonId = "86019";
+            var input = JsonSerializer.Serialize(new { path = "/admin/custom/sample/input",
+                inputDialog = new { fields = new[] { new { key = "memo", type = "textarea", label = "说明" } } } });
+            metadata.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+            {
+                id = inputButtonId, configPageId = "81002", name = "输入说明", actionType = 1, place = "Edit", saveOption = "NotSave", sql = input
+            }));
+            new ApplicationPackager().Create(metadata,directory,ns,NonRedundantApplicationFixture.Root());
             foreach(var operation in new[]{"restore","build"})await BuildAsync(directory,operation);
             var host=Path.Combine(directory,"backend/Application.Host");// 多个正式包的程序集均叫Application.Host；各自加载上下文隔离，公共依赖仍复用测试程序集。
             loadContext=new AssemblyLoadContext("metarill-business-buttons-"+Guid.NewGuid().ToString("N"),isCollectible:true);var assembly=loadContext.LoadFromStream(new MemoryStream(await File.ReadAllBytesAsync(Path.Combine(host,"bin/Debug/net10.0/Application.Host.dll"))));
@@ -47,6 +55,19 @@ public sealed class BusinessButtonApplicationAuthorizationTests
             }
             context.Items[typeof(AuthenticatedIdentity)]=identity with{GrantId=123};auth.RequireButtonPermission(page.Id,"86000");
             context.Items[typeof(AuthenticatedIdentity)]=identity with{ExactDataManageButtonIds=new HashSet<string>()};Assert.False(auth.ResolveButtonExactDataManage(page.Id,"86000","real_name").IsRequired);
+            // 同一个正式包内，普通按钮仍独立授权，原输入按钮新增的范围来自详情授权。
+            var detail = page.Id + ":is_query";
+            var inputIdentity = identity with
+            {
+                ButtonIds = new HashSet<string> { inputButtonId },
+                ExactDataManageButtonIds = new HashSet<string>(),
+                Permissions = new HashSet<string> { detail },
+                ExactDataManagePermissions = new HashSet<string> { detail }
+            };
+            context.Items[typeof(AuthenticatedIdentity)] = inputIdentity;
+            Assert.Equal(new long[] { 9007199254740993 }, auth.ResolveButtonExactDataManage(page.Id, inputButtonId, "real_name").Read<long>());
+            context.Items[typeof(AuthenticatedIdentity)] = inputIdentity with { Permissions = new HashSet<string>() };
+            Assert.Throws<SecurityException>(() => auth.ResolveButtonExactDataManage(page.Id, inputButtonId, "real_name"));
             context.Items.Clear();Assert.Throws<UnauthorizedAccessException>(()=>auth.RequireButtonPermission(page.Id,"86000"));Assert.Throws<UnauthorizedAccessException>(()=>auth.ResolveButtonExactDataManage(page.Id,"86000","real_name"));
             // 真实完整包旧双参数宿主没有当前协调器时，不执行文件回调，更不能缺省复用旧文件身份。
             context.Items[typeof(AuthenticatedIdentity)]=identity;var invoked=false;

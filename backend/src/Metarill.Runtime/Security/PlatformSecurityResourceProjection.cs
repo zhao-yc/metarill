@@ -19,6 +19,6 @@ internal static class PlatformSecurityResourceProjection
         catalog.ConfigMenus.Select(menu=>new SecurityMenuResource(menu.Id,menu.YzProjectId,menu.YzAdminTypeId)).ToArray(),
         catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("id",out _)&&
             !SecurityCustomPageResource.HasCustomOwner(button))
-            .Select(button=>new SecurityButtonResource(button.GetProperty("id").ToString(),button.TryGetProperty("configPageId",out var page)?page.ToString():"")).ToArray()){Inheritance=inheritance??PagePermissionInheritance.Compile(catalog),CustomPages=SecurityCustomPageResource.Project(catalog,currentAdmin)};
+            .Select(SecurityButtonResource.FromMetadata).ToArray()){Inheritance=inheritance??PagePermissionInheritance.Compile(catalog),CustomPages=SecurityCustomPageResource.Project(catalog,currentAdmin)};
     }
 }

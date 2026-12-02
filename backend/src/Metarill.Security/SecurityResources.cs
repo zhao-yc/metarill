@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Metarill.Core.Metadata;
 
 namespace Metarill.Runtime.Security;
@@ -42,4 +43,16 @@ public sealed record SecurityPageResource(string Id,string TableId,string Projec
 public sealed record SecurityMenuResource(string Id,string ProjectId,string AdminTypeId);
 
 /// <summary>按钮绑定固定页面，菜单显示不能替代按钮或页面动作权限。</summary>
-public sealed record SecurityButtonResource(string Id,string PageId);
+public sealed record SecurityButtonResource(string Id,string PageId)
+{
+    /// <summary>仅原输入弹窗同时使用所属页的查询权限和精确范围。</summary>
+    public bool RequiresDetailQuery { get; init; }
+
+    /// <summary>从可信按钮配置提取授权需要的布尔标记，目录不保留动作路径或弹窗内容。</summary>
+    public static SecurityButtonResource FromMetadata(JsonElement button) =>
+        new(button.GetProperty("id").ToString(), button.TryGetProperty("configPageId", out var page) ? page.ToString() : "")
+        {
+            RequiresDetailQuery = button.TryGetProperty("actionType", out var action) && action.ToString() == "1" &&
+                button.TryGetProperty("sql", out var sql) && ButtonInputAction.IsDefinition(sql.ToString())
+        };
+}

@@ -54,10 +54,12 @@ public sealed class HttpRuntimeAuthorization : IRuntimeAuthorization, ISecurityI
         try{BusinessButtonAuthorization.Require(identity,((ISecurityResourceRegistry)registry).PublishedCatalogs,pageId,buttonId,true);}
         catch(System.Security.SecurityException){throw new UnauthorizedAccessException("无此按钮访问权限。");}
     }
-    /// <summary>权限与范围均来自同一个真实请求身份，固定按钮不会借页面普通角色解除范围。</summary>
+    /// <summary>原输入弹窗合并按钮和详情查询范围，普通按钮沿用自身范围。</summary>
     public ExactDataManageValues ResolveButtonExactDataManage(string pageId,string buttonId,string managerField)
     {
-        RequireButtonPermission(pageId,buttonId);return ExactDataManageIdentity.ResolveButton(RequireIdentity(),buttonId,managerField);
+        var identity = RequireIdentity();
+        try { return BusinessButtonAuthorization.ResolveScope(identity, ((ISecurityResourceRegistry)registry).PublishedCatalogs, pageId, buttonId, managerField, true); }
+        catch (System.Security.SecurityException) { throw new UnauthorizedAccessException("无此按钮访问权限。"); }
     }
     /// <summary>先复用当前真实页面授权，再提供固定计划所需的窄匹配值。</summary>
     public ExactDataManageValues ResolveExactDataManage(string pageId,string operation,string managerField)

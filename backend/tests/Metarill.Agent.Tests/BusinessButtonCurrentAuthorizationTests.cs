@@ -76,6 +76,46 @@ public sealed class BusinessButtonCurrentAuthorizationTests
         using var f = new Fixture(); await f.Authenticate(); f.ExtraRole(sameButton: false); await f.Check();
         Assert.Contains(Fixture.Button, f.Accessor.Identity.ExactDataManageButtonIds); Assert.Empty(f.Accessor.Identity.Permissions);
     }
+    /// <summary>按钮自身放行时，原弹窗仍在写事务锁后核对详情权限及精确范围。</summary>
+    [Theory]
+    [InlineData("stable")]
+    [InlineData("detail-revoked")]
+    [InlineData("detail-expanded")]
+    [InlineData("match-changed")]
+    [InlineData("definition-changed")]
+    public async Task Input_button_rechecks_detail_scope_inside_the_write_transaction(string change)
+    {
+        using var f = new Fixture(input: true);
+        f.ExtraRole(sameButton: true);
+        f.Memory.Row("yz_role_permission", 72)["delete_no"] = DateTime.UtcNow;
+        f.Memory.Add("yz_role_permission", ("id", 81L), ("yz_role_id", 10L),
+            ("config_page_id", long.Parse(Fixture.Page)), ("permission_values", "[\"is_query\"]"));
+        await f.Authenticate();
+        var original = f.Accessor.Identity;
+        Assert.DoesNotContain(Fixture.Button, original.ExactDataManageButtonIds);
+        Assert.Contains(Fixture.Page + ":is_query", original.ExactDataManagePermissions);
+
+        switch (change)
+        {
+            case "detail-revoked": f.Memory.Row("yz_role_permission", 81)["delete_no"] = DateTime.UtcNow; break;
+            case "detail-expanded": f.Memory.Role["is_scope"] = 0; break;
+            case "match-changed": f.Memory.Account["real_name"] = "仅乙"; break;
+            case "definition-changed":
+                f.Resources.Catalog = f.Resources.Catalog with { Buttons = [new(Fixture.Button, Fixture.Page)] };
+                break;
+        }
+
+        if (change == "stable")
+            Assert.True(await f.Check());
+        else
+        {
+            var error = await Record.ExceptionAsync(f.Check);
+            Assert.NotNull(error);
+            Assert.True(error is UnauthorizedAccessException or SecurityException);
+            Assert.DoesNotContain("仅乙", error.Message);
+        }
+        Assert.Same(original, f.Accessor.Identity);
+    }
     [Fact]
     public async Task Second_check_reads_own_transaction_changes_instead_of_cached_identity()
     {
@@ -458,12 +498,12 @@ public sealed class BusinessButtonCurrentAuthorizationTests
         internal readonly AuthenticationService Authentication; internal readonly SecurityRealmMutationGuard Guard;
         internal string Donor=>Memory.DemoPage;
         internal Dictionary<string, object?> Grant => Memory.Row("yz_role_permission", 70);
-        internal Fixture(bool platform = false)
+        internal Fixture(bool platform = false, bool input = false)
         {
             Memory = new(business: !platform, super: platform);
             var project = platform ? Memory.PlatformProject : Memory.DemoProject; var admin = platform ? "91" : Memory.DemoAdmin;
             if (platform) Memory.Add("yz_admin_type", ("id", 91L), ("yz_project_id", long.Parse(project)));
-            var catalog = new SecurityResourceCatalog(project, [new("80011", "sample_contract")], [new(Page, "80011", project, admin, false, false, false, false)], [], [new(Button, Page), new("80032", Page)]);
+            var catalog = new SecurityResourceCatalog(project, [new("80011", "sample_contract")], [new(Page, "80011", project, admin, false, false, false, false)], [], [new(Button, Page) { RequiresDetailQuery = input }, new("80032", Page)]);
             if(!platform)
             {
                 var donor=Memory.Registry.Demo.ConfigPages.Single(value=>value.Id==Donor);

@@ -76,7 +76,7 @@ internal sealed class VerifiedPackageSecurityCatalog
                 recordTables.Contains(page.ConfigTableId)&&PageExcelPolicy.CanImport(page))).ToArray()),
             Array.AsReadOnly(catalog.ConfigMenus.Where(menu=>menu.YzProjectId==ProjectId&&(admin is null||menu.YzAdminTypeId==admin)).Select(menu=>new SecurityMenuResource(menu.Id,menu.YzProjectId,menu.YzAdminTypeId)).ToArray()),
             Array.AsReadOnly(catalog.ConfigButtons.Where(button=>button.ValueKind==JsonValueKind.Object&&button.TryGetProperty("id",out _)&&!SecurityCustomPageResource.HasCustomOwner(button)&&button.TryGetProperty("configPageId",out var page)&&ids.Contains(page.ToString()))
-                .Select(button=>new SecurityButtonResource(button.GetProperty("id").ToString(),button.GetProperty("configPageId").ToString())).ToArray()))
+                .Select(SecurityButtonResource.FromMetadata).ToArray()))
         {Inheritance=Array.AsReadOnly(inheritance.Where(link=>ids.Contains(link.SourcePageId)&&ids.Contains(link.TargetPageId)).ToArray()),
             CustomPages=SecurityCustomPageResource.Project(catalog,admin)};
     }
