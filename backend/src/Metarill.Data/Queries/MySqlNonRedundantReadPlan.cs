@@ -250,7 +250,7 @@ public static partial class MySqlNonRedundantReadCompiler
         IReadOnlyList<string>? dependencies,IReadOnlyList<RedundantSharedParentPlan> parents) =>
         CompileRelationScope(catalog,tableId,outputs,[],dependencies,false,scopedPhysicalCandidate:true,candidateParents:parents);
 
-    /// <summary>实际冗余单值字典的文本父范围允许使用已验证的物理联接条件列。</summary>
+    /// <summary>实际冗余单值字典允许读取发布的联接名称和条件副本。</summary>
     internal static MySqlNonRedundantReadPlan CompileStoredSingleRelation(MetadataCatalog catalog,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<string> conditionCaches,
         IReadOnlyList<RedundantSharedParentPlan>? parents)
@@ -260,9 +260,11 @@ public static partial class MySqlNonRedundantReadCompiler
         var storedOutputs=conditionCaches.Where(field=>outputs.Contains(field,StringComparer.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var storedTextParent=CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page);
-        // 共用层级的联接名称必须由同一实际字典页公开，固定条件仍按原文本父级的约束处理。
+        // 共用层级的联接名称必须由实际字典页公开，额外副本须是该页已证明的固定筛选字段。
         if(GlobalCrossTableTarget.Declared(target)||page.YzProjectId!=catalog.YzProjectId||
-            storedOutputs.Length>1||!storedTextParent&&(storedOutputs.Length!=1||conditionCaches.Count!=1)||
+            storedOutputs.Length>1||!storedTextParent&&(storedOutputs.Length!=1||
+                !GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page)
+                    .IsSupersetOf(conditionCaches.Except(storedOutputs,StringComparer.Ordinal)))||
             storedOutputs.Any(field=>!catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==field&&
                 ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,column)&&
                 catalog.ConfigPageColumns.Any(placement=>placement.ConfigPageId==page.Id&&placement.ConfigColumnId==column.Id&&

@@ -158,7 +158,9 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>已发布的名称列和实际范围中的物理副本分别纳入固定候选计划。</summary>
     internal static string[] StoredCacheFields(GenerationModel model,RelationModel relation)
     {
-        string[] names=UsesStoredCascadeLabel(model,relation)?[relation.NameColumn.Source.ColumnName]:[];
+        var name=relation.NameColumn.Source.ColumnName;
+        string[] names=UsesStoredCascadeLabel(model,relation)?[name,..GlobalPhysicalRelationValue.StoredPageConditionFields(
+            model.Catalog,relation.Target.Source,relation.TargetPage.Source).Where(field=>field!=name)]:[];
         if(relation.SharedTextParent is null||relation.Target.Source.IsRongyu!=1)return names;
         var controlFields=relation.Conditions?.Syntax.Fields??(UsesExactSingle(relation)?relation.ImportCondition?.Syntax.Fields:null)??[];
         var fields=(relation.TargetPage.Condition?.Syntax.Fields??[]).Concat(controlFields).ToHashSet(StringComparer.Ordinal);
