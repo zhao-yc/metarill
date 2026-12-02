@@ -84,9 +84,20 @@ internal static class GlobalCachedSourceCompilation
         if(string.IsNullOrWhiteSpace(overlay)||
             JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(string.IsNullOrWhiteSpace(foreign.Source.ControlDetail)?"{}":foreign.Source.ControlDetail)))return;
 
-        // 下拉副本的作用域已由各实际来源页统一证明，只允许这些页面重复声明等价条件。
-        if(foreign.Source.ControlKind=="List"&&binding.Target.Source.IsRongyu==0&&binding.ScopedSingle&&
-            JsonNode.Parse(overlay) is JsonObject detail&&detail.All(pair=>pair.Key=="whereSql"))return;
+        // 各下拉页可选择已开放的名称，持久副本所用目标、存储列及附加条件仍受固定证明约束。
+        if(foreign.Source.ControlKind=="List"&&binding.ScopedSingle&&JsonNode.Parse(overlay) is JsonObject detail)
+        {
+            if(binding.Target.Source.IsRongyu==0&&detail.All(pair=>pair.Key=="whereSql"))return;
+            if(binding.Target.IsGlobal&&detail.ContainsKey("nameField")&&
+                detail.All(pair=>pair.Key is "pageId" or "tableId" or "table" or "nameField"||
+                    pair.Key=="whereSql"&&binding.Target.Source.IsRongyu==0))
+            {
+                var sourcePage=binding.Source.Pages.Single(page=>page.Source.Id==field.ConfigPageId);
+                var proof=GlobalSingleRelationTarget.RequireCachedForPage(model.Catalog,binding.Source.Source,
+                    foreign.Source,binding.Target.Source,sourcePage.Source);
+                if(proof.Page.Id==binding.Page.Source.Id)return;
+            }
+        }
 
         if(foreign.Source.ControlKind=="SelectPage")
         {

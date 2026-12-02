@@ -121,15 +121,18 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
             return checkbox.Names?.JsonName??column.JsonName;
         if(RelationCompilation.ListDisplaysId(model,page,column) || nameField=="id"&&NonRedundantSelectionCompilation.DisplaysId(model,page,column))
             return column.JsonName;
-        if (table.Source.IsRongyu == 1 && table.Source.IsFunctionTable == 0 && column.Source.ControlKind == "SelectPage" &&
+        if (table.Source.IsRongyu == 1 && table.Source.IsFunctionTable == 0 && column.Source.ControlKind is ("List" or "SelectPage") &&
             nameField != SelectionDisplayFieldCompilation.NameField(table, column) &&
             ForeignValidationRenderer.Target(model, column) is { } target &&
             target.Columns.SingleOrDefault(candidate => candidate.Source.ColumnName == nameField) is { } selected)
         {
             var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field =>
                 field.ConfigPageId == page.Source.Id && field.ConfigColumnId == column.Source.Id);
-            if (NonRedundantSelectionCompilation.StoredPageNameOverride(model, table, page, column, settings, target, selected,
-                    SelectionControlDefinition.Resolve(column, null)) is { } stored)
+            var stored=column.Source.ControlKind=="List"
+                ?NonRedundantSelectionCompilation.StoredListNameOverride(model,table,page,column,target,selected)
+                :NonRedundantSelectionCompilation.StoredPageNameOverride(model,table,page,column,settings,target,selected,
+                    SelectionControlDefinition.Resolve(column,null));
+            if (stored is not null)
                 return stored.Storage.JsonName;
         }
         // 页级简称使用原辅助名，候选切换和只读回显读取同一返回属性。

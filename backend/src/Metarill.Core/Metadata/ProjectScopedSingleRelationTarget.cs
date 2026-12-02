@@ -266,11 +266,19 @@ public static class ProjectScopedSingleRelationTarget
         // 无父字典的固定条件只约束生成器管理的物理副本，普通同名字段仍由业务维护。
         var managedCache=nameCache is {IsVirtualColumn:0}&&nameCache.Extra.TryGetValue("isJoinColumn",out var joined)&&
             (joined.ValueKind==JsonValueKind.True||joined.ToString()=="1");
+        var managedListCache=foreign.ControlKind=="List"&&managedCache&&nameCache is {LogicalType:"string"}&&
+            MetadataStoragePolicy.ForTable(catalog,owner).IsPhysical(nameCache)&&
+            nameCache.Extra.GetValueOrDefault("columnFullName").ToString() is {} path&&
+            (path==foreign.ColumnName[..^3]+"."+nameField||path==foreign.ColumnName+"."+nameField)&&
+            !ExactDataManageValues.IsSensitiveField(nameCache.ColumnName);
         var matches=sourcePages.Select(sourcePage=>
         {
             var match=TargetFor(catalog,sourcePage,foreign,definition,selected,nameField,pages,names,integerId,fixedList);
-            if(foreign.ControlKind=="SelectPage"&&managedCache&&match.Name!=nameField&&match.Page is {} page&&page.Id==selected&&
-                PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name,allowScalar:true))
+            if(managedCache&&match.Name!=nameField&&match.Page is {} page&&
+                (foreign.ControlKind=="SelectPage"&&page.Id==selected&&
+                    PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name,allowScalar:true)||
+                 managedListCache&&columns.SingleOrDefault(column=>column.ColumnName==match.Name) is {} display&&
+                    PublishedListOverride(catalog,sourcePage,foreign,target,page,nameField,display,allowJoinedBase:true)))
                 return (match.Page,Name:nameField);
             return match;
         }).ToArray();
@@ -345,16 +353,29 @@ public static class ProjectScopedSingleRelationTarget
             NestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:true)?.Page.Id!=page.Id)
             return false;
         using var definition=Definition(foreign);
+        return PublishedListOverride(catalog,sourcePage,foreign,target,page,NameField(definition.RootElement),display);
+    }
+
+    /// <summary>同一已发布字典页可显示另一列，原文本名称继续服务于持久副本。</summary>
+    private static bool PublishedListOverride(MetadataCatalog catalog,PageMetadata sourcePage,ColumnMetadata foreign,
+        TableMetadata target,PageMetadata page,string original,ColumnMetadata display,bool allowJoinedBase=false)
+    {
         using var overlay=PageDetail(catalog,sourcePage,foreign);
-        var original=NameField(definition.RootElement);
-        if(overlay is null||Value(overlay.RootElement,"nameField")!=display.ColumnName||original==display.ColumnName||
+        if(overlay is null||!PointsToTarget(overlay.RootElement,target)||display.ColumnName=="id"||
+            Value(overlay.RootElement,"nameField")!=display.ColumnName||original==display.ColumnName||
             !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==display.Id&&
                 (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
             return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         return catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==original&&
-                column.LogicalType=="string"&&GlobalPhysicalRelationValue.IsScalar(storage,target,column))&&
-            (GlobalPhysicalRelationValue.IsScalar(storage,target,display)||MultiNameStorageColumns.IsDerivedScalarLabel(target,display,storage));
+                column.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
+                    allowJoinedBase&&PublishedText(column)))&&
+            (display.LogicalType=="string"?PublishedText(display):MultiValueLabel.IsTyped(display.LogicalType)&&
+                (GlobalPhysicalRelationValue.IsScalar(storage,target,display)||MultiNameStorageColumns.IsDerivedScalarLabel(target,display,storage)));
+
+        bool PublishedText(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
+            target.IsRongyu==0&&storage.Kind(column)==MetadataFieldStorage.Join&&
+            column.ControlKind is ("" or "TextArea")&&!ExactDataManageValues.IsSensitiveField(column.ColumnName);
     }
 
     private static bool HasRealtimeSelectionOverride(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,

@@ -156,31 +156,43 @@ public static class GlobalSingleRelationTarget
         ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage)
     {
         var plan=RequireCached(catalog,owner,foreign,target);
-        if(foreign.ControlKind!="SelectPage")return plan;
+        if(foreign.ControlKind is not ("List" or "SelectPage"))return plan;
         if(sourcePage.ConfigTableId!=owner.Id||
             !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(page=>page.Id==sourcePage.Id),sourcePage))
-            throw new InvalidOperationException("全局单选来源页必须属于当前发布目录。");
+            throw new InvalidOperationException("全局单值关系来源页必须属于当前发布目录。");
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==sourcePage.Id&&field.ConfigColumnId==foreign.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
         if(string.IsNullOrWhiteSpace(overlay))return plan;
-        var linkedPage=foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString();
-        var original=SelectionControlDetail.Resolve(foreign.ControlDetail,null,linkedPage);
-        var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay,linkedPage);
-        if(effective.PageId.Length>0&&effective.PageId!=plan.Page.Id||!original.MatchesTarget(foreign,effective,target))
-            throw new InvalidOperationException("全局单选名称覆盖必须使用原发布页和目标表。");
-        if(effective.NameField==plan.Name.ColumnName||effective.NameField=="id")return plan;
+        string field;
+        if(foreign.ControlKind=="List")
+        {
+            using var document=JsonDocument.Parse(overlay);
+            if(!MatchesPublishedPage(document.RootElement,target,plan.Page))
+                throw new InvalidOperationException("全局下拉名称覆盖必须使用原发布页和目标表。");
+            field=ReadValue(document.RootElement,"nameField");
+        }
+        else
+        {
+            var linkedPage=foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+            var original=SelectionControlDetail.Resolve(foreign.ControlDetail,null,linkedPage);
+            var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay,linkedPage);
+            if(effective.PageId.Length>0&&effective.PageId!=plan.Page.Id||!original.MatchesTarget(foreign,effective,target))
+                throw new InvalidOperationException("全局单选名称覆盖必须使用原发布页和目标表。");
+            field=effective.NameField;
+        }
+        if(field.Length==0||field==plan.Name.ColumnName||field=="id")return plan;
         var display=(plan.RequiresScopedCache
-            ?CachedSelectionLabel(catalog,owner,foreign,target,plan.Page,plan.Name,effective.NameField,null):null)
-            ??throw new InvalidOperationException("全局单选名称必须是目标页已开放的标量，并使用原名称副本。");
+            ?CachedPageLabel(catalog,owner,foreign,target,plan.Page,plan.Name,field,null):null)
+            ??throw new InvalidOperationException("全局单值名称必须是目标页已开放的标量，并使用原名称副本。");
         return plan with {Name=display};
     }
 
     /// <summary>只有真实名称副本才能共享原响应键，并且简称须按同一个已发布目标页证明。</summary>
-    private static ColumnMetadata? CachedSelectionLabel(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
+    private static ColumnMetadata? CachedPageLabel(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata page,ColumnMetadata original,string field,ISet<string>? resolving)
     {
-        if(owner.IsRongyu!=1||foreign.ControlKind!="SelectPage"||foreign.LogicalType!="int64"||
-            page.Extra.GetValueOrDefault("type").ToString()!="1"||original.LogicalType!="string")
+        if(owner.IsRongyu!=1||original.LogicalType!="string"||foreign.ControlKind is not ("List" or "SelectPage")||
+            foreign.ControlKind=="SelectPage"&&(foreign.LogicalType!="int64"||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             return null;
         var stem=foreign.ColumnName[..^3];
         var cache=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==owner.Id&&column.ColumnName==stem+"_"+original.ColumnName);
@@ -333,6 +345,14 @@ public static class GlobalSingleRelationTarget
     private static string ReadValue(JsonElement scope,string key)=>!scope.TryGetProperty(key,out var value)||value.ValueKind==JsonValueKind.Null
         ?"":value.ValueKind is JsonValueKind.String or JsonValueKind.Number?value.ToString():
             throw new InvalidOperationException("全局关系标识必须是固定标量。");
+
+    /// <summary>页级名称只能取当前物理外键已发布的实体和字典页。</summary>
+    private static bool MatchesPublishedPage(JsonElement detail,TableMetadata target,PageMetadata page)=>
+        detail.ValueKind==JsonValueKind.Object&&
+        detail.EnumerateObject().Select(item=>item.Name).Distinct(StringComparer.Ordinal).Count()==detail.EnumerateObject().Count()&&
+        (ReadValue(detail,"pageId") is not {Length:>0} pageId||pageId==page.Id)&&
+        (ReadValue(detail,"tableId") is not {Length:>0} tableId||tableId==target.Id)&&
+        (ReadValue(detail,"table") is not {Length:>0} tableName||tableName==target.TableName);
 
     /// <summary>单值路径共用完整目标证明；来源资格由各自R0实时或R1缓存入口先行核对。</summary>
     internal static GlobalSingleRelationPlan RequirePublishedTarget(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target,ISet<string>? resolving,bool projectParent=false,bool allowScopedRowProject=false,bool cacheControl=false,PageMetadata? sourcePage=null)
@@ -524,14 +544,11 @@ public static class GlobalSingleRelationTarget
                 if(string.IsNullOrWhiteSpace(detail))continue;
                 using var overlay=JsonDocument.Parse(detail);
                 var scope=overlay.RootElement;
-                if(scope.ValueKind!=JsonValueKind.Object||scope.EnumerateObject().GroupBy(item=>item.Name,StringComparer.Ordinal).Any(group=>group.Count()>1)||
-                    ReadValue(scope,"pageId") is {Length:>0} selectedPage&&selectedPage!=page.Id||
-                    ReadValue(scope,"tableId") is {Length:>0} selectedTable&&selectedTable!=target.Id||
-                    ReadValue(scope,"table") is {Length:>0} selectedName&&selectedName!=target.TableName)
+                if(!MatchesPublishedPage(scope,target,page))
                     throw new InvalidOperationException("全局单值关系范围要求来源页使用已发布的目标和名称。");
                 var selectedField=ReadValue(scope,"nameField");
                 if(selectedField.Length==0||selectedField==name.ColumnName||allowsIdDisplay&&selectedField=="id")continue;
-                if(cacheControl&&CachedSelectionLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
+                if(cacheControl&&CachedPageLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                     continue;
                 if(!cacheControl&&RealtimePageLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                 {

@@ -1,4 +1,5 @@
 using Metarill.Core.Metadata;
+using System.Text.Json;
 
 namespace Metarill.Generation;
 
@@ -98,10 +99,22 @@ internal static class NonRedundantSelectionCompilation
 
     /// <summary>冗余模式保留原表级副本；页级名称只用于选择回执及基于实际目标页的 Excel。</summary>
     internal static MaterializedDerivedWriteBinding? StoredPageNameOverride(GenerationModel model,TableModel table,PageModel page,
-        ColumnModel source,PageColumnMetadata? settings,TableModel target,ColumnModel name,SelectionControlDefinition baseline)
+        ColumnModel source,PageColumnMetadata? settings,TableModel target,ColumnModel name,SelectionControlDefinition baseline) =>
+        StoredDisplayOverride(model,table,page,source,target,name,baseline.NameField,settings);
+
+    /// <summary>源表已保存的文本列同时供原下拉详情、列表和筛选使用。</summary>
+    internal static MaterializedDerivedWriteBinding? StoredListNameOverride(GenerationModel model,TableModel table,PageModel page,
+        ColumnModel source,TableModel target,ColumnModel name) =>
+        StoredDisplayOverride(model,table,page,source,target,name,SelectionDisplayFieldCompilation.NameField(table,source),null);
+
+    /// <summary>显示列须属于同一已发布字典的标量，保存仍绑定真实外键和表级名称列。</summary>
+    private static MaterializedDerivedWriteBinding? StoredDisplayOverride(GenerationModel model,TableModel table,PageModel page,
+        ColumnModel source,TableModel target,ColumnModel name,string baseline,PageColumnMetadata? settings)
     {
-        if (table.Source.IsView != 0 || table.Source.IsFunctionTable != 0 ||
-            source.IsSystem || source.Type != "long?" || !NonRedundantReadCompilation.Physical(model, table, source) ||
+        var list=source.Source.ControlKind=="List";
+        if (table.Source.IsRongyu != 1 || table.Source.IsView != 0 || table.Source.IsFunctionTable != 0 ||
+            source.IsSystem || (list?source.Type is not ("long?" or "string?"):source.Type!="long?") ||
+            !NonRedundantReadCompilation.Physical(model, table, source) ||
             name.IsJsonArray || name.Source.ControlKind == "FileLibrary" ||
             Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(name.Source.ColumnName) ||
             ManagerCredentialCompilation.IsCredential(target, name) ||
@@ -109,18 +122,24 @@ internal static class NonRedundantSelectionCompilation
             target.Source.YzProjectId != model.Catalog.YzProjectId ||
             target.Source.IsView != 0 || target.Source.IsFunctionTable != 0)
             return null;
-        var original = target.Columns.SingleOrDefault(column => column.Source.ColumnName == baseline.NameField);
+        var original = target.Columns.SingleOrDefault(column => column.Source.ColumnName == baseline);
         var storage = SelectionDisplayFieldCompilation.Resolve(table, source);
         if (original is null || original == name || original.IsJsonArray || original.Source.ControlKind == "FileLibrary" ||
             ManagerCredentialCompilation.IsCredential(target, original) ||
             Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(original.Source.ColumnName) ||
             page.Readable.Contains(source) && !page.Readable.Contains(storage))
             return null;
-        var selected = SelectionControlDefinition.ResolveTarget(model, source, settings);
-        var ordinary=UsesOrdinaryStoredName(model, table, source, storage, target, original) &&
+        var targetPage=list
+            ?target.IsGlobal
+                ?target.Pages.Single(item=>item.Source.Id==RelationCompilation.GlobalTargetForPage(model,table,page,source,target).Page.Id)
+                :RelationCompilation.ListTargetPage(model,target,page,source)
+            :SelectionControlDefinition.ResolveTarget(model,source,settings).Page;
+        if(targetPage is null||list&&!targetPage.Readable.Any(column=>column.Source.Id==name.Source.Id))
+            return null;
+        var ordinary=!list&&UsesOrdinaryStoredName(model, table, source, storage, target, original) &&
             NonRedundantReadCompilation.Physical(model,target,name) && !GenerationModel.Enabled(name.Source.Extra,"isJoinColumn");
         if (!ordinary &&
-            !UsesManagedStoredName(model, table, source, storage, target, original, selected.Page))
+            !UsesManagedStoredName(model, table, source, storage, target, original, targetPage))
             return null;
         return new(storage, source, target, original);
     }
@@ -154,13 +173,23 @@ internal static class NonRedundantSelectionCompilation
     internal static MaterializedDerivedWriteBinding? StoredOverrideBinding(GenerationModel model, TableModel table, PageModel page, ColumnModel source)
     {
         if (table.Source.IsRongyu != 1 || table.Source.IsFunctionTable != 0 || table.Source.IsView != 0 ||
-            source.Source.ControlKind != "SelectPage" ||
+            source.Source.ControlKind is not ("List" or "SelectPage") ||
             !page.Readable.Contains(source) && !page.Searchable.Contains(source))
             return null;
         var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigColumnId == source.Source.Id &&
             field.ConfigPageId == page.Source.Id);
-        if (settings is null || string.IsNullOrWhiteSpace(settings.Extra.GetValueOrDefault("controlDetail").ToString()))
+        var overlay=settings?.Extra.GetValueOrDefault("controlDetail").ToString();
+        if (string.IsNullOrWhiteSpace(overlay))
             return null;
+        if(source.Source.ControlKind=="List")
+        {
+            using var detail=JsonDocument.Parse(overlay);
+            var listName=detail.RootElement.TryGetProperty("nameField",out var value)?value.ToString():"";
+            return listName.Length>0&&listName!="id"&&listName!=SelectionDisplayFieldCompilation.NameField(table,source)&&
+                ForeignValidationRenderer.Target(model,source) is {} listTarget&&
+                listTarget.Columns.SingleOrDefault(column=>column.Source.ColumnName==listName) is {} label
+                ?StoredListNameOverride(model,table,page,source,listTarget,label):null;
+        }
         var baseline = SelectionControlDefinition.Resolve(source, null);
         var effective = SelectionControlDefinition.Resolve(source, settings);
         if (effective.NameField == baseline.NameField ||

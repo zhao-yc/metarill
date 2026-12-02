@@ -998,15 +998,41 @@ public sealed class NonRedundantGeneratedReadTests
     [InlineData(false,0,false,"double")]
     [InlineData(true,0,true,"time")]
     [InlineData(false,0,true,"string")]
-    public async Task Global_list_page_label_uses_the_published_dictionary(bool globalSource,int targetStorage,bool linkedLabel,string labelType)
+    public Task Global_list_page_label_uses_the_published_dictionary(bool globalSource,int targetStorage,bool linkedLabel,string labelType)=>
+        CheckListPageLabel(globalSource,targetStorage,linkedLabel,labelType,storedSource:false,globalTarget:true);
+
+    /// <summary>原下拉使用页级候选名称，冗余来源按表级名称写入、传播和回填。</summary>
+    [Theory]
+    [InlineData(false,true,1,false,"bool")]
+    [InlineData(true,true,1,false,"int64")]
+    [InlineData(false,true,0,true,"decimal")]
+    [InlineData(true,true,0,true,"string")]
+    [InlineData(false,false,1,false,"time")]
+    [InlineData(false,false,0,false,"datetime")]
+    public Task Stored_list_page_label_retains_the_canonical_cache(bool globalSource,bool globalTarget,int targetStorage,
+        bool linkedLabel,string labelType)=>
+        CheckListPageLabel(globalSource,targetStorage,linkedLabel,labelType,storedSource:true,globalTarget);
+
+    private static async Task CheckListPageLabel(bool globalSource,int targetStorage,bool linkedLabel,string labelType,
+        bool storedSource,bool globalTarget)
     {
         const string ns="Example.GlobalListPageLabel";
         var catalog=NonRedundantApplicationFixture.Catalog("mt_global_list_label");
         var owner=catalog.ConfigTables.Single(item=>item.Id=="1");
         var target=catalog.ConfigTables.Single(item=>item.Id=="2");
+        owner.IsRongyu=storedSource?1:0;
         target.IsRongyu=targetStorage;
-        target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(globalTarget)target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        else if(targetStorage==1)catalog.ConfigTables.Single(item=>item.Id=="3").IsRongyu=0;
         var removed=new HashSet<string>(["16","17","27"],StringComparer.Ordinal);
+        var storage=catalog.ConfigColumns.Single(column=>column.Id=="111");
+        if(storedSource)
+            foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId=="1"&&page.Id!="102"))
+            {
+                if(!catalog.ConfigPageColumns.Any(item=>item.ConfigPageId==page.Id&&item.ConfigColumnId==storage.Id))
+                    catalog.ConfigPageColumns.Add(new(){Id=page.Id+storage.Id,ConfigPageId=page.Id,ConfigColumnId=storage.Id,
+                        YzProjectId=catalog.YzProjectId,IsShow=1});
+            }
         if(globalSource)
         {
             owner.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
@@ -1044,7 +1070,7 @@ public sealed class NonRedundantGeneratedReadTests
         if(linkedLabel)AddPublishedShortNameLink(catalog,stored:true,declaredTable:true,labelType=="string"?null:labelType);
         catalog.ConfigPageColumns.Add(new(){Id="20122080",ConfigPageId="201",ConfigColumnId=alias.Id,
             YzProjectId=catalog.YzProjectId,IsShow=1});
-        var alternatePage=labelType=="decimal";
+        var alternatePage=!storedSource&&labelType=="decimal";
         if(alternatePage)
         {
             var alternate=JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(published))!;
@@ -1071,10 +1097,15 @@ public sealed class NonRedundantGeneratedReadTests
         catalog.ConfigPages.Single(page=>page.Id=="104").Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
         catalog.ConfigPages.Single(page=>page.Id=="105").IsExport=1;
         var actualSource=catalog.ConfigPages.Single(page=>page.Id=="104");
-        var proof=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,owner,foreign,target,actualSource);
-        Assert.Equal(expectedPage,proof.Page.Id);
-        Assert.Equal(alias.Id,proof.Name.Id);
-        Assert.True(proof.UsesListPageScope);
+        if(globalTarget)
+        {
+            var proof=storedSource?GlobalSingleRelationTarget.RequireCachedForPage(catalog,owner,foreign,target,actualSource):
+                GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,owner,foreign,target,actualSource);
+            Assert.Equal(expectedPage,proof.Page.Id);
+            Assert.Equal(alias.Id,proof.Name.Id);
+            Assert.True(proof.UsesListPageScope);
+        }
+        else Assert.Equal("24",ProjectScopedSingleRelationTarget.Resolve(catalog,owner,foreign,target)?.Name.Id);
 
         var root=Path.Combine(Path.GetTempPath(),"metarill-global-list-page-label",Guid.NewGuid().ToString("N"));
         try
@@ -1090,19 +1121,69 @@ public sealed class NonRedundantGeneratedReadTests
             Assert.Contains("this.entity.customerName=item ? item.name",detail);
             var model=GenerationModel.Create(catalog,ns);
             Assert.Empty(GenerationCapabilityAudit.Collect(model));
-            AssertGlobalListPageLabel(model,serviceType,service,labelType,expectedPage,linkedLabel,accountScope);
-            if(alternatePage)
+            if(storedSource)AssertStoredListPageLabel(model,assembly,serviceType,service,linkedLabel,labelType);
+            else AssertGlobalListPageLabel(model,serviceType,service,labelType,expectedPage,linkedLabel,accountScope);
+            if(alternatePage||storedSource&&labelType=="decimal")
             {
                 var app=Path.Combine(root,"application");
                 var package=new ApplicationPackager().Create(catalog,app,ns,NonRedundantApplicationFixture.Root());
                 Assert.Equal(ApplicationPackageMode.FullApplication,package.Mode);
                 foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(app,operation);
             }
+            if(storedSource)
+            {
+                var overrideField=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId=="104"&&item.ConfigColumnId=="15");
+                var original=overrideField.Extra["controlDetail"];
+                overrideField.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"tableId":"3","nameField":"short_name"}""");
+                if(globalTarget)
+                    Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireCachedForPage(catalog,owner,foreign,target,actualSource));
+                else
+                    Assert.Throws<InvalidOperationException>(()=>ProjectScopedSingleRelationTarget.Resolve(catalog,owner,foreign,target));
+                overrideField.Extra["controlDetail"]=original;
+            }
             var field=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId==expectedPage&&item.ConfigColumnId==alias.Id);
             field.IsShow=field.IsEdit=0;
-            Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,owner,foreign,target,actualSource));
+            if(!storedSource)
+                Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,owner,foreign,target,actualSource));
+            else if(globalTarget)
+                Assert.Throws<InvalidOperationException>(()=>GlobalSingleRelationTarget.RequireCachedForPage(catalog,owner,foreign,target,actualSource));
+            else
+                Assert.Throws<InvalidOperationException>(()=>ProjectScopedSingleRelationTarget.Resolve(catalog,owner,foreign,target));
         }
         finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
+
+    private static void AssertStoredListPageLabel(GenerationModel model,Assembly assembly,Type serviceType,
+        string service,bool linkedLabel,string labelType)
+    {
+        var canonical=Assert.Single(RelationPropagationCompilation.DerivedBindings(model),binding=>binding.Foreign.Source.Id=="15");
+        Assert.Equal("name",canonical.Value.Source.ColumnName);
+        Assert.Equal("customer_name",canonical.Cache.Source.ColumnName);
+        var table=model.Tables.Single(item=>item.Source.Id=="1");
+        var defaultPage=table.Pages.Single(item=>item.Source.Id=="101");
+        Assert.Equal("name",Assert.Single(RelationCompilation.ForPage(model,defaultPage),item=>item.SourceColumn.Source.Id=="15")
+            .NameColumn.Source.ColumnName);
+        var catalog=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
+            assembly.GetType(model.Namespace+".Generated.GeneratedRelationMaintenance",true)!.GetProperty("Catalog")!.GetValue(null));
+        Assert.Contains("customer_name",catalog.MixedSourceColumns[table.Source.TableName]);
+        foreach(var id in new[]{"104","105"})
+        {
+            var page=table.Pages.Single(item=>item.Source.Id==id);
+            var candidate=Assert.Single(RelationCompilation.ForPage(model,page,forExcel:true),
+                item=>item.SourceColumn.Source.Id=="15");
+            Assert.Equal("short_name",candidate.NameColumn.Source.ColumnName);
+            Assert.Equal("201",candidate.TargetPage.Source.Id);
+            Assert.Contains("ImportRelation"+id+"_15Async",service);
+            Assert.Contains("Export"+id+"Async",service);
+            if(linkedLabel||labelType!="string")
+            {
+                const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Static;
+                var plan=Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                    serviceType.GetField("DerivedOptionsPlan"+id+"_15",flags)!.GetValue(null));
+                Assert.Equal(labelType,plan.OutputTypes["short_name"]);
+                Assert.Equal(labelType=="bool",plan.RequiresAccount);
+            }
+        }
     }
 
     /// <summary>实际选项、工作簿及两个业务页的读取计划必须同时保留目标发布范围。</summary>
