@@ -2044,6 +2044,19 @@ internal sealed class SharedExcelReadTransport:IDisposable
             // 独立数据层回归验证完整相关谓词；这里的已发布叶子通过生成的 ValidateParents 处理。
             return _=>true;
         }
+        if(sql.StartsWith("EXISTS (SELECT 1 FROM `cached_global`",StringComparison.Ordinal))
+        {
+            Assert.Equal("CachedGlobal",type.Name);
+            Assert.Contains("JOIN `lookup`",sql);
+            Assert.Contains("b.`id`=`a`.`id`",sql);
+            Assert.Contains("`status`",sql);
+            var terms=Regex.Matches(sql,@"`name`(?:\s+END)?\s*(LIKE|>=)\s*@([A-Za-z0-9_]+)");
+            Assert.True(terms.Count==1,"实时字典必须保留唯一联接条件。"+sql);
+            var term=terms[0];
+            var accepts=LookupFilter(term.Groups[1].Value,parameters[term.Groups[2].Value]);
+            var status=type.GetProperty("Status")!;
+            return row=>Convert.ToInt32(status.GetValue(row),CultureInfo.InvariantCulture)==1&&accepts(row);
+        }
         // 仅处理本测试明确声明的物理精确范围列，检查参数绑定和真实字段读值。
         const string exactPattern=@"^\x60scope_key\x60 IN \((@[A-Za-z0-9_]+(?:,@[A-Za-z0-9_]+)*)\)$";
         var exact=Regex.Match(sql,exactPattern);
@@ -2093,23 +2106,13 @@ internal sealed class SharedExcelReadTransport:IDisposable
         foreach(var match in matches)
         {
             var field=match.Groups[1].Value;var operation=match.Groups[2].Value;var expected=parameters[match.Groups[3].Value];
-            var property=type.GetProperty(GenerationModel.Pascal(field))??throw new InvalidOperationException("固定条件属性缺失。");
             if(field=="lookup_name")
             {
-                if(operation=="LIKE")
-                {
-                    Assert.Equal("共享%",Assert.IsType<string>(expected));
-                    tests.Add(row=>property.GetValue(row) is string name&&name.StartsWith("共享",StringComparison.Ordinal));
-                }
-                else
-                {
-                    Assert.Equal(">=",operation);
-                    Assert.Equal(1200m,Convert.ToDecimal(expected,CultureInfo.InvariantCulture));
-                    tests.Add(row=>property.GetValue(row) is decimal amount&&amount>=1200m);
-                }
+                tests.Add(LookupFilter(operation,expected));
                 Reads.Add("scope:"+field);
                 continue;
             }
+            var property=type.GetProperty(GenerationModel.Pascal(field))??throw new InvalidOperationException("固定条件属性缺失。");
             Assert.Equal(field=="amount"?">=":"=",operation);
             if(field=="code")Assert.Equal("e",Assert.IsType<string>(expected));
             else if(field=="dealer_id")Assert.Equal(Assert.IsType<long>(actor.DealerId).ToString(CultureInfo.InvariantCulture),
@@ -2120,6 +2123,20 @@ internal sealed class SharedExcelReadTransport:IDisposable
             Reads.Add("scope:"+field);
         }
         return row=>tests.All(test=>test(row));
+
+        // 只解释当前字典模型的两种合成阈值，避免测试替身吞掉未知条件。
+        Func<object,bool> LookupFilter(string operation,object? expected)
+        {
+            var lookup=type.GetProperty("LookupName")!;
+            if(operation=="LIKE")
+            {
+                Assert.Equal("共享%",Assert.IsType<string>(expected));
+                return row=>lookup.GetValue(row) is string name&&name.StartsWith("共享",StringComparison.Ordinal);
+            }
+            Assert.Equal(">=",operation);
+            Assert.Equal(1200m,Convert.ToDecimal(expected,CultureInfo.InvariantCulture));
+            return row=>lookup.GetValue(row) is decimal amount&&amount>=1200m;
+        }
     }
     /// <summary>只释放当前离线会话。</summary>
     public void Dispose()=>Session.Dispose();

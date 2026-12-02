@@ -660,15 +660,15 @@ public static class NonRedundantReads
         TableMetadata target,PageMetadata page,ColumnMetadata name,bool allowMissingSourcePages=false)
     {
         return CrossTableStorageColumns.MatchesDictionaryList(catalog,source,foreign,target,page,name,
-            allowMissingSourcePages,ProveProjectLabel);
+            allowMissingSourcePages,ProveProjectField);
 
         // 固定读取编译器核对实际联接、类型及非凭据终点，配置阶段只检查计划。
-        bool ProveProjectLabel()
+        bool ProveProjectField(ColumnMetadata field)
         {
             try
             {
-                var read=CompilePublishedScalarMatch(catalog,target.Id,page.Id,name.ColumnName);
-                return read.OutputTypes[name.ColumnName]==name.LogicalType;
+                var read=CompilePublishedScalarMatch(catalog,target.Id,page.Id,field.ColumnName);
+                return read.OutputTypes.TryGetValue(field.ColumnName,out var type)&&type==field.LogicalType;
             }
             catch(Exception error) when(error is ArgumentException or NotSupportedException or InvalidOperationException)
             {

@@ -166,7 +166,7 @@ internal static partial class ConfigurationCascadeRules
                 throw Conflict();
             var joined = list.Columns.Any(IsJoinColumn);
             var global = GlobalCrossTableTarget.Declared(list.Table);
-            var projectDerived = !global && list.Table.IsRongyu == 0 && IsJoinColumn(list.Display);
+            var derivedDictionary = list.Table.IsRongyu == 0 && joined;
             var filters = new Dictionary<string, object?> { ["yz_project_id"] = project };
             var catalog = new MetadataCatalog
             {
@@ -177,7 +177,7 @@ internal static partial class ConfigurationCascadeRules
                 ConfigColumns = joined
                     ? (await store.ReadForUpdateAsync("config_column", filters, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList()
                     : [..list.Columns],
-                YzAdminTypes = global || projectDerived
+                YzAdminTypes = global || derivedDictionary
                     ? (await store.ReadForUpdateAsync("yz_admin_type", filters, token)).Select(MetadataRepository.DecodeRow<AdminTypeMetadata>).ToList()
                     : []
             };
@@ -201,7 +201,7 @@ internal static partial class ConfigurationCascadeRules
             }
             filters.Remove("config_table_id");
             // 实时联接按中间页的实际控件覆盖解析，锁读同项目的页面字段。
-            if (projectDerived)
+            if (derivedDictionary)
                 catalog.ConfigPageColumns = (await store.ReadForUpdateAsync("config_page_column", filters, token))
                     .Select(MetadataRepository.DecodeRow<PageColumnMetadata>).ToList();
             else foreach (var columnId in new[] { name.Id, column.Id, parent?.Id ?? "" }.Where(id => id.Length > 0).Distinct(StringComparer.Ordinal))
@@ -212,7 +212,7 @@ internal static partial class ConfigurationCascadeRules
             }
             column.LinkConfigTableId = target.Id;
             // 首次保存时，稀疏层在同一锁读目录中也需看到已核对的关联，实际持久化仍在完整证明之后。
-            if (projectDerived && catalog.ConfigColumns.SingleOrDefault(field => field.Id == column.Id && field.ConfigTableId == owner.Id) is { } pending)
+            if (derivedDictionary && catalog.ConfigColumns.SingleOrDefault(field => field.Id == column.Id && field.ConfigTableId == owner.Id) is { } pending)
                 pending.LinkConfigTableId = target.Id;
             var page = CrossTableStorageColumns.DictionaryListPage(catalog, target, name, level.ParentField);
             if (page is null || !NonRedundantReads.MatchesCrossTableDictionaryList(catalog, owner, column, target, page, name, allowMissingSourcePages: true))

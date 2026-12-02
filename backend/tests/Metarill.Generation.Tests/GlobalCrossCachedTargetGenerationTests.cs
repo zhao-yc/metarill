@@ -40,9 +40,18 @@ public sealed class GlobalCrossCachedTargetGenerationTests
     [InlineData(0,false)]
     [InlineData(1,true)]
     public Task Shared_global_dictionary_list_keeps_the_published_cache_filter(int mode,bool shared)=>
-        VerifySharedDictionary(mode,shared,derived:false,cachedFilter:true);
+        VerifySharedDictionary(mode,shared,derived:false,nameFilter:true);
 
-    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived,bool projectScoped=false,bool cachedFilter=false)
+    /// <summary>非冗余字典的实时联接筛选在级联、下拉和 Excel 一起按实际发布页执行。</summary>
+    [Theory]
+    [InlineData(0,false,false)]
+    [InlineData(1,true,false)]
+    [InlineData(0,false,true)]
+    [InlineData(1,true,true)]
+    public Task Shared_derived_dictionary_list_keeps_the_published_join_filter(int mode,bool shared,bool projectScoped)=>
+        VerifySharedDictionary(mode,shared,derived:true,projectScoped:projectScoped,nameFilter:true);
+
+    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived,bool projectScoped=false,bool nameFilter=false)
     {
         const string ns="Example.SharedGlobalDictionary";
         var catalog=shared?GlobalCrossCachedTargetFixture.CreateShared(mode,"string","int64",shorter:false):
@@ -67,11 +76,11 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             catalog.ConfigColumns.Single(column=>column.Id=="205").LogicalType="decimal";
         }
         var fixedFilter=shared?"lookup_name >= 1200":"lookup_name LIKE '共享%'";
-        if(cachedFilter)catalog.ConfigPages.Single(page=>page.Id=="10").WhereSql+=" AND "+fixedFilter;
+        if(nameFilter)catalog.ConfigPages.Single(page=>page.Id=="10").WhereSql+=" AND "+fixedFilter;
         var list=new ColumnMetadata { Id="340",ConfigTableId="3",YzProjectId="100",ColumnName=levelField,LogicalType="string",
             Name="共享字典下拉",ControlKind="List",LinkConfigTableId="1",
             ControlDetail=JsonSerializer.Serialize(new {tableId="1",table="cached_global",pageId="10",nameField="lookup_name",
-                whereSql=cachedFilter?fixedFilter:"status=1"}) };
+                whereSql=nameFilter?fixedFilter:"status=1"}) };
         catalog.ConfigColumns.Add(list);
         catalog.ConfigPageColumns.Add(new(){Id="30_340",ConfigPageId="30",ConfigColumnId=list.Id,YzProjectId="100",IsShow=1,IsEdit=1});
 
@@ -109,10 +118,10 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 runtime.Add("CrossOtherA",new Dictionary<string,object?> { ["Id"]=11L,["Name"]="国甲",["YzProjectId"]=100L,["Status"]=1 });
             }
             runtime.Add("CachedGlobal",row);
-            runtime.Add("CachedGlobal",new Dictionary<string,object?>(row) { ["Id"]=91L,["Status"]=cachedFilter?1:0,
-                ["LookupName"]=cachedFilter?(shared?0m:"不匹配名称"):raw });
+            runtime.Add("CachedGlobal",new Dictionary<string,object?>(row) { ["Id"]=91L,["Status"]=nameFilter?1:0,
+                ["LookupName"]=nameFilter?(shared?0m:"不匹配名称"):raw });
             long? selectedId=null;
-            if(derived||cachedFilter)runtime.Transport.QueryRows=ReadDictionary;
+            if(derived||nameFilter)runtime.Transport.QueryRows=ReadDictionary;
             var candidate=await runtime.CrossOptions("334",new CascadeTreeOptionsRequest { LevelKey=role,
                 SelectedPath=JsonSerializer.SerializeToElement(shared?new Dictionary<string,string> { ["countryId"]="11" }:new()) });
             var expected=MultiValueLabel.Text(label.LogicalType,raw);
@@ -153,10 +162,11 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 else Assert.DoesNotContain("`yz_project_id`",sql);
                 if(derived)Assert.Contains("JOIN `lookup`",sql);
                 Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()=="1");
-                if(cachedFilter)
+                if(nameFilter)
                 {
                     var op=shared?">=":"LIKE";
-                    Assert.Single(System.Text.RegularExpressions.Regex.Matches(sql,$@"`lookup_name`\s*{op}\s*@").Cast<System.Text.RegularExpressions.Match>());
+                    var field=derived?"name":"lookup_name";
+                    Assert.Single(System.Text.RegularExpressions.Regex.Matches(sql,$@"`{field}`(?:\s+END)?\s*{op}\s*@").Cast<System.Text.RegularExpressions.Match>());
                     Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()==(shared?"1200":"共享%"));
                 }
                 if(selectedId.HasValue)Assert.Contains(parameters.Cast<DbParameter>(),parameter=>Equals(selectedId.Value,parameter.Value));

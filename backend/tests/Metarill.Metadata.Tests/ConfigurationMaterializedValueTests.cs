@@ -333,8 +333,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(0,"string",false,false,true,false,true)]
     [InlineData(1,"decimal",false,true,true,false,true)]
     [InlineData(1,"decimal",false,true,true,true,false,true)]
+    [InlineData(0,"decimal",false,true,true,true,true,true)]
+    [InlineData(1,"decimal",false,true,true,false,true,true)]
     public async Task Cascade_list_configuration_resolves_the_stored_label_source(int redundant,string kind,bool viaPage,bool repeatFilter=false,
-        bool storedLabel=true,bool global=false,bool derived=false,bool cachedFilter=false)
+        bool storedLabel=true,bool global=false,bool derived=false,bool nameFilter=false)
     {
         using var f=new Fixture();
         AddCascadeRootDictionary(f);
@@ -378,10 +380,10 @@ public sealed partial class ConfigurationMaterializedValueTests
                         ("column_name","yz_project_id"),("logical_type","int64")));
         }
         var detail="""{"tableId":"11","pageId":"32","nameField":"lookup_caption"}""";
-        var conditionField=cachedFilter?"lookup_caption":global||derived?"status":"lookup_active";
+        var conditionField=nameFilter?"lookup_caption":global||derived?"status":"lookup_active";
         if(repeatFilter)
         {
-            if(!cachedFilter)
+            if(!nameFilter)
             {
                 f.Add("config_column",Row(("id",66L),("yz_project_id",1L),("config_table_id",12L),("column_name","active"),("logical_type","int32")));
                 var filter=Row(("id",67L),("yz_project_id",1L),("config_table_id",11L),("column_name",conditionField),

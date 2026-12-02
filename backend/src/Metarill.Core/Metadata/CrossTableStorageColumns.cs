@@ -43,7 +43,7 @@ public static class CrossTableStorageColumns
     /// <summary>下拉和级联共用同一发布字典页，名称和重复的固定条件均须通过实际存储证明。</summary>
     public static bool MatchesDictionaryList(MetadataCatalog catalog,TableMetadata source,ColumnMetadata column,
         TableMetadata target,PageMetadata targetPage,ColumnMetadata name,bool allowMissingSourcePages=false,
-        Func<bool>? proveProjectLabel=null)
+        Func<ColumnMetadata,bool>? proveProjectField=null)
     {
         var global=GlobalCrossTableTarget.Declared(target);
         if(column.ControlKind!="List"||column.LinkConfigTableId!=target.Id||column.ConfigTableId!=source.Id||
@@ -68,7 +68,7 @@ public static class CrossTableStorageColumns
             if(target.IsRongyu!=0||name.ControlKind is not("" or "Text" or "TextArea")||
                 storage.Kind(name)!=MetadataFieldStorage.Join||!Enabled(name,"isJoinColumn")||
                 !catalog.YzAdminTypes.Any(admin=>admin.Id==targetPage.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
-                proveProjectLabel?.Invoke()!=true)return false;
+                proveProjectField?.Invoke(name)!=true)return false;
         }
         else if(Enabled(name,"isJoinColumn")&&!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name))return false;
         // 原工作台将已验证的关联表名一并保存。相同表名是映射，不能指向另一张表。
@@ -80,7 +80,7 @@ public static class CrossTableStorageColumns
         var uniquePage=catalog.ConfigPages.Count(page=>page.ConfigTableId==target.Id)==1;
         Dictionary<string,ColumnMetadata>? targetFields=null;
         HashSet<string>? publishedTerms=null;
-        IReadOnlySet<string>? publishedCaches=null;
+        IReadOnlySet<string>? publishedJoins=null;
         if(!Matches(column.ControlDetail,requireName:true))return false;
         // 配置阶段可以先保存字段；生成和运行时仍要求实际来源页。
         if(sourcePages.Length==0)
@@ -95,7 +95,7 @@ public static class CrossTableStorageColumns
 
         bool UsesPage(string linked)=>linked==targetPage.Id||string.IsNullOrWhiteSpace(linked)&&uniquePage;
 
-        // 普通下拉和级联都执行实际目标页。只接受原页已执行的物理常量项，避免把控制专属约束漏掉。
+        // 只有已经由实际目标页执行的常量项才能合并，联接字段还须验证该页的真实终点。
         bool RepeatsPublishedConditions(string where)
         {
             if(string.IsNullOrWhiteSpace(where))return true;
@@ -104,16 +104,20 @@ public static class CrossTableStorageColumns
             try
             {
                 var plan=FixedConditionPlan.Compile(where,targetFields.Keys);
-                if(plan.Variables.Count>0||plan.Fields.Any(field=>
-                {
-                    var column=targetFields[field];
-                    return !storage.IsPhysical(column)||Enabled(column,"isJoinColumn")&&
-                        !(publishedCaches??=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,targetPage)).Contains(field)||
-                        ArrayFieldControl.UsesJsonArray(column.LogicalType,column.ControlKind)||ExactDataManageValues.IsSensitiveField(field);
-                }))return false;
+                if(plan.Variables.Count>0)return false;
                 publishedTerms??=FixedConditionPlan.Compile(targetPage.WhereSql,targetFields.Keys).Terms
                     .Select(term=>term.ToDefinition()).ToHashSet(StringComparer.Ordinal);
-                return plan.Terms.All(term=>publishedTerms.Contains(term.ToDefinition()));
+                if(!plan.Terms.All(term=>publishedTerms.Contains(term.ToDefinition())))return false;
+                return plan.Fields.All(field=>
+                {
+                    var column=targetFields[field];
+                    if(ArrayFieldControl.UsesJsonArray(column.LogicalType,column.ControlKind)||ExactDataManageValues.IsSensitiveField(field))return false;
+                    if(storage.IsPhysical(column)&&!Enabled(column,"isJoinColumn"))return true;
+                    publishedJoins??=target.IsRongyu==1?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,targetPage):
+                        global?GlobalCrossTableTarget.PageJoinedConditionFields(catalog,target,targetPage):
+                            ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,target,targetPage);
+                    return publishedJoins.Contains(field)&&(target.IsRongyu==1||global||proveProjectField?.Invoke(column)==true);
+                });
             }
             catch(ArgumentException){return false;}
         }
