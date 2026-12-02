@@ -421,10 +421,16 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             }
             // 普通保存只校验；不能复活已软删映射，也不能把其它列自动加入现有页面。
             if(!createMissing)continue;
-            foreach(var column in columnsToCreate)
+            var configured=existing.Select(field=>SqlRowStore.Id(field,"config_column_id")).ToHashSet();
+            var missing=columnsToCreate.Where(column=>!configured.Contains(SqlRowStore.Id(column))).ToArray();
+            var show=newColumnId is null||pages.Count<=2;
+            // 一次创建全字段时，以该页即将公开的完整投影自检原字典引用。
+            if(newColumnId is null)
+                await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store,project,SqlRowStore.Id(page),
+                    missing.Select(column=>SqlRowStore.Id(column)).ToHashSet(),cancellationToken);
+            foreach(var column in missing)
             {
-                if(existing.Any(f=>SqlRowStore.Text(f,"config_column_id")==SqlRowStore.Text(column,"id")))continue;
-                var fieldId=ids.NextId();var values=ConfigurationPageFieldDefaults.BuildPageField(fieldId,page,column,project,newColumnId is null||pages.Count<=2);
+                var fieldId=ids.NextId();var values=ConfigurationPageFieldDefaults.BuildPageField(fieldId,page,column,project,show);
                 await store.InsertAsync("config_page_column",values,cancellationToken);
                 created.Add(fieldId);
             }

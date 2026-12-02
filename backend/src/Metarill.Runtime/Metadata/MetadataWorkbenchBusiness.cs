@@ -90,15 +90,25 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
             var fields = scope.Fields.ToDictionary(row => SqlRowStore.Id(row));
             var groups = ReadLayout(scope.Page).Groups.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
             var actor = authorization.RequireAdministrator();
+            var publishing = new HashSet<long>();
+            var hiding = new HashSet<long>();
             foreach (var patch in patches)
             {
                 if (!fields.TryGetValue(patch.Id, out var field)) throw new InvalidOperationException("不能跨页面或项目批量修改字段。");
                 if (patch.Values.TryGetValue("detail_group_key", out var key) && key is string text && text.Length > 0 && !groups.Contains(text)) throw new InvalidOperationException("字段引用了不存在的布局标签。");
-                if (ConfigurationSelectionRules.PublishesDisplay(field) &&
-                    !ConfigurationSelectionRules.PublishesDisplay(field, patch.Values))
+                var wasVisible = ConfigurationSelectionRules.PublishesDisplay(field);
+                var willBeVisible = ConfigurationSelectionRules.PublishesDisplay(field, patch.Values);
+                var column = SqlRowStore.Id(field, "config_column_id");
+                if (wasVisible && !willBeVisible)
+                {
+                    hiding.Add(column);
                     await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, SqlRowStore.Id(scope.Project), pageId,
-                        SqlRowStore.Id(field, "config_column_id"), cancellationToken);
+                        column, cancellationToken);
+                }
+                if (!wasVisible && willBeVisible) publishing.Add(column);
             }
+            await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, SqlRowStore.Id(scope.Project), pageId,
+                publishing, cancellationToken, hiding);
             foreach (var patch in patches) await store.UpdateAsync("config_page_column", patch.Id, Audit(patch.Values.ToDictionary(pair => pair.Key, pair => pair.Value), actor), cancellationToken);
             var next = await ReadPageScopeAsync(pageId, cancellationToken);
             return new MetadataRowsSnapshot(FieldRows(next), PageRevision(next));

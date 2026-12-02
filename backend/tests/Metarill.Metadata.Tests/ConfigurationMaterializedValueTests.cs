@@ -2983,6 +2983,122 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>增加另一个完整字典投影时保护已工作的级联，批量公布名称和父键应按最终结果检查。</summary>
+    [Theory]
+    [InlineData("web_page")]
+    [InlineData("mcp_page")]
+    [InlineData("web_field")]
+    [InlineData("mcp_field")]
+    [InlineData("mcp_create")]
+    [InlineData("workbench")]
+    [InlineData("copy_page")]
+    [InlineData("table_page")]
+    public async Task Cascade_page_guard_prevents_a_second_published_dictionary(string entry)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        var cascade = f.Get("config_column", 20);
+        cascade["control_kind"] = "CascadeTree";
+        cascade["column_name"] = "chosen_id";
+        cascade["control_detail"] = """{"levels":[{"table":"department","columnPrefix":"outer"},{"table":"country","columnPrefix":"chosen","parentField":"region_id"}]}""";
+        f.Get("config_column", 21)["control_kind"] = "Text";
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "region_id"), ("logical_type", "int64")));
+        AddSelectionProjection(f, 72, 32, 63);
+        f.Get("config_table", 11)["name"] = "国家字典";
+        f.Get("config_table", 11)["yz_admin_type_id"] = 90L;
+        f.Get("config_page", 32)["name"] = "原国家字典";
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        var activatePage = entry is "web_page" or "mcp_page";
+        f.Add("config_page", Row(("id", 34L), ("config_table_id", 11L), ("yz_project_id", 1L), ("yz_admin_type_id", 90L),
+            ("where_sql", activatePage ? "region_id=@parentId" : ""), ("exact_data_manage_match_field", null)));
+        AddSelectionProjection(f, 73, 34, 63);
+        if (entry != "mcp_create")
+        {
+            AddSelectionProjection(f, 74, 34, 62);
+            f.Get("config_page_column", 74)["is_in_grid"] = activatePage ? 1 : 0;
+            f.Get("config_page_column", 74)["is_in_edit"] = 0;
+        }
+        if (entry == "workbench")
+        {
+            f.Get("config_page_column", 73)["is_in_grid"] = 0;
+            f.Get("config_page_column", 73)["is_in_edit"] = 0;
+        }
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var pageMcp = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var fieldMcp = new McpPageColumnConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var actions = new ConfigurationActionsBusiness(f.Store, f.Registry, new MetadataRepository(f.Store, f.Registry),
+            f.Authorization, f.Ids, f.Observer);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Save);
+        Assert.Contains("级联候选页 32", error.Message);
+        Assert.Contains("会造成多个候选页", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        if (entry == "workbench")
+        {
+            // 只开放父字段还不能成为候选，正常的部分配置可以保存。
+            var fields = await workbench.PageFieldsAsync("34");
+            await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[] { new { id = "73", isInGrid = 1 } }),
+                fields.Revision);
+            Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page_column", 73), "is_in_grid"));
+        }
+        // 同一字典允许有其他管理入口，撤去级联引用后备用页面可以公开这些字段。
+        f.Get("config_column", 20)["control_kind"] = "Text";
+        await Save();
+
+        async Task Save()
+        {
+            var display = JsonSerializer.SerializeToElement(new { isInGrid = 1 });
+            switch (entry)
+            {
+                case "mcp_page":
+                    await pageMcp.UpdateAsync("34", JsonSerializer.SerializeToElement(new { whereSql = "" }), default);
+                    break;
+                case "mcp_field":
+                    await fieldMcp.UpdateAsync("74", display, default);
+                    break;
+                case "mcp_create":
+                    await fieldMcp.CreateAsync("34", "62", "字典名", display, default);
+                    break;
+                case "workbench":
+                    var fields = await workbench.PageFieldsAsync("34");
+                    await workbench.SavePageFieldsAsync(
+                        JsonSerializer.SerializeToElement(new[] { new { id = "73", isInGrid = 1 }, new { id = "74", isInGrid = 1 } }),
+                        fields.Revision);
+                    break;
+                case "copy_page":
+                    await actions.CopyPageAsync("32");
+                    break;
+                case "table_page":
+                    await actions.CreatePageAsync("11");
+                    break;
+                default:
+                    var table = activatePage ? "config_page" : "config_page_column";
+                    var tableId = activatePage ? "6191173858623488" : "6218035521716224";
+                    var id = activatePage ? 34L : 74L;
+                    var pageId = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == tableId).Id;
+                    var patch = new Dictionary<string, object?> { [activatePage ? "where_sql" : "is_in_grid"] = activatePage ? "" : 1 };
+                    await f.Session.InTransactionAsync(async () =>
+                    {
+                        var original = f.Get(table, id);
+                        var after = new Dictionary<string, object?>(original);
+                        foreach (var (key, value) in patch) after[key] = value;
+                        await guard.BeforeWriteAsync(new(pageId, table, RecordMutationOperation.Update, id,
+                            f.Authorization.RequireAdministrator(), original, after, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                        Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+                        await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+                        return true;
+                    });
+                    break;
+            }
+        }
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

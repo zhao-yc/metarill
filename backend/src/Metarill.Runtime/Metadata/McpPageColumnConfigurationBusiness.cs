@@ -49,6 +49,9 @@ public sealed class McpPageColumnConfigurationBusiness(SqlRowStore store, HttpRu
             values["config_column_id"] = targetColumn;
             values["config_column_name"] = SqlRowStore.Text(column, "name");
             ConfigurationMaterializedValues.PageColumn(values, column);
+            var validation = new RecordMutationValidation(Page, Table, RecordMutationOperation.Create, id, actor,
+                new Dictionary<string, object?>(), Scope(values), values.Keys.ToHashSet(StringComparer.Ordinal), store.Session.CurrentTransaction!);
+            foreach (var guard in guards) await guard.BeforeWriteAsync(validation, token);
             Audit(values, actor, creating: true);
             await store.InsertAsync(Table, values, token);
             await NotifyAsync(id, actor, values, RecordMutationOperation.Create, token);

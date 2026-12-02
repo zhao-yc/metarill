@@ -13,7 +13,10 @@ internal static partial class ConfigurationCascadeRules
     internal static Task RequireUnchangedDictionaryPageScopeAsync(SqlRowStore store, long project, long pageId,
         IReadOnlyDictionary<string, object?> original, IReadOnlyDictionary<string, object?> current, CancellationToken token)
     {
-        if (!IsDictionaryPage(original)) return Task.CompletedTask;
+        if (!IsDictionaryPage(original))
+            return IsDictionaryPage(current)
+                ? RequireSafeDictionaryTransitionAsync(store, project, pageId, token, activatingPage: true)
+                : Task.CompletedTask;
         var parent = HasParentScope(current);
         if (HasExactRange(current) || parent == true) return RequireUnusedDictionaryPageAsync(store, project, pageId, token);
         var before = SqlRowStore.Text(original, "where_sql");
@@ -93,14 +96,30 @@ internal static partial class ConfigurationCascadeRules
     }
 
     /// <summary>保护当前级联所需的唯一字典页及其读出字段，同次删除的页面覆盖不参与。</summary>
-    internal static async Task RequireUnusedDictionaryPageAsync(SqlRowStore store, long project, long pageId,
-        CancellationToken token, long? removedColumnId = null, bool deletingPage = false)
+    internal static Task RequireUnusedDictionaryPageAsync(SqlRowStore store, long project, long pageId,
+        CancellationToken token, long? removedColumnId = null, bool deletingPage = false) =>
+        RequireSafeDictionaryTransitionAsync(store, project, pageId, token, removedColumnId, deletingPage);
+
+    /// <summary>以保存后的整组可读字段核对级联资格，避免多列同时开放绕过唯一候选检查。</summary>
+    internal static Task RequireUniqueDictionaryProjectionAsync(SqlRowStore store, long project, long pageId,
+        IReadOnlySet<long> publishing, CancellationToken token, IReadOnlySet<long>? hiding = null) =>
+        publishing.Count == 0 ? Task.CompletedTask :
+            RequireSafeDictionaryTransitionAsync(store, project, pageId, token, publishing: publishing, hiding: hiding);
+
+    /// <summary>锁定当前字典投影，保护之前能唯一解析的候选。旧歧义仍允许逐步修复。</summary>
+    private static async Task RequireSafeDictionaryTransitionAsync(SqlRowStore store, long project, long pageId,
+        CancellationToken token, long? removedColumnId = null, bool deletingPage = false,
+        bool activatingPage = false, IReadOnlySet<long>? publishing = null, IReadOnlySet<long>? hiding = null)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var pages = await store.ReadForUpdateAsync("config_page", scope, token);
         var page = pages.SingleOrDefault(row => SqlRowStore.Id(row) == pageId);
-        if (page is null || !IsDictionaryPage(page)) return;
+        if (page is null || !activatingPage && !IsDictionaryPage(page)) return;
         var tableId = SqlRowStore.Id(page, "config_table_id");
+        var introducingCandidate = activatingPage || publishing is not null;
+        var candidates = pages.Where(row => SqlRowStore.Id(row, "config_table_id") == tableId && IsDictionaryPage(row))
+            .Select(row => SqlRowStore.Id(row)).ToArray();
+        if (introducingCandidate && candidates.All(candidate => candidate == pageId)) return;
         var tables = await store.ReadForUpdateAsync("config_table", scope, token);
         var targetRow = tables.SingleOrDefault(row => SqlRowStore.Id(row) == tableId);
         if (targetRow is null) return;
@@ -109,33 +128,34 @@ internal static partial class ConfigurationCascadeRules
         var target = MetadataRepository.DecodeRow<TableMetadata>(targetRow);
         if (target.IsFunctionTable == 1) return;
 
-        var candidates = pages.Where(row => SqlRowStore.Id(row, "config_table_id") == tableId && IsDictionaryPage(row))
-            .Select(row => SqlRowStore.Id(row)).ToArray();
+        var projectionPages = activatingPage ? candidates.Append(pageId).ToArray() : candidates;
         var columns = new Dictionary<string, ColumnMetadata>(StringComparer.Ordinal);
         foreach (var column in await ConfigurationPageQueryRules.ReadColumnsAsync(store, project, tableId, target, token))
             columns.Add(column.ColumnName, column);
-        var projected = candidates.ToDictionary(id => id, _ => new HashSet<string>(StringComparer.Ordinal));
-        foreach (var batch in candidates.Chunk(1000))
+        var projected = projectionPages.ToDictionary(id => id, _ => new HashSet<string>(StringComparer.Ordinal));
+        foreach (var batch in projectionPages.Chunk(1000))
         {
             var mappings = await store.ReadForUpdateByIdsAsync("config_page_column", "config_page_id", batch, scope, token);
             foreach (var mapping in mappings.Where(mapping => ConfigurationSelectionRules.PublishesDisplay(mapping)))
                 projected[SqlRowStore.Id(mapping, "config_page_id")].Add(SqlRowStore.Text(mapping, "config_column_id"));
         }
+        var effectiveProjection = new HashSet<string>(projected[pageId], StringComparer.Ordinal);
+        if (hiding is not null) effectiveProjection.ExceptWith(hiding.Select(id => id.ToString(CultureInfo.InvariantCulture)));
+        if (publishing is not null) effectiveProjection.UnionWith(publishing.Select(id => id.ToString(CultureInfo.InvariantCulture)));
         var deletedPages = deletingPage ? new HashSet<long> { pageId } : null;
         var survivingOwners = pages.Where(row => deletedPages?.Contains(SqlRowStore.Id(row)) != true)
             .Select(row => SqlRowStore.Text(row, "config_table_id")).ToHashSet(StringComparer.Ordinal);
         var removed = removedColumnId is { } removedId
             ? columns.Values.SingleOrDefault(column => column.Id == removedId.ToString(CultureInfo.InvariantCulture)) : null;
         if (removedColumnId is not null && (removed is null || removed.ColumnName == "id" || !projected[pageId].Contains(removed.Id))) return;
-        var subject = $"级联候选页 {pageId}（{tableName}）";
         await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
-            (source, overlay) => Task.FromResult(survivingOwners.Contains(source.ConfigTableId) &&
-                NeedsDictionaryPage(overlay ?? source.ControlDetail, source) ? subject : null), token,
+            (source, overlay) => Task.FromResult(survivingOwners.Contains(source.ConfigTableId)
+                ? Conflict(overlay ?? source.ControlDetail, source) : null), token,
             deletedPages: deletedPages, requireActivePageOwner: true);
 
-        bool NeedsDictionaryPage(string detail, ColumnMetadata source)
+        string? Conflict(string detail, ColumnMetadata source)
         {
-            if (ReadTargetNodes(detail, source) is not { } parsed) return false;
+            if (ReadTargetNodes(detail, source) is not { } parsed) return null;
             for (var index = 0; index < parsed.Nodes.Length; index++)
             {
                 var node = parsed.Nodes[index];
@@ -143,12 +163,23 @@ internal static partial class ConfigurationCascadeRules
                 var name = StringValue(node, "nameField");
                 if (string.IsNullOrWhiteSpace(name)) name = "name";
                 var parent = !parsed.CrossTable || index > 0 ? StringValue(node, "parentField") : null;
+                if (introducingCandidate)
+                {
+                    if (!ReadsColumn(effectiveProjection, name) || !ReadsColumn(effectiveProjection, parent) ||
+                        !activatingPage && ReadsColumn(projected[pageId], name) && ReadsColumn(projected[pageId], parent)) continue;
+                    var originals = candidates.Where(candidate => candidate != pageId &&
+                        ReadsColumn(projected[candidate], name) && ReadsColumn(projected[candidate], parent)).Take(2).ToArray();
+                    if (originals is [var existing])
+                        return $"级联候选页 {existing}（{tableName}），页面 {pageId} 会造成多个候选页";
+                    continue;
+                }
                 if (!ReadsColumn(projected[pageId], name) || !ReadsColumn(projected[pageId], parent)) continue;
                 var unique = candidates.All(candidate => candidate == pageId ||
                     !ReadsColumn(projected[candidate], name) || !ReadsColumn(projected[candidate], parent));
-                if (unique && (removed is null || RemovesRequiredProjection(node, removed, name, parent))) return true;
+                if (unique && (removed is null || RemovesRequiredProjection(node, removed, name, parent)))
+                    return $"级联候选页 {pageId}（{tableName}）";
             }
-            return false;
+            return null;
         }
 
         bool ReadsColumn(HashSet<string> fields, string? name) =>

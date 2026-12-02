@@ -55,7 +55,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return ValidateCustomButtonAsync(validation, cancellationToken);
         if (validation.TableName == "config_page_column" &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6218035521716224") &&
-            (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
+            (validation.Operation is RecordMutationOperation.Create or RecordMutationOperation.Copy or RecordMutationOperation.Delete ||
+                validation.Operation == RecordMutationOperation.Update &&
                 validation.SubmittedFields.Any(key => key is "is_in_grid" or "is_in_edit" or "config_page_id" or "config_column_id")))
             return ValidateReferencedProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
@@ -202,23 +203,30 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         else await ConfigurationCascadeRules.RequireUnusedDictionaryPageAsync(store, project, validation.RecordId, token, deletingPage: true);
     }
 
-    /// <summary>普通页级字段保存与删除从同事务快照判断原回执字段是否仍可读。</summary>
-    private Task ValidateReferencedProjectionAsync(RecordMutationValidation validation, CancellationToken token)
+    /// <summary>从事务快照核对映射的可读性变化，保护原回执和唯一字典候选。</summary>
+    private async Task ValidateReferencedProjectionAsync(RecordMutationValidation validation, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
+        var updatesOriginal = validation.Operation is RecordMutationOperation.Update or RecordMutationOperation.Delete;
         if (!ReferenceEquals(validation.Transaction, store.Session.CurrentTransaction) ||
             new[] { "config_page_id", "config_column_id", "is_in_grid", "is_in_edit" }.Any(key =>
-                !original.ContainsKey(key) || !current.ContainsKey(key)))
+                !current.ContainsKey(key) || updatesOriginal && !original.ContainsKey(key)))
             throw new InvalidOperationException("缺少同事务的页面字段可读快照，请重新生成平台服务。");
-        if (!ConfigurationSelectionRules.PublishesDisplay(original)) return Task.CompletedTask;
+        var wasVisible = updatesOriginal && ConfigurationSelectionRules.PublishesDisplay(original);
+        var willBeVisible = validation.Operation != RecordMutationOperation.Delete && ConfigurationSelectionRules.PublishesDisplay(current);
         var pageId = SqlRowStore.Id(original, "config_page_id");
         var columnId = SqlRowStore.Id(original, "config_column_id");
-        if (validation.Operation == RecordMutationOperation.Update && ConfigurationSelectionRules.PublishesDisplay(current) &&
-            SqlRowStore.Id(current, "config_page_id") == pageId && SqlRowStore.Id(current, "config_column_id") == columnId)
-            return Task.CompletedTask;
-        return ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store,
-            long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), pageId, columnId, token);
+        var nextPageId = SqlRowStore.Id(current, "config_page_id");
+        var nextColumnId = SqlRowStore.Id(current, "config_column_id");
+        if (wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId) return;
+        var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
+        if (wasVisible)
+            await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, project, pageId, columnId, token);
+        if (willBeVisible)
+            await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, project, nextPageId,
+                new HashSet<long> { nextColumnId }, token,
+                hiding: wasVisible && pageId == nextPageId ? new HashSet<long> { columnId } : null);
     }
 
     /// <summary>表字段失效前核对控件和页面查询，复用同一锁定的原值。</summary>
