@@ -1,44 +1,51 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
 using Metarill.Data.Queries;
+using Metarill.Data.Relations;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
 
 internal static partial class ConfigurationCascadeRules
 {
-    /// <summary>保护候选资格以及原下拉和级联正在共用的发布条件。</summary>
-    internal static Task RequireUnchangedDictionaryPageScopeAsync(SqlRowStore store, long project, long pageId,
+    /// <summary>保护唯一候选、原下拉共用条件和自树已发布的账号归属。</summary>
+    internal static async Task RequireUnchangedDictionaryPageScopeAsync(SqlRowStore store, long project, long pageId,
         IReadOnlyDictionary<string, object?> original, IReadOnlyDictionary<string, object?> current, CancellationToken token)
     {
-        if (!IsDictionaryPage(original))
-            return IsDictionaryPage(current)
-                ? RequireSafeDictionaryTransitionAsync(store, project, pageId, token, activatingPage: true)
-                : Task.CompletedTask;
+        var wasDictionary = IsDictionaryPage(original);
         var parent = HasParentScope(current);
-        if (HasExactRange(current) || parent == true) return RequireUnusedDictionaryPageAsync(store, project, pageId, token);
+        var isDictionary = !HasExactRange(current) && parent is false;
+        if (!wasDictionary && isDictionary)
+            await RequireSafeDictionaryTransitionAsync(store, project, pageId, token, activatingPage: true);
+        if (wasDictionary && (HasExactRange(current) || parent is true))
+            await RequireUnusedDictionaryPageAsync(store, project, pageId, token);
         var before = SqlRowStore.Text(original, "where_sql");
         var after = SqlRowStore.Text(current, "where_sql");
-        // 普通表达式校验继续报告语法错误，无条件旧页没有可失效的重复条件。
-        return parent is null || string.IsNullOrWhiteSpace(before) || before == after
-            ? Task.CompletedTask : RequireSharedListConditionsAsync(store, project, pageId, after, token);
+        if (parent is null || before == after) return;
+        var checkList = wasDictionary && isDictionary && !string.IsNullOrWhiteSpace(before);
+        var checkTree = HasAccountScope(before) || HasAccountScope(after);
+        if (checkList || checkTree)
+            await RequirePublishedConditionsAsync(store, project, pageId, after, checkList, checkTree, token);
     }
 
-    /// <summary>在配置写入前用同一锁读目录比较新旧发布证明，只保护实际共用且此前有效的下拉。</summary>
-    private static async Task RequireSharedListConditionsAsync(SqlRowStore store, long project, long pageId,
-        string condition, CancellationToken token)
+    /// <summary>在配置写入前用同一锁读目录比较新旧发布证明。</summary>
+    private static async Task RequirePublishedConditionsAsync(SqlRowStore store, long project, long pageId,
+        string condition, bool checkList, bool checkTree, CancellationToken token)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var row = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>(scope)
             { ["id"] = pageId }, token)).SingleOrDefault();
         if (row is null) return;
         var targetId = SqlRowStore.Id(row, "config_table_id");
-        var lists = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(scope)
-            { ["control_kind"] = "List", ["link_config_table_id"] = targetId }, token))
+        var listRows = checkList ? await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(scope)
+            { ["control_kind"] = "List", ["link_config_table_id"] = targetId }, token) : [];
+        var lists = listRows
             .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToLookup(column => column.ConfigTableId, StringComparer.Ordinal);
-        if (lists.Count == 0) return;
+        if (lists.Count == 0 && !checkTree) return;
 
         var previous = new MetadataCatalog
         {
@@ -59,8 +66,10 @@ internal static partial class ConfigurationCascadeRules
             ConfigPageColumns = previous.ConfigPageColumns, YzAdminTypes = previous.YzAdminTypes,
             ConfigPages = previous.ConfigPages.Select(page => page.Id == changedPage.Id ? changedPage : page).ToList()
         };
-        await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
-            (cascade, overlay) => Task.FromResult(Conflict(cascade, overlay)), token, requireActivePageOwner: true);
+        if (checkTree) RequireTreeCacheOwnership(previous, updated, changedPage);
+        if (lists.Count > 0)
+            await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
+                (cascade, overlay) => Task.FromResult(Conflict(cascade, overlay)), token, requireActivePageOwner: true);
 
         string? Conflict(ColumnMetadata cascade, string? overlay)
         {
@@ -91,6 +100,49 @@ internal static partial class ConfigurationCascadeRules
             {
                 // 旧无效声明依然由配置保存和生成报告，不能阻止无关页面的修改。
                 return false;
+            }
+        }
+    }
+
+    /// <summary>修改来源或字典页时，仍能按来源行的实际账号归属重算已发布的自树缓存。</summary>
+    private static void RequireTreeCacheOwnership(MetadataCatalog previous, MetadataCatalog updated, PageMetadata changedPage)
+    {
+        foreach (var cascade in previous.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
+        {
+            if (ReadTargetNodes(cascade.ControlDetail, cascade) is not { CrossTable: false } parsed ||
+                previous.ConfigTables.SingleOrDefault(table => table.Id == cascade.ConfigTableId) is not { IsRongyu: 1 } source ||
+                !previous.ConfigPages.Any(page => page.ConfigTableId == source.Id) ||
+                previous.ConfigTables.SingleOrDefault(table => table.TableName == StringValue(parsed.Nodes[0], "table")) is not { } target ||
+                changedPage.ConfigTableId != source.Id && changedPage.ConfigTableId != target.Id) continue;
+
+            var node = parsed.Nodes[0];
+            var nameField = StringValue(node, "nameField");
+            var name = previous.ConfigColumns.SingleOrDefault(column => column.ConfigTableId == target.Id &&
+                column.ColumnName == (string.IsNullOrWhiteSpace(nameField) ? "name" : nameField));
+            if (name is null || StringValue(node, "parentField") is not { Length: > 0 } parent) continue;
+            var original = CanMaintain(previous);
+            if (original is null || changedPage.ConfigTableId != source.Id && original.Id != changedPage.Id ||
+                CanMaintain(updated) is not null) continue;
+            throw new BusinessRuleException($"字段 {cascade.ColumnName} 正在使用自树候选页 {original.Id} 的账号归属，请先调整来源页与字典页的数据条件。");
+
+            PageMetadata? CanMaintain(MetadataCatalog catalog)
+            {
+                try
+                {
+                    var page = CrossTableStorageColumns.DictionaryListPage(catalog, target, name, parent);
+                    if (page is null) return null;
+                    var retainPage = GlobalCrossTableTarget.Declared(target) || GlobalCrossTableTarget.Declared(source) ||
+                        CascadeTreeStorageColumns.DeclaresAlternateNodeKey(cascade) || SelfTreeCache.IsPublishedStoredName(catalog, target, name) ||
+                        !MetadataStoragePolicy.ForTable(catalog, target).IsPhysical(name) ||
+                        SelfTreeCache.UsesWholePath(catalog, source, page.Id, name.Id);
+                    _ = SelfTreeCache.Compile(catalog, source.Id, cascade.Id, retainPage ? page.Id : null);
+                    return page;
+                }
+                catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
+                {
+                    // 旧无效配置仍可修复。只阻止此次保存使原本可用的缓存失去归属。
+                    return null;
+                }
             }
         }
     }
@@ -203,6 +255,13 @@ internal static partial class ConfigurationCascadeRules
 
     private static bool HasExactRange(IReadOnlyDictionary<string, object?> page) =>
         !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "exact_data_manage_match_field"));
+
+    /// <summary>只有真实账号变量才影响来源行归属，匹配到的普通文本不触发维护证明。</summary>
+    private static bool HasAccountScope(string condition)
+    {
+        try { return FixedConditionPlan.ReadVariableReferences(condition).Any(AccountConditionVariables.IsSupported); }
+        catch (ArgumentException) { return false; }
+    }
 
     /// <summary>返回空表示旧表达式无法证明资格，保存时由原数据条件校验提供具体提示。</summary>
     private static bool? HasParentScope(IReadOnlyDictionary<string, object?> page)

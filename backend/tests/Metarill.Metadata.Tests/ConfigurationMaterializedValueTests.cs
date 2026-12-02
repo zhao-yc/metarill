@@ -2983,6 +2983,78 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>已发布自树依赖物理账号归属，来源页和字典页保存均保护该推导。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Self_tree_page_edit_preserves_cache_account_ownership(bool changesSource, bool mcp)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        f.Get("config_column", 21)["control_kind"] = "Text";
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "tree_id";
+        source["control_kind"] = "CascadeTree";
+        source["control_detail"] = """{"sourceMode":"selfTree","selfTree":{"table":"country","parentField":"parent_node_id"}}""";
+        f.Add("config_column", Row(("id", 22L), ("config_table_id", 10L), ("yz_project_id", 1L),
+            ("column_name", "tree_name"), ("logical_type", "string")));
+        f.Add("config_column", Row(("id", 23L), ("config_table_id", 10L), ("yz_project_id", 1L),
+            ("column_name", "store_id"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 24L), ("config_table_id", 10L), ("yz_project_id", 1L),
+            ("column_name", "id"), ("logical_type", "int64"), ("is_db_not_null", 1)));
+        f.Add("config_column", Row(("id", 25L), ("config_table_id", 10L), ("yz_project_id", 1L),
+            ("column_name", "yz_project_id"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "parent_node_id"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "store_id"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 65L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "yz_project_id"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 66L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "status"), ("logical_type", "int32")));
+        AddSelectionProjection(f, 72, 32, 63);
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        f.Get("config_page", 30)["exact_data_manage_match_field"] = null;
+        f.Get("config_page", 32)["exact_data_manage_match_field"] = null;
+        const string baseCondition = "status=1";
+        const string accountCondition = "store_id=@current_store_id";
+        f.Get("config_page", 30)["where_sql"] = changesSource ? accountCondition : "";
+        f.Get("config_page", 32)["where_sql"] = changesSource ? $"{baseCondition} AND {accountCondition}" : baseCondition;
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var pageMcp = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var actor = f.Authorization.RequireAdministrator();
+        var configPage = f.Registry.Platform.ConfigPages.First(row => row.ConfigTableId == "6191173858623488").Id;
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => changesSource ? Save(30, "store_id=5") : Save(32, accountCondition));
+        Assert.Contains("tree_id", error.Message);
+        Assert.Contains("账号归属", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 等值归属仍可照常维护，先给所有来源页绑定后也能为字典增加账号条件。
+        await Save(30, "(`STORE_ID` = @CURRENT_STORE_ID)");
+        await Save(32, accountCondition);
+        Assert.Equal(accountCondition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+
+        Task Save(long id, string condition) => mcp
+            ? pageMcp.UpdateAsync(id.ToString(CultureInfo.InvariantCulture), JsonSerializer.SerializeToElement(new { whereSql = condition }), CancellationToken.None)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                var patch = new Dictionary<string, object?> { ["where_sql"] = condition };
+                var original = f.Get("config_page", id);
+                var current = new Dictionary<string, object?>(original) { ["where_sql"] = condition };
+                await guard.BeforeWriteAsync(new(configPage, "config_page", RecordMutationOperation.Update, id, actor,
+                    original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_page", id, patch));
+                await f.Observer.BeforeCommitAsync(f.Context("config_page", id, patch));
+                return true;
+            });
+    }
+
     /// <summary>增加另一个完整字典投影时保护已工作的级联，批量公布名称和父键应按最终结果检查。</summary>
     [Theory]
     [InlineData("web_page")]
