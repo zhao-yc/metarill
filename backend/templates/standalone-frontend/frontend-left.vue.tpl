@@ -1,31 +1,28 @@
 <template>
-	<view class="left-page">
-		<menuPage ref="menuPages"></menuPage>
-	</view>
+	<scroll-view class="desktop-menu" scroll-y="true">
+		<yzp-menu />
+	</scroll-view>
 </template>
 
 <script>
-	import menuPage from '@/pages/main/menu.vue'
-	export default {
-		components: {
-			menuPage
-		},
-		data() {
-			return {
+import YzpMenu from '@/components/yzp-menu/yzp-menu.vue'
 
-			}
-		},
-		created(e) {
-
-		}
-	}
+export default { components: { YzpMenu } }
 </script>
 
-<style lang="scss">
-	.left-page {
-		height: 100%;
-		width: calc(var(--window-left) - 1px);
-		border-right: solid 1px $uni-border-2;
-		overflow-y: auto;
-	}
+<style scoped lang="scss">
+/* 侧栏固定在左窗内独立滚动，宽度取 uni-app 测得的左窗占位。 */
+.desktop-menu {
+	position: fixed;
+	width: var(--window-left);
+	height: calc(100vh - var(--top-window-height));
+	box-sizing: border-box;
+	border-right: 1px solid #e5e5e5;
+	background-color: #f8f8f8;
+	padding-bottom: 10px;
+}
+
+.desktop-menu :deep(*::-webkit-scrollbar) {
+	display: none;
+}
 </style>

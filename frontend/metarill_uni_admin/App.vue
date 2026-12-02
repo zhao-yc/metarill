@@ -12,21 +12,30 @@
 		onLaunch: function() {
 			var that = this;
 
-			//获取设备屏幕宽度，用于处理在不同宽度时的样式
-			uni.getSystemInfo({
-				success: function(res) {
-					//移动端的时候
-					if (res.windowWidth < 768) {
-						Object.keys(that.$imageStyles).forEach(function(key) {
-							delete that.$imageStyles[key];
-						});
-						that.$deviceInfo.is_pc = false;
-					}
+			const desktopImageStyles = { ...this.$imageStyles }
+			const updateDeviceLayout = isPc => {
+				if (isPc) {
+					Object.assign(this.$imageStyles, desktopImageStyles)
+				} else {
+					Object.keys(this.$imageStyles).forEach(key => delete this.$imageStyles[key])
 				}
-			});
-
-
+				this.$deviceInfo.is_pc = isPc
+			}
 			this.globalData.windowInfo = uni.getWindowInfo();
+			// #ifdef H5
+			// 和 uni-app 的默认左窗共用视口断点，避免用扣除侧栏后的内容宽度判断设备。
+			const desktopViewport = window.matchMedia('(min-width: 768px)')
+			updateDeviceLayout(desktopViewport.matches)
+			const onViewportChange = ({ matches }) => updateDeviceLayout(matches)
+			if (desktopViewport.addEventListener) {
+				desktopViewport.addEventListener('change', onViewportChange)
+			} else {
+				desktopViewport.addListener(onViewportChange)
+			}
+			// #endif
+			// #ifndef H5
+			updateDeviceLayout(this.globalData.windowInfo.windowWidth >= 768)
+			// #endif
 			console.log("windowInfo", this.globalData.windowInfo)
 			uni.onWindowResize(function(res) {
 				console.log("onWindowResize", res)
@@ -35,13 +44,11 @@
 			})
 
 
-			if (this.$deviceInfo.is_pc) {
-				uni.$on('navigateToChangePassword', function() {
-					uni.navigateTo({
-						url: "/pages/main/change_password"
-					})
+			uni.$on('navigateToChangePassword', function() {
+				uni.navigateTo({
+					url: "/pages/main/change_password"
 				})
-			}
+			})
 		},
 		onShow: function() {
 			console.log('App Show')

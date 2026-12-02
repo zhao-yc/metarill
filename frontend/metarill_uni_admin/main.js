@@ -14,7 +14,7 @@ const listEmptyObj = {
 	name: '--'
 }
 
-// PC 端图片控件样式，移动端会在 onLaunch 时清空为组件默认值。
+// PC 端图片控件样式，小屏使用组件默认值。
 const imageStyles = {
 	height: 100,
 	width: 100
@@ -33,11 +33,11 @@ const multiCheckboxRange = [{
 	text: '全选'
 }]
 
-function installGlobalProperties(target) {
+function installGlobalProperties(target, makeReactive) {
 	target.$yzp = yzp
-	target.$deviceInfo = deviceInfo
+	target.$deviceInfo = makeReactive(deviceInfo)
 	target.$listEmptyObj = listEmptyObj
-	target.$imageStyles = imageStyles
+	target.$imageStyles = makeReactive(imageStyles)
 	target.$checkboxRange = checkboxRange
 	target.$multiCheckboxRange = multiCheckboxRange
 }
@@ -54,7 +54,7 @@ App.mpType = 'app'
 import Vue from 'vue'
 
 Vue.config.productionTip = false
-installGlobalProperties(Vue.prototype)
+installGlobalProperties(Vue.prototype, Vue.observable)
 installMenuRuntime(mixin => Vue.mixin(mixin), { countMode: 'expanded' })
 
 // #ifdef H5
@@ -71,12 +71,12 @@ app.$mount()
 
 // #ifdef VUE3
 import {
-	createSSRApp
+	createSSRApp, reactive
 } from 'vue'
 
 export function createApp() {
 	const app = createSSRApp(App)
-	installGlobalProperties(app.config.globalProperties)
+	installGlobalProperties(app.config.globalProperties, reactive)
 	installMenuRuntime(mixin => app.mixin(mixin), { countMode: 'expanded' })
 	// #ifdef H5
 	setupH5DocumentTitleSync((mixin) => {
