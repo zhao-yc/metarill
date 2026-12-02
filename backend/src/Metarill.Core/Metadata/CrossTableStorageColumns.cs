@@ -50,7 +50,7 @@ public static class CrossTableStorageColumns
             GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(target)||
             target.IsFunctionTable!=0||target.IsView!=0||name.ColumnName=="id"||
             (name.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.LogicalType))||
-            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn")||
+            name.IsVirtualColumn!=0||Enabled(name,"isJoinColumn")&&!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name)||
             ArrayFieldControl.UsesJsonArray(name.LogicalType,name.ControlKind)||ExactDataManageValues.IsSensitiveField(name.ColumnName))return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         if(!storage.IsPhysical(name))return false;

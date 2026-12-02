@@ -518,8 +518,20 @@ public sealed class CrossTableExcelSharedGenerationTests
     [InlineData("shared-r0","datetime",false,true,true)]
     [InlineData("shared-r1","bool",true,true,true)]
     [InlineData("shared-r0","int64",true,false,true)]
-    public async Task Typed_dictionary_list_shares_the_original_cascade_level(string profile,string kind,bool root,
-        bool explicitName=false,bool hideCascade=false)
+    public Task Typed_dictionary_list_shares_the_original_cascade_level(string profile,string kind,bool root,
+        bool explicitName=false,bool hideCascade=false)=>
+        CheckSharedDictionaryList(profile,kind,root,explicitName,hideCascade,storedName:false);
+
+    /// <summary>原下拉和共享级联取同一已存单值名称，Excel 只写原层位 ID。</summary>
+    [Theory]
+    [InlineData("shared-r1","string",true,false)]
+    [InlineData("shared-r1","decimal",false,true)]
+    [InlineData("shared-r0","string",false,false)]
+    [InlineData("shared-r0","decimal",true,true)]
+    public Task Stored_dictionary_list_shares_the_original_cascade_level(string profile,string kind,bool root,bool hideCascade)=>
+        CheckSharedDictionaryList(profile,kind,root,explicitName:true,hideCascade,storedName:true);
+
+    private static async Task CheckSharedDictionaryList(string profile,string kind,bool root,bool explicitName,bool hideCascade,bool storedName)
     {
         var catalog=Catalog(profile);
         var target=root?"country":"area";
@@ -527,14 +539,15 @@ public sealed class CrossTableExcelSharedGenerationTests
         var fieldName=target+"_id";
         var targetName=catalog.ConfigColumns.Single(column=>column.Id==(root?"32":"42"));
         targetName.LogicalType=kind;
+        var labelColumn=storedName?"dict_caption":"caption";
         if(explicitName)
         {
-            targetName.ColumnName="caption";
+            targetName.ColumnName=labelColumn;
             foreach(var cascade in catalog.ConfigColumns.Where(column=>column.ConfigTableId=="2"&&column.ControlKind=="CascadeTree"))
             {
                 var definition=JsonNode.Parse(cascade.ControlDetail)!;
                 var entry=definition["levels"]!.AsArray().Single(item=>item!["table"]!.GetValue<string>()==Prefix+"_"+target)!;
-                entry["nameField"]="caption";
+                entry["nameField"]=labelColumn;
                 cascade.ControlDetail=definition.ToJsonString();
             }
         }
@@ -542,6 +555,25 @@ public sealed class CrossTableExcelSharedGenerationTests
             LogicalType="string",Name="上级下拉",ControlKind="List",LinkConfigTableId=targetTable,
             ControlDetail=JsonSerializer.Serialize(new {tableId=targetTable,table=Prefix+"_"+target,nameField=targetName.ColumnName})};
         source.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement(root?"301":"401");
+        if(storedName)
+        {
+            var project=catalog.YzProjectId;
+            catalog.ConfigTables.Add(new(){Id="99",TableName="shared_excel_caption",YzProjectId=project,IsRongyu=0});
+            catalog.ConfigColumns.AddRange([
+                new(){Id="9901",ConfigTableId="99",YzProjectId=project,ColumnName="id",LogicalType="int64",IsDbNotNull=1},
+                new(){Id="9902",ConfigTableId="99",YzProjectId=project,ColumnName="caption",LogicalType=kind},
+                new(){Id="9903",ConfigTableId="99",YzProjectId=project,ColumnName="yz_project_id",LogicalType="int64"},
+                new(){Id="9904",ConfigTableId="99",YzProjectId=project,ColumnName="active",LogicalType="int32"},
+                new(){Id="9905",ConfigTableId=targetTable,YzProjectId=project,ColumnName="dict_id",LogicalType="int64",
+                    ControlKind="List",LinkConfigTableId="99",ControlDetail="""{"tableId":"99","pageId":"990","nameField":"caption"}"""}
+            ]);
+            catalog.ConfigPages.Add(new(){Id="990",ConfigTableId="99",YzProjectId=project,YzAdminTypeId="5",
+                WhereSql="yz_project_id=@current_yz_project_id AND active=1"});
+            catalog.ConfigPageColumns.Add(new(){Id="9909902",ConfigPageId="990",ConfigColumnId="9902",
+                YzProjectId=project,IsShow=1});
+            targetName.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+            targetName.Extra["columnFullName"]=JsonSerializer.SerializeToElement("dict.caption");
+        }
         catalog.ConfigColumns.Add(source);
         catalog.ConfigPageColumns.Add(new() {Id="201282",ConfigPageId="201",ConfigColumnId="282",IsShow=1,IsEdit=1});
         if(hideCascade)
@@ -550,6 +582,7 @@ public sealed class CrossTableExcelSharedGenerationTests
             catalog.ConfigPages.Single(item=>item.Id=="201").Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
         object raw=kind switch
         {
+            "string"=>"共享字典全称",
             "int64"=>9_007_199_254_740_995L,
             "int32"=>123_456_789,
             "decimal"=>1234567890.123456m,
@@ -560,6 +593,13 @@ public sealed class CrossTableExcelSharedGenerationTests
         };
         var label=MultiValueLabel.Text(kind,raw);
         var model=GenerationModel.Create(catalog,Namespace);
+        if(storedName)
+        {
+            var targetEntity=catalog.ConfigTables.Single(table=>table.Id==targetTable);
+            var publishedPage=catalog.ConfigPages.Single(page=>page.Id==(root?"301":"401"));
+            Assert.True(CrossTableStorageColumns.MatchesDictionaryList(catalog,catalog.ConfigTables.Single(table=>table.Id=="2"),
+                source,targetEntity,publishedPage,targetName));
+        }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         var table=model.Tables.Single(item=>item.Source.Id=="2");
         var page=Assert.Single(table.Pages);
@@ -602,9 +642,10 @@ public sealed class CrossTableExcelSharedGenerationTests
             var actor=new RuntimeActor(901,"标量级联下拉",false,catalog.YzProjectId,"5");
             using var runtime=new SharedExcelReadTransport(assembly,Namespace,"SharedExcelSource",actor:actor,
                 authorization:new CrossListOnly(actor,allowExport:true),mysqlDialect:true);
-            runtime.Add("SharedExcelCountry",new Dictionary<string,object?> {["Id"]=11L,[root&&explicitName?"Caption":"Name"]=root?raw:"国甲",
+            var property=GenerationModel.Pascal(labelColumn);
+            runtime.Add("SharedExcelCountry",new Dictionary<string,object?> {["Id"]=11L,[root&&explicitName?property:"Name"]=root?raw:"国甲",
                 ["YzProjectId"]=catalog.YzProjectId,["Status"]=1});
-            runtime.Add("SharedExcelArea",new Dictionary<string,object?> {["Id"]=21L,[!root&&explicitName?"Caption":"Name"]=root?"区甲":raw,
+            runtime.Add("SharedExcelArea",new Dictionary<string,object?> {["Id"]=21L,[!root&&explicitName?property:"Name"]=root?"区甲":raw,
                 ["YzProjectId"]=catalog.YzProjectId,["Status"]=1,["SharedExcelCountryId"]=11L});
             if(hideCascade)
             {
@@ -627,19 +668,14 @@ public sealed class CrossTableExcelSharedGenerationTests
             Assert.Equal("11",imported["countryId"].GetString());
             Assert.Null(imported["placeId"].GetString());
             await Assert.ThrowsAsync<PageImportException>(()=>runtime.Parse(new() {["上级下拉"]="无效名称"}));
-            if(hideCascade&&profile=="shared-r1")
+            var dictionaryReads=0;
+            if(storedName||hideCascade&&profile=="shared-r1")
             {
-                runtime.Add("SharedExcelSource",new Dictionary<string,object?>
-                {
-                    ["Id"]=101L,["Name"]="现有记录",["YzProjectId"]=catalog.YzProjectId,
-                    ["CountryId"]="11",["AreaId"]=root?null:"21"
-                });
-                var dictionaryReads=0;
                 runtime.Transport.QueryRows=(sql,parameters)=>
                 {
                     Assert.Contains("FROM `shared_excel_"+target+"`",sql);
                     Assert.Contains(" AS `id`",sql);
-                    Assert.Contains(" AS `caption`",sql);
+                    Assert.Contains(" AS `"+labelColumn+"`",sql);
                     Assert.Contains("`status`",sql);
                     Assert.Contains("`yz_project_id`",sql);
                     Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()==catalog.YzProjectId);
@@ -647,10 +683,25 @@ public sealed class CrossTableExcelSharedGenerationTests
                     dictionaryReads++;
                     var projection=new System.Data.DataTable();
                     projection.Columns.Add("id",typeof(long));
-                    projection.Columns.Add("caption",raw.GetType());
+                    projection.Columns.Add(labelColumn,raw.GetType());
                     projection.Rows.Add(root?11L:21L,raw);
                     return projection;
                 };
+            }
+            if(storedName)
+            {
+                var selected=await runtime.SelectedOptions("282",new RelationOptionsSelectedRequest {SelectedIds=[root?"11":"21"]});
+                Assert.Equal((root?11L:21L,label),Assert.Single(selected));
+                Assert.Equal(1,dictionaryReads);
+            }
+            if(hideCascade&&profile=="shared-r1")
+            {
+                runtime.Add("SharedExcelSource",new Dictionary<string,object?>
+                {
+                    ["Id"]=101L,["Name"]="现有记录",["YzProjectId"]=catalog.YzProjectId,
+                    ["CountryId"]="11",["AreaId"]=root?null:"21"
+                });
+                dictionaryReads=0;
                 var exported=await runtime.Export();
                 Assert.Equal(1,dictionaryReads);
                 var index=exported.Headers.ToList().IndexOf("上级下拉");
@@ -670,6 +721,16 @@ public sealed class CrossTableExcelSharedGenerationTests
                 Assert.NotNull(mutation.GetField("Plan",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
                 var generated=assembly.GetType(Namespace+".Generated.GeneratedRelationMaintenance",true)!;
                 Assert.NotNull(generated.GetProperty("Catalog")!.GetValue(null));
+                if(storedName)
+                    Assert.Contains(RelationPropagationCompilation.DerivedBindings(model),
+                        binding=>binding.Cache.Source.Id==targetName.Id&&binding.Target.Source.Id=="99");
+                if(storedName&&root)
+                {
+                    var application=Path.Combine(directory,"application");
+                    Assert.True(new ApplicationPackager().Create(catalog,application,Namespace,NonRedundantApplicationFixture.Root()).FrontendIncluded);
+                    await NonRedundantApplicationFixture.BuildAsync(application,"restore");
+                    await NonRedundantApplicationFixture.BuildAsync(application,"build");
+                }
             }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}

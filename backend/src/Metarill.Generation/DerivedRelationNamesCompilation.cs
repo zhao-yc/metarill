@@ -120,7 +120,7 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>名称投影和目标逻辑条件共用固定读取，物理名称也执行同样的精确权限。</summary>
     internal static bool UsesFixedRead(GenerationModel model, RelationModel relation) =>
         relation.FixedParent is {AdditionalTargets.Count:>0} || UsesExactSingle(relation) || UsesSelfTreeExact(relation) || Declared(model, relation) ||
-        IsPhysicalTypedName(model, relation.Target, relation.NameColumn) || relation.NameColumn.IsId ||
+        IsPhysicalTypedName(model, relation.Target, relation.NameColumn) || relation.NameColumn.IsId || UsesStoredCascadeLabel(model,relation) ||
         relation.Conditions is {JoinedFields.Count:>0} || FixedPageConditionCompilation.HasJoinedFields(relation.TargetPage) ||
         relation.FunctionForm && (relation.Target.IsGlobal || relation.TargetParents.Count > 0 ||
             ExactDataManageCompilation.Declared(relation.TargetPage) ||
@@ -142,16 +142,29 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>普通冗余目标的固定候选只能读取物理列及已发布的父范围。</summary>
     internal static bool UsesPhysicalPlan(GenerationModel model, RelationModel relation) =>
         relation.Target.Source.IsRongyu == 1 && (relation.FunctionForm || UsesExactSingle(relation) ||
-            relation.NameColumn.IsId || IsPhysicalTypedName(model, relation.Target, relation.NameColumn));
+            relation.NameColumn.IsId || IsPhysicalTypedName(model, relation.Target, relation.NameColumn) || UsesStoredCascadeLabel(model,relation));
 
-    /// <summary>仅实际字典页及该控件的固定条件可以将物理名称副本列纳入依赖。</summary>
-    internal static string[] StoredConditionCacheFields(RelationModel relation)
+    /// <summary>原下拉使用级联维护的同一响应字段时，允许按实际字典的物理名称取值。</summary>
+    private static bool UsesStoredCascadeLabel(GenerationModel model,RelationModel relation)
     {
-        if(relation.SharedTextParent is null||relation.Target.Source.IsRongyu!=1)return [];
+        if(relation.SourceColumn.Source.ControlKind!="List"||!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(
+            model.Catalog,relation.Target.Source,relation.NameColumn.Source))return false;
+        var owner=model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId);
+        return SelectionDisplayFieldCompilation.SharedCascadeDisplay(owner,relation.SourceColumn) is not null&&
+            CrossTableStorageColumns.MatchesDictionaryList(model.Catalog,owner.Source,relation.SourceColumn.Source,
+                relation.Target.Source,relation.TargetPage.Source,relation.NameColumn.Source);
+    }
+
+    /// <summary>已发布的名称列和实际范围中的物理副本分别纳入固定候选计划。</summary>
+    internal static string[] StoredCacheFields(GenerationModel model,RelationModel relation)
+    {
+        string[] names=UsesStoredCascadeLabel(model,relation)?[relation.NameColumn.Source.ColumnName]:[];
+        if(relation.SharedTextParent is null||relation.Target.Source.IsRongyu!=1)return names;
         var controlFields=relation.Conditions?.Syntax.Fields??(UsesExactSingle(relation)?relation.ImportCondition?.Syntax.Fields:null)??[];
         var fields=(relation.TargetPage.Condition?.Syntax.Fields??[]).Concat(controlFields).ToHashSet(StringComparer.Ordinal);
-        return relation.Target.Columns.Where(column=>fields.Contains(column.Source.ColumnName)&&
-            GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")).Select(column=>column.Source.ColumnName).ToArray();
+        return names.Concat(relation.Target.Columns.Where(column=>fields.Contains(column.Source.ColumnName)&&
+            GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")).Select(column=>column.Source.ColumnName))
+            .Distinct(StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>物理名称仍使用真实声明类型作为 SQL 投影和精确反查的参数类型。</summary>
@@ -296,7 +309,7 @@ internal static class DerivedRelationNamesCompilation
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var outputs = name.IsId?new[]{"id"}:new[]{"id",name.Source.ColumnName};
         var projectTargets=ProjectCandidateTargets(model,relation,exact);
-        var conditionCaches=StoredConditionCacheFields(relation);
+        var conditionCaches=StoredCacheFields(model,relation);
         var plan = IsGlobalExactSingle(relation)
             ? NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,target.Source.Id,relation.TargetPage.Source.Id,
                 outputs,dependencies,projectTargets,null,

@@ -632,7 +632,7 @@ public static class NonRedundantReads
         new(MySqlNonRedundantReadCompiler.CompileScopedMultiLabel(metadata,tableId,pageId,field,
             [..new[]{"id",field}.Distinct(StringComparer.OrdinalIgnoreCase)],[],singleTargets,conditionFields,importPageType:"1"));
 
-    /// <summary>冗余单值字典编译已发布的物理父级和固定联接条件副本。</summary>
+    /// <summary>冗余单值字典编译已发布的物理父级、名称及固定联接条件副本。</summary>
     public static NonRedundantReadPlan CompileStoredSingleRelation(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<string> conditionCaches,
         IReadOnlyList<RedundantSharedParentPlan>? parents=null)

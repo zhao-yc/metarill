@@ -257,11 +257,19 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         var target=catalog.ConfigTables.Single(table=>table.Id==tableId);
         var page=catalog.ConfigPages.Single(candidate=>candidate.Id==pageId&&candidate.ConfigTableId==tableId);
+        var storedOutputs=conditionCaches.Where(field=>outputs.Contains(field,StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var storedTextParent=CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page);
+        // 共用层级的联接名称必须由同一实际字典页公开，固定条件仍按原文本父级的约束处理。
         if(GlobalCrossTableTarget.Declared(target)||page.YzProjectId!=catalog.YzProjectId||
-            !CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page)||
+            storedOutputs.Length>1||!storedTextParent&&(storedOutputs.Length!=1||conditionCaches.Count!=1)||
+            storedOutputs.Any(field=>!catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==field&&
+                ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,column)&&
+                catalog.ConfigPageColumns.Any(placement=>placement.ConfigPageId==page.Id&&placement.ConfigColumnId==column.Id&&
+                    (placement.IsVisibleInGrid()||placement.IsVisibleInEdit()))))||
             !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
             conditionCaches.Any(field=>!dependencies.Contains(field,StringComparer.Ordinal)))
-            throw new NotSupportedException("冗余联接条件需要实际发布的文本父级字典。");
+            throw new NotSupportedException("冗余联接副本须由实际字典页发布为名称或文本父级条件。");
         return CompileRelationScope(catalog,tableId,outputs,[],dependencies,false,scopedPhysicalCandidate:true,
             candidateParents:parents,storedConditionCaches:conditionCaches);
     }
@@ -549,9 +557,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 var column = Column(root,field);
                 var rootStorage = storage[root.Id];
                 return GlobalPhysicalRelationValue.IsScalar(rootStorage,root,column) ||
-                    scopedPhysicalCandidate && !outputs.Contains(field,StringComparer.OrdinalIgnoreCase) &&
-                    rootStorage.IsPhysical(column) &&
-                    (candidateParents.Any(parent=>parent.ColumnName==field&&parent.ColumnId==column.Id&&parent.LogicalType==column.LogicalType)||
+                    scopedPhysicalCandidate && rootStorage.IsPhysical(column) &&
+                    (!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
+                        candidateParents.Any(parent=>parent.ColumnName==field&&parent.ColumnId==column.Id&&parent.LogicalType==column.LogicalType)||
                      StoredConditionCaches.Contains(field)&&ProjectScopedSingleRelationTarget.IsStoredConditionCache(catalog,root,column)) ||
                     physicalCandidate && outputs.Contains(field,StringComparer.OrdinalIgnoreCase) &&
                     (MultiValueLabel.IsTyped(column.LogicalType) || multiLabel && field == cascadeLabelField) &&
