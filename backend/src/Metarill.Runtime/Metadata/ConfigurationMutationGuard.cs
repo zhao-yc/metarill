@@ -16,6 +16,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         ["control_kind", "control_detail", "column_full_name", "join_table", "link_config_table_id", "link_config_page_id",
             "column_type", "logical_type"];
 
+    private static readonly string[] JoinPageFields = ["where_sql", "exact_data_manage_match_field", "type", "yz_admin_type_id"];
+
     private static readonly HashSet<string> ConfigurationTables = new(StringComparer.Ordinal)
     {
         "config_table", "config_column", "config_page", "config_custom_page", "config_page_column", "config_button",
@@ -165,21 +167,24 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
     {
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
+        var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
         if (validation.SubmittedFields.Contains("type"))
         {
             RequireSnapshot("type");
             var previousMode = MetadataWorkbenchRules.StoredFlag(original["type"]);
             if (previousMode != MetadataWorkbenchRules.StoredFlag(current["type"]))
-                await ConfigurationSelectionRules.RequireUnusedPageTypeAsync(store,
-                    long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, previousMode, token);
+                await ConfigurationSelectionRules.RequireUnusedPageTypeAsync(store, project, validation.RecordId, previousMode, token);
         }
         if (validation.SubmittedFields.Any(key => key is "where_sql" or "exact_data_manage_match_field"))
         {
             RequireSnapshot("where_sql");
             RequireSnapshot("exact_data_manage_match_field");
-            await ConfigurationCascadeRules.RequireUnchangedDictionaryPageScopeAsync(store,
-                long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture), validation.RecordId, original, current, token);
+            await ConfigurationCascadeRules.RequireUnchangedDictionaryPageScopeAsync(store, project, validation.RecordId, original, current, token);
         }
+        var joinFields = JoinPageFields.Where(validation.SubmittedFields.Contains).ToArray();
+        foreach (var field in joinFields) RequireSnapshot(field);
+        if (joinFields.Any(field => SqlRowStore.Text(original, field) != SqlRowStore.Text(current, field)))
+            await ValidateJoinPageChangeAsync(project, validation.RecordId, current, joinFields, token);
 
         void RequireSnapshot(string key)
         {
@@ -187,6 +192,35 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 !original.ContainsKey(key) || !current.ContainsKey(key))
                 throw new InvalidOperationException("缺少同事务的页面配置快照，请重新生成平台服务。");
         }
+    }
+
+    /// <summary>来源页和候选页都参与固定单值联接。候选按表发现，包含字段未显式绑定页的下拉。</summary>
+    private async Task ValidateJoinPageChangeAsync(long project, long pageId, IReadOnlyDictionary<string, object?> current,
+        IReadOnlyList<string> fields, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var rows = await store.ReadForUpdateAsync("config_column", scope, token);
+        if (!rows.Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1)) return;
+        var catalog = await ReadRelationCatalogAsync(project, rows, token);
+        var id = pageId.ToString(CultureInfo.InvariantCulture);
+        var index = catalog.ConfigPages.FindIndex(page => page.Id == id);
+        if (index < 0) return;
+
+        var owner = catalog.ConfigPages[index].ConfigTableId;
+        var tables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var consumers = ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns, tables,
+            catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal),
+            new(ConfigurationRelationReferenceKind.Table, owner));
+        var candidates = catalog.ConfigColumns.Where(column => ConfigurationReferenceRules.IsJoinColumn(column) &&
+            (column.ConfigTableId == owner || consumers.Contains(column.Id))).ToArray();
+        if (candidates.Length == 0) return;
+
+        scope["id"] = pageId;
+        var existing = (await store.ReadForUpdateAsync("config_page", scope, token)).Single();
+        foreach (var field in fields) existing[field] = current[field];
+        var replacement = MetadataRepository.DecodeRow<PageMetadata>(existing);
+        await LoadJoinPlanInputsAsync(catalog, project, token);
+        RequirePreservedJoinPlans(catalog, tables, candidates, () => catalog.ConfigPages[index] = replacement, "页面配置修改");
     }
 
     /// <summary>先按旧字典名解析并同步目标，再同步来源变量。两组变更与表改名一起提交。</summary>
@@ -322,22 +356,27 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             column.Id == id && ConfigurationReferenceRules.IsJoinColumn(column)).ToArray();
         if (candidates.Length == 0) return;
 
-        catalog.ConfigPageColumns = await Read<PageColumnMetadata>("config_page_column");
-        catalog.YzAdminTypes = await Read<AdminTypeMetadata>("yz_admin_type");
-        catalog.ConfigIndexes = await Read<JsonElement>("config_index");
-        catalog.ConfigIndexColumns = await Read<JsonElement>("config_index_column");
-        var published = candidates.Where(CanCompile).ToArray();
-        if (published.Length == 0) return;
-
         var edited = new Dictionary<string, object?>(existing);
         foreach (var (key, value) in current) edited[key] = value;
         var replacement = MetadataRepository.DecodeRow<ColumnMetadata>(edited);
-        catalog.ConfigColumns[catalog.ConfigColumns.FindIndex(column => column.Id == id)] = replacement;
+        await LoadJoinPlanInputsAsync(catalog, project, token);
+        RequirePreservedJoinPlans(catalog, tables, candidates,
+            () => catalog.ConfigColumns[catalog.ConfigColumns.FindIndex(column => column.Id == id)] = replacement, "字段配置修改");
+    }
+
+    /// <summary>只保护修改前能编译的联接，允许继续修复历史未发布的配置。</summary>
+    private static void RequirePreservedJoinPlans(MetadataCatalog catalog, IReadOnlyDictionary<string, TableMetadata> tables,
+        IEnumerable<ColumnMetadata> candidates, Action applyChange, string subject)
+    {
+        var published = candidates.Where(CanCompile).ToArray();
+        if (published.Length == 0) return;
+
+        applyChange();
+        var updated = catalog.ConfigColumns.ToDictionary(column => column.Id, StringComparer.Ordinal);
         foreach (var column in published)
         {
-            var effective = column.Id == id ? replacement : column;
-            if (!CanCompile(effective))
-                throw new BusinessRuleException($"字段配置修改使联接字段 {tables[column.ConfigTableId].TableName}.{column.ColumnName} 的来源或类型失效，请先调整联接配置。");
+            if (!CanCompile(updated[column.Id]))
+                throw new BusinessRuleException($"{subject}使联接字段 {tables[column.ConfigTableId].TableName}.{column.ColumnName} 的来源、范围或类型失效，请先调整联接配置。");
         }
 
         bool CanCompile(ColumnMetadata column)
@@ -349,11 +388,19 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException or KeyNotFoundException)
             {
-                // 历史上未能发布的配置仍可修复。比较的是已经可用的联接。
                 return false;
             }
         }
+    }
 
+    /// <summary>在同一项目锁内载入页级覆盖、身份和唯一键证明。</summary>
+    private async Task LoadJoinPlanInputsAsync(MetadataCatalog catalog, long project, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        catalog.ConfigPageColumns = await Read<PageColumnMetadata>("config_page_column");
+        catalog.YzAdminTypes = await Read<AdminTypeMetadata>("yz_admin_type");
+        catalog.ConfigIndexes = await Read<JsonElement>("config_index");
+        catalog.ConfigIndexColumns = await Read<JsonElement>("config_index_column");
         async Task<List<T>> Read<T>(string table) =>
             (await store.ReadForUpdateAsync(table, scope, token)).Select(MetadataRepository.DecodeRow<T>).ToList();
     }

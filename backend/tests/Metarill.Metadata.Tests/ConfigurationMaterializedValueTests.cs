@@ -5516,23 +5516,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     public async Task Scoped_join_uses_the_fixed_page_binding_during_configuration_save(string kind, int pageType)
     {
         using var f = new Fixture();
-        f.Get("config_table", 10)["is_rongyu"] = 1;
-        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "client"), ("is_rongyu", 0)));
-        f.Add("config_page", Row(("id", 31L), ("yz_project_id", 1L), ("config_table_id", 11L), ("yz_admin_type_id", 90L),
-            ("type", pageType), ("where_sql", "yz_project_id=@current_yz_project_id AND name <> '隐藏客户'")));
-        foreach (var table in new[] { 10L, 11L })
-        {
-            Field(table * 10 + 1, table, "id", "int64");
-            Field(table * 10 + 2, table, "yz_project_id", "int64");
-        }
-        var foreign = Field(103, 10, "client_id", "int64", kind);
-        foreign["link_config_table_id"] = 11L;
-        foreign["link_config_page_id"] = 31L;
-        foreign["control_detail"] = JsonSerializer.Serialize(new { tableId = "11", pageId = "31" });
-        Field(104, 10, "client_name", "string", path: "client.name");
-        Field(105, 10, "client_note", "string", path: "client.note");
-        Field(113, 11, "name", "string");
-        Field(114, 11, "note", "string")["column_length"] = "50";
+        AddScopedJoinDirectory(f, kind, pageType);
 
         var metadata = new MetadataRepository(f.Store, f.Registry);
         var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
@@ -5554,11 +5538,100 @@ public sealed partial class ConfigurationMaterializedValueTests
         var binding = new RelationCacheDefinition("10", "103", "11", "113", "104", false) { ScopedSinglePageId = "31" };
         Assert.Contains("client_note", RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog, [], [binding])
             .MixedSourceColumns["actual_table"]);
+    }
 
-        Dictionary<string, object?> Field(long id, long table, string name, string type, string kind = "", string? path = null)
+    /// <summary>来源页和目标页都须保留已有固定联接所需的行归属，兼容的条件修改仍可提交。</summary>
+    [Theory]
+    [InlineData(false, "List", 0)]
+    [InlineData(true, "List", 0)]
+    [InlineData(false, "SelectPage", 1)]
+    [InlineData(true, "SelectPage", 1)]
+    [InlineData(true, "List", 0, true)]
+    public async Task Page_condition_changes_preserve_existing_scoped_joins(bool mcp, string kind, int pageType, bool implicitPage = false)
+    {
+        using var f = new Fixture();
+        AddScopedJoinDirectory(f, kind, pageType);
+        if (implicitPage)
+        {
+            var foreign = f.Get("config_column", 103);
+            foreign.Remove("link_config_page_id");
+            foreign["control_detail"] = JsonSerializer.Serialize(new { tableId = "11" });
+        }
+        const string project = "yz_project_id=@current_yz_project_id";
+        const string store = "store_id=@current_store_id";
+        const string target = project + " AND name <> '隐藏客户'";
+        f.Get("config_page", 30)["where_sql"] = project;
+        f.Get("config_page", 30)["exact_data_manage_match_field"] = null;
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var pages = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(31, target + " AND " + store));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        await Save(30, project + " AND " + store);
+        await Save(31, target + " AND " + store);
+        Assert.Equal(target + " AND " + store, f.Get("config_page", 31)["where_sql"]);
+        before = f.Snapshot();
+        error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(30, project));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        await Save(31, project + " AND name <> '停用客户' AND " + store);
+        Assert.Equal(project + " AND name <> '停用客户' AND " + store, f.Get("config_page", 31)["where_sql"]);
+
+        Task Save(long id, string condition)
+        {
+            if (mcp) return pages.UpdateAsync(id.ToString(CultureInfo.InvariantCulture),
+                JsonSerializer.SerializeToElement(new { whereSql = condition }), default);
+            return f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                const string page = "6191175925956608";
+                var original = f.Get("config_page", id);
+                var current = new Dictionary<string, object?>(original) { ["where_sql"] = condition };
+                var patch = Row(("where_sql", condition));
+                await guard.BeforeMutationAsync(new(page, "config_page", RecordMutationOperation.Update, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(page, "config_page", RecordMutationOperation.Update, id, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_page", id, patch));
+                await f.Observer.BeforeCommitAsync(new(page, "config_page", id, actor.ProjectId, patch, false, f.Session.CurrentTransaction!));
+                return true;
+            });
+        }
+    }
+
+    /// <summary>建立发布的单值字典和同一外键下的名称、备注投影。</summary>
+    private static void AddScopedJoinDirectory(Fixture f, string kind, int pageType)
+    {
+        f.Get("config_table", 10)["is_rongyu"] = 1;
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "client"), ("is_rongyu", 0)));
+        f.Add("config_page", Row(("id", 31L), ("yz_project_id", 1L), ("config_table_id", 11L), ("yz_admin_type_id", 90L),
+            ("type", pageType), ("where_sql", "yz_project_id=@current_yz_project_id AND name <> '隐藏客户'"),
+            ("exact_data_manage_match_field", null)));
+        foreach (var table in new[] { 10L, 11L })
+        {
+            Field(table * 10 + 1, table, "id", "int64");
+            Field(table * 10 + 2, table, "yz_project_id", "int64");
+            Field(table * 10 + 6, table, "store_id", "int64");
+        }
+        var foreign = Field(103, 10, "client_id", "int64", kind);
+        foreign["link_config_table_id"] = 11L;
+        foreign["link_config_page_id"] = 31L;
+        foreign["control_detail"] = JsonSerializer.Serialize(new { tableId = "11", pageId = "31" });
+        Field(104, 10, "client_name", "string", path: "client.name");
+        Field(105, 10, "client_note", "string", path: "client.note");
+        Field(113, 11, "name", "string");
+        Field(114, 11, "note", "string")["column_length"] = "50";
+
+        Dictionary<string, object?> Field(long id, long table, string name, string type, string control = "", string? path = null)
         {
             var row = Row(("id", id), ("yz_project_id", 1L), ("config_table_id", table), ("column_name", name), ("name", name),
-                ("control_kind", kind), ("is_join_column", path is null ? 0 : 1), ("column_full_name", path),
+                ("control_kind", control), ("is_join_column", path is null ? 0 : 1), ("column_full_name", path),
                 ("is_virtual_column", 0), ("is_db_not_null", name == "id" ? 1 : 0), ("logical_type", type),
                 ("column_type", type == "string" ? "nvarchar" : "bigint"));
             f.Add("config_column", row);
