@@ -58,14 +58,17 @@ internal static class CrossTableCacheProof
         return index==0?"":Text(levels[index],"parentField","");
     }
 
-    /// <summary>普通物理层也使用实际候选页的筛选。无发布页的旧定义沿用原物理范围，账号和递归交给各自计划。</summary>
-    internal static PageMetadata? FixedPhysicalConditionPage(MetadataCatalog catalog, TableMetadata target, ColumnMetadata value,
+    /// <summary>物理名称和实时联接名称都沿实际层位筛选。账号和递归条件由各自计划处理。</summary>
+    internal static PageMetadata? FixedConditionPage(MetadataCatalog catalog, TableMetadata target, ColumnMetadata value,
         RelationCacheDefinition definition)
     {
         if (definition.CrossTableColumnId is null || definition.CrossTableAccountPageId is not null ||
-            definition.CrossTableRecursivePageId is not null || !MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(value) ||
+            definition.CrossTableRecursivePageId is not null ||
             !catalog.ConfigPages.Any(page => page.ConfigTableId == target.Id && !string.IsNullOrWhiteSpace(page.WhereSql))) return null;
 
+        var storage = MetadataStoragePolicy.ForTable(catalog, target);
+        if (!storage.IsPhysical(value) && (target.IsRongyu != 0 || storage.Kind(value) != MetadataFieldStorage.Join))
+            return null;
         var pageId = definition.CrossTablePageId ?? definition.CrossTableGlobalPages?.GetValueOrDefault(definition.CrossTableLevelKey!);
         var published = GlobalCrossTableTarget.Declared(target)
             ? catalog.ConfigPages.SingleOrDefault(page => page.Id == pageId && page.ConfigTableId == target.Id)

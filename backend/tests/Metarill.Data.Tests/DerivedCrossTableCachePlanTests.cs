@@ -93,6 +93,44 @@ public sealed class DerivedCrossTableCachePlanTests
         }
     }
 
+    /// <summary>普通主键读取派生名称时，候选页的物理条件仍约束回填与反向传播。</summary>
+    [Theory]
+    [InlineData("country", 1, "string")]
+    [InlineData("area", 2, "int64")]
+    [InlineData("place", 4, "string")]
+    public void Primary_key_derived_name_uses_the_actual_dictionary_scope(string layer, int mask, string keyType)
+    {
+        var catalog = Catalog(mask, keyType);
+        var pageId = layer + "_list";
+        catalog.ConfigColumns.Add(new() { Id = layer + "_enabled", ConfigTableId = layer,
+            ColumnName = "enabled", LogicalType = "bool" });
+        catalog.ConfigPages.Add(new() { Id = pageId, ConfigTableId = layer,
+            WhereSql = "enabled=1 AND yz_project_id=@current_yz_project_id" });
+        catalog.ConfigPages.Add(new() { Id = layer + "_unrelated", ConfigTableId = layer, WhereSql = "enabled=0" });
+        catalog.ConfigPageColumns.Add(new() { Id = layer + "_visible_name", ConfigPageId = pageId,
+            ConfigColumnId = layer + "_label", IsShow = 1 });
+        if (layer != "country")
+            catalog.ConfigPageColumns.Add(new() { Id = layer + "_visible_parent", ConfigPageId = pageId,
+                ConfigColumnId = layer + "_parent", IsShow = 1 });
+        var (direct, derived) = Split(catalog);
+        var plan = RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog, direct, derived);
+        var read = Assert.IsType<Metarill.Data.Queries.MySqlNonRedundantReadPlan>(plan.Plans["source"].Read);
+        var target = "cross_cache_" + layer;
+        var output = layer + "_name";
+        var join = Assert.Single(read.From.Split(" LEFT JOIN "), part => part.StartsWith("`" + target + "` ", StringComparison.Ordinal));
+        Assert.Matches(@"\.\x60enabled\x60=@[A-Za-z0-9_]+", join);
+        Assert.Contains("`yz_project_id`=@project_scope_number", join);
+        Assert.Contains("`delete_no` IS NULL", join);
+        Assert.Contains("LEFT JOIN `cross_dictionary`", read.From);
+
+        var consumer = Assert.Single(plan.Mixed.Consumers);
+        var reverse = Assert.Single(consumer.Read.Reverse, entry => entry.TargetTable == target && entry.Outputs.ContainsKey(output));
+        Assert.Contains("enabled", reverse.Outputs[output]);
+        Assert.Contains(consumer.Read.Reverse, entry => entry.TargetTable == "cross_dictionary" &&
+            entry.Outputs[output].Contains("name"));
+        Assert.Equal(pageId, RelationMutationPlan.PublishedStoredCrossPageId(catalog, Assert.Single(derived)));
+    }
+
     /// <summary>R0物理名称仍由直接执行器处理，不粗略合并存储模式。</summary>
     [Fact]public void Physical_r0_name_keeps_direct_plan()
     {

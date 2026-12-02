@@ -80,7 +80,7 @@ public sealed class RelationMutationPlan
         var value=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
             .SingleOrDefault(column=>column.Id==definition.ValueColumnId);
         return value is null?null:(CrossTableCacheProof.StoredConditionPage(catalog,target,value,definition)??
-            CrossTableCacheProof.FixedPhysicalConditionPage(catalog,target,value,definition))?.Id;
+            CrossTableCacheProof.FixedConditionPage(catalog,target,value,definition))?.Id;
     }
     public string Fingerprint{get;}
     private RelationMutationPlan(string project,RelationCache[] bindings){Bindings=Array.AsReadOnly(bindings);Fingerprint=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{schemaVersion=1,project,provider="mysql",bindings}))));}
@@ -198,7 +198,7 @@ public sealed class RelationMutationPlan
             else if(cross)
             {
                 // 普通主键的层也要监听实际候选条件变化，业务键和共用下拉仍须有已发布目标页。
-                var page=CrossTableCacheProof.FixedPhysicalConditionPage(catalog,target,value,definition);
+                var page=CrossTableCacheProof.FixedConditionPage(catalog,target,value,definition);
                 if(page is null&&(targetKey is not null||foreign.ControlKind=="List"))
                     page=CrossTableCacheProof.NamePage(catalog,target,value,definition).Page;
                 if(page is not null)publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,page,projectParent:!global);

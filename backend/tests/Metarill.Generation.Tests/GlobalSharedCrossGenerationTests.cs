@@ -26,23 +26,26 @@ public sealed class GlobalSharedCrossGenerationTests
         }
     }
 
-    /// <summary>生成的维护目录必须保留共享层的实际物理候选页，重载后仍检查状态。</summary>
+    /// <summary>生成的维护目录必须保留共享层的实际候选页，重载后仍检查状态和派生终点。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Shared_physical_primary_key_publishes_its_fixed_maintenance_scope(bool global)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Shared_primary_key_publishes_its_fixed_maintenance_scope(bool global, bool derived)
     {
-        const string ns = "Example.SharedPhysicalScope";
-        var catalog = Catalog("int64", "int64", shorter: false, mask: global ? 2 : 0, noProject: global);
+        const string ns = "Example.SharedFixedScope";
+        var catalog = derived ? CrossTableExcelSharedGenerationTests.Catalog("derived-r1") :
+            Catalog("int64", "int64", shorter: false, mask: global ? 2 : 0, noProject: global);
         var area = catalog.ConfigTables.Single(table => table.Id == "4");
         var page = catalog.ConfigPages.Single(row => row.ConfigTableId == area.Id);
         page.WhereSql = "status=1";
         var model = GenerationModel.Create(catalog, ns);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
-        var source = model.Tables.Single(table => table.Source.Id == "12");
+        var source = model.Tables.Single(table => table.Source.Id == (derived ? "2" : "12"));
         var group = Assert.Single(SharedCrossTableCompilation.ForPage(model, source, Assert.Single(source.Pages)).Groups);
         Assert.All(group.Plans, branch => Assert.Contains(branch.Read.Levels, level => level.Page.Source.Id == page.Id));
-        var cache = Assert.Single(RelationPropagationCompilation.Bindings(model), binding =>
+        var bindings = derived ? RelationPropagationCompilation.DerivedBindings(model) : RelationPropagationCompilation.Bindings(model);
+        var cache = Assert.Single(bindings, binding =>
             binding.Source.Source.Id == source.Source.Id && binding.Target.Source.Id == area.Id);
         Assert.Equal(page.Id, RelationMutationPlan.PublishedStoredCrossPageId(catalog,
             Assert.Single(RelationPropagationCompilation.Definitions([cache]))));
@@ -57,7 +60,7 @@ public sealed class GlobalSharedCrossGenerationTests
             var maintenance = Assert.IsType<RelationMaintenanceCatalog>(type.GetProperty("Catalog")!.GetValue(null));
             const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
             var plans = Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans", hidden)!.GetValue(maintenance));
-            var plan = Assert.IsAssignableFrom<object>(plans["12"]);
+            var plan = Assert.IsAssignableFrom<object>(plans[source.Source.Id]);
             Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
             var read = Assert.IsAssignableFrom<object>(plan.GetType().GetProperty("Read")!.GetValue(plan));
             var from = Assert.IsType<string>(read.GetType().GetProperty("From", hidden)!.GetValue(read));
@@ -65,6 +68,7 @@ public sealed class GlobalSharedCrossGenerationTests
             Assert.Matches(@"\.\x60status\x60=@[A-Za-z0-9_]+", join);
             if (global) Assert.DoesNotContain("yz_project_id", join);
             else Assert.Contains("`yz_project_id`=@project_scope_number", join);
+            if (derived) Assert.Contains("LEFT JOIN `shared_excel_company`", from);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
