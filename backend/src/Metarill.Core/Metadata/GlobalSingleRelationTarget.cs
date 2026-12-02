@@ -120,9 +120,17 @@ public static class GlobalSingleRelationTarget
 
     /// <summary>原候选与实时投影按实际来源页取得简称，表级联接名仍由基础发布证明确定。</summary>
     public static GlobalSingleRelationPlan RequireRealtimeForPage(MetadataCatalog catalog,TableMetadata owner,
-        ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage)
+        ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage)=>
+        RequireRealtimeForPage(catalog,owner,foreign,target,sourcePage,sharedCascade:false);
+
+    /// <summary>生成共用级联下拉时，另证明实际发布页的物理筛选副本。</summary>
+    public static GlobalSingleRelationPlan RequireRealtimeForPage(MetadataCatalog catalog,TableMetadata owner,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage,bool sharedCascade)
     {
-        var plan=Require(catalog,owner,foreign,target,sourcePage);
+        if(sourcePage.ConfigTableId!=owner.Id||
+           !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(page=>page.Id==sourcePage.Id),sourcePage))
+            throw new InvalidOperationException("全局单值关系的来源页必须属于该外键及当前发布目录。");
+        var plan=RequireSource(catalog,owner,foreign,target,false,sourcePage:sourcePage,sharedCascade:sharedCascade);
         if(foreign.ControlKind is not ("List" or "SelectPage"))return plan;
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==sourcePage.Id&&field.ConfigColumnId==foreign.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
@@ -153,9 +161,14 @@ public static class GlobalSingleRelationTarget
 
     /// <summary>候选和工作簿使用实际页的已发布名称，物理名称副本继续沿表级证明维护。</summary>
     public static GlobalSingleRelationPlan RequireCachedForPage(MetadataCatalog catalog,TableMetadata owner,
-        ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage)
+        ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage)=>
+        RequireCachedForPage(catalog,owner,foreign,target,sourcePage,sharedCascade:false);
+
+    /// <summary>共用级联下拉的候选可使用已证明的筛选副本，回填仍沿固定级联定义。</summary>
+    public static GlobalSingleRelationPlan RequireCachedForPage(MetadataCatalog catalog,TableMetadata owner,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata sourcePage,bool sharedCascade)
     {
-        var plan=RequireCached(catalog,owner,foreign,target);
+        var plan=RequireSource(catalog,owner,foreign,target,true,sharedCascade:sharedCascade);
         if(foreign.ControlKind is not ("List" or "SelectPage"))return plan;
         if(sourcePage.ConfigTableId!=owner.Id||
             !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(page=>page.Id==sourcePage.Id),sourcePage))
@@ -246,7 +259,7 @@ public static class GlobalSingleRelationTarget
     internal static GlobalSingleRelationPlan RequireCachedValue(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target,ISet<string> resolving)=>RequireSource(catalog,owner,foreign,target,true,resolving);
     /// <summary>实时派生与缓存维护分别验证来源存储模式，其余发布和终点约束完全相同。</summary>
     private static GlobalSingleRelationPlan RequireSource(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target,bool cached,ISet<string>? resolving=null,
-        PageMetadata? sourcePage=null)
+        PageMetadata? sourcePage=null,bool sharedCascade=false)
     {
         var fields=catalog.ConfigColumns.Where(column=>column.ConfigTableId==owner.Id).ToArray();var storage=MetadataStoragePolicy.ForTable(catalog,owner);var project=fields.SingleOrDefault(column=>column.ColumnName=="yz_project_id");
         // 带行项目列的来源先证明物理存储，再证明目标固定范围或既有自树父角色。
@@ -261,7 +274,7 @@ public static class GlobalSingleRelationTarget
             return proof;
         }
         else if(owner.IsRongyu!=(cached?1:0)||GlobalCrossTableTarget.Declared(owner)||owner.IsView!=0||owner.IsFunctionTable!=0||owner.YzProjectId!=catalog.YzProjectId||project is null||project.LogicalType is not("int64" or "string")||!GlobalPhysicalRelationValue.IsScalar(storage,owner,project))throw new NotSupportedException("全局单值关系要求明确发布且有真实项目列的普通R0来源或已证明的R1消费者。");
-        return RequirePublishedTarget(catalog,owner,foreign,target,resolving,cacheControl:cached,sourcePage:sourcePage);
+        return RequirePublishedTarget(catalog,owner,foreign,target,resolving,cacheControl:cached,sourcePage:sourcePage,sharedCascade:sharedCascade);
     }
     /// <summary>从原控件的表声明或目标页定位候选实体，实际页面范围和冲突声明继续由发布证明核对。</summary>
     internal static TableMetadata ResolveTarget(MetadataCatalog catalog,ColumnMetadata foreign)
@@ -355,7 +368,7 @@ public static class GlobalSingleRelationTarget
         (ReadValue(detail,"table") is not {Length:>0} tableName||tableName==target.TableName);
 
     /// <summary>单值路径共用完整目标证明；来源资格由各自R0实时或R1缓存入口先行核对。</summary>
-    internal static GlobalSingleRelationPlan RequirePublishedTarget(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target,ISet<string>? resolving,bool projectParent=false,bool allowScopedRowProject=false,bool cacheControl=false,PageMetadata? sourcePage=null)
+    internal static GlobalSingleRelationPlan RequirePublishedTarget(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,TableMetadata target,ISet<string>? resolving,bool projectParent=false,bool allowScopedRowProject=false,bool cacheControl=false,PageMetadata? sourcePage=null,bool sharedCascade=false)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,owner);
         if(foreign.ConfigTableId!=owner.Id||foreign.ControlKind is not("List" or "SelectPage")||!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal)||foreign.LogicalType is not("int64" or "string")||!storage.IsPhysical(foreign)||foreign.IsVirtualColumn!=0)throw new NotSupportedException("全局单值关系必须使用本表物理List或SelectPage外键。");
@@ -508,11 +521,15 @@ public static class GlobalSingleRelationTarget
         // 与生成读取一致，优先使用明确的原页面可见标志。
         static bool Visible(PageColumnMetadata field,string key,int fallback)=>
             field.Extra.TryGetValue(key,out var value)?value.ValueKind==JsonValueKind.True||value.ToString()=="1":fallback==1;
+        // 共用下拉沿同一已验证级联字典读取常量筛选。独立下拉和账号仍执行原标量规则。
+        var storedFilters=sharedCascade&&target.IsRongyu==1&&
+            CrossTableStorageColumns.MatchesDictionaryList(catalog,owner,foreign,target,page,name)
+            ?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page):null;
         // 逻辑范围只允许已声明的级联字段，其他成员仍按非凭据物理标量验证。
         foreach(var field in condition.Fields)
         {
             var column=expanded.Single(item=>item.ColumnName==field);
-            if(Scalar(column)||joinedFields.Contains(field))continue;
+            if(Scalar(column)||joinedFields.Contains(field)||storedFilters?.Contains(field)==true)continue;
             if(!ExactDataManageValues.IsSensitiveField(field)&&
                 (scopedSelfTree&&CascadeTreeStorageColumns.IsLogicalNameField(target,expanded,field)||
                     scopedCrossTable&&CrossTableStorageColumns.IsLogicalPathField(target,expanded,field)))continue;

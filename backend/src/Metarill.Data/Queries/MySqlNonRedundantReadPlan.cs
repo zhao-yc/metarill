@@ -199,7 +199,7 @@ public static partial class MySqlNonRedundantReadCompiler
     internal static MySqlNonRedundantReadPlan CompileGlobalCandidate(MetadataCatalog catalog,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string>? dependencies,bool deferCascadeNames,
         IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleCandidate=false,bool useStoredGlobalParent=false,
-        string rootAlias="b",string aliasPrefix="r")
+        string rootAlias="b",string aliasPrefix="r",bool storedCascadeDictionary=false)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(outputs);
@@ -210,6 +210,10 @@ public static partial class MySqlNonRedundantReadCompiler
         var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==pageId&&item.ConfigTableId==tableId)
             ??throw new InvalidOperationException("全局候选页必须属于固定目标表。");
         var table=catalog.ConfigTables.Single(item=>item.Id==tableId);
+        // 共用级联的全局字典只把该发布页已证明的物理常量副本加入候选计划。
+        var storedFilters=storedCascadeDictionary?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page):null;
+        if(storedCascadeDictionary&&(!GlobalCrossTableTarget.Declared(table)||storedFilters is not {Count:>0}))
+            throw new NotSupportedException("共用全局字典缺少已发布的物理条件副本。");
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
         if(!exactSingleCandidate&&GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page).Count>0)
             return CompileCrossPageCandidate(catalog,tableId,pageId,outputs,dependencies??[],
@@ -223,10 +227,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 GlobalCrossTableTarget.IsListParentPage(catalog,table,page));
         var builder=new Builder(catalog,tableId,rootAlias:rootAlias,aliasPrefix:aliasPrefix,candidatePage:page,
             deferCascadeNames:deferCascadeNames,exactSingleCandidate:exactSingleCandidate,
-            accountPhysicalCandidate:storedSingle,globalCandidate:table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table))
+            accountPhysicalCandidate:storedSingle||storedCascadeDictionary,globalCandidate:table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table))
         {
             ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
-            UseStoredGlobalParent=useStoredGlobalParent
+            UseStoredGlobalParent=useStoredGlobalParent,
+            StoredCascadeFilters=storedFilters
         };
         var fields=dependencies??[];
         if(builder.MultiCandidateParent is {} parent)
@@ -532,6 +537,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new InvalidOperationException("物理候选要求实际发布的普通 R1 实体和对应范围字段。");
             foreach(var binding in this.crossTables.Values)if(!columns[root.Id].Values.Any(column=>column.Id==binding.SourceColumnId&&column.ControlKind=="CascadeTree"))throw new InvalidOperationException("跨表读取绑定不属于当前来源表。");
         }
+        // 只有已发布的共用级联字典可在这个候选用途读取物理筛选副本。
+        internal IReadOnlySet<string>? StoredCascadeFilters { get; init; }
+
         /// <summary>主键作为稳定排序依赖；根及每个目标分别保留软删和项目范围。</summary>
         internal MySqlNonRedundantReadPlan Compile(IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies)
         {
@@ -563,6 +571,9 @@ public static partial class MySqlNonRedundantReadCompiler
                     (!outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
                         candidateParents.Any(parent=>parent.ColumnName==field&&parent.ColumnId==column.Id&&parent.LogicalType==column.LogicalType)||
                      StoredConditionCaches.Contains(field)&&ProjectScopedSingleRelationTarget.IsStoredConditionCache(catalog,root,column)) ||
+                    physicalCandidate && StoredCascadeFilters is not null &&
+                    (StoredCascadeFilters.Contains(field)||outputs.Contains(field,StringComparer.OrdinalIgnoreCase)&&
+                        GlobalPhysicalRelationValue.IsPublishedStoredCache(catalog,rootStorage,root,column)) ||
                     physicalCandidate && outputs.Contains(field,StringComparer.OrdinalIgnoreCase) &&
                     (MultiValueLabel.IsTyped(column.LogicalType) || multiLabel && field == cascadeLabelField) &&
                     GlobalPhysicalRelationValue.IsPublishedScalar(catalog,rootStorage,root,column);
@@ -670,7 +681,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?Scope(root,rootAlias,projectScoped:MultiCandidateProjectScoped||
                     !sharedRefresh&&!GlobalCrossCandidate&&(!globalDerivedSource||HasGlobalRowProject(root)))
                 :PublishedScope(root,rootAlias,candidatePage,aliasPrefix+"root",allowAccount:!physicalCandidate||accountPhysicalCandidate,
-                    accountParent:physicalCandidate?MultiCandidateParent:null);
+                    accountParent:physicalCandidate?MultiCandidateParent:null,allowStoredConditionCaches:StoredCascadeFilters is not null);
             if((globalSource||globalDerivedSource)&&scope.Length==0)scope="1=1";
             if(CrossCandidateCondition is not null||ScopedRootControls.Count>0)scope=FixedCrossCandidateScope(scope,expressions);
             if(SelectedMultiPage is not null)scope=SelectedMultiScope(scope);

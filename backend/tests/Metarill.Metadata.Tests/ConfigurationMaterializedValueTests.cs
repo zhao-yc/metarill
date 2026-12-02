@@ -332,8 +332,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1,"decimal",false,true,true,true,true)]
     [InlineData(0,"string",false,false,true,false,true)]
     [InlineData(1,"decimal",false,true,true,false,true)]
+    [InlineData(1,"decimal",false,true,true,true,false,true)]
     public async Task Cascade_list_configuration_resolves_the_stored_label_source(int redundant,string kind,bool viaPage,bool repeatFilter=false,
-        bool storedLabel=true,bool global=false,bool derived=false)
+        bool storedLabel=true,bool global=false,bool derived=false,bool cachedFilter=false)
     {
         using var f=new Fixture();
         AddCascadeRootDictionary(f);
@@ -377,18 +378,21 @@ public sealed partial class ConfigurationMaterializedValueTests
                         ("column_name","yz_project_id"),("logical_type","int64")));
         }
         var detail="""{"tableId":"11","pageId":"32","nameField":"lookup_caption"}""";
-        var conditionField=global||derived?"status":"lookup_active";
+        var conditionField=cachedFilter?"lookup_caption":global||derived?"status":"lookup_active";
         if(repeatFilter)
         {
-            f.Add("config_column",Row(("id",66L),("yz_project_id",1L),("config_table_id",12L),("column_name","active"),("logical_type","int32")));
-            var filter=Row(("id",67L),("yz_project_id",1L),("config_table_id",11L),("column_name",conditionField),
-                ("logical_type","int32"));
-            if(!global&&!derived)
+            if(!cachedFilter)
             {
-                filter["is_join_column"]=1;
-                filter["column_full_name"]="lookup.active";
+                f.Add("config_column",Row(("id",66L),("yz_project_id",1L),("config_table_id",12L),("column_name","active"),("logical_type","int32")));
+                var filter=Row(("id",67L),("yz_project_id",1L),("config_table_id",11L),("column_name",conditionField),
+                    ("logical_type","int32"));
+                if(!global&&!derived)
+                {
+                    filter["is_join_column"]=1;
+                    filter["column_full_name"]="lookup.active";
+                }
+                f.Add("config_column",filter);
             }
-            f.Add("config_column",filter);
             f.Get("config_page",32)["where_sql"]=conditionField+"=1";
             detail=$$"""{"tableId":"11","pageId":"32","nameField":"lookup_caption","whereSql":"{{conditionField}} = 1"}""";
         }

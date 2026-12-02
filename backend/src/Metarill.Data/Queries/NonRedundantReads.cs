@@ -198,6 +198,12 @@ public static class NonRedundantReads
         new(MySqlNonRedundantReadCompiler.CompileGlobalCandidate(metadata,tableId,pageId,outputs,dependencies,
             deferCascadeNames:false,singleTargets:singleTargets));
 
+    /// <summary>共用级联的下拉只读取已证明的全局字典名称及发布页的物理筛选副本。</summary>
+    public static NonRedundantReadPlan CompileGlobalStoredCascadeDictionary(MetadataCatalog metadata,string tableId,string pageId,
+        IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets)=>
+        new(MySqlNonRedundantReadCompiler.CompileGlobalCandidate(metadata,tableId,pageId,outputs,dependencies,
+            deferCascadeNames:false,singleTargets:singleTargets,storedCascadeDictionary:true));
+
     /// <summary>已发布全局页面投影的树路径由生成服务补齐，固定查询依赖仍在SQL中执行。</summary>
     public static NonRedundantReadPlan CompileGlobalPage(MetadataCatalog metadata,string tableId,string pageId,IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies)=>
         CompileGlobalPage(metadata,tableId,pageId,outputs,dependencies,null);

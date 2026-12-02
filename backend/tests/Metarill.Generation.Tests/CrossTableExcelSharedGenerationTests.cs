@@ -2056,7 +2056,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
             var property=type.GetProperty("ScopeKey")!;
             return row=>accepted.Contains(property.GetValue(row));
         }
-        const string comparison=@"\x60(status|code|amount|dealer_id|record_dealer_id|dict_active)\x60\s*(>=|=)\s*@([A-Za-z0-9_]+)";
+        const string comparison=@"\x60(status|code|amount|dealer_id|record_dealer_id|dict_active|lookup_name)\x60\s*(>=|=|LIKE)\s*@([A-Za-z0-9_]+)";
         var matches=Regex.Matches(sql,comparison).Cast<Match>().ToArray();var structure=Regex.Replace(Regex.Replace(sql,comparison,"#"),@"\s+","");
         Assert.Matches(@"^\(*#\)*(?:AND\(*#\)*)*$",structure);
         var balance=0;foreach(var value in structure){if(value=='(')balance++;if(value==')')balance--;Assert.True(balance>=0,"固定SQL括号次序无效。");}Assert.Equal(0,balance);
@@ -2078,6 +2078,11 @@ internal sealed class SharedExcelReadTransport:IDisposable
             Assert.Contains(type.Name,new[]{"SharedExcelCountry","SharedExcelArea"});
             Assert.Equal(new[]{"dict_active","status"},fields);
         }
+        else if(fields.Contains("lookup_name"))
+        {
+            Assert.Equal("CachedGlobal",type.Name);
+            Assert.Equal(new[]{"lookup_name","status"},fields);
+        }
         else if(matches.Length!=1)
         {
             Assert.True(sourceCondition&&type.Name==sourceEntity,"来源复合条件只在明确模型生效。");
@@ -2088,13 +2093,29 @@ internal sealed class SharedExcelReadTransport:IDisposable
         foreach(var match in matches)
         {
             var field=match.Groups[1].Value;var operation=match.Groups[2].Value;var expected=parameters[match.Groups[3].Value];
+            var property=type.GetProperty(GenerationModel.Pascal(field))??throw new InvalidOperationException("固定条件属性缺失。");
+            if(field=="lookup_name")
+            {
+                if(operation=="LIKE")
+                {
+                    Assert.Equal("共享%",Assert.IsType<string>(expected));
+                    tests.Add(row=>property.GetValue(row) is string name&&name.StartsWith("共享",StringComparison.Ordinal));
+                }
+                else
+                {
+                    Assert.Equal(">=",operation);
+                    Assert.Equal(1200m,Convert.ToDecimal(expected,CultureInfo.InvariantCulture));
+                    tests.Add(row=>property.GetValue(row) is decimal amount&&amount>=1200m);
+                }
+                Reads.Add("scope:"+field);
+                continue;
+            }
             Assert.Equal(field=="amount"?">=":"=",operation);
             if(field=="code")Assert.Equal("e",Assert.IsType<string>(expected));
             else if(field=="dealer_id")Assert.Equal(Assert.IsType<long>(actor.DealerId).ToString(CultureInfo.InvariantCulture),
                 Assert.IsType<string>(expected));
             else if(field=="record_dealer_id")Assert.Equal(Assert.IsType<long>(actor.DealerId),Assert.IsType<long>(expected));
             else Assert.Equal(field=="amount"?0.02m:1m,Convert.ToDecimal(expected,CultureInfo.InvariantCulture));
-            var property=type.GetProperty(GenerationModel.Pascal(field))??throw new InvalidOperationException("固定条件属性缺失。");
             tests.Add(row=>property.GetValue(row) is{} value&&(field=="code"?string.Equals(Convert.ToString(value,CultureInfo.InvariantCulture),(string?)expected,StringComparison.Ordinal):operation==">="?Convert.ToDecimal(value,CultureInfo.InvariantCulture)>=Convert.ToDecimal(expected,CultureInfo.InvariantCulture):Convert.ToDecimal(value,CultureInfo.InvariantCulture)==Convert.ToDecimal(expected,CultureInfo.InvariantCulture)));
             Reads.Add("scope:"+field);
         }

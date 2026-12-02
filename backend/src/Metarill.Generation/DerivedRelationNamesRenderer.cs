@@ -15,6 +15,7 @@ internal static class DerivedRelationNamesRenderer
         var exactFilters = exact is null ? "" : ExactDataManageCompilation.ReadFilter(relation.TargetPage, exact, Literal("list"), "targetExact", "filters");
         var accountParent = SharedRedundantParentCompilation.HasAccountPath(model,relation.Target,relation.TargetPage);
         var logical=DerivedRelationNamesCompilation.UsesLogicalPage(relation);
+        var storedGlobalCascade=DerivedRelationNamesCompilation.UsesSharedGlobalStoredFilters(model,relation);
         var globalAccount=DerivedRelationNamesCompilation.HasGlobalAccountScope(relation.Target,relation.TargetPage);
         var validateCurrent=exact is not null||accountParent||logical||relation.CompoundProjectSource||relation.CompoundProjectTarget||
             relation.CanonicalProjectParent||relation.FixedGlobalSelection||DerivedRelationNamesCompilation.UsesStoredGlobalParentPlan(relation)||FixedPageConditionCompilation.HasAccountVariables(relation.TargetPage);
@@ -22,7 +23,7 @@ internal static class DerivedRelationNamesRenderer
         var bindParent=validateCurrent||projectTargets.Count>0?".BindAccount(actor)":"";
         var globalExact=DerivedRelationNamesCompilation.IsGlobalExactSingle(relation);
         var embeddedParent=DerivedRelationNamesCompilation.EmbedsParentScope(relation);
-        var embedsPageScope=globalExact||embeddedParent||DerivedRelationNamesCompilation.UsesGlobalPrimaryKeyDisplay(relation)||
+        var embedsPageScope=globalExact||storedGlobalCascade||embeddedParent||DerivedRelationNamesCompilation.UsesGlobalPrimaryKeyDisplay(relation)||
             relation.Target.IsGlobal&&(logical||globalAccount||relation.FunctionForm||
                 NonRedundantReadCompilation.GlobalSingleParentPage(relation.Target,relation.TargetPage)||
                 FixedPageConditionCompilation.HasGlobalProjectSingleScope(relation.Target,relation.TargetPage)||
@@ -34,6 +35,8 @@ internal static class DerivedRelationNamesRenderer
         var conditionCaches=DerivedRelationNamesCompilation.StoredCacheFields(model,relation);
         var planStart = globalExact
             ? $"CompileGlobalExactSingleCandidate({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
+            : storedGlobalCascade
+            ? $"CompileGlobalStoredCascadeDictionary({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
             : logical
             ? DerivedRelationNamesCompilation.LogicalPagePlanStart(model,relation.Target,relation.TargetPage,projection,exact)
             : DerivedRelationNamesCompilation.UsesGlobalPlan(model, relation)

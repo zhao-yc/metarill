@@ -121,6 +121,7 @@ internal static class DerivedRelationNamesCompilation
     internal static bool UsesFixedRead(GenerationModel model, RelationModel relation) =>
         relation.FixedParent is {AdditionalTargets.Count:>0} || UsesExactSingle(relation) || UsesSelfTreeExact(relation) || Declared(model, relation) ||
         IsPhysicalTypedName(model, relation.Target, relation.NameColumn) || relation.NameColumn.IsId || UsesStoredCascadeLabel(model,relation) ||
+        UsesSharedGlobalStoredFilters(model,relation) ||
         relation.Conditions is {JoinedFields.Count:>0} || FixedPageConditionCompilation.HasJoinedFields(relation.TargetPage) ||
         relation.FunctionForm && (relation.Target.IsGlobal || relation.TargetParents.Count > 0 ||
             ExactDataManageCompilation.Declared(relation.TargetPage) ||
@@ -142,7 +143,19 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>普通冗余目标的固定候选只能读取物理列及已发布的父范围。</summary>
     internal static bool UsesPhysicalPlan(GenerationModel model, RelationModel relation) =>
         relation.Target.Source.IsRongyu == 1 && (relation.FunctionForm || UsesExactSingle(relation) ||
-            relation.NameColumn.IsId || IsPhysicalTypedName(model, relation.Target, relation.NameColumn) || UsesStoredCascadeLabel(model,relation));
+            relation.NameColumn.IsId || IsPhysicalTypedName(model, relation.Target, relation.NameColumn) ||
+            UsesStoredCascadeLabel(model,relation) || UsesSharedGlobalStoredFilters(model,relation));
+
+    /// <summary>共用全局字典需要固定计划执行发布页上的已存名称条件。</summary>
+    internal static bool UsesSharedGlobalStoredFilters(GenerationModel model,RelationModel relation)
+    {
+        if(!relation.Target.IsGlobal||relation.Target.Source.IsRongyu!=1||relation.TargetPage.Condition is not{} condition||
+            !relation.Target.Columns.Any(column=>condition.Syntax.Fields.Contains(column.Source.ColumnName)&&
+                GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")))return false;
+        var owner=model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId);
+        return SelectionDisplayFieldCompilation.UsesSharedCascadeDictionary(model,owner,relation.SourceColumn,
+            relation.Target,relation.TargetPage,relation.NameColumn);
+    }
 
     /// <summary>原下拉使用级联维护的同一响应字段时，允许按实际字典的物理名称取值。</summary>
     private static bool UsesStoredCascadeLabel(GenerationModel model,RelationModel relation)
@@ -323,6 +336,9 @@ internal static class DerivedRelationNamesCompilation
                 outputs,dependencies,projectTargets,null,
                 ProjectionCondition(relation) is {HasLogicalFields:true} globalCondition?globalCondition.Syntax.Fields:null,
                 projectBusinessRows:BindsExactListTargetProject(model,relation))
+            : UsesSharedGlobalStoredFilters(model,relation)
+            ? NonRedundantReads.CompileGlobalStoredCascadeDictionary(model.Catalog,target.Source.Id,relation.TargetPage.Source.Id,
+                outputs,dependencies,projectTargets)
             : UsesLogicalPage(relation)
             ? CompileLogicalPage(model,target,relation.TargetPage,outputs,dependencies,ProjectionCondition(relation),projectTargets,exact)
             : exact is not null && (exact.CrossPlans is not null || exact.SingleTargets.Count > 0)

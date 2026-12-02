@@ -35,7 +35,14 @@ public sealed class GlobalCrossCachedTargetGenerationTests
     public Task Project_derived_dictionary_list_can_share_an_original_cross_level(int mode,bool shared)=>
         VerifySharedDictionary(mode,shared,derived:true,projectScoped:true);
 
-    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived,bool projectScoped=false)
+    /// <summary>原下拉重复发布页的全局名称副本筛选时，候选、回读和 Excel 使用同一个条件。</summary>
+    [Theory]
+    [InlineData(0,false)]
+    [InlineData(1,true)]
+    public Task Shared_global_dictionary_list_keeps_the_published_cache_filter(int mode,bool shared)=>
+        VerifySharedDictionary(mode,shared,derived:false,cachedFilter:true);
+
+    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived,bool projectScoped=false,bool cachedFilter=false)
     {
         const string ns="Example.SharedGlobalDictionary";
         var catalog=shared?GlobalCrossCachedTargetFixture.CreateShared(mode,"string","int64",shorter:false):
@@ -59,9 +66,12 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             label.LogicalType="decimal";
             catalog.ConfigColumns.Single(column=>column.Id=="205").LogicalType="decimal";
         }
+        var fixedFilter=shared?"lookup_name >= 1200":"lookup_name LIKE '共享%'";
+        if(cachedFilter)catalog.ConfigPages.Single(page=>page.Id=="10").WhereSql+=" AND "+fixedFilter;
         var list=new ColumnMetadata { Id="340",ConfigTableId="3",YzProjectId="100",ColumnName=levelField,LogicalType="string",
             Name="共享字典下拉",ControlKind="List",LinkConfigTableId="1",
-            ControlDetail="""{"tableId":"1","table":"cached_global","pageId":"10","nameField":"lookup_name","whereSql":"status=1"}""" };
+            ControlDetail=JsonSerializer.Serialize(new {tableId="1",table="cached_global",pageId="10",nameField="lookup_name",
+                whereSql=cachedFilter?fixedFilter:"status=1"}) };
         catalog.ConfigColumns.Add(list);
         catalog.ConfigPageColumns.Add(new(){Id="30_340",ConfigPageId="30",ConfigColumnId=list.Id,YzProjectId="100",IsShow=1,IsEdit=1});
 
@@ -99,9 +109,10 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 runtime.Add("CrossOtherA",new Dictionary<string,object?> { ["Id"]=11L,["Name"]="国甲",["YzProjectId"]=100L,["Status"]=1 });
             }
             runtime.Add("CachedGlobal",row);
-            runtime.Add("CachedGlobal",new Dictionary<string,object?>(row) { ["Id"]=91L,["Status"]=0 });
+            runtime.Add("CachedGlobal",new Dictionary<string,object?>(row) { ["Id"]=91L,["Status"]=cachedFilter?1:0,
+                ["LookupName"]=cachedFilter?(shared?0m:"不匹配名称"):raw });
             long? selectedId=null;
-            if(derived)runtime.Transport.QueryRows=ReadDictionary;
+            if(derived||cachedFilter)runtime.Transport.QueryRows=ReadDictionary;
             var candidate=await runtime.CrossOptions("334",new CascadeTreeOptionsRequest { LevelKey=role,
                 SelectedPath=JsonSerializer.SerializeToElement(shared?new Dictionary<string,string> { ["countryId"]="11" }:new()) });
             var expected=MultiValueLabel.Text(label.LogicalType,raw);
@@ -142,6 +153,12 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 else Assert.DoesNotContain("`yz_project_id`",sql);
                 if(derived)Assert.Contains("JOIN `lookup`",sql);
                 Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()=="1");
+                if(cachedFilter)
+                {
+                    var op=shared?">=":"LIKE";
+                    Assert.Single(System.Text.RegularExpressions.Regex.Matches(sql,$@"`lookup_name`\s*{op}\s*@").Cast<System.Text.RegularExpressions.Match>());
+                    Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()==(shared?"1200":"共享%"));
+                }
                 if(selectedId.HasValue)Assert.Contains(parameters.Cast<DbParameter>(),parameter=>Equals(selectedId.Value,parameter.Value));
                 var rows=new DataTable();
                 rows.Columns.Add("id",typeof(long));

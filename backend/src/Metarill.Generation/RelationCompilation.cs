@@ -458,9 +458,10 @@ internal static class RelationCompilation
     internal static GlobalSingleRelationPlan GlobalTargetForPage(GenerationModel model,TableModel owner,PageModel page,
         ColumnModel source,TableModel target)
     {
+        var sharedCascade=target.Source.IsRongyu==1&&SelectionDisplayFieldCompilation.SharedCascadeDisplay(owner,source) is not null;
         if(owner.Source.IsRongyu==1)
-            return GlobalSingleRelationTarget.RequireCachedForPage(model.Catalog,owner.Source,source.Source,target.Source,page.Source);
-        return GlobalSingleRelationTarget.RequireRealtimeForPage(model.Catalog,owner.Source,source.Source,target.Source,page.Source);
+            return GlobalSingleRelationTarget.RequireCachedForPage(model.Catalog,owner.Source,source.Source,target.Source,page.Source,sharedCascade);
+        return GlobalSingleRelationTarget.RequireRealtimeForPage(model.Catalog,owner.Source,source.Source,target.Source,page.Source,sharedCascade);
     }
 
     /// <summary>有账号或逻辑范围的下拉即使隐藏，也须复核默认值和最终持久化值。</summary>
