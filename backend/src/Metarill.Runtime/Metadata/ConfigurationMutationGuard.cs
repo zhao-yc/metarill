@@ -12,8 +12,9 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>平台配置聚合统一先锁真实项目，避免生成 CRUD 先锁对象再等待工作台项目锁。</summary>
 public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegistry registry, HttpRuntimeAuthorization authorization, SecurityRealmMutationGuard security) : IRecordMutationGuard
 {
-    private static readonly string[] RelationDefinitionFields =
-        ["control_kind", "control_detail", "column_full_name", "join_table", "link_config_table_id", "link_config_page_id"];
+    private static readonly string[] JoinPlanFields =
+        ["control_kind", "control_detail", "column_full_name", "join_table", "link_config_table_id", "link_config_page_id",
+            "column_type", "logical_type"];
 
     private static readonly HashSet<string> ConfigurationTables = new(StringComparer.Ordinal)
     {
@@ -66,8 +67,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return ValidateReferencedProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
-                (validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "is_join_column" or "column_type" or "logical_type" or "precision" or "scale" or "column_length") ||
-                    RelationDefinitionFields.Any(validation.SubmittedFields.Contains))) &&
+                (validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "is_join_column" or "precision" or "scale" or "column_length") ||
+                    JoinPlanFields.Any(validation.SubmittedFields.Contains))) &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
             return ValidateReferencedColumnAsync(validation, cancellationToken);
         if (validation.Operation == RecordMutationOperation.Delete && (validation.TableName is "config_page" or "config_table") &&
@@ -263,7 +264,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         if (!deleting && MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
         {
             await ValidateInitializersAsync(validation, project, tableId, token);
-            await ValidateRelationRebindingAsync(validation, project, token);
+            await ValidateJoinPlanChangeAsync(validation, project, token);
         }
         if (!deleting && SqlRowStore.Id(current, "config_table_id") == tableId &&
             SqlRowStore.Text(current, "column_name") == name &&
@@ -294,17 +295,16 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             new(ConfigurationRelationReferenceKind.Column, validation.RecordId.ToString(CultureInfo.InvariantCulture)), "字段 " + name, token);
     }
 
-    /// <summary>用锁定目录编译改绑前后受影响的联接。原来可用的列必须仍能读出声明的类型。</summary>
-    private async Task ValidateRelationRebindingAsync(RecordMutationValidation validation, long project, CancellationToken token)
+    /// <summary>用锁定目录比较关联定义和类型的变更。原来可用的联接必须仍能读出声明的类型。</summary>
+    private async Task ValidateJoinPlanChangeAsync(RecordMutationValidation validation, long project, CancellationToken token)
     {
-        var keys = RelationDefinitionFields.Where(validation.SubmittedFields.Contains).ToArray();
+        var keys = JoinPlanFields.Where(validation.SubmittedFields.Contains).ToArray();
         if (keys.Length == 0) return;
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
         if (keys.Any(key => !original.ContainsKey(key) || !current.ContainsKey(key)))
             throw new InvalidOperationException("缺少同事务的关联定义快照，请重新生成平台服务。");
-        var changed = keys.Where(key => SqlRowStore.Text(original, key) != SqlRowStore.Text(current, key)).ToArray();
-        if (changed.Length == 0) return;
+        if (keys.All(key => SqlRowStore.Text(original, key) == SqlRowStore.Text(current, key))) return;
 
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var rows = await store.ReadForUpdateAsync("config_column", scope, token);
@@ -337,7 +337,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         {
             var effective = column.Id == id ? replacement : column;
             if (!CanCompile(effective))
-                throw new BusinessRuleException($"关联修改使联接字段 {tables[column.ConfigTableId].TableName}.{column.ColumnName} 的来源或类型失效，请先调整联接配置。");
+                throw new BusinessRuleException($"字段配置修改使联接字段 {tables[column.ConfigTableId].TableName}.{column.ColumnName} 的来源或类型失效，请先调整联接配置。");
         }
 
         bool CanCompile(ColumnMetadata column)

@@ -5419,6 +5419,96 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>类型修改复核间接联接的实际输入与输出，兼容的字段长度修改仍可提交。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Retyping_a_field_preserves_the_published_join_path(bool mcp, bool redundant)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = redundant ? 1 : 0;
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "client"), ("is_rongyu", 0)));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "region"), ("is_rongyu", 1)));
+        foreach (var table in new[] { 10L, 11L, 12L })
+        {
+            Field(table * 10 + 1, table, "id", "int64");
+            Field(table * 10 + 2, table, "yz_project_id", "int64");
+        }
+        Field(103, 10, "client_id", "int64")["link_config_table_id"] = 11L;
+        Field(104, 10, "client_region_title", "string", "client.region_title");
+        Field(105, 10, "title", "string");
+        Field(113, 11, "region_key", "int64")["link_config_table_id"] = 12L;
+        Field(114, 11, "region_title", "string", "region_key.title");
+        Field(123, 12, "title", "string")["column_length"] = "50";
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var fields = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        await RequireProjection();
+        var before = f.Snapshot();
+        foreach (var id in new[] { 123L, 104L })
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Change(id, "column_type", "bigint"));
+            Assert.Contains("client_region_title", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+        if (redundant)
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Change(113L, "column_type", "double"));
+            Assert.Contains("client_region_title", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        await Change(123L, "column_length", "180");
+        Assert.Equal("180", SqlRowStore.Text(f.Get("config_column", 123L), "column_length"));
+        await Change(105L, "column_type", "bigint");
+        Assert.Equal("int64", SqlRowStore.Text(f.Get("config_column", 105L), "logical_type"));
+        await RequireProjection();
+
+        Dictionary<string, object?> Field(long id, long table, string name, string type, string? path = null)
+        {
+            var row = Row(("id", id), ("yz_project_id", 1L), ("config_table_id", table), ("column_name", name), ("name", name),
+                ("control_kind", "Text"), ("is_join_column", path is null ? 0 : 1), ("column_full_name", path),
+                ("is_virtual_column", 0), ("is_db_not_null", name == "id" ? 1 : 0), ("logical_type", type),
+                ("column_type", type == "string" ? "nvarchar" : "bigint"));
+            f.Add("config_column", row);
+            return row;
+        }
+
+        async Task RequireProjection()
+        {
+            var catalog = await metadata.LoadProjectAsync("1");
+            NonRedundantReads.RequireJoinProjection(catalog, catalog.ConfigTables.Single(table => table.Id == "10"),
+                catalog.ConfigColumns.Single(column => column.Id == "104"));
+        }
+
+        Task Change(long id, string key, string value)
+        {
+            if (mcp) return fields.UpdateAsync(id.ToString(CultureInfo.InvariantCulture),
+                JsonSerializer.SerializeToElement(Row((key == "column_type" ? "columnType" : "columnLength", value))), null, default);
+            return f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416").Id;
+                var original = f.Get("config_column", id);
+                var current = new Dictionary<string, object?>(original) { [key] = value };
+                var patch = Row((key, value));
+                if (key == "column_type")
+                    current["logical_type"] = patch["logical_type"] = value == "double" ? "double" : "int64";
+                await guard.BeforeMutationAsync(new(page, "config_column", RecordMutationOperation.Update, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(page, "config_column", RecordMutationOperation.Update, id, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", id, patch));
+                await f.Observer.BeforeCommitAsync(new(page, "config_column", id, actor.ProjectId, patch, false, f.Session.CurrentTransaction!));
+                return true;
+            });
+        }
+    }
+
     private static Dictionary<string,object?> Row(params(string Key,object? Value)[] fields)=>fields.ToDictionary(field=>field.Key,field=>field.Value,StringComparer.Ordinal);
     private sealed class Fixture:IDisposable
     {
