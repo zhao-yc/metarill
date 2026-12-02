@@ -16,7 +16,8 @@ public static class RuntimeSecurityServices
         services.AddScoped<IRolePermissionCatalog>(provider=>provider.GetRequiredService<PlatformSecurityCurrentResources>());
         services.AddScoped<ISecurityCurrentSessionPolicy,PlatformSecurityCurrentSessionPolicy>();
         services.AddScoped<SecurityRealmCurrentReader>(provider=>new(provider.GetRequiredService<Metarill.Runtime.Persistence.SqlRowStore>(),
-            provider.GetRequiredService<MetadataRegistry>(),provider.GetRequiredService<ISecurityCurrentResources>(),provider.GetRequiredService<ISecurityCurrentSessionPolicy>()));
+            provider.GetRequiredService<MetadataRegistry>(),provider.GetRequiredService<ISecurityCurrentResources>(),provider.GetRequiredService<ISecurityCurrentSessionPolicy>(),
+            provider.GetService<IProjectAccountAccessPolicy>()));
         services.AddScoped<SecurityRealmMutationGuard>(provider=>new(provider.GetRequiredService<Metarill.Runtime.Persistence.SqlRowStore>(),
             provider.GetRequiredService<MetadataRegistry>(),provider.GetRequiredService<ISecurityIdentityAccessor>(),provider.GetRequiredService<SecurityRealmCurrentReader>()));
         services.AddScoped<CustomPageAccess>();

@@ -54,6 +54,9 @@ public partial class SysSession
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "project_id", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("projectId")]
     public long? ProjectId { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "account_access_digest", IsPrimary = false, IsIdentity = false, IsNullable = true)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("accountAccessDigest")]
+    public string? AccountAccessDigest { get; set; }
     /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
     internal global::Metarill.Platform.Generated.Entities.SysSession CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.SysSession)MemberwiseClone();
 }

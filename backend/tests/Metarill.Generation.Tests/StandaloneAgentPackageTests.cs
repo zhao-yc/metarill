@@ -19,7 +19,7 @@ public sealed class StandaloneAgentPackageTests
     {
         var app=GeneratorTests.Catalog();var before=JsonSerializer.Serialize(app);var agent=AgentFoundationCatalog.ForApplication(app);
         Assert.Equal(new[]{"sys_agent_grant","sys_agent_task"},agent.ConfigTables.Select(table=>table.TableName));
-        Assert.Equal(44,agent.ConfigColumns.Count);Assert.Equal(3,agent.ConfigIndexes.Count);Assert.Empty(agent.ConfigPages);
+        Assert.Equal(45,agent.ConfigColumns.Count);Assert.Equal(3,agent.ConfigIndexes.Count);Assert.Empty(agent.ConfigPages);
         var combined=MetadataCatalogComposition.MergePhysical(app,agent);Assert.Equal(3,combined.ConfigTables.Count);Assert.Equal(before,JsonSerializer.Serialize(app));
         agent.ConfigColumns[0].ColumnName="caller_changed";Assert.DoesNotContain(AgentFoundationCatalog.ForApplication(app).ConfigColumns,column=>column.ColumnName=="caller_changed");
         app.ConfigTables.Add(new(){Id="999",TableName="sys_agent_grant"});

@@ -552,6 +552,18 @@ public static partial class AgentFoundationCatalog
       "precision": 18,
       "scale": 2,
       "defaultValue": ""
+    },
+    {
+      "id": "2300000000000000652",
+      "configTableId": "2200000000000000323",
+      "columnName": "account_access_digest",
+      "logicalType": "string",
+      "columnLength": "64",
+      "isDbNotNull": 0,
+      "isVirtualColumn": 0,
+      "precision": 18,
+      "scale": 2,
+      "defaultValue": ""
     }
   ],
   "configPages": [],

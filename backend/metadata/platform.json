@@ -11936,6 +11936,19 @@
       "defaultValue": ""
     },
     {
+      "id": "2300000000000000651",
+      "configTableId": "2200000000000000306",
+      "configTableName": "登录会话",
+      "columnName": "account_access_digest",
+      "name": "账号访问版本摘要",
+      "yzProjectId": "1608097412978577409",
+      "sortNo": 160,
+      "logicalType": "string",
+      "isDbNotNull": 0,
+      "columnLength": "64",
+      "defaultValue": ""
+    },
+    {
       "id": "2200000000000000319",
       "configTableId": "2200000000000000306",
       "configTableName": "登录会话",
@@ -12216,6 +12229,19 @@
       "name": "刷新摘要",
       "yzProjectId": "1608097412978577409",
       "sortNo": 170,
+      "logicalType": "string",
+      "isDbNotNull": 0,
+      "columnLength": "64",
+      "defaultValue": ""
+    },
+    {
+      "id": "2300000000000000652",
+      "configTableId": "2200000000000000323",
+      "configTableName": "Agent设备授权",
+      "columnName": "account_access_digest",
+      "name": "账号访问版本摘要",
+      "yzProjectId": "1608097412978577409",
+      "sortNo": 230,
       "logicalType": "string",
       "isDbNotNull": 0,
       "columnLength": "64",

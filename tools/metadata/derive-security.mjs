@@ -36,6 +36,7 @@ const tables = [
   ['sys_session', '2200000000000000306', {
     id: ['2200000000000000307', 'int64'], delete_no: ['2200000000000000316', 'datetime'],
     account_id: ['2200000000000000317', 'int64'], token_hash: ['2200000000000000318', 'string', '64'],
+    account_access_digest: ['2300000000000000651', 'string', '64', 0],
     expires_at: ['2200000000000000319', 'datetime'], kind: ['2200000000000000320', 'string', '20'],
     grant_id: ['2200000000000000321', 'int64'], project_id: ['2200000000000000322', 'int64'],
   }],
@@ -136,10 +137,11 @@ export function deriveSecurity(source) {
     const columns = source.configColumns.filter(column => column.configTableId === id);
     unique(columns, column => column.columnName?.toLowerCase(), '安全基础表字段名重复。');
     if (columns.some(column => ![undefined, 0, 1].includes(column.isVirtualColumn))) fail('安全基础字段物理标志无效。');
-    for (const [columnName, [columnId, logicalType, length]] of Object.entries(required)) {
+    for (const [columnName, [columnId, logicalType, length, notNull]] of Object.entries(required)) {
       const column = columns.find(column => column.id === columnId);
       if (!column || column.columnName !== columnName || column.logicalType !== logicalType || (column.isVirtualColumn ?? 0) !== 0
-        || (length !== undefined && column.columnLength !== length)) fail('安全基础表必要字段缺失或固定物理定义漂移。');
+        || (length !== undefined && column.columnLength !== length)
+        || (notNull !== undefined && column.isDbNotNull !== notNull)) fail('安全基础表必要字段缺失或固定物理定义漂移。');
     }
     for (const columnName of ['insert_time', 'update_time', 'insert_manager_id', 'update_manager_id']) {
       const column = columns.find(column => column.columnName === columnName);

@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "moduleId": "security-management-v1",
   "sources": {
-    "platformSha256": "52d3a277da9af3f815b9c827f7a6a17621b8fc446e344671dbaaf4bcffe31303",
-    "securitySha256": "2a6eca44428caff02158787d352da299fd387896599ef0fdee50c0b63e6878bd",
+    "platformSha256": "7c2f90647d99b1797b18da764949cbb9668b90f27f5a444da27ec093ec82d0ae",
+    "securitySha256": "2039e95b7f2fc4ac332a667d7beaae3e4dc296745a4d5aae1a8091892f38e8f6",
     "filesSha256": "0f07b499c3bad6e2e11b9f57265c620531a26b9ce7fc6aba526f906d2fd5565c"
   },
   "files": {
@@ -2482,6 +2482,18 @@
         "columnName": "config_button_id",
         "logicalType": "int64",
         "columnLength": "",
+        "isDbNotNull": 0,
+        "isVirtualColumn": 0,
+        "precision": 18,
+        "scale": 2,
+        "defaultValue": ""
+      },
+      {
+        "id": "2300000000000000651",
+        "configTableId": "2200000000000000306",
+        "columnName": "account_access_digest",
+        "logicalType": "string",
+        "columnLength": "64",
         "isDbNotNull": 0,
         "isVirtualColumn": 0,
         "precision": 18,

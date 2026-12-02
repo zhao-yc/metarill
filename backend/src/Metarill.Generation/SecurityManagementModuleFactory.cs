@@ -115,6 +115,8 @@ internal static class SecurityManagementModuleFactory
     {
         var current=ReadEmbeddedAsset(Prefix);
         if(requestedSha is null||requestedSha==current.Sha)return current;
+        var preAccountAccess=ReadEmbeddedAsset(Prefix+".PreAccountAccess");
+        if(requestedSha==preAccountAccess.Sha)return preAccountAccess;
         var preAppearance=ReadEmbeddedAsset(Prefix+".PreAppearance");
         if(requestedSha==preAppearance.Sha)return preAppearance;
         var legacy=ReadEmbeddedAsset(Prefix+".Legacy");

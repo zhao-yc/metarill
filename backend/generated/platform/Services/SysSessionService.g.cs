@@ -50,6 +50,7 @@ public partial class SysSessionService
         Kind = value.Kind,
         GrantId = value.GrantId,
         ProjectId = value.ProjectId,
+        AccountAccessDigest = value.AccountAccessDigest,
     };
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
@@ -118,6 +119,7 @@ public partial class SysSessionService
             ["kind"] = entity.Kind,
             ["grant_id"] = entity.GrantId,
             ["project_id"] = entity.ProjectId,
+            ["account_access_digest"] = entity.AccountAccessDigest,
         };
         if (!allFields) values = values.Where(item => item.Key == "id" || submitted.Contains(item.Key)).ToDictionary(item => item.Key, item => item.Value);
         var transaction = session.CurrentTransaction ?? throw new InvalidOperationException("写入观察者要求当前事务。");

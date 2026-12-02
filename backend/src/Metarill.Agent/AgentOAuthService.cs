@@ -9,7 +9,7 @@ using Metarill.Runtime.Security;
 namespace Metarill.Runtime.Agent;
 
 /// <summary>设备流绑定人工批准的真实账号、项目和固定CLI客户端，不授予客户端自报权限。</summary>
-public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResources registry, IIdGenerator ids, AgentOAuthOptions options, TimeProvider? timeProvider = null)
+public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResources registry, IIdGenerator ids, AgentOAuthOptions options, TimeProvider? timeProvider = null, IProjectAccountAccessPolicy? accountAccess = null)
 {
     public const string ClientId = "metarill-agent-cli";
     public const string DeviceGrant = "urn:ietf:params:oauth:grant-type:device_code";
@@ -59,12 +59,13 @@ public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResou
     /// <summary>人工决定只接受真实web会话和当前项目管理员，批准后项目冻结。</summary>
     public Task ApproveAsync(string userCode, bool approve, AuthenticatedIdentity identity, CancellationToken cancellationToken = default) => store.Session.InTransactionAsync(async () =>
     {
-        await RequireWebAsync(identity, true, cancellationToken);
+        var access = await RequireWebAsync(identity, true, cancellationToken);
         var row = (await store.ReadForUpdateAsync("sys_agent_grant", new Dictionary<string, object?> { ["user_code"] = NormalizeCode(userCode) }, cancellationToken)).SingleOrDefault();
         if (row is null || Date(row, "expires_at") <= _clock.GetUtcNow().UtcDateTime || SqlRowStore.Text(row, "status") != "pending") throw new InvalidOperationException("授权已处理或过期，请重新发起。");
         await ProjectNameAsync(identity.Actor.ProjectId, cancellationToken);
         await store.UpdateAsync("sys_agent_grant", SqlRowStore.Id(row), new Dictionary<string, object?>
         { ["status"] = approve ? "approved" : "denied", ["account_id"] = identity.Actor.AccountId,
+            [ProjectAccountAccessProof.Column] = approve ? access.Digest : null,
             ["project_id"] = long.Parse(identity.Actor.ProjectId, CultureInfo.InvariantCulture), ["refresh_expires_at"] = approve ? _clock.GetUtcNow().AddSeconds(options.GrantSeconds).UtcDateTime : null,
             ["update_time"] = _clock.GetUtcNow().UtcDateTime }, cancellationToken);
         return true;
@@ -102,7 +103,7 @@ public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResou
             if (status == "pending") return Failure("authorization_pending", "等待网页登录人工确认。");
             if (status != "approved") return Failure("access_denied", "用户拒绝或授权已撤销。");
             if (Date(row, "refresh_expires_at") <= now) return Failure("access_denied", "批准授权已过期。");
-            if (!await ValidAccountAsync(SqlRowStore.Id(row, "account_id"), cancellationToken)) return Failure("access_denied", "批准授权的账号已失效。");
+            if (!await ValidAccountAsync(row, cancellationToken)) return Failure("access_denied", "批准授权的账号已失效。");
             var access = PasswordHasher.Token(); var refresh = PasswordHasher.Token();
             await store.UpdateAsync("sys_agent_grant", SqlRowStore.Id(row), new Dictionary<string, object?> { ["device_redeemed_at"] = now, ["refresh_hash"] = PasswordHasher.Digest(refresh) }, cancellationToken);
             await InsertAccessAsync(row, access, cancellationToken);
@@ -124,7 +125,7 @@ public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResou
                 if (used is not null) await RevokeGrantAsync(SqlRowStore.Id(used, "grant_id"), cancellationToken);
                 return Failure("invalid_grant", "刷新凭据已失效或被重复使用。");
             }
-            if (SqlRowStore.Text(row, "client_id") != ClientId || SqlRowStore.Text(row, "status") != "approved" || Date(row, "refresh_expires_at") <= _clock.GetUtcNow().UtcDateTime || !await ValidAccountAsync(SqlRowStore.Id(row, "account_id"), cancellationToken))
+            if (SqlRowStore.Text(row, "client_id") != ClientId || SqlRowStore.Text(row, "status") != "approved" || Date(row, "refresh_expires_at") <= _clock.GetUtcNow().UtcDateTime || !await ValidAccountAsync(row, cancellationToken))
                 return Failure("invalid_grant", "授权已失效，请重新登录。");
             await InvalidateAccessAsync(SqlRowStore.Id(row), cancellationToken);
             await store.InsertAsync("sys_session", new Dictionary<string, object?> { ["id"] = ids.NextId(), ["token_hash"] = hash,
@@ -155,9 +156,12 @@ public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResou
     /// <summary>网页投递助手任务前重新核对目标grant仍获批准，文件绑定记录本身不授予继续投递的权利。</summary>
     public async Task RequireApprovedGrantAsync(long grantId, AuthenticatedIdentity identity, CancellationToken token = default)
     {
-        await RequireWebAsync(identity, true, token);
+        var access = await RequireWebAsync(identity, true, token);
         var grant = (await store.ReadAsync("sys_agent_grant", new Dictionary<string, object?> { ["id"] = grantId, ["account_id"] = identity.Actor.AccountId, ["project_id"] = long.Parse(identity.Actor.ProjectId, CultureInfo.InvariantCulture) }, token)).SingleOrDefault();
-        if (grant is null || SqlRowStore.Text(grant, "status") != "approved" || SqlRowStore.Text(grant, "client_id") != ClientId || grant.GetValueOrDefault("refresh_expires_at") is null || Date(grant, "refresh_expires_at") <= _clock.GetUtcNow().UtcDateTime) throw new UnauthorizedAccessException("目标助手grant已撤销、过期或不属于当前账号项目。");
+        if (grant is null || SqlRowStore.Text(grant, "status") != "approved" || SqlRowStore.Text(grant, "client_id") != ClientId
+            || Date(grant, "refresh_expires_at") <= _clock.GetUtcNow().UtcDateTime
+            || !access.Accepts(grant.GetValueOrDefault(ProjectAccountAccessProof.Column)))
+            throw new UnauthorizedAccessException("目标助手grant已撤销、过期或不属于当前账号项目。");
     }
 
     /// <summary>网页授权列表不回显凭据；时间延续原毫秒协议，避免统一日期转换器丢失时区。</summary>
@@ -169,7 +173,7 @@ public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResou
     }
 
     /// <summary>服务入口再次核对真实web会话和当前账号角色，不能只相信调用者构造的Actor。</summary>
-    private async Task RequireWebAsync(AuthenticatedIdentity identity, bool administrator, CancellationToken cancellationToken)
+    private async Task<ProjectAccountAccessProof> RequireWebAsync(AuthenticatedIdentity identity, bool administrator, CancellationToken cancellationToken)
     {
         var session = (await store.ReadAsync("sys_session", new Dictionary<string, object?> { ["id"] = identity.SessionId }, cancellationToken)).SingleOrDefault();
         if (session is null || SqlRowStore.Text(session, "kind") != "web" || SqlRowStore.Id(session, "account_id") != identity.Actor.AccountId || Date(session, "expires_at") <= _clock.GetUtcNow().UtcDateTime || identity.GrantId is not null)
@@ -182,11 +186,17 @@ public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResou
             throw new UnauthorizedAccessException("当前身份后台已变化，请重新登录。");
         if(administrator && !registry.AgentCatalog.CanApprove(realm))
             throw new UnauthorizedAccessException(registry.AgentCatalog.ApprovalPermissionMessage);
+        // 批准与 Web 凭据核验共享一次版本读取，避免把旧会话绑定到轮换后的新版本。
+        var access = await ProjectAccountAccessProof.ReadAsync(accountAccess, identity.Actor.AccountId, realm.ProjectId, realm.AdminTypeId, cancellationToken);
+        if (!access.Accepts(session.GetValueOrDefault(ProjectAccountAccessProof.Column)))
+            throw new UnauthorizedAccessException("当前账号访问版本已失效，请重新登录。");
+        return access;
     }
 
     /// <summary>签发短期访问会话，只有摘要进入现有会话表。</summary>
     private Task InsertAccessAsync(IReadOnlyDictionary<string, object?> grant, string access, CancellationToken cancellationToken) => store.InsertAsync("sys_session", new Dictionary<string, object?>
     { ["id"] = ids.NextId(), ["account_id"] = SqlRowStore.Id(grant, "account_id"), ["token_hash"] = PasswordHasher.Digest(access), ["kind"] = "agent", ["grant_id"] = SqlRowStore.Id(grant),
+        [ProjectAccountAccessProof.Column] = grant.GetValueOrDefault(ProjectAccountAccessProof.Column),
         ["project_id"] = SqlRowStore.Id(grant, "project_id"), ["expires_at"] = AccessExpiry(grant), ["insert_time"] = _clock.GetUtcNow().UtcDateTime }, cancellationToken);
     /// <summary>撤销授权和所有当前访问会话共享同一数据库事务。</summary>
     private async Task RevokeGrantAsync(long id, CancellationToken token) { await store.UpdateAsync("sys_agent_grant", id, new Dictionary<string, object?> { ["status"] = "revoked", ["refresh_hash"] = null }, token); await InvalidateAccessAsync(id, token); }
@@ -194,13 +204,16 @@ public sealed partial class AgentOAuthService(SqlRowStore store, IAgentHostResou
     private async Task InvalidateAccessAsync(long id, CancellationToken token)
     { foreach (var session in await store.ReadForUpdateAsync("sys_session", new Dictionary<string, object?> { ["grant_id"] = id, ["kind"] = "agent" }, token)) await store.UpdateAsync("sys_session", SqlRowStore.Id(session), new Dictionary<string, object?> { ["delete_no"] = _clock.GetUtcNow().UtcDateTime }, token); }
     /// <summary>账号有效期每次签发重新读取，不复制旧Java中不同的启用字段语义。</summary>
-    private async Task<bool> ValidAccountAsync(long id, CancellationToken token)
+    private async Task<bool> ValidAccountAsync(IReadOnlyDictionary<string,object?> grant, CancellationToken token)
     {
+        var id=SqlRowStore.Id(grant,"account_id");
         var account=(await store.ReadAsync("yz_manager",new Dictionary<string,object?>{["id"]=id},token)).SingleOrDefault();
         if(account is null)return false;
         var realm=await PrincipalRolePolicy.LoadAsync(store,registry,account,token,includePermissions:false);
         // 宿主明确限定签发身份域；迁出后旧grant不能继续换取或刷新凭据。
-        return realm is not null && registry.AgentCatalog.IsEligibleRealm(realm);
+        if (realm is null || !registry.AgentCatalog.IsEligibleRealm(realm)) return false;
+        var access = await ProjectAccountAccessProof.ReadAsync(accountAccess, id, realm.ProjectId, realm.AdminTypeId, token);
+        return access.Accepts(grant.GetValueOrDefault(ProjectAccountAccessProof.Column));
     }
     /// <summary>项目名只来自已登记的服务端记录。</summary>
     private async Task<string> ProjectNameAsync(string project, CancellationToken token) { var row = (await store.ReadAsync("yz_project", new Dictionary<string, object?> { ["id"] = long.Parse(project, CultureInfo.InvariantCulture) }, token)).SingleOrDefault() ?? throw new UnauthorizedAccessException("项目未登记。"); return SqlRowStore.Text(row, "name"); }

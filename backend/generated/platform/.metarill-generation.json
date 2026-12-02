@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "65b4c1c7cf4c5ab6779b16fa2f02c540c7f6142c1bf08140fb4c503606e40d74",
+  "metadataSha256": "5d9c84953a34c8c06c8122cc51f960196aee35ac2cca3438a23c3a19a7d5c1af",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
@@ -222,7 +222,7 @@
     },
     {
       "path": "Entities/SysAgentGrant.g.cs",
-      "sha256": "621b704199569a5b7560d95acc74a17e669315c670757ec725a517723618dc15"
+      "sha256": "4e934c4d2a4ceac70f0b26ec3e2b52a1c0e142ced9e8e1f58b6407ad13f5b438"
     },
     {
       "path": "Entities/SysAgentTask.g.cs",
@@ -230,7 +230,7 @@
     },
     {
       "path": "Entities/SysSession.g.cs",
-      "sha256": "578d39fa0e4db12ddc20d73f4e034b0ad6be3d0b74391b6b4a8f9231e950befa"
+      "sha256": "1b188cf8c5bc6abc46fda5ee57630289b4b337226bdb2536b169caf6233f9eaf"
     },
     {
       "path": "Entities/YzAdminType.g.cs",
@@ -274,7 +274,7 @@
     },
     {
       "path": "GeneratedRegistration.g.cs",
-      "sha256": "e09b4bdba7e1006c8aeba4778587e4dd82e00f57122103bf546e04f7383bb55d"
+      "sha256": "a6b4b1faecc75073d8bebd9eb74f375b870f33f24db0eb9cc174ae5c374a8855"
     },
     {
       "path": "GeneratedWriteSchema.g.cs",
@@ -414,7 +414,7 @@
     },
     {
       "path": "Services/SysAgentGrantService.g.cs",
-      "sha256": "dce1e9d28d689380c011b4babe0dd20fa6930b48d46a73ba3776c625a332a4a7"
+      "sha256": "3b25e9ad64eaa7e7c7374418fdc2998b60d22a1b5569605137cf93a2bd689a0a"
     },
     {
       "path": "Services/SysAgentTaskService.g.cs",
@@ -422,7 +422,7 @@
     },
     {
       "path": "Services/SysSessionService.g.cs",
-      "sha256": "238d415901e9686c8f93107ebaf7d8e96ea9930a722b719e570d016a925c119d"
+      "sha256": "5501c361f74d0c19ca1840526a2d75654b0896e3f174d068c8b7f7000f291ae4"
     },
     {
       "path": "Services/YzAdminTypeService.g.cs",

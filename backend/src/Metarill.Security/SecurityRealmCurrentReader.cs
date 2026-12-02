@@ -17,11 +17,13 @@ public sealed class SecurityRealmCurrentReader
     private readonly ISecurityResourceRegistry registry;
     private readonly ISecurityCurrentResources resources;
     private readonly ISecurityCurrentSessionPolicy sessionPolicy;
+    private readonly IProjectAccountAccessPolicy? accountAccess;
     /// <summary>所有宿主适配均为必要依赖；缺失时立即失败，不能在首次当前读后回退发布目录。</summary>
-    public SecurityRealmCurrentReader(SqlRowStore store,ISecurityResourceRegistry registry,ISecurityCurrentResources resources,ISecurityCurrentSessionPolicy sessionPolicy)
+    public SecurityRealmCurrentReader(SqlRowStore store,ISecurityResourceRegistry registry,ISecurityCurrentResources resources,ISecurityCurrentSessionPolicy sessionPolicy,IProjectAccountAccessPolicy? accountAccess=null)
     {
         this.store=store??throw new ArgumentNullException(nameof(store));this.registry=registry??throw new ArgumentNullException(nameof(registry));
         this.resources=resources??throw new ArgumentNullException(nameof(resources));this.sessionPolicy=sessionPolicy??throw new ArgumentNullException(nameof(sessionPolicy));
+        this.accountAccess=accountAccess;
     }
 
     /// <summary>后台引用检查复用同一适配，不给共享协调器增加config_*表访问或新的连接。</summary>
@@ -75,6 +77,9 @@ public sealed class SecurityRealmCurrentReader
             actor.StoreId!=AuthenticationService.ReadAccountScopeId(account,"store_id"))throw InvalidIdentity();
         var admin=locks.Admins[adminId];
         if(SqlRowStore.Text(admin,"yz_project_id")!=request.PrincipalProjectId)throw InvalidIdentity();
+        // 复用预锁身份和会话内的摘要，权限写入不能沿用版本轮换前的请求。
+        var access=await ProjectAccountAccessProof.ReadAsync(accountAccess,actor.AccountId,request.PrincipalProjectId,request.PrincipalAdminTypeId,token);
+        if(!access.Accepts(session.GetValueOrDefault(ProjectAccountAccessProof.Column)))throw InvalidIdentity();
         var ids=PrincipalRolePolicy.Identifiers(SqlRowStore.Text(account,"yz_role_ids")).Select(value=>long.Parse(value,CultureInfo.InvariantCulture)).Order().ToArray();
         // 记录锁之后只能复读原角色集合；同事务新增角色必须重新规划，不能反序补取角色锁。
         if(preparedRoleIds is not null&&ids.Any(id=>!preparedRoleIds.Contains(id)))throw InvalidIdentity();

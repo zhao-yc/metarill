@@ -8,7 +8,7 @@ const source = () => JSON.parse(readFileSync(new URL('../../backend/metadata/pla
 test('固定两表物理字段与三个唯一约束来自原平台', () => {
  const model=deriveAgent(source());
  assert.deepEqual(model.configTables.map(row=>row.tableName),['sys_agent_grant','sys_agent_task']);
- assert.equal(model.configColumns.length,44);assert.equal(model.configIndexes.length,3);
+ assert.equal(model.configColumns.length,45);assert.equal(model.configIndexes.length,3);
  assert.ok(model.configIndexes.every(row=>row.isUnique===1&&row.isEnabled===1));
  assert.equal(model.configIndexColumns.filter(row=>row.configIndexId==='2200000000000000742').length,3);
  assert.equal(model.configPages.length+model.configPageColumns.length,0);

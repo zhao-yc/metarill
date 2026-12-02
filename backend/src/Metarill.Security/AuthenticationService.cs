@@ -46,7 +46,7 @@ public sealed record AuthenticatedIdentity(RuntimeActor Actor,IReadOnlySet<strin
     }
 }
 
-public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator ids,ISecurityResourceRegistry registry,ISecuritySessionPolicy sessionPolicy,Microsoft.Extensions.Logging.ILogger<AuthenticationService>? logger=null,ILoginAttemptStore? loginAttempts=null)
+public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator ids,ISecurityResourceRegistry registry,ISecuritySessionPolicy sessionPolicy,Microsoft.Extensions.Logging.ILogger<AuthenticationService>? logger=null,ILoginAttemptStore? loginAttempts=null,IProjectAccountAccessPolicy? accountAccess=null)
 {
     /// <summary>兼容已有服务调用；未提供HTTP上下文时审计IP明确记为未知。</summary>
     public Task<(Dictionary<string,object?> User,string Token)> LoginAsync(string username,string password,CancellationToken cancellationToken=default)=>
@@ -68,6 +68,8 @@ public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator
                 if(!AccountActive(account))throw RejectLogin(accountId,LoginFailureReason.UnavailableAccount);
                 if(!PasswordHasher.Verify(password,SqlRowStore.Text(account,"password")))throw RejectLogin(accountId,LoginFailureReason.InvalidPassword);
                 var realm=await PrincipalRolePolicy.LoadAsync(store,registry,account,cancellationToken,includePermissions:false)??throw RejectLogin(accountId,LoginFailureReason.UnavailableRealm);
+                var access=await ProjectAccountAccessProof.ReadAsync(accountAccess,accountId,realm.ProjectId,realm.AdminTypeId,cancellationToken);
+                if(!access.Active)throw RejectLogin(accountId,LoginFailureReason.UnavailableAccount);
                 // 原成功登录只明确更新审计三字段，与会话同事务；写入失败不得签发半次登录。
                 var now=DateTime.Now;
                 if(await store.UpdateAsync("yz_manager",accountId,new Dictionary<string,object?>
@@ -75,7 +77,7 @@ public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator
                     throw new InvalidOperationException("登录审计更新未命中唯一账号。");
                 var token=PasswordHasher.Token();
                 await store.InsertAsync("sys_session",new Dictionary<string,object?>
-                {{"id",ids.NextId()},{"account_id",accountId},{"token_hash",PasswordHasher.Digest(token)},{"expires_at",DateTime.UtcNow.AddHours(8)},{"kind","web"},{"project_id",long.Parse(realm.ProjectId,CultureInfo.InvariantCulture)},{"insert_time",DateTime.UtcNow}},cancellationToken);
+                {{"id",ids.NextId()},{"account_id",accountId},{"token_hash",PasswordHasher.Digest(token)},{"expires_at",DateTime.UtcNow.AddHours(8)},{"kind","web"},{ProjectAccountAccessProof.Column,access.Digest},{"project_id",long.Parse(realm.ProjectId,CultureInfo.InvariantCulture)},{"insert_time",DateTime.UtcNow}},cancellationToken);
                 return (User:PublicAccount(account),Token:token);
             },cancellationToken);
             if(ownsTransaction)await ClearLoginFailuresAsync(username,clientIp,cancellationToken);
@@ -120,6 +122,8 @@ public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator
         var account=(await store.ReadAsync("yz_manager",new Dictionary<string,object?>{{"id",SqlRowStore.Id(session,"account_id")}},cancellationToken)).SingleOrDefault();
         if(account is null||!AccountActive(account))return null;
         var realm=await PrincipalRolePolicy.LoadAsync(store,registry,account,cancellationToken);if(realm is null)return null;
+        var access=await ProjectAccountAccessProof.ReadAsync(accountAccess,SqlRowStore.Id(account),realm.ProjectId,realm.AdminTypeId,cancellationToken);
+        if(!access.Accepts(session.GetValueOrDefault(ProjectAccountAccessProof.Column)))return null;
         var project=string.IsNullOrWhiteSpace(selectedProject)?kind=="agent"?SqlRowStore.Text(session,"project_id"):realm.ProjectId:selectedProject;
         if(!long.TryParse(project,NumberStyles.None,CultureInfo.InvariantCulture,out var projectId)||projectId<=0)return null;
         var registered=(await store.ReadAsync("yz_project",new Dictionary<string,object?>{{"id",projectId}},cancellationToken)).SingleOrDefault();
