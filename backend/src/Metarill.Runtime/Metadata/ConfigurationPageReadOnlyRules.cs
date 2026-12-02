@@ -72,7 +72,7 @@ internal static class ConfigurationPageReadOnlyRules
     private static BusinessRuleException InUse(IReadOnlyDictionary<string, object?> page, ConditionField field) =>
         new($"页面 {SqlRowStore.Text(page, "id")} 的只读条件正在使用字段 {field.Name}，请先调整条件。");
 
-    private readonly record struct ConditionField(string Name, string Control, string LogicalType)
+    internal readonly record struct ConditionField(string Name, string Control, string LogicalType)
     {
         internal ConditionField(IReadOnlyDictionary<string, object?> values) : this(SqlRowStore.Text(values, "column_name"),
             SqlRowStore.Text(values, "control_kind"), SqlRowStore.Text(values, "logical_type")) { }

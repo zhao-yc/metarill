@@ -69,7 +69,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             await business.SavePageFieldsAsync(patch, fields.Revision);
         }
 
-        Task<bool> Update(bool keepGrid, bool delete) => WriteReadonlyFixtureAsync(f, "config_page_column",
+        Task<bool> Update(bool keepGrid, bool delete) => WriteRuleConfigurationFixtureAsync(f, "config_page_column",
             "6218035521716224", 40, delete ? RecordMutationOperation.Delete : RecordMutationOperation.Update,
             delete ? new() { ["delete_no"] = DateTime.UtcNow } : new() { ["is_in_grid"] = keepGrid ? 1 : 0, ["is_in_edit"] = 0 });
     }
@@ -94,14 +94,14 @@ public sealed partial class ConfigurationMaterializedValueTests
         column["is_join_column"] = 0;
         var before = f.Snapshot();
         var patch = new Dictionary<string, object?> { [key] = delete ? DateTime.UtcNow : replacement };
-        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteReadonlyFixtureAsync(f, "config_column",
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteRuleConfigurationFixtureAsync(f, "config_column",
             "6217714881724416", 20, delete ? RecordMutationOperation.Delete : RecordMutationOperation.Update, patch));
         Assert.Contains("页面 30 的只读条件正在使用字段 source_column", error.Message);
         Assert.Equal(before, f.Snapshot());
     }
 
     /// <summary>通过平台真实配置守卫，写前使用原锁定值及等价合并后的快照。</summary>
-    private static Task<bool> WriteReadonlyFixtureAsync(Fixture f, string table, string tableId, long id,
+    private static Task<bool> WriteRuleConfigurationFixtureAsync(Fixture f, string table, string tableId, long id,
         RecordMutationOperation operation, Dictionary<string, object?> patch) => f.Session.InTransactionAsync(async () =>
     {
         var metadata = new MetadataRepository(f.Store, f.Registry);

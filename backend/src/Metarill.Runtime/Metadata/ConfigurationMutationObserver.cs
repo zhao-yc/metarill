@@ -155,6 +155,8 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         }
         var references=await ValidateColumnReferencesAsync(row,project,token);
         var column=SqlRowStore.Text(row,"column_name");Metarill.Core.Metadata.MetadataValidation.RequireIdentifier(column);
+        if (context.IsCreate || context.SubmittedFields.ContainsKey("visible_condition"))
+            ConfigurationFieldVisibilityRules.RequireDefinition(column, SqlRowStore.Text(row, "visible_condition"));
         if((await store.ReadAsync("config_column",new Dictionary<string,object?>{{"config_table_id",tableId},{"column_name",column}},token)).Count!=1)throw new InvalidOperationException("同表字段名不能重复。");
         var originalType=SqlRowStore.Text(row,"logical_type");
         var cascade = SqlRowStore.Text(row, "control_kind") == "CascadeTree";

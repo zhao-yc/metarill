@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Metarill.Core.Contracts;
 
 namespace Metarill.Runtime.Metadata;
 
@@ -83,7 +84,12 @@ internal static partial class BatchColumnParser
     internal static void ValidateMcpRows(IReadOnlyList<BatchColumnPreviewRow> rows, bool hasPhysicalSchema)
     {
         foreach (var row in rows)
+        {
             Validate(row, hasPhysicalSchema);
+            if (row.McpOptions?.GetValueOrDefault("visible_condition") is not string definition) continue;
+            try { ConfigurationFieldVisibilityRules.RequireDefinition(row.ColumnName, definition); }
+            catch (BusinessRuleException error) { Error(row, "visibleCondition", "INVALID_RULE", error.Message); }
+        }
         MarkDuplicates(rows);
     }
 

@@ -88,6 +88,11 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
             var scope = await ReadPageScopeAsync(pageId, cancellationToken);
             RequireRevision(revision, PageRevision(scope));
             var fields = scope.Fields.ToDictionary(row => SqlRowStore.Id(row));
+            var changes = patches.ToDictionary(patch => patch.Id, patch => patch.Values);
+            var editColumns = scope.Fields
+                .Where(field => ConfigurationFieldVisibilityRules.Edits(field, changes.GetValueOrDefault(SqlRowStore.Id(field))))
+                .Select(field => SqlRowStore.Id(field, "config_column_id")).ToHashSet();
+            var activeConditions = scope.Columns.Where(row => editColumns.Contains(SqlRowStore.Id(row))).ToArray();
             var groups = ReadLayout(scope.Page).Groups.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
             var actor = authorization.RequireAdministrator();
             var publishing = new HashSet<long>();
@@ -102,8 +107,9 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                 if (wasVisible && !willBeVisible)
                 {
                     hiding.Add(column);
-                    ConfigurationPageReadOnlyRules.RequireUnusedMapping(scope.Page,
-                        scope.Columns.Single(row => SqlRowStore.Id(row) == column));
+                    var dependency = scope.Columns.Single(row => SqlRowStore.Id(row) == column);
+                    ConfigurationPageReadOnlyRules.RequireUnusedMapping(scope.Page, dependency);
+                    ConfigurationFieldVisibilityRules.RequireUnusedMapping(scope.Page, dependency, activeConditions);
                     await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, SqlRowStore.Id(scope.Project), pageId,
                         column, cancellationToken);
                 }

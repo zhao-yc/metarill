@@ -1,0 +1,129 @@
+using System.Text.Json;
+using Metarill.Core.Contracts;
+using Metarill.Core.Persistence;
+using Metarill.Runtime.Metadata;
+using Metarill.Runtime.Persistence;
+using Xunit;
+
+namespace Metarill.Metadata.Tests;
+
+public sealed partial class ConfigurationMaterializedValueTests
+{
+    /// <summary>字段只保存生成器能读取的原规则，失败回滚且旧条件可以明确清空。</summary>
+    [Fact]
+    public async Task Field_visibility_save_uses_the_generated_parser_and_rolls_back_invalid_text()
+    {
+        using var f = new Fixture();
+        const string valid = """{"conditions":[{"field":"sourceColumn","operator":"isNotBlank"}]}""";
+        await Save(valid);
+        var before = f.Snapshot();
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("""{"conditions":[{"field":"sourceColumn","operator":"bad"}]}"""));
+        Assert.Contains("字段 source_column 的显示条件格式无效", failure.Message);
+        Assert.Equal(before, f.Snapshot());
+        await Save(null);
+        Assert.Null(f.Get("config_column", 20)["visible_condition"]);
+
+        Task<bool> Save(string? value) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["visible_condition"] = value };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+            return true;
+        });
+    }
+
+    /// <summary>原 MCP 预检定位错误行，提交整批时也拒绝有效同行落库。</summary>
+    [Fact]
+    public async Task Field_visibility_mcp_preview_reports_the_bad_row_and_rejects_the_batch()
+    {
+        using var f = new Fixture();
+        var input = JsonSerializer.Serialize(new[]
+        {
+            new { name = "可用字段", columnName = "valid_rule", columnType = "nvarchar",
+                visibleCondition = """{"conditions":[{"field":"sourceColumn","operator":"isNotBlank"}]}""" },
+            new { name = "无效字段", columnName = "invalid_rule", columnType = "nvarchar",
+                visibleCondition = """{"conditions":["错误结构"]}""" }
+        });
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var before = f.Snapshot();
+        var preview = await workbench.PreviewMcpColumnsAsync("10", input, default);
+        Assert.False(preview.Valid);
+        var invalid = Assert.Single(preview.Rows, row => row.Errors.Count > 0);
+        Assert.Equal(2, invalid.RowNumber);
+        Assert.Contains(invalid.Errors, error => error is { Field: "visibleCondition", Code: "INVALID_RULE" });
+        await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveMcpColumnsAsync("10", input, default));
+        Assert.Equal(before, f.Snapshot());
+    }
+
+    /// <summary>普通映射和批量工作台按最终详情范围判断，保留同批撤掉条件的原操作。</summary>
+    [Fact]
+    public async Task Field_visibility_blocks_hiding_the_dependency_until_the_consumer_leaves_detail()
+    {
+        using var f = new Fixture();
+        AddVisibilityConsumer(f, "sourceColumn");
+        var before = f.Snapshot();
+        var hide = new Dictionary<string, object?> { ["is_in_grid"] = 0, ["is_in_edit"] = 0 };
+        var direct = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", 40, RecordMutationOperation.Update, hide));
+        Assert.Contains("页面 30 的字段 dependent_field 的显示条件正在使用字段 source_column", direct.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("30");
+        var rejected = JsonSerializer.SerializeToElement(new[] { new { id = "40", isInGrid = 0, isInEdit = 0 } });
+        await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(rejected, fields.Revision));
+        Assert.Equal(before, f.Snapshot());
+
+        // 条件字段仍出现在列表，只移出详情。本批结束后已没有条件消费该值。
+        var allowed = JsonSerializer.SerializeToElement(new[]
+        {
+            new { id = "40", isInGrid = 0, isInEdit = 0 },
+            new { id = "41", isInGrid = 1, isInEdit = 0 }
+        });
+        await workbench.SavePageFieldsAsync(allowed, fields.Revision);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 40), "is_in_grid"));
+        Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page_column", 41), "is_in_grid"));
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 41), "is_in_edit"));
+    }
+
+    /// <summary>只保护实际发布的同页消费方，包括条件中的 JSON 对象属性和常量回显名。</summary>
+    [Theory]
+    [InlineData("source_column", "", "string", "column_name", "renamed", false)]
+    [InlineData("sourceColumnShow", "ConstList", "string", "control_kind", "Input", false)]
+    [InlineData("sourceColumn.flag", "", "json", "logical_type", "string", false)]
+    [InlineData("sourceColumn", "", "string", "delete_no", "", true)]
+    public async Task Field_visibility_blocks_incompatible_dependency_changes_in_the_same_form(string path, string control,
+        string logical, string key, string replacement, bool delete)
+    {
+        using var f = new Fixture();
+        AddVisibilityConsumer(f, path);
+        var dependency = f.Get("config_column", 20);
+        dependency["control_kind"] = control;
+        dependency["logical_type"] = logical;
+        dependency["is_virtual_column"] = 0;
+        dependency["is_join_column"] = 0;
+        var patch = new Dictionary<string, object?> { [key] = delete ? DateTime.UtcNow : replacement };
+        var before = f.Snapshot();
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Change());
+        Assert.Contains("页面 30 的字段 dependent_field 的显示条件正在使用字段 source_column", failure.Message);
+        Assert.Equal(before, f.Snapshot());
+        f.Get("config_page_column", 41)["is_in_edit"] = 0;
+        await Change();
+
+        Task<bool> Change() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 20,
+            delete ? RecordMutationOperation.Delete : RecordMutationOperation.Update, patch);
+    }
+
+    /// <summary>构造真实配置存储的字段和页面挂载，引用列只设为列表可读。</summary>
+    private static void AddVisibilityConsumer(Fixture f, string path)
+    {
+        f.Get("config_page_column", 40)["is_in_grid"] = 1;
+        f.Get("config_page_column", 40)["is_in_edit"] = 0;
+        var rule = JsonSerializer.Serialize(new { conditions = new[] { new { field = path, @operator = "isNotBlank" } } });
+        f.Add("config_column", Row(("id", 21L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "dependent_field"), ("name", "条件字段"), ("column_type", "nvarchar"),
+            ("logical_type", "string"), ("visible_condition", rule)));
+        f.Add("config_page_column", Row(("id", 41L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("config_column_id", 21L), ("is_in_grid", 1), ("is_in_edit", 1), ("is_must", 1)));
+    }
+}
