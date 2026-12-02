@@ -681,7 +681,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?Scope(root,rootAlias,projectScoped:MultiCandidateProjectScoped||
                     !sharedRefresh&&!GlobalCrossCandidate&&(!globalDerivedSource||HasGlobalRowProject(root)))
                 :PublishedScope(root,rootAlias,candidatePage,aliasPrefix+"root",allowAccount:!physicalCandidate||accountPhysicalCandidate,
-                    accountParent:physicalCandidate?MultiCandidateParent:null,allowStoredConditionCaches:StoredCascadeFilters is not null);
+                    accountParent:physicalCandidate?MultiCandidateParent:null,allowStoredConditionCaches:StoredCascadeFilters is not null,
+                    bindTreeCacheOwner:BindPublishedTreeCacheOwner);
             if((globalSource||globalDerivedSource)&&scope.Length==0)scope="1=1";
             if(CrossCandidateCondition is not null||ScopedRootControls.Count>0)scope=FixedCrossCandidateScope(scope,expressions);
             if(SelectedMultiPage is not null)scope=SelectedMultiScope(scope);
@@ -1168,7 +1169,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private bool HasGlobalRowProject(TableMetadata table)=>table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table)&&columns[table.Id].ContainsKey("yz_project_id");
 
         /// <summary>全局候选和联接用同一固定页面条件，逻辑删除仍由物理字段约束。</summary>
-        private string PublishedScope(TableMetadata table,string alias,PageMetadata page,string parameterKey,bool allowAccount=false,bool projectParent=false,bool scopedSingle=false,bool scopedCrossTable=false,MultiTargetParentScope? accountParent=null,string? sourceParent=null,bool explicitProject=false,bool allowStoredConditionCaches=false)
+        private string PublishedScope(TableMetadata table,string alias,PageMetadata page,string parameterKey,bool allowAccount=false,bool projectParent=false,bool scopedSingle=false,bool scopedCrossTable=false,MultiTargetParentScope? accountParent=null,string? sourceParent=null,bool explicitProject=false,bool allowStoredConditionCaches=false,bool bindTreeCacheOwner=false)
         {
             var sourceCandidate=table.Id==root.Id&&alias==rootAlias&&page.Id==candidatePage?.Id;
             var singleProject=accountParent is {Logical:false}&&GlobalCrossTableTarget.Declared(table)&&
@@ -1190,7 +1191,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var storedMultiConditions=table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)&&(multiLabel||allowStoredConditionCaches);
             var condition=PublishedCondition(table,alias,page,allowAccount,projectParent,publishedProject,storedMultiConditions);
             if(condition is null)return scope;
-            if((accountPhysicalCandidate||explicitProject||explicitProjectCandidate&&sourceCandidate)&&
+            if((accountPhysicalCandidate||explicitProject||(explicitProjectCandidate||bindTreeCacheOwner)&&sourceCandidate)&&
                 table.Id==root.Id&&alias==rootAlias&&cascadeCacheOwner is {} owner&&condition.Variables.Count>0)
             {
                 // 维护只能按每条来源记录的物理归属重算，当前请求的账号仅用于实时读取。

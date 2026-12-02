@@ -105,6 +105,7 @@ public static partial class MySqlNonRedundantReadCompiler
     private sealed partial class Builder
     {
         private int selfTreeLabelCount;
+        private bool BindPublishedTreeCacheOwner{get;init;}
         internal IReadOnlySet<string> SelfTreeCandidateFields{get;init;}=new HashSet<string>(StringComparer.Ordinal);
         internal HashSet<(string TableId,string ControlId)> ActiveSelfTreeScopes{get;init;}=[];
 
@@ -221,8 +222,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     globalCandidate:global&&proof.Target.IsRongyu==0&&nestedPage is not null,
                     cascadeCacheOwner:cacheOwner)
                 {
-                    // 叶名查询与树候选沿同一发布页取字典，继续保留祖先路径的范围。
-                    CrossNameSourcePage=proof.Page
+                    // 反查联接名称时也用来源行归属，避免维护计划保留请求账号参数。
+                    CrossNameSourcePage=proof.Page,BindPublishedTreeCacheOwner=cacheOwner is not null
                 }.Compile([proof.Name.ColumnName],[]);
                 if(!nested.Origins.TryGetValue(proof.Name.ColumnName,out var terminal)||
                     ExactDataManageValues.IsSensitiveField(terminal.Column)||nested.MultiProjections.Count>0||nested.Crosses.Count>0||

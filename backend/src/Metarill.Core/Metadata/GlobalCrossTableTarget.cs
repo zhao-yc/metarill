@@ -496,7 +496,11 @@ public static class GlobalCrossTableTarget
     {
         var stored=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page);
         var usesStoredLabel=GlobalPhysicalRelationValue.IsPublishedStoredCache(catalog,MetadataStoragePolicy.ForTable(catalog,table),table,name);
-        RequirePublishedName(catalog,table,page,name,true,allowAccount:stored.Count>0||usesStoredLabel,allowTyped:true,joinedFields:stored);
+        // 普通名称也可按账号限定，前提是实际字典页开放了该名称。
+        var exposesName=catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
+            (field.IsVisibleInGrid()||field.IsVisibleInEdit()));
+        RequirePublishedName(catalog,table,page,name,true,allowAccount:stored.Count>0||usesStoredLabel||exposesName,
+            allowTyped:true,joinedFields:stored);
     }
 
     /// <summary>实时自树候选的名称与固定级联范围均来自实际发布页。</summary>

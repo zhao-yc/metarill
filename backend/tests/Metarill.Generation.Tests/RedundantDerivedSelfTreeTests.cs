@@ -1,6 +1,10 @@
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
+using Metarill.Data;
+using Metarill.Data.Queries;
 using Metarill.Data.Relations;
+using MySqlConnector;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -17,15 +21,18 @@ public sealed class RedundantDerivedSelfTreeTests
             var c=Catalog("r1_self",type,parent,shape);var before=JsonSerializer.Serialize(c);var model=GenerationModel.Create(c,"Example.DerivedSelf");var source=model.Tables.Single(t=>t.Source.Id=="2");Assert.Empty(GenerationCapabilityAudit.Collect(model));var derived=RelationPropagationCompilation.DerivedBindings(model);var cache=MixedRelationPropagationCompilation.ForModel(model);Assert.NotEmpty(derived);foreach(var page in source.Pages)foreach(var plan in CascadeTreeWriteCompilation.ForService(model,source,page)){Assert.True(plan.Read.DerivedName);Assert.True(RedundantSelfTreeSubset.Supports(model,source,page,plan.Read.Source));Assert.Contains(derived,b=>b.Foreign.Source.Id==plan.Read.Source.Source.Id&&b.Cache.Source.Id==plan.Name.Source.Id);Assert.Contains(plan.Name.Source.ColumnName,cache.MixedSourceColumns[source.Source.TableName]);Assert.DoesNotContain(page.Writable,x=>x.Source.Id==plan.Name.Source.Id);Assert.True(MetadataStoragePolicy.ForTable(model.Catalog,source.Source).IsPhysical(plan.Name.Source));Assert.False(MetadataStoragePolicy.ForTable(model.Catalog,plan.Read.Target.Source).IsPhysical(plan.Read.Name.Source));}Assert.Equal(before,JsonSerializer.Serialize(c));
         }
     }
-    /// <summary>正式生成目录重载后，项目内物理名称和派生名称仍从实际树页检查各级节点。</summary>
+    /// <summary>正式生成目录重载后，实际树页条件分别绑定请求身份和来源行归属。</summary>
     [Theory]
-    [InlineData(false, null)]
-    [InlineData(true, null)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Published_self_tree_builds_scoped_propagation_and_maintenance(bool derived, bool? globalRowProject)
+    [InlineData(false, null, false)]
+    [InlineData(true, null, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    public async Task Published_self_tree_builds_scoped_propagation_and_maintenance(bool derived, bool? globalRowProject, bool account)
     {
         const string ns = "Example.PublishedTreeScope";
         const string prefix = "published_tree_scope";
@@ -67,6 +74,15 @@ public sealed class RedundantDerivedSelfTreeTests
             catalog.ConfigColumns.Add(new() { Id = "79031", ConfigTableId = "3", ColumnName = "status",
                 LogicalType = "int32", YzProjectId = catalog.YzProjectId });
         page.WhereSql = global ? "status=1" : "yz_project_id=@current_yz_project_id AND status=1";
+        if (account)
+        {
+            foreach (var tableId in new[] { "2", "3" })
+            {
+                catalog.ConfigColumns.Add(new() { Id = "79" + tableId, ConfigTableId = tableId,
+                    ColumnName = "store_id", LogicalType = "int64", YzProjectId = catalog.YzProjectId });
+                catalog.ConfigPages.Single(item => item.ConfigTableId == tableId).WhereSql += " AND store_id=@current_store_id";
+            }
+        }
         var model = GenerationModel.Create(catalog, ns);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         var binding = Assert.Single(RelationPropagationCompilation.DerivedBindings(model));
@@ -89,6 +105,29 @@ public sealed class RedundantDerivedSelfTreeTests
             Assert.Contains("WITH RECURSIVE", expression);
             Assert.Contains("ancestor.`status`", expression);
             Assert.Equal(!global, expression.Contains("ancestor.`yz_project_id`", StringComparison.Ordinal));
+            if (account)
+            {
+                Assert.Contains("ancestor.`store_id`", expression);
+                Assert.Contains("b.`store_id`", expression);
+                Assert.False(Assert.IsType<bool>(read.GetType().GetProperty("RequiresAccount", hidden)!.GetValue(read)));
+                var generatedService = Path.Combine(directory, "generated", "Services", "PublishedTreeScopeSourceService.g.cs");
+                var service = await File.ReadAllTextAsync(generatedService);
+                Assert.Contains("CascadeCondition201_25.BindAccount(actor)", service);
+                Assert.Contains("CascadeOptions201_25Async", service);
+                Assert.Contains("CascadePath201_25Async", service);
+                var serviceType = assembly.GetType(ns + ".Generated.Services.PublishedTreeScopeSourceService", true)!;
+                const System.Reflection.BindingFlags privateStatic = System.Reflection.BindingFlags.Static |
+                    System.Reflection.BindingFlags.NonPublic;
+                var condition = Assert.IsType<FixedConditionSqlPlan>(serviceType.GetField("CascadeCondition201_25", privateStatic)!.GetValue(null));
+                var actor = new RuntimeActor(7, "测试账号", false, catalog.YzProjectId, "5");
+                Assert.Throws<UnauthorizedAccessException>(() => condition.BindAccount(actor));
+                using var session = new DatabaseSession(new() { ExpectedDatabase = "offline",
+                    ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused" });
+                using var command = new MySqlCommand();
+                var sql = condition.BindAccount(actor with { StoreId = 38 }).BindConstants(command, session, "tree_scope");
+                Assert.Contains("`store_id`=@", sql);
+                Assert.Contains(command.Parameters.Cast<MySqlParameter>(), parameter => parameter.Value is 38L);
+            }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }

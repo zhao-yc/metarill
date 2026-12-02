@@ -55,6 +55,10 @@ public sealed class DerivedSelfTreeCacheTests
     [InlineData(0, false, false, true)]
     [InlineData(0, true, false, false)]
     [InlineData(0, true, false, true)]
+    [InlineData(1, false, true, false)]
+    [InlineData(0, false, true, true)]
+    [InlineData(0, true, true, false)]
+    [InlineData(0, true, true, true)]
     public void Published_tree_rechecks_leaf_and_ancestors_when_backfilling(
         int storageMode, bool derived, bool account, bool? globalRowProject)
     {
@@ -117,6 +121,9 @@ public sealed class DerivedSelfTreeCacheTests
             Assert.Contains("b.`store_id`", expression);
             Assert.Contains("store_id", read.SourceDependencies);
             Assert.False(read.RequiresAccount);
+            Assert.Contains("store_id", tree.Outputs["tree_name"]);
+            catalog.ConfigPages.Single(page => page.Id == "source_page").WhereSql = "";
+            Assert.Throws<InvalidOperationException>(() => SelfTreeCache.Compile(catalog, "source", "foreign", "tree_page"));
         }
     }
 
