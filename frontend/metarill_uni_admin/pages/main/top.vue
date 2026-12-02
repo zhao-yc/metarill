@@ -17,11 +17,23 @@
 				<button size="mini" @click="configureMenus">菜单配置</button>
 				<button size="mini" @click="toIndex">首页</button>
 				<button size="mini" @click="changeProject">【{{ currentSelectionText }}】切换设备/项目</button>
+				<!-- #ifdef H5 -->
+				<yzp-action-menu v-model:open="accountMenuOpen" :items="accountActionItems" class="top-right-img"
+					@open="showActions" @select="runAccountAction">
+					<template #trigger>
+						<image class="slot-image" src="/static/images/avatar.png" mode="widthFix"></image>
+						<view style="margin-right: 5px;">{{userInfo.merchantName}}[{{userInfo.name}}]</view>
+						<uni-icons type="down"></uni-icons>
+					</template>
+				</yzp-action-menu>
+				<!-- #endif -->
+				<!-- #ifndef H5 -->
 				<view class="top-right-img" @click="showActions">
 					<image class="slot-image" src="/static/images/avatar.png" mode="widthFix"></image>
 					<view style="margin-right: 5px;">{{userInfo.merchantName}}[{{userInfo.name}}]</view>
 					<uni-icons type="down"></uni-icons>
 				</view>
+				<!-- #endif -->
 			</view>
 		</view>
 	</view>
@@ -29,69 +41,97 @@
 
 <script>
 	// #ifdef H5
+	import YzpActionMenu from "@/components/yzp-action-menu/yzp-action-menu.vue";
 	import { appearanceState, openAppearance } from "@/common/yzp_runtime/appearanceRuntime"
 	// #endif
-	import utils from "@/common/utils.js";
+	import { createAccountActions, showNativeAccountActions } from "@/common/yzp_runtime/accountMenuActions";
+	import { cancelAgentMenuStatus, withAgentMenuStatus } from "@/common/yzp_runtime/runtimeConfig";
 	import yzp from "@/common/yzp.js";
 	// var app = getApp();
 	export default {
+		// #ifdef H5
+		components: { YzpActionMenu },
+		// #endif
 		data() {
 			return {
 				enevName: '',
 				userInfo: {},
-				sysParams: {}
+				sysParams: {},
+				accountMenuOpen: false,
+				accountMenuAgentEnabled: false
 			}
 		},
 		computed: {
+			supportsAgentGrants() { return true; },
+			accountActionItems() {
+				const actions = createAccountActions(this, this.accountMenuAgentEnabled);
+				// #ifdef H5
+				if (appearanceState.enabled) actions.splice(-1, 0, { id: 'appearance', name: '外观设置', icon: 'gear', handler: openAppearance });
+				// #endif
+				return actions;
+			},
 			currentSelectionText() {
 				var deviceName = this.sysParams.yzManagerDevicesName || "未选设备";
 				var projectName = this.sysParams.yzProjectName || "未选项目";
 				return deviceName + " / " + projectName;
 			}
 		},
+		watch: {
+			accountMenuOpen: {
+				flush: 'sync',
+				handler(open) { if (!open) cancelAgentMenuStatus(this); }
+			}
+		},
 		mounted() {
 			var that = this;
 			this.enevName = getApp().globalData.environment.name
 			this.sysParams = uni.getStorageSync("sysParams");
-			uni.$on("onChangeProject", function() {
-				that.sysParams = uni.getStorageSync("sysParams");
-			})
+			this.changeProjectHandler = () => {
+				this.accountMenuOpen = false;
+				this.sysParams = uni.getStorageSync("sysParams");
+			};
+			uni.$on("onChangeProject", this.changeProjectHandler);
 
 			var is_login = yzp.checkLogin();
 			if (is_login) {
 				that.userInfo = uni.getStorageSync("userInfo");
 			}
 
-			uni.$on("onLoginLoadTop", function() {
-				that.userInfo = uni.getStorageSync("userInfo");
-				that.sysParams = uni.getStorageSync("sysParams");
-			})
+			this.loginHandler = () => {
+				this.accountMenuOpen = false;
+				this.userInfo = uni.getStorageSync("userInfo");
+				this.sysParams = uni.getStorageSync("sysParams");
+			};
+			this.logoutHandler = () => { this.accountMenuOpen = false; };
+			uni.$on("onLoginLoadTop", this.loginHandler);
+			uni.$on("onLogout", this.logoutHandler);
 		},
-		// onShow() {
-		// 	this.sysParams = uni.getStorageSync("sysParams");
-		// },
+		beforeUnmount() {
+			cancelAgentMenuStatus(this);
+			uni.$off("onChangeProject", this.changeProjectHandler);
+			uni.$off("onLoginLoadTop", this.loginHandler);
+			uni.$off("onLogout", this.logoutHandler);
+		},
 		methods: {
-			/** 账户操作按菜单项分派，避免调整顺序后触发错误操作。 */
+			/** 打开原头像菜单后读取开关，关闭或换账号使当前请求失效。 */
 			showActions() {
-				const actions = [
-					{ name: '修改密码', handler: () => this.editPwd() },
-					{ name: 'Agent 授权管理', handler: () => this.openAgentGrants() },
-					// #ifdef H5
-					...(appearanceState.enabled ? [{ name: "外观设置", handler: openAppearance }] : []),
-					// #endif
-					{ name: '退出', handler: () => this.exitLogin() }
-				]
-				uni.showActionSheet({
-					itemList: actions.map(action => action.name),
-					popover: {
-						width: 180,
-						top: uni.getTopWindowStyle().height.replace("px", ""),
-						left: getApp().globalData.windowInfo.windowWidth - 200
-					},
-					success: (e) => {
-						actions[e.tapIndex]?.handler()
-					}
-				})
+				if (!uni.getStorageSync('loginStateId')) {
+					this.accountMenuOpen = false;
+					return;
+				}
+				// #ifdef H5
+				this.accountMenuAgentEnabled = false;
+				if (this.supportsAgentGrants) return withAgentMenuStatus(this, options => yzp.request(options), enabled => {
+					this.accountMenuAgentEnabled = enabled;
+				}, () => this.accountMenuOpen);
+				// #endif
+				// #ifndef H5
+				if (!this.supportsAgentGrants) return showNativeAccountActions(this, false);
+				return withAgentMenuStatus(this, options => yzp.request(options), enabled => showNativeAccountActions(this, enabled));
+				// #endif
+			},
+			runAccountAction(id) {
+				this.accountActionItems.find(item => item.id === id)?.handler();
 			},
 			/** 当前账号授权管理使用公共路由，跳转失败时显示明确反馈。 */
 			openAgentGrants() {

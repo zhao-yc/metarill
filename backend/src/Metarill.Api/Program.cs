@@ -67,7 +67,10 @@ builder.Services.AddSingleton<GenerationAssistantQueue>();
 builder.Services.AddSingleton<GenerationAssistantProjectRequests>();
 builder.Services.AddSingleton<GenerationAssistantDeviceScopeReader>();
 builder.Services.AddSingleton<GenerationAssistantBatchEnqueuer>();
-builder.Services.AddSingleton(builder.Configuration.GetSection("Metarill:Agent").Get<AgentOAuthOptions>()??new AgentOAuthOptions{VerificationUri="http://127.0.0.1:5188/#/pages/custom/agent_authorize"});
+// 单独配置启用开关时仍沿用平台原网页授权地址。
+var agentOAuthOptions = new AgentOAuthOptions { VerificationUri = "http://127.0.0.1:5188/#/pages/custom/agent_authorize" };
+builder.Configuration.GetSection("Metarill:Agent").Bind(agentOAuthOptions);
+builder.Services.AddSingleton(agentOAuthOptions);
 builder.Services.AddSingleton<AgentOAuthService>();
 builder.Services.AddSingleton<AgentAuthenticationService>();
 builder.Services.AddSingleton<AgentPublicRateLimiter>();
@@ -197,6 +200,7 @@ app.Use(async(context,next)=>
         context.Response.StatusCode=200;await context.Response.WriteAsJsonAsync(R<object>.Error("操作失败，请查看服务端日志。"),context.RequestAborted);
     }
 });
+app.UseFrontendRuntimeConfiguration(() => builder.Configuration.GetValue("Metarill:Agent:Enabled", true));
 app.UseMiddleware<AgentAuthenticationMiddleware>();
 app.UseMiddleware<AgentTaskMiddleware>();
 app.Use(async(context,next)=>

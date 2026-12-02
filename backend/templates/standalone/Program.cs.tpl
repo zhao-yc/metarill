@@ -235,6 +235,7 @@ app.Use(async (context, next) =>
         await context.Response.WriteAsJsonAsync(R<object>.Error(message, status));
     }
 });
+app.UseFrontendRuntimeConfiguration(() => !authenticationMode.Development && authenticationMode.DatabaseConfigured && builder.Configuration.GetValue("Agent:Enabled", true));
 // 原登录前GET配置、登录、下载票据和公开文件不读取旧会话；其余API采用严格Web/Agent分流。
 bool RequiresIdentity(HttpContext context)=>context.Request.Path.StartsWithSegments("/api")&&context.Request.Path!="/api/admin/sys/yz_manager/login"
     &&!IsPublicLoginConfiguration(context.Request)&&!context.Request.Path.StartsWithSegments("/api/agent/oauth")&&!IsPublicFileContent(context.Request)&&!ExportDownloadAccess.CanUseGrant(context.Request);

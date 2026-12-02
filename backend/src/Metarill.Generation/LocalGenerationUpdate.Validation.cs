@@ -34,7 +34,7 @@ public sealed partial class LocalGenerationUpdater
     {
       // 原登录失败审计partial仅登记这一固定路径，不开放任意多点源码。
       "src/Metarill.Security/AuthenticationService.LoginAudit.cs",
-      "src/Metarill.Agent/AccountAppearanceHttp.cs", "src/Metarill.Security/AccountAppearanceBusiness.cs",
+      "src/Metarill.Agent/AccountAppearanceHttp.cs", "src/Metarill.Agent/FrontendRuntimeConfiguration.cs", "src/Metarill.Security/AccountAppearanceBusiness.cs",
       "src/Metarill.Security/CustomPageAccess.cs", "src/Metarill.Security/PrincipalRolePolicy.CustomPages.cs",
       "src/Metarill.Security/SecurityCustomPageResource.cs", "src/Metarill.Security/SecurityRealmMutationGuard.CustomPages.cs",
       // 结构同步和原单项结构工具的拆分源码按发布路径升级。

@@ -34,7 +34,9 @@ internal static class ApplicationAgentIntegration
         services.AddSingleton<IAdminInitializationAgentPolicy,AgentAdminInitializationPolicy>();
         if(!mode.Development)services.Replace(ServiceDescriptor.Scoped<ISecurityCurrentSessionPolicy,AgentSecurityCurrentSessionPolicy>());
         // 网址只来自部署者可信配置，不从请求Host、页面或客户端回调推导。
-        services.AddSingleton(configuration.GetSection("Agent").Get<AgentOAuthOptions>()??new AgentOAuthOptions{VerificationUri=""});
+        var oauthOptions = new AgentOAuthOptions { VerificationUri = "" };
+        configuration.GetSection("Agent").Bind(oauthOptions);
+        services.AddSingleton(oauthOptions);
         services.AddSingleton<AgentOAuthService>();services.AddScoped<AgentAuthenticationService>();services.AddSingleton<AgentPublicRateLimiter>();
         services.AddSingleton<GeneratedCapabilityIndex>();services.AddScoped<AgentCapabilityCatalog>();
         services.AddScoped<global::Metarill.Runtime.Agent.OriginalBusinessButtonExecutor>();

@@ -174,7 +174,7 @@ public sealed partial class FrontendPackagerTests : IAsyncLifetime
         Assert.Equal(ApplicationPackageMode.BackendOnly, backend.Mode); Assert.False(backend.FrontendIncluded);
     }
 
-    /// <summary>原H5登录template/style字节基线不变，其他端使用uni-app表单；Node执行实际打包脚本。</summary>
+    /// <summary>冻结原 H5 登录 DOM 及当前外观样式，Node 另行执行实际打包脚本。</summary>
     [Fact]
     public async Task Original_login_preserves_dom_and_uses_server_realm_string_with_development_fallback()
     {
@@ -182,9 +182,9 @@ public sealed partial class FrontendPackagerTests : IAsyncLifetime
         var login=File.ReadAllText(Path.Combine(output,"frontend/pages/login.vue")).Replace("\r\n","\n");
         var h5Login=H5Markup(login);
         string SectionHash(string tag)=>Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(System.Text.RegularExpressions.Regex.Match(h5Login,"<"+tag+"[^>]*>[\\s\\S]*?</"+tag+">").Value)));
-        // 两个hash取自09c35c3受控原登录模板，不从本次修改结果刷新基线。
+        // DOM 取自 09c35c3，主题样式取自 C167 63d43065 的独立完整包。
         Assert.Equal("b214cdf3306232c6cd66d0b0032c4acb0544de92daa3cc1d615a55cf5d674d3b",SectionHash("template"));
-        Assert.Equal("a96c9c4c87d93d346a4006b78be3cb482875090778e142face190cff81ede87b",SectionHash("style"));
+        Assert.Equal("17f5a7f52a23a5881e851ff5b78f384637cefc5e718683327dae45a350d9168d",SectionHash("style"));
         var info=new ProcessStartInfo(Environment.GetEnvironmentVariable("NODE_HOST_PATH")??"node"){WorkingDirectory=output,CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
         info.ArgumentList.Add("--experimental-vm-modules");info.ArgumentList.Add(Path.Combine(SourceRoot(),"backend/tests/Metarill.Generation.Tests/Fixtures/standalone-login-auth-realm.mjs"));info.ArgumentList.Add(Path.Combine(output,"frontend"));
         using var process=Process.Start(info)!;var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));

@@ -15,7 +15,10 @@ const uni = {
  showLoading() {}, hideLoading() {}, showToast() {}, hideToast() {},
  request(options) {requests.push(options);return {abort(){options.fail?.({errMsg:'已取消'});}};}
 };
-const context = vm.createContext({uni,getApp:()=>appInstance,getCurrentPages:()=>[{route:'pages/main/index',options:{}}],console:{log(){},warn(){},error(...values){errors.push(values);}},setTimeout,clearTimeout,URL,Map,Set,Proxy,Promise,Date});
+let viewport=1366;
+const window={matchMedia:()=>({matches:viewport>=768,addEventListener(){}}),addEventListener(){},location:{hash:'#/pages/main/index'}};
+const document={documentElement:{setAttribute(){},style:{setProperty(){}}},body:{appendChild(){}},createElement(){return {};}};
+const context = vm.createContext({uni,window,document,getApp:()=>appInstance,getCurrentPages:()=>[{route:'pages/main/index',options:{}}],console:{log(){},warn(){},error(...values){errors.push(values);}},setTimeout,clearTimeout,URL,URLSearchParams,Map,Set,Proxy,Promise,Date});
 const modules = new Map();
 /** 测试按真实H5/Vue3条件执行包内脚本，不加载第三方DOM组件或替代浏览器渲染。 */
 function preprocess(text) {
@@ -29,7 +32,7 @@ function preprocess(text) {
 /** 只解析这个临时工程的本地模块，外部Vue仅提供测试所需创建/markRaw接口。 */
 function resolve(specifier,parent) {
  const base=specifier.startsWith('@/')?path.join(root,specifier.slice(2)):path.resolve(path.dirname(parent),specifier);
- for(const candidate of [base,base+'.js',base+'.vue',base+'.json'])if(fs.existsSync(candidate)&&fs.statSync(candidate).isFile())return candidate;
+ for(const candidate of [base,base+'.js',base+'.mjs',base+'.vue',base+'.json'])if(fs.existsSync(candidate)&&fs.statSync(candidate).isFile())return candidate;
  throw new Error('临时原壳缺少模块：'+specifier);
 }
 function synthetic(id,exports) {return new vm.SyntheticModule(Object.keys(exports),function(){for(const [name,value]of Object.entries(exports))this.setExport(name,value);},{context,identifier:id});}
@@ -45,7 +48,7 @@ function load(file) {
 }
 async function linker(specifier,referring) {
  if(specifier==='vue') {
-  if(!modules.has(specifier))modules.set(specifier,synthetic('vue',{markRaw:value=>value,createSSRApp:definition=>{appDefinition=definition;return {config:{globalProperties:{}},mixin:value=>mixins.push(value)};}}));return modules.get(specifier);
+  if(!modules.has(specifier))modules.set(specifier,synthetic('vue',{markRaw:value=>value,reactive:value=>value,createApp:()=>({mount(){}}),createSSRApp:definition=>{appDefinition=definition;return {config:{globalProperties:{}},mixin:value=>mixins.push(value)};}}));return modules.get(specifier);
  }
  if(specifier==='xlsx'){if(!modules.has(specifier))modules.set(specifier,synthetic('xlsx',{}));return modules.get(specifier);}
  return load(resolve(specifier,referring.identifier));
@@ -54,6 +57,7 @@ async function evaluate(module) {if(module.status==='unlinked')await module.link
 async function component(relative) {
  const module=await evaluate(load(path.join(root,relative)));const definition=module.namespace.default;const instance=definition.data?definition.data():{};
  Object.assign(instance,Object.fromEntries(Object.entries(definition.methods||{}).map(([name,callback])=>[name,callback.bind(instance)])));
+ for(const [name,getter] of Object.entries(definition.computed||{}))if(typeof getter==='function')Object.defineProperty(instance,name,{get:()=>getter.call(instance)});
  return {definition,instance};
 }
 /** 模拟SDK成功回调，生产请求适配器与加载凭据仍执行包内原代码。 */
@@ -67,13 +71,18 @@ appInstance={...globals,globalData:appDefinition.globalData};appDefinition.onLau
 assert.equal(appInstance.$deviceInfo.is_pc,true);assert.equal(appInstance.$imageStyles.width,100);
 resize({size:{windowWidth:1200,windowHeight:800}});assert.equal(appInstance.globalData.windowInfo.windowWidth,1200);
 uni.$emit('navigateToChangePassword');assert.equal(navigation.at(-1),'/pages/main/change_password');
+await Promise.resolve();
 
 storage.set('loginStateId','本次模拟不透明会话');storage.set('userInfo',{id:'1',name:'开发账户',merchantName:'本次项目'});storage.set('sysParams',{});
 const top=await component('pages/main/top.vue');top.definition.mounted.call(top.instance);
 assert.equal(top.instance.userInfo.name,'开发账户');assert.equal(top.definition.computed.isYzp.call(top.instance),false);assert.equal(top.instance.enevName,'独立开发环境');
 const manifest=JSON.parse(fs.readFileSync(path.join(root,'common/application.generated.json'),'utf8'));assert.equal(top.instance.projectName,manifest.name);
 storage.set('userInfo',{id:'1',name:'更新账户'});uni.$emit('onLoginLoadTop');assert.equal(top.instance.userInfo.name,'更新账户');
-top.instance.showActions();assert.equal(navigation.at(-1),'/pages/main/change_password');top.instance.toIndex();assert.equal(navigation.at(-1),'/pages/main/index');
+top.instance.accountMenuOpen=true;top.instance.showActions();
+const runtimeConfig=requests.pop();assert.ok(runtimeConfig.url.endsWith('/api/admin/sys/runtime/config'));
+runtimeConfig.success({statusCode:200,data:{code:200,data:{agent:{enabled:true}}}});runtimeConfig.complete?.({});
+assert.ok(top.instance.accountActionItems.some(item=>item.id==='agentGrants'));
+top.instance.runAccountAction('password');assert.equal(navigation.at(-1),'/pages/main/change_password');top.instance.toIndex();assert.equal(navigation.at(-1),'/pages/main/index');
 const my=await component('pages/main/my.vue');my.definition.onShow.call(my.instance);assert.equal(my.instance.userInfo.name,'更新账户');
 const home=await component('pages/main/index.vue');home.definition.onLoad.call(home.instance,{});
 for(let i=0;i<20&&!home.instance.asyncComponent;i++)await new Promise(resolve=>setTimeout(resolve,0));assert.ok(home.instance.asyncComponent,'原动态首页槽未完成导入');
@@ -91,5 +100,5 @@ my.instance.exitLogin();modals.pop().success({confirm:true});const denied=reques
 my.instance.exitLogin();modals.pop().success({confirm:true});const logout=requests.pop();assert.equal(logout.method,'POST');assert.ok(logout.url.endsWith('/api/admin/sys/yz_manager/exit_login'));assert.ok(storage.has('loginStateId'),'服务端确认前不得清缓存');response(logout);assert.ok(!storage.has('loginStateId'));assert.ok(!storage.has('userInfo'));assert.equal(navigation.at(-1),'/pages/login');
 assert.equal(errors.length,0,'原壳回调存在异常');
 // 相同原App生命周期在移动设备清空PC图像样式；没有重写为新的移动首页。
-uni.getSystemInfo=options=>options.success({windowWidth:390});const mobile={globalData:appDefinition.globalData,$deviceInfo:{is_pc:true},$imageStyles:{width:100,height:100}};appDefinition.onLaunch.call(mobile);assert.equal(mobile.$deviceInfo.is_pc,false);assert.equal(Object.keys(mobile.$imageStyles).length,0);
+viewport=390;const mobile={globalData:appDefinition.globalData,$deviceInfo:{is_pc:true},$imageStyles:{width:100,height:100}};appDefinition.onLaunch.call(mobile);assert.equal(mobile.$deviceInfo.is_pc,false);assert.equal(Object.keys(mobile.$imageStyles).length,0);
 console.log('原壳真实脚本：全局变量、PC/移动生命周期、首页动态槽、账户事件、菜单能力门禁、改密与服务器确认退出通过；未执行浏览器渲染。');
