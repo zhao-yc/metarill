@@ -150,23 +150,29 @@ internal static class DerivedRelationNamesCompilation
         if(relation.SourceColumn.Source.ControlKind!="List"||!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(
             model.Catalog,relation.Target.Source,relation.NameColumn.Source))return false;
         var owner=model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId);
-        return SelectionDisplayFieldCompilation.SharedCascadeDisplay(owner,relation.SourceColumn) is not null&&
-            CrossTableStorageColumns.MatchesDictionaryList(model.Catalog,owner.Source,relation.SourceColumn.Source,
-                relation.Target.Source,relation.TargetPage.Source,relation.NameColumn.Source);
+        return SelectionDisplayFieldCompilation.UsesSharedCascadeDictionary(model,owner,relation.SourceColumn,
+            relation.Target,relation.TargetPage,relation.NameColumn);
     }
 
     /// <summary>已发布的名称列和实际范围中的物理副本分别纳入固定候选计划。</summary>
     internal static string[] StoredCacheFields(GenerationModel model,RelationModel relation)
     {
-        var name=relation.NameColumn.Source.ColumnName;
-        string[] names=UsesStoredCascadeLabel(model,relation)?[name,..GlobalPhysicalRelationValue.StoredPageConditionFields(
-            model.Catalog,relation.Target.Source,relation.TargetPage.Source).Where(field=>field!=name)]:[];
-        if(relation.SharedTextParent is null||relation.Target.Source.IsRongyu!=1)return names;
+        if(relation.Target.Source.IsRongyu!=1)return [];
+        var owner=model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId);
+        var names=new HashSet<string>(StringComparer.Ordinal);
+        if(SelectionDisplayFieldCompilation.UsesSharedCascadeDictionary(model,owner,relation.SourceColumn,
+            relation.Target,relation.TargetPage,relation.NameColumn))
+        {
+            if(ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,relation.Target.Source,relation.NameColumn.Source))
+                names.Add(relation.NameColumn.Source.ColumnName);
+            names.UnionWith(GlobalPhysicalRelationValue.StoredPageConditionFields(model.Catalog,relation.Target.Source,relation.TargetPage.Source));
+        }
+        if(relation.SharedTextParent is null)return [..names];
         var controlFields=relation.Conditions?.Syntax.Fields??(UsesExactSingle(relation)?relation.ImportCondition?.Syntax.Fields:null)??[];
         var fields=(relation.TargetPage.Condition?.Syntax.Fields??[]).Concat(controlFields).ToHashSet(StringComparer.Ordinal);
-        return names.Concat(relation.Target.Columns.Where(column=>fields.Contains(column.Source.ColumnName)&&
-            GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")).Select(column=>column.Source.ColumnName))
-            .Distinct(StringComparer.Ordinal).ToArray();
+        names.UnionWith(relation.Target.Columns.Where(column=>fields.Contains(column.Source.ColumnName)&&
+            GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")).Select(column=>column.Source.ColumnName));
+        return [..names];
     }
 
     /// <summary>物理名称仍使用真实声明类型作为 SQL 投影和精确反查的参数类型。</summary>

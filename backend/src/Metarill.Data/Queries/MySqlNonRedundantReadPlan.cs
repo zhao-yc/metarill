@@ -262,7 +262,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var storedTextParent=CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,page);
         // 共用层级的联接名称必须由实际字典页公开，额外副本须是该页已证明的固定筛选字段。
         if(GlobalCrossTableTarget.Declared(target)||page.YzProjectId!=catalog.YzProjectId||
-            storedOutputs.Length>1||!storedTextParent&&(storedOutputs.Length!=1||
+            storedOutputs.Length>1||!storedTextParent&&(conditionCaches.Count==0||
                 !GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page)
                     .IsSupersetOf(conditionCaches.Except(storedOutputs,StringComparer.Ordinal)))||
             storedOutputs.Any(field=>!catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==field&&

@@ -63,6 +63,7 @@ public static class CrossTableStorageColumns
         var uniquePage=catalog.ConfigPages.Count(page=>page.ConfigTableId==target.Id)==1;
         Dictionary<string,ColumnMetadata>? targetFields=null;
         HashSet<string>? publishedTerms=null;
+        IReadOnlySet<string>? publishedCaches=null;
         if(!Matches(column.ControlDetail,requireName:true))return false;
         // 配置阶段可以先保存字段；生成和运行时仍要求实际来源页。
         if(sourcePages.Length==0)
@@ -89,7 +90,8 @@ public static class CrossTableStorageColumns
                 if(plan.Variables.Count>0||plan.Fields.Any(field=>
                 {
                     var column=targetFields[field];
-                    return !storage.IsPhysical(column)||Enabled(column,"isJoinColumn")||
+                    return !storage.IsPhysical(column)||Enabled(column,"isJoinColumn")&&
+                        !(publishedCaches??=GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,targetPage)).Contains(field)||
                         ArrayFieldControl.UsesJsonArray(column.LogicalType,column.ControlKind)||ExactDataManageValues.IsSensitiveField(field);
                 }))return false;
                 publishedTerms??=FixedConditionPlan.Compile(targetPage.WhereSql,targetFields.Keys).Terms

@@ -165,14 +165,14 @@ internal static partial class ConfigurationCascadeRules
                 throw Conflict();
             var target = list.Table;
             var name = list.Display;
-            var joined = IsJoinColumn(name);
+            var joined = list.Columns.Any(IsJoinColumn);
             var filters = new Dictionary<string, object?> { ["yz_project_id"] = project };
             var catalog = new MetadataCatalog
             {
                 YzProjectId = owner.YzProjectId,
                 ConfigTables = (await store.ReadForUpdateAsync("config_table", filters, token))
                     .Select(MetadataRepository.DecodeRow<TableMetadata>).ToList(),
-                // 联接名称的终点可能跨多表或仅通过页面定位。使用同项目的当前锁读交给共用证明。
+                // 名称或筛选副本的终点可能跨多表或仅通过页面定位，使用同项目的当前锁读。
                 ConfigColumns = joined
                     ? (await store.ReadForUpdateAsync("config_column", filters, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList()
                     : [..list.Columns]

@@ -219,9 +219,11 @@ internal static partial class BackendRenderer
             .Concat(model.Tables.Where(table=>table.IsGlobal&&table.Source.IsRongyu==0)
                 .SelectMany(table=>table.Pages.SelectMany(page=>CascadeTreeReadCompilation.ForService(model,table,page))))
             .Select(tree=>tree.TargetPage.Source.Id).ToHashSet(StringComparer.Ordinal);
-        // 级联显示已存联接列时，精简读取目录也须保留该层真实字典页及名称可见性。
-        cascadeNamePages.UnionWith(candidateLevels.Where(level=>ProjectScopedSingleRelationTarget.IsStoredProjectLabel(
-                model.Catalog,level.Target.Source,level.Name.Source)).Select(level=>level.Page.Source.Id));
+        // 级联使用已存的名称或筛选副本时，精简目录仍须保留该层真实字典页。
+        cascadeNamePages.UnionWith(candidateLevels.Where(level=>!level.Target.IsGlobal&&
+            (ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,level.Target.Source,level.Name.Source)||
+                GlobalPhysicalRelationValue.StoredPageConditionFields(model.Catalog,level.Target.Source,level.Page.Source).Count>0))
+            .Select(level=>level.Page.Source.Id));
         // 精确复选的实际目标可能仅由来源页覆盖声明，宿主重建父计划时须保留该契约。
         var functionCheckboxProofFields=functionCheckboxBindings.Where(binding=>binding.Checkbox.GlobalParentPage is {} targetPage&&
             Metarill.Data.Queries.NonRedundantReads.IsProjectExactCheckboxGlobalParent(

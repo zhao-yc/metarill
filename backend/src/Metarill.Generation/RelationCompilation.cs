@@ -186,6 +186,9 @@ internal static class RelationCompilation
                 : selection is not null && (excelOnly || selection.ImportCondition is not null ||
                     fixedParent is { Logical:true } or { AdditionalTargets.Count:>0 } ||
                     FixedPageConditionCompilation.HasLogicalFields(targetPage)) ? "" : Mapped("whereSql");
+            // 共用下拉的重复条款已由字典页执行，候选、保存和 Excel 只应用一次同一范围。
+            if(!string.IsNullOrWhiteSpace(where)&&SelectionDisplayFieldCompilation.UsesSharedCascadeDictionary(
+                model,owner,source,target,targetPage,name))where="";
             // 附加联接沿实际字典页解析；共用文本父键时仍需证明来源和目标的业务键。
             var textParent=source.Source.ControlKind=="List"&&target.Source.IsRongyu==0&&!string.IsNullOrWhiteSpace(where)
                 ?SharedRedundantParentCompilation.CommonTextParent(model,owner,page,target,targetPage,

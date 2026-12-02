@@ -46,6 +46,12 @@ internal static class SelectionDisplayFieldCompilation
         Resolve(table,source) is {IsManagedCascadeName:true} shared
             ? shared : null;
 
+    /// <summary>共用下拉只能沿同一已发布字典页使用级联的名称和固定条件。</summary>
+    internal static bool UsesSharedCascadeDictionary(GenerationModel model,TableModel owner,ColumnModel source,
+        TableModel target,PageModel page,ColumnModel name)=>SharedCascadeDisplay(owner,source) is not null&&
+        Metarill.Core.Metadata.CrossTableStorageColumns.MatchesDictionaryList(model.Catalog,owner.Source,source.Source,
+            target.Source,page.Source,name.Source);
+
     /// <summary>只为功能表提供原名称数组属性，显式同名字段优先。</summary>
     internal static ColumnModel FunctionFormNames(TableModel table, ColumnModel source, ColumnModel name)
     {

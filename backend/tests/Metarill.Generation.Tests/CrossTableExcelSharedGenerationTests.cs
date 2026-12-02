@@ -538,8 +538,16 @@ public sealed class CrossTableExcelSharedGenerationTests
     public Task Stored_dictionary_list_keeps_the_published_cached_filter(string profile,string kind,bool root,bool hideCascade)=>
         CheckSharedDictionaryList(profile,kind,root,explicitName:true,hideCascade,storedName:true,storedFilter:true);
 
+    /// <summary>表级下拉与页面覆盖重复字典页的已存条件时，候选和 Excel 共用原固定范围。</summary>
+    [Theory]
+    [InlineData("shared-r0","string",true,false)]
+    [InlineData("shared-r1","decimal",false,true)]
+    [InlineData("shared-r1","decimal",true,true,false)]
+    public Task Stored_dictionary_list_can_repeat_a_published_cached_filter(string profile,string kind,bool root,bool hideCascade,bool storedName=true)=>
+        CheckSharedDictionaryList(profile,kind,root,explicitName:true,hideCascade,storedName,storedFilter:true,repeatFilter:true);
+
     private static async Task CheckSharedDictionaryList(string profile,string kind,bool root,bool explicitName,bool hideCascade,bool storedName,
-        bool storedFilter=false)
+        bool storedFilter=false,bool repeatFilter=false)
     {
         var catalog=Catalog(profile);
         var target=root?"country":"area";
@@ -561,9 +569,10 @@ public sealed class CrossTableExcelSharedGenerationTests
         }
         var source=new ColumnMetadata {Id="282",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName=fieldName,
             LogicalType="string",Name="上级下拉",ControlKind="List",LinkConfigTableId=targetTable,
-            ControlDetail=JsonSerializer.Serialize(new {tableId=targetTable,table=Prefix+"_"+target,nameField=targetName.ColumnName})};
+            ControlDetail=JsonSerializer.Serialize(new {tableId=targetTable,table=Prefix+"_"+target,nameField=targetName.ColumnName,
+                whereSql=repeatFilter?"dict_active = 1":""})};
         source.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement(root?"301":"401");
-        if(storedName)
+        if(storedName||storedFilter)
         {
             var project=catalog.YzProjectId;
             catalog.ConfigTables.Add(new(){Id="99",TableName="shared_excel_caption",YzProjectId=project,IsRongyu=0});
@@ -573,14 +582,18 @@ public sealed class CrossTableExcelSharedGenerationTests
                 new(){Id="9903",ConfigTableId="99",YzProjectId=project,ColumnName="yz_project_id",LogicalType="int64"},
                 new(){Id="9904",ConfigTableId="99",YzProjectId=project,ColumnName="active",LogicalType="int32"},
                 new(){Id="9905",ConfigTableId=targetTable,YzProjectId=project,ColumnName="dict_id",LogicalType="int64",
-                    ControlKind="List",LinkConfigTableId="99",ControlDetail="""{"tableId":"99","pageId":"990","nameField":"caption"}"""}
+                    ControlKind="List",LinkConfigTableId="99",ControlDetail=JsonSerializer.Serialize(new
+                    {tableId="99",pageId="990",nameField=storedName?"caption":"active"})}
             ]);
             catalog.ConfigPages.Add(new(){Id="990",ConfigTableId="99",YzProjectId=project,YzAdminTypeId="5",
                 WhereSql="yz_project_id=@current_yz_project_id AND active=1"});
-            catalog.ConfigPageColumns.Add(new(){Id="9909902",ConfigPageId="990",ConfigColumnId="9902",
+            catalog.ConfigPageColumns.Add(new(){Id="9909902",ConfigPageId="990",ConfigColumnId=storedName?"9902":"9904",
                 YzProjectId=project,IsShow=1});
-            targetName.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
-            targetName.Extra["columnFullName"]=JsonSerializer.SerializeToElement("dict.caption");
+            if(storedName)
+            {
+                targetName.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);
+                targetName.Extra["columnFullName"]=JsonSerializer.SerializeToElement("dict.caption");
+            }
             if(storedFilter)
             {
                 catalog.ConfigColumns.Add(new(){Id="9906",ConfigTableId=targetTable,YzProjectId=project,
@@ -590,7 +603,10 @@ public sealed class CrossTableExcelSharedGenerationTests
             }
         }
         catalog.ConfigColumns.Add(source);
-        catalog.ConfigPageColumns.Add(new() {Id="201282",ConfigPageId="201",ConfigColumnId="282",IsShow=1,IsEdit=1});
+        var listPlacement=new PageColumnMetadata {Id="201282",ConfigPageId="201",ConfigColumnId="282",IsShow=1,IsEdit=1};
+        if(repeatFilter&&hideCascade)
+            listPlacement.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"whereSql":"(`DICT_ACTIVE`=1) AND status = 1"}""");
+        catalog.ConfigPageColumns.Add(listPlacement);
         if(hideCascade)
             catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigPageId=="201"&&field.ConfigColumnId is "25" or "80");
         if(hideCascade&&root)
@@ -608,7 +624,7 @@ public sealed class CrossTableExcelSharedGenerationTests
         };
         var label=MultiValueLabel.Text(kind,raw);
         var model=GenerationModel.Create(catalog,Namespace);
-        if(storedName)
+        if(storedName||storedFilter)
         {
             var targetEntity=catalog.ConfigTables.Single(table=>table.Id==targetTable);
             var publishedPage=catalog.ConfigPages.Single(page=>page.Id==(root?"301":"401"));
@@ -619,7 +635,7 @@ public sealed class CrossTableExcelSharedGenerationTests
                 var publishedWhere=publishedPage.WhereSql;
                 publishedPage.WhereSql=publishedWhere.Replace(" AND dict_active=1","",StringComparison.Ordinal);
                 Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileStoredSingleRelation(catalog,targetTable,
-                    publishedPage.Id,["id",labelColumn],["id",labelColumn,"dict_active"],[labelColumn,"dict_active"]));
+                    publishedPage.Id,["id",labelColumn],["id",labelColumn,"dict_active"],storedName?[labelColumn,"dict_active"]:["dict_active"]));
                 publishedPage.WhereSql=publishedWhere;
             }
         }
@@ -698,7 +714,7 @@ public sealed class CrossTableExcelSharedGenerationTests
             Assert.Null(imported["placeId"].GetString());
             await Assert.ThrowsAsync<PageImportException>(()=>runtime.Parse(new() {["上级下拉"]="无效名称"}));
             var dictionaryReads=0;
-            if(storedName||hideCascade&&profile=="shared-r1")
+            if(storedName||storedFilter||hideCascade&&profile=="shared-r1")
             {
                 runtime.Transport.QueryRows=(sql,parameters)=>
                 {
@@ -711,6 +727,7 @@ public sealed class CrossTableExcelSharedGenerationTests
                     {
                         Assert.Matches(@"`dict_active`\s*=\s*@",sql);
                         Assert.DoesNotContain(" AS `dict_active`",sql);
+                        if(repeatFilter)Assert.Single(Regex.Matches(sql,@"`dict_active`\s*=\s*@").Cast<Match>());
                     }
                     Assert.Contains(parameters.Cast<DbParameter>(),parameter=>parameter.Value?.ToString()==catalog.YzProjectId);
                     Assert.Contains(parameters.Cast<DbParameter>(),parameter=>Equals(root?11L:21L,parameter.Value));
@@ -722,7 +739,7 @@ public sealed class CrossTableExcelSharedGenerationTests
                     return projection;
                 };
             }
-            if(storedName)
+            if(storedName||storedFilter)
             {
                 var selected=await runtime.SelectedOptions("282",new RelationOptionsSelectedRequest {SelectedIds=[root?"11":"21"]});
                 Assert.Equal((root?11L:21L,label),Assert.Single(selected));
