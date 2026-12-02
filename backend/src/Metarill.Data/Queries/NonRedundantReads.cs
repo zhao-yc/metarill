@@ -165,6 +165,17 @@ public static class NonRedundantReads
 
     /// <summary>输出与隐藏查询依赖分别声明；后者不会自动出现在返回记录中。</summary>
     public static NonRedundantReadPlan Compile(MetadataCatalog metadata,string tableId,IReadOnlyList<string> outputs,IReadOnlyList<string>? dependencies=null,bool deferCascadeNames=false)=>CompileWithCrossTables(metadata,tableId,outputs,[],dependencies,deferCascadeNames);
+
+    /// <summary>配置改绑使用生成查询和整表回填的编译器，校验联接结果仍与保存的逻辑类型一致。</summary>
+    public static void RequireJoinProjection(MetadataCatalog metadata, TableMetadata table, ColumnMetadata column)
+    {
+        var fields = new[] { column.ColumnName };
+        var type = table.IsRongyu == 1
+            ? MySqlNonRedundantReadCompiler.CompileRefresh(metadata, table.Id, fields, []).Types[column.ColumnName]
+            : Compile(metadata, table.Id, fields).OutputTypes[column.ColumnName];
+        if (type != column.LogicalType)
+            throw new InvalidOperationException("联接结果类型与字段配置不一致。");
+    }
     /// <summary>列表、详情、筛选与导出按业务页绑定的目标范围读取单值名称。</summary>
     public static NonRedundantReadPlan CompileProjectPage(MetadataCatalog metadata,string tableId,IReadOnlyList<string> outputs,
         IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantCrossTableScope> crossTables,

@@ -496,13 +496,18 @@ public partial class ConfigColumnService
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Platform.Generated.Entities.ConfigColumn entity) => guards.Any()
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
         {
+            ["join_table"] = entity.JoinTable,
             ["is_join_column"] = entity.IsJoinColumn,
             ["column_type"] = entity.ColumnType,
             ["column_length"] = entity.ColumnLength,
+            ["column_full_name"] = entity.ColumnFullName,
             ["column_name"] = entity.ColumnName,
             ["config_table_id"] = entity.ConfigTableId,
             ["control_kind"] = entity.ControlKind,
+            ["control_detail"] = entity.ControlDetail,
             ["yz_project_id"] = entity.YzProjectId,
+            ["link_config_table_id"] = entity.LinkConfigTableId,
+            ["link_config_page_id"] = entity.LinkConfigPageId,
             ["is_virtual_column"] = entity.IsVirtualColumn,
             ["logical_type"] = entity.LogicalType,
             ["precision"] = entity.Precision,

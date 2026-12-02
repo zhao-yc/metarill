@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Persistence;
 using Metarill.Runtime.Security;
 
@@ -10,6 +12,9 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>平台配置聚合统一先锁真实项目，避免生成 CRUD 先锁对象再等待工作台项目锁。</summary>
 public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegistry registry, HttpRuntimeAuthorization authorization, SecurityRealmMutationGuard security) : IRecordMutationGuard
 {
+    private static readonly string[] RelationDefinitionFields =
+        ["control_kind", "control_detail", "column_full_name", "join_table", "link_config_table_id", "link_config_page_id"];
+
     private static readonly HashSet<string> ConfigurationTables = new(StringComparer.Ordinal)
     {
         "config_table", "config_column", "config_page", "config_custom_page", "config_page_column", "config_button",
@@ -61,7 +66,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return ValidateReferencedProjectionAsync(validation, cancellationToken);
         if (validation.TableName == "config_column" &&
             (validation.Operation == RecordMutationOperation.Delete || validation.Operation == RecordMutationOperation.Update &&
-                validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "control_kind" or "is_join_column" or "column_type" or "logical_type" or "precision" or "scale" or "column_length")) &&
+                (validation.SubmittedFields.Any(key => key is "column_name" or "config_table_id" or "is_virtual_column" or "is_join_column" or "column_type" or "logical_type" or "precision" or "scale" or "column_length") ||
+                    RelationDefinitionFields.Any(validation.SubmittedFields.Contains))) &&
             registry.Platform.ConfigPages.Any(page => page.Id == validation.PageId && page.ConfigTableId == "6217714881724416"))
             return ValidateReferencedColumnAsync(validation, cancellationToken);
         if (validation.Operation == RecordMutationOperation.Delete && (validation.TableName is "config_page" or "config_table") &&
@@ -255,7 +261,10 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var name = SqlRowStore.Text(original, "column_name");
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
         if (!deleting && MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
+        {
             await ValidateInitializersAsync(validation, project, tableId, token);
+            await ValidateRelationRebindingAsync(validation, project, token);
+        }
         if (!deleting && SqlRowStore.Id(current, "config_table_id") == tableId &&
             SqlRowStore.Text(current, "column_name") == name &&
             MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
@@ -285,6 +294,70 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             new(ConfigurationRelationReferenceKind.Column, validation.RecordId.ToString(CultureInfo.InvariantCulture)), "字段 " + name, token);
     }
 
+    /// <summary>用锁定目录编译改绑前后受影响的联接。原来可用的列必须仍能读出声明的类型。</summary>
+    private async Task ValidateRelationRebindingAsync(RecordMutationValidation validation, long project, CancellationToken token)
+    {
+        var keys = RelationDefinitionFields.Where(validation.SubmittedFields.Contains).ToArray();
+        if (keys.Length == 0) return;
+        var original = validation.OriginalScopeValues;
+        var current = validation.ScopeValues;
+        if (keys.Any(key => !original.ContainsKey(key) || !current.ContainsKey(key)))
+            throw new InvalidOperationException("缺少同事务的关联定义快照，请重新生成平台服务。");
+        var changed = keys.Where(key => SqlRowStore.Text(original, key) != SqlRowStore.Text(current, key)).ToArray();
+        if (changed.Length == 0) return;
+
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var rows = await store.ReadForUpdateAsync("config_column", scope, token);
+        if (!rows.Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1)) return;
+        var existing = rows.SingleOrDefault(row => SqlRowStore.Id(row) == validation.RecordId);
+        if (existing is null) return;
+
+        var catalog = await ReadRelationCatalogAsync(project, rows, token);
+        var tables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var id = validation.RecordId.ToString(CultureInfo.InvariantCulture);
+        var consumers = ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns, tables,
+            catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal),
+            new(ConfigurationRelationReferenceKind.Column, id));
+        var candidates = catalog.ConfigColumns.Where(column => consumers.Contains(column.Id) ||
+            column.Id == id && ConfigurationReferenceRules.IsJoinColumn(column)).ToArray();
+        if (candidates.Length == 0) return;
+
+        catalog.ConfigPageColumns = await Read<PageColumnMetadata>("config_page_column");
+        catalog.YzAdminTypes = await Read<AdminTypeMetadata>("yz_admin_type");
+        catalog.ConfigIndexes = await Read<JsonElement>("config_index");
+        catalog.ConfigIndexColumns = await Read<JsonElement>("config_index_column");
+        var published = candidates.Where(CanCompile).ToArray();
+        if (published.Length == 0) return;
+
+        var edited = new Dictionary<string, object?>(existing);
+        foreach (var (key, value) in current) edited[key] = value;
+        var replacement = MetadataRepository.DecodeRow<ColumnMetadata>(edited);
+        catalog.ConfigColumns[catalog.ConfigColumns.FindIndex(column => column.Id == id)] = replacement;
+        foreach (var column in published)
+        {
+            var effective = column.Id == id ? replacement : column;
+            if (!CanCompile(effective))
+                throw new BusinessRuleException($"关联修改使联接字段 {tables[column.ConfigTableId].TableName}.{column.ColumnName} 的来源或类型失效，请先调整联接配置。");
+        }
+
+        bool CanCompile(ColumnMetadata column)
+        {
+            try
+            {
+                NonRedundantReads.RequireJoinProjection(catalog, tables[column.ConfigTableId], column);
+                return true;
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException or KeyNotFoundException)
+            {
+                // 历史上未能发布的配置仍可修复。比较的是已经可用的联接。
+                return false;
+            }
+        }
+
+        async Task<List<T>> Read<T>(string table) =>
+            (await store.ReadForUpdateAsync(table, scope, token)).Select(MetadataRepository.DecodeRow<T>).ToList();
+    }
+
     /// <summary>在当前事务保护仍存续的消费者。整表删除会同时移除表内的引用。</summary>
     private async Task RequireUnusedRelationTargetAsync(long project, ConfigurationRelationReference target,
         string subject, CancellationToken token)
@@ -294,14 +367,11 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         if (!columns.Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1 ||
             target.Kind != ConfigurationRelationReferenceKind.Column &&
             (SqlRowStore.Id(row, "link_config_table_id") > 0 || SqlRowStore.Id(row, "link_config_page_id") > 0))) return;
-        var tables = (await store.ReadForUpdateAsync("config_table", scope, token)).Select(MetadataRepository.DecodeRow<TableMetadata>)
-            .ToDictionary(table => table.Id, StringComparer.Ordinal);
-        var pages = (await store.ReadForUpdateAsync("config_page", scope, token)).Select(MetadataRepository.DecodeRow<PageMetadata>)
-            .Where(page => tables.ContainsKey(page.ConfigTableId)).ToDictionary(page => page.Id, StringComparer.Ordinal);
-        var declared = columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>)
-            .Where(column => tables.ContainsKey(column.ConfigTableId)).ToArray();
-        var consumers = ConfigurationReferenceRules.FindRelationConsumers(declared, tables, pages, target);
-        var dependent = declared.Where(column => consumers.Contains(column.Id) &&
+        var catalog = await ReadRelationCatalogAsync(project, columns, token);
+        var tables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var consumers = ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns, tables,
+            catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal), target);
+        var dependent = catalog.ConfigColumns.Where(column => consumers.Contains(column.Id) &&
                 (target.Kind != ConfigurationRelationReferenceKind.Table || column.ConfigTableId != target.Id))
             .OrderByDescending(ConfigurationReferenceRules.IsJoinColumn).FirstOrDefault();
         if (dependent is not null)
@@ -311,6 +381,24 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         }
     }
 
+    /// <summary>原引用和改绑校验从同一项目事务读取实际表、字段和关联页。</summary>
+    private async Task<MetadataCatalog> ReadRelationCatalogAsync(long project, IReadOnlyList<Dictionary<string, object?>> columns,
+        CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var tables = (await store.ReadForUpdateAsync("config_table", scope, token)).Select(MetadataRepository.DecodeRow<TableMetadata>).ToList();
+        var owners = tables.Select(table => table.Id).ToHashSet(StringComparer.Ordinal);
+        var pages = await store.ReadForUpdateAsync("config_page", scope, token);
+        return new()
+        {
+            YzProjectId = project.ToString(CultureInfo.InvariantCulture),
+            ConfigTables = tables,
+            ConfigColumns = columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>)
+                .Where(column => owners.Contains(column.ConfigTableId)).ToList(),
+            ConfigPages = pages.Select(MetadataRepository.DecodeRow<PageMetadata>)
+                .Where(page => owners.Contains(page.ConfigTableId)).ToList()
+        };
+    }
     /// <summary>类型、时间控件、精度或文本宽度变化时，按同事务的归一后快照复核已有初始值。</summary>
     private Task ValidateInitializersAsync(RecordMutationValidation validation, long project, long tableId, CancellationToken token)
     {

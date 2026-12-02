@@ -5328,6 +5328,97 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>只有保留既有联接字段及其类型的目标改绑才能提交。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Rebinding_foreign_key_preserves_the_published_join_path(bool mcp, bool redundant)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = redundant ? 1 : 0;
+        Field(101, 10, "id", "int64");
+        Field(102, 10, "yz_project_id", "int64");
+        var buyer = Field(103, 10, "buyer_id", "int64");
+        buyer[mcp ? "link_config_table_id" : "join_table"] = mcp ? 11L : "client_old";
+        var joined = Field(104, 10, "buyer_region_title", "string");
+        joined["column_full_name"] = "buyer.region_title";
+        joined["is_join_column"] = 1;
+
+        Table(11, "client_old", 0);
+        Table(12, "client_missing", 0);
+        Table(13, "client_mismatched", 0);
+        Table(14, "client_compatible", 0);
+        Table(15, "region_names", 1);
+        Table(16, "region_codes", 1);
+        Field(153, 15, "title", "string");
+        Field(163, 16, "title", "int64");
+        foreach (var (table, region) in new (long Table, long Region)[] { (11, 15), (13, 16), (14, 15) })
+        {
+            Field(table * 10 + 3, table, "region_id", "int64")["link_config_table_id"] = region;
+            var label = Field(table * 10 + 4, table, "region_title", "string");
+            label["column_full_name"] = "region.title";
+            label["is_join_column"] = 1;
+        }
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var fields = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        foreach (var (id, target) in new (long, string)[] { (12, "client_missing"), (13, "client_mismatched") })
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Rebind(id, target));
+            Assert.Contains("buyer_region_title", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        await Rebind(14L, "client_compatible");
+        Assert.Equal(mcp ? "14" : "client_compatible", SqlRowStore.Text(f.Get("config_column", 103L), mcp ? "link_config_table_id" : "join_table"));
+        var catalog = await metadata.LoadProjectAsync("1");
+        if (redundant)
+            Assert.Contains("client_compatible", RelationMaintenanceCatalog.Compile(catalog).MixedTargets);
+        else
+            Assert.Equal("string", NonRedundantReads.Compile(catalog, "10", ["buyer_region_title"]).OutputTypes["buyer_region_title"]);
+
+        void Table(long id, string name, int storage)
+        {
+            f.Add("config_table", Row(("id", id), ("yz_project_id", 1L), ("table_name", name), ("is_rongyu", storage)));
+            Field(id * 10 + 1, id, "id", "int64");
+            Field(id * 10 + 2, id, "yz_project_id", "int64");
+        }
+
+        Dictionary<string, object?> Field(long id, long table, string name, string type)
+        {
+            var row = Row(("id", id), ("yz_project_id", 1L), ("config_table_id", table), ("column_name", name), ("name", name),
+                ("control_kind", "Text"), ("is_join_column", 0), ("is_virtual_column", 0), ("is_db_not_null", name == "id" ? 1 : 0),
+                ("column_type", type == "string" ? "nvarchar" : "bigint"), ("logical_type", type));
+            f.Add("config_column", row);
+            return row;
+        }
+
+        Task Rebind(long id, string target)
+        {
+            if (mcp) return fields.UpdateAsync("103", JsonSerializer.SerializeToElement(new { linkConfigTableId = id.ToString(CultureInfo.InvariantCulture) }),
+                null, default);
+            return f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416").Id;
+                var original = f.Get("config_column", 103L);
+                var patch = Row(("join_table", target));
+                var current = new Dictionary<string, object?>(original) { ["join_table"] = target };
+                await guard.BeforeMutationAsync(new(page, "config_column", RecordMutationOperation.Update, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(page, "config_column", RecordMutationOperation.Update, 103L, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", 103L, patch));
+                await f.Observer.BeforeCommitAsync(new(page, "config_column", 103L, actor.ProjectId, patch, false, f.Session.CurrentTransaction!));
+                return true;
+            });
+        }
+    }
+
     private static Dictionary<string,object?> Row(params(string Key,object? Value)[] fields)=>fields.ToDictionary(field=>field.Key,field=>field.Value,StringComparer.Ordinal);
     private sealed class Fixture:IDisposable
     {
