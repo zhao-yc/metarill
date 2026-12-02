@@ -47,26 +47,14 @@ internal static partial class ConfigurationCascadeRules
             .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToLookup(column => column.ConfigTableId, StringComparer.Ordinal);
         if (lists.Count == 0 && !checkTree) return;
 
-        var previous = new MetadataCatalog
-        {
-            YzProjectId = project.ToString(CultureInfo.InvariantCulture),
-            ConfigTables = (await store.ReadForUpdateAsync("config_table", scope, token)).Select(MetadataRepository.DecodeRow<TableMetadata>).ToList(),
-            ConfigColumns = (await store.ReadForUpdateAsync("config_column", scope, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList(),
-            ConfigPages = (await store.ReadForUpdateAsync("config_page", scope, token)).Select(MetadataRepository.DecodeRow<PageMetadata>).ToList(),
-            ConfigPageColumns = (await store.ReadForUpdateAsync("config_page_column", scope, token)).Select(MetadataRepository.DecodeRow<PageColumnMetadata>).ToList(),
-            YzAdminTypes = (await store.ReadForUpdateAsync("yz_admin_type", scope, token)).Select(MetadataRepository.DecodeRow<AdminTypeMetadata>).ToList()
-        };
+        var previous = await ReadConditionCatalogAsync(store, project, token);
         var changedPage = MetadataRepository.DecodeRow<PageMetadata>(row);
         var target = previous.ConfigTables.SingleOrDefault(table => table.Id == changedPage.ConfigTableId);
         if (target is null) return;
         changedPage.WhereSql = condition;
-        var updated = new MetadataCatalog
-        {
-            YzProjectId = previous.YzProjectId, ConfigTables = previous.ConfigTables, ConfigColumns = previous.ConfigColumns,
-            ConfigPageColumns = previous.ConfigPageColumns, YzAdminTypes = previous.YzAdminTypes,
-            ConfigPages = previous.ConfigPages.Select(page => page.Id == changedPage.Id ? changedPage : page).ToList()
-        };
-        if (checkTree) RequireTreeCacheOwnership(previous, updated, changedPage);
+        var updated = WithPages(previous, previous.ConfigPages.Select(page => page.Id == changedPage.Id ? changedPage : page));
+        if (checkTree && TreeCacheConflicts(previous, updated, changedPage).FirstOrDefault() is { Cascade: { } field, Dictionary: var dictionary })
+            throw TreeCacheOwnershipError(field, dictionary);
         if (lists.Count > 0)
             await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
                 (cascade, overlay) => Task.FromResult(Conflict(cascade, overlay)), token, requireActivePageOwner: true);
@@ -104,10 +92,76 @@ internal static partial class ConfigurationCascadeRules
         }
     }
 
-    /// <summary>修改来源或字典页时，仍能按来源行的实际账号归属重算已发布的自树缓存。</summary>
-    private static void RequireTreeCacheOwnership(MetadataCatalog previous, MetadataCatalog updated, PageMetadata changedPage)
+    /// <summary>保存新来源页前比较锁定的目录。只有从表建页的默认条件可继承已证明的账号等值。</summary>
+    internal static async Task<string?> CheckNewTreeSourcePageAsync(SqlRowStore store, long project, TableMetadata source,
+        IReadOnlyDictionary<string, object?> row, bool fromTable, CancellationToken token)
     {
-        foreach (var cascade in previous.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
+        if (source.IsRongyu != 1 || source.IsView != 0 || source.IsFunctionTable != 0) return null;
+        var controls = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+        {
+            ["yz_project_id"] = project, ["config_table_id"] = SqlRowStore.Id(row, "config_table_id"), ["control_kind"] = "CascadeTree"
+        }, token);
+        if (controls.Count == 0) return null;
+        var current = await ReadConditionCatalogAsync(store, project, token);
+        var created = current.ConfigPages.Single(page => page.Id == SqlRowStore.Text(row, "id"));
+        var previous = WithPages(current, current.ConfigPages.Where(page => page.Id != created.Id));
+        var original = previous.ConfigPages.FirstOrDefault(page => page.ConfigTableId == source.Id);
+        if (original is null) return null;
+        var conflicts = TreeCacheConflicts(previous, current, created, sourceOnly: true)
+            .Where(issue => HasAccountScope(issue.Dictionary.WhereSql)).ToArray();
+        if (conflicts.Length == 0) return null;
+        if (!fromTable) throw TreeCacheOwnershipError(conflicts[0].Cascade, conflicts[0].Dictionary);
+
+        // 原页面各有自己的常量条件，新页只继承使表级名称副本成立的同一组物理账号等值。
+        var required = conflicts.SelectMany(issue => FixedConditionPlan.ReadVariableReferences(issue.Dictionary.WhereSql))
+            .Where(AccountConditionVariables.IsSupported).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var columns = MetadataStoragePolicy.ForTable(previous, source).PhysicalColumns.Select(column => column.ColumnName).ToArray();
+        var accountTerms = FixedConditionPlan.Compile(original.WhereSql, columns).Terms.Where(term =>
+            term.Comparison == FixedConditionComparison.Equal && term.Values.Count == 1 &&
+            term.Values[0].Kind == FixedConditionValueKind.Variable && required.Contains(term.Values[0].Text));
+        var defaults = GlobalCrossTableTarget.Declared(source) && !columns.Contains("yz_project_id") &&
+            created.WhereSql == ConfigurationPageDefaults.ProjectCondition ? "" : created.WhereSql;
+        created.WhereSql = string.Join(" AND ", accountTerms.Select(term => term.ToDefinition()).Prepend(defaults)
+            .Where(condition => !string.IsNullOrWhiteSpace(condition)).Distinct(StringComparer.Ordinal));
+        if (TreeCacheConflicts(previous, current, created, sourceOnly: true).FirstOrDefault() is { Cascade: { } field, Dictionary: var dictionary })
+            throw TreeCacheOwnershipError(field, dictionary);
+        return created.WhereSql;
+    }
+
+    /// <summary>读取锁定的项目目录，业务节点键也保留其发布的唯一索引证明。</summary>
+    private static async Task<MetadataCatalog> ReadConditionCatalogAsync(SqlRowStore store, long project, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        return new()
+        {
+            YzProjectId = project.ToString(CultureInfo.InvariantCulture),
+            ConfigTables = await Read<TableMetadata>("config_table"), ConfigColumns = await Read<ColumnMetadata>("config_column"),
+            ConfigPages = await Read<PageMetadata>("config_page"), ConfigPageColumns = await Read<PageColumnMetadata>("config_page_column"),
+            YzAdminTypes = await Read<AdminTypeMetadata>("yz_admin_type"),
+            ConfigIndexes = await Read<JsonElement>("config_index"), ConfigIndexColumns = await Read<JsonElement>("config_index_column")
+        };
+
+        async Task<List<T>> Read<T>(string table) =>
+            (await store.ReadForUpdateAsync(table, scope, token)).Select(MetadataRepository.DecodeRow<T>).ToList();
+    }
+
+    /// <summary>比较同一目录的页面集合，表及字段元数据继续引用同一已核对对象。</summary>
+    private static MetadataCatalog WithPages(MetadataCatalog catalog, IEnumerable<PageMetadata> pages) => new()
+    {
+        YzProjectId = catalog.YzProjectId, ConfigTables = catalog.ConfigTables, ConfigColumns = catalog.ConfigColumns,
+        ConfigPageColumns = catalog.ConfigPageColumns, YzAdminTypes = catalog.YzAdminTypes, ConfigPages = pages.ToList(),
+        ConfigIndexes = catalog.ConfigIndexes, ConfigIndexColumns = catalog.ConfigIndexColumns
+    };
+
+    private static BusinessRuleException TreeCacheOwnershipError(ColumnMetadata field, PageMetadata dictionary) =>
+        new($"字段 {field.ColumnName} 正在使用自树候选页 {dictionary.Id} 的账号归属，请先调整来源页与字典页的数据条件。");
+
+    /// <summary>修改来源或字典页后，检查已发布的自树缓存仍能从来源行取得真实账号归属。</summary>
+    private static IEnumerable<(ColumnMetadata Cascade, PageMetadata Dictionary)> TreeCacheConflicts(
+        MetadataCatalog previous, MetadataCatalog updated, PageMetadata changedPage, bool sourceOnly = false)
+    {
+        foreach (var cascade in previous.ConfigColumns.Where(column => column.ControlKind == "CascadeTree" &&
+            (!sourceOnly || column.ConfigTableId == changedPage.ConfigTableId)))
         {
             if (ReadTargetNodes(cascade.ControlDetail, cascade) is not { CrossTable: false } parsed ||
                 previous.ConfigTables.SingleOrDefault(table => table.Id == cascade.ConfigTableId) is not { IsRongyu: 1 } source ||
@@ -123,7 +177,7 @@ internal static partial class ConfigurationCascadeRules
             var original = CanMaintain(previous);
             if (original is null || changedPage.ConfigTableId != source.Id && original.Id != changedPage.Id ||
                 CanMaintain(updated) is not null) continue;
-            throw new BusinessRuleException($"字段 {cascade.ColumnName} 正在使用自树候选页 {original.Id} 的账号归属，请先调整来源页与字典页的数据条件。");
+            yield return (cascade, original);
 
             PageMetadata? CanMaintain(MetadataCatalog catalog)
             {

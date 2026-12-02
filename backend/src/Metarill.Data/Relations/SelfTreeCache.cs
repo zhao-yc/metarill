@@ -119,7 +119,8 @@ public static class SelfTreeCache
             var key=CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
             if(key.Id==parent.Id||key.Id==value.Id)throw Invalid();
             if(key.LogicalType=="string"&&(foreign.LogicalType!="string"||parent.LogicalType!="string"))throw Invalid();
-            if(publishedPageId is not null&&!derived&&!scoped&&!stored)
+            // 已开放的节点条件由下方真实发布页校验，业务键不重复走仅支持常量的旧叶级证明。
+            if(publishedPageId is not null&&!derived&&!scoped&&!stored&&!nodeScope)
             {
                 var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==publishedPageId&&item.ConfigTableId==target.Id)??throw Invalid();
                 _=MySqlPublishedRelationCondition.Compile(catalog,target,page,projectParent:!global);

@@ -32,7 +32,10 @@ public sealed class RedundantDerivedSelfTreeTests
     [InlineData(false, false, true)]
     [InlineData(true, false, true)]
     [InlineData(true, true, true)]
-    public async Task Published_self_tree_builds_scoped_propagation_and_maintenance(bool derived, bool? globalRowProject, bool account)
+    [InlineData(false, null, true, true)]
+    [InlineData(false, false, true, true)]
+    public async Task Published_self_tree_builds_scoped_propagation_and_maintenance(bool derived, bool? globalRowProject, bool account,
+        bool businessKey = false)
     {
         const string ns = "Example.PublishedTreeScope";
         const string prefix = "published_tree_scope";
@@ -83,6 +86,7 @@ public sealed class RedundantDerivedSelfTreeTests
                 catalog.ConfigPages.Single(item => item.ConfigTableId == tableId).WhereSql += " AND store_id=@current_store_id";
             }
         }
+        if (businessKey) NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog, "3", "25", "int64");
         var model = GenerationModel.Create(catalog, ns);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         var binding = Assert.Single(RelationPropagationCompilation.DerivedBindings(model));
@@ -105,6 +109,11 @@ public sealed class RedundantDerivedSelfTreeTests
             Assert.Contains("WITH RECURSIVE", expression);
             Assert.Contains("ancestor.`status`", expression);
             Assert.Equal(!global, expression.Contains("ancestor.`yz_project_id`", StringComparison.Ordinal));
+            if (businessKey)
+            {
+                Assert.Contains("`node_business_key`", expression);
+                Assert.Equal(new[] { "node_business_key" }, maintenance.MixedTargetKeys(prefix + "_tree"));
+            }
             if (account)
             {
                 Assert.Contains("ancestor.`store_id`", expression);

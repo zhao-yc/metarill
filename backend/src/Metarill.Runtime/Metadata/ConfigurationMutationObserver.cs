@@ -114,15 +114,25 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             if(context.IsCreate||context.SubmittedFields.ContainsKey("config_table_id"))
                 ConfigurationMaterializedValues.RequirePage(row,tables[0]);
             await ValidateAdminTypeAsync(row,project,true,token);
+            var table = MetadataRepository.DecodeRow<TableMetadata>(tables[0]);
             var changedTable = context.IsCreate || context.SubmittedFields.ContainsKey("config_table_id");
             var changedOrder = changedTable || context.SubmittedFields.ContainsKey("order_by");
             var changedCondition = changedTable || context.SubmittedFields.ContainsKey("where_sql");
             if (changedOrder || changedCondition)
                 await ConfigurationPageQueryRules.RequireValidAsync(store, project, tableId,
-                    MetadataRepository.DecodeRow<TableMetadata>(tables[0]),
+                    table,
                     changedOrder ? SqlRowStore.Text(row, "order_by") : "",
                     changedCondition ? SqlRowStore.Text(row, "where_sql") : "",
                     fromTable && context.IsCreate, token);
+            if (context.IsCreate && await ConfigurationCascadeRules.CheckNewTreeSourcePageAsync(store, project, table,
+                row, fromTable, token) is { } inherited)
+            {
+                await ConfigurationPageQueryRules.RequireValidAsync(store, project, tableId, table, "", inherited, false, token);
+                var patch = new Dictionary<string, object?> { ["where_sql"] = inherited };
+                if (await store.UpdateAsync("config_page", context.RecordId, patch, token) != 1)
+                    throw new InvalidOperationException("来源页归属保存未命中当前页面。");
+                row["where_sql"] = inherited;
+            }
             var layout=await ValidatePageFieldsAsync(row,project,token);
             // 只归一明确写入的布局；普通改名不重写历史配置，失败仍由原事务整笔回滚。
             if(context.IsCreate||context.SubmittedFields.ContainsKey("detail_layout"))

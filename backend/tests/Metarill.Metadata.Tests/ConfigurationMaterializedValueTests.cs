@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using FreeSql;
 using MySqlConnector;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
@@ -2992,6 +2993,109 @@ public sealed partial class ConfigurationMaterializedValueTests
     public async Task Self_tree_page_edit_preserves_cache_account_ownership(bool changesSource, bool mcp)
     {
         using var f = new Fixture();
+        AddAccountScopedSelfTree(f, changesSource);
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var pageMcp = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var actor = f.Authorization.RequireAdministrator();
+        var configPage = f.Registry.Platform.ConfigPages.First(row => row.ConfigTableId == "6191173858623488").Id;
+        const string accountCondition = "store_id=@current_store_id";
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => changesSource ? Save(30, "store_id=5") : Save(32, accountCondition));
+        Assert.Contains("tree_id", error.Message);
+        Assert.Contains("账号归属", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 等值归属仍可照常维护，先给所有来源页绑定后也能为字典增加账号条件。
+        await Save(30, "(`STORE_ID` = @CURRENT_STORE_ID)");
+        await Save(32, accountCondition);
+        Assert.Equal(accountCondition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+
+        Task Save(long id, string condition) => mcp
+            ? pageMcp.UpdateAsync(id.ToString(CultureInfo.InvariantCulture), JsonSerializer.SerializeToElement(new { whereSql = condition }), CancellationToken.None)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                var patch = new Dictionary<string, object?> { ["where_sql"] = condition };
+                var original = f.Get("config_page", id);
+                var current = new Dictionary<string, object?>(original) { ["where_sql"] = condition };
+                await guard.BeforeWriteAsync(new(configPage, "config_page", RecordMutationOperation.Update, id, actor,
+                    original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_page", id, patch));
+                await f.Observer.BeforeCommitAsync(f.Context("config_page", id, patch));
+                return true;
+            });
+    }
+
+    /// <summary>新来源页和原来源页必须使用一致的物理账号归属，选项错误时回滚整页。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Self_tree_source_page_creation_requires_cache_account_ownership(bool mcp)
+    {
+        using var f = new Fixture();
+        AddAccountScopedSelfTree(f, account: true);
+        var pageMcp = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [], [f.Observer]);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("store_id=5"));
+        Assert.Contains("tree_id", error.Message);
+        Assert.Contains("账号归属", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        await Save("(`STORE_ID` = @CURRENT_STORE_ID)");
+        Assert.Equal(2, f.Provider.Rows["config_page"].Count(page => SqlRowStore.Id(page, "config_table_id") == 10));
+
+        Task Save(string condition) => mcp
+            ? pageMcp.CreateAsync("10", null, null, JsonSerializer.SerializeToElement(new { name = "新页", whereSql = condition }), CancellationToken.None)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                var page = Row(("id", 34L), ("name", "新页"), ("config_table_id", 10L), ("yz_project_id", 1L),
+                    ("yz_admin_type_id", 90L), ("where_sql", condition));
+                ConfigurationMaterializedValues.Page(page, f.Get("config_table", 10));
+                await f.Store.InsertAsync("config_page", page, CancellationToken.None);
+                await f.Observer.BeforeCommitAsync(f.Context("config_page", 34, page, creating: true));
+                return true;
+            });
+    }
+
+    /// <summary>从表建页沿用缓存所需归属，复制保留原页的完整数据条件。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Self_tree_source_page_default_carries_only_required_account_conditions(bool globalWithoutProject, bool businessKey)
+    {
+        using var f = new Fixture();
+        AddAccountScopedSelfTree(f, account: true);
+        f.Get("config_page", 30)["where_sql"] = "store_id=@current_store_id AND name<>''";
+        f.Add("config_column", Row(("id", 26L), ("config_table_id", 10L), ("yz_project_id", 1L),
+            ("column_name", "name"), ("logical_type", "string")));
+        if (globalWithoutProject)
+        {
+            f.Get("config_table", 10)["scope_kind"] = "global";
+            f.Get("config_table", 11)["scope_kind"] = "global";
+            f.Get("config_column", 25)["delete_no"] = DateTime.UnixEpoch;
+        }
+        if (businessKey)
+        {
+            f.Get("config_column", 20)["control_detail"] = """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"parent_node_id"}}""";
+            f.Add("config_column", Row(("id", 67L), ("config_table_id", 11L), ("yz_project_id", 1L),
+                ("column_name", "node_code"), ("logical_type", "int64"), ("is_db_not_null", 1)));
+            f.Add("config_index", Row(("id", 78L), ("config_table_id", 11L), ("yz_project_id", 1L), ("is_unique", 1), ("is_enabled", 1)));
+            f.Add("config_index_column", Row(("id", 79L), ("config_index_id", 78L), ("config_column_id", 67L), ("yz_project_id", 1L)));
+        }
+        var actions = Actions(f);
+        var copied = await actions.CopyPageAsync("30");
+        Assert.Equal("store_id=@current_store_id AND name<>''", SqlRowStore.Text(f.Get("config_page", long.Parse(copied.PageId)), "where_sql"));
+        var created = await actions.CreatePageAsync("10");
+        var pageId = long.Parse(created.PageId);
+        var syntax = FixedConditionPlan.Compile(SqlRowStore.Text(f.Get("config_page", pageId), "where_sql"), ["yz_project_id", "store_id"]);
+        Assert.Equal(globalWithoutProject ? ["current_store_id"] : new[] { "current_yz_project_id", "current_store_id" }, syntax.Variables);
+        Assert.Contains(f.Provider.Rows["config_page_column"], row => SqlRowStore.Id(row, "config_page_id") == pageId);
+    }
+
+    private static void AddAccountScopedSelfTree(Fixture f, bool account)
+    {
         AddCascadeRootDictionary(f);
         f.Get("config_column", 21)["control_kind"] = "Text";
         var source = f.Get("config_column", 20);
@@ -3020,39 +3124,8 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Get("config_page", 32)["exact_data_manage_match_field"] = null;
         const string baseCondition = "status=1";
         const string accountCondition = "store_id=@current_store_id";
-        f.Get("config_page", 30)["where_sql"] = changesSource ? accountCondition : "";
-        f.Get("config_page", 32)["where_sql"] = changesSource ? $"{baseCondition} AND {accountCondition}" : baseCondition;
-
-        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
-            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
-        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
-        var pageMcp = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
-        var actor = f.Authorization.RequireAdministrator();
-        var configPage = f.Registry.Platform.ConfigPages.First(row => row.ConfigTableId == "6191173858623488").Id;
-        var before = f.Snapshot();
-        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => changesSource ? Save(30, "store_id=5") : Save(32, accountCondition));
-        Assert.Contains("tree_id", error.Message);
-        Assert.Contains("账号归属", error.Message);
-        Assert.Equal(before, f.Snapshot());
-
-        // 等值归属仍可照常维护，先给所有来源页绑定后也能为字典增加账号条件。
-        await Save(30, "(`STORE_ID` = @CURRENT_STORE_ID)");
-        await Save(32, accountCondition);
-        Assert.Equal(accountCondition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
-
-        Task Save(long id, string condition) => mcp
-            ? pageMcp.UpdateAsync(id.ToString(CultureInfo.InvariantCulture), JsonSerializer.SerializeToElement(new { whereSql = condition }), CancellationToken.None)
-            : f.Session.InTransactionAsync(async () =>
-            {
-                var patch = new Dictionary<string, object?> { ["where_sql"] = condition };
-                var original = f.Get("config_page", id);
-                var current = new Dictionary<string, object?>(original) { ["where_sql"] = condition };
-                await guard.BeforeWriteAsync(new(configPage, "config_page", RecordMutationOperation.Update, id, actor,
-                    original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
-                Assert.Equal(1, await f.Store.UpdateAsync("config_page", id, patch));
-                await f.Observer.BeforeCommitAsync(f.Context("config_page", id, patch));
-                return true;
-            });
+        f.Get("config_page", 30)["where_sql"] = account ? accountCondition : "";
+        f.Get("config_page", 32)["where_sql"] = account ? $"{baseCondition} AND {accountCondition}" : baseCondition;
     }
 
     /// <summary>增加另一个完整字典投影时保护已工作的级联，批量公布名称和父键应按最终结果检查。</summary>
