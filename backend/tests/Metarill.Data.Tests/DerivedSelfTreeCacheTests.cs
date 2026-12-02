@@ -59,8 +59,12 @@ public sealed class DerivedSelfTreeCacheTests
     [InlineData(0, false, true, true)]
     [InlineData(0, true, true, false)]
     [InlineData(0, true, true, true)]
+    [InlineData(1, false, false, true, true)]
+    [InlineData(0, true, true, true, true)]
+    [InlineData(1, false, false, true, true, true)]
+    [InlineData(0, true, true, true, true, true)]
     public void Published_tree_rechecks_leaf_and_ancestors_when_backfilling(
-        int storageMode, bool derived, bool account, bool? globalRowProject)
+        int storageMode, bool derived, bool account, bool? globalRowProject, bool publishedProject = false, bool globalSource = false)
     {
         var catalog = Catalog("string", "int64");
         foreach (var table in catalog.ConfigTables) table.YzProjectId = catalog.YzProjectId;
@@ -69,11 +73,12 @@ public sealed class DerivedSelfTreeCacheTests
         var global = globalRowProject is not null;
         if (global) target.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         if (globalRowProject == false) catalog.ConfigColumns.RemoveAll(column => column.Id == "tree_project");
+        if (globalSource) catalog.ConfigTables.Single(table => table.Id == "source").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         if (!derived) catalog.ConfigColumns.Single(column => column.Id == "tree_name").Extra.Clear();
         catalog.YzAdminTypes.Add(new() { Id = "admin", YzProjectId = catalog.YzProjectId });
         catalog.ConfigColumns.Add(new() { Id = "tree_status", ConfigTableId = "tree", ColumnName = "status", LogicalType = "int32" });
         catalog.ConfigPages.Add(new() { Id = "tree_page", ConfigTableId = "tree", YzAdminTypeId = "admin",
-            YzProjectId = catalog.YzProjectId, WhereSql = global ? "status=1" : "yz_project_id=@current_yz_project_id AND status=1" });
+            YzProjectId = catalog.YzProjectId, WhereSql = global && !publishedProject ? "status=1" : "yz_project_id=@current_yz_project_id AND status=1" });
         catalog.ConfigPageColumns.AddRange([
             new() { Id = "tree_display", ConfigPageId = "tree_page", ConfigColumnId = "tree_name", IsShow = 1 },
             new() { Id = "tree_parent", ConfigPageId = "tree_page", ConfigColumnId = "parent", IsShow = 1 }
@@ -95,10 +100,11 @@ public sealed class DerivedSelfTreeCacheTests
                 new() { Id = "source_store", ConfigTableId = "source", ColumnName = "store_id", LogicalType = "int64" },
                 new() { Id = "tree_store", ConfigTableId = "tree", ColumnName = "store_id", LogicalType = "int64" }
             ]);
-            catalog.ConfigPages.Add(new() { Id = "source_page", ConfigTableId = "source",
-                YzProjectId = catalog.YzProjectId, YzAdminTypeId = "admin", WhereSql = "store_id=@current_store_id" });
             catalog.ConfigPages.Single(page => page.Id == "tree_page").WhereSql += " AND store_id=@current_store_id";
         }
+        if (account || globalSource)
+            catalog.ConfigPages.Add(new() { Id = "source_page", ConfigTableId = "source",
+                YzProjectId = catalog.YzProjectId, YzAdminTypeId = "admin", WhereSql = account ? "store_id=@current_store_id" : "" });
         var definition = SelfTreeCache.Compile(catalog, "source", "foreign", "tree_page");
         var maintenance = RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog, [], [definition]);
         var consumer = Assert.Single(maintenance.Mixed.Consumers);
@@ -108,11 +114,13 @@ public sealed class DerivedSelfTreeCacheTests
         Assert.Matches(@"leaf\.`status`=@[A-Za-z0-9_]+", expression);
         Assert.Matches(@"ancestor\.`status`=@[A-Za-z0-9_]+", expression);
         Assert.Contains("ancestor.`delete_no` IS NULL", expression);
-        Assert.Equal(!global, expression.Contains("ancestor.`yz_project_id`", StringComparison.Ordinal));
+        Assert.Equal(!global || publishedProject, expression.Contains("ancestor.`yz_project_id`", StringComparison.Ordinal));
+        if (publishedProject) Assert.Contains("leaf.`yz_project_id`", expression);
         Assert.Contains("b.`yz_project_id`", read.Scope);
         var tree = Assert.Single(consumer.Read.Reverse, item => item.TargetTable == "ds_tree");
         Assert.Contains("status", tree.Outputs["tree_name"]);
         Assert.DoesNotContain(".`status`=", tree.TargetPredicate);
+        if (publishedProject) Assert.Contains("ancestor.`yz_project_id`", tree.TargetPredicate);
         if (derived)
             Assert.Contains(consumer.Read.Reverse, item => item.TargetTable == "ds_company" &&
                 item.Outputs["tree_name"].Contains("caption"));
@@ -124,6 +132,14 @@ public sealed class DerivedSelfTreeCacheTests
             Assert.Contains("store_id", tree.Outputs["tree_name"]);
             catalog.ConfigPages.Single(page => page.Id == "source_page").WhereSql = "";
             Assert.Throws<InvalidOperationException>(() => SelfTreeCache.Compile(catalog, "source", "foreign", "tree_page"));
+        }
+        if (globalSource)
+        {
+            Assert.Contains("b.`yz_project_id`", expression);
+            if (account) catalog.ConfigPages.Single(page => page.Id == "source_page").WhereSql = "store_id=@current_store_id";
+            catalog.ConfigColumns.RemoveAll(column => column.ConfigTableId == "source" && column.ColumnName == "yz_project_id");
+            var error = Assert.Throws<NotSupportedException>(() => SelfTreeCache.Compile(catalog, "source", "foreign", "tree_page"));
+            Assert.Contains("行项目归属", error.Message);
         }
     }
 

@@ -62,7 +62,7 @@ public static class SelfTreeCache
         var target=catalog.ConfigTables.Single(table=>table.Id==page.ConfigTableId);
         var fields=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         return FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName)).Terms
-            .Any(term=>!GlobalMultipleRelationTarget.IsProjectScope(term));
+            .Any(term=>GlobalCrossTableTarget.Declared(target)||!GlobalMultipleRelationTarget.IsProjectScope(term));
     }
 
     /// <summary>自树可读同项目或全局字典已存的单值名称，两种目录各自校验真实上游。</summary>
@@ -135,9 +135,15 @@ public static class SelfTreeCache
             {
                 var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true);
                 if(selected.Page.Id!=page.Id)throw Invalid();
+                var globalProject=global&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true);
+                // 按项目发布的树要求名称副本也有明确的来源行项目，不能绑定给跨项目共用的物理行。
+                if(globalProject&&!sourceColumns.Any(column=>column.ColumnName=="yz_project_id"&&column.LogicalType is "int64" or "string"&&
+                    GlobalPhysicalRelationValue.IsScalar(sourceStorage,source,column)))
+                    throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
                 // 维护不能用发起者的账号代替记录所属账号，物理范围也要验证来源行归属。
                 if(!scoped&&(stored||storedNameScope||globalSource||nodeScope)&&selected.Condition?.Variables.Count>0)
-                    _=AccountScopedCrossCache.Compile(catalog,source,target,page,globalTreeSource:globalSource,allowStoredPageCaches:stored);
+                    _=AccountScopedCrossCache.Compile(catalog,source,target,page,globalTreeSource:globalSource,
+                        globalMultiProject:globalProject,allowStoredPageCaches:stored);
             }
             if(scoped)
             {

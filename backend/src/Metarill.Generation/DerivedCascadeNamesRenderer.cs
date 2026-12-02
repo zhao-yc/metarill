@@ -11,7 +11,8 @@ internal static class DerivedCascadeNamesRenderer
         var parent=plan.Parent;var nodeParent=parent.Type=="string?"?"NonRedundantReads.Value<string?>(row,"+Literal(parent.Source.ColumnName)+")":"NonRedundantReads.Value<long?>(row,"+Literal(parent.Source.ColumnName)+")?.ToString(CultureInfo.InvariantCulture)";
         var condition=plan.ScopedCondition?"null":FixedPageConditionCompilation.Bound(plan.TargetPage,"CascadeCondition"+suffix);
         var separateOrder = sortDependencies.Count > 0;
-        var readPlan="DerivedCascadePlan"+suffix+(plan.ScopedCondition||targets.Count>0?".BindAccount(actor)":"");
+        var readPlan="DerivedCascadePlan"+suffix+(plan.ScopedCondition||targets.Count>0||
+            FixedPageConditionCompilation.HasAccountVariables(plan.TargetPage)?".BindAccount(actor)":"");
         var bindings=NonRedundantReadCompilation.SingleTargetArgument(targets, "singleTargets");
         var start=plan.ScopedCondition?$"CompileCrossPageCandidate({Literal(plan.Target.Source.Id)},{Literal(plan.TargetPage.Source.Id)}":
             NonRedundantReadCompilation.RelationPlanStart(plan.Target,plan.TargetPage);

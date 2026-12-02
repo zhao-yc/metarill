@@ -102,6 +102,10 @@ internal static class CascadeTreeReadCompilation
             if(target.IsGlobal)
             {
                 // 目标全局资格不改变来源记录的实际行归属。
+                if(table.IsGlobal&&targetPage.Scopes.Any(scope=>scope.Source=="project")&&
+                    !table.Columns.Any(column=>column.Source.ColumnName=="yz_project_id"&&column.Type is "string?" or "long?"&&
+                        GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(model.Catalog,table.Source),table.Source,column.Source)))
+                    return Gap("限定项目的树需要来源表保留真实行项目归属。");
                 if(scoped)Metarill.Core.Metadata.GlobalCrossTableTarget.RequireScopedSelfTreeName(model.Catalog,target.Source,targetPage.Source,name.Source);
                 else Metarill.Core.Metadata.GlobalCrossTableTarget.RequireSelfTreeName(model.Catalog,target.Source,targetPage.Source,name.Source);
             }

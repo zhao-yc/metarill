@@ -10,7 +10,7 @@ namespace Metarill.Data.Queries;
 public static partial class MySqlNonRedundantReadCompiler
 {
     private sealed record SelfTreeLabelProof(TableMetadata Target,ColumnMetadata Key,ColumnMetadata Name,ColumnMetadata Parent,
-        PageMetadata Page,FixedConditionSqlPlan? Condition,bool Scoped,bool SelfTreeScoped);
+        PageMetadata Page,FixedConditionSqlPlan? Condition,bool Scoped,bool SelfTreeScoped,bool GlobalProjectScope);
 
     /// <summary>只将原控件的叶子名称标为逻辑来源，完整路径显示文本仍由原前端合同输出。</summary>
     private static bool IsSelfTreeLabel(ColumnMetadata control,string field)=>
@@ -78,7 +78,8 @@ public static partial class MySqlNonRedundantReadCompiler
             if(key.LogicalType=="string"&&(control.LogicalType!="string"||parent.LogicalType!="string"))
                 throw new NotSupportedException("文本自树的来源和父键都必须是物理文本列。");
         }
-        return new(target,key,name,parent,page,condition,scoped,selfTreeScoped);
+        return new(target,key,name,parent,page,condition,scoped,selfTreeScoped,
+            GlobalCrossTableTarget.Declared(target)&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true));
     }
 
     /// <summary>同表父字段也可以承载原树控件，只有真实物理自关联键允许同时作为拓扑列。</summary>
@@ -155,6 +156,16 @@ public static partial class MySqlNonRedundantReadCompiler
                 path!=control.ColumnName[..^3]+"."+proof.Name.ColumnName&&path!=control.ColumnName+"."+proof.Name.ColumnName)
                 throw new NotSupportedException("自树名称的已声明来源路径与原控件不符。");
             var global=GlobalCrossTableTarget.Declared(proof.Target);
+            var projectScoped=!global||proof.GlobalProjectScope;
+            // 全局业务行只有在实际属于当前项目时，才可解读该项目的私有树节点。
+            var sourceProjectScope="";
+            if(proof.GlobalProjectScope&&GlobalCrossTableTarget.Declared(table))
+            {
+                var project=Column(table,"yz_project_id");
+                if(project.LogicalType is not("int64" or "string")||!GlobalPhysicalRelationValue.IsScalar(storage[table.Id],table,project))
+                    throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
+                sourceProjectScope=Scope(table,owner);
+            }
             var prefix=aliasPrefix+"tree"+selfTreeLabelCount+++"_";
             var seed=prefix+"leaf";
             var ancestor=prefix+"ancestor";
@@ -218,7 +229,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var nestedPage=global&&HasGlobalRowProject(proof.Target)?proof.Page:null;
                 var nested=new Builder(catalog,proof.Target.Id,matching:!global,rootAlias:display,aliasPrefix:prefix+"label_",
-                    trackReverse:trackReverse,candidatePage:nestedPage,multiLabel:true,
+                    trackReverse:trackReverse,candidatePage:nestedPage,multiLabel:!proof.GlobalProjectScope,
                     globalCandidate:global&&proof.Target.IsRongyu==0&&nestedPage is not null,
                     cascadeCacheOwner:cacheOwner)
                 {
@@ -257,8 +268,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(storage[proof.Target.Id].IsPhysical(proof.Name))Use(proof.Target,proof.Name);
                 // 失效节点不能截断反向路径；名称重算再执行各层实际可见性。
                 var reverseCte=!alternate&&fixedTarget is null&&publishedPageId is null&&conditionOwner is null?cte:WalkCte(
-                    Scope(proof.Target,seed,projectScoped:!global,includeDeleted:true),
-                    Scope(proof.Target,ancestor,projectScoped:!global,includeDeleted:true));
+                    Scope(proof.Target,seed,projectScoped:projectScoped,includeDeleted:true),
+                    Scope(proof.Target,ancestor,projectScoped:projectScoped,includeDeleted:true));
                 if(fixedTarget is not null)
                     foreach(var reverse in fixedTarget.Reverse)
                     {
@@ -270,7 +281,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     " WHERE "+walk+".node_id=@target_id OR "+MatchesEventKey(ComparableKey(walk+".parent_key"))+" LIMIT 1) IS NOT NULL)";
                 var fields=new[]{proof.Parent.ColumnName,proof.Name.ColumnName,proof.Key.ColumnName,"id","yz_project_id","delete_no"};
                 var eventKey=alternate?new MySqlReverseNodeKey(proof.Key.ColumnName,proof.Key.LogicalType,
-                    global?"":Column(proof.Target,"yz_project_id").LogicalType):null;
+                    projectScoped?Column(proof.Target,"yz_project_id").LogicalType:""):null;
                 // 逻辑叶名的选择键不在页面条件文本内，也必须在换选时触发传播。
                 AddReverse(proof.Target.TableName,predicate,fields.Concat(ConditionFields()).Concat(fixedTarget?.SourceDependencies??[]),eventKey);
                 if(global)publishedArrayIdentity=true;
@@ -307,9 +318,10 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(fixedTarget is not null)
                     return "EXISTS (SELECT 1"+fixedTarget.From+" WHERE "+fixedTarget.Expression("id")+"="+alias+".`id`"+
                         WithScope(fixedTarget.Scope)+NestedReadLockMarker+")";
-                var scope=Scope(proof.Target,alias,projectScoped:!global);
+                var scope=Scope(proof.Target,alias,projectScoped:projectScoped)+WithScope(sourceProjectScope);
                 if(proof.Condition is null)return scope;
-                var condition=CascadeLabelCondition(proof.Target,proof.Page,proof.Condition,alias,"mt_"+alias,cacheOwner);
+                var condition=CascadeLabelCondition(proof.Target,proof.Page,proof.Condition,alias,"mt_"+alias,cacheOwner,
+                    globalProjectScope:proof.GlobalProjectScope);
                 return scope.Length==0?condition:scope+" AND "+condition;
             }
 

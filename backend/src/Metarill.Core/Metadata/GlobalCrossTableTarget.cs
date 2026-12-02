@@ -500,7 +500,7 @@ public static class GlobalCrossTableTarget
         var exposesName=catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
             (field.IsVisibleInGrid()||field.IsVisibleInEdit()));
         RequirePublishedName(catalog,table,page,name,true,allowAccount:stored.Count>0||usesStoredLabel||exposesName,
-            allowTyped:true,joinedFields:stored);
+            allowTyped:true,joinedFields:stored,allowStoredProject:exposesName&&IsProjectSinglePage(catalog,table,page,allowListPage:true));
     }
 
     /// <summary>实时自树候选的名称与固定级联范围均来自实际发布页。</summary>
@@ -510,9 +510,11 @@ public static class GlobalCrossTableTarget
 
     /// <summary>名称资格与页条件共用原完整证明，存储模式资格由调用用途限定。</summary>
     private static void RequirePublishedName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name,bool allowR0,
-        bool allowAccount=false,bool allowLogical=false,bool allowTyped=false,bool allowSelfTree=false,IReadOnlySet<string>? joinedFields=null)
+        bool allowAccount=false,bool allowLogical=false,bool allowTyped=false,bool allowSelfTree=false,IReadOnlySet<string>? joinedFields=null,
+        bool allowStoredProject=false)
     {
-        RequireTarget(catalog,table,page,allowR0,allowAccount,allowLogical,allowSelfTree:allowSelfTree,joinedFields:joinedFields);
+        RequireTarget(catalog,table,page,allowR0,allowAccount,allowLogical,allowSelfTree:allowSelfTree,joinedFields:joinedFields,
+            allowStoredProject:allowStoredProject);
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         if(name.LogicalType!="string"&&!(name.ColumnName!="id"&&allowTyped&&MultiValueLabel.IsTyped(name.LogicalType)))
             throw new NotSupportedException("全局目标名称的类型超出当前用途。");

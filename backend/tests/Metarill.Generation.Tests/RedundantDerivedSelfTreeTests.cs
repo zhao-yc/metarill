@@ -34,8 +34,11 @@ public sealed class RedundantDerivedSelfTreeTests
     [InlineData(true, true, true)]
     [InlineData(false, null, true, true)]
     [InlineData(false, false, true, true)]
+    [InlineData(false, true, false, false, true)]
+    [InlineData(true, true, true, false, true)]
+    [InlineData(false, true, false, true, true, true)]
     public async Task Published_self_tree_builds_scoped_propagation_and_maintenance(bool derived, bool? globalRowProject, bool account,
-        bool businessKey = false)
+        bool businessKey = false, bool publishedProject = false, bool projectOnly = false)
     {
         const string ns = "Example.PublishedTreeScope";
         const string prefix = "published_tree_scope";
@@ -76,7 +79,8 @@ public sealed class RedundantDerivedSelfTreeTests
         if (!catalog.ConfigColumns.Any(column => column.ConfigTableId == "3" && column.ColumnName == "status"))
             catalog.ConfigColumns.Add(new() { Id = "79031", ConfigTableId = "3", ColumnName = "status",
                 LogicalType = "int32", YzProjectId = catalog.YzProjectId });
-        page.WhereSql = global ? "status=1" : "yz_project_id=@current_yz_project_id AND status=1";
+        page.WhereSql = projectOnly ? "yz_project_id=@current_yz_project_id" :
+            global && !publishedProject ? "status=1" : "yz_project_id=@current_yz_project_id AND status=1";
         if (account)
         {
             foreach (var tableId in new[] { "2", "3" })
@@ -107,8 +111,16 @@ public sealed class RedundantDerivedSelfTreeTests
             var expression = Assert.IsType<string>(read.GetType().GetMethod("Expression", hidden)!
                 .Invoke(read, [binding.Cache.Source.ColumnName]));
             Assert.Contains("WITH RECURSIVE", expression);
-            Assert.Contains("ancestor.`status`", expression);
-            Assert.Equal(!global, expression.Contains("ancestor.`yz_project_id`", StringComparison.Ordinal));
+            Assert.Equal(!projectOnly, expression.Contains("ancestor.`status`", StringComparison.Ordinal));
+            Assert.Equal(!global || publishedProject, expression.Contains("ancestor.`yz_project_id`", StringComparison.Ordinal));
+            if (publishedProject)
+            {
+                Assert.Contains("leaf.`yz_project_id`", expression);
+                var generatedService = Path.Combine(directory, "generated", "Services", "PublishedTreeScopeSourceService.g.cs");
+                var service = await File.ReadAllTextAsync(generatedService);
+                Assert.Contains("query=query.Where(row=>row.YzProjectId==long.Parse(actor.ProjectId", service);
+                if (derived && account) Assert.Contains("DerivedCascadePlan201_25.BindAccount(actor)", service);
+            }
             if (businessKey)
             {
                 Assert.Contains("`node_business_key`", expression);

@@ -819,13 +819,14 @@ public static partial class MySqlNonRedundantReadCompiler
             "mt_scope_"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(prefix)))[..32];
 
         /// <summary>读候选绑定请求账号。重算缓存绑定来源记录的物理归属，两条路径复用同一候选条件。</summary>
-        private string CascadeLabelCondition(TableMetadata target,PageMetadata page,FixedConditionSqlPlan condition,string alias,string prefix,CascadeCacheOwner? cacheOwner=null)
+        private string CascadeLabelCondition(TableMetadata target,PageMetadata page,FixedConditionSqlPlan condition,string alias,string prefix,
+            CascadeCacheOwner? cacheOwner=null,bool globalProjectScope=false)
         {
             prefix=ConditionParameterPrefix(prefix);
             if((cacheOwner??cascadeCacheOwner) is {} owner&&condition.Variables.Count>0)
             {
                 var proof=AccountScopedCrossCache.Compile(catalog,owner.Table,target,page,owner.GlobalTreeSource,
-                    globalSingleSource:owner.GlobalSingleSource,allowStoredPageCaches:target.IsRongyu==1);
+                    globalSingleSource:owner.GlobalSingleSource,allowStoredPageCaches:target.IsRongyu==1,globalMultiProject:globalProjectScope);
                 cascadeCacheOwnerFields.UnionWith(proof.Ownership.Select(binding=>binding.Source.ColumnName));
                 return AccountCacheScope(proof,target,alias,owner.Alias,render:true,owner.Table,prefix);
             }
