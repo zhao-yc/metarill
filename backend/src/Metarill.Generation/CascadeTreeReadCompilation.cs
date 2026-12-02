@@ -90,7 +90,12 @@ internal static class CascadeTreeReadCompilation
                     return Gap("没有行项目列的全局R1来源要求显式全局目标树。");
             }
             if(!target.IsGlobal&&!target.Columns.Any(column=>column.Source.ColumnName=="yz_project_id"))return Gap("目标缺少项目归属或明确全局声明。");
-            var candidates=target.Pages.Where(candidate=>!candidate.Scopes.Any(scope=>scope.Source=="parent")&&!ExactDataManageCompilation.Declared(candidate)&&candidate.Readable.Any(column=>column.Source.Id==name.Source.Id)&&candidate.Readable.Any(column=>column.Source.Id==parent.Source.Id)).ToArray();
+            // 下拉的辅助投影可以进入响应，但已存联接列作为树名称时仍须由同一页面显式开放。
+            var publishedNames=storedName?model.Catalog.ConfigPageColumns.Where(column=>column.ConfigColumnId==name.Source.Id&&
+                (column.IsVisibleInGrid()||column.IsVisibleInEdit())).Select(column=>column.ConfigPageId).ToHashSet(StringComparer.Ordinal):null;
+            var candidates=target.Pages.Where(candidate=>!candidate.Scopes.Any(scope=>scope.Source=="parent")&&!ExactDataManageCompilation.Declared(candidate)&&
+                candidate.Readable.Any(column=>column.Source.Id==name.Source.Id)&&candidate.Readable.Any(column=>column.Source.Id==parent.Source.Id)&&
+                (publishedNames is null||publishedNames.Contains(candidate.Source.Id))).ToArray();
             if(candidates.Length!=1)return Gap("目标缺少唯一、无父参数的可读页面。");
             var targetPage=candidates[0];
             var scoped=FixedPageConditionCompilation.HasLogicalFields(targetPage);

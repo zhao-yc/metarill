@@ -104,7 +104,8 @@ public sealed class DerivedSelfTreeTests
             new CSharpGenerator().Generate(catalog,output,application);
             var service = await File.ReadAllTextAsync(Path.Combine(output,"Services",owner.Name+"Service.g.cs"));
             Assert.Contains((type=="int32"?"int":"long")+".TryParse(label",service);
-            Assert.Contains("Format(excelPaths",service);
+            Assert.Contains("CascadeTreeExcelPath.FormatVerifiedAsync(excelPaths",service);
+            Assert.Contains("await ReadCascadeExcel201_25Async",service);
             Assert.Contains("?.ToString(CultureInfo.InvariantCulture)",service);
             Assert.Contains("CascadePath201_25Async",service);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);

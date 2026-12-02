@@ -57,13 +57,19 @@ public static class SelfTreeCache
             ?GlobalPhysicalRelationValue.IsPublishedStoredCache(catalog,MetadataStoragePolicy.ForTable(catalog,target),target,name)
             :ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name);
 
-    /// <summary>既有全局有类型副本沿用叶级维护。已存文本和新增账号范围需要整条发布树路径。</summary>
-    internal static bool UsesStoredNameScope(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name,string? pageId)=>
-        IsPublishedStoredName(catalog,target,name)&&
-        (!GlobalCrossTableTarget.Declared(target)||name.LogicalType=="string"||
-            catalog.ConfigPages.SingleOrDefault(page=>page.Id==pageId&&page.ConfigTableId==target.Id) is {} published&&
-            FixedConditionPlan.Compile(published.WhereSql,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id)
-                .Select(column=>column.ColumnName)).Variables.Any(AccountConditionVariables.IsSupported));
+    /// <summary>实际开放名称的自树按发布条件检查祖先，既有内部标量副本保留叶级维护。</summary>
+    internal static bool UsesStoredNameScope(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name,string? pageId)
+    {
+        if(!IsPublishedStoredName(catalog,target,name))return false;
+        if(!GlobalCrossTableTarget.Declared(target)||name.LogicalType=="string")return true;
+        var published=catalog.ConfigPages.SingleOrDefault(page=>page.Id==pageId&&page.ConfigTableId==target.Id);
+        if(published is null)return false;
+        var condition=FixedConditionPlan.Compile(published.WhereSql,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id)
+            .Select(column=>column.ColumnName));
+        return condition.Variables.Any(AccountConditionVariables.IsSupported)||condition.Terms.Count>0&&
+            catalog.ConfigPageColumns.Any(column=>column.ConfigPageId==published.Id&&column.ConfigColumnId==name.Id&&
+                (column.IsVisibleInGrid()||column.IsVisibleInEdit()));
+    }
 
     /// <summary>核对已发布页和物理归属；维护从来源行确定目标范围。</summary>
     public static RelationCacheDefinition Compile(MetadataCatalog catalog,string sourceTableId,string controlId,string? publishedPageId)

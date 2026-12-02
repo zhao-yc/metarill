@@ -175,6 +175,11 @@ public sealed class StoredConditionSelfTreeTests
     public Task Frozen_global_scalar_tree_keeps_account_only_scope()=>
         CheckPublishedTreeCache(redundant:true,account:true,typed:true,globalTarget:true,globalSource:false);
 
+    /// <summary>自树有固定状态条件时，普通业务来源的全局标量名称沿实际祖先范围回填。</summary>
+    [Fact]
+    public Task Frozen_global_scalar_tree_keeps_fixed_ancestor_scope()=>
+        CheckPublishedTreeCache(redundant:true,account:false,typed:true,globalTarget:true,globalSource:false);
+
     private static async Task CheckPublishedTreeCache(bool redundant,bool account,bool typed,bool globalTarget,bool globalSource)
     {
         const string ns="Example.StoredTreeName";
@@ -262,6 +267,20 @@ public sealed class StoredConditionSelfTreeTests
                 Assert.Contains("WITH RECURSIVE",sql);
                 Assert.Contains(".`"+stored.ColumnName+"`",sql);
                 Assert.Equal(account,sql.Contains("b.`store_id`",StringComparison.Ordinal));
+                if(globalTarget&&typed&&!account)
+                {
+                    Assert.True(sql.Split(".`status`",StringSplitOptions.None).Length>=3);
+                    var reverse=Assert.IsAssignableFrom<System.Collections.IEnumerable>(
+                        readPlan.GetType().GetProperty("Reverse",flags)!.GetValue(readPlan));
+                    Assert.Contains(reverse.Cast<object>(),entry=>
+                        entry.GetType().GetProperty("TargetTable")!.GetValue(entry) is "stored_scope_tree_tree"&&
+                        entry.GetType().GetProperty("Outputs")!.GetValue(entry) is IReadOnlyDictionary<string,IReadOnlySet<string>> fields&&
+                        fields.TryGetValue("tree_name",out var dependencies)&&dependencies.Contains("status"));
+                    var publishedCondition=targetPage.WhereSql;
+                    targetPage.WhereSql="";
+                    Assert.False(SelfTreeCache.UsesWholePath(catalog,source,targetPage.Id,stored.Id));
+                    targetPage.WhereSql=publishedCondition;
+                }
                 if(globalTarget&&account)
                 {
                     var original=sourcePage.WhereSql;
