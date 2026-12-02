@@ -2903,6 +2903,86 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(value, SqlRowStore.Text(f.Get("config_page", 32), key));
     }
 
+    /// <summary>编辑字典页必须保留仍被辅助下拉重复声明的发布条件。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cascade_dictionary_edit_preserves_shared_list_conditions(bool overlay)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        // 固定页标识使用当前候选目录，备选页不能让夹具退回旧的唯一表页猜测。
+        f.Get("config_table", 10)["is_rongyu"] = 0;
+        var cascade = f.Get("config_column", 20);
+        cascade["control_kind"] = "CascadeTree";
+        cascade["control_detail"] = RootCascadeDetail;
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        f.Get("config_page", 32)["exact_data_manage_match_field"] = null;
+        f.Get("config_page", 32)["where_sql"] = "status=1 AND store_id=@current_store_id";
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "status"), ("logical_type", "int32")));
+        f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "store_id"), ("logical_type", "int64")));
+        f.Add("config_column", Row(("id", 65L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "yz_project_id"), ("logical_type", "int64")));
+        const string list = """{"tableId":"11","pageId":"32","nameField":"name"}""";
+        const string scopedList = """{"tableId":"11","pageId":"32","nameField":"name","whereSql":"store_id=@current_store_id"}""";
+        await SaveList("config_column", 21, overlay ? list : scopedList);
+        if (overlay) await SaveList("config_page_column", 41, """{"whereSql":"store_id=@current_store_id"}""");
+        Assert.Equal(11L, f.Get("config_column", 21)["link_config_table_id"]);
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var actor = f.Authorization.RequireAdministrator();
+        var configPage = f.Registry.Platform.ConfigPages.First(row => row.ConfigTableId == "6191173858623488").Id;
+        var mcp = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+
+        const string equivalent = "(`STORE_ID` = @CURRENT_STORE_ID) AND status=2";
+        await SavePage(32, equivalent);
+        Assert.Equal(equivalent, f.Get("config_page", 32)["where_sql"]);
+        f.Add("config_page", Row(("id", 34L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("yz_admin_type_id", 90L), ("where_sql", "store_id=@current_store_id"), ("exact_data_manage_match_field", null)));
+        await SavePage(34, "status=1");
+        await SaveList("config_column", 21, overlay ? list : scopedList);
+
+        var before = f.Snapshot();
+        foreach (var different in new string?[] { "status=2", "status=2 AND store_id=7", null })
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => SavePage(32, different));
+            Assert.Contains("country_id", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+        await SaveList(overlay ? "config_page_column" : "config_column", overlay ? 41L : 21L, overlay ? "{}" : list);
+        await SavePage(32, "status=2");
+        Assert.Equal("status=2", f.Get("config_page", 32)["where_sql"]);
+
+        Task SaveList(string table, long id, string detail) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+            return true;
+        });
+
+        // 页面覆盖从 MCP 修改目标页，表字段走 Web 配置事务，两个入口应报告同一个冲突。
+        Task SavePage(long id, string? condition) => overlay
+            ? mcp.UpdateAsync(id.ToString(CultureInfo.InvariantCulture), JsonSerializer.SerializeToElement(new { whereSql = condition ?? "" }), CancellationToken.None)
+            : SaveWebPage(id, condition);
+
+        Task SaveWebPage(long id, string? condition) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["where_sql"] = condition };
+            var original = f.Get("config_page", id);
+            var current = new Dictionary<string, object?>(original) { ["where_sql"] = condition };
+            await guard.BeforeWriteAsync(new(configPage, "config_page", RecordMutationOperation.Update, id, actor,
+                original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page", id, patch));
+            return true;
+        });
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

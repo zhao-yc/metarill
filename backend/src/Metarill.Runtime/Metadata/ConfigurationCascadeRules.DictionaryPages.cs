@@ -1,20 +1,95 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
 
 internal static partial class ConfigurationCascadeRules
 {
-    /// <summary>已有候选改为父级范围或精确管理会失去原用途；本页的级联覆盖仍然存在。</summary>
+    /// <summary>保护候选资格以及原下拉和级联正在共用的发布条件。</summary>
     internal static Task RequireUnchangedDictionaryPageScopeAsync(SqlRowStore store, long project, long pageId,
         IReadOnlyDictionary<string, object?> original, IReadOnlyDictionary<string, object?> current, CancellationToken token)
     {
-        // 非法新表达式交给既有页面数据条件校验，只有真实父变量才能改变级联候选资格。
-        if (!IsDictionaryPage(original) || (!HasExactRange(current) && HasParentScope(current) != true))
-            return Task.CompletedTask;
-        return RequireUnusedDictionaryPageAsync(store, project, pageId, token);
+        if (!IsDictionaryPage(original)) return Task.CompletedTask;
+        var parent = HasParentScope(current);
+        if (HasExactRange(current) || parent == true) return RequireUnusedDictionaryPageAsync(store, project, pageId, token);
+        var before = SqlRowStore.Text(original, "where_sql");
+        var after = SqlRowStore.Text(current, "where_sql");
+        // 普通表达式校验继续报告语法错误，无条件旧页没有可失效的重复条件。
+        return parent is null || string.IsNullOrWhiteSpace(before) || before == after
+            ? Task.CompletedTask : RequireSharedListConditionsAsync(store, project, pageId, after, token);
+    }
+
+    /// <summary>在配置写入前用同一锁读目录比较新旧发布证明，只保护实际共用且此前有效的下拉。</summary>
+    private static async Task RequireSharedListConditionsAsync(SqlRowStore store, long project, long pageId,
+        string condition, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var row = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>(scope)
+            { ["id"] = pageId }, token)).SingleOrDefault();
+        if (row is null) return;
+        var targetId = SqlRowStore.Id(row, "config_table_id");
+        var lists = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>(scope)
+            { ["control_kind"] = "List", ["link_config_table_id"] = targetId }, token))
+            .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToLookup(column => column.ConfigTableId, StringComparer.Ordinal);
+        if (lists.Count == 0) return;
+
+        var previous = new MetadataCatalog
+        {
+            YzProjectId = project.ToString(CultureInfo.InvariantCulture),
+            ConfigTables = (await store.ReadForUpdateAsync("config_table", scope, token)).Select(MetadataRepository.DecodeRow<TableMetadata>).ToList(),
+            ConfigColumns = (await store.ReadForUpdateAsync("config_column", scope, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList(),
+            ConfigPages = (await store.ReadForUpdateAsync("config_page", scope, token)).Select(MetadataRepository.DecodeRow<PageMetadata>).ToList(),
+            ConfigPageColumns = (await store.ReadForUpdateAsync("config_page_column", scope, token)).Select(MetadataRepository.DecodeRow<PageColumnMetadata>).ToList(),
+            YzAdminTypes = (await store.ReadForUpdateAsync("yz_admin_type", scope, token)).Select(MetadataRepository.DecodeRow<AdminTypeMetadata>).ToList()
+        };
+        var changedPage = MetadataRepository.DecodeRow<PageMetadata>(row);
+        var target = previous.ConfigTables.SingleOrDefault(table => table.Id == changedPage.ConfigTableId);
+        if (target is null) return;
+        changedPage.WhereSql = condition;
+        var updated = new MetadataCatalog
+        {
+            YzProjectId = previous.YzProjectId, ConfigTables = previous.ConfigTables, ConfigColumns = previous.ConfigColumns,
+            ConfigPageColumns = previous.ConfigPageColumns, YzAdminTypes = previous.YzAdminTypes,
+            ConfigPages = previous.ConfigPages.Select(page => page.Id == changedPage.Id ? changedPage : page).ToList()
+        };
+        await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
+            (cascade, overlay) => Task.FromResult(Conflict(cascade, overlay)), token, requireActivePageOwner: true);
+
+        string? Conflict(ColumnMetadata cascade, string? overlay)
+        {
+            if (!lists.Contains(cascade.ConfigTableId)) return null;
+            var owner = previous.ConfigTables.SingleOrDefault(table => table.Id == cascade.ConfigTableId);
+            if (owner is null || owner.IsView != 0 || owner.IsFunctionTable != 0 ||
+                !previous.ConfigPages.Any(page => page.ConfigTableId == owner.Id)) return null;
+            var slots = ManagedColumns(overlay ?? cascade.ControlDetail, cascade.ColumnName, cascade.LogicalType);
+            foreach (var list in lists[owner.Id])
+            {
+                if (slots.GetValueOrDefault(list.ColumnName)?.Dictionary is not { } layer || layer.Table != target.TableName) continue;
+                var name = previous.ConfigColumns.SingleOrDefault(column => column.ConfigTableId == target.Id && column.ColumnName == layer.NameField);
+                if (name is not null && Matches(previous, owner, list, layer, name) && !Matches(updated, owner, list, layer, name))
+                    return $"级联候选页 {pageId} 的下拉 {list.ColumnName} 发布条件";
+            }
+            return null;
+        }
+
+        bool Matches(MetadataCatalog catalog, TableMetadata owner, ColumnMetadata list, DictionaryLevel layer, ColumnMetadata name)
+        {
+            try
+            {
+                var page = CrossTableStorageColumns.DictionaryListPage(catalog, target, name, layer.ParentField);
+                return page is not null && page.Id == changedPage.Id &&
+                    NonRedundantReads.MatchesCrossTableDictionaryList(catalog, owner, list, target, page, name);
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
+            {
+                // 旧无效声明依然由配置保存和生成报告，不能阻止无关页面的修改。
+                return false;
+            }
+        }
     }
 
     /// <summary>保护当前级联所需的唯一字典页及其读出字段，同次删除的页面覆盖不参与。</summary>
