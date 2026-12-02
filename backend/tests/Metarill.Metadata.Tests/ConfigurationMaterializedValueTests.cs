@@ -5605,6 +5605,54 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>新来源页保留已发布名称联接需要的行归属，从表建页只继承实际缺少的账号等值。</summary>
+    [Theory]
+    [InlineData(false, "List", 0)]
+    [InlineData(true, "SelectPage", 1)]
+    public async Task Scoped_join_preserves_source_ownership_when_creating_pages(bool mcp, string kind, int pageType)
+    {
+        using var f = new Fixture();
+        AddScopedJoinDirectory(f, kind, pageType);
+        const string project = "yz_project_id=@current_yz_project_id";
+        const string account = "store_id=@current_store_id";
+        const string original = project + " AND " + account + " AND name <> '来源页专用' AND id=@current_yz_manager_id";
+        f.Add("config_column", Row(("id", 107L), ("config_table_id", 10L), ("yz_project_id", 1L),
+            ("column_name", "name"), ("name", "名称"), ("logical_type", "string"), ("column_type", "nvarchar")));
+        f.Get("config_page", 30)["where_sql"] = original;
+        f.Get("config_page", 31)["where_sql"] = project + " AND " + account;
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var catalog = await metadata.LoadProjectAsync("1");
+        NonRedundantReads.RequireJoinProjection(catalog, catalog.ConfigTables.Single(table => table.Id == "10"),
+            catalog.ConfigColumns.Single(column => column.Id == "104"));
+
+        var pages = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [], [f.Observer]);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(project + " AND store_id=5"));
+        Assert.Contains("client_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        await Save(project + " AND " + account);
+
+        var actions = Actions(f);
+        var copied = await actions.CopyPageAsync("30");
+        Assert.Equal(original, SqlRowStore.Text(f.Get("config_page", long.Parse(copied.PageId)), "where_sql"));
+        var created = await actions.CreatePageAsync("10");
+        var id = long.Parse(created.PageId);
+        Assert.Equal(project + " AND " + account, SqlRowStore.Text(f.Get("config_page", id), "where_sql"));
+        Assert.Contains(f.Provider.Rows["config_page_column"], row => SqlRowStore.Id(row, "config_page_id") == id);
+
+        Task Save(string condition) => mcp
+            ? pages.CreateAsync("10", null, null, JsonSerializer.SerializeToElement(new { name = "新页", whereSql = condition }), default)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                var row = Row(("id", 34L), ("name", "新页"), ("config_table_id", 10L), ("yz_project_id", 1L),
+                    ("yz_admin_type_id", 90L), ("where_sql", condition));
+                ConfigurationMaterializedValues.Page(row, f.Get("config_table", 10));
+                await f.Store.InsertAsync("config_page", row);
+                await f.Observer.BeforeCommitAsync(f.Context("config_page", 34L, row, creating: true));
+                return true;
+            });
+    }
+
     /// <summary>建立发布的单值字典和同一外键下的名称、备注投影。</summary>
     private static void AddScopedJoinDirectory(Fixture f, string kind, int pageType)
     {

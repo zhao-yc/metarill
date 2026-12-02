@@ -1,0 +1,154 @@
+using System.Globalization;
+using System.Text.Json;
+using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
+using Metarill.Core.Security;
+using Metarill.Data.Queries;
+using Metarill.Runtime.Persistence;
+
+namespace Metarill.Runtime.Metadata;
+
+/// <summary>配置页和字段共用发布联接的事务目录及编译校验。</summary>
+internal static class ConfigurationJoinRules
+{
+    /// <summary>新页已在事务中插入。移除该页重建写前目录，再复核加入后的名称回填。</summary>
+    internal static async Task<string?> CheckNewPageAsync(SqlRowStore store, long project, TableMetadata owner, long pageId,
+        bool fromTable, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var rows = await store.ReadForUpdateAsync("config_column", scope, token);
+        if (!rows.Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column")) == 1)) return null;
+        var catalog = await ReadCatalogAsync(store, project, rows, token);
+        var id = pageId.ToString(CultureInfo.InvariantCulture);
+        var pageIndex = catalog.ConfigPages.FindIndex(page => page.Id == id);
+        if (pageIndex < 0) throw new InvalidOperationException("新增页面未出现在同一事务的项目目录。");
+        var created = catalog.ConfigPages[pageIndex];
+        catalog.ConfigPages.RemoveAt(pageIndex);
+        var tables = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var candidates = FindPageConsumers(catalog, tables, owner.Id);
+        if (candidates.Length == 0) return null;
+
+        await LoadPlanInputsAsync(store, catalog, project, token);
+        var currentFields = catalog.ConfigPageColumns;
+        catalog.ConfigPageColumns = currentFields.Where(field => field.ConfigPageId != id).ToList();
+        var published = candidates.Where(column => CanCompile(catalog, tables, column)).ToArray();
+        if (published.Length == 0) return null;
+        var sourcePages = catalog.ConfigPages.Where(page => page.ConfigTableId == owner.Id).ToArray();
+        catalog.ConfigPages.Insert(pageIndex, created);
+        catalog.ConfigPageColumns = currentFields;
+
+        if (Invalidated() is not { } invalid) return null;
+        var source = sourcePages.FirstOrDefault(page => page.YzAdminTypeId == created.YzAdminTypeId) ?? sourcePages.FirstOrDefault();
+        if (fromTable && owner.IsRongyu == 1 && source is not null &&
+            published.Any(column => column.ConfigTableId == owner.Id) &&
+            InheritConditions(catalog, owner, source, created, () => Invalidated() is null) is { } inherited)
+            return inherited;
+
+        throw Conflict(tables, invalid, "新增页面");
+
+        ColumnMetadata? Invalidated() => published.FirstOrDefault(column => !CanCompile(catalog, tables, column));
+    }
+
+    /// <summary>从表建页补足已证明的物理账号等值。逐项用实际回填编译器核对需要保留的条件。</summary>
+    private static string? InheritConditions(MetadataCatalog catalog, TableMetadata owner, PageMetadata source,
+        PageMetadata created, Func<bool> canCompile)
+    {
+        var members = RelationStorageColumns.Expand(owner, catalog.ConfigColumns.Where(column => column.ConfigTableId == owner.Id))
+            .Select(column => column.ColumnName).ToArray();
+        var physical = MetadataStoragePolicy.ForTable(catalog, owner).PhysicalColumns
+            .Select(column => column.ColumnName).ToHashSet(StringComparer.Ordinal);
+        var initial = created.WhereSql;
+        if (initial == ConfigurationPageDefaults.ProjectCondition && GlobalCrossTableTarget.Declared(owner) &&
+            !physical.Contains("yz_project_id"))
+            initial = "";
+        var existing = FixedConditionPlan.Compile(initial, members).Terms.Select(term => term.ToDefinition()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var account = FixedConditionPlan.Compile(source.WhereSql, members).Terms
+            .Where(term => physical.Contains(term.Field) && term.Comparison == FixedConditionComparison.Equal &&
+                term.Values is [{ Kind: FixedConditionValueKind.Variable } value] && AccountConditionVariables.IsSupported(value.Text))
+            .Select(term => term.ToDefinition()).Distinct(StringComparer.OrdinalIgnoreCase).Where(term => !existing.Contains(term)).ToList();
+        if (account.Count == 0) return null;
+        created.WhereSql = Condition();
+        if (!canCompile()) return null;
+        for (var index = account.Count - 1; index >= 0; index--)
+        {
+            var term = account[index];
+            account.RemoveAt(index);
+            created.WhereSql = Condition();
+            if (!canCompile()) account.Insert(index, term);
+        }
+        return Condition();
+
+        string Condition() => string.Join(" AND ", account.Prepend(initial).Where(term => !string.IsNullOrWhiteSpace(term)));
+    }
+
+    /// <summary>同时发现本表的联接以及可能从该表选择默认目标页的联接。</summary>
+    internal static ColumnMetadata[] FindPageConsumers(MetadataCatalog catalog, IReadOnlyDictionary<string, TableMetadata> tables, string owner)
+    {
+        var consumers = ConfigurationReferenceRules.FindRelationConsumers(catalog.ConfigColumns, tables,
+            catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal),
+            new(ConfigurationRelationReferenceKind.Table, owner));
+        return catalog.ConfigColumns.Where(column => ConfigurationReferenceRules.IsJoinColumn(column) &&
+            (column.ConfigTableId == owner || consumers.Contains(column.Id))).ToArray();
+    }
+
+    /// <summary>只保护修改前能编译的联接，允许继续修复历史未发布的配置。</summary>
+    internal static void RequirePreservedPlans(MetadataCatalog catalog, IReadOnlyDictionary<string, TableMetadata> tables,
+        IReadOnlyList<ColumnMetadata> candidates, Action applyChange, string subject)
+    {
+        var published = candidates.Where(column => CanCompile(catalog, tables, column)).ToArray();
+        if (published.Length == 0) return;
+        applyChange();
+        var updated = catalog.ConfigColumns.ToDictionary(column => column.Id, StringComparer.Ordinal);
+        foreach (var column in published)
+            if (!CanCompile(catalog, tables, updated[column.Id])) throw Conflict(tables, column, subject);
+    }
+
+    /// <summary>回填和实时读取使用相同的类型判定，此处只识别真实可发布的旧配置。</summary>
+    private static bool CanCompile(MetadataCatalog catalog, IReadOnlyDictionary<string, TableMetadata> tables, ColumnMetadata column)
+    {
+        try
+        {
+            NonRedundantReads.RequireJoinProjection(catalog, tables[column.ConfigTableId], column);
+            return true;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException or KeyNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>提示具体受影响的联接来源，便于调整实际配置。</summary>
+    private static BusinessRuleException Conflict(IReadOnlyDictionary<string, TableMetadata> tables, ColumnMetadata column, string subject) =>
+        new($"{subject}使联接字段 {tables[column.ConfigTableId].TableName}.{column.ColumnName} 的来源、范围或类型失效，请先调整联接配置。");
+
+    /// <summary>从同一项目事务读取实际表、字段和关联页。</summary>
+    internal static async Task<MetadataCatalog> ReadCatalogAsync(SqlRowStore store, long project,
+        IReadOnlyList<Dictionary<string, object?>> columns, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var tables = (await store.ReadForUpdateAsync("config_table", scope, token)).Select(MetadataRepository.DecodeRow<TableMetadata>).ToList();
+        var owners = tables.Select(table => table.Id).ToHashSet(StringComparer.Ordinal);
+        var pages = await store.ReadForUpdateAsync("config_page", scope, token);
+        return new()
+        {
+            YzProjectId = project.ToString(CultureInfo.InvariantCulture),
+            ConfigTables = tables,
+            ConfigColumns = columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>)
+                .Where(column => owners.Contains(column.ConfigTableId)).ToList(),
+            ConfigPages = pages.Select(MetadataRepository.DecodeRow<PageMetadata>)
+                .Where(page => owners.Contains(page.ConfigTableId)).ToList()
+        };
+    }
+
+    /// <summary>在同一项目锁内载入页级覆盖、身份和唯一键证明。</summary>
+    internal static async Task LoadPlanInputsAsync(SqlRowStore store, MetadataCatalog catalog, long project, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        catalog.ConfigPageColumns = await Read<PageColumnMetadata>("config_page_column");
+        catalog.YzAdminTypes = await Read<AdminTypeMetadata>("yz_admin_type");
+        catalog.ConfigIndexes = await Read<JsonElement>("config_index");
+        catalog.ConfigIndexColumns = await Read<JsonElement>("config_index_column");
+        async Task<List<T>> Read<T>(string table) =>
+            (await store.ReadForUpdateAsync(table, scope, token)).Select(MetadataRepository.DecodeRow<T>).ToList();
+    }
+}

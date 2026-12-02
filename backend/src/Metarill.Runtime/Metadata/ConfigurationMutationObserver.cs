@@ -124,14 +124,14 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
                     changedOrder ? SqlRowStore.Text(row, "order_by") : "",
                     changedCondition ? SqlRowStore.Text(row, "where_sql") : "",
                     fromTable && context.IsCreate, token);
-            if (context.IsCreate && await ConfigurationCascadeRules.CheckNewCascadeSourcePageAsync(store, project, table,
-                row, fromTable, token) is { } inherited)
+            if (context.IsCreate)
             {
-                await ConfigurationPageQueryRules.RequireValidAsync(store, project, tableId, table, "", inherited, false, token);
-                var patch = new Dictionary<string, object?> { ["where_sql"] = inherited };
-                if (await store.UpdateAsync("config_page", context.RecordId, patch, token) != 1)
-                    throw new InvalidOperationException("来源页归属保存未命中当前页面。");
-                row["where_sql"] = inherited;
+                if (await ConfigurationCascadeRules.CheckNewCascadeSourcePageAsync(store, project, table,
+                    row, fromTable, token) is { } cascadeScope)
+                    await SaveInheritedScopeAsync(cascadeScope);
+                if (await ConfigurationJoinRules.CheckNewPageAsync(store, project, table, context.RecordId,
+                    fromTable, token) is { } joinScope)
+                    await SaveInheritedScopeAsync(joinScope);
             }
             var layout=await ValidatePageFieldsAsync(row,project,token);
             // 只归一明确写入的布局；普通改名不重写历史配置，失败仍由原事务整笔回滚。
@@ -140,6 +140,16 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
                     throw new InvalidOperationException("详情布局保存未命中当前页面。");
             await ValidateMenusAsync("config_page_id",row,project,token);
             return;
+
+            // 默认范围的补齐继续在原建页事务内完成，普通建页和复制仍校验各自实际保存的条件。
+            async Task SaveInheritedScopeAsync(string condition)
+            {
+                await ConfigurationPageQueryRules.RequireValidAsync(store, project, tableId, table, "", condition, false, token);
+                var patch = new Dictionary<string, object?> { ["where_sql"] = condition };
+                if (await store.UpdateAsync("config_page", context.RecordId, patch, token) != 1)
+                    throw new InvalidOperationException("来源页归属保存未命中当前页面。");
+                row["where_sql"] = condition;
+            }
         }
         var references=await ValidateColumnReferencesAsync(row,project,token);
         var column=SqlRowStore.Text(row,"column_name");Metarill.Core.Metadata.MetadataValidation.RequireIdentifier(column);
