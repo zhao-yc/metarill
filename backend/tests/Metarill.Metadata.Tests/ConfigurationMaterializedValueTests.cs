@@ -3082,6 +3082,40 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>新增常量叶名筛选也会启用内层账号范围，必须按实际回填计划核对来源。</summary>
+    [Theory]
+    [InlineData(false, "status=1")]
+    [InlineData(true, "status=1")]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    public async Task Adding_logical_dictionary_filter_preserves_cache_ownership(bool mcp, string originalCondition)
+    {
+        using var f = new Fixture();
+        AddNestedSelfTreeDictionary(f);
+        var outer = f.Get("config_page", 32);
+        var filter = SqlRowStore.Text(outer, "where_sql");
+        outer["where_sql"] = originalCondition;
+        f.Get("config_page", 33)["where_sql"] = "status=1 AND store_id=@current_store_id";
+        var save = SavePageCondition(f, mcp);
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => save(32, filter));
+        Assert.Contains("tree_id", error.Message);
+        Assert.Contains("32", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        const string physicalCondition = "name <> 'area_name'";
+        await save(32, physicalCondition);
+        Assert.Equal(physicalCondition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+
+        await save(30, "store_id=@current_store_id");
+        await save(32, filter);
+        Assert.Equal(filter, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+        var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+        var proof = SelfTreeCache.Compile(catalog, "10", "20", "32");
+        _ = RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog, [], [proof]);
+    }
+
     /// <summary>外层树按原内层自树叶名过滤，最终业务表为冗余来源。</summary>
     private static void AddNestedSelfTreeDictionary(Fixture f)
     {

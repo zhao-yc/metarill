@@ -35,13 +35,14 @@ internal static partial class ConfigurationCascadeRules
             !beforeVariables.Contains(projectVariable, StringComparer.OrdinalIgnoreCase);
         var checkTree = addsProjectScope || beforeVariables.Any(AccountConditionVariables.IsSupported) ||
             afterVariables.Any(AccountConditionVariables.IsSupported);
-        if (checkList || checkTree)
-            await RequirePublishedConditionsAsync(store, project, pageId, after, checkList, checkTree, addsProjectScope, token);
+        var checkDerivedCondition = isDictionary && !string.IsNullOrWhiteSpace(after);
+        if (checkList || checkTree || checkDerivedCondition)
+            await RequirePublishedConditionsAsync(store, project, pageId, after, checkList, checkTree, checkDerivedCondition, addsProjectScope, token);
     }
 
     /// <summary>在配置写入前用同一锁读目录比较新旧发布证明。</summary>
     private static async Task RequirePublishedConditionsAsync(SqlRowStore store, long project, long pageId,
-        string condition, bool checkList, bool checkTree, bool addsProjectScope, CancellationToken token)
+        string condition, bool checkList, bool checkTree, bool checkDerivedCondition, bool addsProjectScope, CancellationToken token)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var row = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>(scope)
@@ -52,6 +53,9 @@ internal static partial class ConfigurationCascadeRules
             { ["control_kind"] = "List", ["link_config_table_id"] = targetId }, token) : [];
         var lists = listRows
             .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToLookup(column => column.ConfigTableId, StringComparer.Ordinal);
+        // 外层常量比较也可能启用内层账号筛选，先用当前表字段确认实际引用了派生条件。
+        if (!checkTree && checkDerivedCondition)
+            checkTree = await UsesDerivedDictionaryConditionAsync(store, project, targetId, condition, token);
         if (lists.Count == 0 && !checkTree) return;
 
         var previous = await ReadConditionCatalogAsync(store, project, token);
@@ -99,6 +103,29 @@ internal static partial class ConfigurationCascadeRules
                 // 旧无效声明依然由配置保存和生成报告，不能阻止无关页面的修改。
                 return false;
             }
+        }
+    }
+
+    /// <summary>只识别当前非冗余字典真实声明的逻辑级联和联接字段，完整归属由回填计划证明。</summary>
+    private static async Task<bool> UsesDerivedDictionaryConditionAsync(SqlRowStore store, long project, long tableId,
+        string condition, CancellationToken token)
+    {
+        var row = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+            { ["id"] = tableId, ["yz_project_id"] = project }, token)).SingleOrDefault();
+        if (row is null || MetadataRepository.DecodeRow<TableMetadata>(row) is not { IsRongyu: 0, IsView: 0, IsFunctionTable: 0 } table)
+            return false;
+        var columns = await ConfigurationPageQueryRules.ReadColumnsAsync(store, project, tableId, table, token);
+        var fields = columns.ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
+        try
+        {
+            var syntax = FixedConditionPlan.Compile(condition, fields.Keys);
+            return syntax.Fields.Any(field => CascadeTreeStorageColumns.IsLogicalNameField(table, columns, field) ||
+                CrossTableStorageColumns.IsLogicalPathField(table, columns, field) || IsJoinColumn(fields[field]));
+        }
+        catch (ArgumentException)
+        {
+            // 语法或字段无效时，沿用原页面校验的错误提示。
+            return false;
         }
     }
 
