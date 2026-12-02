@@ -69,7 +69,7 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
                 throw new BusinessRuleException("按钮预览内容无效");
             if (data.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "path")
                 return new OkObjectResult(preview);
-            if (!data.TryGetProperty("previewToken", out var token) || token.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(token.GetString()) ||
+            if (!data.TryGetProperty("previewToken", out var token) || token.ValueKind != JsonValueKind.String || JavaWhitespace.IsBlank(token.GetString()) ||
                 !data.TryGetProperty("lines", out var lines) || lines.ValueKind != JsonValueKind.Array ||
                 lines.EnumerateArray().Any(line => line.ValueKind != JsonValueKind.String))
                 throw new BusinessRuleException("按钮预览内容无效");
@@ -86,7 +86,8 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
         var scoped = await RequireRecordAsync(button, request, context);
         if (button.InputDialog is { } dialog)
         {
-            if (dialog.PreviewPath is not null && string.IsNullOrWhiteSpace(scoped.PreviewToken))
+            // 令牌只检查是否为空，手写业务仍收到预览返回的原始值。
+            if (dialog.PreviewPath is not null && JavaWhitespace.IsBlank(scoped.PreviewToken))
                 throw new BusinessRuleException("请先预览并确认操作");
             if (dialog.PreviewPath is null && scoped.PreviewToken is not null)
                 throw new BusinessRuleException("按钮配置已变更，请刷新页面");

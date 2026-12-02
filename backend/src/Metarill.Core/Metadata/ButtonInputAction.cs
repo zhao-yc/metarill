@@ -92,8 +92,8 @@ public sealed record ButtonInputAction(string Path, ButtonInputDialog Dialog)
     {
         if (node.TryGetProperty(key, out var value))
         {
-            if (value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()))
-                return value.GetString()!.Trim();
+            if (value.ValueKind == JsonValueKind.String && JavaWhitespace.Strip(value.GetString()!) is { Length: > 0 } text)
+                return text;
             if (value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)) throw Invalid(key + " 须为有效文本。");
         }
         return required ? throw Invalid(key + " 须为有效文本。") : null;
@@ -117,7 +117,8 @@ public sealed record ButtonInputDialog(string Title, string? PreviewPath, IReadO
             throw new BusinessRuleException("请通过输入弹窗提交已配置的字段");
         if (entries.Length == 1 && entries[0].Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             throw new BusinessRuleException(field.Label + "须为文本");
-        var input = entries.Length == 0 ? "" : entries[0].Value.GetString()?.Trim() ?? "";
+        var text = entries.Length == 0 ? "" : entries[0].Value.GetString() ?? "";
+        var input = JavaWhitespace.Strip(text);
         if (field.Required && input.Length == 0) throw new BusinessRuleException("请填写" + field.Label);
         if (input.EnumerateRunes().Count() > field.MaxLength)
             throw new BusinessRuleException(field.Label + "最多 " + field.MaxLength + " 字");

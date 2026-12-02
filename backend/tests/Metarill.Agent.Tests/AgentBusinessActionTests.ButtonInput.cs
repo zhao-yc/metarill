@@ -1,6 +1,7 @@
 using System.Security;
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 using Metarill.Runtime;
 using Metarill.Runtime.Agent;
 using Microsoft.AspNetCore.Mvc;
@@ -81,6 +82,96 @@ public sealed partial class AgentBusinessActionTests
         Assert.Equal(0, handler.ExecuteCalls);
         await executor.ExecuteAsync(request with { Values = JsonSerializer.SerializeToElement(new { memo = "甲" }) }, context);
         Assert.Equal(1, handler.ExecuteCalls);
+    }
+
+    /// <summary>通过原按钮执行器验证首尾空白和码点长度，确保传给业务处理器的文本符合原 Java 提交合同。</summary>
+    [Theory]
+    [InlineData("\u00a0甲", "\u00a0甲", null)]
+    [InlineData("\u2007\u202f", "\u2007\u202f", null)]
+    [InlineData("\u001c甲😀\u001f", "甲😀", null)]
+    [InlineData("\u3000甲😀\t", "甲😀", null)]
+    [InlineData("\t\u001d ", null, "请填写说明")]
+    [InlineData("\u0085甲😀", null, "说明最多 2 字")]
+    public async Task Input_dialog_preserves_java_whitespace_and_codepoint_contract(string input, string? expected, string? message)
+    {
+        using var fixture = new Fixture("dialog-direct");
+        fixture.Authorization.AllowPage = true;
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, []);
+        var request = new OriginalBusinessButtonRequest("31", "7", Values: JsonSerializer.SerializeToElement(new { memo = input }));
+        var context = fixture.Context("Preview");
+
+        if (message is not null)
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request, context));
+            Assert.Equal(message, error.Message);
+            Assert.Equal(0, handler.ExecuteCalls);
+            Assert.Equal(0, fixture.Guard.Calls);
+            return;
+        }
+
+        var result = Assert.IsType<OkObjectResult>(await executor.ExecuteAsync(request, context));
+        Assert.Equal(200, Assert.IsType<R<object>>(result.Value).Code);
+        Assert.Equal(expected, handler.Request!.Values!.Value.GetProperty("memo").GetString());
+        Assert.Equal(1, fixture.Guard.Released);
+    }
+
+    /// <summary>预览令牌只按原空白规则判断是否存在，非空值完整交给手写业务验证。</summary>
+    [Theory]
+    [InlineData("\u00a0", false)]
+    [InlineData("\u0085\u202f", false)]
+    [InlineData("\u001e\t\u3000", true)]
+    public async Task Original_preview_token_uses_java_blank_check_and_preserves_value(string token, bool blank)
+    {
+        using var fixture = new Fixture("dialog-parent");
+        fixture.Authorization.AllowPage = true;
+        var handler = new InputHandler { Token = token };
+        var executor = InputExecutor(fixture, handler, [handler]);
+        var request = new OriginalBusinessButtonRequest("31", "7", ParentId: "901");
+        var submitted = request with { Values = JsonSerializer.SerializeToElement(new { memo = "甲" }), PreviewToken = token };
+        var context = fixture.Context("Preview");
+
+        if (blank)
+        {
+            var prepareError = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.PrepareInputAsync(request, context));
+            Assert.Equal("按钮预览内容无效", prepareError.Message);
+            var submitError = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(submitted, context));
+            Assert.Equal("请先预览并确认操作", submitError.Message);
+            Assert.Equal(0, handler.ExecuteCalls);
+            Assert.Equal(0, fixture.Guard.Calls);
+            return;
+        }
+
+        var prepared = Assert.IsType<OkObjectResult>(await executor.PrepareInputAsync(request, context));
+        var data = JsonSerializer.SerializeToElement(prepared.Value, JsonDefaults.Options).GetProperty("data");
+        Assert.Equal(token, data.GetProperty("previewToken").GetString());
+        var executed = Assert.IsType<OkObjectResult>(await executor.ExecuteAsync(submitted, context));
+        Assert.Equal(200, Assert.IsType<R<object>>(executed.Value).Code);
+        Assert.Equal(token, handler.Request!.PreviewToken);
+        Assert.Equal(1, fixture.Guard.Released);
+    }
+
+    /// <summary>发布弹窗时以原规则处理标题、标签、占位文字和路径字段。</summary>
+    [Fact]
+    public void Input_dialog_configuration_keeps_java_text_whitespace_contract()
+    {
+        var definition = JsonSerializer.Serialize(new
+        {
+            path = "\u001c/admin/custom/example/save\u001f",
+            inputDialog = new
+            {
+                title = "\u00a0合同说明\u202f",
+                fields = new[] { new { key = "memo", type = "textarea", label = "\u2007说明\u2007", placeholder = "\u001c\u3000" } }
+            }
+        });
+
+        var action = ButtonInputAction.Parse(definition, "原按钮", "Edit", apiAction: true, "NotSave", batch: false)!;
+
+        Assert.Equal("/admin/custom/example/save", action.Path);
+        Assert.Equal("\u00a0合同说明\u202f", action.Dialog.Title);
+        var field = Assert.Single(action.Dialog.Fields);
+        Assert.Equal("\u2007说明\u2007", field.Label);
+        Assert.Null(field.Placeholder);
     }
 
     /// <summary>已登录且有动作权限时，页面内查询无记录应返回原业务提示，并且不开始业务执行。</summary>
@@ -253,19 +344,20 @@ public sealed partial class AgentBusinessActionTests
         internal OriginalBusinessButtonRequest? Request;
         internal IActionResult? Reply;
         internal bool ReturnEmptyPreview;
+        internal string Token = "v1";
 
         public Task<R<JsonElement?>> PreviewAsync(OriginalBusinessButtonRequest request, CancellationToken cancellationToken)
         {
             PreviewCalls++;
             if (ReturnEmptyPreview) return Task.FromResult<R<JsonElement?>>(null!);
-            return Task.FromResult(R<JsonElement?>.Success(JsonSerializer.SerializeToElement(new { lines = new[] { "预览" }, previewToken = "v1" })));
+            return Task.FromResult(R<JsonElement?>.Success(JsonSerializer.SerializeToElement(new { lines = new[] { "预览" }, previewToken = Token })));
         }
 
         public Task<IActionResult> ExecuteAsync(OriginalBusinessButtonRequest request, CancellationToken cancellationToken)
         {
             ExecuteCalls++;
             Request = request;
-            return Task.FromResult(Reply ?? new OkObjectResult(request.PreviewToken is null or "v1"
+            return Task.FromResult(Reply ?? new OkObjectResult((request.PreviewToken is null || request.PreviewToken == Token)
                 ? R<object>.Success() : R<object>.Error("预览状态已变化")));
         }
     }

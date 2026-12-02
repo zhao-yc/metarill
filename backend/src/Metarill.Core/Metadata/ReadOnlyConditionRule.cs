@@ -18,7 +18,7 @@ public sealed partial class ReadOnlyConditionRule
     /// <summary>完整消费语法并收集固定字段；即使布尔分支将短路，也不能藏入脚本或反射属性。</summary>
     public static ReadOnlyConditionRule Compile(string? source)
     {
-        if(source is null||source.All(JavaWhitespace))return new(new Literal(false),[]);
+        if(source is null||JavaWhitespace.IsBlank(source))return new(new Literal(false),[]);
         if(source.Length>4096)throw Invalid();
         var parser=new Parser(source);var expression=parser.Or();if(parser.Current.Kind!="end")throw Invalid();
         return new(expression,parser.Fields);
@@ -294,8 +294,6 @@ public sealed partial class ReadOnlyConditionRule
         var first=0;var last=text.Length;while(first<last&&text[first]<=' ')first++;while(last>first&&text[last-1]<=' ')last--;
         return ParseNumber(first==last?"0":text[first..last]);
     }
-    /// <summary>对齐Character.isWhitespace；NBSP、窄NBSP和数字空格不属于语法空白。</summary>
-    private static bool JavaWhitespace(char c)=>c is >= '\t' and <= '\r' or >= '\u001c' and <= '\u001f'||char.GetUnicodeCategory(c) is UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator||char.GetUnicodeCategory(c)==UnicodeCategory.SpaceSeparator&&c is not('\u00a0' or '\u2007' or '\u202f');
     private static bool IdentifierStart(char c)=>char.IsLetter(c)||char.GetUnicodeCategory(c) is UnicodeCategory.LetterNumber or UnicodeCategory.CurrencySymbol or UnicodeCategory.ConnectorPunctuation;
     private static bool IdentifierPart(char c)=>IdentifierStart(c)||char.IsDigit(c)||char.GetUnicodeCategory(c) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.Format||c is <= '\u0008' or >= '\u000e' and <= '\u001b' or >= '\u007f' and <= '\u009f';
     private static ArgumentException Invalid()=>new("页面只读条件无法可靠解释，未执行业务。");
@@ -333,7 +331,7 @@ public sealed partial class ReadOnlyConditionRule
         /// <summary>令牌只允许字段、普通十进制字面量和固定运算符；不支持指数数值字面量或调用。</summary>
         private void Next()
         {
-            if(++tokens>512)throw Invalid();while(index<source.Length&&JavaWhitespace(source[index]))index++;
+            if(++tokens>512)throw Invalid();while(index<source.Length&&JavaWhitespace.IsWhitespace(source[index]))index++;
             if(index==source.Length){Current=new("end","");return;}
             var start=source[index];if(start is '\'' or '"'){Current=new("literal","",ReadString(start));return;}
             foreach(var operation in new[]{"===","!==","==","!=",">=","<=","&&","||","!",">","<","(",")"})

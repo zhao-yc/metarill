@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Generation;
 
@@ -13,10 +14,6 @@ internal static class CascadeDisplayJoiner
             throw new ArgumentException("级联分隔符必须为文本。");
 
         var joiner = field.GetString()!;
-        return joiner.All(IsJavaWhitespace) ? "/" : joiner;
+        return JavaWhitespace.IsBlank(joiner) ? "/" : joiner;
     }
-
-    private static bool IsJavaWhitespace(char value) =>
-        value is >= '\u001c' and <= '\u001f' ||
-        char.IsWhiteSpace(value) && value is not ('\u0085' or '\u00a0' or '\u2007' or '\u202f');
 }
