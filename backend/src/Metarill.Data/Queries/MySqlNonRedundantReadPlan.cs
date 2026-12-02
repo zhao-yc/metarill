@@ -962,7 +962,7 @@ public static partial class MySqlNonRedundantReadCompiler
                             var target=Target(relation,ownerAlias:currentAlias);
                             var treeIntermediate=currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
                                 (!GlobalCrossTableTarget.Declared(root)||globalTreeJoin)&&
-                                (GlobalCrossTableTarget.Declared(target)||target.IsRongyu==1&&declaredRootPath&&
+                                (GlobalCrossTableTarget.Declared(target)||target.IsRongyu is (0 or 1)&&declaredRootPath&&
                                     (refreshFields is not null||IsGlobalTreeBusinessRead())&&
                                     relation.ControlKind is "List" or "SelectPage")&&
                                 UsesTreeIntermediate(target,path);

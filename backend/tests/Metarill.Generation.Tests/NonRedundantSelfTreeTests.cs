@@ -156,8 +156,22 @@ public sealed class NonRedundantSelfTreeTests
         VerifyJoinedSelfTree(storage,scope,globalIntermediate:false,scalarOnly,globalSource:false,
             storedIntermediate:true,intermediateControl:intermediateControl);
 
+    /// <summary>项目内非冗余中间页有原账号或常量过滤时，生成包读取和维护都保留实际选中的页面。</summary>
+    [Theory]
+    [InlineData(0,"project",false,"List")]
+    [InlineData(1,"project",true,"SelectPage")]
+    [InlineData(0,"global",true,"SelectPage")]
+    [InlineData(1,"global",false,"List")]
+    [InlineData(0,"global-project",false,"SelectPage")]
+    [InlineData(1,"global-project",true,"List")]
+    [InlineData(0,"global",false,"List",true)]
+    [InlineData(1,"global",true,"SelectPage",true)]
+    public Task Tree_join_reloads_a_project_realtime_intermediate(int storage,string scope,bool scalarOnly,string intermediateControl,
+        bool fixedIntermediate=false) => VerifyJoinedSelfTree(storage,scope,globalIntermediate:false,scalarOnly,globalSource:false,
+            intermediateControl:intermediateControl,fixedIntermediate:fixedIntermediate,projectRealtimeIntermediate:true);
+
     private static async Task VerifyJoinedSelfTree(int storage,string scope,bool globalIntermediate,bool scalarOnly,bool globalSource,
-        bool storedIntermediate=false,string intermediateControl="List",bool fixedIntermediate=false)
+        bool storedIntermediate=false,string intermediateControl="List",bool fixedIntermediate=false,bool projectRealtimeIntermediate=false)
     {
         const string projectNamespace = "Example.JoinedTree";
         var output = scalarOnly ? "source_status" : "source_label";
@@ -184,7 +198,7 @@ public sealed class NonRedundantSelfTreeTests
             catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql="status=1";
             catalog.ConfigPages.Single(page=>page.Id=="401").WhereSql="";
         }
-        if (globalIntermediate||storedIntermediate)
+        if (globalIntermediate||storedIntermediate||projectRealtimeIntermediate)
         {
             if(scope=="project")RedundantMultiNameCacheTests.Published(catalog);
             var intermediate=catalog.ConfigTables.Single(table => table.Id == "2");
@@ -198,9 +212,9 @@ public sealed class NonRedundantSelfTreeTests
                 catalog.ConfigColumns.RemoveAll(column => column.Id == "23");
                 catalog.ConfigPages.Single(page => page.Id == "201").WhereSql = "";
             }
-            if(storedIntermediate)
+            if(storedIntermediate||projectRealtimeIntermediate)
             {
-                intermediate.IsRongyu=1;
+                intermediate.IsRongyu=storedIntermediate?1:0;
                 catalog.ConfigColumns.Add(new(){Id="28",ConfigTableId=intermediate.Id,ColumnName="store_id",LogicalType="int64"});
                 var dictionary=catalog.ConfigPages.Single(page=>page.Id=="201");
                 var ownerScope=fixedIntermediate?"store_id=1":"store_id=@current_store_id";
@@ -218,11 +232,11 @@ public sealed class NonRedundantSelfTreeTests
             if(scope=="global")catalog.ConfigColumns.RemoveAll(column=>column.Id=="42");
             else catalog.ConfigPages.Single(page=>page.Id=="401").WhereSql+=" AND yz_project_id=@current_yz_project_id";
         }
-        if(storage==1&&(globalSource||storedIntermediate))
+        if(storage==1&&(globalSource||storedIntermediate||projectRealtimeIntermediate))
             catalog.ConfigColumns.Add(new() { Id="46",ConfigTableId="4",ColumnName="source_name",LogicalType="string",
                     Extra=new() { ["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
                         ["columnFullName"]=JsonSerializer.SerializeToElement("source.name") } });
-        if (scope != "project" || globalIntermediate || storedIntermediate) new FrontendPackager().Validate(catalog);
+        if (scope != "project" || globalIntermediate || storedIntermediate || projectRealtimeIntermediate) new FrontendPackager().Validate(catalog);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-joined-tree");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -243,15 +257,15 @@ public sealed class NonRedundantSelfTreeTests
                     Assert.Contains("ReadPlan401.BindAccount(actor)", generated);
                     Assert.Contains("ExportReadPlan401.BindAccount(actor)", generated);
                 }
-                if(storedIntermediate&&!globalIntermediate)
+                if(storedIntermediate&&!globalIntermediate||projectRealtimeIntermediate)
                 {
                     const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
                     var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",hidden)!.GetValue(plan)!;
                     var sql=mysql.GetType().GetProperty("From",hidden)!.GetValue(mysql)!.ToString()+
                         mysql.GetType().GetMethod("Expression",hidden)!.Invoke(mysql,[output]);
-                    Assert.Contains("r0.`store_id`",sql);
+                    Assert.Contains(".`store_id`",sql);
                     Assert.Contains("WITH RECURSIVE",sql);
-                    if(!scalarOnly)Assert.Contains("r0.`tree_name`",sql);
+                    if(storedIntermediate&&!scalarOnly)Assert.Contains("r0.`tree_name`",sql);
                 }
             }
             else

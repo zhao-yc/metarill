@@ -405,10 +405,10 @@ public static class ProjectScopedSingleRelationTarget
         return owner.IsRongyu==0?ResolveNestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget):null;
     }
 
-    /// <summary>树联接读取项目内已存中间记录，来源页与物理外键沿用原单值控件的验证。</summary>
-    public static PageMetadata? StoredTreeIntermediatePage(MetadataCatalog catalog,TableMetadata owner,
+    /// <summary>树联接的项目内中间页沿用原单值控件的来源页和物理外键验证。</summary>
+    public static PageMetadata? TreeIntermediatePage(MetadataCatalog catalog,TableMetadata owner,
         PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target)=>
-        owner.IsRongyu is 0 or 1&&target.IsRongyu==1
+        owner.IsRongyu is 0 or 1
             ?ResolveNestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:true)?.Page:null;
 
     private static (PageMetadata Page,bool Scoped)? ResolveNestedPage(MetadataCatalog catalog,TableMetadata owner,

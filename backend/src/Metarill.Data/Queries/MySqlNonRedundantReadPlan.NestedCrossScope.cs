@@ -1659,7 +1659,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     (refreshFields is null?null:new CascadeCacheOwner(root,rootAlias,GlobalTreeSource:globalTreeJoin))),Type:foreign.LogicalType)
                 :Resolve(table,owner,foreign.ColumnName,forJoin:true);
             if(treeIntermediate&&!GlobalCrossTableTarget.Declared(target))
-                return JoinProjectStoredTreeIntermediate(table,owner,foreign,target,source,cacheOwner);
+                return JoinProjectTreeIntermediate(table,owner,foreign,target,source,cacheOwner);
             if(selfTree&&(globalTreeJoin||GlobalCrossTableTarget.Declared(target)))
             {
                 // 叶键只有在实际字典的祖先链可见时才可用。末端联接必须使用同一项目范围，不能改按普通下拉解释。
@@ -1729,27 +1729,49 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>沿实际项目内中间页取树字段，读取绑定账号，回填绑定持久的来源行归属。</summary>
-        private (string Alias,string Visibility,CascadeCacheOwner? CacheOwner) JoinProjectStoredTreeIntermediate(
+        private (string Alias,string Visibility,CascadeCacheOwner? CacheOwner) JoinProjectTreeIntermediate(
             TableMetadata table,string owner,ColumnMetadata foreign,TableMetadata target,(string Sql,string Type) source,
             CascadeCacheOwner? cacheOwner)
         {
             var actual=SingleSourcePage(owner,table,foreign);
             var sourcePages=actual is null?catalog.ConfigPages.Where(page=>page.ConfigTableId==table.Id).ToArray():[actual];
-            var pages=sourcePages.Select(page=>ProjectScopedSingleRelationTarget.StoredTreeIntermediatePage(catalog,table,page,foreign,target))
+            var pages=sourcePages.Select(page=>ProjectScopedSingleRelationTarget.TreeIntermediatePage(catalog,table,page,foreign,target))
                 .DistinctBy(page=>page?.Id).ToArray();
+            var binding=ExplicitSingleBinding(owner,foreign);
             if(pages.Length!=1||pages[0] is not {} targetPage||
-                ExplicitSingleBinding(owner,foreign) is {} binding&&binding.PageId!=targetPage.Id)
+                binding is not null&&binding.PageId!=targetPage.Id)
                 throw new NotSupportedException("自树联接须绑定同一实际项目内中间页。");
             var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,foreign,target,actual);
-            var pageCondition=FixedConditionPlan.Compile(targetPage.WhereSql,columns[target.Id].Keys);
-            var parent=ProjectStoredListParent(table,foreign,target,targetPage,pageCondition,pageCondition.Terms.Concat(control.Terms).ToArray());
+            foreach(var sourcePage in sourcePages)cascadeLabelPages.Add(sourcePage.Id);
+            if(target.IsRongyu==0&&cacheOwner is not null)
+            {
+                var scoped=JoinSingleCacheWithControl(table,owner,foreign,target,source,targetPage,cacheOwner,control,actual);
+                publishedTreeIntermediatePages[scoped.Alias]=targetPage;
+                return(scoped.Alias,scoped.Visibility,cacheOwner);
+            }
+
+            MultiTargetParentScope? parent;
+            if(target.IsRongyu==1)
+            {
+                var pageCondition=FixedConditionPlan.Compile(targetPage.WhereSql,columns[target.Id].Keys);
+                parent=ProjectStoredListParent(table,foreign,target,targetPage,pageCondition,pageCondition.Terms.Concat(control.Terms).ToArray());
+            }
+            else
+            {
+                var pageParent=ProjectScopedSingleRelationTarget.PageParent(catalog,target,targetPage)??MultiParent(catalog,targetPage);
+                parent=SingleParentWithControl(target,foreign,targetPage,pageParent,control);
+            }
             var parentSource=parent is null?null:actual is null?parent.SingleSource(catalog,table,foreign):
                 parent.SingleSource(catalog,table,foreign,actual,allowLogicalListForm:true);
             var alias=Join(owner,foreign,target,source.Sql,source.Type,validatedCrossGlobal:true,scopedCacheLink:true);
             publishedTreeIntermediatePages[alias]=targetPage;
-            foreach(var sourcePage in sourcePages)cascadeLabelPages.Add(sourcePage.Id);
-            var visible=ProjectStoredListCondition(table,owner,foreign,target,alias,sourcePages[0],targetPage,
-                parentSource?.Column.Id,control,cacheOwner);
+            var visible=target.IsRongyu==1?ProjectStoredListCondition(table,owner,foreign,target,alias,sourcePages[0],targetPage,
+                parentSource?.Column.Id,control,cacheOwner):
+                ProjectSingleReadCondition(table,owner,foreign,target,alias,new(foreign.Id,targetPage.Id,parentSource?.Column.Id)
+                {
+                    SourcePageId=sourcePages[0].Id,ControlSourcePageId=sourcePages[0].Id,
+                    NestedTargets=binding?.NestedTargets??[]
+                });
             return(alias,alias+".`id` IS NOT NULL"+(visible.Length==0?"":" AND ("+visible+")"),cacheOwner);
         }
 

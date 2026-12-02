@@ -397,8 +397,18 @@ public sealed class CascadeMultiLabelReadTests
         bool scalarOnly,string intermediateControl) => VerifyPublishedSelfTreeJoin(account,scope,globalIntermediate:false,
             scopedIntermediate:true,intermediateControl,scalarOnly,globalSource:false,storedIntermediate:true);
 
+    /// <summary>项目内非冗余中间页的原控件条件和树字段授权同时进入查询及回填。</summary>
+    [Theory]
+    [InlineData(true,"project",false,"List")]
+    [InlineData(true,"project",true,"SelectPage")]
+    [InlineData(false,"global",false,"List")]
+    [InlineData(true,"global-project",true,"List")]
+    public void Project_realtime_tree_intermediate_keeps_visibility_and_reverse_dependencies(bool account,string scope,
+        bool scalarOnly,string intermediateControl) => VerifyPublishedSelfTreeJoin(account,scope,globalIntermediate:false,
+            scopedIntermediate:true,intermediateControl,scalarOnly,globalSource:false,projectRealtimeIntermediate:true);
+
     private static void VerifyPublishedSelfTreeJoin(bool account,string scope,bool globalIntermediate,bool scopedIntermediate,
-        string intermediateControl,bool scalarOnly,bool globalSource,bool storedIntermediate=false)
+        string intermediateControl,bool scalarOnly,bool globalSource,bool storedIntermediate=false,bool projectRealtimeIntermediate=false)
     {
         var catalog = DerivedMultipleCacheTests.Catalog("int64", "int64");
         catalog.ConfigTables.Single(table => table.Id == "source").IsRongyu = 0;
@@ -435,9 +445,9 @@ public sealed class CascadeMultiLabelReadTests
                     ["columnFullName"] = JsonSerializer.SerializeToElement(scalarOnly?"source.tree.status":"source.tree_name") } }
         ]);
         if (account) AddAccountScope(catalog, consumer.Id, "201");
-        else if(storedIntermediate&&!globalIntermediate)
+        else if(storedIntermediate&&!globalIntermediate||projectRealtimeIntermediate)
             catalog.ConfigPages.Add(new(){Id="901",ConfigTableId=consumer.Id,YzProjectId=catalog.YzProjectId,YzAdminTypeId="admin"});
-        if (globalIntermediate||storedIntermediate)
+        if (globalIntermediate||storedIntermediate||projectRealtimeIntermediate)
         {
             scopedIntermediate|=scope!="global";
             if(scope=="project")catalog.YzAdminTypes.Add(new() { Id="admin",YzProjectId=catalog.YzProjectId });
@@ -454,6 +464,8 @@ public sealed class CascadeMultiLabelReadTests
             ]);
             if(!scopedIntermediate)catalog.ConfigColumns.RemoveAll(column=>column.Id=="source_project");
             var intermediateCondition=account?"access_owner_id=@current_yz_manager_id":"access_status=1";
+            if(projectRealtimeIntermediate&&!account)catalog.ConfigColumns.Add(new(){Id="intermediate_status",ConfigTableId=intermediate.Id,
+                ColumnName="access_status",LogicalType="int32"});
             if(storedIntermediate)
             {
                 intermediate.IsRongyu=1;
@@ -497,11 +509,37 @@ public sealed class CascadeMultiLabelReadTests
         Assert.Contains("r0.`tree_id`", readSql);
         var storedLabel=storedIntermediate&&!scalarOnly;
         Assert.Equal(storedLabel,readSql.Contains("r0.`tree_name`",StringComparison.Ordinal));
-        if (globalIntermediate||storedIntermediate)
+        if (globalIntermediate||storedIntermediate||projectRealtimeIntermediate)
         {
             Assert.Contains("101",current.CascadeLabelPages);
             Assert.Contains("201",current.CascadeLabelPages);
             Assert.Equal(scopedIntermediate,readSql.Contains("r0.`yz_project_id`",StringComparison.Ordinal));
+        }
+        if(projectRealtimeIntermediate)
+        {
+            Assert.Contains(account?".`access_owner_id`":".`access_status`",readSql);
+            if(intermediateControl=="SelectPage")
+            {
+                var alternate=catalog.ConfigPages.Single(page=>page.Id=="102");
+                alternate.Extra["type"]=JsonSerializer.SerializeToElement(1);
+                alternate.WhereSql="alternate_enabled=1";
+                catalog.ConfigColumns.Add(new(){Id="intermediate_alternate",ConfigTableId="source",
+                    ColumnName="alternate_enabled",LogicalType="int32"});
+                var caller=new PageMetadata{Id="902",ConfigTableId=consumer.Id,YzProjectId=catalog.YzProjectId,YzAdminTypeId="admin"};
+                var overlay=new PageColumnMetadata{Id="902fk",ConfigPageId=caller.Id,ConfigColumnId="consumer_fk",
+                    Extra=new(){["controlDetail"]=JsonSerializer.SerializeToElement(new{pageId="102"})}};
+                catalog.ConfigPages.Add(caller);
+                catalog.ConfigPageColumns.Add(overlay);
+                var bound=new NonRedundantSingleTargetScope("consumer_fk",alternate.Id,null){SourcePageId=caller.Id};
+                var actual=NonRedundantReads.CompileProjectPage(catalog,consumer.Id,["id"],[output],[],[bound]).MySql;
+                Assert.Contains(".`alternate_enabled`",actual.From+actual.Expression(output));
+                Assert.Contains(alternate.Id,actual.CascadeLabelPages);
+                Assert.DoesNotContain("101",actual.CascadeLabelPages);
+                Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileProjectPage(catalog,consumer.Id,["id"],[output],[],
+                    [bound with {PageId="101"}]));
+                catalog.ConfigPageColumns.Remove(overlay);
+                catalog.ConfigPages.Remove(caller);
+            }
         }
 
         consumer.IsRongyu = 1;
@@ -526,7 +564,7 @@ public sealed class CascadeMultiLabelReadTests
             Assert.Contains(refresh.Reverse,reverse=>reverse.TargetTable=="ds_source"&&
                 reverse.Affects(output,new HashSet<string> { "tree_name" },false,false));
         Assert.Contains(output, maintenance.MixedSourceColumns[consumer.TableName]);
-        if (globalIntermediate||storedIntermediate)
+        if (globalIntermediate||storedIntermediate||projectRealtimeIntermediate)
         {
             Assert.Contains("101",refresh.CascadeLabelPages);
             var published=MySqlNonRedundantReadCompiler.PublishedCascadeLabelPages(catalog,out var ownershipPages);
@@ -539,9 +577,9 @@ public sealed class CascadeMultiLabelReadTests
                 Assert.Contains(refresh.Reverse,reverse=>reverse.TargetTable=="ds_source"&&
                     reverse.Affects(output,new HashSet<string> { "access_owner_id" },false,false));
             }
-            if(storedIntermediate&&!account)
+            if((storedIntermediate||projectRealtimeIntermediate)&&!account)
             {
-                Assert.Contains("r0.`access_status`",readSql);
+                Assert.Contains(".`access_status`",readSql);
                 Assert.Contains("r0.`access_status`",refreshSql);
                 Assert.Contains(refresh.Reverse,reverse=>reverse.TargetTable=="ds_source"&&
                     reverse.Affects(output,new HashSet<string> { "access_status" },false,false));

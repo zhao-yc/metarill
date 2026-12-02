@@ -65,13 +65,14 @@ internal static partial class NonRedundantReadCompilation
                 return null;
             if(relation.ScopedStoredSingle)
                 return ProjectTarget(model,table,page,relation);
+            // 树联接的中间页可由原页面覆盖，普通投影也要保留这次实际选择。
+            if(!multiValuePath&&!relation.Target.IsGlobal&&relation.Target.Source.IsRongyu is (0 or 1)&&
+                tail.Length is 1 or 2&&Metarill.Core.Metadata.CascadeTreeStorageColumns.IsSelfTreeNameField(
+                    relation.Target.Source,relation.Target.Columns.Select(item=>item.Source),tail.Length==1?tail[0]:tail[0]+"_name"))
+                return ProjectTarget(model,table,page,relation) with
+                    {SourcePageId=page.Source.Id,ApplyPageCondition=relation.Target.Source.IsRongyu==1||UsesProjectSingleRead(relation)};
             if(relation.Target.Source.IsRongyu!=0)
             {
-                // 树联接须在普通页面投影中保留实际中间页，页面覆盖沿生成时选中的原控件。
-                if(!multiValuePath&&!relation.Target.IsGlobal&&relation.Target.Source.IsRongyu==1&&
-                    tail.Length is 1 or 2&&Metarill.Core.Metadata.CascadeTreeStorageColumns.IsSelfTreeNameField(
-                        relation.Target.Source,relation.Target.Columns.Select(item=>item.Source),tail.Length==1?tail[0]:tail[0]+"_name"))
-                    return ProjectTarget(model,table,page,relation) with{SourcePageId=page.Source.Id};
                 // 实际物理字典页限定名称可见性，来源页也须保留供运行时复核。
                 if(UsesPageBoundGlobalSingle(relation))
                     return ProjectTarget(model,table,page,relation) with{ApplyPageCondition=false};
@@ -112,13 +113,16 @@ internal static partial class NonRedundantReadCompilation
         foreach(var group in scopes.GroupBy(scope=>scope.ColumnId,StringComparer.Ordinal))
         {
             var first=group.First();
+            // 直接显示与同页树投影可能共用这个外键，保留两者提供的唯一实际来源页。
+            var sourcePages=group.Select(scope=>scope.SourcePageId).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
             if(group.Any(scope=>scope.PageId!=first.PageId||scope.SourceParentId!=first.SourceParentId||
-                scope.SourcePageId!=first.SourcePageId||scope.ControlSourcePageId!=first.ControlSourcePageId||
-                scope.ApplyPageCondition!=first.ApplyPageCondition))
+                scope.ControlSourcePageId!=first.ControlSourcePageId||scope.ApplyPageCondition!=first.ApplyPageCondition)||
+                sourcePages.Length>1)
                 throw new InvalidOperationException("同一名称路径不能借用不同页面的固定目标范围。");
             var display=group.Select(scope=>scope.DisplayNameColumnId).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
             if(display.Length>1)throw new InvalidOperationException("同一名称路径不能借用另一页面的显示列。");
-            result.Add(first with{DisplayNameColumnId=display.SingleOrDefault(),NestedTargets=MergeProjectTargets(group.SelectMany(scope=>scope.NestedTargets))});
+            result.Add(first with{SourcePageId=sourcePages.SingleOrDefault(),DisplayNameColumnId=display.SingleOrDefault(),
+                NestedTargets=MergeProjectTargets(group.SelectMany(scope=>scope.NestedTargets))});
         }
         return result;
     }
