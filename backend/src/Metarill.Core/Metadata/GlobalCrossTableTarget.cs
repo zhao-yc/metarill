@@ -254,7 +254,8 @@ public static class GlobalCrossTableTarget
         bool allowMultiParent=false,bool checkbox=false)
         =>RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,allowMultiParent:allowMultiParent,
             allowSelfTree:true,allowPhysicalMultiParent:allowMultiParent,checkboxParent:checkbox,
-            joinedFields:PageJoinedConditionFields(catalog,table,page));
+            joinedFields:PageJoinedConditionFields(catalog,table,page),
+            allowStoredProject:IsProjectSinglePage(catalog,table,page,allowListPage:true));
 
     /// <summary>全局非冗余页可按账号和真实物理父键限定单值候选。</summary>
     public static MultiTargetParentScope? PhysicalAccountParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
@@ -506,7 +507,10 @@ public static class GlobalCrossTableTarget
     /// <summary>实时自树候选的名称与固定级联范围均来自实际发布页。</summary>
     public static void RequireScopedSelfTreeName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name)
         =>RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,allowSelfTree:true,
-            joinedFields:PageJoinedConditionFields(catalog,table,page));
+            joinedFields:PageJoinedConditionFields(catalog,table,page),
+            allowStoredProject:IsProjectSinglePage(catalog,table,page,allowListPage:true)&&
+                catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
+                    (field.IsVisibleInGrid()||field.IsVisibleInEdit())));
 
     /// <summary>名称资格与页条件共用原完整证明，存储模式资格由调用用途限定。</summary>
     private static void RequirePublishedName(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata name,bool allowR0,

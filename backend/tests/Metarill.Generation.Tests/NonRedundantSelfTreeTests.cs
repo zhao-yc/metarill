@@ -703,7 +703,10 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(true,true,true,true,"string",true,false,"int64",null,true)]
     [InlineData(false,false,false,false,"string",true,false,"string",null,true)]
     [InlineData(false,true,true,false,"string",true,false,"int64",null,true)]
-    public async Task Fixed_cascade_condition_checks_every_self_tree_node(bool global,bool derivedName,bool cache=false,bool globalSource=false,string nameKind="string",bool selfTreeCondition=false,bool globalSelection=false,string? businessKey=null,string? innerKey=null,bool joinedCondition=false)
+    [InlineData(true,false,false,false,"string",true,false,null,null,false,true)]
+    [InlineData(true,false,true,false,"string",true,false,"string",null,false,true)]
+    [InlineData(true,true,true,true,"string",true,false,"int64",null,true,true)]
+    public async Task Fixed_cascade_condition_checks_every_self_tree_node(bool global,bool derivedName,bool cache=false,bool globalSource=false,string nameKind="string",bool selfTreeCondition=false,bool globalSelection=false,string? businessKey=null,string? innerKey=null,bool joinedCondition=false,bool projectScope=false)
     {
         const string ns="Example.FixedSelfTreeNode";
         var catalog=selfTreeCondition?Catalog("scoped_tree",automatic:true):
@@ -712,7 +715,7 @@ public sealed class NonRedundantSelfTreeTests
         var targetPage=catalog.ConfigPages.Single(page=>page.ConfigTableId==target.Id);
         if(global)target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         var scopeName=selfTreeCondition?"tree_name":"country_name";
-        targetPage.WhereSql=(global?"":"yz_project_id=@current_yz_project_id AND ")+scopeName+" <> '限制节点' AND store_id=@current_store_id";
+        targetPage.WhereSql=(global&&!projectScope?"":"yz_project_id=@current_yz_project_id AND ")+scopeName+" <> '限制节点' AND store_id=@current_store_id";
         if(selfTreeCondition)
         {
             var leafPage=catalog.ConfigPages.Single(page=>page.Id=="301");
@@ -722,7 +725,7 @@ public sealed class NonRedundantSelfTreeTests
                 leafPage.WhereSql="status=1";
                 if(globalSelection)
                     targetPage.Extra["type"]=JsonSerializer.SerializeToElement(2);
-                else
+                else if(!projectScope)
                     catalog.ConfigColumns.RemoveAll(column=>column.ConfigTableId=="2"&&column.ColumnName=="yz_project_id");
             }
             else
@@ -744,11 +747,11 @@ public sealed class NonRedundantSelfTreeTests
         ]);
         catalog.ConfigTables.Add(new(){Id="9",TableName="scoped_tree_consumer",IsRongyu=cache?1:0});
         catalog.ConfigPages.Add(new(){Id="901",ConfigTableId="9",IsExport=1,IsImport=1,
-            WhereSql=cache?(globalSource&&global?"":"yz_project_id=@current_yz_project_id AND ")+"store_id=@current_store_id":""});
+            WhereSql=cache?(globalSource&&global&&!projectScope?"":"yz_project_id=@current_yz_project_id AND ")+"store_id=@current_store_id":""});
         if(globalSource)
         {
             catalog.ConfigTables.Single(item=>item.Id=="9").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
-            if(global)catalog.ConfigColumns.RemoveAll(column=>column.Id=="92");
+            if(global&&!projectScope)catalog.ConfigColumns.RemoveAll(column=>column.Id=="92");
         }
         if(cache)
         {
@@ -847,6 +850,13 @@ public sealed class NonRedundantSelfTreeTests
             Assert.NotNull(service.GetMethod("CascadePath901_94Async"));
             Assert.NotNull(service.GetMethod("Import901Async"));
             Assert.NotNull(service.GetMethod("Export901Async"));
+            if(projectScope)
+            {
+                const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
+                var candidate=Assert.IsType<NonRedundantReadPlan>(service.GetField("DerivedCascadePlan901_94",flags)!.GetValue(null));
+                Assert.Contains("b.`yz_project_id`=@project_scope_number",ReadScope(candidate));
+                Assert.Contains("b.`store_id`=@",ReadScope(candidate));
+            }
             if(cache&&businessKey is not null)
             {
                 var stored=DerivedSelfTreeTests.AssertBusinessKeyMaintenance(assembly,ns,"9","scoped_tree_source",
@@ -856,6 +866,12 @@ public sealed class NonRedundantSelfTreeTests
                 Assert.Contains("WITH RECURSIVE",label);
                 Assert.Contains("`node_business_key`",label);
                 Assert.Contains("b.`store_id`",label);
+                if(projectScope)
+                {
+                    Assert.True(label.Split(".`yz_project_id`=@project_scope_number",StringSplitOptions.None).Length>=3);
+                    Assert.False(Assert.IsType<bool>(stored.GetType().GetProperty("RequiresAccount",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(stored)));
+                    if(globalSource)Assert.Contains("b.`yz_project_id`=@project_scope_number",label);
+                }
                 if(joinedCondition)
                 {
                     Assert.True(label.Split(".`availability`",StringSplitOptions.None).Length>=3);
@@ -916,7 +932,10 @@ public sealed class NonRedundantSelfTreeTests
                 if(global)
                 {
                     var candidateScope=ReadScope(candidate);
-                    Assert.DoesNotContain(".`yz_project_id`",candidateScope);
+                    if(projectScope)
+                        Assert.True(sql.Split(".`yz_project_id`=@project_scope_number",StringSplitOptions.None).Length>=3);
+                    else
+                        Assert.DoesNotContain(".`yz_project_id`",candidateScope);
                     Assert.Contains(".`store_id`=@",candidateScope);
                 }
                 if(globalSelection)
@@ -929,12 +948,6 @@ public sealed class NonRedundantSelfTreeTests
                     Assert.DoesNotContain(".`yz_project_id`",ReadScope(selection));
                     Assert.Throws<UnauthorizedAccessException>(()=>selection.BindAccount(actor with{StoreId=null}));
                 }
-
-                string ReadScope(NonRedundantReadPlan plan)
-                {
-                    var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plan)!;
-                    return Assert.IsType<string>(mysql.GetType().GetProperty("Scope",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(mysql));
-                }
             }
             if(joinedCondition&&cache)
             {
@@ -946,6 +959,12 @@ public sealed class NonRedundantSelfTreeTests
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+
+        static string ReadScope(NonRedundantReadPlan plan)
+        {
+            var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plan)!;
+            return Assert.IsType<string>(mysql.GetType().GetProperty("Scope",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(mysql));
+        }
     }
 
     /// <summary>增加独立联表条件，区分原树叶名和实际附加筛选来源。</summary>

@@ -131,15 +131,15 @@ public static class SelfTreeCache
             var page=catalog.ConfigPages.SingleOrDefault(p=>p.Id==publishedPageId&&p.ConfigTableId==target.Id)??throw Invalid();
             if(source.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
                 !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))throw Invalid();
+            var globalProject=global&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true);
+            // 按项目发布的树要求名称副本也有明确的来源行项目，不能绑定给跨项目共用的物理行。
+            if(globalProject&&!sourceColumns.Any(column=>column.ColumnName=="yz_project_id"&&column.LogicalType is "int64" or "string"&&
+                GlobalPhysicalRelationValue.IsScalar(sourceStorage,source,column)))
+                throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
             if(scoped||stored||storedNameScope||globalSource||nodeScope||derived&&!global)
             {
                 var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true);
                 if(selected.Page.Id!=page.Id)throw Invalid();
-                var globalProject=global&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true);
-                // 按项目发布的树要求名称副本也有明确的来源行项目，不能绑定给跨项目共用的物理行。
-                if(globalProject&&!sourceColumns.Any(column=>column.ColumnName=="yz_project_id"&&column.LogicalType is "int64" or "string"&&
-                    GlobalPhysicalRelationValue.IsScalar(sourceStorage,source,column)))
-                    throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
                 // 维护不能用发起者的账号代替记录所属账号，物理范围也要验证来源行归属。
                 if(!scoped&&(stored||storedNameScope||globalSource||nodeScope)&&selected.Condition?.Variables.Count>0)
                     _=AccountScopedCrossCache.Compile(catalog,source,target,page,globalTreeSource:globalSource,
@@ -150,7 +150,7 @@ public static class SelfTreeCache
                 var conditionFields=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName)).Fields;
                 var treeNames=MySqlNonRedundantReadCompiler.SelfTreeConditionFields(catalog,target,page,columns,conditionFields);
                 _=AccountScopedCrossCache.CompileRecursive(catalog,source,target,page,globalTreeSource:globalSource,selfTreeFields:treeNames,
-                    joinedFields:MySqlNonRedundantReadCompiler.PublishedCascadeJoinedFields(catalog,target,page));
+                    joinedFields:MySqlNonRedundantReadCompiler.PublishedCascadeJoinedFields(catalog,target,page),globalMultiProject:globalProject);
                 if(global)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,page,value);
             }
             else if(global)GlobalCrossTableTarget.RequireSelfTreeName(catalog,target,page,value);

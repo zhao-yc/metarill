@@ -546,7 +546,8 @@ public static partial class MySqlNonRedundantReadCompiler
             if(SelectedMultiPage is {} publishedMultiPage)
             {
                 MultiCandidateParent??=MultiParent(catalog,publishedMultiPage,AllowsStoredExactCheckbox);
-                MultiCandidateProjectScoped=HasScopedMultiProject();
+                // 树页已证明的项目范围独立于多值控件的页面类型，初始化多值范围时须保留。
+                MultiCandidateProjectScoped=MultiCandidateProjectScoped||HasScopedMultiProject();
                 // 实时名称、反查和回填均从多值计划已验证的同一物理项目列启用内部树。
                 ExactProjectSelectionRows=MultiCandidateProjectScoped&&root.IsRongyu==0&&
                     UsesExactMultiSelection(publishedMultiPage,rootAlias)&&

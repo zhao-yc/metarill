@@ -113,9 +113,13 @@ public static partial class MySqlNonRedundantReadCompiler
         // 控件联接只能增加过滤。字典显式声明项目列时，仍由实际发布页固定项目范围。
         var projectListScope=global&&(projectSingle||listJoins.Count>0||pageJoins.Count>0)&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
+        var projectTreeScope=global&&treeNames.Count>0&&physicalParent is null&&
+            GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
         if(global&&!globalExactSingle)
         {
-            if(projectListScope)GlobalCrossTableTarget.RequireProjectSingleCandidate(catalog,table,page,allowListPage:true);
+            // 树叶名和普通联接可以共同筛选，项目范围继续取自实际发布页。
+            if(projectTreeScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page);
+            else if(projectListScope)GlobalCrossTableTarget.RequireProjectSingleCandidate(catalog,table,page,allowListPage:true);
             else if(joinedMultiPage)
             {
                 if(treeNames.Count>0)
@@ -190,7 +194,7 @@ public static partial class MySqlNonRedundantReadCompiler
             ActiveSinglePages=activePages,
             MultiCandidateParent=projectSingle&&parent?.AdditionalTargets.Count is not >0?null:parent,
             MultiCandidatePage=page,
-            MultiCandidateProjectScoped=projectBusinessRows||projectSelectionRows||projectListScope||multiProject||parent is {Logical:false}&&
+            MultiCandidateProjectScoped=projectBusinessRows||projectSelectionRows||projectListScope||projectTreeScope||multiProject||parent is {Logical:false}&&
                 (accountParentPageType=="2"&&GlobalMultipleRelationTarget.IsProjectParentPage(table,page,syntax)||
                  physicalParent is not null&&(GlobalCrossTableTarget.IsSingleProjectParentPage(page,syntax)||
                     GlobalCrossTableTarget.IsProjectListParentPage(table,page,syntax))),

@@ -195,7 +195,8 @@ public static partial class MySqlNonRedundantReadCompiler
                             deferCascadeNames:proof.SelfTreeScoped,trackReverse:trackReverse,multiLabel:true,cascadeLabelField:"id",cascadeCacheOwner:cached)
                         {
                             SelectedMultiPage=proof.Page,ActiveSelfTreeScopes=ActiveSelfTreeScopes,
-                            CrossNameSourcePage=proof.Page,GlobalCrossCandidate=global,CrossAliasPrefix=prefix+"sx"
+                            CrossNameSourcePage=proof.Page,GlobalCrossCandidate=global,CrossAliasPrefix=prefix+"sx",
+                            MultiCandidateProjectScoped=proof.GlobalProjectScope
                         }.Compile(fields,[]);
                         TrackNameOwner(fixedTarget,cached);
                     }
@@ -317,7 +318,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 // 候选仅在本节点命中时通过，根、叶和每个祖先都执行同页逻辑条件。
                 if(fixedTarget is not null)
                     return "EXISTS (SELECT 1"+fixedTarget.From+" WHERE "+fixedTarget.Expression("id")+"="+alias+".`id`"+
-                        WithScope(fixedTarget.Scope)+NestedReadLockMarker+")";
+                        WithScope(fixedTarget.Scope)+WithScope(sourceProjectScope)+NestedReadLockMarker+")";
                 var scope=Scope(proof.Target,alias,projectScoped:projectScoped)+WithScope(sourceProjectScope);
                 if(proof.Condition is null)return scope;
                 var condition=CascadeLabelCondition(proof.Target,proof.Page,proof.Condition,alias,"mt_"+alias,cacheOwner,
