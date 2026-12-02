@@ -59,6 +59,67 @@ public sealed partial class MaintenanceReadProjectionTests
     {
         var provider=new SourceProvider(["id","single_name","shared_ids"]);provider.Values["single_name"]=null;using var session=new DatabaseSession(Options,null,provider);await session.InTransactionAsync(async()=>{var row=Assert.Single(await LockedSources(session,SourceTable(),new HashSet<string>{"single_name"}));Assert.True(row.ContainsKey("single_name"));Assert.Null(row["single_name"]);Assert.False(row.ContainsKey("shared_names"));return true;});
     }
+    /// <summary>普通 JSON 沿原缓存写入和物理回读。JSON null、SQL NULL 和结构化文本保持独立。</summary>
+    [Theory]
+    [InlineData(null, "null", false)]
+    [InlineData("null", null, false)]
+    [InlineData("{}", "{\"items\": [1, 2]}", false)]
+    [InlineData("{}", "{\"items\": [1, 2]}", true)]
+    public async Task Plain_json_refresh_preserves_values_and_verifies_the_write(string? previous, string? expected, bool mismatched)
+    {
+        var catalog = RelationMaintenanceCatalog.Compile(MixedRelationMutationPlanTests.JsonChain(true));
+        var table = Assert.Single(catalog.Mixed.Consumers).Table;
+        var provider = new SourceProvider([]);
+        string? stored = previous;
+        provider.PhysicalQuery = command =>
+        {
+            var results = new DataTable();
+            results.Columns.Add("id", typeof(long));
+            results.Columns.Add("target_name", typeof(string));
+            if (command.CommandText.StartsWith("SELECT c.`id`,c.`target_name`", StringComparison.Ordinal))
+            {
+                Assert.EndsWith(" FOR UPDATE", command.CommandText);
+                results.Rows.Add(101L, (object?)stored ?? DBNull.Value);
+            }
+            else
+            {
+                Assert.Contains("LEFT JOIN `maintenance_company`", command.CommandText);
+                Assert.EndsWith(" FOR SHARE", command.CommandText);
+                results.Rows.Add(101L, (object?)expected ?? DBNull.Value);
+            }
+            return results.CreateDataReader();
+        };
+        var writes = 0;
+        provider.WriteQuery = command =>
+        {
+            Assert.StartsWith("UPDATE `maintenance_source` SET `target_name`=@value0 WHERE `id`=@id", command.CommandText);
+            Assert.Equal((object?)expected ?? DBNull.Value, command.Parameters["value0"].Value);
+            stored = mismatched ? "false" : expected;
+            writes++;
+            return 1;
+        };
+        using var session = new DatabaseSession(Options, null, provider);
+        var executor = new RelationMaintenanceExecutor(session);
+        var project = catalog.ProjectId;
+        Task<IReadOnlyList<RelationRowPatch>> Refresh(string? value) => session.InTransactionAsync(() =>
+            executor.RefreshLockedAsync(table, [new() { ["id"] = 101L, ["target_name"] = value }], project, null, default));
+        if (mismatched)
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Refresh(previous));
+            Assert.Contains("存储后发生变化", error.Message);
+            Assert.Equal(1, provider.Rollbacks);
+            Assert.Equal(0, provider.Commits);
+        }
+        else
+        {
+            var patch = Assert.Single(await Refresh(previous));
+            Assert.Equal(expected, patch.Values["target_name"]);
+            Assert.Empty(await Refresh(stored));
+            Assert.Equal(2, provider.Commits);
+        }
+        Assert.Equal(1, writes);
+    }
+
     /// <summary>未选名称的历史多值预算仍检查；超额在当前读／写入前拒绝，合法上限继续执行。</summary>
     [Theory][InlineData(5000,false)][InlineData(5001,true)]
     public async Task Unselected_array_budget_is_never_bypassed(int count,bool reject)
@@ -135,6 +196,7 @@ public sealed partial class MaintenanceReadProjectionTests
     private sealed class SourceProvider(string[] columns):IDatabaseProvider
     {
         internal Func<DbCommand,DbDataReader>? PhysicalQuery;
+        internal Func<DbCommand, int>? WriteQuery;
         internal readonly List<string> Commands=[];internal readonly List<Dictionary<string,object?>> Parameters=[];internal readonly Dictionary<string,object?> Values=new(){{"id",101L},{"single_name","当前名称"},{"shared_names",new string('名',200000)},{"shared_ids","[\"1\",\"2\"]"}};internal int Commits,Rollbacks;internal bool AllowCurrent;internal Action? OnRead;public string Name=>"mysql";public DatabaseCapabilities Capabilities=>new("mysql",true,false);public void Validate(DatabaseOptions options){}public string QuoteIdentifier(string name)=>new MySqlDatabaseProvider().QuoteIdentifier(name);public string ParameterPlaceholder(string name)=>"@"+name;public IFreeSql CreateOrm(DatabaseOptions options)=>new MySqlDatabaseProvider().CreateOrm(options);public DbConnection CreateConnection(DatabaseOptions options)=>new SourceConnection(this);
         /// <summary>不接受宽SELECT、非当前读、额外查询或写入，防止替身掩盖回归。</summary>
         internal DbDataReader Execute(DbCommand command,DbTransaction? transaction)
@@ -149,10 +211,15 @@ public sealed partial class MaintenanceReadProjectionTests
     }
     /// <summary>独立核验提交与回滚，异常不能被静默提交。</summary>
     private sealed class SourceTransaction(DbConnection connection,SourceProvider provider):DbTransaction{public override IsolationLevel IsolationLevel=>IsolationLevel.RepeatableRead;protected override DbConnection DbConnection=>connection;public override void Commit()=>provider.Commits++;public override void Rollback()=>provider.Rollbacks++;}
-    /// <summary>驱动参数容器配合固定读取器，禁止标量统计或任何DML。</summary>
+    /// <summary>复用驱动参数容器，只在用例声明时允许已验证的回读与写入。</summary>
     private sealed class SourceCommand(DbConnection connection,SourceProvider provider):DbCommand
     {
-        private readonly MySqlCommand parameters=new();[System.Diagnostics.CodeAnalysis.AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;protected override DbParameter CreateDbParameter()=>new MySqlParameter();public override void Cancel(){}public override void Prepare(){}public override int ExecuteNonQuery()=>throw new NotSupportedException("离线锁读禁止写入");protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)=>provider.Execute(this,DbTransaction);
+        private readonly MySqlCommand parameters=new();[System.Diagnostics.CodeAnalysis.AllowNull]public override string CommandText{get;set;}="";public override int CommandTimeout{get;set;}public override CommandType CommandType{get;set;}public override bool DesignTimeVisible{get;set;}public override UpdateRowSource UpdatedRowSource{get;set;}protected override DbConnection? DbConnection{get;set;}=connection;protected override DbTransaction? DbTransaction{get;set;}protected override DbParameterCollection DbParameterCollection=>parameters.Parameters;protected override DbParameter CreateDbParameter()=>new MySqlParameter();public override void Cancel(){}public override void Prepare(){}protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)=>provider.Execute(this,DbTransaction);
+        public override int ExecuteNonQuery()
+        {
+            Assert.NotNull(DbTransaction);
+            return provider.WriteQuery?.Invoke(this) ?? throw new NotSupportedException("离线锁读禁止写入");
+        }
         public override object? ExecuteScalar()
         {
             if(provider.PhysicalQuery is null)throw new NotSupportedException("来源锁读不执行统计");

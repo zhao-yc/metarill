@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Metarill.Data;
 using Metarill.Data.Relations;
 using Xunit;
@@ -7,6 +8,56 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class RelationMaintenanceGenerationTests
 {
+    /// <summary>从实际生成程序集核对普通 JSON 副本的来源写入及目标变更接线。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Generated_maintenance_publishes_plain_json_cache(bool intermediate)
+    {
+        const string prefix = "mt_json_cache";
+        const string projectNamespace = "Example.JsonCache";
+        var metadata = NonRedundantGeneratedFixture.Catalog(prefix);
+        metadata.ConfigTables.Single(table => table.Id == "1").IsRongyu = 1;
+        metadata.ConfigTables.Single(table => table.Id == "2").IsRongyu = intermediate ? 0 : 1;
+        foreach (var column in metadata.ConfigColumns.Where(column => column.Id is "16" or "25"))
+        {
+            column.LogicalType = "json";
+            column.ColumnType = "json";
+        }
+        if (intermediate)
+        {
+            var notes = metadata.ConfigColumns.Single(column => column.Id == "25");
+            notes.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+            notes.Extra["columnFullName"] = JsonSerializer.SerializeToElement("group.payload");
+            metadata.ConfigColumns.Add(new() { Id = "27", ConfigTableId = "2", ColumnName = "group_id", Name = "分组", LogicalType = "int64", ColumnType = "bigint", LinkConfigTableId = "3" });
+            metadata.ConfigColumns.Add(new() { Id = "35", ConfigTableId = "3", ColumnName = "payload", Name = "内容", LogicalType = "json", ColumnType = "json" });
+            metadata.ConfigPageColumns.Add(new() { Id = "30135", ConfigPageId = "301", ConfigColumnId = "35", IsEdit = 1, IsShow = 1 });
+        }
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-maintenance-json");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var generated = Path.Combine(directory, "generated");
+        try
+        {
+            new CSharpGenerator().Generate(metadata, generated, projectNamespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var catalog = (RelationMaintenanceCatalog)assembly
+                .GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
+                .GetProperty("Catalog")!.GetValue(null)!;
+            Assert.Contains("customer_notes", catalog.MixedSourceColumns[prefix + "_order"]);
+            Assert.Contains(prefix + "_party", catalog.MixedTargets);
+            Assert.Equal(intermediate, catalog.MixedTargets.Contains(prefix + "_group"));
+            var terminalService = intermediate ? "MtJsonCacheGroupService.g.cs" : "MtJsonCachePartyService.g.cs";
+            var terminal = await File.ReadAllTextAsync(Path.Combine(generated, "Services", terminalService));
+            var source = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtJsonCacheOrderService.g.cs"));
+            Assert.Contains("ProjectRelationMutationPropagator(session).AfterMutationAsync", terminal);
+            Assert.Contains("relationPatch.ContainsKey(\"customer_notes\")", source);
+        }
+        finally
+        {
+            await TestDirectoryCleanup.DeleteAsync(directory, boundary);
+        }
+    }
+
     /// <summary>两种多值控件、显式／自动和页级多个名称缓存均实际编译为可执行维护计划。</summary>
     [Theory][InlineData(false,false)][InlineData(false,true)][InlineData(true,false)][InlineData(true,true)]
     public async Task Generated_maintenance_plan_compiles_all_declared_and_automatic_names(bool checkbox,bool automatic)
