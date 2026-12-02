@@ -6,7 +6,10 @@ using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
 
-internal sealed record ListConfigurationTarget(TableMetadata Table, string NameField);
+internal sealed record ListConfigurationTarget(TableMetadata Table, ColumnMetadata Display, ColumnMetadata[] Columns)
+{
+    public string NameField => Display.ColumnName;
+}
 
 /// <summary>原下拉配置保存时核对目标字段与附加条件，复杂逻辑路径由生成器按实际发布页校验。</summary>
 internal static class ConfigurationListRules
@@ -34,7 +37,7 @@ internal static class ConfigurationListRules
         if (condition.Length > 0)
             await ConfigurationRelationConditions.RequireValidAsync(store, project, target,
                 ConfigurationPageQueryRules.QueryableColumns(target, columns), source, "下拉列表", condition, token, formScope);
-        return new(target, definition.NameField);
+        return new(target, display, columns);
     }
 
     /// <summary>级联层和全局名称副本可由可见来源控件加入页面，实际依赖继续由生成器证明。</summary>

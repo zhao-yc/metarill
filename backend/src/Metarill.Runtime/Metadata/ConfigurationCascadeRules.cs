@@ -155,32 +155,37 @@ internal static partial class ConfigurationCascadeRules
     {
         var project = long.Parse(owner.YzProjectId, CultureInfo.InvariantCulture);
         var missingLink = column.LinkConfigTableId.Length == 0;
-        BusinessRuleException Conflict() => Error("辅助下拉与级联层必须共用同一项目的主键、文本名称及候选页：" + column.ColumnName);
+        BusinessRuleException Conflict() => Error("辅助下拉与级联层必须共用同一项目的主键、名称及候选页：" + column.ColumnName);
 
         try
         {
             var list = await ConfigurationListRules.ValidateAsync(store, project, column, null, token);
-            if (list is null || list.Table.TableName != level.Table || list.NameField != level.NameField)
+            if (list is null || list.Table.TableName != level.Table || list.NameField != level.NameField ||
+                !list.Columns.Contains(list.Display))
                 throw Conflict();
             var target = list.Table;
+            var name = list.Display;
+            var joined = IsJoinColumn(name);
             var filters = new Dictionary<string, object?> { ["yz_project_id"] = project };
             var catalog = new MetadataCatalog
             {
                 YzProjectId = owner.YzProjectId,
                 ConfigTables = (await store.ReadForUpdateAsync("config_table", filters, token))
-                    .Select(MetadataRepository.DecodeRow<TableMetadata>).ToList()
+                    .Select(MetadataRepository.DecodeRow<TableMetadata>).ToList(),
+                // 联接名称的终点可能跨多表或仅通过页面定位。使用同项目的当前锁读交给共用证明。
+                ConfigColumns = joined
+                    ? (await store.ReadForUpdateAsync("config_column", filters, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList()
+                    : [..list.Columns]
             };
-            filters["config_table_id"] = long.Parse(target.Id, CultureInfo.InvariantCulture);
-            catalog.ConfigColumns = (await store.ReadForUpdateAsync("config_column", filters, token))
-                .Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList();
-            var name = catalog.ConfigColumns.SingleOrDefault(field => field.ColumnName == level.NameField);
-            if (name is null) throw Conflict();
-            var parent = catalog.ConfigColumns.SingleOrDefault(field => field.ColumnName == level.ParentField);
+            var parent = list.Columns.SingleOrDefault(field => field.ColumnName == level.ParentField);
             if (level.ParentField.Length > 0 && (parent is null || parent.IsVirtualColumn != 0 || IsJoinColumn(parent) ||
                 parent.LogicalType is not ("int64" or "string") || !MetadataStoragePolicy.ForTable(catalog, target).IsPhysical(parent)))
                 throw Conflict();
 
-            foreach (var tableId in new[] { target.Id, owner.Id }.Distinct(StringComparer.Ordinal))
+            if (joined)
+                catalog.ConfigPages = (await store.ReadForUpdateAsync("config_page", filters, token))
+                    .Select(MetadataRepository.DecodeRow<PageMetadata>).ToList();
+            else foreach (var tableId in new[] { target.Id, owner.Id }.Distinct(StringComparer.Ordinal))
             {
                 filters["config_table_id"] = long.Parse(tableId, CultureInfo.InvariantCulture);
                 catalog.ConfigPages.AddRange((await store.ReadForUpdateAsync("config_page", filters, token))

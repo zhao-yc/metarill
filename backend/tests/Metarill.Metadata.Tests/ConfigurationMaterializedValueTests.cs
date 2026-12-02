@@ -319,6 +319,63 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>原字段保存和页面覆盖共用实际字典，已存联接名称须按本项目上游字段证明。</summary>
+    [Theory]
+    [InlineData(0,"string",false)]
+    [InlineData(1,"decimal",true)]
+    public async Task Cascade_list_configuration_resolves_the_stored_label_source(int redundant,string kind,bool viaPage)
+    {
+        using var f=new Fixture();
+        AddCascadeRootDictionary(f);
+        f.Get("config_table",10)["is_rongyu"]=redundant;
+        f.Get("config_table",11)["is_rongyu"]=1;
+        var leaf=f.Get("config_column",20);
+        leaf["control_kind"]="CascadeTree";
+        leaf["control_detail"]="""{"levels":[{"table":"country","nameField":"lookup_caption"},{"table":"department","parentField":"country_id"}]}""";
+        var list=f.Get("config_column",21);
+        list["control_kind"]="";
+        list.Remove("control_detail");
+        var label=f.Get("config_column",62);
+        label["column_name"]="lookup_caption";
+        label["logical_type"]=kind;
+        label["is_join_column"]=1;
+        label["column_full_name"]="lookup.caption";
+        f.Add("config_table",Row(("id",12L),("yz_project_id",1L),("table_name","lookup"),("is_rongyu",0)));
+        f.Add("config_page",Row(("id",38L),("yz_project_id",1L),("config_table_id",12L)));
+        f.Add("config_column",Row(("id",63L),("yz_project_id",1L),("config_table_id",11L),("column_name","lookup_id"),
+            ("logical_type","int64"),("control_kind",viaPage?"SelectPage":"List"),
+            ("control_detail",viaPage?"""{"pageId":"38","nameField":"caption"}""":"""{"tableId":"12","nameField":"caption"}""")));
+        f.Add("config_column",Row(("id",64L),("yz_project_id",1L),("config_table_id",12L),("column_name","id"),
+            ("logical_type","int64"),("is_db_not_null",1)));
+        f.Add("config_column",Row(("id",65L),("yz_project_id",1L),("config_table_id",12L),("column_name","caption"),("logical_type",kind)));
+        var detail="""{"tableId":"11","pageId":"32","nameField":"lookup_caption"}""";
+        await Save("config_column",21,new() { ["control_kind"]="List",["control_detail"]=detail });
+        Assert.Equal(11L,f.Get("config_column",21)["link_config_table_id"]);
+        Assert.Equal(detail,f.Get("config_column",21)["control_detail"]);
+        const string overlay="""{"orderBy":"lookup_caption DESC"}""";
+        await Save("config_page_column",41,new() { ["control_detail"]=overlay });
+        Assert.Equal(overlay,f.Get("config_page_column",41)["control_detail"]);
+
+        var terminal=f.Get("config_column",65);
+        terminal["logical_type"]="bool";
+        var wrongType=f.Snapshot();
+        var error=await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",41,new() { ["control_detail"]="{}" }));
+        Assert.Contains("country_id",error.Message);
+        Assert.Equal(wrongType,f.Snapshot());
+        f.Get("config_column",65)["logical_type"]=kind;
+        f.Get("config_table",12)["yz_project_id"]=2L;
+        var foreignProject=f.Snapshot();
+        await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",41,new() { ["control_detail"]="{}" }));
+        Assert.Equal(foreignProject,f.Snapshot());
+
+        Task<bool> Save(string table,long id,Dictionary<string,object?> values)=>f.Session.InTransactionAsync(async()=>
+        {
+            Assert.Equal(1,await f.Store.UpdateAsync(table,id,values));
+            await f.Observer.BeforeCommitAsync(f.Context(table,id,values));
+            return true;
+        });
+    }
+
     /// <summary>中间层下拉可复用原字典，字典页必须同时开放名称和级联父键。</summary>
     [Theory]
     [InlineData(0)]
