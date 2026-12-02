@@ -55,7 +55,7 @@ internal static class CrossTableCacheProof
         return MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,name.ColumnName,parent,allowSelfTree:true);
     }
 
-    /// <summary>只冻结所选层自己的已发布页面。旧物理缓存目录仍允许不含业务页。</summary>
+    /// <summary>冻结实际层位的名称副本及筛选条件。旧普通物理名称仍允许不含业务页。</summary>
     internal static PageMetadata? StoredConditionPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,
         RelationCacheDefinition definition)
     {
@@ -69,10 +69,11 @@ internal static class CrossTableCacheProof
                 throw new InvalidOperationException("全局冗余筛选必须绑定该层实际候选页。");
             return page;
         }
-        if(!catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id&&
+        var storedLabel=CrossTableStorageColumns.IsStoredProjectLabel(catalog,target,value);
+        if(!storedLabel&&!catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id&&
             GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page).Count>0))return null;
         var published=NamePage(catalog,target,value,definition).Page;
-        return GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,published).Count>0?published:null;
+        return storedLabel||GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,published).Count>0?published:null;
     }
 
     /// <summary>完整检查固定链，返回所选层是否为物理字符串名称缓存；不读取业务库或接受SQL。</summary>
@@ -97,9 +98,13 @@ internal static class CrossTableCacheProof
             // 全局名称资格由本层实际发布页证明，避免对同一条联接提前执行无页面的证明。
             if(node.IsRongyu is not(0 or 1)||node.IsFunctionTable!=0||node.IsView!=0||name is null||name.ColumnName=="id"||
                 (name.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.LogicalType))||name.IsVirtualColumn!=0||
-                storage.IsPhysical(name)&&Enabled(name)&&!global||ExactDataManageValues.IsSensitiveField(name.ColumnName)||
+                ExactDataManageValues.IsSensitiveField(name.ColumnName)||
                 name.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList")
                 throw new InvalidOperationException("跨表名称缓存终点必须为已证明的单值标量。");
+            if(storage.IsPhysical(name)&&Enabled(name)&&!global&&
+                (!CrossTableStorageColumns.IsStoredProjectLabel(catalog,node,name)||
+                    CrossTableStorageColumns.DictionaryListPage(catalog,node,name,previous is null?"":Text(level,"parentField","")) is null))
+                throw new InvalidOperationException("项目内跨表联接名称要求唯一发布页及已存标量副本。");
             if(!storage.IsPhysical(name))
             {
                 if(node.IsRongyu!=0||storage.Kind(name)!=MetadataFieldStorage.Join)throw new InvalidOperationException("跨表派生名称只能来自R0固定单值路径。");

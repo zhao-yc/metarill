@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data.Queries;
@@ -125,6 +126,102 @@ public sealed class CrossTableProjectNameScopeTests
             }
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>原级联可显示目标字典的已存联接名称，并沿相同范围导入、导出及维护。</summary>
+    [Theory]
+    [InlineData(false,false,false)]
+    [InlineData(true,false,false)]
+    [InlineData(true,true,false)]
+    [InlineData(false,false,true)]
+    [InlineData(true,false,true)]
+    [InlineData(true,true,true)]
+    public async Task Cross_table_uses_published_project_cache_as_display_name(bool redundant,bool account,bool typed)
+    {
+        const string ns="Example.CrossStoredDisplay";
+        var catalog=StoredConditionCatalog(redundant,account);
+        // 固定下拉的上游明确使用非冗余字典；纯冗余旧下拉不会登记这个按页维护计划。
+        var upstream=catalog.ConfigTables.Single(item=>item.Id=="99");
+        upstream.IsRongyu=0;
+        var cachedTarget=catalog.ConfigTables.Single(item=>item.Id=="3");
+        var foreign=catalog.ConfigColumns.Single(item=>item.Id=="9905");
+        var stored=catalog.ConfigColumns.Single(item=>item.Id=="9906");
+        var dict=catalog.ConfigPages.Single(item=>item.Id=="301");
+        if(typed)
+        {
+            catalog.ConfigColumns.Add(new(){Id="9909",ConfigTableId="99",YzProjectId=catalog.YzProjectId,
+                ColumnName="reference_code",LogicalType="decimal"});
+            catalog.ConfigPageColumns.Add(new(){Id="9909909",ConfigPageId="990",ConfigColumnId="9909",
+                YzProjectId=catalog.YzProjectId,IsShow=1});
+            foreign.ControlDetail="""{"pageId":"990","tableId":"99","nameField":"reference_code"}""";
+            stored.ColumnName="company_reference_code";
+            stored.LogicalType="decimal";
+            stored.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.reference_code");
+            dict.WhereSql=dict.WhereSql.Replace("company_name='可见字典'","company_reference_code=12.34",StringComparison.Ordinal);
+        }
+        else if(!account)
+            dict.WhereSql=dict.WhereSql.Replace("company_name='可见字典'","name<>'停用地区'",StringComparison.Ordinal);
+        Assert.Equal("990",ProjectScopedSingleRelationTarget.Resolve(catalog,cachedTarget,foreign,upstream)?.Page.Id);
+        var control=catalog.ConfigColumns.Single(item=>item.Id=="25");
+        var detail=JsonNode.Parse(control.ControlDetail)!;
+        detail["levels"]!.AsArray()[0]!["nameField"]=stored.ColumnName;
+        control.ControlDetail=detail.ToJsonString();
+        var label=new PageColumnMetadata{Id="3019906",ConfigPageId="301",ConfigColumnId="9906",
+            YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1};
+        catalog.ConfigPageColumns.Add(label);
+        var model=GenerationModel.Create(catalog,ns);
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        var page=source.Pages.Single(item=>item.Source.Id=="201");
+        var column=source.Columns.Single(item=>item.Source.Id=="25");
+        var read=CrossTableReadCompilation.Resolve(model,source,page,column);
+        Assert.True(read.Definition is not null,read.Reason);
+        Assert.Equal(stored.ColumnName,read.Definition.Levels[0].Name.Source.ColumnName);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-project-cross-stored-display");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated=Path.Combine(root,"generated");
+            new CSharpGenerator().Generate(catalog,generated,ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var service=assembly.GetType(ns+".Generated.Services.NrCrossFullSourceService",true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            var code=await File.ReadAllTextAsync(Path.Combine(generated,"Services/NrCrossFullSourceService.g.cs"));
+            Assert.Contains(typed?"row.CompanyReferenceCode":"row.CompanyName",code);
+            Assert.Contains("CrossExcelFind201_25Async",code);
+            Assert.NotNull(service.GetMethod("Export201Async"));
+            if(redundant)
+            {
+                var bindings=RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model)).ToArray();
+                Assert.Contains(bindings,binding=>binding.Cache.Source.ColumnName=="country_name"&&binding.Value.Source.Id==stored.Id);
+                Assert.Contains(bindings,binding=>binding.Cache.Source.Id==stored.Id&&binding.Target.Source.Id=="99");
+                var maintenance=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(
+                    assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!.GetProperty("Catalog")!.GetValue(null));
+                Assert.Contains(stored.ColumnName,maintenance.MixedSourceColumns[read.Definition.Levels[0].Target.Source.TableName]);
+                if(!account&&!typed)
+                {
+                    var app=Path.Combine(root,"package");
+                    var package=new ApplicationPackager().Create(catalog,app,ns,NonRedundantApplicationFixture.Root());
+                    Assert.Equal(ApplicationPackageMode.FullApplication,package.Mode);
+                    foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(app,operation);
+                }
+            }
+            else
+            {
+                const BindingFlags instance=BindingFlags.Instance|BindingFlags.NonPublic;
+                var plan=Assert.IsType<NonRedundantReadPlan>(
+                    service.GetField("ReadPlan201",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null));
+                var sql=Assert.IsType<MySqlNonRedundantReadPlan>(typeof(NonRedundantReadPlan).GetProperty("MySql",instance)!.GetValue(plan));
+                var expression=Assert.IsType<string>(sql.GetType().GetMethod("Expression",instance)!.Invoke(sql,["country_name"]));
+                Assert.Contains(stored.ColumnName,expression);
+                Assert.DoesNotContain("stored_cross_company",Assert.IsType<string>(sql.GetType().GetProperty("From",instance)!.GetValue(sql)));
+            }
+            label.IsShow=label.IsEdit=0;
+            var hidden=GenerationModel.Create(catalog,ns);
+            Assert.NotEmpty(GenerationCapabilityAudit.Collect(hidden));
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
     }
 
     /// <summary>字典先维护目标自己的持久名称，外层级联再读取该字段。</summary>

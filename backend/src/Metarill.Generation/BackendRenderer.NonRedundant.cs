@@ -212,12 +212,15 @@ internal static partial class BackendRenderer
         }
         var recursiveCandidates=nestedTables.Count>0;
         // 派生叶名及规则私有投影都要保留实际树页，宿主静态初始化才能重新证明范围。
-        var selfTreeNamePages=model.Tables.SelectMany(table=>table.Pages.SelectMany(page=>
+        var cascadeNamePages=model.Tables.SelectMany(table=>table.Pages.SelectMany(page=>
                 NonRedundantReadCompilation.SelfTreeNameQueries(model,table,page,RuleSelfTreeFields(table,RuleRecordFields(model,table,page)))))
             .Concat(selfTrees.Where(tree=>tree.Target.IsGlobal||tree.DerivedName))
             .Concat(model.Tables.Where(table=>table.IsGlobal&&table.Source.IsRongyu==0)
                 .SelectMany(table=>table.Pages.SelectMany(page=>CascadeTreeReadCompilation.ForService(model,table,page))))
             .Select(tree=>tree.TargetPage.Source.Id).ToHashSet(StringComparer.Ordinal);
+        // 级联显示已存联接列时，精简读取目录也须保留该层真实字典页及名称可见性。
+        cascadeNamePages.UnionWith(candidateLevels.Where(level=>CrossTableStorageColumns.IsStoredProjectLabel(
+                model.Catalog,level.Target.Source,level.Name.Source)).Select(level=>level.Page.Source.Id));
         // 精确复选的实际目标可能仅由来源页覆盖声明，宿主重建父计划时须保留该契约。
         var functionCheckboxProofFields=functionCheckboxBindings.Where(binding=>binding.Checkbox.GlobalParentPage is {} targetPage&&
             Metarill.Data.Queries.NonRedundantReads.IsProjectExactCheckboxGlobalParent(
@@ -226,7 +229,7 @@ internal static partial class BackendRenderer
         var exactListParents=model.Tables.SelectMany(table=>table.Pages.Select(page=>(Source:page.Source.Id,
             Plan:Metarill.Data.Queries.NonRedundantReads.CompileExactGlobalListParent(model.Catalog,table.Source.Id,page.Source.Id))))
             .Where(entry=>entry.Plan is not null).ToDictionary(entry=>entry.Source,entry=>entry.Plan!.PageId,StringComparer.Ordinal);
-        var metadata=JsonSerializer.Serialize(GenerationMetadataPublisher.ForRelations(model.Catalog,accountPages,selfTreeNamePages,nestedTables,
+        var metadata=JsonSerializer.Serialize(GenerationMetadataPublisher.ForRelations(model.Catalog,accountPages,cascadeNamePages,nestedTables,
             cacheProofFields:functionCheckboxProofFields,staticMultiPages:staticMultiPages,exactListParents:exactListParents),new JsonSerializerOptions(JsonSerializerDefaults.Web));
         var cross=model.Tables.Any(table=>table.Source.IsRongyu==0&&table.Pages.Any(page=>CrossTableWriteCompilation.ForService(model,table,page).Count>0));
         var helpers=cross?"    /// <summary>目标条件与页面一起冻结，静态初始化不读取后声明字段。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileCross(string tableId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[] bindings)=>Metarill.Data.Queries.NonRedundantReads.CompileWithCrossTables(Snapshot,tableId,outputs,bindings,dependencies,deferCascadeNames:true);\n    /// <summary>与统一物理结构共用稀疏选择编码器。</summary>\n    internal static Metarill.Core.Metadata.CrossTableSparseSelection CompileSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.CrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n":"";

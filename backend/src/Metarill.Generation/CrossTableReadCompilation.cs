@@ -54,9 +54,10 @@ internal static class CrossTableReadCompilation
                     return Gap("名称必须为固定单值标量。");
                 var derived=!NonRedundantReadCompilation.Physical(model,target,name);
                 // 实时名称必须等到确定实际候选页再证明。这里只检查物理联接副本。
-                var globalName=!derived&&target.IsGlobal&&Metarill.Core.Metadata.GlobalPhysicalRelationValue.IsPublishedScalar(
-                    model.Catalog,Metarill.Core.Metadata.MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source);
-                if(!derived&&!Physical(name)&&!globalName)return Gap("物理联接名称仍需独立缓存证明。");
+                var storedName=!derived&&!Physical(name)&&(target.IsGlobal
+                    ?GlobalPhysicalRelationValue.IsPublishedScalar(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source)
+                    :CrossTableStorageColumns.IsStoredProjectLabel(model.Catalog,target.Source,name.Source));
+                if(!derived&&!Physical(name)&&!storedName)return Gap("物理联接名称仍需独立缓存证明。");
                 ColumnModel? parent=null;
                 if(result.Count==0&&!string.IsNullOrWhiteSpace(Text(entry,"parentField","")))Metarill.Core.Metadata.MetadataValidation.RequireIdentifier(Text(entry,"parentField",""));
                 if(result.Count>0)
@@ -76,7 +77,7 @@ internal static class CrossTableReadCompilation
                 var order = GenerationModel.ValidateOrderBy(Text(entry,"orderBy",name.Source.ColumnName+" asc"),target.Columns).ToList();
                 // 只允许本级目标已开放的固定单值联接，不能把任意派生字段当作物理排序。
                 var joinedOrder = order.Select(item => item.Column).Where(column => !Physical(column) &&
-                    !((derived || globalName) && column.Source.Id == name.Source.Id)).ToArray();
+                    !((derived || storedName) && column.Source.Id == name.Source.Id)).ToArray();
                 if (joinedOrder.Any(column => !CascadeTargetOrderCompilation.CanUseJoin(model, target, pages[0], column)))
                     return Gap("排序须为物理标量或本级开放的固定单值联接。");
                 if (!order.Any(item => item.Column.IsId)) order.Add((target.Columns.Single(column => column.IsId), false));
