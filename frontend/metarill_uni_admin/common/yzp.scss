@@ -624,6 +624,11 @@ uni-main {
 	box-sizing: border-box;
 }
 
+/* 页签已标识当前子表，仅隐藏页签内重复的区块标题。 */
+.detail-page .yzp-child-content > * > .list-page.main-page > .son-page-uni-section > .uni-section-header {
+	display: none;
+}
+
 /* 独立路由的标准 PC 详情页使用灰色画布，导航栏仍保持全宽。 */
 uni-page-body > .detail-page.ispc {
 	box-sizing: border-box;
