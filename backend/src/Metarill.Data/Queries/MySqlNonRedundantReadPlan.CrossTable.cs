@@ -74,7 +74,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         var proof=new Builder(catalog,target.Id,matching:!global,deferCascadeNames:selfTreeFields.Count>0){CrossNameSourcePage=page}.Compile([display.ColumnName],[]);if(proof.Types[display.ColumnName]!=display.LogicalType||proof.MultiProjections.Count>0||proof.Crosses.Count>0||!proof.Origins.TryGetValue(display.ColumnName,out var terminal)||ExactDataManageValues.IsSensitiveField(terminal.Column))throw new NotSupportedException("跨表派生名称不能借数组、级联或凭据绕过固定终点证明。");
                     }
                     else if(!global&&!CrossPhysical(target,display)&&
-                        (!CrossTableStorageColumns.IsStoredProjectLabel(catalog,target,display)||
+                        (!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,display)||
                             CrossTableStorageColumns.DictionaryListPage(catalog,target,display,index==0?"":Value(entry,"parentField"))?.Id!=page.Id))
                         throw new NotSupportedException("冗余目标联接名称必须是实际级联页开放的物理副本。");
                     ColumnMetadata? parent=null;

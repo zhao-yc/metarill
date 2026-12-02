@@ -47,7 +47,8 @@ public static partial class MySqlNonRedundantReadCompiler
             name.Id==parent.Id||name.ColumnName=="id"||name.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.LogicalType)||
             name.IsVirtualColumn!=0||ExactDataManageValues.IsSensitiveField(name.ColumnName)||
             (storage.IsPhysical(name)?!GlobalPhysicalRelationValue.IsScalar(storage,target,name)&&
-                !GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,storage,target,name):
+                !GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,storage,target,name)&&
+                !ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,name):
                 storage.Kind(name)!=MetadataFieldStorage.Join||target.IsRongyu!=0))
             throw new NotSupportedException("多值名称的自树父键或标量叶名无效。");
         var (page,condition)=CascadeLabelPage(catalog,target,name.ColumnName,parent.ColumnName,allowSelfTree:true);
@@ -146,7 +147,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var alternate=proof.Key.ColumnName!="id";
             var derivedBusinessKey=alternate&&!storage[proof.Target.Id].IsPhysical(proof.Name);
             if(publishedPageId is not null&&(publishedPageId!=proof.Page.Id||
-                !SelfTreeCache.UsesWholePath(catalog,table,publishedPageId)&&!derivedBusinessKey))
+                !SelfTreeCache.UsesWholePath(catalog,table,publishedPageId,proof.Name.Id)&&!derivedBusinessKey))
                 throw new InvalidOperationException("自树缓存与实际固定目标页不一致。");
             ValidateTarget(proof.Target);
             cascadeLabelPages.Add(proof.Page.Id);

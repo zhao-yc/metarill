@@ -41,7 +41,15 @@ public static class SelfTreeCache
 
     /// <summary>全局来源和固定路径范围都要逐层检查祖先。</summary>
     public static bool UsesWholePath(MetadataCatalog catalog,TableMetadata source,string? pageId)=>
-        pageId is not null&&(GlobalCrossTableTarget.Declared(source)||HasScopedPage(catalog,pageId)||HasStoredScope(catalog,pageId));
+        UsesWholePath(catalog,source,pageId,null);
+
+    /// <summary>已存联接名称按实际树页回填，每个祖先继续受同一范围约束。</summary>
+    public static bool UsesWholePath(MetadataCatalog catalog,TableMetadata source,string? pageId,string? valueColumnId)=>
+        pageId is not null&&(GlobalCrossTableTarget.Declared(source)||HasScopedPage(catalog,pageId)||HasStoredScope(catalog,pageId)||
+            valueColumnId is not null&&catalog.ConfigPages.SingleOrDefault(page=>page.Id==pageId) is {} published&&
+            catalog.ConfigColumns.SingleOrDefault(column=>column.Id==valueColumnId&&column.ConfigTableId==published.ConfigTableId) is {} value&&
+            ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,
+                catalog.ConfigTables.Single(table=>table.Id==published.ConfigTableId),value));
 
     /// <summary>核对已发布页和物理归属；维护从来源行确定目标范围。</summary>
     public static RelationCacheDefinition Compile(MetadataCatalog catalog,string sourceTableId,string controlId,string? publishedPageId)
@@ -54,7 +62,8 @@ public static class SelfTreeCache
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(c=>c.ConfigTableId==target.Id));var storage=MetadataStoragePolicy.ForTable(catalog,target);var value=columns.Single(c=>c.ColumnName==Text(tree,"nameField","name"));var parent=columns.Single(c=>c.ColumnName==Text(tree,"parentField",""));
         var derived=!storage.IsPhysical(value);
         var typedCache=GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,storage,target,value);
-        if(value.Id==parent.Id||value.ColumnName=="id"||value.LogicalType!="string"&&!MultiValueLabel.IsTyped(value.LogicalType)||(!derived&&!typedCache&&!Scalar(storage,value))||derived&&(target.IsRongyu!=0||value.IsVirtualColumn!=0||storage.Kind(value)!=MetadataFieldStorage.Join)||parent.LogicalType is not("string" or "int64")||!Scalar(storage,parent)||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id"||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id)throw Invalid();
+        var storedName=ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,value);
+        if(value.Id==parent.Id||value.ColumnName=="id"||value.LogicalType!="string"&&!MultiValueLabel.IsTyped(value.LogicalType)||(!derived&&!typedCache&&!storedName&&!Scalar(storage,value))||derived&&(target.IsRongyu!=0||value.IsVirtualColumn!=0||storage.Kind(value)!=MetadataFieldStorage.Join)||parent.LogicalType is not("string" or "int64")||!Scalar(storage,parent)||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id"||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id)throw Invalid();
         // 派生叶子须由同一匹配编译器证明，缓存一律使用原名称文本。
         var global=GlobalCrossTableTarget.Declared(target);
         var globalSource=GlobalCrossTableTarget.Declared(source);
@@ -81,17 +90,17 @@ public static class SelfTreeCache
                 _=MySqlPublishedRelationCondition.Compile(catalog,target,page,projectParent:!global);
             }
         }
-        if(global||scoped||stored||globalSource||derived&&publishedPageId is not null)
+        if(global||scoped||stored||storedName||globalSource||derived&&publishedPageId is not null)
         {
             var page=catalog.ConfigPages.SingleOrDefault(p=>p.Id==publishedPageId&&p.ConfigTableId==target.Id)??throw Invalid();
             if(source.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
                 !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))throw Invalid();
-            if(scoped||stored||globalSource||derived&&!global)
+            if(scoped||stored||storedName||globalSource||derived&&!global)
             {
                 var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true);
                 if(selected.Page.Id!=page.Id)throw Invalid();
                 // 维护不能用发起者的账号代替记录所属账号，物理范围也要验证来源行归属。
-                if(!scoped&&(stored||globalSource)&&selected.Condition?.Variables.Count>0)
+                if(!scoped&&(stored||storedName||globalSource)&&selected.Condition?.Variables.Count>0)
                     _=AccountScopedCrossCache.Compile(catalog,source,target,page,globalTreeSource:globalSource,allowStoredPageCaches:stored);
             }
             if(scoped)

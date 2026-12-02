@@ -214,12 +214,13 @@ internal static partial class BackendRenderer
         // 派生叶名及规则私有投影都要保留实际树页，宿主静态初始化才能重新证明范围。
         var cascadeNamePages=model.Tables.SelectMany(table=>table.Pages.SelectMany(page=>
                 NonRedundantReadCompilation.SelfTreeNameQueries(model,table,page,RuleSelfTreeFields(table,RuleRecordFields(model,table,page)))))
-            .Concat(selfTrees.Where(tree=>tree.Target.IsGlobal||tree.DerivedName))
+            .Concat(selfTrees.Where(tree=>tree.Target.IsGlobal||tree.DerivedName||
+                ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,tree.Target.Source,tree.Name.Source)))
             .Concat(model.Tables.Where(table=>table.IsGlobal&&table.Source.IsRongyu==0)
                 .SelectMany(table=>table.Pages.SelectMany(page=>CascadeTreeReadCompilation.ForService(model,table,page))))
             .Select(tree=>tree.TargetPage.Source.Id).ToHashSet(StringComparer.Ordinal);
         // 级联显示已存联接列时，精简读取目录也须保留该层真实字典页及名称可见性。
-        cascadeNamePages.UnionWith(candidateLevels.Where(level=>CrossTableStorageColumns.IsStoredProjectLabel(
+        cascadeNamePages.UnionWith(candidateLevels.Where(level=>ProjectScopedSingleRelationTarget.IsStoredProjectLabel(
                 model.Catalog,level.Target.Source,level.Name.Source)).Select(level=>level.Page.Source.Id));
         // 精确复选的实际目标可能仅由来源页覆盖声明，宿主重建父计划时须保留该契约。
         var functionCheckboxProofFields=functionCheckboxBindings.Where(binding=>binding.Checkbox.GlobalParentPage is {} targetPage&&

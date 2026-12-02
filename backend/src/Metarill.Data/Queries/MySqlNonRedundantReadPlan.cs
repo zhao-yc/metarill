@@ -567,7 +567,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         (CrossTableCacheProof.UsesProjectBoundSource(catalog,root,binding)||
                             DerivedMultipleCacheProof.IsStoredGlobalSource(catalog,root,binding))))continue;
                     var tree=refreshMultiples.SingleOrDefault(binding=>binding.CacheColumnId==field.Id&&
-                        SelfTreeCache.UsesWholePath(catalog,root,binding.SelfTreePageId));
+                        SelfTreeCache.UsesWholePath(catalog,root,binding.SelfTreePageId,binding.ValueColumnId));
                     if(tree is null)
                     {
                         var proof=GlobalCachedRelationSource.RequireCache(catalog,root,field);
@@ -703,7 +703,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     var foreign=columns[table.Id].Values.Single(item=>item.Id==refresh.ForeignColumnId);var target=tables[refresh.TargetTableId];var value=columns[target.Id].Values.Single(item=>item.Id==refresh.ValueColumnId);
                     if(refresh.Multiple)return MultiDisplay(table,alias,foreign,value.ColumnName,refresh.CheckboxTargetPageId,refresh.CheckboxSourceParentId);
                     if(refresh.ScopedSinglePageId is not null)return ScopedSingleCacheValue(table,alias,foreign,target,value,refresh);
-                    if(SelfTreeCache.UsesWholePath(catalog,table,refresh.SelfTreePageId)||
+                    if(SelfTreeCache.UsesWholePath(catalog,table,refresh.SelfTreePageId,refresh.ValueColumnId)||
                         refresh.SelfTreePageId is not null&&CascadeTreeStorageColumns.DeclaresAlternateNodeKey(foreign)&&
                         !storage[target.Id].IsPhysical(value))
                         return (SelfTreeLabelExpression(table,alias,foreign,column!,refresh.SelfTreePageId),"string");

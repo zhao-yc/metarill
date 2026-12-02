@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data;
@@ -148,6 +149,109 @@ public sealed class StoredConditionSelfTreeTests
         var model = GenerationModel.Create(catalog, "Example.RejectedTreeScope");
         var source = model.Tables.Single(table => table.Source.Id == "2");
         Assert.NotNull(RedundantSelfTreeSubset.Reason(model, source, Assert.Single(source.Pages)));
+    }
+
+    /// <summary>原自树节点可显示同项目已存名称，生成宿主重建实际候选范围及维护。</summary>
+    [Theory]
+    [InlineData(false,false,false)]
+    [InlineData(false,true,true)]
+    [InlineData(true,false,false)]
+    [InlineData(true,true,true)]
+    public async Task Frozen_tree_displays_the_published_project_cache(bool redundant,bool account,bool typed)
+    {
+        const string ns="Example.StoredTreeName";
+        var catalog=Catalog(global:false,account);
+        var source=catalog.ConfigTables.Single(item=>item.Id=="2");
+        var target=catalog.ConfigTables.Single(item=>item.Id=="3");
+        var upstream=catalog.ConfigTables.Single(item=>item.Id=="4");
+        source.IsRongyu=redundant?1:0;
+        upstream.IsRongyu=0;
+        var upstreamPage=catalog.ConfigPages.Single(item=>item.Id=="401");
+        upstreamPage.WhereSql+=" AND name<>''";
+        catalog.ConfigPageColumns.Single(item=>item.Id=="4001").IsShow=1;
+        var stored=catalog.ConfigColumns.Single(item=>item.Id=="39");
+        var foreign=catalog.ConfigColumns.Single(item=>item.Id=="38");
+        var targetPage=catalog.ConfigPages.Single(item=>item.Id=="301");
+        if(typed)
+        {
+            catalog.ConfigColumns.Add(new(){Id="45",ConfigTableId="4",YzProjectId=catalog.YzProjectId,
+                ColumnName="reference_code",LogicalType="decimal"});
+            catalog.ConfigPageColumns.Add(new(){Id="40145",ConfigPageId="401",ConfigColumnId="45",
+                YzProjectId=catalog.YzProjectId,IsShow=1});
+            foreign.ControlDetail="""{"pageId":"401","tableId":"4","nameField":"reference_code"}""";
+            stored.ColumnName="company_reference_code";
+            stored.LogicalType="decimal";
+            stored.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.reference_code");
+            targetPage.WhereSql=targetPage.WhereSql.Replace("company_name LIKE '可见%'","company_reference_code>=12.34",StringComparison.Ordinal);
+        }
+        else
+            targetPage.WhereSql=targetPage.WhereSql.Replace("company_name LIKE '可见%'","status=1",StringComparison.Ordinal);
+        Assert.Equal("401",ProjectScopedSingleRelationTarget.Resolve(catalog,target,foreign,upstream)?.Page.Id);
+        var display=new PageColumnMetadata{Id="30139",ConfigPageId="301",ConfigColumnId=stored.Id,
+            YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1};
+        catalog.ConfigPageColumns.Add(display);
+        var control=catalog.ConfigColumns.Single(item=>item.Id=="25");
+        var detail=JsonNode.Parse(control.ControlDetail)!;
+        detail["selfTree"]!["nameField"]=stored.ColumnName;
+        control.ControlDetail=detail.ToJsonString();
+        var sourcePage=catalog.ConfigPages.Single(item=>item.Id=="201");
+        if(!redundant)sourcePage.WhereSql+=" AND tree_name LIKE '12%'";
+
+        var model=GenerationModel.Create(catalog,ns);
+        var table=model.Tables.Single(item=>item.Source.Id==source.Id);
+        var page=Assert.Single(table.Pages);
+        var column=table.Columns.Single(item=>item.Source.Id==control.Id);
+        var read=CascadeTreeReadCompilation.Resolve(model,table,page,column);
+        Assert.True(read.Definition is not null,read.Reason);
+        Assert.Equal(stored.Id,read.Definition.Name.Source.Id);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-project-tree-stored-name");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,output,ns);
+            var code=await File.ReadAllTextAsync(Path.Combine(output,"Services/StoredScopeTreeSourceService.g.cs"));
+            Assert.Contains(typed?"row.CompanyReferenceCode":"row.CompanyName",code);
+            Assert.Contains("CascadeOptions201_25Async",code);
+            Assert.Contains("CascadePath201_25Async",code);
+            Assert.Contains("ImportCascade201_25Async",code);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service=assembly.GetType(ns+".Generated.Services.StoredScopeTreeSourceService",true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            Assert.NotNull(service.GetMethod("Export201Async"));
+            if(redundant)
+            {
+                var maintain=Assert.IsType<RelationMaintenanceCatalog>(assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!
+                    .GetProperty("Catalog")!.GetValue(null));
+                Assert.Contains(stored.ColumnName,maintain.MixedSourceColumns["stored_scope_tree_tree"]);
+                Assert.Contains("tree_name",maintain.MixedSourceColumns["stored_scope_tree_source"]);
+                const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(
+                    maintain.GetType().GetProperty("Plans",flags)!.GetValue(maintain));
+                var plan=plans["2"]!;
+                Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                var readPlan=Assert.IsType<MySqlNonRedundantReadPlan>(plan.GetType().GetProperty("Read")!.GetValue(plan));
+                var sql=Assert.IsType<string>(readPlan.GetType().GetMethod("Expression",flags)!.Invoke(readPlan,["tree_name"]));
+                Assert.Contains("WITH RECURSIVE",sql);
+                Assert.Contains(".`"+stored.ColumnName+"`",sql);
+                Assert.Equal(account,sql.Contains("b.`store_id`",StringComparison.Ordinal));
+                if(!account)
+                {
+                    var package=Path.Combine(directory,"package");
+                    new ApplicationPackager().Create(catalog,package,ns,NonRedundantApplicationFixture.Root());
+                    foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(package,operation);
+                }
+            }
+            display.IsShow=display.IsEdit=0;
+            IReadOnlyList<GenerationCapabilityGap>? gaps=null;
+            var rejection=Record.Exception(()=>
+                gaps=GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog,ns)));
+            if(rejection is null)Assert.NotEmpty(gaps!);
+            else Assert.IsType<InvalidOperationException>(rejection);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
     private static MetadataCatalog Catalog(bool global, bool account)

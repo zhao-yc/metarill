@@ -72,9 +72,10 @@ internal static class CascadeTreeReadCompilation
             bool Physical(ColumnModel column)=>NonRedundantReadCompilation.Physical(model,target,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")&&!column.IsJsonArray&&!ManagerCredentialCompilation.IsCredential(target,column);
             if(name is null || parent is null || name.Source.Id==parent.Source.Id || name.IsJsonArray || name.Source.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.Source.LogicalType) || parent.Type is not("string?" or "long?") || !Physical(parent)||parent.IsSystem)return Gap("名称/父字段必须为非凭据物理标量，父字段为字符串或int64。");
             var derived=!NonRedundantReadCompilation.Physical(model,target,name);
-            var typedCache=Metarill.Core.Metadata.GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,
-                Metarill.Core.Metadata.MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source);
-            if(!derived&&!typedCache&&!Physical(name))return Gap("物理Join名称仍需独立缓存证明。");
+            var storedName=!derived&&!Physical(name)&&(target.IsGlobal
+                ?GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source)
+                :ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,target.Source,name.Source));
+            if(!derived&&!storedName&&!Physical(name))return Gap("物理Join名称仍需独立缓存证明。");
             if(!string.IsNullOrWhiteSpace(parent.Source.LinkConfigTableId)&&parent.Source.LinkConfigTableId!=target.Source.Id)return Gap("父字段未指向自身。");
             if(table.IsGlobal&&table.Source.IsRongyu==0)
             {
@@ -109,7 +110,7 @@ internal static class CascadeTreeReadCompilation
             var ordering=GenerationModel.ValidateOrderBy(Text(tree,"orderBy",name.Source.ColumnName+" asc"),target.Columns).ToList();
             // 独立联接排序只使用目标页已开放的单值列。排序依赖留在固定读取计划内。
             var joinedOrder = ordering.Select(item => item.Column).Where(column => !Physical(column) &&
-                !((derived || typedCache) && column.Source.Id == name.Source.Id)).ToArray();
+                !((derived || storedName) && column.Source.Id == name.Source.Id)).ToArray();
             if (joinedOrder.Any(column => !CascadeTargetOrderCompilation.CanUseJoin(model, target, targetPage, column)))
                 return Gap("排序字段须为物理标量或目标页已开放的固定单值联接。");
             if(!ordering.Any(item=>item.Column.IsId))ordering.Add((target.Columns.Single(column=>column.IsId),false));

@@ -69,7 +69,7 @@ internal static class CrossTableCacheProof
                 throw new InvalidOperationException("全局冗余筛选必须绑定该层实际候选页。");
             return page;
         }
-        var storedLabel=CrossTableStorageColumns.IsStoredProjectLabel(catalog,target,value);
+        var storedLabel=ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,value);
         if(!storedLabel&&!catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id&&
             GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page).Count>0))return null;
         var published=NamePage(catalog,target,value,definition).Page;
@@ -102,7 +102,7 @@ internal static class CrossTableCacheProof
                 name.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList")
                 throw new InvalidOperationException("跨表名称缓存终点必须为已证明的单值标量。");
             if(storage.IsPhysical(name)&&Enabled(name)&&!global&&
-                (!CrossTableStorageColumns.IsStoredProjectLabel(catalog,node,name)||
+                (!ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,node,name)||
                     CrossTableStorageColumns.DictionaryListPage(catalog,node,name,previous is null?"":Text(level,"parentField","")) is null))
                 throw new InvalidOperationException("项目内跨表联接名称要求唯一发布页及已存标量副本。");
             if(!storage.IsPhysical(name))

@@ -56,7 +56,7 @@ internal static class CrossTableReadCompilation
                 // 实时名称必须等到确定实际候选页再证明。这里只检查物理联接副本。
                 var storedName=!derived&&!Physical(name)&&(target.IsGlobal
                     ?GlobalPhysicalRelationValue.IsPublishedScalar(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,name.Source)
-                    :CrossTableStorageColumns.IsStoredProjectLabel(model.Catalog,target.Source,name.Source));
+                    :ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,target.Source,name.Source));
                 if(!derived&&!Physical(name)&&!storedName)return Gap("物理联接名称仍需独立缓存证明。");
                 ColumnModel? parent=null;
                 if(result.Count==0&&!string.IsNullOrWhiteSpace(Text(entry,"parentField","")))Metarill.Core.Metadata.MetadataValidation.RequireIdentifier(Text(entry,"parentField",""));

@@ -17,13 +17,6 @@ public static class CrossTableStorageColumns
     public static bool IsScalarAuxiliary(ColumnMetadata column)=>
         IsPlainAuxiliary(column)||column.ControlKind=="List"&&!string.IsNullOrWhiteSpace(column.LinkConfigTableId);
 
-    /// <summary>冗余字典允许显示真实单值副本，联接终点仍须证明属于同一项目且不是凭据。</summary>
-    public static bool IsStoredProjectLabel(MetadataCatalog catalog,TableMetadata target,ColumnMetadata label)=>
-        label.ControlKind is ("" or "Text" or "TextArea")&&
-        (label.LogicalType=="string"||MultiValueLabel.IsTyped(label.LogicalType))&&
-        ProjectScopedSingleRelationTarget.IsStoredConditionCache(catalog,target,label)&&
-        MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(label);
-
     /// <summary>查找层级使用的唯一可读字典页。中间层还须开放实际父键。</summary>
     public static PageMetadata? DictionaryListPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name,string parentField)
     {

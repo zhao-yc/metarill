@@ -52,7 +52,7 @@ public static class DerivedCrossTableCaches
                 source.IsView!=0||source.IsFunctionTable!=0||target.IsView!=0||target.IsFunctionTable!=0)
                 throw new InvalidOperationException("派生级联缓存要求已发布的R1来源和固定单值目标。");
             var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);var targetStorage=MetadataStoragePolicy.ForTable(catalog,target);var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(c=>c.ConfigTableId==source.Id));var foreign=columns.SingleOrDefault(c=>c.Id==d.ForeignColumnId);var cache=columns.SingleOrDefault(c=>c.Id==d.CacheColumnId);var value=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(c=>c.ConfigTableId==target.Id)).SingleOrDefault(c=>c.Id==d.ValueColumnId);
-            var scopedTree=SelfTreeCache.UsesWholePath(catalog,source,d.SelfTreePageId);
+            var scopedTree=SelfTreeCache.UsesWholePath(catalog,source,d.SelfTreePageId,d.ValueColumnId);
             var multiPage=d.Multiple&&foreign is not null
                 ?Metarill.Data.Queries.MySqlNonRedundantReadCompiler.MultiTargetLogicalPage(catalog,target,foreign):null;
             var scopedMultiple=projectForm||multiPage is not null;
@@ -97,7 +97,8 @@ public static class DerivedCrossTableCaches
                 multiPage is not null&&(target.IsRongyu==0||CrossTableStorageColumns.DeclaresStoredTextParent(catalog,target,multiPage)))
                 _=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[cache.ColumnName],[d]);
             // 固定路径条件的归属要在整条 SQL 中证明，候选单独通过不足以发布副本。
-            if(self&&(SelfTreeCache.HasSelfTreeScopedPage(catalog,d.SelfTreePageId)||SelfTreeCache.HasStoredScope(catalog,d.SelfTreePageId)))
+            if(self&&(SelfTreeCache.HasSelfTreeScopedPage(catalog,d.SelfTreePageId)||SelfTreeCache.HasStoredScope(catalog,d.SelfTreePageId)||
+                d.SelfTreePageId is not null&&ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,value)))
                 _=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[cache.ColumnName],[d]);
             if(Enabled(cache)){var stem=foreign.ColumnName[..(foreign.ColumnName.Length-(d.Multiple?4:3))];var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();if(!(self&&path.Length==0)&&path!=stem+"."+value.ColumnName&&path!=foreign.ColumnName+"."+value.ColumnName)throw new InvalidOperationException("派生级联缓存路径与固定定义不一致。");}
         }

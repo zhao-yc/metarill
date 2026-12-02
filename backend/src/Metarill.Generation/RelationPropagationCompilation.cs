@@ -101,7 +101,7 @@ internal static class RelationPropagationCompilation
     /// <summary>以逻辑存储计划判断，不把R0表的真实物理名称误作派生。</summary>
     private static bool Derived(GenerationModel model,RelationPropagationBinding binding)=>
         binding.CrossTableAccountPageId is not null||binding.CrossTableRecursivePageId is not null||binding.ScopedSinglePageId is not null||binding.CheckboxSourceParentId is not null||
-        SelfTreeCache.UsesWholePath(model.Catalog,binding.Source.Source,binding.SelfTreePageId)||
+        SelfTreeCache.UsesWholePath(model.Catalog,binding.Source.Source,binding.SelfTreePageId,binding.Value.Source.Id)||
         binding.CheckboxTargetPageId is {} checkboxPage&&model.Catalog.ConfigPages.SingleOrDefault(page=>page.Id==checkboxPage) is {} published&&
             DatabaseCheckboxDefinition.Parse(binding.Foreign.Source.ControlDetail)
                 .AdditionalPhysicalFormConditions(model.Catalog,binding.Target.Source,published) is not null||
@@ -331,7 +331,7 @@ internal static class RelationPropagationCompilation
         }
         var roots=model.Tables.SelectMany(table=>table.Pages.Where(page=>recursive.Contains(page.Source.Id)).Select(page=>(table,page)));
         var treePages=definitions.Where(item=>item.SelfTreePageId is not null&&SelfTreeCache.UsesWholePath(model.Catalog,
-            model.Catalog.ConfigTables.Single(table=>table.Id==item.SourceTableId),item.SelfTreePageId)).Select(item=>item.SelfTreePageId!);
+            model.Catalog.ConfigTables.Single(table=>table.Id==item.SourceTableId),item.SelfTreePageId,item.ValueColumnId)).Select(item=>item.SelfTreePageId!);
         // 维护目录保留来源页的选择控件覆盖，重新验证副本的固定实际目标。
         var scopedTables=PublishedRecursiveTables(model,roots).ToHashSet(StringComparer.Ordinal);
         var scalarReferences=DerivedCrossTableCaches.ScopedSingleReferencedTables(model.Catalog,definitions);

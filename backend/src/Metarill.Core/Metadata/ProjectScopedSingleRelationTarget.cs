@@ -200,6 +200,12 @@ public static class ProjectScopedSingleRelationTarget
     }
 
 
+    /// <summary>冗余字典允许显示真实单值副本，联接终点仍须证明属于同一项目且不是凭据。</summary>
+    public static bool IsStoredProjectLabel(MetadataCatalog catalog,TableMetadata target,ColumnMetadata label)=>
+        label.ControlKind is ("" or "Text" or "TextArea")&&
+        (label.LogicalType=="string"||MultiValueLabel.IsTyped(label.LogicalType))&&
+        IsStoredConditionCache(catalog,target,label)&&MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(label);
+
     /// <summary>原冗余字典条件读取持久副本。沿声明的单值路径证明终点，避免凭据被联接别名掩盖。</summary>
     public static bool IsStoredConditionCache(MetadataCatalog catalog,TableMetadata target,ColumnMetadata column)
     {
