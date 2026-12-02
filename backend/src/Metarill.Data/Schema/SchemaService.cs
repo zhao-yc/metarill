@@ -170,6 +170,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
     private async Task<DatabaseSchema> ReadSchemaAsync(DbConnection connection, IReadOnlyList<string> managedTables, CancellationToken token, DbTransaction? transaction = null)
     {
         var tables = new List<TableSchema>();
+        string? sqlMode = null;
         foreach (var name in managedTables.OrderBy(n => n, StringComparer.Ordinal))
         {
             MetadataValidation.RequireIdentifier(name);
@@ -182,6 +183,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             if (!string.Equals(engine, "InnoDB", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("受管辖表必须使用 InnoDB，以保证业务事务。");
             var columns = new List<ColumnSchema>();
             var binaryDefaults = new HashSet<string>(StringComparer.Ordinal);
+            var hasAutoIncrement = false;
             await using (var command = session.Provider.CreateCommand(connection))
             {
                 command.Transaction = transaction;
@@ -195,6 +197,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                     var rawDefault = reader.IsDBNull(4) ? null : Convert.ToString(reader.GetValue(4), CultureInfo.InvariantCulture);
                     var defaultSql = rawDefault is null ? null : logicalString ? MySqlTextDefault.Format(rawDefault) : rawDefault;
                     var extra=reader.GetString(5);var generated=!string.IsNullOrWhiteSpace(extra);
+                    hasAutoIncrement |= extra.Contains("auto_increment", StringComparison.OrdinalIgnoreCase);
                     // DEFAULT_GENERATED 同时用于表达式默认值，只有可无损还原的文本常量允许受管修改。
                     if(type is "text" or "longtext"&&extra.Equals("DEFAULT_GENERATED",StringComparison.Ordinal)&&MySqlTextDefault.TryNormalize(rawDefault,out var normalized)){defaultSql=normalized;generated=false;}
                     // 仅固定审计时间的已证明CURRENT_TIMESTAMP默认可解除DEFAULT_GENERATED，未知EXTRA继续保护。
@@ -208,12 +211,25 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             if (columns.Any(column => column.StoreType == "point"))
                 await ReadPointReferencesAsync(connection, transaction, name, columns, token);
             var indexes = await ReadIndexesAsync(connection, transaction, name, token);
-            await using var ddlCommand = session.Provider.CreateCommand(connection);
-            ddlCommand.Transaction = transaction;
-            ddlCommand.CommandText = "SHOW CREATE TABLE " + MySqlSchemaPlanner.Quote(name);
-            await using var ddlReader = await ddlCommand.ExecuteReaderAsync(token);
-            if (!await ddlReader.ReadAsync(token)) throw new InvalidOperationException("结构反查期间表发生变化。");
-            var ddl = Regex.Replace(ddlReader.GetString(1), @"\bAUTO_INCREMENT=\d+\s*", "", RegexOptions.CultureInvariant);
+            string ddl;
+            await using (var ddlCommand = session.Provider.CreateCommand(connection))
+            {
+                ddlCommand.Transaction = transaction;
+                ddlCommand.CommandText = "SHOW CREATE TABLE " + MySqlSchemaPlanner.Quote(name);
+                await using var ddlReader = await ddlCommand.ExecuteReaderAsync(token);
+                if (!await ddlReader.ReadAsync(token)) throw new InvalidOperationException("结构反查期间表发生变化。");
+                ddl = ddlReader.GetString(1);
+            }
+            // 原表选项的当前序列值与结构无关，文本内容仍须留在快照和指纹中。
+            if (hasAutoIncrement && ddl.Contains(MySqlTableDefinition.AutoIncrementOption, StringComparison.Ordinal))
+            {
+                if (ddl.Contains('\\') && sqlMode is null)
+                {
+                    var value = await ScalarInTransactionAsync(connection, transaction, "SELECT @@SESSION.sql_mode", token);
+                    sqlMode = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+                }
+                ddl = MySqlTableDefinition.WithoutAutoIncrementCounter(ddl, sqlMode);
+            }
             for (var index = 0; index < columns.Count; index++)
             {
                 var column = columns[index];

@@ -19,6 +19,51 @@ public sealed class MySqlIntegrationFactAttribute : FactAttribute
 
 public sealed class MySqlIntegrationTests
 {
+    /// <summary>真实序列变化不使计划过期，但默认值、列注释和表注释不得被归一成相同文本。</summary>
+    [MySqlIntegrationFact]
+    public async Task Schema_snapshot_preserves_counter_text_and_ignores_only_the_sequence_position()
+    {
+        using var session = new DatabaseSession(ReadOptions());
+        var service = new SchemaService(session);
+        var table = "mt_test_counter_" + Guid.NewGuid().ToString("N");
+        var quoted = session.Provider.QuoteIdentifier(table);
+        await using var connection = session.Provider.CreateConnection(session.Options);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            CREATE TABLE {quoted} (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+              note VARCHAR(96) DEFAULT '默认值 AUTO_INCREMENT=25' COMMENT '字段注释 AUTO_INCREMENT=31',
+              path_hint VARCHAR(96) DEFAULT 'C:\\files\\')
+              ENGINE=InnoDB AUTO_INCREMENT=11 COMMENT='表注释 AUTO_INCREMENT=39'
+            """;
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            var first = (await service.InspectForImportAsync([table])).Snapshot;
+            var actual = Assert.Single(first.Schema.Tables);
+            var ddl = Assert.IsType<string>(actual.SnapshotDefinition);
+            Assert.Contains("DEFAULT '默认值 AUTO_INCREMENT=25'", ddl);
+            Assert.Contains("字段注释 AUTO_INCREMENT=31", ddl);
+            Assert.Contains("表注释 AUTO_INCREMENT=39", ddl);
+            Assert.DoesNotContain("ENGINE=InnoDB AUTO_INCREMENT=", ddl);
+            Assert.True(Assert.Single(actual.Columns, column => column.Name == "id").Generated);
+
+            command.CommandText = $"INSERT INTO {quoted} () VALUES ()";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            command.CommandText = $"SELECT id FROM {quoted}";
+            Assert.Equal(11L, await command.ExecuteScalarAsync());
+            var advanced = (await service.InspectForImportAsync([table])).Snapshot;
+            Assert.Equal(first.Fingerprint, advanced.Fingerprint);
+
+            command.CommandText = $"ALTER TABLE {quoted} COMMENT='表注释 AUTO_INCREMENT=40'";
+            await command.ExecuteNonQueryAsync();
+            var changed = (await service.InspectForImportAsync([table])).Snapshot;
+            Assert.Contains("表注释 AUTO_INCREMENT=40", Assert.Single(changed.Schema.Tables).SnapshotDefinition);
+            Assert.NotEqual(first.Fingerprint, changed.Fingerprint);
+        }
+        finally { await DropTemporaryAsync(session, table); }
+    }
+
     [MySqlIntegrationFact]
     public async Task Preview_apply_indexes_crud_and_transaction_rollback_are_real()
     {

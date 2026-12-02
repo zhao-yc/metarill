@@ -10,6 +10,22 @@ public sealed class SchemaImportDraftTests
     private static SchemaImportInspection Source(ColumnSchema column, IReadOnlyList<IndexSchema>? indexes = null, IReadOnlyList<SchemaImportIssue>? issues = null) =>
         new(new("mysql", new("schema_import_test", [new("source_record", [new("id", "bigint", false, true), column], Indexes: indexes)]), "fingerprint"), issues ?? []);
 
+    /// <summary>引用内的闭括号和伪自增选项都是定义正文，只忽略真正的表级计数。</summary>
+    [Theory]
+    [InlineData("", "note\\' ) ENGINE=InnoDB AUTO_INCREMENT=87")]
+    [InlineData("STRICT_TRANS_TABLES,NO_BACKSLASH_ESCAPES", "note\\'' ) ENGINE=InnoDB AUTO_INCREMENT=87")]
+    [InlineData("ANSI_QUOTES,NO_BACKSLASH_ESCAPES", "note'' ) ENGINE=InnoDB AUTO_INCREMENT=87")]
+    public void MySql_snapshot_normalizes_only_the_table_counter(string sqlMode, string defaultText)
+    {
+        var create = "CREATE TABLE \u0060source_record\u0060 (\n" +
+            "  \u0060id\u0060 bigint NOT NULL AUTO_INCREMENT,\n" +
+            "  \u0060AUTO_INCREMENT=99\u0060 varchar(100) DEFAULT '" + defaultText + "',\n" +
+            "  PRIMARY KEY (\u0060id\u0060)\n) ENGINE=InnoDB";
+        const string options = " DEFAULT CHARSET=utf8mb4 COMMENT='表注释 AUTO_INCREMENT=34'";
+        Assert.Equal(create + options, MySqlTableDefinition.WithoutAutoIncrementCounter(create + " AUTO_INCREMENT=18446744073709551615" + options, sqlMode));
+        Assert.Equal(create + options, MySqlTableDefinition.WithoutAutoIncrementCounter(create + options, sqlMode));
+    }
+
     /// <summary>每种已支持物理类型经过原正向编译器核验，不能只测试字符串类型映射表。</summary>
     [Theory]
     [InlineData("varchar(64)", "string", null)]
