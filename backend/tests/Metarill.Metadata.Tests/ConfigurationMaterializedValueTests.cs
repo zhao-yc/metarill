@@ -2995,25 +2995,63 @@ public sealed partial class ConfigurationMaterializedValueTests
         using var f = new Fixture();
         AddAccountScopedSelfTree(f, changesSource);
 
+        var save = SavePageCondition(f, mcp);
+        const string accountCondition = "store_id=@current_store_id";
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => changesSource ? save(30, "store_id=5") : save(32, accountCondition));
+        Assert.Contains("tree_id", error.Message);
+        Assert.Contains("账号归属", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 等值归属仍可照常维护，先给所有来源页绑定后也能为字典增加账号条件。
+        await save(30, "(`STORE_ID` = @CURRENT_STORE_ID)");
+        await save(32, accountCondition);
+        Assert.Equal(accountCondition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+    }
+
+    /// <summary>全局共享来源缺少物理项目时，字典页不能直接启用当前项目等值。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Self_tree_dictionary_project_scope_preserves_cache_ownership(bool mcp, bool sourceHasProject)
+    {
+        using var f = new Fixture();
+        AddAccountScopedSelfTree(f, account: false);
+        f.Get("config_table", 10)["scope_kind"] = "global";
+        f.Get("config_table", 11)["scope_kind"] = "global";
+        if (!sourceHasProject) f.Get("config_column", 25)["delete_no"] = DateTime.UnixEpoch;
+
+        var save = SavePageCondition(f, mcp);
+        const string projectCondition = "status=1 AND (`YZ_PROJECT_ID` = @CURRENT_YZ_PROJECT_ID)";
+        if (sourceHasProject)
+        {
+            await save(32, projectCondition);
+            Assert.Equal(projectCondition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+        }
+        else
+        {
+            var before = f.Snapshot();
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => save(32, projectCondition));
+            Assert.Contains("tree_id", error.Message);
+            Assert.Contains("项目归属", error.Message);
+            Assert.Equal(before, f.Snapshot());
+            await save(32, "status=2");
+            Assert.Equal("status=2", SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
+        }
+    }
+
+    /// <summary>通过原 Web 写入守卫或 MCP 工作台保存数据条件。</summary>
+    private static Func<long, string, Task> SavePageCondition(Fixture f, bool mcp)
+    {
         var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
             new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
         var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
         var pageMcp = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
         var actor = f.Authorization.RequireAdministrator();
         var configPage = f.Registry.Platform.ConfigPages.First(row => row.ConfigTableId == "6191173858623488").Id;
-        const string accountCondition = "store_id=@current_store_id";
-        var before = f.Snapshot();
-        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => changesSource ? Save(30, "store_id=5") : Save(32, accountCondition));
-        Assert.Contains("tree_id", error.Message);
-        Assert.Contains("账号归属", error.Message);
-        Assert.Equal(before, f.Snapshot());
-
-        // 等值归属仍可照常维护，先给所有来源页绑定后也能为字典增加账号条件。
-        await Save(30, "(`STORE_ID` = @CURRENT_STORE_ID)");
-        await Save(32, accountCondition);
-        Assert.Equal(accountCondition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
-
-        Task Save(long id, string condition) => mcp
+        return (id, condition) => mcp
             ? pageMcp.UpdateAsync(id.ToString(CultureInfo.InvariantCulture), JsonSerializer.SerializeToElement(new { whereSql = condition }), CancellationToken.None)
             : f.Session.InTransactionAsync(async () =>
             {

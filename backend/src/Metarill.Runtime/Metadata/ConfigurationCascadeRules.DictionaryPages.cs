@@ -12,7 +12,7 @@ namespace Metarill.Runtime.Metadata;
 
 internal static partial class ConfigurationCascadeRules
 {
-    /// <summary>保护唯一候选、原下拉共用条件和自树已发布的账号归属。</summary>
+    /// <summary>保护唯一候选、原下拉共用条件和自树已发布的项目与账号归属。</summary>
     internal static async Task RequireUnchangedDictionaryPageScopeAsync(SqlRowStore store, long project, long pageId,
         IReadOnlyDictionary<string, object?> original, IReadOnlyDictionary<string, object?> current, CancellationToken token)
     {
@@ -27,14 +27,21 @@ internal static partial class ConfigurationCascadeRules
         var after = SqlRowStore.Text(current, "where_sql");
         if (parent is null || before == after) return;
         var checkList = wasDictionary && isDictionary && !string.IsNullOrWhiteSpace(before);
-        var checkTree = HasAccountScope(before) || HasAccountScope(after);
+        var beforeVariables = ConditionVariables(before);
+        var afterVariables = ConditionVariables(after);
+        const string projectVariable = "current_yz_project_id";
+        // 共享树新增项目条件时，已有名称副本必须能从真实来源行确定项目归属。
+        var addsProjectScope = isDictionary && afterVariables.Contains(projectVariable, StringComparer.OrdinalIgnoreCase) &&
+            !beforeVariables.Contains(projectVariable, StringComparer.OrdinalIgnoreCase);
+        var checkTree = addsProjectScope || beforeVariables.Any(AccountConditionVariables.IsSupported) ||
+            afterVariables.Any(AccountConditionVariables.IsSupported);
         if (checkList || checkTree)
-            await RequirePublishedConditionsAsync(store, project, pageId, after, checkList, checkTree, token);
+            await RequirePublishedConditionsAsync(store, project, pageId, after, checkList, checkTree, addsProjectScope, token);
     }
 
     /// <summary>在配置写入前用同一锁读目录比较新旧发布证明。</summary>
     private static async Task RequirePublishedConditionsAsync(SqlRowStore store, long project, long pageId,
-        string condition, bool checkList, bool checkTree, CancellationToken token)
+        string condition, bool checkList, bool checkTree, bool addsProjectScope, CancellationToken token)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var row = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>(scope)
@@ -54,7 +61,7 @@ internal static partial class ConfigurationCascadeRules
         changedPage.WhereSql = condition;
         var updated = WithPages(previous, previous.ConfigPages.Select(page => page.Id == changedPage.Id ? changedPage : page));
         if (checkTree && TreeCacheConflicts(previous, updated, changedPage).FirstOrDefault() is { Cascade: { } field, Dictionary: var dictionary })
-            throw TreeCacheOwnershipError(field, dictionary);
+            throw TreeCacheOwnershipError(field, dictionary, addsProjectScope);
         if (lists.Count > 0)
             await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
                 (cascade, overlay) => Task.FromResult(Conflict(cascade, overlay)), token, requireActivePageOwner: true);
@@ -108,7 +115,7 @@ internal static partial class ConfigurationCascadeRules
         var original = previous.ConfigPages.FirstOrDefault(page => page.ConfigTableId == source.Id);
         if (original is null) return null;
         var conflicts = TreeCacheConflicts(previous, current, created, sourceOnly: true)
-            .Where(issue => HasAccountScope(issue.Dictionary.WhereSql)).ToArray();
+            .Where(issue => ConditionVariables(issue.Dictionary.WhereSql).Any(AccountConditionVariables.IsSupported)).ToArray();
         if (conflicts.Length == 0) return null;
         if (!fromTable) throw TreeCacheOwnershipError(conflicts[0].Cascade, conflicts[0].Dictionary);
 
@@ -153,10 +160,11 @@ internal static partial class ConfigurationCascadeRules
         ConfigIndexes = catalog.ConfigIndexes, ConfigIndexColumns = catalog.ConfigIndexColumns
     };
 
-    private static BusinessRuleException TreeCacheOwnershipError(ColumnMetadata field, PageMetadata dictionary) =>
-        new($"字段 {field.ColumnName} 正在使用自树候选页 {dictionary.Id} 的账号归属，请先调整来源页与字典页的数据条件。");
+    /// <summary>提示可以定位到受影响的来源字段和字典页。</summary>
+    private static BusinessRuleException TreeCacheOwnershipError(ColumnMetadata field, PageMetadata dictionary, bool addsProjectScope = false) =>
+        new($"字段 {field.ColumnName} 正在使用自树候选页 {dictionary.Id} 的{(addsProjectScope ? "项目归属或账号归属" : "账号归属")}，请先调整来源页与字典页的数据条件。");
 
-    /// <summary>修改来源或字典页后，检查已发布的自树缓存仍能从来源行取得真实账号归属。</summary>
+    /// <summary>修改来源或字典页后，检查已发布自树缓存仍能从来源行确定归属。</summary>
     private static IEnumerable<(ColumnMetadata Cascade, PageMetadata Dictionary)> TreeCacheConflicts(
         MetadataCatalog previous, MetadataCatalog updated, PageMetadata changedPage, bool sourceOnly = false)
     {
@@ -310,11 +318,11 @@ internal static partial class ConfigurationCascadeRules
     private static bool HasExactRange(IReadOnlyDictionary<string, object?> page) =>
         !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "exact_data_manage_match_field"));
 
-    /// <summary>只有真实账号变量才影响来源行归属，匹配到的普通文本不触发维护证明。</summary>
-    private static bool HasAccountScope(string condition)
+    /// <summary>解析实际条件变量，普通文本不触发归属检查；非法表达式由原数据条件校验报告。</summary>
+    private static IReadOnlyList<string> ConditionVariables(string condition)
     {
-        try { return FixedConditionPlan.ReadVariableReferences(condition).Any(AccountConditionVariables.IsSupported); }
-        catch (ArgumentException) { return false; }
+        try { return FixedConditionPlan.ReadVariableReferences(condition); }
+        catch (ArgumentException) { return []; }
     }
 
     /// <summary>返回空表示旧表达式无法证明资格，保存时由原数据条件校验提供具体提示。</summary>
