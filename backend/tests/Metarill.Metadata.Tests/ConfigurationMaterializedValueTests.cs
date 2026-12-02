@@ -26,6 +26,28 @@ namespace Metarill.Metadata.Tests;
 /// <summary>真实SqlRowStore/观察器/工作台的离线命令回归；内存命令适配器不证明MySQL锁或隔离行为。</summary>
 public sealed partial class ConfigurationMaterializedValueTests
 {
+    /// <summary>原字段保存保留反查得到的空默认值，只有实际改值或显式清空才移除标志。</summary>
+    [Theory]
+    [InlineData("", 1)]
+    [InlineData(null, 0)]
+    [InlineData("内容", 0)]
+    public async Task Original_field_update_preserves_or_clears_imported_empty_default(string? value, int expected)
+    {
+        using var f = new Fixture();
+        var column = f.Get("config_column", 20L);
+        column["logical_type"] = "string";
+        column["default_value"] = "";
+        column["is_empty_string_default"] = 1;
+        var patch = new Dictionary<string, object?> { ["default_value"] = value };
+        await f.Session.InTransactionAsync(async () =>
+        {
+            await f.Store.UpdateAsync("config_column", 20L, patch);
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20L, patch));
+            return true;
+        });
+        Assert.Equal(expected, Convert.ToInt32(f.Get("config_column", 20L)["is_empty_string_default"]));
+    }
+
     [Fact]
     public void Fixed_values_overwrite_stale_copy_and_preserve_real_null()
     {

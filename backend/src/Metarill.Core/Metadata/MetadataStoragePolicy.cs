@@ -14,7 +14,7 @@ public sealed class MetadataStoragePlan
     /// <summary>明确复制字段值及扩展JSON；不通过反序列化让同名扩展键覆盖已验证属性。</summary>
     private static ColumnMetadata Snapshot(ColumnMetadata column)=>new()
     {
-        Id=column.Id,Name=column.Name,YzProjectId=column.YzProjectId,SortNo=column.SortNo,ConfigTableId=column.ConfigTableId,ColumnName=column.ColumnName,ColumnType=column.ColumnType,ColumnLength=column.ColumnLength,LogicalType=column.LogicalType,IsDbNotNull=column.IsDbNotNull,IsVirtualColumn=column.IsVirtualColumn,Precision=column.Precision,Scale=column.Scale,ControlKind=column.ControlKind,ControlDetail=column.ControlDetail,DefaultValue=column.DefaultValue,LinkConfigTableId=column.LinkConfigTableId,
+        Id=column.Id,Name=column.Name,YzProjectId=column.YzProjectId,SortNo=column.SortNo,ConfigTableId=column.ConfigTableId,ColumnName=column.ColumnName,ColumnType=column.ColumnType,ColumnLength=column.ColumnLength,LogicalType=column.LogicalType,IsDbNotNull=column.IsDbNotNull,IsVirtualColumn=column.IsVirtualColumn,Precision=column.Precision,Scale=column.Scale,ControlKind=column.ControlKind,ControlDetail=column.ControlDetail,DefaultValue=column.DefaultValue,IsEmptyStringDefault=column.IsEmptyStringDefault,LinkConfigTableId=column.LinkConfigTableId,
         Extra=column.Extra.ToDictionary(pair=>pair.Key,pair=>pair.Value.Clone(),StringComparer.Ordinal)
     };
     public IReadOnlyList<ColumnMetadata> PhysicalColumns{get;}

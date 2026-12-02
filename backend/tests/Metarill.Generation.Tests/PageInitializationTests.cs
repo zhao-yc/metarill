@@ -246,8 +246,10 @@ public sealed class PageInitializationTests
     }
 
     /// <summary>生成服务区分纯空白文本默认值、声明为空和请求显式 null，隐藏列也应用默认。</summary>
-    [Fact]
-    public async Task Whitespace_column_defaults_survive_generated_create()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Whitespace_column_defaults_survive_generated_create(bool explicitEmpty)
     {
         const string storedDefault = " \t ";
         var catalog = GeneratorTests.Catalog();
@@ -258,7 +260,8 @@ public sealed class PageInitializationTests
         });
         catalog.ConfigColumns.Add(new()
         {
-            Id = "902", ConfigTableId = "1", ColumnName = "optional_note", LogicalType = "string", DefaultValue = ""
+            Id = "902", ConfigTableId = "1", ColumnName = "optional_note", LogicalType = "string", DefaultValue = "",
+            IsEmptyStringDefault = explicitEmpty ? 1 : 0
         });
         catalog.ConfigPageColumns.Add(new()
         {
@@ -275,11 +278,12 @@ public sealed class PageInitializationTests
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             using var run = new GeneratedMutationGuardRun(assembly);
             var service = run.Service([]);
-            foreach (var (json, expected) in new (string, string?)[]
+            var omitted = explicitEmpty ? "" : null;
+            foreach (var (json, expected, optional) in new (string, string?, string?)[]
             {
-                ("{\"name\":\"省略\"}", storedDefault),
-                ("{\"name\":\"显式空\",\"remark\":null}", null),
-                ("{\"name\":\"显式文本\",\"remark\":\"保留\"}", "保留")
+                ("{\"name\":\"省略\"}", storedDefault, omitted),
+                ("{\"name\":\"显式空\",\"remark\":null,\"optionalNote\":null}", null, null),
+                ("{\"name\":\"显式文本\",\"remark\":\"保留\",\"optionalNote\":\"填写\"}", "保留", "填写")
             })
             {
                 var request = run.Request(Metarill.Core.Persistence.RecordMutationOperation.Create, json);
@@ -288,7 +292,7 @@ public sealed class PageInitializationTests
                 await operation;
                 var result = operation.GetType().GetProperty("Result")!.GetValue(operation)!;
                 Assert.Equal(expected, result.GetType().GetProperty("Remark")!.GetValue(result));
-                Assert.Null(result.GetType().GetProperty("OptionalNote")!.GetValue(result));
+                Assert.Equal(optional, result.GetType().GetProperty("OptionalNote")!.GetValue(result));
             }
             var source = await File.ReadAllTextAsync(Path.Combine(output, "Services/CustomerService.g.cs"));
             Assert.Contains($"entity.InternalNote = {JsonSerializer.Serialize(storedDefault)};", source);

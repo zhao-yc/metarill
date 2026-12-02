@@ -62,6 +62,9 @@ public sealed class ColumnMetadata : MetadataRecord
         get => defaultValue;
         set => defaultValue = value ?? "";
     }
+    /// <summary>显式空串默认值和旧配置的空白默认值分开记录。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int IsEmptyStringDefault { get; set; }
     public string LinkConfigTableId { get; set; } = "";
 }
 public sealed class PageMetadata : MetadataRecord
@@ -153,6 +156,7 @@ public static class MetadataValidation
         foreach (var column in columns.Values)
         {
             RequireIdentifier(column.ColumnName);
+            MetadataColumnTypePolicy.RequireEmptyStringDefault(column, column.LogicalType);
             if((column.Id.StartsWith(CascadeTreeStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)||column.Id.StartsWith(CrossTableStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)||column.Id.StartsWith(MultiNameStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)))throw new InvalidOperationException("显式配置字段不能占用关系派生列的保留标识。");
             if (!tables.ContainsKey(column.ConfigTableId)) throw new InvalidOperationException("字段引用不存在的表。");
         }

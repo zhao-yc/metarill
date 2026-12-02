@@ -9350,6 +9350,20 @@
       "defaultValue": ""
     },
     {
+      "id": "2200000000000000913",
+      "configTableId": "6217714881724416",
+      "configTableName": "列",
+      "columnName": "is_empty_string_default",
+      "name": "显式空串默认值",
+      "yzProjectId": "1608097412978577409",
+      "sortNo": 1000,
+      "logicalType": "int32",
+      "columnType": "int",
+      "isDbNotNull": 1,
+      "columnLength": "",
+      "defaultValue": "0"
+    },
+    {
       "id": "2200000000000000132",
       "configTableId": "6218035521716224",
       "configTableName": "页面字段",

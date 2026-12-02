@@ -52,6 +52,19 @@ public static class MetadataColumnTypePolicy
             throw new Metarill.Core.Contracts.BusinessRuleException("POINT 字段暂不支持数据库默认值。");
     }
 
+    /// <summary>只有物理文本标量支持显式空串，数组继续使用原类型的默认值合同。</summary>
+    public static bool SupportsEmptyStringDefault(ColumnMetadata column, string logical) =>
+        string.Equals(logical,"string",StringComparison.OrdinalIgnoreCase) && column.IsVirtualColumn == 0 &&
+        !ArrayFieldControl.UsesJsonArray("string", column.ControlKind) && column.ControlKind is not ("Title" or "Tab");
+
+    /// <summary>防止空串标志与实际文本或其他列类型同时声明。</summary>
+    public static void RequireEmptyStringDefault(ColumnMetadata column, string logical)
+    {
+        if (column.IsEmptyStringDefault == 0) return;
+        if (column.IsEmptyStringDefault != 1 || column.DefaultValue.Length != 0 || !SupportsEmptyStringDefault(column, logical))
+            throw new InvalidOperationException("显式空串默认值只能用于默认文本为空的物理字符串列。");
+    }
+
     private static bool IsIdentifierField(string columnName) => columnName == "id" || columnName.EndsWith("_id",StringComparison.Ordinal);
 
     /// <summary>显式逻辑类型使用固定元数据词表，不归一化未知、空值或大小写错误。</summary>

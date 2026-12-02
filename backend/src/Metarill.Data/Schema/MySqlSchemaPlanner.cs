@@ -55,6 +55,7 @@ public static class MySqlSchemaPlanner
         var logical = column.LogicalType.ToLowerInvariant();
         MetadataColumnTypePolicy.RequirePointPhysicalType(logical, column.ColumnType);
         MetadataColumnTypePolicy.RequirePointDefault(logical, column.DefaultValue);
+        MetadataColumnTypePolicy.RequireEmptyStringDefault(column, logical);
         var sqlType = logical switch
         {
             "string" => StringType(column.ColumnLength),
@@ -81,7 +82,7 @@ public static class MySqlSchemaPlanner
                 "date" or "datetime" => CompileCalendarDefault(sqlType, column.DefaultValue),
                 "time" => CompileTimeDefault(column),
                 "binary" => MySqlBinaryDefault.Compile(column, sqlType),
-                "string" => string.IsNullOrEmpty(column.DefaultValue)?null:
+                "string" => column.DefaultValue.Length==0&&column.IsEmptyStringDefault==0?null:
                     MySqlTextDefault.Format(column.DefaultValue, longText: sqlType is "text" or "longtext"),
                 _ => CompileDefault(column.DefaultValue, logical)
             };

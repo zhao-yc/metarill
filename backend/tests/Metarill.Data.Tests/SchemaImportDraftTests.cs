@@ -1,4 +1,5 @@
 using Metarill.Data.Schema;
+using Metarill.Core.Metadata;
 using Xunit;
 
 namespace Metarill.Data.Tests;
@@ -71,6 +72,31 @@ public sealed class SchemaImportDraftTests
         Assert.Equal("  ", Assert.Single(draft.LogicalMetadata.ConfigColumns, column => column.ColumnName == "value").DefaultValue);
     }
 
+    /// <summary>显式空串和省略默认值必须生成不同的 DDL，并保留各自的结构指纹。</summary>
+    [Theory]
+    [InlineData("varchar(64)", "''")]
+    [InlineData("varchar(64)", "('')")]
+    [InlineData("text", "('')")]
+    [InlineData("longtext", "('')")]
+    public void Explicit_empty_string_default_roundtrips_distinct_from_absent_default(string type, string literal)
+    {
+        var empty = Source(new("value", type, true, DefaultSql: literal));
+        var absent = Source(new("value", type, true));
+        var emptyDraft = SchemaImportDraftCompiler.Compile(empty, "123");
+        var absentDraft = SchemaImportDraftCompiler.Compile(absent, "123");
+        Assert.True(emptyDraft.ColumnsAndIndexesRepresentable, string.Join(", ", emptyDraft.Issues.Select(issue => issue.Message)));
+        Assert.True(absentDraft.ColumnsAndIndexesRepresentable);
+        var catalog = System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
+            System.Text.Json.JsonSerializer.Serialize(emptyDraft.LogicalMetadata))!;
+        var restored = Assert.Single(catalog.ConfigColumns, column => column.ColumnName == "value");
+        Assert.Equal(1, restored.IsEmptyStringDefault);
+        Assert.Equal(type.StartsWith("varchar", StringComparison.Ordinal) ? "''" : "('')",
+            MySqlSchemaPlanner.CompileColumn(restored).DefaultSql);
+        Assert.Null(MySqlSchemaPlanner.CompileColumn(Assert.Single(absentDraft.LogicalMetadata.ConfigColumns,
+            column => column.ColumnName == "value")).DefaultSql);
+        Assert.NotEqual(MySqlSchemaPlanner.Fingerprint(empty.Snapshot.Schema), MySqlSchemaPlanner.Fingerprint(absent.Snapshot.Schema));
+    }
+
     /// <summary>只读视图草案保留逻辑显示字段和实际物理列，也明确报告无法由结构证明的 ID 约束。</summary>
     [Theory]
     [InlineData(false)]
@@ -105,13 +131,11 @@ public sealed class SchemaImportDraftTests
         Assert.Empty(draft.LogicalMetadata.ConfigPages);
     }
 
-    /// <summary>未知类型、表达式、自动列和不能表示的空默认值均报告缺口，不能静默改变源结构。</summary>
+    /// <summary>未知类型、表达式和自动列均报告缺口，不能静默改变源结构。</summary>
     [Theory]
     [InlineData("float", null, false)]
     [InlineData("char(20)", null, false)]
     [InlineData("bigint unsigned", null, false)]
-    [InlineData("varchar(64)", "''", false)]
-    [InlineData("varchar(64)", "('')", false)]
     [InlineData("datetime(6)", "CURRENT_TIMESTAMP(6)", true)]
     [InlineData("bigint", null, true)]
     [InlineData("decimal(65,2)", null, false)]

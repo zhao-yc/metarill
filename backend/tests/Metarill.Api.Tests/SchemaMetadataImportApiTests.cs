@@ -22,7 +22,7 @@ public sealed partial class ApiAcceptanceTests
         await using var connection = sessions.Business.Provider.CreateConnection(sessions.Business.Options); await connection.OpenAsync();
         // 测试只操作本轮随机源表，元数据通过被测正式导入入口保存。
         async Task Execute(string sql) { await using var command = connection.CreateCommand(); command.CommandText = sql; await command.ExecuteNonQueryAsync(); }
-        await Execute($"CREATE TABLE `{table}` (`id` bigint NOT NULL PRIMARY KEY,`name` varchar(64) NULL DEFAULT '原始常量',`value` decimal(18,2) NULL,`attachment` varbinary(16) NULL,`delete_no` datetime(6) NULL,INDEX yzp_idx_name (`name`)) ENGINE=InnoDB");
+        await Execute($"CREATE TABLE `{table}` (`id` bigint NOT NULL PRIMARY KEY,`name` varchar(64) NULL DEFAULT '原始常量',`empty_text` varchar(64) NULL DEFAULT '',`value` decimal(18,2) NULL,`attachment` varbinary(16) NULL,`delete_no` datetime(6) NULL,INDEX yzp_idx_name (`name`)) ENGINE=InnoDB");
         try
         {
             await Execute($"INSERT INTO `{table}` (id,name,value) VALUES (1,'源业务行',12.50)");
@@ -39,7 +39,10 @@ public sealed partial class ApiAcceptanceTests
             Assert.True(result.GetProperty("configurationSaved").GetBoolean()); Assert.False(result.GetProperty("executesDdl").GetBoolean()); Assert.Equal(0, result.GetProperty("pagesCreated").GetInt32());
             var saved = Assert.Single(result.GetProperty("tables").EnumerateArray()); var id = saved.GetProperty("tableId").GetString()!; configIds.Add(id);
             var catalog = await metadata.LoadProjectAsync(Project); Assert.Contains(catalog.ConfigTables, row => row.Id == id && row.TableName == table);
-            Assert.Equal(new[] { "attachment", "delete_no", "id", "name", "value" }, catalog.ConfigColumns.Where(row => row.ConfigTableId == id).Select(row => row.ColumnName).Order());
+            Assert.Equal(new[] { "attachment", "delete_no", "empty_text", "id", "name", "value" }, catalog.ConfigColumns.Where(row => row.ConfigTableId == id).Select(row => row.ColumnName).Order());
+            var empty = Assert.Single(catalog.ConfigColumns, column => column.ConfigTableId == id && column.ColumnName == "empty_text");
+            Assert.Equal(1, empty.IsEmptyStringDefault);
+            Assert.Equal("''", Metarill.Data.Schema.MySqlSchemaPlanner.CompileColumn(empty).DefaultSql);
             Assert.DoesNotContain(catalog.ConfigPages, row => row.ConfigTableId == id); Assert.Single(catalog.ConfigIndexes, index => index.GetProperty("configTableId").GetString() == id);
             Assert.Equal("saved", Data(await Post(client, prefix + "status", proof)).GetProperty("state").GetString());
             Assert.Equal(500, (await Post(client, prefix + "apply", proof)).GetProperty("code").GetInt32());

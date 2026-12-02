@@ -980,10 +980,10 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                     result.AppendLine($"        if ({(updating?$"submitted.Contains({Literal(column.Source.ColumnName)}) && ":"")}entity.{column.Property} is {{ Length: > {limit} }}) throw new ArgumentException({Literal(column.Source.Name+"长度不能超过"+limit+"个字符。")});");
         return result.ToString();
     }
-    /// <summary>文本标量沿用 MySQL 字面量语义，保留非空的纯空白默认值。</summary>
+    /// <summary>文本标量保留显式空串和纯空白默认值，旧配置的空白值继续表示缺省。</summary>
     internal static bool HasColumnDefault(ColumnModel column) =>
         !column.IsJsonArray && column.Source.LogicalType.Equals("string", StringComparison.OrdinalIgnoreCase)
-            ? !string.IsNullOrEmpty(column.Source.DefaultValue)
+            ? column.Source.IsEmptyStringDefault==1||column.Source.DefaultValue.Length!=0
             : !string.IsNullOrWhiteSpace(column.Source.DefaultValue);
 
     /// <summary>把固定默认值转为安全的类型表达式。</summary>

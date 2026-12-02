@@ -148,6 +148,7 @@ public sealed class SchemaMetadataImportBusiness(SqlRowStore store, MetadataRepo
                 var values = Values(owner, model.YzProjectName, new() { ["id"] = id, ["config_table_id"] = tableId, ["config_table_name"] = table.Name, ["name"] = column.Name,
                     ["column_name"] = column.ColumnName, ["logical_type"] = column.LogicalType, ["column_type"] = column.ColumnType, ["column_length"] = column.ColumnLength,
                     ["is_db_not_null"] = column.IsDbNotNull, ["precision"] = column.Precision, ["scale"] = column.Scale, ["sort_no"] = column.SortNo, ["default_value"] = column.DefaultValue });
+                if (column.IsEmptyStringDefault == 1) values["is_empty_string_default"] = 1;
                 ConfigurationColumnDefaults.Fill(values, registry.Platform); await store.InsertAsync("config_column", values, token);
             }
             foreach (var index in model.ConfigIndexes.Where(index => index.GetProperty("configTableId").GetString() == table.Id))

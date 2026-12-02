@@ -178,6 +178,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             }
         }
         MetadataColumnTypePolicy.RequirePointDefault(type, SqlRowStore.Text(row, "default_value"));
+        NormalizeEmptyStringDefault(context, row, type, normalization);
         await ValidateCascadeColumnAsync(context, project, tables[0], row, type, cascade, token);
         var controlKind = SqlRowStore.Text(row, "control_kind");
         var bindingChanged = context.IsCreate || context.SubmittedFields.Keys.Any(key =>
@@ -216,6 +217,23 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         var changed = context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal);
         await SynchronizeColumnValuesAsync(row, references.PageFields, changed, token);
         await SynchronizeIndexColumnValuesAsync(row, references.IndexFields, changed, token);
+    }
+
+    /// <summary>旧表单重复提交空白时保留已导入的标志，显式清空或改用其他默认值时同步撤销。</summary>
+    private static void NormalizeEmptyStringDefault(RecordMutationContext context, Dictionary<string, object?> row,
+        string type, Dictionary<string, object?> normalization)
+    {
+        const string flag = "is_empty_string_default";
+        if (!row.TryGetValue(flag, out var value) || value is null || Convert.ToInt32(value) == 0) return;
+        var column = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+        if (column.IsEmptyStringDefault == 1 && (column.DefaultValue.Length != 0 ||
+            context.SubmittedFields.TryGetValue("default_value", out var submitted) && submitted is null ||
+            !MetadataColumnTypePolicy.SupportsEmptyStringDefault(column, type)))
+        {
+            row[flag] = normalization[flag] = 0;
+            return;
+        }
+        MetadataColumnTypePolicy.RequireEmptyStringDefault(column, type);
     }
 
     /// <summary>字段归一化后，所有引用入口共用当前事务中同一份实际字段。</summary>

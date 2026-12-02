@@ -98,6 +98,7 @@ public partial class ConfigColumnService
         Precision = value.Precision,
         IsDbNotNull = value.IsDbNotNull,
         Scale = value.Scale,
+        IsEmptyStringDefault = value.IsEmptyStringDefault,
     };
     /// <summary>页面启用列表查询前规则时调用。关闭选项后仍兼容已存在的手写 partial。</summary>
     partial void BeforePageQuery(string pageId, RuntimeActor actor, PageRequest request);
@@ -605,6 +606,7 @@ public partial class ConfigColumnService
             ["precision"] = entity.Precision,
             ["is_db_not_null"] = entity.IsDbNotNull,
             ["scale"] = entity.Scale,
+            ["is_empty_string_default"] = entity.IsEmptyStringDefault,
         };
         if (!allFields) values = values.Where(item => item.Key == "id" || submitted.Contains(item.Key)).ToDictionary(item => item.Key, item => item.Value);
         var transaction = session.CurrentTransaction ?? throw new InvalidOperationException("写入观察者要求当前事务。");

@@ -198,6 +198,9 @@ public partial class ConfigColumn
     [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "scale", IsPrimary = false, IsIdentity = false, IsNullable = true)]
     [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("scale")]
     public int? Scale { get; set; }
+    [global::FreeSql.DataAnnotations.ColumnAttribute(Name = "is_empty_string_default", IsPrimary = false, IsIdentity = false, IsNullable = false)]
+    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute("isEmptyStringDefault")]
+    public int? IsEmptyStringDefault { get; set; }
     /// <summary>复制后置钩子的入参，手写的内存调整不修改写入回执。</summary>
     internal global::Metarill.Platform.Generated.Entities.ConfigColumn CopyForAfterWrite() => (global::Metarill.Platform.Generated.Entities.ConfigColumn)MemberwiseClone();
 }

@@ -126,7 +126,7 @@ public static class SchemaImportDraftCompiler
             {
                 if (!MySqlTextDefault.TryRead(value, out var textDefault)) throw new NotSupportedException("默认值不是已证明的字符串常量。");
                 column.DefaultValue = textDefault;
-                if (column.DefaultValue.Length == 0) throw new NotSupportedException("现有元数据不能区分空字符串默认值与没有默认值。");
+                if (textDefault.Length == 0) column.IsEmptyStringDefault = 1;
             }
             else if(column.LogicalType=="binary")
             {
