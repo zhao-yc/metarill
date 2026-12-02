@@ -14,6 +14,53 @@ public sealed class CrossTableCachePlanTests
     {
         var c=Catalog(type,field);var before=JsonSerializer.Serialize(c);var bindings=Definitions(c);var p=RelationMaintenanceCatalog.Compile(c,bindings);Assert.Equal(64,RelationMutationPlan.Compile(c,bindings).Fingerprint.Length);Assert.Contains(p.Tables,x=>x.Id=="source");Assert.DoesNotContain("source",p.MixedSourceColumns.Keys);Assert.Equal(before,JsonSerializer.Serialize(c));using var db=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused"});using var ct=new CancellationTokenSource();ct.Cancel();await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>new RelationMaintenanceExecutor(db).BackfillAsync(p,"source",ct.Token));
     }
+
+    /// <summary>普通主键层也必须在传播和整表维护中执行实际候选页的物理筛选。</summary>
+    [Theory]
+    [InlineData("country", 1, false)]
+    [InlineData("area", 1, false)]
+    [InlineData("place", 0, false)]
+    [InlineData("country", 1, true)]
+    [InlineData("area", 0, true)]
+    public void Physical_primary_key_uses_the_published_cross_scope(string layer, int targetMode, bool global)
+    {
+        var catalog = Catalog("string", "caption");
+        var target = catalog.ConfigTables.Single(table => table.Id == layer);
+        target.IsRongyu = targetMode;
+        if (global) target.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        catalog.YzAdminTypes.Add(new() { Id = "8", YzProjectId = catalog.YzProjectId });
+        catalog.ConfigColumns.Add(new() { Id = layer + "_enabled", ConfigTableId = layer, ColumnName = "enabled", LogicalType = "bool" });
+        const string candidate = "actual_dictionary";
+        catalog.ConfigPages.Add(new() { Id = candidate, ConfigTableId = layer, YzProjectId = catalog.YzProjectId,
+            YzAdminTypeId = "8", WhereSql = "enabled=1" + (global ? "" : " AND yz_project_id=@current_yz_project_id") });
+        catalog.ConfigPageColumns.Add(new() { Id = "visible_name", ConfigPageId = candidate, ConfigColumnId = layer + "_label", IsShow = 1 });
+        if (layer != "country")
+            catalog.ConfigPageColumns.Add(new() { Id = "visible_parent", ConfigPageId = candidate, ConfigColumnId = layer + "_parent", IsShow = 1 });
+        if (!global)
+            catalog.ConfigPages.Add(new() { Id = "other_dictionary", ConfigTableId = layer, YzProjectId = catalog.YzProjectId,
+                YzAdminTypeId = "8", WhereSql = "enabled=0" });
+        var definitions = Definitions(catalog);
+        if (global)
+            definitions = definitions.Select(binding => binding with {
+                CrossTableGlobalPages = new Dictionary<string, string> { [layer] = candidate },
+                CrossTablePageId = binding.CrossTableLevelKey == layer ? candidate : null }).ToArray();
+
+        var plan = RelationMaintenanceCatalog.Compile(catalog, definitions);
+        var mutation = Assert.Single(plan.Propagation.Bindings, item => item.Target.Name == target.TableName);
+        Assert.Equal(new[] { "enabled" }, mutation.PublishedCondition?.Fields);
+        Assert.Contains("enabled", mutation.DependencyFields());
+        Assert.Equal(candidate, RelationMutationPlan.PublishedStoredCrossPageId(catalog,
+            definitions.Single(binding => binding.CrossTableLevelKey == layer)));
+        var table = plan.Plans["source"];
+        Assert.Null(table.Error);
+        var read = Assert.IsType<Metarill.Data.Queries.MySqlNonRedundantReadPlan>(table.Read);
+        var join = Assert.Single(read.From.Split(" LEFT JOIN "), part => part.StartsWith("`" + target.TableName + "` ", StringComparison.Ordinal));
+        Assert.Matches(@"\.\x60enabled\x60=@[A-Za-z0-9_]+", join);
+        if (global) Assert.DoesNotContain("yz_project_id", join);
+        else Assert.Contains("`yz_project_id`=@project_scope_number", join);
+        Assert.Contains("`delete_no` IS NULL", join);
+        Assert.Contains(read.PhysicalReferences, reference => reference.Table == target.TableName && reference.Column.Name == "enabled");
+    }
     /// <summary>维护 SQL 按每条来源的真实归属匹配目标，更新目标归属也要进入同一反向传播队列。</summary>
     [Theory]
     [InlineData("string",false)]

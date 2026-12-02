@@ -749,13 +749,15 @@ public static partial class MySqlNonRedundantReadCompiler
                     var joinPage=joinedTree?null:publishedPage;
                     var treeKey=foreign.ControlKind=="CascadeTree"&&IsSelfTreeLabel(foreign,name)?SelfTreeCache.AlternateKey(catalog,target,foreign):null;
                     var crossKey=CrossTableCacheProof.AlternateKey(catalog,target,refresh);
-                    // 业务键和根下拉的名称回填沿同一候选页，执行原字典的固定条件。
-                    if((crossKey is not null||crossRootList)&&account is null)
+                    // 普通物理层、业务键和共用下拉均复用实际候选页；项目内联接同时保留目标项目范围。
+                    var physicalScope=CrossTableCacheProof.FixedPhysicalConditionPage(catalog,target,value,refresh);
+                    if(physicalScope is not null)joinPage=physicalScope;
+                    else if((crossKey is not null||crossRootList)&&account is null)
                         joinPage=crossGlobal
                             ?catalog.ConfigPages.Single(page=>page.Id==refresh.CrossTablePageId&&page.ConfigTableId==target.Id)
                             :CrossTableCacheProof.NamePage(catalog,target,value,refresh).Page;
                     var targetAlias=Join(alias,foreign,target,id.Sql,id.Type,crossGlobal||joinPage is not null,cachePage:joinPage,account:account,
-                        scopedCacheLink:crossRootList,targetKey:treeKey?.ColumnName??crossKey?.ColumnName,reverseAlternate:crossKey is not null);
+                        scopedCacheLink:crossRootList||physicalScope is not null,targetKey:treeKey?.ColumnName??crossKey?.ColumnName,reverseAlternate:crossKey is not null);
                     CascadeCacheOwner? nameOwner=null;
                     // 旧项目内纯物理联接定义可以没有目标页，仍沿原项目及物理终点校验。
                     if((joinedCross||joinedTree)&&(crossGlobal||catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id)))

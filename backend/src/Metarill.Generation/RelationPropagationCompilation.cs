@@ -116,7 +116,7 @@ internal static class RelationPropagationCompilation
     {
         var levels=plan.Read.Levels.Where(level=>level.Target.IsGlobal).ToArray();return levels.Length==0?null:levels.ToDictionary(level=>level.Key,level=>level.Page.Source.Id,StringComparer.Ordinal);
     }
-    /// <summary>只为实际消费的全局级联页发布常量条件，未使用的页面不参与缓存计划。</summary>
+    /// <summary>保留名称传播实际使用的级联候选页，未使用的页面不进入维护目录。</summary>
     internal static IReadOnlySet<string> PublishedCascadePages(GenerationModel model,IEnumerable<RelationCacheDefinition> definitions,
         out IReadOnlySet<string> staticMultiPages)
     {
@@ -191,7 +191,7 @@ internal static class RelationPropagationCompilation
         rootListPages=listPages;
         foreach(var definition in definitions)
         {
-            // 冗余条件页的名称和父键可见性也属于精简目录的发布证明。
+            // 字典页的名称和父键可见性也属于精简目录的发布证明。
             if(RelationMutationPlan.PublishedStoredCrossPageId(model.Catalog,definition) is {} storedCrossPage)
                 fields.UnionWith(model.Catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==storedCrossPage)
                     .Select(field=>(field.ConfigPageId,field.ConfigColumnId)));

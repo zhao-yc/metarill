@@ -25,6 +25,50 @@ public sealed class GlobalSharedCrossGenerationTests
             }
         }
     }
+
+    /// <summary>生成的维护目录必须保留共享层的实际物理候选页，重载后仍检查状态。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Shared_physical_primary_key_publishes_its_fixed_maintenance_scope(bool global)
+    {
+        const string ns = "Example.SharedPhysicalScope";
+        var catalog = Catalog("int64", "int64", shorter: false, mask: global ? 2 : 0, noProject: global);
+        var area = catalog.ConfigTables.Single(table => table.Id == "4");
+        var page = catalog.ConfigPages.Single(row => row.ConfigTableId == area.Id);
+        page.WhereSql = "status=1";
+        var model = GenerationModel.Create(catalog, ns);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        var source = model.Tables.Single(table => table.Source.Id == "12");
+        var group = Assert.Single(SharedCrossTableCompilation.ForPage(model, source, Assert.Single(source.Pages)).Groups);
+        Assert.All(group.Plans, branch => Assert.Contains(branch.Read.Levels, level => level.Page.Source.Id == page.Id));
+        var cache = Assert.Single(RelationPropagationCompilation.Bindings(model), binding =>
+            binding.Source.Source.Id == source.Source.Id && binding.Target.Source.Id == area.Id);
+        Assert.Equal(page.Id, RelationMutationPlan.PublishedStoredCrossPageId(catalog,
+            Assert.Single(RelationPropagationCompilation.Definitions([cache]))));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-shared-physical-scope");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var type = assembly.GetType(ns + ".Generated.GeneratedRelationMaintenance", throwOnError: true)!;
+            var maintenance = Assert.IsType<RelationMaintenanceCatalog>(type.GetProperty("Catalog")!.GetValue(null));
+            const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var plans = Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans", hidden)!.GetValue(maintenance));
+            var plan = Assert.IsAssignableFrom<object>(plans["12"]);
+            Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+            var read = Assert.IsAssignableFrom<object>(plan.GetType().GetProperty("Read")!.GetValue(plan));
+            var from = Assert.IsType<string>(read.GetType().GetProperty("From", hidden)!.GetValue(read));
+            var join = Assert.Single(from.Split(" LEFT JOIN "), part => part.StartsWith("`" + area.TableName + "` ", StringComparison.Ordinal));
+            Assert.Matches(@"\.\x60status\x60=@[A-Za-z0-9_]+", join);
+            if (global) Assert.DoesNotContain("yz_project_id", join);
+            else Assert.Contains("`yz_project_id`=@project_scope_number", join);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>实际Full构建及两轮更新保留原页面、共享清理交互和手写扩展。</summary>
     [Theory][InlineData("string","string",false,1,false)][InlineData("string","int64",true,2,true)][InlineData("int64","string",false,8,true)][InlineData("int64","int64",false,15,true)]
     public async Task Full_global_shared_builds_with_original_frontend(string type,string parent,bool shorter,int mask,bool noProject)

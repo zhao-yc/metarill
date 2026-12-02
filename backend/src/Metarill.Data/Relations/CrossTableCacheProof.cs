@@ -45,14 +45,34 @@ internal static class CrossTableCacheProof
     /// <summary>按固定控制列、目标层位和公开名称重新找到实际候选页，不读取调用方传入的页。</summary>
     internal static (PageMetadata Page,FixedConditionSqlPlan? Condition) NamePage(MetadataCatalog catalog,
         TableMetadata target,ColumnMetadata name,RelationCacheDefinition definition)
+        =>MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,name.ColumnName,ParentField(catalog,definition),allowSelfTree:true);
+
+    /// <summary>用同一已发布层声明确定实际字典页所需的父字段。</summary>
+    private static string ParentField(MetadataCatalog catalog, RelationCacheDefinition definition)
     {
         var source=catalog.ConfigColumns.Single(column=>column.Id==definition.CrossTableColumnId&&column.ConfigTableId==definition.SourceTableId);
         using var json=JsonDocument.Parse(source.ControlDetail);
         var levels=json.RootElement.GetProperty("levels").EnumerateArray().ToArray();
         var index=Array.FindIndex(levels,level=>Text(level,"key",Text(level,"table",""))==definition.CrossTableLevelKey);
         if(index<0)throw new InvalidOperationException("名称缓存缺少固定跨表层位。");
-        var parent=index==0?"":Text(levels[index],"parentField","");
-        return MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,name.ColumnName,parent,allowSelfTree:true);
+        return index==0?"":Text(levels[index],"parentField","");
+    }
+
+    /// <summary>普通物理层也使用实际候选页的筛选。无发布页的旧定义沿用原物理范围，账号和递归交给各自计划。</summary>
+    internal static PageMetadata? FixedPhysicalConditionPage(MetadataCatalog catalog, TableMetadata target, ColumnMetadata value,
+        RelationCacheDefinition definition)
+    {
+        if (definition.CrossTableColumnId is null || definition.CrossTableAccountPageId is not null ||
+            definition.CrossTableRecursivePageId is not null || !MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(value) ||
+            !catalog.ConfigPages.Any(page => page.ConfigTableId == target.Id && !string.IsNullOrWhiteSpace(page.WhereSql))) return null;
+
+        var pageId = definition.CrossTablePageId ?? definition.CrossTableGlobalPages?.GetValueOrDefault(definition.CrossTableLevelKey!);
+        var published = GlobalCrossTableTarget.Declared(target)
+            ? catalog.ConfigPages.SingleOrDefault(page => page.Id == pageId && page.ConfigTableId == target.Id)
+            : CrossTableStorageColumns.DictionaryListPage(catalog, target, value, ParentField(catalog, definition));
+        if (published is null || string.IsNullOrWhiteSpace(published.WhereSql) ||
+            GlobalPhysicalRelationValue.StoredPageConditionFields(catalog, target, published).Count > 0) return null;
+        return published;
     }
 
     /// <summary>冻结实际层位的名称副本及筛选条件。旧普通物理名称仍允许不含业务页。</summary>

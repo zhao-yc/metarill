@@ -72,14 +72,15 @@ public sealed class RelationMutationPlan
 {
     internal IReadOnlyList<RelationCache> Bindings{get;}
 
-    /// <summary>返回传播目录必须保留的冗余级联条件页，由原层位重新核对。</summary>
+    /// <summary>返回名称副本传播必须保留的真实级联条件页，由原层位重新核对。</summary>
     public static string? PublishedStoredCrossPageId(MetadataCatalog catalog,RelationCacheDefinition definition)
     {
         if(definition.CrossTableColumnId is null)return null;
         var target=catalog.ConfigTables.Single(table=>table.Id==definition.TargetTableId);
         var value=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
             .SingleOrDefault(column=>column.Id==definition.ValueColumnId);
-        return value is null?null:CrossTableCacheProof.StoredConditionPage(catalog,target,value,definition)?.Id;
+        return value is null?null:(CrossTableCacheProof.StoredConditionPage(catalog,target,value,definition)??
+            CrossTableCacheProof.FixedPhysicalConditionPage(catalog,target,value,definition))?.Id;
     }
     public string Fingerprint{get;}
     private RelationMutationPlan(string project,RelationCache[] bindings){Bindings=Array.AsReadOnly(bindings);Fingerprint=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{schemaVersion=1,project,provider="mysql",bindings}))));}
@@ -194,11 +195,13 @@ public sealed class RelationMutationPlan
             if(storedCrossPage is not null)
                 publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,storedCrossPage,projectParent:!global,
                     allowStoredConditionCaches:true);
-            else if(cross&&(targetKey is not null||foreign.ControlKind=="List"))
+            else if(cross)
             {
-                // 共用根下拉时，目标常量条件变化也会影响名称副本资格。
-                var page=CrossTableCacheProof.NamePage(catalog,target,value,definition).Page;
-                publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,page,projectParent:!global);
+                // 普通主键的层也要监听实际候选条件变化，业务键和共用下拉仍须有已发布目标页。
+                var page=CrossTableCacheProof.FixedPhysicalConditionPage(catalog,target,value,definition);
+                if(page is null&&(targetKey is not null||foreign.ControlKind=="List"))
+                    page=CrossTableCacheProof.NamePage(catalog,target,value,definition).Page;
+                if(page is not null)publishedCondition=MySqlPublishedRelationCondition.Compile(catalog,target,page,projectParent:!global);
             }
             result.Add(new(Table(source.Id,rowProjectSource:rowProjectSource),foreign.ColumnName,foreign.LogicalType,Table(target.Id,global),value.ColumnName,value.LogicalType,cache.ColumnName,definition.Multiple,foreign.ControlKind=="MultiSelectPage"?200:5000){PublishedCondition=publishedCondition,TextScalar=(selfTree||cross)&&MultiValueLabel.IsTyped(value.LogicalType),TargetKey=targetKey?.ColumnName,TextTargetKey=targetKey?.LogicalType=="string"});
         }
