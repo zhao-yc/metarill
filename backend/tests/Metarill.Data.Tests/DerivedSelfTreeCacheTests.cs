@@ -46,24 +46,45 @@ public sealed class DerivedSelfTreeCacheTests
     }
     /// <summary>实际发布的项目树须校验叶子和祖先，重算不得使用维护发起者的门店。</summary>
     [Theory]
-    [InlineData(1, false, false)]
-    [InlineData(0, false, false)]
-    [InlineData(0, true, false)]
-    [InlineData(0, true, true)]
-    public void Project_published_tree_rechecks_leaf_and_ancestors_when_backfilling(int storageMode, bool derived, bool account)
+    [InlineData(1, false, false, null)]
+    [InlineData(0, false, false, null)]
+    [InlineData(0, true, false, null)]
+    [InlineData(0, true, true, null)]
+    [InlineData(1, false, false, false)]
+    [InlineData(1, false, false, true)]
+    [InlineData(0, false, false, true)]
+    [InlineData(0, true, false, false)]
+    [InlineData(0, true, false, true)]
+    public void Published_tree_rechecks_leaf_and_ancestors_when_backfilling(
+        int storageMode, bool derived, bool account, bool? globalRowProject)
     {
         var catalog = Catalog("string", "int64");
         foreach (var table in catalog.ConfigTables) table.YzProjectId = catalog.YzProjectId;
-        catalog.ConfigTables.Single(table => table.Id == "tree").IsRongyu = storageMode;
+        var target = catalog.ConfigTables.Single(table => table.Id == "tree");
+        target.IsRongyu = storageMode;
+        var global = globalRowProject is not null;
+        if (global) target.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        if (globalRowProject == false) catalog.ConfigColumns.RemoveAll(column => column.Id == "tree_project");
         if (!derived) catalog.ConfigColumns.Single(column => column.Id == "tree_name").Extra.Clear();
         catalog.YzAdminTypes.Add(new() { Id = "admin", YzProjectId = catalog.YzProjectId });
         catalog.ConfigColumns.Add(new() { Id = "tree_status", ConfigTableId = "tree", ColumnName = "status", LogicalType = "int32" });
         catalog.ConfigPages.Add(new() { Id = "tree_page", ConfigTableId = "tree", YzAdminTypeId = "admin",
-            YzProjectId = catalog.YzProjectId, WhereSql = "yz_project_id=@current_yz_project_id AND status=1" });
+            YzProjectId = catalog.YzProjectId, WhereSql = global ? "status=1" : "yz_project_id=@current_yz_project_id AND status=1" });
         catalog.ConfigPageColumns.AddRange([
             new() { Id = "tree_display", ConfigPageId = "tree_page", ConfigColumnId = "tree_name", IsShow = 1 },
             new() { Id = "tree_parent", ConfigPageId = "tree_page", ConfigColumnId = "parent", IsShow = 1 }
         ]);
+        if (global && derived)
+        {
+            catalog.ConfigTables.Single(table => table.Id == "company").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            catalog.ConfigPages.Add(new() { Id = "company_page", ConfigTableId = "company", YzAdminTypeId = "admin",
+                YzProjectId = catalog.YzProjectId });
+            catalog.ConfigPageColumns.Add(new() { Id = "company_display", ConfigPageId = "company_page",
+                ConfigColumnId = "company_name", IsShow = 1 });
+            var foreign = catalog.ConfigColumns.Single(column => column.Id == "tree_company");
+            foreign.ControlKind = "List";
+            foreign.ControlDetail = """{"tableId":"company","pageId":"company_page","nameField":"caption"}""";
+        }
         if (account)
         {
             catalog.ConfigColumns.AddRange([
@@ -83,7 +104,8 @@ public sealed class DerivedSelfTreeCacheTests
         Assert.Matches(@"leaf\.`status`=@[A-Za-z0-9_]+", expression);
         Assert.Matches(@"ancestor\.`status`=@[A-Za-z0-9_]+", expression);
         Assert.Contains("ancestor.`delete_no` IS NULL", expression);
-        Assert.Contains("ancestor.`yz_project_id`=@project_scope_number", expression);
+        Assert.Equal(!global, expression.Contains("ancestor.`yz_project_id`", StringComparison.Ordinal));
+        Assert.Contains("b.`yz_project_id`", read.Scope);
         var tree = Assert.Single(consumer.Read.Reverse, item => item.TargetTable == "ds_tree");
         Assert.Contains("status", tree.Outputs["tree_name"]);
         Assert.DoesNotContain(".`status`=", tree.TargetPredicate);

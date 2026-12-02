@@ -19,19 +19,54 @@ public sealed class RedundantDerivedSelfTreeTests
     }
     /// <summary>正式生成目录重载后，项目内物理名称和派生名称仍从实际树页检查各级节点。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Published_project_self_tree_builds_scoped_propagation_and_maintenance(bool derived)
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Published_self_tree_builds_scoped_propagation_and_maintenance(bool derived, bool? globalRowProject)
     {
         const string ns = "Example.PublishedTreeScope";
         const string prefix = "published_tree_scope";
         var catalog = derived ? Catalog(prefix, "string", "int64", "explicit") :
             RedundantPhysicalSelfTreeTests.Catalog(prefix, "string", "int64", "explicit");
         var page = catalog.ConfigPages.Single(item => item.ConfigTableId == "3");
+        var global = globalRowProject is not null;
+        if (global)
+        {
+            var tree = catalog.ConfigTables.Single(table => table.Id == "3");
+            tree.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            if (globalRowProject == false)
+            {
+                var project = catalog.ConfigColumns.Single(column => column.ConfigTableId == "3" && column.ColumnName == "yz_project_id");
+                catalog.ConfigColumns.Remove(project);
+                catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == project.Id);
+            }
+            if (derived)
+            {
+                // 非冗余目标页按原 List 发布树自己的父键，冗余目标仍使用物理拓扑列。
+                var parent = catalog.ConfigColumns.Single(column => column.Id == "35");
+                parent.ControlKind = "List";
+                parent.ControlDetail = """{"tableId":"3","pageId":"301","nameField":"name"}""";
+                catalog.ConfigTables.Single(table => table.Id == "4").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+                catalog.ConfigPages.Single(item => item.Id == "401").WhereSql = "";
+                catalog.ConfigColumns.Single(column => column.Id == "38").ControlDetail =
+                    """{"tableId":"4","pageId":"401","nameField":"name"}""";
+                foreach (var (name, path) in new[] { ("company_name", "company.name"),
+                    ("parent_" + prefix + "_tree_name", "parent_" + prefix + "_tree.name") })
+                    catalog.ConfigColumns.Add(new() { Id = name, ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
+                        ColumnName = name, LogicalType = "string", Extra = new()
+                        {
+                            ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                            ["columnFullName"] = JsonSerializer.SerializeToElement(path)
+                        } });
+            }
+        }
         if (!catalog.ConfigColumns.Any(column => column.ConfigTableId == "3" && column.ColumnName == "status"))
             catalog.ConfigColumns.Add(new() { Id = "79031", ConfigTableId = "3", ColumnName = "status",
                 LogicalType = "int32", YzProjectId = catalog.YzProjectId });
-        page.WhereSql = "yz_project_id=@current_yz_project_id AND status=1";
+        page.WhereSql = global ? "status=1" : "yz_project_id=@current_yz_project_id AND status=1";
         var model = GenerationModel.Create(catalog, ns);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         var binding = Assert.Single(RelationPropagationCompilation.DerivedBindings(model));
@@ -53,6 +88,7 @@ public sealed class RedundantDerivedSelfTreeTests
                 .Invoke(read, [binding.Cache.Source.ColumnName]));
             Assert.Contains("WITH RECURSIVE", expression);
             Assert.Contains("ancestor.`status`", expression);
+            Assert.Equal(!global, expression.Contains("ancestor.`yz_project_id`", StringComparison.Ordinal));
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }

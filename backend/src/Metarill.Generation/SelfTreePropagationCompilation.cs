@@ -13,7 +13,7 @@ internal static class SelfTreePropagationCompilation
     /// <summary>按固定范围筛选的路径保留实际页，派生叶名也固定该页来读取内部字典。</summary>
     internal static string? PageId(GenerationModel model,TableModel owner,CascadeTreeReadModel read)=>
         owner.IsGlobal||read.Target.IsGlobal||read.ScopedCondition||read.DerivedName||!read.Key.IsId||SelfTreeCache.HasStoredScope(model.Catalog,read.TargetPage.Source.Id)||
-            SelfTreeCache.HasPublishedProjectNodeScope(model.Catalog,read.TargetPage.Source.Id,read.Name.Source.Id)||
+            SelfTreeCache.HasPublishedTreeNodeScope(model.Catalog,read.TargetPage.Source.Id,read.Name.Source.Id)||
             SelfTreeCache.IsPublishedStoredName(model.Catalog,read.Target.Source,read.Name.Source)
             ?read.TargetPage.Source.Id:null;
 

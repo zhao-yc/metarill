@@ -46,21 +46,20 @@ public static class SelfTreeCache
     /// <summary>已发布树页的节点范围也适用于维护，叶子和祖先共用候选条件。</summary>
     public static bool UsesWholePath(MetadataCatalog catalog,TableMetadata source,string? pageId,string? valueColumnId)=>
         pageId is not null&&(GlobalCrossTableTarget.Declared(source)||HasScopedPage(catalog,pageId)||HasStoredScope(catalog,pageId)||
-            HasPublishedProjectNodeScope(catalog,pageId,valueColumnId)||
+            HasPublishedTreeNodeScope(catalog,pageId,valueColumnId)||
             valueColumnId is not null&&catalog.ConfigPages.SingleOrDefault(page=>page.Id==pageId) is {} published&&
             catalog.ConfigColumns.SingleOrDefault(column=>column.Id==valueColumnId&&column.ConfigTableId==published.ConfigTableId) is {} value&&
             UsesStoredNameScope(catalog,
                 catalog.ConfigTables.Single(table=>table.Id==published.ConfigTableId),value,pageId));
 
-    /// <summary>项目内页必须实际公开树名称，超出普通项目隔离的节点条件需要沿祖先路径证明。</summary>
-    public static bool HasPublishedProjectNodeScope(MetadataCatalog catalog,string? pageId,string? valueColumnId)
+    /// <summary>实际开放树名称的字典页按固定节点条件检查祖先，项目归属由各自的发布范围处理。</summary>
+    public static bool HasPublishedTreeNodeScope(MetadataCatalog catalog,string? pageId,string? valueColumnId)
     {
         if(pageId is null||valueColumnId is null||
             catalog.ConfigPages.SingleOrDefault(page=>page.Id==pageId) is not {} page||
             !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==pageId&&field.ConfigColumnId==valueColumnId&&
                 (field.IsVisibleInGrid()||field.IsVisibleInEdit())))return false;
         var target=catalog.ConfigTables.Single(table=>table.Id==page.ConfigTableId);
-        if(GlobalCrossTableTarget.Declared(target))return false;
         var fields=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         return FixedConditionPlan.Compile(page.WhereSql,fields.Select(column=>column.ColumnName)).Terms
             .Any(term=>!GlobalMultipleRelationTarget.IsProjectScope(term));
@@ -113,7 +112,7 @@ public static class SelfTreeCache
         var scoped=HasScopedPage(catalog,publishedPageId);
         var stored=HasStoredScope(catalog,publishedPageId);
         var storedNameScope=storedName&&UsesStoredNameScope(catalog,target,value,publishedPageId);
-        var projectNodeScope=HasPublishedProjectNodeScope(catalog,publishedPageId,value.Id);
+        var nodeScope=HasPublishedTreeNodeScope(catalog,publishedPageId,value.Id);
         var keyName=Text(tree,"idField","id");
         if(keyName!="id")
         {
@@ -126,17 +125,17 @@ public static class SelfTreeCache
                 _=MySqlPublishedRelationCondition.Compile(catalog,target,page,projectParent:!global);
             }
         }
-        if(global||scoped||stored||storedNameScope||globalSource||projectNodeScope||derived&&publishedPageId is not null)
+        if(global||scoped||stored||storedNameScope||globalSource||nodeScope||derived&&publishedPageId is not null)
         {
             var page=catalog.ConfigPages.SingleOrDefault(p=>p.Id==publishedPageId&&p.ConfigTableId==target.Id)??throw Invalid();
             if(source.YzProjectId!=catalog.YzProjectId||page.YzProjectId!=catalog.YzProjectId||
                 !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))throw Invalid();
-            if(scoped||stored||storedNameScope||globalSource||projectNodeScope||derived&&!global)
+            if(scoped||stored||storedNameScope||globalSource||nodeScope||derived&&!global)
             {
                 var selected=MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,value.ColumnName,parent.ColumnName,allowSelfTree:true);
                 if(selected.Page.Id!=page.Id)throw Invalid();
                 // 维护不能用发起者的账号代替记录所属账号，物理范围也要验证来源行归属。
-                if(!scoped&&(stored||storedNameScope||globalSource||projectNodeScope)&&selected.Condition?.Variables.Count>0)
+                if(!scoped&&(stored||storedNameScope||globalSource||nodeScope)&&selected.Condition?.Variables.Count>0)
                     _=AccountScopedCrossCache.Compile(catalog,source,target,page,globalTreeSource:globalSource,allowStoredPageCaches:stored);
             }
             if(scoped)
