@@ -366,6 +366,13 @@ public static class NonRedundantReads
         new(MySqlNonRedundantReadCompiler.CompileCrossPageCandidate(metadata,tableId,pageId,outputs,dependencies,
             singleTargets:singleTargets,selfTreeCandidate:true));
 
+    /// <summary>跨表层候选沿实际字典页执行完整逻辑条件，并绑定该层明确声明的项目范围。</summary>
+    public static NonRedundantReadPlan CompileCrossLevelCandidate(MetadataCatalog metadata,string tableId,string pageId,
+        IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantCrossTableScope>? bindings=null,
+        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null)=>
+        new(MySqlNonRedundantReadCompiler.CompileCrossPageCandidate(metadata,tableId,pageId,outputs,dependencies,bindings,
+            singleTargets:singleTargets,crossLevelCandidate:true));
+
     /// <summary>项目内单选沿发布页合并逻辑父级与精确匹配字段，授权集合由宿主提供。</summary>
     public static NonRedundantReadPlan CompileExactSingleParentCandidate(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantCrossTableScope>? bindings,

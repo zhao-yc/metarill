@@ -66,17 +66,11 @@ public static partial class MySqlNonRedundantReadCompiler
                         throw new NotSupportedException("跨表名称须为已证明的非凭据单值。");
                     var selfTreeFields=PublishedSelfTreeConditionFields(catalog,target,page,columns[target.Id].Values.ToArray());
                     var joined=PublishedCascadeJoinedFields(catalog,target,page);
-                    var publishedProject=false;
+                    var publishedProject=global&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true);
                     if(global)
                     {
                         if(selfTreeFields.Count>0)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,page,display);
-                        else
-                        {
-                            var projectBoundLevel=joined.Count==0&&!FixedConditionPlan.Compile(page.WhereSql,columns[target.Id].Keys)
-                                .Fields.Any(field=>CrossTableStorageColumns.IsLogicalPathField(target,catalog.ConfigColumns,field));
-                            GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,page,display,projectBoundLevel);
-                            publishedProject=projectBoundLevel&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true);
-                        }
+                        else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,page,display,projectBoundLevel:true);
                     }
                     if(target.IsRongyu==0)
                     {
@@ -150,7 +144,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         if((cacheOwner??cascadeCacheOwner) is not null&&level.JoinedFields is {Count:>0})
                             singleCachePages[alias]=level.Page;
                         rowConditions[index]=" AND "+NestedCrossCondition(level,alias,cacheOwner,selfTreeFields:level.SelfTreeFields,
-                            joinedFields:level.JoinedFields);
+                            joinedFields:level.JoinedFields,publishedProjectScope:level.PublishedProjectScope);
                     }
                 }
                 var paths=Enumerable.Range(0,levels.Count).Select(deepest=>"("+selected[deepest]+" AND "+string.Join(" AND ",targetAliases.Take(deepest+1).Select((alias,index)=>alias+".`id` IS NOT NULL"+rowConditions[index]))+")").ToArray();

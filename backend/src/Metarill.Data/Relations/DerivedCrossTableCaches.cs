@@ -73,7 +73,8 @@ public static class DerivedCrossTableCaches
                     throw new InvalidOperationException("递归名称缓存必须绑定单一固定跨表层。");
                 var (page,_,treeNames,joined)=CrossTableCacheProof.RequireRecursivePage(catalog,target,value,d);
                 _=Metarill.Data.Queries.AccountScopedCrossCache.CompileRecursive(catalog,source,target,page,
-                    selfTreeFields:treeNames,globalSingleSource:globalProjectCross,joinedFields:joined);
+                    selfTreeFields:treeNames,globalSingleSource:globalProjectCross,joinedFields:joined,
+                    globalMultiProject:GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true));
                 // 内层账号范围也须由存储行证明，发布时直接编译整条回填表达式。
                 if(treeNames.Count>0)
                     _=Metarill.Data.Queries.MySqlNonRedundantReadCompiler.CompileRefresh(catalog,source.Id,[cache.ColumnName],[d]);

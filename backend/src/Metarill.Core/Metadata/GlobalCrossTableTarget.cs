@@ -154,8 +154,13 @@ public static class GlobalCrossTableTarget
             PageJoinedConditionFields(catalog,table,page);
         // 调用方须先确定当前层实际发布的页，并在当前层 SQL 绑定认证项目。
         var project=projectBoundLevel&&IsProjectSinglePage(catalog,table,page,allowListPage:true);
-        if(project&&name is not null)RequirePublishedCrossLevel(catalog,table,page,name);
-        if(name is null)RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,joinedFields:scopedFields);
+        if(project)
+        {
+            if(name is null)RequirePublishedSinglePage(catalog,table,page);
+            else RequirePublishedCrossLevel(catalog,table,page,name);
+        }
+        if(name is null)RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,
+            joinedFields:scopedFields,allowStoredProject:project);
         else RequirePublishedName(catalog,table,page,name,true,allowAccount:true,allowLogical:true,allowTyped:true,
             joinedFields:scopedFields,allowStoredProject:project);
     }

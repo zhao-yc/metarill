@@ -162,7 +162,7 @@ internal static class CrossTableCacheProof
                 if(logical)
                 {
                     if(treeNames.Count>0)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,node,page,name);
-                    else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,node,page,name);
+                    else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,node,page,name,projectBoundLevel:true);
                     if(key==definition.CrossTableLevelKey&&definition.CrossTableRecursivePageId!=page.Id)
                         throw new InvalidOperationException("全局递归名称缓存必须绑定该层的逐行回填计划。");
                 }

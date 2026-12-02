@@ -53,7 +53,7 @@ internal static class CascadeTargetOrderCompilation
                 return NonRedundantReads.CompileSelfTreePageCandidate(model.Catalog, target.Source.Id, page.Source.Id,
                     outputs, dependencies, scopes);
             if (FixedPageConditionCompilation.HasLogicalFields(page))
-                return NonRedundantReads.CompileCrossPageCandidate(model.Catalog, target.Source.Id, page.Source.Id,
+                return NonRedundantReads.CompileCrossLevelCandidate(model.Catalog, target.Source.Id, page.Source.Id,
                     outputs, dependencies, null, scopes);
             if (NonRedundantReadCompilation.HasGlobalRowProject(target))
                 return NonRedundantReads.CompileGlobalCandidate(model.Catalog, target.Source.Id, page.Source.Id,

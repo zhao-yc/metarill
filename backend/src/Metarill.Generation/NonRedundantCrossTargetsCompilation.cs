@@ -24,8 +24,7 @@ internal static class NonRedundantCrossTargetsCompilation
     {
         if(FixedPageConditionCompilation.HasSelfTreeFields(page))
             Metarill.Core.Metadata.GlobalCrossTableTarget.RequireScopedSelfTreeName(model.Catalog,target.Source,page.Source,name.Source);
-        else GlobalCrossTableTarget.RequireCrossTableCandidate(model.Catalog,target.Source,page.Source,name.Source,
-            projectBoundLevel:!FixedPageConditionCompilation.HasLogicalFields(page));
+        else GlobalCrossTableTarget.RequireCrossTableCandidate(model.Catalog,target.Source,page.Source,name.Source,projectBoundLevel:true);
     }
 
     /// <summary>名称、父键、账号归属及逻辑条件分别走实际固定字段证明。</summary>
@@ -59,7 +58,7 @@ internal static class NonRedundantCrossTargetsCompilation
         // 级联候选及运行时共用实际目标页的名称路径和条件。
         var targets=NonRedundantReadCompilation.ProjectPathTargets(model,target,level.Page,outputs.Concat(dependencies));
         var read=FixedPageConditionCompilation.HasLogicalFields(level.Page)
-            ?NonRedundantReads.CompileCrossPageCandidate(model.Catalog,target.Source.Id,level.Page.Source.Id,outputs,dependencies,null,targets)
+            ?NonRedundantReads.CompileCrossLevelCandidate(model.Catalog,target.Source.Id,level.Page.Source.Id,outputs,dependencies,null,targets)
             :NonRedundantReadCompilation.HasGlobalRowProject(target)
             ?NonRedundantReads.CompileGlobalCandidate(model.Catalog,target.Source.Id,level.Page.Source.Id,outputs,dependencies,targets)
             :targets.Count>0?NonRedundantReads.CompileProjectRelation(model.Catalog,target.Source.Id,outputs,dependencies,targets)

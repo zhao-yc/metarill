@@ -138,7 +138,7 @@ internal static class SharedRedundantParentCompilation
             if(level.RecursiveCandidate is not null)
             {
                 var outputs=string.Join(",",new[]{"id",level.Parent,level.AlternateKey}.OfType<string>().Distinct(StringComparer.Ordinal).Select(Literal));
-                members.Add($"RecursiveCandidate=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileCrossPageCandidate({Literal(level.TableId)},{Literal(level.PageId)},new string[]{{{outputs}}},new string[]{{}})");
+                members.Add($"RecursiveCandidate=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.CompileCrossLevelCandidate({Literal(level.TableId)},{Literal(level.PageId)},new string[]{{{outputs}}},new string[]{{}})");
             }
             return members.Count==0?declaration:declaration+"{"+string.Join(",",members)+"}";
         }

@@ -973,8 +973,11 @@ public sealed class NestedCrossCandidateTests
     [InlineData(false,false,true,true,true,true)]
     [InlineData(true,true,false,false,true,true)]
     [InlineData(true,true,true,true,true,true)]
+    [InlineData(false,true,true,false,false,false,true)]
+    [InlineData(true,true,true,true,true,true,true)]
     public void Recursive_cache_tracks_nested_dependencies_and_binds_row_ownership(
-        bool shared,bool global,bool account,bool selfTreeCondition=false,bool textKey=false,bool globalSource=false)
+        bool shared,bool global,bool account,bool selfTreeCondition=false,bool textKey=false,bool globalSource=false,
+        bool projectLevel=false)
     {
         var catalog=Catalog(shared);
         var source=catalog.ConfigTables.Single(table=>table.Id=="90");
@@ -996,6 +999,7 @@ public sealed class NestedCrossCandidateTests
             YzAdminTypeId=globalSource?"5":"",WhereSql=string.Join(" AND ",ownerTerms)});
         catalog.ConfigColumns.Add(new(){Id="9010",ConfigTableId=source.Id,ColumnName="store_id",LogicalType="int64"});
         if(selfTreeCondition)AddVisibilityLeafScope(catalog,source,target,targetPage,global);
+        if(projectLevel)targetPage.WhereSql+=" AND yz_project_id=@current_yz_project_id";
         if(textKey)PublishOuterTextKey(catalog,global);
         var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id));
         ColumnMetadata Field(string name)=>columns.Single(column=>column.ColumnName==name);
@@ -1035,7 +1039,10 @@ public sealed class NestedCrossCandidateTests
         }
         Assert.Equal(account,read.Expression("outer_root_name").Contains("b.`store_id`",StringComparison.Ordinal));
         Assert.Matches(@"cross\d+\.`yz_project_id`=@project_scope_number",read.From);
-        Assert.Equal(!global,read.From.Contains("r0.`yz_project_id`=@project_scope_number",StringComparison.Ordinal));
+        Assert.Equal(!global||projectLevel,read.From.Contains("r0.`yz_project_id`=@project_scope_number",StringComparison.Ordinal));
+        if(projectLevel)
+            Assert.Contains(mixed.Reverse,entry=>entry.TargetTable==target.TableName&&
+                entry.Outputs["outer_root_name"].Contains("yz_project_id"));
         Assert.Contains("`offline`.`nested_country`",read.QualifiedMaintenanceFrom("`offline`"));
         var country=catalog.ConfigTables.Single(table=>table.TableName=="nested_country");
         var countryName=catalog.ConfigColumns.Single(column=>column.ConfigTableId==country.Id&&column.ColumnName is "name" or "title").ColumnName;

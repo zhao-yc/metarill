@@ -34,7 +34,7 @@ public static partial class MySqlNonRedundantReadCompiler
         IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleParent=false,
         bool exactCheckboxParent=false,string? projectSingleControlKind=null,bool globalExactSingle=false,
         bool lockPublishedJoinScopes=false,HashSet<string>? activeSinglePages=null,bool useStoredGlobalParent=false,
-        bool projectBusinessRows=false,bool selfTreeCandidate=false)
+        bool projectBusinessRows=false,bool selfTreeCandidate=false,bool crossLevelCandidate=false)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(outputs);
@@ -113,12 +113,15 @@ public static partial class MySqlNonRedundantReadCompiler
         // 控件联接只能增加过滤。字典显式声明项目列时，仍由实际发布页固定项目范围。
         var projectListScope=global&&(projectSingle||listJoins.Count>0||pageJoins.Count>0)&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
-        var projectCascadeScope=global&&(treeNames.Count>0||selfTreeCandidate&&logical.Count>0)&&physicalParent is null&&
+        var projectCascadeScope=global&&(treeNames.Count>0||selfTreeCandidate&&logical.Count>0||
+            crossLevelCandidate&&(logical.Count>0||pageJoins.Count>0))&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
         if(global&&!globalExactSingle)
         {
             // 完整级联路径可以与普通联接共同筛选，项目范围继续取自实际发布页。
-            if(projectCascadeScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page);
+            if(projectCascadeScope&&treeNames.Count==0&&crossLevelCandidate)
+                GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page,projectBoundLevel:true);
+            else if(projectCascadeScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page);
             else if(projectListScope)GlobalCrossTableTarget.RequireProjectSingleCandidate(catalog,table,page,allowListPage:true);
             else if(joinedMultiPage)
             {
@@ -1951,16 +1954,18 @@ public static partial class MySqlNonRedundantReadCompiler
             var logical=RequireCrossCondition(target,page,condition,selfTreeFields:treeNames,joinedFields:joined);
             var sourceId=Resolve(table,owner,foreign.ColumnName);
             var alternate=CrossTableCacheProof.AlternateKey(catalog,target,definition);
+            var project=GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,page,allowListPage:true);
             var alias=Join(owner,foreign,target,sourceId.Sql,sourceId.Type,
-                validatedCrossGlobal:GlobalCrossTableTarget.Declared(target),targetKey:alternate?.ColumnName,reverseAlternate:alternate is not null);
-            var level=new CrossLevel(target,value,null,new(page.Id,condition),page,logical);
+                validatedCrossGlobal:GlobalCrossTableTarget.Declared(target),targetKey:alternate?.ColumnName,
+                reverseAlternate:alternate is not null,projectScopedCross:project);
+            var level=new CrossLevel(target,value,null,new(page.Id,condition),page,logical){PublishedProjectScope=project};
             // 递归层及内层依赖共用同一来源行的项目和账号证据。
             var row=new CascadeCacheOwner(table,owner,GlobalSingleSource:
                 CrossTableCacheProof.UsesProjectBoundSource(catalog,table,definition));
             // 递归条件与派生名称共用实际发布页。先注册别名，使条件联接也进入物理反查。
             var joinedName=storage[target.Id].Kind(value)==MetadataFieldStorage.Join;
             if(joinedName||joined.Count>0)singleCachePages[alias]=page;
-            var visible=NestedCrossCondition(level,alias,row,selfTreeFields:treeNames,joinedFields:joined);
+            var visible=NestedCrossCondition(level,alias,row,selfTreeFields:treeNames,joinedFields:joined,publishedProjectScope:project);
             var nameOwner=joinedName?row:null;
             var name=Resolve(target,alias,value.ColumnName,nameOwner);
             return ("CASE WHEN "+alias+".`id` IS NOT NULL AND "+visible+" THEN "+MySqlMultiValueLabel.Text(name.Sql,name.Type)+" END","string");
@@ -1989,7 +1994,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     cascadeLabelPages.UnionWith(bindings.Values.SelectMany(binding=>binding.Levels.Select(target=>target.PageId)));
                 }
                 var parameterPrefix=ConditionParameterPrefix("mt_nested_"+(multiLabel?aliasPrefix:"")+owner);
-                var allowProjectTree=publishedProjectScope&&(HasPublishedTreeRowProject(table,level.Page)||
+                var allowProjectTree=publishedProjectScope&&(level.PublishedProjectScope||HasPublishedTreeRowProject(table,level.Page)||
                     UsesProjectBoundExactBusinessRows(table,level.Page)||
                     HasExactCandidateProjectIdentity(catalog,table,level.Page));
                 string Projection(string field)

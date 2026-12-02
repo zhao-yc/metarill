@@ -86,15 +86,13 @@ internal sealed class FileCrossParentScope
             if(global)
             {
                 if(chosen.Condition.HasSelfTree)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,chosen.Page,display);
-                else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,chosen.Page,display,
-                    projectBoundLevel:!chosen.Condition.HasLogical);
+                else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,chosen.Page,display,projectBoundLevel:true);
             }
-            // 附件路径与原级联按同一项目读取显式限定的物理字典层。
-            var projectScoped=!global||!chosen.Condition.HasLogical&&
-                GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,chosen.Page,allowListPage:true);
+            // 附件路径与原级联按实际字典页的项目范围读取。
+            var projectScoped=!global||GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,chosen.Page,allowListPage:true);
             var project=projectScoped?columns.Single(field=>field.ColumnName=="yz_project_id"):null;
             var alternate=CrossTableStorageColumns.AlternateLevelKey(catalog,target,level);
-            var logical=chosen.Condition.HasLogical?NonRedundantReads.CompileCrossPageCandidate(catalog,target.Id,chosen.Page.Id,
+            var logical=chosen.Condition.HasLogical?NonRedundantReads.CompileCrossLevelCandidate(catalog,target.Id,chosen.Page.Id,
                 new[]{"id",parent,alternate?.ColumnName}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray(),[]):null;
             targets.Add(new(target.TableName,chosen.Page.Id,display.Id,project?.LogicalType,
                 columns.Any(field=>field.ColumnName=="delete_no"),parent,chosen.Condition.Plan,logical,alternate?.ColumnName??"id",alternate?.LogicalType=="string"));

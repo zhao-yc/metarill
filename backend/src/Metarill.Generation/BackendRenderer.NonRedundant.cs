@@ -192,7 +192,9 @@ internal static partial class BackendRenderer
         var exactTreePages=model.Tables.SelectMany(table=>table.Pages
             .Where(page=>NonRedundantReadCompilation.SelfTreeExactColumn(table,page) is not null)
             .Select(page=>(table,page)));
-        scopedPages=scopedPages.Concat(exactMultiTargets).Concat(exactTreePages);
+        var projectCascadePages=model.Tables.SelectMany(table=>table.Pages
+            .Where(page=>NonRedundantReadCompilation.GlobalProjectCascadePage(table,page)).Select(page=>(table,page)));
+        scopedPages=scopedPages.Concat(exactMultiTargets).Concat(exactTreePages).Concat(projectCascadePages);
         var hasExactCheckboxParent=checkboxScopes.Any(checkbox=>DerivedCheckboxNamesCompilation.HasExactLogicalParent(model,checkbox));
         var hasExactCheckboxMembership=checkboxScopes.Any(checkbox=>DerivedCheckboxNamesCompilation.ExactMembershipPage(model,checkbox) is not null);
         var nestedTables=RelationPropagationCompilation.PublishedRecursiveTables(model,scopedPages).ToHashSet(StringComparer.Ordinal);
@@ -262,6 +264,7 @@ internal static partial class BackendRenderer
         if(hasExactCheckboxParent)
             helpers+="    /// <summary>功能表复选按实际目标页加载逻辑父级和精确匹配依赖。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileExactCheckboxParentCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[] bindings,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileExactCheckboxParentCandidate(Snapshot,tableId,pageId,outputs,dependencies,bindings,singleTargets);\n";
         if(recursiveCandidates||scopedRelations.Any(relation=>DerivedRelationNamesCompilation.EmbedsParentScope(relation)))helpers+="    /// <summary>候选通过发布目录保留实际依赖的逻辑级联条件。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileCrossPageCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[]? bindings=null,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileCrossPageCandidate(Snapshot,tableId,pageId,outputs,dependencies,bindings,singleTargets);\n";
+        if(recursiveCandidates)helpers+="    /// <summary>跨表字典按实际发布页同时限定逻辑路径和认证项目。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileCrossLevelCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[]? bindings=null,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileCrossLevelCandidate(Snapshot,tableId,pageId,outputs,dependencies,bindings,singleTargets);\n";
         if(selfTrees.Any(tree=>tree.UsesProjectCrossCondition))helpers+="    /// <summary>自树字典继承自身项目和跨表名称筛选。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileSelfTreePageCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileSelfTreePageCandidate(Snapshot,tableId,pageId,outputs,dependencies,singleTargets);\n";
         if(model.Tables.Any(table=>RuleRecordEntity(model,table)))helpers+="    /// <summary>规则实体保留根物理存储；父范围及条件使用同一冻结逻辑投影。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileRuleRecord(string tableId,string[] outputs,string[] storage,string[] dependencies,string[] rules,Metarill.Data.Queries.NonRedundantCrossTableScope[] bindings,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singles=null,Metarill.Data.Queries.NonRedundantMultiTargetScope[]? multis=null)=>Metarill.Data.Queries.NonRedundantReads.CompileRuleRecord(Snapshot,tableId,outputs,storage,bindings,dependencies,deferCascadeNames:true,logicalOutputs:rules,singleTargets:singles,multiTargets:multis);\n";
         if(globalExactPages.Length>0)
@@ -441,6 +444,7 @@ internal static class GeneratedNonRedundantReadCatalog
             var compiler=globalExact?"CompileGlobalExactSingleCandidate":
                 globalSingleParent?"CompileGlobalSingleParentPage":
                 NonRedundantReadCompilation.GlobalAccountMultiPage(table,page)?"CompileGlobalAccountMultiPage":
+                NonRedundantReadCompilation.GlobalProjectCascadePage(table,page)?"CompileCrossLevelCandidate":
                 crossCandidate||FixedPageConditionCompilation.HasSelfTreeFields(page)?"CompileCrossPageCandidate":
                 CascadeTreeReadCompilation.ForService(model,table,page).Count>0?"CompileGlobalPage":"CompileGlobalCandidate";
             var bindings=crossCandidate?NonRedundantCrossTableCompilation.BindingArgument(

@@ -34,8 +34,11 @@ public sealed class NestedCrossCandidateGenerationTests
     [InlineData(true,"cached-global",true,true,true,true)]
     [InlineData(false,"ordinary",true,true,false,true)]
     [InlineData(true,"cached-ordinary",true,true,false,true)]
+    [InlineData(false,"row-project",false,false,false,false,true)]
+    [InlineData(true,"cached-global",true,false,false,false,true)]
     public async Task Logical_target_page_keeps_nested_scope_after_metadata_publication(
-        bool shared,string mode,bool selfTreeScope=false,bool textKey=false,bool globalSource=false,bool joinedFilter=false)
+        bool shared,string mode,bool selfTreeScope=false,bool textKey=false,bool globalSource=false,bool joinedFilter=false,
+        bool projectLevel=false)
     {
         const string ns="Example.NestedCrossScope";
         var catalog=Catalog(shared,mode,selfTreeScope);
@@ -44,6 +47,15 @@ public sealed class NestedCrossCandidateGenerationTests
         if(textKey)PublishOuterTextRoot(catalog,mode,selfTreeScope);
         var projectJoinedCondition=joinedFilter&&mode!="cached-global";
         if(joinedFilter)PublishJoinedCondition(catalog,selfTreeScope&&mode!="ordinary",projectJoinedCondition);
+        if(projectLevel)
+        {
+            var dictionary=catalog.ConfigPages.Single(page=>page.Id=="201");
+            dictionary.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+            dictionary.Extra["type"]=JsonSerializer.SerializeToElement(1);
+            if(!catalog.ConfigColumns.Any(column=>column.ConfigTableId=="2"&&column.ColumnName=="yz_project_id"))
+                catalog.ConfigColumns.Add(new(){Id="8901",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+                    ColumnName="yz_project_id",LogicalType="int64"});
+        }
         var before=JsonSerializer.Serialize(catalog);
         var model=GenerationModel.Create(catalog,ns);
         var table=model.Tables.Single(item=>item.Source.Id=="90");
@@ -75,7 +87,7 @@ public sealed class NestedCrossCandidateGenerationTests
             var output=Path.Combine(directory,"generated");
             new CSharpGenerator().Generate(catalog,output,ns);
             var service=await File.ReadAllTextAsync(Path.Combine(output,"Services/ScopedCandidateOuterService.g.cs"));
-            Assert.Contains("CompileCrossPageCandidate(\"2\",\"201\"",service);
+            Assert.Contains("CompileCrossLevelCandidate(\"2\",\"201\"",service);
             Assert.Contains("CrossTargetPlan900_9004_0.BindAccount(actor)",service);
             Assert.Contains("CrossTargetRows900_9004_0Async(actor,",service);
             Assert.Contains("reader.CurrentRowsAsync(plan,bound",service);
@@ -94,7 +106,7 @@ public sealed class NestedCrossCandidateGenerationTests
                 Assert.Null(candidateType.GetField("CandidateReadPlan202",flags));
                 Assert.Null(candidateType.GetField("PageMultiGlobalParent202",flags));
                 Assert.Contains("b.`yz_project_id`=@project_scope_number",Scope(business));
-                Assert.DoesNotContain("b.`yz_project_id`=@project_scope_number",Scope(candidate));
+                Assert.Equal(projectLevel,Scope(candidate).Contains("b.`yz_project_id`=@project_scope_number",StringComparison.Ordinal));
                 var actor=new Metarill.Core.Security.RuntimeActor(1,"范围测试",false,catalog.YzProjectId,"5");
                 Assert.Throws<UnauthorizedAccessException>(()=>candidate.BindAccount(actor));
                 candidate.BindAccount(actor with{StoreId=9007199254740993L});
@@ -106,6 +118,7 @@ public sealed class NestedCrossCandidateGenerationTests
             }
             var targetPlan=(NonRedundantReadPlan)type.GetField("CrossTargetPlan900_9004_0",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
             Assert.Equal(textKey?new[]{"id","name","business_key"}:new[]{"id","name"},targetPlan.OutputTypes.Keys);
+            if(projectLevel)Assert.Contains("b.`yz_project_id`=@project_scope_number",Scope(targetPlan));
             if(joinedFilter)Assert.Contains(".`availability`",Scope(targetPlan));
             if(projectJoinedCondition)
             {
@@ -173,6 +186,7 @@ public sealed class NestedCrossCandidateGenerationTests
                 var sql=(string)GetType().GetMethod(nameof(Sql),BindingFlags.Static|BindingFlags.NonPublic)!.MakeGenericMethod(entity).Invoke(null,[query])!;
                 Assert.Contains("r1_page_0_0_recursive_mt_candidate_",sql);
                 Assert.Contains("rp0",sql);
+                if(projectLevel)Assert.Contains("rp0.`yz_project_id`",sql);
                 if(joinedFilter)Assert.Contains(".`availability`",sql);
                 if(projectJoinedCondition)
                 {

@@ -134,13 +134,14 @@ public static class RedundantSharedParents
                 if(global)
                 {
                     if(chosen.Condition.HasSelfTree)GlobalCrossTableTarget.RequireScopedSelfTreeName(catalog,target,chosen.Page,display);
-                    else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,chosen.Page,display);
+                    else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,target,chosen.Page,display,projectBoundLevel:true);
                 }
                 var treeNames=MySqlNonRedundantReadCompiler.PublishedSelfTreeConditionFields(catalog,target,chosen.Page,targetColumns);
                 _=AccountScopedCrossCache.CompileRecursive(catalog,source,target,chosen.Page,selfTreeFields:treeNames,
                     globalSingleSource:GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source),
-                    joinedFields:MySqlNonRedundantReadCompiler.PublishedCascadeJoinedFields(catalog,target,chosen.Page));
-                recursive=NonRedundantReads.CompileCrossPageCandidate(catalog,target.Id,chosen.Page.Id,
+                    joinedFields:MySqlNonRedundantReadCompiler.PublishedCascadeJoinedFields(catalog,target,chosen.Page),
+                    globalMultiProject:GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,chosen.Page,allowListPage:true));
+                recursive=NonRedundantReads.CompileCrossLevelCandidate(catalog,target.Id,chosen.Page.Id,
                     new[]{"id",parent?.ColumnName,alternate?.ColumnName}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray(),[]);
             }
             else
@@ -154,8 +155,7 @@ public static class RedundantSharedParents
             var id=sourceColumns.Single(c=>c.ColumnName==prefix+"_id");var name=sourceColumns.Single(c=>c.ColumnName==prefix+"_name");if(id.LogicalType is not("string" or "int64")||id.IsDbNotNull!=0||!sourceStorage.IsPhysical(id)||id.IsVirtualColumn!=0||Join(id)||id.ControlKind.Length>0&&!(id.ControlKind=="CascadeTree"&&controls.Any(c=>c.Id==id.Id))||id.LinkConfigTableId.Length>0&&id.LinkConfigTableId!=target.Id||name.LogicalType!="string"||name.IsDbNotNull!=0||!sourceStorage.IsPhysical(name))throw Unsupported();
             if(textKey&&id.LogicalType!="string")throw Unsupported();
             // 是否声明全局与本页是否按项目读取是两种独立的元数据事实。
-            var projectScoped=!global||!chosen.Condition.HasLogical&&
-                GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,chosen.Page,allowListPage:true);
+            var projectScoped=!global||GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,chosen.Page,allowListPage:true);
             result.Add(new(key,prefix,target.Id,target.TableName,chosen.Page.Id,display.Id,parent?.ColumnName,projectScoped?project!.LogicalType:null,deleted is not null,chosen.Page.WhereSql,chosen.Condition.Plan)
             {
                 AlternateKey=alternate?.ColumnName,

@@ -16,6 +16,12 @@ internal static partial class NonRedundantReadCompilation
     /// <summary>声明全局的R0表仍可拥有实际行归属，两种用途必须分别生成。</summary>
     internal static bool HasGlobalRowProject(TableModel table)=>table.IsGlobal&&table.Source.IsRongyu==0&&table.Columns.Any(column=>column.Source.ColumnName=="yz_project_id");
 
+    /// <summary>原选择候选的项目等值和逻辑路径同时来自同一固定发布页。</summary>
+    internal static bool GlobalProjectCascadePage(TableModel table,PageModel page)=>
+        HasGlobalRowProject(table)&&FixedPageConditionCompilation.HasLogicalFields(page)&&
+        page.Scopes.Any(scope=>scope.Source=="project")&&GlobalCrossTableTarget.IsProjectSinglePage(table.Source,page.Source,
+            FixedConditionPlan.Compile(page.Source.WhereSql,table.Columns.Select(column=>column.Source.ColumnName)),allowListPage:true);
+
     /// <summary>带行归属的原精确业务页用固定项目范围读取，与字典候选的共享范围分开。</summary>
     internal static bool GlobalExactProjectBusinessPage(TableModel table,PageModel page)=>
         HasGlobalRowProject(table)&&GlobalCrossTableTarget.DeclaresExactSingle(table.Source,page.Source)&&
@@ -282,6 +288,8 @@ internal static partial class NonRedundantReadCompilation
                 ?NonRedundantReads.CompileGlobalAccountMultiPage(model.Catalog,table.Source.Id,page.Source.Id,readOutputs,dependencies,crossBindings,singleTargets)
                 :GlobalSingleParentPage(table,page)
                     ?NonRedundantReads.CompileGlobalSingleParentPage(model.Catalog,table.Source.Id,page.Source.Id,readOutputs,dependencies,crossBindings,singleTargets)
+                :GlobalProjectCascadePage(table,page)
+                    ?NonRedundantReads.CompileCrossLevelCandidate(model.Catalog,table.Source.Id,page.Source.Id,readOutputs,dependencies,crossBindings,singleTargets)
                 :crossPlans.Count>0
                 ?NonRedundantReads.CompileCrossPageCandidate(model.Catalog,table.Source.Id,page.Source.Id,readOutputs,dependencies,crossBindings,singleTargets)
                 :FixedPageConditionCompilation.HasSelfTreeFields(page)
