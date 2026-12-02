@@ -95,7 +95,7 @@ public static class CrossTableStorageColumns
 
         bool UsesPage(string linked)=>linked==targetPage.Id||string.IsNullOrWhiteSpace(linked)&&uniquePage;
 
-        // 只合并实际目标页已执行的条件。账号等值必须来自真实物理字段，联接条件仍须证明终点。
+        // 只合并实际目标页已执行的条件。项目和账号等值必须使用物理字段，联接条件仍须证明终点。
         bool RepeatsPublishedConditions(string where)
         {
             if(string.IsNullOrWhiteSpace(where))return true;
@@ -111,11 +111,16 @@ public static class CrossTableStorageColumns
                     if(!publishedTerms.Contains(TermKey(term)))return false;
                     if(!term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable))continue;
                     var column=targetFields[term.Field];
+                    if(!storage.IsPhysical(column)||Enabled(column,"isJoinColumn"))return false;
+                    if(GlobalMultipleRelationTarget.IsProjectScope(term))
+                    {
+                        if(column.LogicalType is not ("string" or "int64"))return false;
+                        continue;
+                    }
                     if(term.Field=="yz_project_id"||term.Comparison!=FixedConditionComparison.Equal||
                         term.Values is not [{Kind:FixedConditionValueKind.Variable} variable]||
                         !AccountConditionVariables.IsPageField(variable.Text,term.Field)||
-                        column.LogicalType is not ("string" or "int32" or "int64")||
-                        !storage.IsPhysical(column)||Enabled(column,"isJoinColumn"))return false;
+                        column.LogicalType is not ("string" or "int32" or "int64"))return false;
                 }
                 return plan.Fields.All(field=>
                 {
@@ -131,9 +136,10 @@ public static class CrossTableStorageColumns
             catch(ArgumentException){return false;}
         }
 
-        // 只规范账号变量的大小写，字符串中的字面值仍须逐字匹配。
+        // 只规范项目和账号变量的大小写，字符串中的字面值仍须逐字匹配。
         static string TermKey(FixedConditionTerm term)=>term.Comparison==FixedConditionComparison.Equal&&
-            term.Values is [{Kind:FixedConditionValueKind.Variable} variable]&&AccountConditionVariables.IsSupported(variable.Text)
+            term.Values is [{Kind:FixedConditionValueKind.Variable} variable]&&
+            (AccountConditionVariables.IsSupported(variable.Text)||GlobalMultipleRelationTarget.IsProjectScope(term))
                 ?term.Field+"=@"+variable.Text.ToLowerInvariant():term.ToDefinition();
 
         // 目标和名称按实际声明核对，排序仍可独立设置。

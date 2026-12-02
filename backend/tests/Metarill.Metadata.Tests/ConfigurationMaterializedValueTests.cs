@@ -337,8 +337,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1,"decimal",false,true,true,false,true,true)]
     [InlineData(0,"decimal",false,true,true,true,true,true,true)]
     [InlineData(1,"decimal",false,true,true,false,true,true,true)]
+    [InlineData(0,"decimal",false,true,true,false,true,true,false,"int64")]
+    [InlineData(1,"decimal",false,true,true,false,true,true,false,"string")]
     public async Task Cascade_list_configuration_resolves_the_stored_label_source(int redundant,string kind,bool viaPage,bool repeatFilter=false,
-        bool storedLabel=true,bool global=false,bool derived=false,bool nameFilter=false,bool accountFilter=false)
+        bool storedLabel=true,bool global=false,bool derived=false,bool nameFilter=false,bool accountFilter=false,string? projectType=null)
     {
         using var f=new Fixture();
         AddCascadeRootDictionary(f);
@@ -379,7 +381,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             if(!global)
                 foreach(var (table,id) in new[]{(11L,68L),(12L,69L)})
                     f.Add("config_column",Row(("id",id),("yz_project_id",1L),("config_table_id",table),
-                        ("column_name","yz_project_id"),("logical_type","int64")));
+                        ("column_name","yz_project_id"),("logical_type",table==11?projectType??"int64":"int64")));
         }
         var detail="""{"tableId":"11","pageId":"32","nameField":"lookup_caption"}""";
         var conditionField=nameFilter?"lookup_caption":global||derived?"status":"lookup_active";
@@ -398,17 +400,19 @@ public sealed partial class ConfigurationMaterializedValueTests
                 f.Add("config_column",filter);
             }
             var account=accountFilter?" AND store_id=@current_store_id":"";
+            var project=projectType is not null?" AND yz_project_id=@current_yz_project_id":"";
             if(accountFilter)
                 f.Add("config_column",Row(("id",77L),("yz_project_id",1L),("config_table_id",11L),
                     ("column_name","store_id"),("logical_type","int64")));
-            f.Get("config_page",32)["where_sql"]=conditionField+"=1"+account;
-            detail=$$"""{"tableId":"11","pageId":"32","nameField":"lookup_caption","whereSql":"{{conditionField}} = 1{{account}}"}""";
+            f.Get("config_page",32)["where_sql"]=conditionField+"=1"+account+project;
+            detail=$$"""{"tableId":"11","pageId":"32","nameField":"lookup_caption","whereSql":"{{conditionField}} = 1{{account}}{{project}}"}""";
         }
         await Save("config_column",21,new() { ["control_kind"]="List",["control_detail"]=detail });
         Assert.Equal(11L,f.Get("config_column",21)["link_config_table_id"]);
         Assert.Equal(detail,f.Get("config_column",21)["control_detail"]);
         var accountOverlay=accountFilter?" AND (`STORE_ID` = @CURRENT_STORE_ID)":"";
-        var overlay=repeatFilter?$$"""{"orderBy":"lookup_caption DESC","whereSql":"(`{{conditionField.ToUpperInvariant()}}`=1){{accountOverlay}}"}""":
+        var projectOverlay=projectType is not null?" AND (`YZ_PROJECT_ID` = @CURRENT_YZ_PROJECT_ID)":"";
+        var overlay=repeatFilter?$$"""{"orderBy":"lookup_caption DESC","whereSql":"(`{{conditionField.ToUpperInvariant()}}`=1){{accountOverlay}}{{projectOverlay}}"}""":
             """{"orderBy":"lookup_caption DESC"}""";
         await Save("config_page_column",41,new() { ["control_detail"]=overlay });
         Assert.Equal(overlay,f.Get("config_page_column",41)["control_detail"]);
@@ -421,6 +425,15 @@ public sealed partial class ConfigurationMaterializedValueTests
             if(accountFilter)
             {
                 foreach(var invalid in new[]{"store_id=@current_dealer_id","store_id=1","store_id>=@current_store_id"})
+                {
+                    await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",41,
+                        new() { ["control_detail"]=$$"""{"whereSql":"{{invalid}}"}""" }));
+                    Assert.Equal(valid,f.Snapshot());
+                }
+            }
+            if(projectType is not null)
+            {
+                foreach(var invalid in new[]{"yz_project_id=1","yz_project_id=@current_yz_manager_id","yz_project_id<>@current_yz_project_id","lookup_caption=@current_yz_project_id"})
                 {
                     await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_page_column",41,
                         new() { ["control_detail"]=$$"""{"whereSql":"{{invalid}}"}""" }));

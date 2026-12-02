@@ -60,7 +60,15 @@ public sealed class GlobalCrossCachedTargetGenerationTests
     public Task Shared_dictionary_list_keeps_the_published_account_filter(int mode,bool shared,bool derived,bool projectScoped)=>
         VerifySharedDictionary(mode,shared,derived,projectScoped,nameFilter:true,accountFilter:true);
 
-    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived,bool projectScoped=false,bool nameFilter=false,bool accountFilter=false)
+    /// <summary>项目内下拉和级联重复声明项目等值时，真实候选和 Excel 仍按当前项目归属。</summary>
+    [Theory]
+    [InlineData(0,false,"int64")]
+    [InlineData(1,true,"string")]
+    public Task Shared_dictionary_list_keeps_the_explicit_project_filter(int mode,bool shared,string projectType)=>
+        VerifySharedDictionary(mode,shared,derived:true,projectScoped:true,nameFilter:true,projectType:projectType);
+
+    private static async Task VerifySharedDictionary(int mode,bool shared,bool derived,bool projectScoped=false,bool nameFilter=false,
+        bool accountFilter=false,string? projectType=null)
     {
         const string ns="Example.SharedGlobalDictionary";
         var catalog=shared?GlobalCrossCachedTargetFixture.CreateShared(mode,"string","int64",shorter:false):
@@ -72,7 +80,7 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             {
                 table.Extra.Remove("scopeKind");
                 catalog.ConfigColumns.Add(new(){Id=table.Id+"03",ConfigTableId=table.Id,YzProjectId="100",
-                    ColumnName="yz_project_id",LogicalType="int64"});
+                    ColumnName="yz_project_id",LogicalType=table.Id=="1"?projectType??"int64":"int64"});
             }
         }
         var role=shared?"area":"country";
@@ -86,6 +94,8 @@ public sealed class GlobalCrossCachedTargetGenerationTests
         }
         var fixedFilter=shared?"lookup_name >= 1200":"lookup_name LIKE '共享%'";
         if(nameFilter)catalog.ConfigPages.Single(page=>page.Id=="10").WhereSql+=" AND "+fixedFilter;
+        const string projectWhere="yz_project_id=@current_yz_project_id";
+        if(projectType is not null)catalog.ConfigPages.Single(page=>page.Id=="10").WhereSql+=" AND "+projectWhere;
         const string accountWhere="store_id=@current_store_id";
         if(accountFilter)
         {
@@ -96,7 +106,8 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 published.WhereSql=string.Join(" AND ",new[]{published.WhereSql,accountWhere}.Where(value=>!string.IsNullOrWhiteSpace(value)));
             }
         }
-        var listWhere=(nameFilter?fixedFilter:"status=1")+(accountFilter?" AND "+accountWhere:"");
+        var listWhere=(nameFilter?fixedFilter:"status=1")+(accountFilter?" AND "+accountWhere:"")+
+            (projectType is not null?" AND "+projectWhere:"");
         var list=new ColumnMetadata { Id="340",ConfigTableId="3",YzProjectId="100",ColumnName=levelField,LogicalType="string",
             Name="共享字典下拉",ControlKind="List",LinkConfigTableId="1",
             ControlDetail=JsonSerializer.Serialize(new {tableId="1",table="cached_global",pageId="10",nameField="lookup_name",
@@ -133,6 +144,7 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             var id=shared?21L:11L;
             var row=new Dictionary<string,object?> { ["Id"]=id,["LookupName"]=raw,["Status"]=1 };
             if(accountFilter)row["StoreId"]=actor.StoreId;
+            if(projectType is not null)row["YzProjectId"]=ProjectValue(actor.ProjectId);
             if(shared)
             {
                 row["CountryId"]=11L;
@@ -140,8 +152,9 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             }
             runtime.Add("CachedGlobal",row);
             var denied=new Dictionary<string,object?>(row) { ["Id"]=91L,["Status"]=nameFilter?1:0,
-                ["LookupName"]=nameFilter&&!accountFilter?(shared?0m:"不匹配名称"):raw };
+                ["LookupName"]=nameFilter&&!accountFilter&&projectType is null?(shared?0m:"不匹配名称"):raw };
             if(accountFilter)denied["StoreId"]=actor.StoreId+1;
+            if(projectType is not null)denied["YzProjectId"]=ProjectValue("101");
             runtime.Add("CachedGlobal",denied);
             long? selectedId=null;
             if(derived||nameFilter||accountFilter)runtime.Transport.QueryRows=ReadDictionary;
@@ -216,6 +229,15 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                     Assert.Equal(actor.StoreId,Assert.IsType<long>(parameters.Cast<DbParameter>()
                         .Single(parameter=>parameter.ParameterName.TrimStart('@')==account.Groups[1].Value).Value));
                 }
+                if(projectType is not null)
+                {
+                    // 核对根字典的项目谓词，不借内层联接携带的同项目参数证明外层隔离。
+                    var scopes=System.Text.RegularExpressions.Regex.Matches(sql,@"(?<![A-Za-z0-9_])(?:b|`b`)\.`yz_project_id`\s*=\s*@([A-Za-z0-9_]+)")
+                        .Cast<System.Text.RegularExpressions.Match>().ToArray();
+                    Assert.NotEmpty(scopes);
+                    Assert.All(scopes,scope=>Assert.Equal(ProjectValue(actor.ProjectId),parameters.Cast<DbParameter>()
+                        .Single(parameter=>parameter.ParameterName.TrimStart('@')==scope.Groups[1].Value).Value));
+                }
                 if(selectedId.HasValue)Assert.Contains(parameters.Cast<DbParameter>(),parameter=>Equals(selectedId.Value,parameter.Value));
                 var rows=new DataTable();
                 rows.Columns.Add("id",typeof(long));
@@ -225,6 +247,9 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                 if(selectedId!=91L)rows.Rows.Add(includeParent?[id,raw,11L]:[id,raw]);
                 return rows;
             }
+
+            // 原项目标识按根字典列型绑定，字符串不经过数字往返。
+            object ProjectValue(string id)=>projectType=="string"?id:long.Parse(id,System.Globalization.CultureInfo.InvariantCulture);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
     }
