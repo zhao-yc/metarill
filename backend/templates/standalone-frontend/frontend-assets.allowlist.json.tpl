@@ -1,4 +1,5 @@
 [
+  "components/yz-button/yz-button.vue",
   "components/yzp-action-menu/yzp-action-menu.vue",
   "components/yzp-appearance-settings/yzp-appearance-settings.vue",
   "components/yzp-theme-swatches/yzp-theme-swatches.vue",

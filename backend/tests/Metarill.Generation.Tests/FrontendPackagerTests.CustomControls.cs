@@ -12,9 +12,11 @@ public sealed partial class FrontendPackagerTests
     private const string ControlHelper = "common/format-stock.mjs";
     private const string ControlText = "common/stock-caption.mjs";
     private const string ControlUnrelated = "common/unrelated.mjs";
+    private const string SharedButton = "components/yz-button/yz-button.vue";
     private static readonly byte[] ControlSource = Encoding.UTF8.GetBytes("""
-        <template><button :disabled="readonly" @click="$emit('receive', { ...entity, name: stockLabel })">{{ stockLabel }}</button></template>
+        <template><YzButton :disabled="readonly" @click="$emit('receive', { ...entity, name: stockLabel })">{{ stockLabel }}</YzButton></template>
         <script setup>
+        import YzButton from '@/components/yz-button/yz-button.vue'
         import { stockLabel } from '@/common/format-stock.mjs'
         defineProps({ entity: Object, readonly: Boolean, recordId: String })
         defineEmits(['receive'])
@@ -38,6 +40,8 @@ public sealed partial class FrontendPackagerTests
 
         var published = Path.Combine(output, "frontend");
         Assert.Equal(ControlSource, File.ReadAllBytes(Path.Combine(published, ControlFile)));
+        var runtimeButton = File.ReadAllText(Path.Combine(SourceRoot(), "frontend/metarill_uni_admin", SharedButton)).Replace("\r\n", "\n");
+        Assert.Equal(runtimeButton, File.ReadAllText(Path.Combine(published, SharedButton)));
         Assert.False(File.Exists(Path.Combine(published, ControlUnrelated)));
         var detail = File.ReadAllText(Directory.GetFiles(Path.Combine(published, "pages/yzp"), "*-detail-" + pageId + ".vue").Single());
         Assert.Contains("<" + ControlTag + " v-if='!nameReadOnly'", detail);

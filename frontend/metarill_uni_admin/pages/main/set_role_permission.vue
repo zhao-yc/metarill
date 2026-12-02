@@ -1,6 +1,6 @@
 <template>
 	<view class="permission-page">
-		<uni-nav-bar v-if="!$deviceInfo.is_pc" left-icon="left" @clickLeft="back" fixed statusBar :border="false" title="设置角色权限" />
+		<uni-nav-bar left-icon="left" @clickLeft="back" fixed statusBar :border="false" title="设置角色权限" />
 		<yzp-permission-workbench ref="workbench" :initial-role-id="roleId">
 			<template #unsupported><yzp-permission-legacy :initial-role-id="roleId" /></template>
 		</yzp-permission-workbench>
@@ -36,5 +36,5 @@ export default {
 </script>
 
 <style scoped>
-.permission-page { background: #fff; min-height: 100%; }
+.permission-page { background-color: var(--yzp-page-bg, #f3f3f4); min-height: 100%; }
 </style>

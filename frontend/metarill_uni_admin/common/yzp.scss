@@ -1,6 +1,8 @@
 /* 全局样式 */
 page {
-	background-color: #fff;
+	/* 页面画布统一使用浅灰，卡片及组件表面仍使用各自的主题色。 */
+	--yzp-page-bg: #f3f3f4;
+	background-color: var(--yzp-page-bg);
 }
 
 * {
@@ -148,7 +150,7 @@ uni-button:after {
 	box-sizing: border-box;
 	min-height: calc(100vh - var(--top-window-height, 0px));
 	padding-bottom: $uni-spacing-base;
-	background-color: #f5f7fa;
+	background-color: var(--yzp-page-bg);
 }
 
 .list-page-pc-body {
@@ -298,7 +300,7 @@ uni-main {
 /* 移动端列表页样式2 */
 .list-page .yz-row-container{
 	padding: $uni-spacing-base;
-	background-color: $uni-bg-color;
+	background-color: var(--yzp-page-bg);
 }
 
 .list-page .yz-row-container .yz-row {
@@ -634,7 +636,7 @@ uni-page-body > .detail-page.ispc {
 	box-sizing: border-box;
 	min-height: calc(100vh - var(--top-window-height, 0px));
 	padding-bottom: $uni-spacing-base;
-	background-color: #f5f7fa;
+	background-color: var(--yzp-page-bg);
 }
 
 /* 基本信息作为详情页的首张白色卡片。 */
