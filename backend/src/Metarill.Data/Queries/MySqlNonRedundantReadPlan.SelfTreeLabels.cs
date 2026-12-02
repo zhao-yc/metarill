@@ -107,6 +107,7 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         private int selfTreeLabelCount;
         private bool BindPublishedTreeCacheOwner{get;init;}
+        private bool PublishedSelfTreeProjectScope{get;init;}
         internal IReadOnlySet<string> SelfTreeCandidateFields{get;init;}=new HashSet<string>(StringComparer.Ordinal);
         internal HashSet<(string TableId,string ControlId)> ActiveSelfTreeScopes{get;init;}=[];
 
@@ -196,12 +197,12 @@ public static partial class MySqlNonRedundantReadCompiler
                         {
                             SelectedMultiPage=proof.Page,ActiveSelfTreeScopes=ActiveSelfTreeScopes,
                             CrossNameSourcePage=proof.Page,GlobalCrossCandidate=global,CrossAliasPrefix=prefix+"sx",
-                            MultiCandidateProjectScoped=proof.GlobalProjectScope
+                            PublishedSelfTreeProjectScope=proof.GlobalProjectScope
                         }.Compile(fields,[]);
                         TrackNameOwner(fixedTarget,cached);
                     }
                     else fixedTarget=CompileCrossPageCandidate(catalog,proof.Target.Id,proof.Page.Id,
-                        fields,[],rootAlias:display,aliasPrefix:prefix+"s_",activeSelfTreeScopes:ActiveSelfTreeScopes);
+                        fields,[],rootAlias:display,aliasPrefix:prefix+"s_",activeSelfTreeScopes:ActiveSelfTreeScopes,selfTreeCandidate:true);
                 }
                 finally{ActiveSelfTreeScopes.Remove(key);}
                 fixedTarget.CopyParametersTo(crossConstants);

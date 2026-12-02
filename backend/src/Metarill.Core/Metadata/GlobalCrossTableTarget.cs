@@ -249,7 +249,7 @@ public static class GlobalCrossTableTarget
         return parent;
     }
 
-    /// <summary>只有会编译完整自树叶名的读取入口可以接受该类全局候选条件。</summary>
+    /// <summary>完整展开自树叶名或跨表层位的读取入口可使用该类全局候选条件。</summary>
     public static void RequireSelfTreeConditionCandidate(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
         bool allowMultiParent=false,bool checkbox=false)
         =>RequireTarget(catalog,table,page,true,allowAccount:true,allowLogical:true,allowMultiParent:allowMultiParent,

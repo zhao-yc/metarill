@@ -14,7 +14,8 @@ internal static class DerivedCascadeNamesRenderer
         var readPlan="DerivedCascadePlan"+suffix+(plan.ScopedCondition||targets.Count>0||
             FixedPageConditionCompilation.HasAccountVariables(plan.TargetPage)?".BindAccount(actor)":"");
         var bindings=NonRedundantReadCompilation.SingleTargetArgument(targets, "singleTargets");
-        var start=plan.ScopedCondition?$"CompileCrossPageCandidate({Literal(plan.Target.Source.Id)},{Literal(plan.TargetPage.Source.Id)}":
+        var candidateMethod=plan.UsesProjectCrossCondition?"CompileSelfTreePageCandidate":"CompileCrossPageCandidate";
+        var start=plan.ScopedCondition?$"{candidateMethod}({Literal(plan.Target.Source.Id)},{Literal(plan.TargetPage.Source.Id)}":
             NonRedundantReadCompilation.RelationPlanStart(plan.Target,plan.TargetPage);
         var label=MultiSelectExcelRenderer.LabelText(plan.Name,$"NonRedundantReads.Value<{plan.Name.Type}>(row,{Literal(plan.Name.Source.ColumnName)})");
         var parents=parent.Type=="string?"?"var keys=ids.Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray();var rows=await CascadeScope"+suffix+"(actor).Where(row=>keys.Contains(row."+parent.Property+"!)).Distinct().ToListAsync(row=>row."+parent.Property+",ct);return rows.Select(text=>long.Parse(text!,CultureInfo.InvariantCulture)).ToHashSet();":"var keys=ids.ToArray();var rows=await CascadeScope"+suffix+"(actor).Where(row=>row."+parent.Property+"!=null&&keys.Contains(row."+parent.Property+".Value)).Distinct().ToListAsync(row=>row."+parent.Property+",ct);return rows.Select(value=>value!.Value).ToHashSet();";

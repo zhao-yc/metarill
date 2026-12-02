@@ -8,6 +8,8 @@ namespace Metarill.Generation;
 internal sealed record CascadeTreeReadModel(ColumnModel Source,TableModel Target,PageModel TargetPage,ColumnModel Key,ColumnModel Name,ColumnModel Parent,string Joiner,IReadOnlyList<(ColumnModel Column,bool Descending)> Order,bool Exact,bool DerivedName=false,bool DerivedOrder=false)
 {
     internal bool ScopedCondition=>FixedPageConditionCompilation.HasLogicalFields(TargetPage);
+    internal bool UsesProjectCrossCondition=>Target.IsGlobal&&FixedPageConditionCompilation.HasCrossFields(TargetPage)&&
+        TargetPage.Scopes.Any(scope=>scope.Source=="project");
     internal bool UsesFixedRead=>DerivedName||ScopedCondition||DerivedOrder;
     internal bool TextKey=>Key.Source.LogicalType=="string";
 }

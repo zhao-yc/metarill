@@ -24,7 +24,7 @@ internal static class DerivedCascadeNamesCompilation
         if(!target.IsGlobal)
             _=NonRedundantReads.CompilePublishedScalarMatch(model.Catalog,target.Source.Id,plan.TargetPage.Source.Id,plan.Name.Source.ColumnName);
         return CascadeTargetOrderCompilation.Require(model, target, plan.TargetPage, plan.Name, plan.Parent,
-            plan.DerivedName, plan.DerivedOrder, plan.Order, fields);
+            plan.DerivedName, plan.DerivedOrder, plan.Order, fields,treeProjectScope:plan.UsesProjectCrossCondition);
     }
 
     /// <summary>保留生成服务排序所需的实际范围页。</summary>

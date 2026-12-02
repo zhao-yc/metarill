@@ -34,7 +34,7 @@ public static partial class MySqlNonRedundantReadCompiler
         IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleParent=false,
         bool exactCheckboxParent=false,string? projectSingleControlKind=null,bool globalExactSingle=false,
         bool lockPublishedJoinScopes=false,HashSet<string>? activeSinglePages=null,bool useStoredGlobalParent=false,
-        bool projectBusinessRows=false)
+        bool projectBusinessRows=false,bool selfTreeCandidate=false)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(outputs);
@@ -113,12 +113,12 @@ public static partial class MySqlNonRedundantReadCompiler
         // 控件联接只能增加过滤。字典显式声明项目列时，仍由实际发布页固定项目范围。
         var projectListScope=global&&(projectSingle||listJoins.Count>0||pageJoins.Count>0)&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
-        var projectTreeScope=global&&treeNames.Count>0&&physicalParent is null&&
+        var projectCascadeScope=global&&(treeNames.Count>0||selfTreeCandidate&&logical.Count>0)&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
         if(global&&!globalExactSingle)
         {
-            // 树叶名和普通联接可以共同筛选，项目范围继续取自实际发布页。
-            if(projectTreeScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page);
+            // 完整级联路径可以与普通联接共同筛选，项目范围继续取自实际发布页。
+            if(projectCascadeScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page);
             else if(projectListScope)GlobalCrossTableTarget.RequireProjectSingleCandidate(catalog,table,page,allowListPage:true);
             else if(joinedMultiPage)
             {
@@ -194,7 +194,7 @@ public static partial class MySqlNonRedundantReadCompiler
             ActiveSinglePages=activePages,
             MultiCandidateParent=projectSingle&&parent?.AdditionalTargets.Count is not >0?null:parent,
             MultiCandidatePage=page,
-            MultiCandidateProjectScoped=projectBusinessRows||projectSelectionRows||projectListScope||projectTreeScope||multiProject||parent is {Logical:false}&&
+            MultiCandidateProjectScoped=projectBusinessRows||projectSelectionRows||projectListScope||projectCascadeScope||multiProject||parent is {Logical:false}&&
                 (accountParentPageType=="2"&&GlobalMultipleRelationTarget.IsProjectParentPage(table,page,syntax)||
                  physicalParent is not null&&(GlobalCrossTableTarget.IsSingleProjectParentPage(page,syntax)||
                     GlobalCrossTableTarget.IsProjectListParentPage(table,page,syntax))),
@@ -1093,7 +1093,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(exact)_=RequireExactMultiSelection(catalog,root,page,storedCheckbox:AllowsStoredExactCheckbox);
             else if(global)
             {
-                if(treeNames.Count>0)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,root,page,
+                if(treeNames.Count>0||PublishedSelfTreeProjectScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,root,page,
                     allowMultiParent:MultiCandidateParent is not null,checkbox:AllowsStoredExactCheckbox);
                 else GlobalCrossTableTarget.RequireMultiCandidate(catalog,root,page,checkbox:AllowsStoredExactCheckbox);
             }

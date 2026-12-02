@@ -20,7 +20,7 @@ internal static class CascadeTargetOrderCompilation
     internal static (IReadOnlyList<string> Dependencies, IReadOnlyList<string> SortDependencies,
         IReadOnlyList<NonRedundantSingleTargetScope> Targets,IReadOnlyList<NonRedundantSingleTargetScope> SortTargets) Require(GenerationModel model, TableModel target,
         PageModel page, ColumnModel name, ColumnModel? parent, bool derivedName, bool derivedOrder,
-        IReadOnlyList<(ColumnModel Column, bool Descending)> order, IEnumerable<ColumnModel> identity)
+        IReadOnlyList<(ColumnModel Column, bool Descending)> order, IEnumerable<ColumnModel> identity,bool treeProjectScope=false)
     {
         var orderFields = JoinedFields(model, target, name, order, derivedOrder);
         var targets = Targets(model, target, page, orderFields);
@@ -49,6 +49,9 @@ internal static class CascadeTargetOrderCompilation
 
         NonRedundantReadPlan Compile(string[] outputs, string[] dependencies, IReadOnlyList<NonRedundantSingleTargetScope> scopes)
         {
+            if (treeProjectScope)
+                return NonRedundantReads.CompileSelfTreePageCandidate(model.Catalog, target.Source.Id, page.Source.Id,
+                    outputs, dependencies, scopes);
             if (FixedPageConditionCompilation.HasLogicalFields(page))
                 return NonRedundantReads.CompileCrossPageCandidate(model.Catalog, target.Source.Id, page.Source.Id,
                     outputs, dependencies, null, scopes);

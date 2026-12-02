@@ -360,6 +360,12 @@ public static class NonRedundantReads
         new(MySqlNonRedundantReadCompiler.CompileCrossPageCandidate(metadata,tableId,pageId,outputs,dependencies,
             bindings,singleTargets:singleTargets));
 
+    /// <summary>自树字典页的显式项目条件与跨表层位同时执行。普通全局跨表候选继续使用原范围。</summary>
+    public static NonRedundantReadPlan CompileSelfTreePageCandidate(MetadataCatalog metadata,string tableId,string pageId,
+        IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null)=>
+        new(MySqlNonRedundantReadCompiler.CompileCrossPageCandidate(metadata,tableId,pageId,outputs,dependencies,
+            singleTargets:singleTargets,selfTreeCandidate:true));
+
     /// <summary>项目内单选沿发布页合并逻辑父级与精确匹配字段，授权集合由宿主提供。</summary>
     public static NonRedundantReadPlan CompileExactSingleParentCandidate(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantCrossTableScope>? bindings,

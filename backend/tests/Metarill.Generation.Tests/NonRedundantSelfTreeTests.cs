@@ -706,6 +706,8 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(true,false,false,false,"string",true,false,null,null,false,true)]
     [InlineData(true,false,true,false,"string",true,false,"string",null,false,true)]
     [InlineData(true,true,true,true,"string",true,false,"int64",null,true,true)]
+    [InlineData(true,false,false,false,"string",false,false,null,null,false,true)]
+    [InlineData(true,false,true,true,"string",false,false,"string",null,true,true)]
     public async Task Fixed_cascade_condition_checks_every_self_tree_node(bool global,bool derivedName,bool cache=false,bool globalSource=false,string nameKind="string",bool selfTreeCondition=false,bool globalSelection=false,string? businessKey=null,string? innerKey=null,bool joinedCondition=false,bool projectScope=false)
     {
         const string ns="Example.FixedSelfTreeNode";
@@ -714,6 +716,8 @@ public sealed class NonRedundantSelfTreeTests
         var target=catalog.ConfigTables.Single(table=>table.Id=="2");
         var targetPage=catalog.ConfigPages.Single(page=>page.ConfigTableId==target.Id);
         if(global)target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        // 原业务页可以同时作为自树字典，保留该页已发布的跨表名称条件。
+        if(projectScope&&!selfTreeCondition)targetPage.Extra.Remove("type");
         var scopeName=selfTreeCondition?"tree_name":"country_name";
         targetPage.WhereSql=(global&&!projectScope?"":"yz_project_id=@current_yz_project_id AND ")+scopeName+" <> '限制节点' AND store_id=@current_store_id";
         if(selfTreeCondition)
@@ -827,7 +831,7 @@ public sealed class NonRedundantSelfTreeTests
             var generated=Path.Combine(directory,"generated");
             new CSharpGenerator().Generate(catalog,generated,ns);
             var code=File.ReadAllText(Path.Combine(generated,"Services/ScopedTreeConsumerService.g.cs"));
-            Assert.Contains("CompileCrossPageCandidate(\"2\",\"201\"",code);
+            Assert.Contains(projectScope&&!selfTreeCondition?"CompileSelfTreePageCandidate(\"2\",\"201\"":"CompileCrossPageCandidate(\"2\",\"201\"",code);
             Assert.Contains("ApplyCandidate(query,session,DerivedCascadePlan901_94.BindAccount(actor)",code);
             Assert.Contains("CurrentRowsAsync(DerivedCascadePlan901_94.BindAccount(actor)",code);
             Assert.Contains("DerivedCascadeRows901_94Async",code);
@@ -854,8 +858,19 @@ public sealed class NonRedundantSelfTreeTests
             {
                 const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
                 var candidate=Assert.IsType<NonRedundantReadPlan>(service.GetField("DerivedCascadePlan901_94",flags)!.GetValue(null));
-                Assert.Contains("b.`yz_project_id`=@project_scope_number",ReadScope(candidate));
-                Assert.Contains("b.`store_id`=@",ReadScope(candidate));
+                var scope=ReadScope(candidate);
+                Assert.Contains("b.`yz_project_id`=@project_scope_number",scope);
+                Assert.Contains("b.`store_id`=@",scope);
+                if(!selfTreeCondition)
+                {
+                    var native=ReadMySql(candidate);
+                    var expression=Assert.IsType<string>(native.GetType().GetMethod("Expression",BindingFlags.Instance|BindingFlags.NonPublic)!
+                        .Invoke(native,[scopeName]));
+                    Assert.Contains(expression,scope);
+                    var from=Assert.IsType<string>(native.GetType().GetProperty("From",BindingFlags.Instance|BindingFlags.NonPublic)!
+                        .GetValue(native));
+                    Assert.Contains("`scoped_tree_country`",from);
+                }
             }
             if(cache&&businessKey is not null)
             {
@@ -898,7 +913,7 @@ public sealed class NonRedundantSelfTreeTests
                     Assert.Contains("[\"node_business_key\"] = entity.NodeBusinessKey",innerService);
                 }
             }
-            if(selfTreeCondition&&!cache)
+            if((selfTreeCondition||projectScope)&&!cache)
             {
                 const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
                 var candidate=Assert.IsType<NonRedundantReadPlan>(service.GetField("DerivedCascadePlan901_94",flags)!.GetValue(null));
@@ -910,12 +925,12 @@ public sealed class NonRedundantSelfTreeTests
                     if(!global)Assert.Throws<UnauthorizedAccessException>(()=>read.BindAccount(actor with{MerchantId=null}));
                     Assert.Throws<UnauthorizedAccessException>(()=>read.BindAccount(actor with{StoreId=null}));
                 }
-                var native=typeof(NonRedundantReadPlan).GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(filter)!;
+                var native=ReadMySql(filter);
                 var sql=Assert.IsType<string>(native.GetType().GetMethod("Expression",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(native,["node_name"]));
                 Assert.Contains("WITH RECURSIVE",sql);
                 if(businessKey is not null)Assert.Contains("`node_business_key`",sql);
                 Assert.Contains("`scoped_tree_source`",sql);
-                Assert.Contains("`scoped_tree_tree`",sql);
+                Assert.Contains(selfTreeCondition?"`scoped_tree_tree`":"`scoped_tree_country`",sql);
                 Assert.Contains(".`store_id`=@",sql);
                 Assert.Contains(global?".`status`":".`merchant_id`=@",sql);
                 if(joinedCondition)
@@ -962,9 +977,12 @@ public sealed class NonRedundantSelfTreeTests
 
         static string ReadScope(NonRedundantReadPlan plan)
         {
-            var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plan)!;
+            var mysql=ReadMySql(plan);
             return Assert.IsType<string>(mysql.GetType().GetProperty("Scope",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(mysql));
         }
+
+        static object ReadMySql(NonRedundantReadPlan plan)=>
+            typeof(NonRedundantReadPlan).GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plan)!;
     }
 
     /// <summary>增加独立联表条件，区分原树叶名和实际附加筛选来源。</summary>
