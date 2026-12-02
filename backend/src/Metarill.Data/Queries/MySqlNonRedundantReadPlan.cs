@@ -833,7 +833,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     {
                         // 实时读取按请求绑定，冗余来源回填按真正持有副本的行绑定账号。
                         var owner = singleCacheOwner ?? (refreshFields is null ? null : new CascadeCacheOwner(root, rootAlias));
-                        var leaf = SelfTreeLabelExpression(table, alias, tree, column, conditionOwner: owner, joinedProjectLeaf: true);
+                        var leaf = SelfTreeLabelExpression(table, alias, tree, column, conditionOwner: owner, joinedLeaf: true);
                         cascadeLabelOutputs.Add(output);
                         return (leaf, "string");
                     }

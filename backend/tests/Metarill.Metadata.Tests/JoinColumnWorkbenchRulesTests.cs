@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Metadata;
 using Metarill.Runtime.Metadata;
 using Xunit;
 
@@ -44,6 +45,53 @@ public sealed class JoinColumnWorkbenchRulesTests
         var group = Assert.Single(f.Build().Detail.Groups);
         Assert.Equal("2", group.TargetTableId);
         Assert.Contains(group.Fields, field => field.ColumnFullName == "buyer.notes");
+    }
+
+    /// <summary>只保存自树 JSON 的旧字段也能从实际树字典添加联接，避免按外键前缀猜表。</summary>
+    [Fact]
+    public void Self_tree_workbench_uses_the_nested_dictionary_and_its_own_display_column()
+    {
+        var f = new Sample();
+        f.Relation["join_table"] = "";
+        f.Relation["control_kind"] = "CascadeTree";
+        f.Relation["control_detail"] = """{"sourceMode":"selfTree","selfTree":{"table":"customer","nameField":"notes"}}""";
+        f.Tables.Add(Row(7, ("table_name", "buyer")));
+
+        var group = Assert.Single(f.Build().Detail.Groups);
+        Assert.Equal("2", group.TargetTableId);
+        Assert.Contains(group.Fields, field => field.ColumnFullName == "buyer.city_id");
+        Assert.DoesNotContain(group.Fields, field => field.ColumnFullName == "buyer.notes");
+
+        f.Relation["link_config_table_id"] = 3L;
+        Assert.Contains("不一致", Assert.Throws<InvalidOperationException>(() => f.Build()).Message);
+        f.Relation.Remove("link_config_table_id");
+        f.Tables.RemoveAt(1);
+        Assert.Empty(Assert.Single(f.Build().Detail.Groups).Fields);
+    }
+
+    /// <summary>发布联接的目标字典和末端字段均可从嵌套自树配置查到，允许阻止误删。</summary>
+    [Fact]
+    public void Self_tree_join_reference_follows_the_nested_dictionary_without_a_legacy_link()
+    {
+        var tables = new Dictionary<string, TableMetadata>
+        {
+            ["1"] = new() { Id = "1", TableName = "orders" },
+            ["2"] = new() { Id = "2", TableName = "customer" }
+        };
+        var columns = new ColumnMetadata[]
+        {
+            new() { Id = "30", ConfigTableId = "1", ColumnName = "buyer_id", ControlKind = "CascadeTree",
+                ControlDetail = """{"sourceMode":"selfTree","selfTree":{"table":"customer","nameField":"name"}}""" },
+            new() { Id = "41", ConfigTableId = "2", ColumnName = "notes" },
+            new() { Id = "91", ConfigTableId = "1", ColumnName = "buyer_notes",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("buyer.notes") } }
+        };
+        var pages = new Dictionary<string, PageMetadata>();
+        Assert.Contains("91", ConfigurationReferenceRules.FindRelationConsumers(columns, tables, pages,
+            new(ConfigurationRelationReferenceKind.Table, "2")));
+        Assert.Contains("91", ConfigurationReferenceRules.FindRelationConsumers(columns, tables, pages,
+            new(ConfigurationRelationReferenceKind.Column, "41")));
     }
 
     /// <summary>已经登记的目标缺失时返回原诊断，不能使用碰巧同名的活跃表。</summary>

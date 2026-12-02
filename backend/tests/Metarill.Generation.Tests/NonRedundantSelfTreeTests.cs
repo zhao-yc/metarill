@@ -14,9 +14,13 @@ public sealed class NonRedundantSelfTreeTests
 {
     /// <summary>业务表沿自树节点读取已配置的普通字段，生成读取和维护目录均保留实际节点页。</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task Ordinary_join_reloads_own_self_tree_node_from_generated_catalog(int storage)
+    [InlineData(0, "project")]
+    [InlineData(1, "project")]
+    [InlineData(0, "global")]
+    [InlineData(1, "global")]
+    [InlineData(0, "global-project")]
+    [InlineData(1, "global-project")]
+    public async Task Ordinary_join_reloads_own_self_tree_node_from_generated_catalog(int storage, string scope)
     {
         const string projectNamespace = "Example.OwnTree";
         var catalog = Catalog("own_tree", automatic: true);
@@ -31,6 +35,8 @@ public sealed class NonRedundantSelfTreeTests
         foreach (var page in catalog.ConfigPages) page.WhereSql += " AND store_id=@current_store_id";
         catalog.ConfigPageColumns.Add(new() { Id = "20127", ConfigPageId = "201", ConfigColumnId = "27", IsShow = 1, IsEdit = 0,
             Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+        PublishJoinedTreeDictionary(catalog, scope);
+        if (scope != "project") new FrontendPackager().Validate(catalog);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-own-tree");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -63,9 +69,13 @@ public sealed class NonRedundantSelfTreeTests
 
     /// <summary>真实生成的读取和维护目录均能在宿主初始化时重建自树叶名联接。</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task Ordinary_join_reloads_self_tree_scope_from_generated_catalog(int storage)
+    [InlineData(0, "project")]
+    [InlineData(1, "project")]
+    [InlineData(0, "global")]
+    [InlineData(1, "global")]
+    [InlineData(0, "global-project")]
+    [InlineData(1, "global-project")]
+    public async Task Ordinary_join_reloads_self_tree_scope_from_generated_catalog(int storage, string scope)
     {
         const string projectNamespace = "Example.JoinedTree";
         var catalog = Catalog("joined_tree", "int64");
@@ -84,6 +94,8 @@ public sealed class NonRedundantSelfTreeTests
         catalog.ConfigPages.Add(new() { Id = "401", ConfigTableId = "4", IsExport = 1, WhereSql = "store_id=@current_store_id" });
         catalog.ConfigPageColumns.Add(new() { Id = "40144", ConfigPageId = "401", ConfigColumnId = "44", IsShow = 1, IsEdit = 0,
             Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+        PublishJoinedTreeDictionary(catalog, scope);
+        if (scope != "project") new FrontendPackager().Validate(catalog);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-joined-tree");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -113,6 +125,17 @@ public sealed class NonRedundantSelfTreeTests
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>通过原发布字段登记共享或按项目限定的树字典。</summary>
+    private static void PublishJoinedTreeDictionary(MetadataCatalog catalog, string scope)
+    {
+        if (scope == "project") return;
+        var tree = catalog.ConfigTables.Single(table => table.Id == "3");
+        tree.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        if (scope == "global")
+            catalog.ConfigPages.Single(page => page.Id == "301").WhereSql = "status=1 AND store_id=@current_store_id";
+        RedundantMultiNameCacheTests.Published(catalog);
     }
 
     /// <summary>两种ID及父键交叉编译，显式／隐式名称都不写数据库、严格DTO或手写扩展。</summary>

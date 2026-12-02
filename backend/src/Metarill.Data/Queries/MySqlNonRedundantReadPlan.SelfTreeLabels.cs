@@ -151,16 +151,15 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>检查完整可见祖先链，按用途返回实际叶名或用来继续联接的节点键。</summary>
         private string SelfTreeLabelExpression(TableMetadata table,string owner,ColumnMetadata control,ColumnMetadata? column,
-            string? publishedPageId=null,CascadeCacheOwner? conditionOwner=null,bool joinedProjectLeaf=false)
+            string? publishedPageId=null,CascadeCacheOwner? conditionOwner=null,bool joinedLeaf=false)
         {
             if(!storage[table.Id].IsPhysical(control)||control.LogicalType is not("int64" or "string"))
                 throw new NotSupportedException("自树多值名称要求物理选择位。");
             var proof=SelfTreeLabel(catalog,control);
             var keyOnly=column is null;
-            if ((joinedProjectLeaf||keyOnly) && (GlobalCrossTableTarget.Declared(root) || GlobalCrossTableTarget.Declared(table) ||
-                GlobalCrossTableTarget.Declared(proof.Target)))
-                throw new NotSupportedException("普通联接的自树层位要求来源、中间表及字典均属于同一项目。");
-            var recordOrigin = !keyOnly&&(publishedPageId is not null || joinedProjectLeaf);
+            if ((joinedLeaf||keyOnly) && (GlobalCrossTableTarget.Declared(root) || GlobalCrossTableTarget.Declared(table)))
+                throw new NotSupportedException("普通联接的自树层位要求业务来源和中间表属于当前项目。");
+            var recordOrigin = !keyOnly&&(publishedPageId is not null || joinedLeaf);
             var alternate=proof.Key.ColumnName!="id";
             var derivedBusinessKey=alternate&&!storage[proof.Target.Id].IsPhysical(proof.Name);
             if(publishedPageId is not null&&(publishedPageId!=proof.Page.Id||
@@ -173,6 +172,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new NotSupportedException("自树名称的已声明来源路径与原控件不符。");
             var global=GlobalCrossTableTarget.Declared(proof.Target);
             var projectScoped=!global||proof.GlobalProjectScope;
+            // 全局字典仍属于已发布目录，实时读取和回填都用该目录证明项目身份。
+            if(global&&(joinedLeaf||keyOnly))scopedGlobalCrossTarget=true;
             // 全局业务行只有在实际属于当前项目时，才可解读该项目的私有树节点。
             var sourceProjectScope="";
             if(proof.GlobalProjectScope&&GlobalCrossTableTarget.Declared(table))

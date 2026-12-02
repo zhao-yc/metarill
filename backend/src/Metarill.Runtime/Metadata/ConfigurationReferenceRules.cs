@@ -200,13 +200,15 @@ internal static class ConfigurationReferenceRules
         {
             var detail = relation.ControlKind is "List" or "SelectPage" or "MultiSelectPage"
                 ? Definition(relation.ControlDetail) : new JsonObject();
+            var tree = relation.ControlKind == "CascadeTree" ? ReadExplicitSelfTree(relation.ControlDetail) : null;
+            var targetName = tree is { } selfTree ? Text(selfTree, "table") : Value(detail, "table");
             var savedPage = Extra(relation, "linkConfigPageId");
             var declaredPage = Value(detail, "pageId");
             var references = new (string Key, Func<string, TableMetadata?> Resolve)[]
             {
                 (relation.LinkConfigTableId, ById), (Value(detail, "tableId"), ById),
                 (savedPage, ByPage), (declaredPage, ByPage),
-                (Extra(relation, "joinTable"), ByName), (Value(detail, "table"), ByName)
+                (Extra(relation, "joinTable"), ByName), (targetName, ByName)
             };
             TableMetadata? resolved = null;
             foreach (var (key, resolve) in references)
@@ -243,12 +245,37 @@ internal static class ConfigurationReferenceRules
         source.ControlKind is not ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree") &&
         (!string.IsNullOrWhiteSpace(source.LinkConfigTableId) || !string.IsNullOrWhiteSpace(Extra(source, "linkConfigPageId")));
 
-    /// <summary>结构化定义允许空值，重复键、数组或其它根节点不被解释为映射。</summary>
+    /// <summary>读取自树明确声明的实际字典，供字段联接和元数据引用检查共用。</summary>
+    internal static JsonElement? ReadExplicitSelfTree(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            var root = document.RootElement;
+            if (!IsUniqueObject(root)) throw new InvalidOperationException("级联配置结构无效。");
+            if (Text(root, "sourceMode") != "selfTree") return null;
+            if (!root.TryGetProperty("selfTree", out var tree) || !IsUniqueObject(tree) ||
+                !MetadataValidation.IsIdentifier(Text(tree, "table")))
+                throw new InvalidOperationException("自树配置未声明有效的目标表。");
+            return tree.Clone();
+        }
+        catch (JsonException error)
+        {
+            throw new InvalidOperationException("级联配置结构无效。", error);
+        }
+    }
+
+    /// <summary>联接和控件引用使用相同的无重复键约束。</summary>
+    private static bool IsUniqueObject(JsonElement value) => value.ValueKind == JsonValueKind.Object &&
+        value.EnumerateObject().Select(property => property.Name).Distinct(StringComparer.Ordinal).Count() == value.EnumerateObject().Count();
+
+    /// <summary>结构化定义允许空值，重复键或非对象根节点不被解释为映射。</summary>
     private static JsonObject Definition(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return new();
         using var parsed = JsonDocument.Parse(text);
-        if (parsed.RootElement.ValueKind != JsonValueKind.Object || parsed.RootElement.EnumerateObject().Select(property => property.Name).Distinct(StringComparer.Ordinal).Count() != parsed.RootElement.EnumerateObject().Count())
+        if (!IsUniqueObject(parsed.RootElement))
             throw new InvalidOperationException("控件配置结构无效。");
         return JsonNode.Parse(text)!.AsObject();
     }

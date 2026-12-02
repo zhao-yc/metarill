@@ -1646,10 +1646,19 @@ public static partial class MySqlNonRedundantReadCompiler
         private (string Alias,string? Visibility,CascadeCacheOwner? CacheOwner) JoinSinglePath(
             TableMetadata table,string owner,ColumnMetadata foreign,TableMetadata target,CascadeCacheOwner? cacheOwner)
         {
-            var source=IsSelfTreeControl(foreign)
+            var selfTree=IsSelfTreeControl(foreign);
+            var source=selfTree
                 ?(Sql:SelfTreeLabelExpression(table,owner,foreign,null,conditionOwner:cacheOwner??
                     (refreshFields is null?null:new CascadeCacheOwner(root,rootAlias))),Type:foreign.LogicalType)
                 :Resolve(table,owner,foreign.ColumnName,forJoin:true);
+            if(selfTree&&GlobalCrossTableTarget.Declared(target))
+            {
+                // 叶键只有在实际字典的祖先链可见时才可用。末端联接必须使用同一项目范围，不能改按普通下拉解释。
+                var proof=SelfTreeLabel(catalog,foreign);
+                var alias=Join(owner,foreign,target,source.Sql,source.Type,validatedCrossGlobal:true,
+                    ordinaryRelation:true,projectScopedCross:proof.GlobalProjectScope);
+                return(alias,null,cacheOwner);
+            }
             if(refreshFields is not null&&table.Id==root.Id&&owner==rootAlias&&
                 refreshMultiples.FirstOrDefault(binding=>!binding.Multiple&&binding.ScopedSinglePageId is not null&&
                     binding.ForeignColumnId==foreign.Id&&binding.TargetTableId==target.Id&&binding.SourceTableId==table.Id) is {} registered)

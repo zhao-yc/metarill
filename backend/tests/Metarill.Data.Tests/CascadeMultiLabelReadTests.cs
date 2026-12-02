@@ -10,6 +10,80 @@ namespace Metarill.Data.Tests;
 
 public sealed class CascadeMultiLabelReadTests
 {
+    /// <summary>项目内业务读取与缓存沿全局字典的实际树路径，项目型字典的键在相同项目内续接。</summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public void Ordinary_join_reads_and_refreshes_a_published_global_tree(bool projectScoped, bool alternate, bool account)
+    {
+        var keyType = alternate ? "string" : "int64";
+        var catalog = DerivedMultipleCacheTests.Catalog(keyType, keyType);
+        var source = catalog.ConfigTables.Single(table => table.Id == "source");
+        source.IsRongyu = 0;
+        var tree = catalog.ConfigTables.Single(table => table.Id == "tree");
+        tree.IsRongyu = 1;
+        tree.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        tree.YzProjectId = catalog.YzProjectId;
+        catalog.ConfigColumns.Single(column => column.Id == "tree_name").Extra.Clear();
+        catalog.ConfigColumns.RemoveAll(column => column.Id is "choices" or "choice_names" || !projectScoped && column.Id == "tree_project");
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "tree_status", ConfigTableId = tree.Id, ColumnName = "status", LogicalType = "int32" },
+            new() { Id = "leaf_status", ConfigTableId = source.Id, ColumnName = "leaf_status", LogicalType = "int32",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("tree.status") } }
+        ]);
+        var dictionary = catalog.ConfigPages.Single(page => page.Id == "201");
+        dictionary.Extra["type"] = JsonSerializer.SerializeToElement(0);
+        dictionary.YzProjectId = catalog.YzProjectId;
+        dictionary.YzAdminTypeId = "admin";
+        catalog.YzAdminTypes.Add(new() { Id = "admin", YzProjectId = catalog.YzProjectId });
+        dictionary.WhereSql = projectScoped ? "yz_project_id=@current_yz_project_id AND status=1" : "status=1";
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == dictionary.Id).IsShow = 1;
+        catalog.ConfigPageColumns.Add(new() { Id = "201parent", ConfigPageId = dictionary.Id, ConfigColumnId = "parent", IsShow = 1 });
+        if (alternate)
+        {
+            var control = catalog.ConfigColumns.Single(column => column.Id == "foreign");
+            var detail = System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+            detail["selfTree"]!["idField"] = "business_key";
+            control.ControlDetail = detail.ToJsonString();
+            catalog.ConfigColumns.Add(new() { Id = "tree_key", ConfigTableId = tree.Id, ColumnName = "business_key",
+                LogicalType = "string", ColumnLength = "64", IsDbNotNull = 1 });
+            catalog.ConfigIndexes.Add(JsonSerializer.SerializeToElement(new { id = "tree_index", configTableId = tree.Id, isUnique = 1 }));
+            catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new { configIndexId = "tree_index", configColumnId = "tree_key" }));
+        }
+        if (account) AddAccountScope(catalog, source.Id, dictionary.Id);
+
+        var current = NonRedundantReads.Compile(catalog, source.Id, ["leaf_status"], []).MySql;
+        Assert.True(current.RequiresPublishedProjectIdentity);
+        Assert.Equal(account, current.RequiresAccount);
+        Assert.Contains(alternate ? "r0.`business_key`=BINARY CASE WHEN" : "r0.`id`=CASE WHEN", current.From);
+        Assert.Contains("WITH RECURSIVE", current.From);
+        Assert.Contains(dictionary.Id, current.CascadeLabelPages);
+        Assert.Equal(projectScoped, current.From.Contains("r0.`yz_project_id`", StringComparison.Ordinal));
+        Assert.Equal(projectScoped, current.From.Contains("rtree0_ancestor.`yz_project_id`", StringComparison.Ordinal));
+        Assert.Equal(new MySqlValueOrigin("ds_tree", "status"), current.Origins["leaf_status"]);
+
+        source.IsRongyu = 1;
+        var maintenance = RelationMaintenanceCatalog.Compile(catalog);
+        var plan = maintenance.Plans[source.Id];
+        Assert.Null(plan.Error);
+        var refresh = plan.Read!;
+        Assert.False(refresh.RequiresAccount);
+        Assert.Equal(account, refresh.From.Contains("b.`record_owner_id`", StringComparison.Ordinal));
+        Assert.Contains("b.`yz_project_id`", refresh.Scope);
+        Assert.Equal(projectScoped, refresh.From.Contains("r0.`yz_project_id`", StringComparison.Ordinal));
+        Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_tree" &&
+            reverse.Affects("leaf_status", new HashSet<string> { "parent_node_id", "status" }, false, false));
+        Assert.Contains("leaf_status", maintenance.MixedSourceColumns[source.TableName]);
+        if (account)
+        {
+            catalog.ConfigPages.RemoveAll(page => page.ConfigTableId == source.Id);
+            Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[source.Id].Error);
+        }
+    }
+
     /// <summary>原自树叶键可联接普通字段，实时和回填均判断完整祖先链。</summary>
     [Theory]
     [InlineData(false, false)]
@@ -242,9 +316,11 @@ public sealed class CascadeMultiLabelReadTests
 
     /// <summary>普通单值联接读取目标自树的真实叶名，回填则按已存来源行重算。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Ordinary_join_uses_the_published_self_tree_leaf_for_read_and_refresh(bool account)
+    [InlineData(false, "project")]
+    [InlineData(true, "project")]
+    [InlineData(true, "global")]
+    [InlineData(true, "global-project")]
+    public void Ordinary_join_uses_the_published_self_tree_leaf_for_read_and_refresh(bool account, string scope)
     {
         var catalog = DerivedMultipleCacheTests.Catalog("int64", "int64");
         catalog.ConfigTables.Single(table => table.Id == "source").IsRongyu = 0;
@@ -252,6 +328,19 @@ public sealed class CascadeMultiLabelReadTests
         catalog.ConfigColumns.Single(column => column.Id == "tree_name").Extra.Clear();
         catalog.ConfigColumns.RemoveAll(column => column.Id is "choices" or "choice_names");
         catalog.ConfigPageColumns.Add(new() { Id = "201parent", ConfigPageId = "201", ConfigColumnId = "parent", IsShow = 1 });
+        if (scope != "project")
+        {
+            var tree = catalog.ConfigTables.Single(table => table.Id == "tree");
+            tree.YzProjectId = catalog.YzProjectId;
+            tree.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            var dictionary = catalog.ConfigPages.Single(page => page.Id == "201");
+            dictionary.Extra["type"] = JsonSerializer.SerializeToElement(0);
+            dictionary.YzProjectId = catalog.YzProjectId;
+            dictionary.YzAdminTypeId = "admin";
+            dictionary.WhereSql = scope == "global" ? "" : "yz_project_id=@current_yz_project_id";
+            catalog.YzAdminTypes.Add(new() { Id = "admin", YzProjectId = catalog.YzProjectId });
+            catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "tree_name").IsShow = 1;
+        }
 
         var consumer = new TableMetadata { Id = "consumer", TableName = "ds_join_consumer", IsRongyu = 0 };
         catalog.ConfigTables.Add(consumer);
@@ -267,6 +356,7 @@ public sealed class CascadeMultiLabelReadTests
 
         var current = NonRedundantReads.Compile(catalog, consumer.Id, ["id"], ["source_label"]).MySql;
         Assert.Equal(account, current.RequiresAccount);
+        Assert.Equal(scope != "project", current.RequiresPublishedProjectIdentity);
         Assert.Contains("WITH RECURSIVE", current.Expression("source_label"));
         Assert.Contains("r0.`tree_id`", current.Expression("source_label"));
         Assert.DoesNotContain("r0.`tree_name`", current.Expression("source_label"));
@@ -279,6 +369,7 @@ public sealed class CascadeMultiLabelReadTests
         Assert.False(refresh.RequiresAccount);
         Assert.Equal("ds_tree", refresh.Origins["source_label"].Table);
         Assert.Contains("WITH RECURSIVE", refresh.Expression("source_label"));
+        Assert.Equal(scope != "global", refresh.Expression("source_label").Contains("rtree0_ancestor.`yz_project_id`", StringComparison.Ordinal));
         Assert.Equal(account, refresh.Expression("source_label").Contains("b.`record_owner_id`", StringComparison.Ordinal));
         Assert.Equal(account, refresh.SourceDependencies.Contains("record_owner_id", StringComparer.Ordinal));
         Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_tree" &&

@@ -73,13 +73,15 @@ internal static class JoinColumnWorkbenchRules
         var linkedPageTable = pageId > 0 ? PageTable(T(column, "link_config_page_id")) : null;
         var declaredPageTable = PageTable(declaredPage);
         var declaredTable = ById(Value(detail, "tableId"));
+        var namedTable = ByName(declaredName);
         var targets = new[] { linkedTable, linkedPageTable, declaredPageTable, declaredTable,
-                ByName(joinedName), ByName(declaredName) }
+                ByName(joinedName), namedTable }
             .OfType<Dictionary<string, object?>>().DistinctBy(table => L(table, "id")).ToArray();
         if (targets.Length > 1 || declaredTable is not null && declaredName.Length > 0 && T(declaredTable, "table_name") != declaredName)
             throw new InvalidOperationException("关系声明中的目标表或页面不一致。");
         if (tableId > 0 && linkedTable is null || pageId > 0 && linkedPageTable is null ||
-            declaredPage.Length > 0 && declaredPageTable is null)
+            declaredPage.Length > 0 && declaredPageTable is null ||
+            T(column, "control_kind") == "CascadeTree" && declaredName.Length > 0 && namedTable is null)
             return (null, prefix, null);
         var target = targets.SingleOrDefault() ?? ByName(prefix);
         return (target, target is null ? prefix : T(target, "table_name"), pageId > 0 ? pageId : null);
@@ -97,6 +99,8 @@ internal static class JoinColumnWorkbenchRules
     /// <summary>控件JSON只读取目标与显示字段，SQL条件保持文本，绝不执行；重复键拒绝歧义。</summary>
     private static JsonElement Definition(Dictionary<string,object?> column)
     {
+        if (T(column, "control_kind") == "CascadeTree")
+            return ConfigurationReferenceRules.ReadExplicitSelfTree(T(column, "control_detail")) ?? JsonSerializer.SerializeToElement(new { });
         var kind=T(column,"control_kind");var raw=T(column,"control_detail");if(kind is not("List" or "SelectPage" or "MultiSelectPage")||string.IsNullOrWhiteSpace(raw))return JsonSerializer.SerializeToElement(new{});
         try{using var document=JsonDocument.Parse(raw);if(document.RootElement.ValueKind!=JsonValueKind.Object)throw new JsonException();var keys=new HashSet<string>();if(document.RootElement.EnumerateObject().Any(property=>!keys.Add(property.Name)))throw new JsonException();return document.RootElement.Clone();}catch(JsonException){throw new InvalidOperationException("关联控件明细必须是无重复键的JSON对象。");}
     }
