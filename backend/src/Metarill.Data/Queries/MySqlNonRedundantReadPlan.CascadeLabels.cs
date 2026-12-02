@@ -94,9 +94,12 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         var tables = catalog.ConfigTables.Where(table => table.IsRongyu is 0 or 1 && !GlobalCrossTableTarget.Declared(table))
             .ToDictionary(table => table.Id, StringComparer.Ordinal);
+        // 普通消费者可以联接全局非冗余中间表，发布目录须保留实际命中的中间页及叶名字段。
+        var nonRedundantTables=catalog.ConfigTables.Where(table=>table.IsRongyu==0).Select(table=>table.Id)
+            .ToHashSet(StringComparer.Ordinal);
         var controls = catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree" &&
                 column.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
-                tables.ContainsKey(column.ConfigTableId)).ToArray();
+                (tables.ContainsKey(column.ConfigTableId)||nonRedundantTables.Contains(column.ConfigTableId))).ToArray();
         if (controls.Length == 0) return;
 
         var paths = catalog.ConfigColumns.Where(column => tables.ContainsKey(column.ConfigTableId) && CrossFlag(column, "isJoinColumn"))
@@ -110,7 +113,7 @@ public static partial class MySqlNonRedundantReadCompiler
             .ToHashSet(StringComparer.Ordinal);
         var candidates = paths.Where(item => item.Segments[..^1].Any(segment => foreignKeys.Contains(ForeignName(segment))))
             .Select(item => item.Column).ToHashSet();
-        var names = controls.Where(column=>tables[column.ConfigTableId].IsRongyu==0)
+        var names = controls.Where(column=>nonRedundantTables.Contains(column.ConfigTableId))
             .Select(column => column.ColumnName[..^3] + "_name").ToHashSet(StringComparer.Ordinal);
         names.UnionWith(links.Select(group => group.Key).Where(field =>
             controls.Any(control => CrossTableStorageColumns.ContainsPathField(control, field))));

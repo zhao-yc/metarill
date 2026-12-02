@@ -134,6 +134,22 @@ public static partial class MySqlNonRedundantReadCompiler
     private sealed partial class Builder
     {
         private int selfTreeLabelCount;
+        private readonly Dictionary<string,PageMetadata> publishedTreeIntermediatePages=new(StringComparer.Ordinal);
+
+        /// <summary>全局中间层只能使用实际单值关系所选的页面和该页开放的树叶名。</summary>
+        private bool RequireGlobalTreeIntermediate(TableMetadata table,string alias,ColumnMetadata label)
+        {
+            if(!GlobalCrossTableTarget.Declared(table))return false;
+            if(GlobalCrossTableTarget.Declared(root)||refreshFields is null&&!IsGlobalTreeBusinessRead()||
+                !publishedTreeIntermediatePages.TryGetValue(alias,out var page)||page.ConfigTableId!=table.Id||
+                !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==label.Id&&
+                    (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
+                throw new NotSupportedException("全局中间表的自树联接须使用实际发布页开放的叶名。");
+            scopedGlobalCrossTarget=true;
+            cascadeLabelPages.Add(page.Id);
+            return true;
+        }
+
         private bool BindPublishedTreeCacheOwner{get;init;}
         internal bool PublishedSelfTreeProjectScope{get;init;}
         internal IReadOnlySet<string> SelfTreeCandidateFields{get;init;}=new HashSet<string>(StringComparer.Ordinal);
@@ -200,7 +216,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(global&&(joinedLeaf||keyOnly))scopedGlobalCrossTarget=true;
             // 全局业务行只有在实际属于当前项目时，才可解读该项目的私有树节点。
             var sourceProjectScope="";
-            if(proof.GlobalProjectScope&&GlobalCrossTableTarget.Declared(table))
+            if((proof.GlobalProjectScope||globalTreeJoin&&projectScoped)&&GlobalCrossTableTarget.Declared(table))
             {
                 var project=Column(table,"yz_project_id");
                 if(project.LogicalType is not("int64" or "string")||!GlobalPhysicalRelationValue.IsScalar(storage[table.Id],table,project))

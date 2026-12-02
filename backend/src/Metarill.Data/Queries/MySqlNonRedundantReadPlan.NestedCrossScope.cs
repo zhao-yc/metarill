@@ -1802,6 +1802,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var sourceFrom=owner==rootAlias&&sourceParent is null?null:" FROM "+Q(root.TableName)+" "+rootAlias+string.Concat(joins);
             var alias=Join(owner,foreign,target,source.Sql,source.Type,validatedCrossGlobal:true,scopedCacheLink:true);
             singleCachePages[alias]=page;
+            if(target.IsRongyu==0&&GlobalCrossTableTarget.Declared(target))publishedTreeIntermediatePages[alias]=page;
             var physicalExact=ProjectScopedSingleRelationTarget.HasPhysicalSingleExact(catalog,target,page,foreign.ControlKind);
             var textPath=parent is {Logical:false}?StoredTextCacheParent(table,binding!,target,page,parent):null;
             // 共用冗余文本父路径已独立验证，页面条件按同一物理副本重算可见性。

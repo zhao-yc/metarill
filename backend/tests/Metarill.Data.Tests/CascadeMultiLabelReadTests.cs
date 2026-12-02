@@ -347,7 +347,14 @@ public sealed class CascadeMultiLabelReadTests
     [InlineData(true, "project")]
     [InlineData(true, "global")]
     [InlineData(true, "global-project")]
-    public void Ordinary_join_uses_the_published_self_tree_leaf_for_read_and_refresh(bool account, string scope)
+    [InlineData(true, "global", true)]
+    [InlineData(true, "global-project", true)]
+    [InlineData(true, "project", true)]
+    [InlineData(true, "global", true, true)]
+    [InlineData(true, "global", true, false, "SelectPage")]
+    [InlineData(true, "global-project", true, true, "SelectPage")]
+    public void Ordinary_join_uses_the_published_self_tree_leaf_for_read_and_refresh(bool account, string scope,
+        bool globalIntermediate = false, bool scopedIntermediate = false, string intermediateControl = "List")
     {
         var catalog = DerivedMultipleCacheTests.Catalog("int64", "int64");
         catalog.ConfigTables.Single(table => table.Id == "source").IsRongyu = 0;
@@ -380,13 +387,46 @@ public sealed class CascadeMultiLabelReadTests
                     ["columnFullName"] = JsonSerializer.SerializeToElement("source.tree_name") } }
         ]);
         if (account) AddAccountScope(catalog, consumer.Id, "201");
+        if (globalIntermediate)
+        {
+            scopedIntermediate|=scope!="global";
+            if(scope=="project")catalog.YzAdminTypes.Add(new() { Id="admin",YzProjectId=catalog.YzProjectId });
+            var intermediate=catalog.ConfigTables.Single(table=>table.Id=="source");
+            intermediate.YzProjectId=catalog.YzProjectId;
+            intermediate.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            consumer.YzProjectId=catalog.YzProjectId;
+            var relation=catalog.ConfigColumns.Single(column=>column.Id=="consumer_fk");
+            relation.ControlKind=intermediateControl;
+            relation.ControlDetail="{\"tableId\":\"source\",\"pageId\":\"101\",\"nameField\":\"title\"}";
+            catalog.ConfigColumns.AddRange([
+                new() { Id="intermediate_title",ConfigTableId=intermediate.Id,ColumnName="title",LogicalType="string" },
+                new() { Id="intermediate_owner",ConfigTableId=intermediate.Id,ColumnName="access_owner_id",LogicalType="int64" }
+            ]);
+            if(!scopedIntermediate)catalog.ConfigColumns.RemoveAll(column=>column.Id=="source_project");
+            catalog.ConfigPages.Add(new() { Id="101",ConfigTableId=intermediate.Id,YzProjectId=catalog.YzProjectId,
+                YzAdminTypeId="admin",WhereSql=scopedIntermediate?"yz_project_id=@current_yz_project_id AND access_owner_id=@current_yz_manager_id":"",
+                Extra=new() { ["type"]=JsonSerializer.SerializeToElement(intermediateControl=="SelectPage"?1:0) } });
+            // 同表另页可见不能代替本关系实际选中的中间页。
+            catalog.ConfigPages.Add(new() { Id="102",ConfigTableId=intermediate.Id,YzProjectId=catalog.YzProjectId,YzAdminTypeId="admin" });
+            catalog.ConfigPageColumns.AddRange([
+                new() { Id="101title",ConfigPageId="101",ConfigColumnId="intermediate_title",IsShow=1 },
+                new() { Id="101label",ConfigPageId="101",ConfigColumnId="cache",IsShow=1,IsEdit=0 },
+                new() { Id="102label",ConfigPageId="102",ConfigColumnId="cache",IsShow=1,IsEdit=0 }
+            ]);
+        }
 
         var current = NonRedundantReads.Compile(catalog, consumer.Id, ["id"], ["source_label"]).MySql;
         Assert.Equal(account, current.RequiresAccount);
-        Assert.Equal(scope != "project", current.RequiresPublishedProjectIdentity);
+        Assert.Equal(scope != "project" || globalIntermediate, current.RequiresPublishedProjectIdentity);
         Assert.Contains("WITH RECURSIVE", current.Expression("source_label"));
         Assert.Contains("r0.`tree_id`", current.Expression("source_label"));
         Assert.DoesNotContain("r0.`tree_name`", current.Expression("source_label"));
+        if (globalIntermediate)
+        {
+            Assert.Contains("101",current.CascadeLabelPages);
+            Assert.Contains("201",current.CascadeLabelPages);
+            Assert.Equal(scopedIntermediate,(current.From+current.Expression("source_label")).Contains("r0.`yz_project_id`",StringComparison.Ordinal));
+        }
 
         consumer.IsRongyu = 1;
         var maintenance = RelationMaintenanceCatalog.Compile(catalog);
@@ -404,6 +444,27 @@ public sealed class CascadeMultiLabelReadTests
         Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_source" &&
             reverse.Affects("source_label", new HashSet<string> { "tree_id" }, false, false));
         Assert.Contains("source_label", maintenance.MixedSourceColumns[consumer.TableName]);
+        if (globalIntermediate)
+        {
+            Assert.Contains("101",refresh.CascadeLabelPages);
+            var published=MySqlNonRedundantReadCompiler.PublishedCascadeLabelPages(catalog,out var ownershipPages);
+            Assert.Contains("101",published);
+            Assert.DoesNotContain("102",published);
+            Assert.Contains("901",ownershipPages);
+            if(scopedIntermediate)
+            {
+                Assert.Contains("r0.`access_owner_id`",refresh.Expression("source_label"));
+                Assert.Contains(refresh.Reverse,reverse=>reverse.TargetTable=="ds_source"&&
+                    reverse.Affects("source_label",new HashSet<string> { "access_owner_id" },false,false));
+            }
+            var visibleLabel=catalog.ConfigPageColumns.Single(field=>field.Id=="101label");
+            visibleLabel.IsShow=0;
+            Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[consumer.Id].Error);
+            consumer.IsRongyu=0;
+            Assert.Throws<NotSupportedException>(()=>NonRedundantReads.Compile(catalog,consumer.Id,["source_label"],[]));
+            consumer.IsRongyu=1;
+            visibleLabel.IsShow=1;
+        }
         if (account)
         {
             // 名称回填不能借发起人身份代替表上未证明的来源归属。

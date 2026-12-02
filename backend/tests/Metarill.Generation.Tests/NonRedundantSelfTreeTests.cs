@@ -88,7 +88,13 @@ public sealed class NonRedundantSelfTreeTests
     [InlineData(1, "global")]
     [InlineData(0, "global-project")]
     [InlineData(1, "global-project")]
-    public async Task Ordinary_join_reloads_self_tree_scope_from_generated_catalog(int storage, string scope)
+    [InlineData(0, "global", true)]
+    [InlineData(1, "global", true)]
+    [InlineData(0, "global-project", true)]
+    [InlineData(1, "global-project", true)]
+    [InlineData(0, "project", true)]
+    [InlineData(1, "project", true)]
+    public async Task Ordinary_join_reloads_self_tree_scope_from_generated_catalog(int storage, string scope, bool globalIntermediate = false)
     {
         const string projectNamespace = "Example.JoinedTree";
         var catalog = Catalog("joined_tree", "int64");
@@ -108,7 +114,22 @@ public sealed class NonRedundantSelfTreeTests
         catalog.ConfigPageColumns.Add(new() { Id = "40144", ConfigPageId = "401", ConfigColumnId = "44", IsShow = 1, IsEdit = 0,
             Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
         PublishJoinedTreeDictionary(catalog, scope);
-        if (scope != "project") new FrontendPackager().Validate(catalog);
+        if (globalIntermediate)
+        {
+            if(scope=="project")RedundantMultiNameCacheTests.Published(catalog);
+            catalog.ConfigTables.Single(table => table.Id == "2").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            var relation = catalog.ConfigColumns.Single(column => column.Id == "43");
+            relation.ControlKind = "List";
+            relation.ControlDetail = "{\"tableId\":\"2\",\"pageId\":\"201\",\"nameField\":\"name\"}";
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == "26").IsShow = 1;
+            if (scope == "global")
+            {
+                catalog.ConfigColumns.RemoveAll(column => column.Id == "23");
+                catalog.ConfigPages.Single(page => page.Id == "201").WhereSql = "";
+            }
+            catalog.ConfigPageColumns.Add(new() { Id = "40143", ConfigPageId = "401", ConfigColumnId = "43", IsShow = 1, IsEdit = 0 });
+        }
+        if (scope != "project" || globalIntermediate) new FrontendPackager().Validate(catalog);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-joined-tree");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -132,7 +153,8 @@ public sealed class NonRedundantSelfTreeTests
                 var maintenance = (Metarill.Data.Relations.RelationMaintenanceCatalog)assembly
                     .GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
                     .GetProperty("Catalog")!.GetValue(null)!;
-                Assert.Contains("source_label", maintenance.MixedSourceColumns["joined_tree_consumer"]);
+                Assert.True(maintenance.MixedSourceColumns.TryGetValue("joined_tree_consumer", out var fields));
+                Assert.Contains("source_label", fields);
                 Assert.Contains("joined_tree_source", maintenance.MixedTargets);
                 Assert.Contains("joined_tree_tree", maintenance.MixedTargets);
             }

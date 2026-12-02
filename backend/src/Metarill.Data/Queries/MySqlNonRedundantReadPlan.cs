@@ -834,7 +834,9 @@ public static partial class MySqlNonRedundantReadCompiler
                     {
                         // 实时读取按请求绑定，冗余来源回填按真正持有副本的行绑定账号。
                         var owner = singleCacheOwner ?? (refreshFields is null ? null : new CascadeCacheOwner(root, rootAlias));
-                        var leaf = SelfTreeLabelExpression(table, alias, tree, column, conditionOwner: owner, joinedLeaf: true);
+                        var globalIntermediate=RequireGlobalTreeIntermediate(table,alias,column);
+                        var leaf = SelfTreeLabelExpression(table, alias, tree, column, conditionOwner: owner,
+                            joinedLeaf: true,globalTreeJoin:globalIntermediate);
                         cascadeLabelOutputs.Add(output);
                         return (leaf, "string");
                     }
@@ -946,6 +948,10 @@ public static partial class MySqlNonRedundantReadCompiler
                             var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
                             var target=Target(relation,ownerAlias:currentAlias);
+                            if(refreshFields is not null&&currentAlias==rootAlias&&path.Length==2&&
+                                !GlobalCrossTableTarget.Declared(root)&&target.IsRongyu==0&&GlobalCrossTableTarget.Declared(target)&&
+                                columns[target.Id].Values.Any(control=>IsSelfTreeLabel(control,path[^1])))
+                                singleCacheOwner??=new CascadeCacheOwner(root,rootAlias);
                             var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner,globalTreeJoin);
                             currentAlias=joined.Alias;
                             singleCacheOwner=joined.CacheOwner;
@@ -1184,6 +1190,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var projectSingle=!global&&ordinaryRelation?ProjectSingleBinding(ownerAlias,relation,target):null;
             PageMetadata? publishedPage=cachePage;
             PageMetadata? crossNameTargetPage=null;
+            PageMetadata? treeIntermediatePage=null;
             var scopedSingle=false;
             var scopedCrossTable=false;
             var scopedAccount=false;
@@ -1202,6 +1209,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 var proof=owner.IsRongyu==1?GlobalSingleRelationTarget.RequireCached(catalog,owner,relation,target):
                     actualPage is not null?GlobalSingleRelationTarget.Require(catalog,owner,relation,target,actualPage):
                     GlobalSingleRelationTarget.Require(catalog,owner,relation,target);
+                if(ordinaryRelation&&target.IsRongyu==0)treeIntermediatePage=proof.Page;
                 if(CrossNamePage(ownerAlias) is not null)
                     crossNameTargetPage=proof.Page;
                 scopedSingle=proof.ScopedLogicalPage;
@@ -1248,6 +1256,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 ?SingleSourceParentValue(ownerTable,ownerAlias,parentBinding):null;
             var alias=aliasPrefix+aliases.Count;
             aliases.Add(path,alias);
+            if(treeIntermediatePage is not null)publishedTreeIntermediatePages.Add(alias,treeIntermediatePage);
             if(global){globalSingleAliases.Add(alias);if(target.IsRongyu==0)globalDerivedAliases.Add(alias);}
             var prefix=" FROM "+Q(root.TableName)+" "+rootAlias+string.Concat(joins);
             var scope=publishedPage is null?Scope(target,alias,projectScoped:!global||scopedProject):
