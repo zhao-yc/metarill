@@ -21,6 +21,15 @@ public sealed class NonRedundantReadPlan
 
     /// <summary>按编译后的真实物理终点验证显示字段，联接别名不能将凭据发布为名称。</summary>
     public void RequireScalarLabelOrigin(string field)=>MySql.RequireScalarLabelOrigin(field);
+
+    /// <summary>筛选依赖可只在服务端读取，仍须解析到非凭据的真实 JSON 终点。</summary>
+    public (string Table, string Column) RequireJsonTextFilterOrigin(string field)
+    {
+        if (MySql.Types.GetValueOrDefault(field) != "json" || !MySql.Origins.TryGetValue(field, out var origin))
+            throw new InvalidOperationException("联接 JSON 筛选必须解析到真实 JSON 字段。");
+        MySqlNonRedundantReadPlan.RequireScalarLabelOrigin(origin);
+        return (origin.Table, origin.Column);
+    }
 }
 
 /// <summary>下拉附加父范围保留实际引用的全局上级页以及对应的物理外键。</summary>

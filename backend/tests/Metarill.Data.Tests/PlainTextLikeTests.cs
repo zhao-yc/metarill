@@ -29,23 +29,35 @@ public sealed class PlainTextLikeTests
         using var command=new MySqlCommand();typeof(MySqlNonRedundantReader).GetMethod("Bind",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[command,"17",new[]{filter}]);
         Assert.Equal(pattern?"%x_y%!\\%":"%x!_y!%!!\\%",command.Parameters.Cast<DbParameter>().Single(p=>p.ParameterName.TrimStart('@')=="filter_0").Value);
     }
-    /// <summary>物理 JSON 的原文本筛选和精确匹配沿用普通字段的参数化协议。</summary>
+    /// <summary>物理 JSON 和联接 JSON 的原文本筛选沿用参数化协议和实际读取范围。</summary>
     [Theory]
     [InlineData(FixedReadComparison.LikePattern, "x_y%", " LIKE @filter_0", "%x_y%%")]
     [InlineData(FixedReadComparison.Equal, "{\"key\":1}", "=@filter_0", "{\"key\":1}")]
-    public void Physical_json_filter_keeps_the_original_operator_and_parameter(
-        FixedReadComparison comparison, string input, string expectedSql, string expectedParameter)
+    [InlineData(FixedReadComparison.LikePattern, "x_y%", " LIKE @filter_0", "%x_y%%", true)]
+    [InlineData(FixedReadComparison.Equal, "{\"key\":1}", "=@filter_0", "{\"key\":1}", true)]
+    public void Json_filter_keeps_the_original_operator_and_parameter(
+        FixedReadComparison comparison, string input, string expectedSql, string expectedParameter, bool joined = false)
     {
         var catalog = NonRedundantReadTests.Catalog("mt_json_root", "mt_json_party");
-        var field = catalog.ConfigColumns.Single(column => column.ConfigTableId == "1" && column.ColumnName == "name");
-        field.LogicalType = "json";
-        field.ColumnType = "json";
+        var fieldName = joined ? "bill_amount" : "name";
+        foreach (var column in catalog.ConfigColumns.Where(column => joined ? column.Id is "110" or "26" : column.Id == "12"))
+        {
+            column.LogicalType = "json";
+            column.ColumnType = "json";
+        }
         var plan = NonRedundantReadTests.Plan(catalog);
+        if (joined)
+        {
+            Assert.Contains("LEFT JOIN `mt_json_party`", plan.From, StringComparison.Ordinal);
+            Assert.Equal(new("mt_json_party", "amount"), plan.Origins[fieldName]);
+            Assert.Contains("`yz_project_id`", plan.Scope, StringComparison.Ordinal);
+        }
         const BindingFlags methodFlags = BindingFlags.Static | BindingFlags.NonPublic;
         var prepare = typeof(MySqlNonRedundantReader).GetMethod("Prepare", methodFlags)!;
-        var filter = Assert.IsType<FixedReadFilter>(prepare.Invoke(null, [plan, new FixedReadFilter("name", comparison, input)]));
+        var filter = Assert.IsType<FixedReadFilter>(prepare.Invoke(null, [plan, new FixedReadFilter(fieldName, comparison, input)]));
         var sql = Assert.IsType<string>(typeof(MySqlNonRedundantReader).GetMethod("Filter", methodFlags)!
             .Invoke(null, [plan, filter, 0]));
+        Assert.StartsWith(plan.Expression(fieldName), sql, StringComparison.Ordinal);
         Assert.EndsWith(expectedSql, sql, StringComparison.Ordinal);
         Assert.DoesNotContain(input, sql, StringComparison.Ordinal);
         using var command = new MySqlCommand();

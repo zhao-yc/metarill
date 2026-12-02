@@ -32,4 +32,61 @@ public sealed class PlainTextLikeGenerationTests
         Assert.Equal(!exact,source.Contains(marker,StringComparison.Ordinal));
         Assert.Contains((exact?"string.IsNullOrWhiteSpace":"StringNameQuery.IsPatternBlank")+"(filter.Value.GetString())",source);Assert.Equal(before,JsonSerializer.Serialize(catalog));
     }
+
+    /// <summary>联接 JSON 可按原文本或精确模式筛选，纯筛选字段不进入公开投影。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Joined_json_text_filter_uses_the_published_dictionary(bool exact, bool visible)
+    {
+        var catalog = JoinedJsonCatalog();
+        var field = catalog.ConfigPageColumns.Single(item => item.ConfigPageId == "101" && item.ConfigColumnId == "16");
+        field.IsShow = visible ? 1 : 0;
+        field.IsEdit = 0;
+        if (exact) field.Extra["searchType"] = JsonSerializer.SerializeToElement("equal");
+        var before = JsonSerializer.Serialize(catalog);
+
+        var model = GenerationModel.Create(catalog, "Example.JoinedJson");
+        var table = model.Tables.Single(item => item.Source.Id == "1");
+        var page = table.Pages.Single(item => item.Source.Id == "101");
+        var read = NonRedundantReadCompilation.ForPage(model, table, page);
+        Assert.Contains("customer_notes", read.Dependencies);
+        Assert.Equal(visible, read.ReadOutputs.Contains("customer_notes", StringComparer.Ordinal));
+        Assert.DoesNotContain(GenerationCapabilityAudit.Collect(model), gap => gap.Column == "customer_notes");
+        var source = BackendRenderer.Render(model).Single(item => item.Path == "Services/" + table.Name + "Service.g.cs").Content;
+        Assert.Contains($"new(\"customer_notes\",FixedReadComparison.{(exact ? "Equal" : "LikePattern")},", source);
+        Assert.Equal(before, JsonSerializer.Serialize(catalog));
+    }
+
+    /// <summary>声明类型和实际终点须相符，文件描述仍不能通过联接变成普通文本筛选。</summary>
+    [Theory]
+    [InlineData("string", "", "联接 JSON 筛选必须解析到真实 JSON 字段")]
+    [InlineData("json", "Upload", "联接 JSON 文本筛选不能使用受管数组")]
+    public void Joined_json_text_filter_checks_the_terminal_contract(string type, string control, string expected)
+    {
+        var catalog = JoinedJsonCatalog();
+        var target = catalog.ConfigColumns.Single(column => column.Id == "25");
+        target.LogicalType = type;
+        target.ColumnType = type == "json" ? "json" : "nvarchar";
+        target.ControlKind = control;
+        var model = GenerationModel.Create(catalog, "Example.JoinedJson");
+        var table = model.Tables.Single(item => item.Source.Id == "1");
+        var page = table.Pages.Single(item => item.Source.Id == "101");
+        var error = Assert.Throws<InvalidOperationException>(() => NonRedundantReadCompilation.ForPage(model, table, page));
+        Assert.Contains(expected, error.Message);
+    }
+
+    /// <summary>使用非冗余业务页的原单值联接，只把别名和实际终点改为 JSON。</summary>
+    private static Metarill.Core.Metadata.MetadataCatalog JoinedJsonCatalog()
+    {
+        var catalog = NonRedundantGeneratedFixture.Catalog("mt_joined_json");
+        foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "16" or "25"))
+        {
+            column.LogicalType = "json";
+            column.ColumnType = "json";
+        }
+        return catalog;
+    }
 }

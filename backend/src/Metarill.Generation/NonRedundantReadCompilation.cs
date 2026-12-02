@@ -196,8 +196,8 @@ internal static partial class NonRedundantReadCompilation
         if (page.Searchable.Any(column =>
             column.Source.LogicalType is not ("string" or "int64" or "int32" or "decimal" or "double" or
                 "bool" or "datetime" or "date" or "time" or "binary" or "json" or "point") ||
-            column.Source.LogicalType == "json" && (column.IsJsonArray || !Physical(model, table, column))))
-            throw new InvalidOperationException("非冗余筛选字段类型尚未接线。JSON 文本筛选须使用普通物理列。");
+            column.Source.LogicalType == "json" && column.IsJsonArray))
+            throw new InvalidOperationException("非冗余筛选字段类型尚未接线。普通 JSON 文本筛选不能使用受管数组。");
         if(page.Scopes.Any(scope=>!Physical(model,table,scope.Column)))throw new InvalidOperationException("非冗余父范围必须绑定物理外键。");
         if(ManagerCredentialCompilation.IsTable(table)||FixedRoleCheckboxCompilation.ForPage(model,table,page) is not null||FixedRoleAdminNameCompilation.ForPage(model,table,page) is not null||FixedOptionCatalogCompilation.ForPage(model,page).Count!=0)throw new InvalidOperationException("非冗余固定安全模块及目录读取尚需独立验收。");
         foreach(var checkbox in table.Columns.Where(column=>column.Source.ControlKind=="MultiCheckBoxDatabase"))
@@ -271,6 +271,15 @@ internal static partial class NonRedundantReadCompilation
         var crossBindings=NonRedundantCrossTableCompilation.Bindings(crossPlans);
         var multiTargets=ProjectMultiTargets(model,table,page);
         var compiled=CompilePage(model,table,readOutputs,dependencies,crossBindings,singleTargets,multiTargets);
+        // 原文本框的联接 JSON 筛选使用当前页已编译的关系。数组和文件描述继续走专用控件。
+        foreach (var field in page.Searchable.Where(column => column.Source.LogicalType == "json" && !Physical(model, table, column)))
+        {
+            var origin = compiled.RequireJsonTextFilterOrigin(field.Source.ColumnName);
+            var target = model.Tables.Single(candidate => candidate.Source.TableName == origin.Table);
+            var targetColumn = target.Columns.Single(column => column.Source.ColumnName == origin.Column);
+            if (targetColumn.IsJsonArray)
+                throw new InvalidOperationException("联接 JSON 文本筛选不能使用受管数组。");
+        }
         if(FixedPageConditionCompilation.HasJoinedFields(page))
         {
             var condition=page.Condition!;

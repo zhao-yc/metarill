@@ -15,15 +15,24 @@ public sealed class NonRedundantGeneratedReadTests
     /// <summary>生成实际 MySQL 查询文本，无需打开数据库连接。</summary>
     private static string SelectionSql<T>(object query) where T:class=>((FreeSql.ISelect<T>)query).ToSql("1");
     /// <summary>实体忽略派生写列，Service使用固定读计划，原完整表单回显继续可回传。</summary>
-    [Fact]
-    public async Task Official_generation_builds_nonredundant_crud_and_protects_handwritten_partial()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Official_generation_builds_nonredundant_crud_and_protects_handwritten_partial(bool joinedJson)
     {
         var root=Path.Combine(Path.GetTempPath(),"metarill-nonred-generated",Guid.NewGuid().ToString("N"));var catalog=NonRedundantGeneratedFixture.Catalog("mt_nrg_offline");NonRedundantGeneratedFixture.AddSelectionPage(catalog);catalog.ConfigPages[0].IsExport=1;NonRedundantGeneratedFixture.EnableImports(catalog);
+        if (joinedJson)
+            foreach (var column in catalog.ConfigColumns.Where(column => column.Id is "16" or "25"))
+            {
+                column.LogicalType = "json";
+                column.ColumnType = "json";
+            }
         try
         {
             var generated=Path.Combine(root,"generated");var first=new CSharpGenerator().Generate(catalog,generated,"Example.NonRedGenerated");Assert.NotEmpty(first.GeneratedFiles);Assert.DoesNotContain("GeneratedNonRedundantReadCatalog.g.cs",first.GeneratedFiles);Assert.Contains("GeneratedNonRedundantReadCatalog",await File.ReadAllTextAsync(Path.Combine(generated,"GeneratedRegistration.g.cs")));
             var entity=await File.ReadAllTextAsync(Path.Combine(generated,"Entities/MtNrgOfflineOrder.g.cs"));Assert.Contains("Name = \"customer_notes\", IsIgnore = true",entity);Assert.Contains("Name = \"customer_amount\", IsIgnore = true",entity);
             var service=await File.ReadAllTextAsync(Path.Combine(generated,"Services/MtNrgOfflineOrderService.g.cs"));Assert.Contains("GeneratedNonRedundantReadCatalog.Compile",service);Assert.Contains("SelectionSelected102Async",service);Assert.Contains("selectedRows.Count!=selected.Length",service);Assert.Contains("KeyRowsAsync(ReadPlan102,filters,selected",service);Assert.Contains("KeyRowsAsync(ReadPlan101,filters,[id]",service);Assert.Contains("PageAsync(ReadPlan101",service);Assert.DoesNotContain("Query102(",service);Assert.Contains("await ReadDetail101Async(entity.Id,parentId,actor,cancellationToken,true)",service);Assert.Contains("currentRead:currentRead",service);Assert.DoesNotContain("entity.CustomerNotes = source.CustomerNotes",service);
+            if (joinedJson) Assert.Contains("new(\"customer_notes\",FixedReadComparison.LikePattern,", service);
             var vo=await File.ReadAllTextAsync(Path.Combine(generated,"VOs/MtNrgOfflineOrderPage101Vo.g.cs"));Assert.Contains("customerName",vo);Assert.DoesNotContain("YzProjectId",vo);Assert.DoesNotContain("GroupId",vo);
             var handwritten=Path.Combine(generated,"Services/MtNrgOfflineOrderService.cs");await File.AppendAllTextAsync(handwritten,"\n// 本次手写保护标记。\n");var before=await File.ReadAllBytesAsync(handwritten);new CSharpGenerator().Generate(catalog,generated,"Example.NonRedGenerated");Assert.Equal(before,await File.ReadAllBytesAsync(handwritten));
             await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
