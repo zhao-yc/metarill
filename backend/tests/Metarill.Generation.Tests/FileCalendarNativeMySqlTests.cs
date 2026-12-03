@@ -82,7 +82,9 @@ public sealed class FileCalendarNativeMySqlTests
         {
             var count=Directory.Exists(filesRoot)?Directory.GetFiles(filesRoot,"*",SearchOption.AllDirectories).Length:0;using var form=new MultipartFormDataContent();form.Add(new ByteArrayContent(content),"file",name);var result=await FreshWebHttp.SendAsync(host!.Client,HttpMethod.Post,Files+"local-upload/"+id,form,expectedCode:allowed?200:500);
             if(!allowed){Assert.Equal("上传计划已过期。",result.GetProperty("msg").GetString());Assert.Equal(count,Directory.Exists(filesRoot)?Directory.GetFiles(filesRoot,"*",SearchOption.AllDirectories).Length:0);return;}
-            Assert.Equal("uploaded",result.GetProperty("data").GetProperty("status").GetString());var descriptor=(await Send(HttpMethod.Post,Files+"complete",new{fileId=id.ToString(CultureInfo.InvariantCulture)})).GetProperty("data");Assert.Equal("ready",descriptor.GetProperty("status").GetString());Assert.Equal("text/plain",descriptor.GetProperty("mimeType").GetString());using var read=await host!.Client.GetAsync(Files+"protected-content/"+id);Assert.Equal(HttpStatusCode.OK,read.StatusCode);Assert.Equal(content,await read.Content.ReadAsByteArrayAsync());
+            Assert.Equal("上传成功", result.GetProperty("data").GetString());
+            Assert.Equal("uploaded", (await FileRow(id))["status"]);
+            var descriptor=(await Send(HttpMethod.Post,Files+"complete",new{fileId=id.ToString(CultureInfo.InvariantCulture)})).GetProperty("data");Assert.Equal("ready",descriptor.GetProperty("status").GetString());Assert.Equal("text/plain",descriptor.GetProperty("mimeType").GetString());using var read=await host!.Client.GetAsync(Files+"protected-content/"+id);Assert.Equal(HttpStatusCode.OK,read.StatusCode);Assert.Equal(content,await read.Content.ReadAsByteArrayAsync());
         }
     }
     /// <summary>本轮固定日历为UTC+8；DB读回值不能再附加Kind偏移，零精度业务列允许一秒舍入。</summary>

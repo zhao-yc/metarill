@@ -12,6 +12,8 @@ using Metarill.Data.Queries;
 using Metarill.Runtime;
 using Metarill.Runtime.Files;
 using Metarill.Runtime.Persistence;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using MySqlConnector;
 using Xunit;
 
@@ -387,8 +389,9 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(expectedMb * mib, FileValidation.Policy(column, options).MaximumBytes);
     }
 
-    /// <summary>使用真实本地流和文件事务，检查可重试上传的原提示、失败清理及权限错误分类。</summary>
+    /// <summary>使用真实本地流和文件事务，检查原上传回执、失败清理及权限错误分类。</summary>
     [Theory]
+    [InlineData("original-ack", "上传成功")]
     [InlineData("expired", "上传计划已过期。")]
     [InlineData("expired-direct", "上传计划已过期。")]
     [InlineData("short", "实际文件大小与上传计划不一致")]
@@ -399,7 +402,7 @@ public sealed class FileCommandFactoryTests
     [InlineData("already-uploaded", "文件状态不允许重新上传。")]
     [InlineData("invalid-deadline", "上传计划期限无效。")]
     [InlineData("other-owner", "文件或目录不存在或不可访问。")]
-    public async Task Original_upload_retries_preserve_actionable_messages_and_rollback(string scenario, string message)
+    public async Task Original_upload_preserves_acknowledgement_and_failure_rollback(string scenario, string message)
     {
         var key = Guid.NewGuid().ToString("N") + ".blob";
         var root = Path.Combine(Path.GetTempPath(), "metarill-file-upload-" + Guid.NewGuid().ToString("N"));
@@ -432,13 +435,37 @@ public sealed class FileCommandFactoryTests
         using var session = new DatabaseSession(
             new() { ExpectedDatabase = "offline", ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused" },
             null, provider);
+        var metadataContext = new FileMetadataContext([catalog]);
+        var authorization = new Authorization();
         var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure)),
-            new FileMetadataContext([catalog]), new SnowflakeIdGenerator(29), new Authorization(),
+            metadataContext, new SnowflakeIdGenerator(29), authorization,
             new FileLibraryOptions { RootDirectory = root });
         var writeAttempt = scenario is "short" or "long" or "hash";
         try
         {
             using var stream = new MemoryStream(scenario switch { "short" => [1], "long" => [1, 2, 3], _ => [1, 2] });
+            if (scenario == "original-ack")
+            {
+                var context = new DefaultHttpContext();
+                context.Request.ContentType = "multipart/form-data; boundary=metarill-test";
+                context.Request.Form = new FormCollection(new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>(),
+                    new FormFileCollection { new FormFile(stream, 0, stream.Length, "file", "example.txt") });
+                var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(files, metadataContext, authorization))
+                {
+                    ControllerContext = new ControllerContext { HttpContext = context }
+                };
+                var response = JsonSerializer.SerializeToElement(await controller.Upload(41, CancellationToken.None), JsonDefaults.Options);
+                Assert.Equal(1, provider.Last!.Commits);
+                Assert.Equal(0, provider.Last.Rollbacks);
+                Assert.Equal(2, writes.Count);
+                Assert.Equal(new byte[] { 1, 2 }, await File.ReadAllBytesAsync(Path.Combine(root, key)));
+                Assert.Equal(200, response.GetProperty("code").GetInt32());
+                var data = response.GetProperty("data");
+                Assert.Equal(JsonValueKind.String, data.ValueKind);
+                Assert.Equal(message, data.GetString());
+                return;
+            }
+
             Func<Task> action = scenario is "complete-before-upload" or "expired-direct" ? () => files.CompleteAsync(41) : () => files.UploadAsync(41, stream);
             var failure = scenario switch
             {
@@ -455,6 +482,7 @@ public sealed class FileCommandFactoryTests
         }
         finally
         {
+            if (File.Exists(Path.Combine(root, key))) File.Delete(Path.Combine(root, key));
             if (Directory.Exists(root)) Directory.Delete(root);
         }
     }

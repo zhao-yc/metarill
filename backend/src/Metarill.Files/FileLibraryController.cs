@@ -27,15 +27,16 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
         return R<object>.Success(await Files.ListAccessibleAsync(request.ConfigColumnId,request.Keyword,Id(request.FolderId),token));
     }
     [HttpPost("upload-plan")]public async Task<R<FileUploadPlan>> Plan(FilePlanRequest request,CancellationToken token)=>R<FileUploadPlan>.Success(await Files.PlanUploadAsync(new FileUploadRequest(request.OriginalName,request.MimeType,request.SizeBytes??0,request.ConfigColumnId,Id(request.FolderId),request.Sha256),token));
-    /// <summary>仅接受单个名为 file 的 multipart 文件，不把上传者的路径或 MIME 当作可信信息。</summary>
+    /// <summary>接收单个 multipart 文件并返回原成功回执，文件详情由完成接口返回。</summary>
     [HttpPost("local-upload/{id:long}"),RequestSizeLimit(105_906_176)]
-    public async Task<R<FileDescriptor>> Upload(long id,CancellationToken token)
+    public async Task<R<string>> Upload(long id,CancellationToken token)
     {
         if(!Request.HasFormContentType)throw new ArgumentException("请使用 multipart 文件上传。");
         var form=await Request.ReadFormAsync(token);
         if(form.Files.Count!=1||form.Files[0].Name!="file")throw new ArgumentException("仅接受一个名为 file 的上传文件。");
         await using var stream=form.Files[0].OpenReadStream();
-        return R<FileDescriptor>.Success(await Files.UploadAsync(id,stream,token));
+        await Files.UploadAsync(id,stream,token);
+        return R<string>.Success("上传成功");
     }
     [HttpPost("complete")]public async Task<R<FileDescriptor>> Complete(CompleteFileRequest request,CancellationToken token)=>R<FileDescriptor>.Success(await Files.CompleteAsync(request.FileId,token));
     /// <summary>原文件库整批解析，先确定登录项目，再按请求顺序逐个核对文件读取权。</summary>

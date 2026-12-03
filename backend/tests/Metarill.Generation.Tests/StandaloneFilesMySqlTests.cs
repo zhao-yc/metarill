@@ -310,7 +310,9 @@ internal sealed class PackagedFilesFixture : IAsyncDisposable
         using var uploaded = await Client.PostAsync(FileRoute + "/local-upload/" + id, form);
         uploaded.EnsureSuccessStatusCode();
         var upload = await uploaded.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("uploaded", upload.GetProperty("data").GetProperty("status").GetString());
+        Assert.Equal(200, upload.GetProperty("code").GetInt32());
+        Assert.Equal("上传成功", upload.GetProperty("data").GetString());
+        Assert.Equal("uploaded", await ScalarAsync("SELECT `status` FROM `yz_file_library` WHERE `id`=@id", id));
         var completed = await SuccessAsync(HttpMethod.Post, FileRoute + "/complete", new { fileId = id.ToString() });
         var descriptor = completed.GetProperty("data");
         Assert.Equal("ready", descriptor.GetProperty("status").GetString());
