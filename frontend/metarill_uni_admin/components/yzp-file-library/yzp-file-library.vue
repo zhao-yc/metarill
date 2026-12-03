@@ -467,6 +467,8 @@ export default {
       uploadBatchId: null,
       uploadLoading: false,
       attachmentEpoch: 0,
+      fileAccessEpoch: 0,
+      filesReadScope: null,
       resolving: false,
       dialogVisible: false,
       dialogContext: null,
@@ -509,12 +511,14 @@ export default {
       this.cancelManagerDialog()
       this.currentFolderId = ''
       this.libraryKeyword = ''
+      this.refreshFileAccess()
     }
     for (const event of ATTACHMENT_IDENTITY_EVENTS) uni.$on(event, this.resetAttachmentIdentity)
   },
   beforeUnmount() {
     for (const event of ATTACHMENT_IDENTITY_EVENTS) uni.$off(event, this.resetAttachmentIdentity)
     this.cancelManagerDialog()
+    this.invalidateFileAccess()
   },
   computed: {
     attachmentScopeKey() {
@@ -646,7 +650,10 @@ export default {
   watch: {
     attachmentScopeKey: {
       flush: 'sync',
-      handler() { this.cancelManagerDialog() }
+      handler() {
+        this.cancelManagerDialog()
+        this.refreshFileAccess()
+      }
     },
     value: {
       handler(value) {
@@ -767,27 +774,51 @@ export default {
       }).filter(function(fileId) {
         return fileId
       })
-      if (!ids.length || this.resolving) {
+      if (!ids.length) {
+        this.filesReadScope = null
+        this.resolving = false
         return
       }
-      var that = this
+      if (this.resolving && this.filesReadScope?.()) {
+        return
+      }
+      const recordIsCurrent = this.captureRecordFileAccess()
+      const snapshot = this.filesSnapshot
+      const isCurrent = () => this.filesReadScope === isCurrent && recordIsCurrent() && this.filesSnapshot === snapshot
+      this.filesReadScope = isCurrent
       this.resolving = true
-      this.resolveAccessForDisplay(ids).then(function(rows) {
+      this.resolveAccessForDisplay(ids, isCurrent).then(rows => {
+        if (!isCurrent()) return
         var map = {}
         ;(rows || []).forEach(function(row) {
           map[row.fileId] = row
         })
-        that.files = that.files.map(function(file) {
+        this.files = this.files.map(file => {
           var resolved = map[file.fileId]
           if (!resolved) {
             return file
           }
-          return that.mergeResolvedAccess(file, resolved, function(updatedFile) {
-            that.replaceFilePreview('files', updatedFile)
+          return this.mergeResolvedAccess(file, resolved, updatedFile => {
+            if (isCurrent()) this.replaceFilePreview('files', updatedFile)
           })
         })
-      }).finally(function() {
-        that.resolving = false
+      }).finally(() => {
+        if (this.filesReadScope === isCurrent) this.resolving = false
+      })
+    },
+    /** 已保存值保留稳定文件信息，临时地址由当前记录和会话重新获取。 */
+    invalidateFileAccess() {
+      this.fileAccessEpoch++
+      this.filesReadScope = null
+      this.resolving = false
+      this.files = this.files.map(file => this.normalizeFileItem(this.toEmitFile(file)))
+    },
+    refreshFileAccess() {
+      this.invalidateFileAccess()
+      const isCurrent = this.captureRecordFileAccess()
+      // 记录 ID 与附件值可能在同一次页面更新中设置，等属性稳定再解析。
+      this.$nextTick(() => {
+        if (isCurrent() && this.buildAuthHeader().loginStateId) this.resolveFiles()
       })
     },
     /**
@@ -929,17 +960,28 @@ export default {
         })
       })
     },
-    /** 每次选择从打开时固定记录、会话、管理窗口与上传目录。 */
-    captureAttachmentContext() {
-      const epoch = this.attachmentEpoch
+    /** 附件读取绑定当前记录和登录项目，同时适用于只读详情。 */
+    captureRecordFileAccess() {
+      const epoch = this.fileAccessEpoch
       const key = this.attachmentScopeKey
       const identity = JSON.stringify(this.buildAuthHeader())
+      return () => this.fileAccessEpoch === epoch && this.attachmentScopeKey === key
+        && JSON.stringify(this.buildAuthHeader()) === identity
+    },
+    /** 用户打开附件后，后续解析、下载及系统预览仍须属于发起窗口。 */
+    captureFileOpening() {
+      const epoch = this.attachmentEpoch
+      const recordIsCurrent = this.captureRecordFileAccess()
+      return () => this.attachmentEpoch === epoch && recordIsCurrent()
+    },
+    /** 每次选择从打开时固定记录、会话、管理窗口与上传目录。 */
+    captureAttachmentContext() {
+      const openingIsCurrent = this.captureFileOpening()
       const dialog = this.dialogVisible
       return {
         dialog,
         folderId: this.currentFolderId || '',
-        isCurrent: () => !this.readonly && this.attachmentEpoch === epoch && this.attachmentScopeKey === key
-          && this.dialogVisible === dialog && JSON.stringify(this.buildAuthHeader()) === identity
+        isCurrent: () => !this.readonly && this.dialogVisible === dialog && openingIsCurrent()
       }
     },
     /** 各请求只接受当前管理窗口中仍属于该操作的回执。 */
@@ -1932,30 +1974,34 @@ export default {
      * 文件库卡片可能还没有可访问 URL，预览前先按单文件解析权限地址。
      */
     previewLibraryFile(item) {
-      var that = this
+      const isCurrent = this.captureFileOpening()
       var file = this.normalizeFileItem(item)
       if (file.url) {
-        this.openFile(file)
+        this.openFile(file, isCurrent)
         return
       }
       this.request({
         url: '/admin/sys/file-library/resolve',
         method: 'POST',
+        isCurrent: isCurrent,
         data: {
           fileIds: [file.fileId]
         }
-      }).then(function(rows) {
-        var resolved = (rows || [])[0]
+      }).then(rows => {
+        if (!isCurrent() || rows == null) return
+        var resolved = rows[0]
         if (!resolved) {
-          that.showToast('文件暂时无法预览')
+          this.showToast('文件暂时无法预览')
           return
         }
-        that.openFile(Object.assign({}, file, {
+        this.openFile(Object.assign({}, file, {
           name: resolved.originalName || file.name,
-          url: that.buildAbsoluteUrl(resolved.url),
+          url: this.buildAbsoluteUrl(resolved.url),
           mode: resolved.mode || '',
           mimeType: resolved.mimeType || file.mimeType
-        }))
+        }), isCurrent)
+      }).catch(() => {
+        // 当前预览请求的失败仍由原公共请求提示。
       })
     },
     confirmDeleteLibraryFile(item) {
@@ -2006,7 +2052,8 @@ export default {
     /**
      * 预览文件时统一补齐相对地址，文件库卡片和已选文件都能直接打开。
      */
-    openFile(file) {
+    openFile(file, isCurrent = this.captureFileOpening()) {
+      if (!isCurrent()) return
       if (!file || !file.url) {
         if (this.dialogVisible) {
           this.resolveDialogFiles()
@@ -2020,7 +2067,7 @@ export default {
       })
       // S3 受保护文件复用本地文件的登录下载和预览流程。
       if (previewFile.mode === 'LOCAL_STREAM' || previewFile.mode === 'PROXY_STREAM') {
-        this.downloadAndOpen(previewFile)
+        this.downloadAndOpen(previewFile, isCurrent)
         return
       }
       if (this.isImage(previewFile)) {
@@ -2034,12 +2081,14 @@ export default {
     /**
      * 本地及 S3 受保护文件必须带登录和项目上下文下载，再打开临时文件。
      */
-    downloadAndOpen(file) {
+    downloadAndOpen(file, isCurrent = this.captureFileOpening()) {
+      if (!isCurrent()) return
       var that = this
       uni.downloadFile({
         url: file.url,
         header: this.buildAuthHeader(),
         success: function(res) {
+          if (!isCurrent()) return
           if (res.statusCode !== 200) {
             that.showToast('文件下载失败')
             return
@@ -2069,6 +2118,7 @@ export default {
           uni.openDocument({
             filePath: res.tempFilePath,
             fail: function() {
+              if (!isCurrent()) return
               // H5 仅打开已鉴权下载的临时地址，不能重新发起无登录头的源文件请求。
               // #ifdef H5
               that.openUrl(res.tempFilePath)
@@ -2080,7 +2130,7 @@ export default {
           })
         },
         fail: function() {
-          that.showToast('文件下载失败')
+          if (isCurrent()) that.showToast('文件下载失败')
         }
       })
     },

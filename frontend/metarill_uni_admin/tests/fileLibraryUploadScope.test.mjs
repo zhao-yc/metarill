@@ -17,7 +17,7 @@ const plan = { fileId: '9007199254741200', plan: { uploadUrl: '/admin/sys/file-l
 
 /** 挂载实际组件选项，网络与原生选择器使用可控回调。 */
 function fixture({ cropImageFile = async value => value } = {}) {
- const requests = [], transfers = [], choosers = [], alerts = [], events = [], loading = [], downloads = [], toasts = []
+ const requests = [], transfers = [], choosers = [], alerts = [], events = [], loading = [], downloads = [], toasts = [], previews = [], opened = [], fallbackUrls = []
  const listeners = new Map(), storage = { loginStateId: '合成会话', sysParams: { yzProjectId: '100' } }
  const uni = {
   getStorageSync: key => storage[key],
@@ -26,6 +26,8 @@ function fixture({ cropImageFile = async value => value } = {}) {
   hideLoading: () => loading.push('关闭'),
   uploadFile: options => transfers.push(options),
   downloadFile: options => downloads.push(options),
+  previewImage: options => previews.push(options),
+  openDocument: options => opened.push(options),
   chooseImage: options => choosers.push(options),
   $on(event, fn) { if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(fn) },
   $off(event, fn) { listeners.get(event)?.delete(fn) },
@@ -38,6 +40,7 @@ function fixture({ cropImageFile = async value => value } = {}) {
  }
  const options = vm.runInNewContext(script, {
   uni, yzp, cropImageFile, ...folderTree,
+  window: { open: url => fallbackUrls.push(url) }, plus: { runtime: { openURL: url => fallbackUrls.push(url) } },
   getApp: () => ({ globalData: { environment: { base_url: '/api' } } })
  })
  const props = reactive({ configColumnId: '15', pageId: '25', tableId: '35', recordId: oldRecord, parentId: '45' })
@@ -55,8 +58,163 @@ function fixture({ cropImageFile = async value => value } = {}) {
   if (request.isCurrent?.() !== false) request.success({ code: 200, data })
   request.complete?.()
  }
- return { app, state: host.$refs.fileLibrary, props, requests, calls, transfers, choosers, alerts, events, loading, storage, uni, respond, downloads, toasts }
+ return { app, state: host.$refs.fileLibrary, props, requests, calls, transfers, choosers, alerts, events, loading, storage, uni, respond, downloads, toasts, previews, opened, fallbackUrls }
 }
+
+test('换记录后立即解析新附件，旧解析与新解析可以乱序结束', async () => {
+ const f = fixture()
+ try {
+  f.props.modelValue = [{ fileId: '90', name: '旧附件.pdf' }]
+  await nextTick()
+  const old = f.calls('resolve').at(-1)
+  assert.equal(old.data.fileIds[0], '90')
+  f.props.recordId = newRecord
+  f.props.modelValue = [{ fileId: '91', name: '新附件.pdf' }]
+  await nextTick()
+  await tick()
+  const current = f.calls('resolve').at(-1)
+  assert(current !== old)
+  assert.deepEqual(Array.from(current.data.fileIds), ['91'])
+  old.success({ code: 200, data: [{ fileId: '90', url: '/old' }] })
+  await tick()
+  assert.equal(f.state.resolving, true)
+  f.respond(current, [{ fileId: '91', url: '/current', mode: 'LOCAL_STREAM', mimeType: 'application/pdf' }])
+  await tick()
+  assert.equal(f.state.files[0].url, '/api/current')
+  assert.equal(f.state.resolving, false)
+ } finally { f.app.unmount() }
+})
+
+test('同一记录更换附件时，旧解析不能阻止新的缩略图解析', async () => {
+ const f = fixture()
+ try {
+  f.props.modelValue = [{ fileId: '90', name: '旧附件.png' }]
+  await nextTick()
+  const old = f.calls('resolve').at(-1)
+  f.props.modelValue = [{ fileId: '91', name: '新附件.png' }]
+  await nextTick()
+  const current = f.calls('resolve').at(-1)
+  assert(current !== old)
+  f.respond(current, [{ fileId: '91', url: '/image.png', mode: 'PUBLIC_URL', mimeType: 'image/png' }])
+  old.success({ code: 200, data: [{ fileId: '90', url: '/old.png' }] })
+  await tick()
+  assert.equal(f.state.files[0].previewUrl, '/api/image.png')
+ } finally { f.app.unmount() }
+})
+
+test('只读已保存附件仍可预览，退出登录时移除旧项目签名和缩略图', async () => {
+ const f = fixture()
+ try {
+  f.props.readonly = true
+  f.props.modelValue = [{ fileId: '90', name: '历史照片.png' }]
+  await nextTick()
+  await tick()
+  f.respond(f.calls('resolve').at(-1), [{ fileId: '90', url: '/signed-old.png', mode: 'PUBLIC_URL', mimeType: 'image/png' }])
+  await tick()
+  f.state.openFile(f.state.files[0])
+  assert.equal(f.previews.length, 1)
+  assert.equal(f.previews[0].urls[0], '/api/signed-old.png')
+  f.storage.loginStateId = ''
+  f.uni.$emit('onLogout')
+  await tick()
+  assert.equal(f.state.files[0].fileId, '90')
+  assert.equal(f.state.files[0].url, '')
+  assert.equal(f.state.thumbnailUrl(f.state.files[0]), '')
+ } finally { f.app.unmount() }
+})
+
+test('关闭原管理窗口后，旧预览解析即使成功也不开启下载', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  f.state.previewLibraryFile({ id: '90', originalName: '原附件.pdf' })
+  const old = f.calls('resolve').at(-1)
+  assert.equal(old.data.fileIds[0], '90')
+  old.success({ code: 200, data: [{ fileId: '90', url: '/protected', mode: 'LOCAL_STREAM', mimeType: 'application/pdf' }] })
+  f.state.openManagerDialog()
+  await tick()
+  assert.equal(f.downloads.length, 0)
+  f.state.previewLibraryFile({ id: '91', originalName: '当前附件.pdf' })
+  f.respond(f.calls('resolve').at(-1), [{ fileId: '91', url: '/current', mode: 'LOCAL_STREAM', mimeType: 'application/pdf' }])
+  await tick()
+  assert.equal(f.downloads[0].url, '/api/current')
+  f.downloads[0].success({ statusCode: 200, tempFilePath: 'current-file' })
+  assert.equal(f.opened[0].filePath, 'current-file')
+ } finally { f.app.unmount() }
+})
+
+test('已经发出的受保护下载在换项目后不能打开旧文件或显示过期错误', async () => {
+ const f = fixture()
+ try {
+  f.state.openFile({ fileId: '90', url: '/protected', mode: 'PROXY_STREAM', mimeType: 'application/pdf' })
+  f.state.openFile({ fileId: '91', url: '/protected', mode: 'LOCAL_STREAM', mimeType: 'image/png' })
+  const [fileDownload, imageDownload] = f.downloads
+  assert.equal(fileDownload.header.sysParams, encodeURIComponent('{"yzProjectId":"100"}'))
+  f.storage.sysParams = { yzProjectId: '200' }
+  f.uni.$emit('onChangeProject')
+  fileDownload.success({ statusCode: 200, tempFilePath: 'old-file' })
+  imageDownload.success({ statusCode: 200, tempFilePath: 'old-image' })
+  fileDownload.fail()
+  assert.equal(f.opened.length, 0)
+  assert.equal(f.previews.length, 0)
+  assert.equal(f.toasts.length, 0)
+ } finally { f.app.unmount() }
+})
+
+test('已保存附件的旧受保护缩略图在换记录后不会写到同一文件的新卡片', async () => {
+ const f = fixture()
+ try {
+  f.props.modelValue = [{ fileId: '90', name: '照片.png' }]
+  await nextTick()
+  f.respond(f.calls('resolve').at(-1), [{ fileId: '90', url: '/protected', mode: 'LOCAL_STREAM', mimeType: 'image/png' }])
+  await tick()
+  assert.equal(f.downloads.length, 1)
+  f.props.recordId = newRecord
+  await nextTick()
+  await tick()
+  f.downloads[0].success({ statusCode: 200, tempFilePath: 'old-thumbnail' })
+  assert.equal(f.state.thumbnailUrl(f.state.files[0]), '')
+  const fresh = f.calls('resolve').at(-1)
+  f.respond(fresh, [{ fileId: '90', url: '/current.png', mode: 'PUBLIC_URL', mimeType: 'image/png' }])
+  await tick()
+  assert.equal(f.state.thumbnailUrl(f.state.files[0]), '/api/current.png')
+ } finally { f.app.unmount() }
+})
+
+test('切换项目保留附件标识并按新会话重新取得预览地址', async () => {
+ const f = fixture()
+ try {
+  f.props.modelValue = [{ fileId: '90', name: '照片.png' }]
+  await nextTick()
+  const old = f.calls('resolve').at(-1)
+  f.storage.sysParams = { yzProjectId: '200' }
+  f.uni.$emit('onChangeProject')
+  await tick()
+  const current = f.calls('resolve').at(-1)
+  assert(current !== old)
+  assert.deepEqual(Array.from(current.data.fileIds), ['90'])
+  old.success({ code: 200, data: [{ fileId: '90', url: '/signed-old.png', mode: 'PUBLIC_URL', mimeType: 'image/png' }] })
+  await tick()
+  assert.equal(f.state.thumbnailUrl(f.state.files[0]), '')
+  f.respond(current, [{ fileId: '90', url: '/signed-current.png', mode: 'PUBLIC_URL', mimeType: 'image/png' }])
+  await tick()
+  assert.equal(f.state.thumbnailUrl(f.state.files[0]), '/api/signed-current.png')
+ } finally { f.app.unmount() }
+})
+
+test('系统预览失败的旧回调不会在切换记录后打开上一个已下载文件', async () => {
+ const f = fixture()
+ try {
+  f.state.openFile({ fileId: '90', url: '/protected', mode: 'PROXY_STREAM', mimeType: 'application/pdf' })
+  f.downloads[0].success({ statusCode: 200, tempFilePath: 'previous-pdf' })
+  assert.equal(f.opened[0].filePath, 'previous-pdf')
+  f.props.recordId = newRecord
+  await nextTick()
+  f.opened[0].fail()
+  assert.deepEqual(f.fallbackUrls, [])
+  assert.deepEqual(f.toasts, [])
+ } finally { f.app.unmount() }
+})
 
 for (const kind of ['文件', '文件夹']) {
  test(`切换项目后原${kind}删除确认失效，新确认只提交一次`, async () => {
