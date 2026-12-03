@@ -130,7 +130,18 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
             }
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, SqlRowStore.Id(scope.Project), pageId,
                 publishing, cancellationToken, hiding);
-            foreach (var patch in patches) await store.UpdateAsync("config_page_column", patch.Id, Audit(patch.Values.ToDictionary(pair => pair.Key, pair => pair.Value), actor), cancellationToken);
+            foreach (var patch in patches)
+            {
+                var field = fields[patch.Id];
+                // 原工作台提交整页。等值标志保留原存储与审计，显式写入的空串或 0 仍区别于已存 null。
+                var unchanged = patch.Values.All(pair => field.GetValueOrDefault(pair.Key) is { } value &&
+                    (pair.Value is int flag ? MetadataWorkbenchRules.StoredFlag(value) == flag : Equals(value, pair.Value)));
+                if (unchanged) continue;
+
+                var values = Audit(patch.Values.ToDictionary(pair => pair.Key, pair => pair.Value), actor);
+                if (await store.UpdateAsync("config_page_column", patch.Id, values, cancellationToken) != 1)
+                    throw new MetadataRevisionConflictException();
+            }
             var next = await ReadPageScopeAsync(pageId, cancellationToken);
             return new MetadataRowsSnapshot(FieldRows(next), PageRevision(next));
         }, cancellationToken);

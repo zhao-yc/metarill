@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FreeSql;
 using MySqlConnector;
+using Metarill.Api.Controllers;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
@@ -4546,6 +4547,66 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Contains("字段排序保存失败", error.Message);
         Assert.Equal(10, firstWrittenSort);
         Assert.Equal(10, firstWrittenCache);
+        Assert.Equal(before, f.Snapshot());
+    }
+
+    /// <summary>列权限后项零行时旧接口应回报冲突并撤销前项，原版本可供同一草稿重试。</summary>
+    [Fact]
+    public async Task Page_field_workbench_rejects_partial_save_and_keeps_revision_for_retry()
+    {
+        using var f = new Fixture();
+        AddColumn(f, 22, 42);
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var controller = new MetadataWorkbenchController(workbench);
+        var initial = await controller.PageFields("30", default);
+        var revision = Assert.IsType<string>(initial.Map["revision"]);
+        var before = f.Snapshot();
+        var patch = JsonSerializer.SerializeToElement(new[]
+        {
+            new { id = "40", isInGrid = 1, isInEdit = 1 },
+            new { id = "42", isInGrid = 1, isInEdit = 1 }
+        });
+        object? firstWritten = null;
+        f.Provider.SkipWrite = (sql, parameters) =>
+        {
+            if (!sql.StartsWith("UPDATE `config_page_column` ", StringComparison.Ordinal) ||
+                !Equals(parameters["record_id"].Value, 42L)) return false;
+            firstWritten = f.Get("config_page_column", 40)["is_in_edit"];
+            return true;
+        };
+
+        var rejected = await controller.SavePageFields(patch, revision, default);
+        Assert.Equal(1, firstWritten);
+        Assert.Equal(409, rejected.Code);
+        Assert.Null(rejected.Data);
+        Assert.Empty(rejected.Map);
+        Assert.Equal(before, f.Snapshot());
+        Assert.Equal(revision, (await controller.PageFields("30", default)).Map["revision"]);
+
+        f.Provider.SkipWrite = null;
+        var saved = await controller.SavePageFields(patch, revision, default);
+        Assert.Equal(200, saved.Code);
+        Assert.NotEqual(revision, saved.Map["revision"]);
+        Assert.Equal(1, f.Get("config_page_column", 40)["is_in_edit"]);
+        Assert.Equal(1, f.Get("config_page_column", 42)["is_in_edit"]);
+    }
+
+    /// <summary>原界面会提交未改的行，已存布尔标志和请求的 0／1 应视为同一值。</summary>
+    [Fact]
+    public async Task Page_field_workbench_keeps_an_unchanged_row_without_writing_audit()
+    {
+        using var f = new Fixture();
+        f.Get("config_page_column", 40)["is_in_edit"] = true;
+        f.Get("config_page_column", 40)["is_in_grid"] = 0L;
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var initial = await workbench.PageFieldsAsync("30");
+        var before = f.Snapshot();
+
+        var saved = await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(
+            new[] { new { id = "40", isInEdit = 1, isInGrid = 0 } }), initial.Revision);
+
+        Assert.Equal(initial.Revision, saved.Revision);
+        Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("UPDATE ", StringComparison.Ordinal));
         Assert.Equal(before, f.Snapshot());
     }
 
