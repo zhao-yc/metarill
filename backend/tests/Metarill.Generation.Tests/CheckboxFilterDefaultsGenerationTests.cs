@@ -50,6 +50,10 @@ public sealed class CheckboxFilterDefaultsGenerationTests
         Add("76", "double_dropdown", "double", "ConstDownList", "负值|-1.25e-12,最大值|1.7976931348623157e308",
             "-1.250e-12", multiple: false);
         Add("77", "double_input", "double", "Text", "", "+1.250e-12", multiple: false);
+        Add("78", "standard_flags", "bool", "CheckBox", "", """[true,"0"]""");
+        Add("79", "constant_flags", "bool", "ConstList", "停用|false,启用|true", """["1",false]""");
+        Add("80", "override_flags", "bool", "Text", "停用|false,启用|1", """["0",true]""", pageControl: "ConstList");
+        Add("81", "plain_string_flags", "bool", "Text", "停用|0,启用|1", "[false,true]", pageControl: "ConstDownList");
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-defaults");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));

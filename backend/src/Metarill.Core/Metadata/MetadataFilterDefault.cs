@@ -4,23 +4,26 @@ using Metarill.Core.Contracts;
 
 namespace Metarill.Core.Metadata;
 
-/// <summary>数值筛选默认值使用与原控件和列表请求一致的数值类型。</summary>
-public static class MetadataNumericFilterDefault
+/// <summary>配置写入与列表生成共用默认值校验。</summary>
+public static class MetadataFilterDefault
 {
-    /// <summary>整数、小数和双精度默认值按实际控件的值类型提交，复选使用对应数组。</summary>
+    /// <summary>数值按原控件类型提交。布尔复选保留合法的选项值文本，供模板匹配候选编码。</summary>
     public static object? Read(ColumnMetadata column, PageColumnMetadata field)
     {
         var logicalType = column.LogicalType.ToLowerInvariant();
         var usesDecimal = logicalType is "decimal" or "money" or "number";
         var usesDouble = logicalType == "double";
-        if ((!usesDecimal && !usesDouble && logicalType is not ("int" or "integer" or "int32")) ||
+        var usesBoolean = logicalType is "bool" or "boolean";
+        var checkboxArray = column.Extra.TryGetValue("filterControlKind", out var filter) && filter.ToString() == "CheckBox";
+        if ((!usesDecimal && !usesDouble && !usesBoolean && logicalType is not ("int" or "integer" or "int32")) ||
+            (usesBoolean && !checkboxArray) ||
             ConfiguredValue(column, field, out var control) is not { } text)
             return null;
 
-        var checkboxArray = column.Extra.TryGetValue("filterControlKind", out var filter) && filter.ToString() == "CheckBox";
         var canonical = checkboxArray || control is "ConstList" or "ConstDownList";
         var valueType = logicalType switch
         {
+            "bool" or "boolean" => "布尔选项 0、1、true 或 false",
             "double" => "可表示的有限双精度数",
             _ when usesDecimal => "可精确表示的十进制数",
             _ => "有效的 32 位整数"
@@ -28,6 +31,14 @@ public static class MetadataNumericFilterDefault
         var requirement = checkboxArray ? $"{valueType}或由这些值构成的数组" : valueType;
         BusinessRuleException InvalidDefault() =>
             new($"页面 {field.ConfigPageId} 的字段 {column.ColumnName} 的筛选默认值须为{requirement}。");
+
+        if (usesBoolean)
+        {
+            // 保留选项原文，由生成器匹配数字、布尔值或字符串候选。
+            string ReadBoolean(string item) => item is "0" or "1" || bool.TryParse(item, out _)
+                ? item : throw InvalidDefault();
+            return ReadArray(text, ReadBoolean, InvalidDefault, acceptsBooleanTokens: true);
+        }
 
         if (usesDecimal)
         {
@@ -62,8 +73,9 @@ public static class MetadataNumericFilterDefault
     /// <summary>配置写入与生成共用校验，复选数组的任何无效项都会拒绝整项配置。</summary>
     public static void Validate(ColumnMetadata column, PageColumnMetadata field) => _ = Read(column, field);
 
-    /// <summary>单个默认值归一为一项，直接读取 JSON 数字原文以免经过浮点转换。</summary>
-    private static T[] ReadArray<T>(string text, Func<string, T> read, Func<BusinessRuleException> invalidDefault)
+    /// <summary>单个默认值归一为一项，读取 JSON 词元原文以保留精度及选项类型。</summary>
+    private static T[] ReadArray<T>(string text, Func<string, T> read, Func<BusinessRuleException> invalidDefault,
+        bool acceptsBooleanTokens = false)
     {
         if (!text.TrimStart().StartsWith('[')) return [read(text)];
         try
@@ -77,6 +89,7 @@ public static class MetadataNumericFilterDefault
                 {
                     JsonValueKind.Number => read(entry.GetRawText()),
                     JsonValueKind.String => read(entry.GetString()!),
+                    JsonValueKind.True or JsonValueKind.False when acceptsBooleanTokens => read(entry.GetRawText()),
                     _ => throw invalidDefault()
                 };
             }
@@ -88,7 +101,7 @@ public static class MetadataNumericFilterDefault
         }
     }
 
-    /// <summary>按实际页面覆盖识别数值输入和常量控件，保留关系 ID、日期及级联的专用处理。</summary>
+    /// <summary>按实际页面覆盖识别输入和常量控件，保留关系 ID、日期及级联的专用处理。</summary>
     private static string? ConfiguredValue(ColumnMetadata column, PageColumnMetadata field, out string control)
     {
         control = column.ControlKind;

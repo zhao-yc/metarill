@@ -114,7 +114,7 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                         mapping.Extra["isInFilter"] = JsonSerializer.SerializeToElement(1);
                         var definition = MetadataRepository.DecodeRow<ColumnMetadata>(
                             scope.Columns.Single(row => SqlRowStore.Id(row) == column));
-                        MetadataNumericFilterDefault.Validate(definition, mapping);
+                        MetadataFilterDefault.Validate(definition, mapping);
                     }
                 }
                 if (wasVisible && !willBeVisible)

@@ -45,7 +45,7 @@ internal static partial class OriginalUniappListRenderer
                 requests.Append($"that.originalOptionRequest({{url:{J(route)},data:{{parentId:that.parent_id}},method:'POST',sendSessionId:true,success(res){{if(res.code===200)that.{name}=res.data||[];}}}});");
                 continue;
             }
-            var numericDefault = MetadataNumericFilterDefault.Read(column.Source, field);
+            var typedDefault = MetadataFilterDefault.Read(column.Source, field);
             if (ControlRenderer.HasCheckboxArrayFilter(column))
             {
                 markup.AppendLine($"<uni-data-checkbox multiple v-model='filters.{key}' :localdata='{key}Range' /></uni-forms-item>");
@@ -75,10 +75,12 @@ internal static partial class OriginalUniappListRenderer
                     optionFields.Add(key + "Range");
                     checkboxOptions.Add(scope);
                 }
+                var checkboxDefault = column.Type == "bool?" && typedDefault is string[] booleanDefaults
+                    ? BooleanCheckboxDefaults(column, detail, standardBoolean, booleanDefaults) : typedDefault;
                 // 已发布的多选页与数据库复选都按候选 ID 数组筛选，默认值须使用同一形状。
-                defaults.Append(numericDefault is null
+                defaults.Append(checkboxDefault is null
                     ? CheckboxDefault(table, column, kind, value, standardBoolean, scope is not null)
-                    : $"this.filters.{key}={J(numericDefault)};");
+                    : $"this.filters.{key}={J(checkboxDefault)};");
                 continue;
             }
             var inputKey = key;
@@ -143,7 +145,7 @@ internal static partial class OriginalUniappListRenderer
             else
             {
                 // 默认值与实际候选使用同一编码。单值控件的 v-model 接受字符串或数字。
-                var literal = numericDefault is not null ? J(numericDefault) : kind switch
+                var literal = typedDefault is not null ? J(typedDefault) : kind switch
                 {
                     "ConstList" or "ConstDownList" => J(ConstantValue(column, value, scalar: true)),
                     "CheckBox" when column.Type == "bool?" => J(StandardCheckboxValue(ConstantValue(column, value))),
@@ -280,6 +282,20 @@ internal static partial class OriginalUniappListRenderer
         _ => value
     };
 
+    /// <summary>原组件按类型严格匹配，先选相同的候选，再按布尔含义找到已有的候选编码。</summary>
+    private static object[] BooleanCheckboxDefaults(ColumnModel column, string detail, bool standardBoolean, string[] values)
+    {
+        var candidates = ConstantOptions(column, detail).Select(option => option.Value).ToArray();
+        return values.Select(value =>
+        {
+            var choice = ConstantValue(column, value);
+            if (standardBoolean) return StandardCheckboxValue(choice);
+            if (candidates.Contains(choice)) return choice;
+            var canonical = StandardCheckboxValue(choice);
+            return candidates.FirstOrDefault(candidate => Equals(StandardCheckboxValue(candidate), canonical)) ?? choice;
+        }).ToArray();
+    }
+
     /// <summary>旧选项路径按来源列生成；空POST不改成候选分页协议。</summary>
     private static string OriginalOptionsRequest(GenerationModel model, TableModel table, PageModel page, ColumnModel column, string name)
     {
@@ -299,11 +315,16 @@ internal static partial class OriginalUniappListRenderer
         return "that."+name+"_list=[];(()=>{"+request+"})();";
     }
     /// <summary>常量保留原标签，精确小数和长整数的值以文本传递。</summary>
-    private static string ConstantRange(ColumnModel column, string detail, bool scalar = false) => J(detail.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(option =>
+    private static string ConstantRange(ColumnModel column, string detail, bool scalar = false) =>
+        J(ConstantOptions(column, detail, scalar).Select(option => new { text = option.Text, value = option.Value }));
+
+    /// <summary>范围与布尔默认值复用同一组选项的文本及实际值。</summary>
+    private static IEnumerable<(string Text, object Value)> ConstantOptions(ColumnModel column, string detail, bool scalar = false) =>
+        detail.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(option =>
     {
         var parts = option.Split('|', 2); var value = parts.Length > 1 ? parts[1] : "";
-        return new { text = parts[0], value = ConstantValue(column, value, scalar) };
-    }));
+        return (parts[0], ConstantValue(column, value, scalar));
+    });
 
     /// <summary>候选和默认值采用相同原始类型，避免复选框因数字与字符串不同而漏回显。</summary>
     private static object ConstantValue(ColumnModel column, string value, bool scalar = false) => column.Type switch

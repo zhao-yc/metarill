@@ -61,7 +61,15 @@ try {
     hardSpaceCode: ['\u00a0'],
     doubleOptions: [-1.25e-12, Number.MAX_VALUE],
     doubleDropdown: -1.25e-12,
-    doubleInput: '+1.250e-12'
+    doubleInput: '+1.250e-12',
+    standardFlags: [1, 0],
+    constantFlags: [1, 0],
+    overrideFlags: [false, '1'],
+    plainStringFlags: ['0', '1']
+  }
+  for (const key of ['standardFlags', 'constantFlags', 'overrideFlags', 'plainStringFlags']) {
+    const candidates = page.state[key + 'Range'].map(option => option.value)
+    assert.ok(selected[key].every(value => candidates.includes(value)), `默认值应匹配 ${key} 的候选类型`)
   }
   assert.deepEqual(plain(page.state.filters), selected)
   assert.deepEqual(plain(initial.options.data.filters), selected)
