@@ -243,6 +243,90 @@ public sealed class NestedCrossCandidateGenerationTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>两个逻辑父路径都使用全局字典实际发布的项目和递归筛选。</summary>
+    [Theory]
+    [InlineData(true,false)]
+    [InlineData(false,true)]
+    [InlineData(true,true)]
+    public async Task Compound_global_parent_preserves_project_and_recursive_dictionary_scope(bool selfTree,bool nestedCross)
+    {
+        const string ns="Example.CompoundRecursiveParent";
+        var catalog=Catalog(false,"row-project",selfTree);
+        var dictionary=catalog.ConfigPages.Single(page=>page.Id=="201");
+        dictionary.Extra["type"]=JsonSerializer.SerializeToElement(1);
+        dictionary.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+        if(selfTree&&nestedCross)dictionary.WhereSql+=" AND country_name <> '禁用国家'";
+        var outer=catalog.ConfigPages.Single(page=>page.Id=="900");
+        if(!selfTree)
+        {
+            outer.WhereSql+=" AND outer_root_id=@parent_id";
+            catalog.ConfigColumns.Add(new(){Id="9010",ConfigTableId="90",YzProjectId=catalog.YzProjectId,
+                ColumnName="attachments",LogicalType="string",ColumnLength="max",ControlKind="FileLibrary",
+                ControlDetail="""{"accessMode":"PROTECTED","maxCount":3}"""});
+            catalog.ConfigPageColumns.Add(new(){Id="9009010",ConfigPageId=outer.Id,ConfigColumnId="9010",
+                YzProjectId=catalog.YzProjectId,IsEdit=1,IsShow=1});
+        }
+        outer.WhereSql+=" AND second_root_id=@parent_id";
+        var original=catalog.ConfigColumns.Single(column=>column.Id=="9004");
+        catalog.ConfigColumns.Add(new(){Id="9005",ConfigTableId="90",YzProjectId=catalog.YzProjectId,
+            ColumnName="second_leaf_id",LogicalType=original.LogicalType,ControlKind=original.ControlKind,
+            LinkConfigTableId=original.LinkConfigTableId,ControlDetail=original.ControlDetail
+                .Replace("\"outer_root\"","\"second_root\"",StringComparison.Ordinal)
+                .Replace("\"outer_leaf\"","\"second_leaf\"",StringComparison.Ordinal)});
+        catalog.ConfigPageColumns.Add(new(){Id="9009005",ConfigPageId=outer.Id,ConfigColumnId="9005",
+            YzProjectId=catalog.YzProjectId,IsEdit=1,IsShow=1});
+
+        Assert.Equal(dictionary.Id,NonRedundantReads.MultiGlobalParentPageId(catalog,"90",outer.Id));
+        var parent=NonRedundantReads.CompileMultiGlobalParent(catalog,"90",outer.Id);
+        var actor=new Metarill.Core.Security.RuntimeActor(1,"实际门店",false,catalog.YzProjectId,"5"){StoreId=9007199254740993L};
+        Assert.Throws<UnauthorizedAccessException>(()=>parent.BindAccount(actor with{StoreId=null}));
+        var bound=parent.BindAccount(actor);
+        var scope=Scope(bound);
+        Assert.Contains("b.`yz_project_id`=@project_scope_number",scope);
+        Assert.Contains("b.`store_id`",scope);
+        if(selfTree)
+        {
+            Assert.Contains("WITH RECURSIVE",scope);
+            Assert.Contains("`scoped_candidate_visibility`",scope);
+            // 具备项目列的共享字典仍须显式绑定发布项目，才能读取项目内自树。
+            var publishedCondition=dictionary.WhereSql;
+            dictionary.WhereSql=publishedCondition.Replace(" AND yz_project_id=@current_yz_project_id","",StringComparison.Ordinal);
+            Assert.Throws<NotSupportedException>(()=>NonRedundantReads.CompileMultiGlobalParent(catalog,"90",outer.Id));
+            dictionary.WhereSql=publishedCondition;
+        }
+        if(nestedCross)Assert.Contains("nr_cross_full_country",PlanSql(bound,"From"));
+        new FrontendPackager().Validate(catalog);
+        var files=new Metarill.Runtime.Files.FileMetadataContext([catalog]);
+        var frozen=Assert.Single(files.Catalogs);
+        const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+        var fileScope=files.GetType().GetMethod("PageScope",hidden)!
+            .Invoke(files,[frozen,frozen.ConfigPages.Single(item=>item.Id==outer.Id)])!;
+        var filePaths=(System.Collections.IEnumerable)fileScope.GetType().GetProperty("Crosses",hidden)!.GetValue(fileScope)!;
+        Assert.Equal(2,filePaths.Cast<object>().Count());
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-compound-recursive-parent");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,output,ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service=assembly.GetType(ns+".Generated.Services.ScopedCandidateOuterService",true)!;
+            const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
+            foreach(var field in new[]{"CrossTargetPlan900_9004_0","CrossTargetPlan900_9005_0"})
+            {
+                var plan=Assert.IsType<NonRedundantReadPlan>(service.GetField(field,flags)!.GetValue(null));
+                Assert.Contains("b.`yz_project_id`=@project_scope_number",Scope(plan.BindAccount(actor)));
+            }
+            var source=await File.ReadAllTextAsync(Path.Combine(output,"Services/ScopedCandidateOuterService.g.cs"));
+            Assert.Contains("\"outer_root_id\",\"mt_parent_0\"",source);
+            Assert.Contains("\"second_root_id\",\"mt_parent_1\"",source);
+            Assert.Contains("await VerifyLogicalParent900Async(entity,actor,parentId,cancellationToken)",source);
+            Assert.Contains("Export900Async",source);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
     /// <summary>读取实际编译出的根表条件，核对普通页和候选页各自的行归属。</summary>
     private static string Scope(NonRedundantReadPlan plan)=>PlanSql(plan,"Scope");
 
