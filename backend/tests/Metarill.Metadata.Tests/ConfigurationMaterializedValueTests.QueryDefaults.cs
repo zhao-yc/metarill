@@ -54,6 +54,9 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(validDefault, f.Get("config_page_column", 40)["query_default_value"]);
         await Save("");
         Assert.Equal("", f.Get("config_page_column", 40)["query_default_value"]);
+        const string originalBlank = " \t\u001f\u3000";
+        await Save(originalBlank);
+        Assert.Equal(originalBlank, f.Get("config_page_column", 40)["query_default_value"]);
 
         async Task Save(string value)
         {

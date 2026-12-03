@@ -38,6 +38,13 @@ public sealed class CheckboxFilterDefaultsGenerationTests
             """[9007199254740993.50,"9007199254740993.51"]""");
         Add("66", "rank_filter", "int32", "ConstDownList", "低|-1200,高|2147483647", """[-1200.0,"2147483647"]""");
         Add("67", "amount_single_checkbox", "decimal", "ConstDownList", "甲|9007199254740993.50,乙|9007199254740993.51", "9007199254740993.5100");
+        Add("68", "blank_ratio", "double", "ConstList", "甲|1.5,乙|2.75", " \t\u3000");
+        Add("69", "blank_boolean", "bool", "ConstList", "否|false,是|true", "\t ");
+        Add("70", "blank_priority", "int32", "ConstDownList", "甲|1,乙|2", " \u001f ");
+        Add("71", "blank_code", "string", "ConstList", "甲|001,乙|010", "\u3000");
+        Add("72", "literal_code", "string", "ConstList", "保留| 001 ,乙|010", " 001 ");
+        Add("73", "hard_space_code", "string", "ConstList", "保留|\u00a0,乙|010", "\u00a0");
+        Add("74", "blank_plain", "string", "Text", "", "\u001d", multiple: false);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-defaults");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));

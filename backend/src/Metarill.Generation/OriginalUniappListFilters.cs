@@ -32,6 +32,8 @@ internal static partial class OriginalUniappListRenderer
             var detail = OriginalDetailContext.ControlDetail(column, field, kind);
             var focus = Flag(field.Extra, "isAutoFocus") ? "focus" : "";
             var value = Text(field.Extra, "queryDefaultValue");
+            // 原筛选跳过纯空白默认值，保留有内容的配置原文供候选匹配。
+            if (JavaWhitespace.IsBlank(value)) value = "";
             markup.Append("<uni-forms-item label='").Append(Html(column.Source.Name)).AppendLine("'>");
             if (PlatformTableCopy.IsMenuPicker(table.Source, page.Source) && key is ("yzProjectId" or "yzAdminTypeId"))
             {
@@ -135,7 +137,7 @@ internal static partial class OriginalUniappListRenderer
             markup.AppendLine("</uni-forms-item>");
             if (kind is "ConstList" or "ConstDownList")
                 data.Append(key).Append("Range:").Append(ConstantRange(column, detail, scalar: true)).Append(',');
-            if (string.IsNullOrWhiteSpace(value) || kind == "CascadeTree") continue;
+            if (value.Length == 0 || kind == "CascadeTree") continue;
             if (kind is "Month" or "month") defaults.Append($"this.{key}MonthFilterChange({{detail:{{value:{(value == "today" ? "(function(){var now=new Date();return now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');})()" : J(value))}}}}});");
             else if (kind is "DateTime" or "Date" or "date_time" or "date") { if (value == "today") defaults.Append($"this.filters.{key}=utils.getTodayDateAry();"); }
             else

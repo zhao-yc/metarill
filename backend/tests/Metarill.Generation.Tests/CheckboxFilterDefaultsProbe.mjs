@@ -10,6 +10,7 @@ for (const key of ['billingMonth', 'eventTime', 'priority', 'referenceNo', 'isAc
 }
 assert(!source.includes('billingMonthMonthFilterChange'))
 assert(!source.includes('this.filters.targetNames='))
+assert(source.includes("v-model='filters.blankPlain'"))
 
 const page = mountGenerated(source, { parent_id: '71', is_son_page: true }, {}, {
   runtimeDirectory: join(frontend, 'common/yzp_runtime')
@@ -25,6 +26,12 @@ try {
   assert.deepEqual(plain(page.state.amountOptionRange).map(option => option.value), ['9007199254740993.5', '9007199254740993.51'])
   assert.deepEqual(plain(page.state.amountDropdownRange).map(option => option.value), ['-9007199254740993.5', '-9007199254740993.51'])
   assert.deepEqual(plain(page.state.amountCheckboxRange).map(option => option.value), ['9007199254740993.5', '9007199254740993.51'])
+  assert.deepEqual(plain(page.state.blankRatioRange).map(option => option.value), [1.5, 2.75])
+  assert.deepEqual(plain(page.state.blankBooleanRange).map(option => option.value), [0, 1])
+  assert.deepEqual(plain(page.state.blankPriorityRange).map(option => option.value), [1, 2])
+  assert.deepEqual(plain(page.state.blankCodeRange).map(option => option.value), ['001', '010'])
+  assert.equal(page.state.literalCodeRange[0].value, ' 001 ')
+  assert.equal(page.state.hardSpaceCodeRange[0].value, '\u00a0')
   assert(source.includes("v-model='filters.verifiedFlag' :localdata='$checkboxRange'"))
   assert(source.includes("v-model='filters.approvedFlag' :localdata='$checkboxRange'"))
   const sourcePages = () => page.requests.filter(request => request.options.url.endsWith("/relation_source/201/page"))
@@ -47,7 +54,9 @@ try {
     amountDropdown: '-9007199254740993.51',
     amountCheckbox: ['9007199254740993.5', '9007199254740993.51'],
     amountSingleCheckbox: ['9007199254740993.51'],
-    rankFilter: [-1200, 2147483647]
+    rankFilter: [-1200, 2147483647],
+    literalCode: [' 001 '],
+    hardSpaceCode: ['\u00a0']
   }
   assert.deepEqual(plain(page.state.filters), selected)
   assert.deepEqual(plain(initial.options.data.filters), selected)

@@ -82,6 +82,7 @@ public static class MetadataNumericFilterDefault
             !field.Extra.TryGetValue("queryDefaultValue", out var configured))
             return null;
         var text = configured.ToString();
-        return string.IsNullOrWhiteSpace(text) ? null : text;
+        // 配置保存和生成沿用原筛选的空白规则，避免把空白配置交给数值解析。
+        return JavaWhitespace.IsBlank(text) ? null : text;
     }
 }
