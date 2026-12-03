@@ -328,12 +328,12 @@ internal static partial class NonRedundantReadCompilation
     /// <summary>业务页单值读取使用实际项目内非冗余目标以及已证明的父范围。</summary>
     internal static bool UsesProjectSingleRead(RelationModel relation)=>
         relation.ParentBinding?.Declared!=true && (relation.ScopedStoredSingle || relation.MixedStoredTextParent ||
-            relation.Target.Source.IsRongyu==0 && (UsesProjectControlRead(relation)||UsesGlobalListCrossName(relation)||
+            relation.Target.Source.IsRongyu==0 && (UsesProjectControlRead(relation)||UsesGlobalSingleCrossName(relation)||
                 !relation.Target.IsGlobal&&(relation.TargetPage.Condition is not null||relation.TargetPage.Scopes.Any(scope=>scope.Source=="parent"))));
 
     /// <summary>全局级联显示值与实际发布字典页的范围一同冻结到所有名称读取路径。</summary>
-    internal static bool UsesGlobalListCrossName(RelationModel relation)=>relation.Target.IsGlobal&&
-        relation.SourceColumn.Source.ControlKind=="List"&&
+    internal static bool UsesGlobalSingleCrossName(RelationModel relation)=>relation.Target.IsGlobal&&
+        relation.SourceColumn.Source.ControlKind is ("List" or "SelectPage")&&
         CrossTableStorageColumns.IsLogicalPathField(relation.Target.Source,
             relation.Target.Columns.Select(column=>column.Source),relation.NameColumn.Source.ColumnName);
 
@@ -423,10 +423,10 @@ internal static partial class NonRedundantReadCompilation
         if(source.Source.ControlKind is not ("List" or "SelectPage")||table.Source.IsRongyu!=0||
             table.IsGlobal&&!target.IsGlobal||
             source.IsSystem||!Physical(model,table,source)||ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id||
-            !(NameShape(name)||ListCrossName(name)||SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
+            !(NameShape(name)||CrossName(name)||SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
             return null;
         var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
-        if(baseline is null||baseline==name||!NameShape(baseline)&&!ListCrossName(baseline)&&
+        if(baseline is null||baseline==name||!NameShape(baseline)&&!CrossName(baseline)&&
             !(SafeName(baseline)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,baseline)))
             return null;
         var automatic=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,baseline);
@@ -437,8 +437,8 @@ internal static partial class NonRedundantReadCompilation
             baseline.Source.ColumnName,baseline.Source.LogicalType)
             ?declared:null;
 
-        // 非冗余下拉的级联简称由实际字典页开放，重载计划时还要核对原控件配置。
-        bool ListCrossName(ColumnModel column)=>source.Source.ControlKind=="List"&&
+        // 单值级联简称须由实际字典页开放，重载计划时还要核对原控件配置。
+        bool CrossName(ColumnModel column)=>(source.Source.ControlKind=="List"||target.IsGlobal)&&
             column.Type=="string?"&&SafeName(column)&&column.Source.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
             CrossTableStorageColumns.IsLogicalPathField(target.Source,target.Columns.Select(candidate=>candidate.Source),column.Source.ColumnName);
         // 原物理名称及单选、全局下拉的联接文本继续沿各自的发布约定。
@@ -475,7 +475,7 @@ internal static partial class NonRedundantReadCompilation
         return new(relation.SourceColumn.Source.Id,relation.TargetPage.Source.Id,parent?.Source.Id)
         {
             SourcePageId=relation.ScopedStoredSingle||relation.MixedStoredTextParent||relation.CompoundProjectSource||UsesPageBoundGlobalSingle(relation)||
-                relation.FixedParent is not null||relation.Target.IsGlobal&&parent is not null||UsesGlobalListCrossName(relation)||
+                relation.FixedParent is not null||relation.Target.IsGlobal&&parent is not null||UsesGlobalSingleCrossName(relation)||
                 UsesProjectSelectionDisplay(model,table,relation)?page.Source.Id:null,
             ControlSourcePageId=relation.ScopedStoredSingle||UsesProjectControlRead(relation)?page.Source.Id:null
         };

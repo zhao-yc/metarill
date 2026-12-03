@@ -68,13 +68,42 @@ public sealed class CrossTableDisplayTests
         string baselineName, string pageName, bool dictionaryProject = true) =>
         CheckListPageOverride(sourceStorage, targetStorage, baselineName, pageName, true, true, dictionaryProject);
 
+    /// <summary>原单选使用实际 type=1 页的自动级联名称，仍维护表级副本。</summary>
+    [Theory]
+    [InlineData(0, "country_name", "country_name", true)]
+    [InlineData(1, "country_name", "country_name", true)]
+    [InlineData(0, "name", "country_name", true)]
+    [InlineData(1, "name", "country_name", true)]
+    [InlineData(0, "country_name", "area_name", false)]
+    [InlineData(1, "country_name", "area_name", false)]
+    [InlineData(0, "name", "country_name", false)]
+    [InlineData(1, "name", "country_name", false)]
+    public Task Global_selection_uses_published_implicit_cross_names(int sourceStorage, string baselineName,
+        string pageName, bool dictionaryProject) =>
+        CheckListPageOverride(sourceStorage, 0, baselineName, pageName, true, true, dictionaryProject,
+            singleSelection: true);
+
+    /// <summary>没有任何业务页覆盖时，原单选也使用字典表级的自动层名。</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    public Task Global_selection_uses_default_cross_name_without_page_override(int sourceStorage,
+        bool dictionaryProject) =>
+        CheckOriginalSelection("SelectPage", sourceStorage, 0, overrideName: false, globalDictionary: true,
+            dictionaryProject);
+
     /// <summary>业务覆盖页和原字典分别证明自己的可见层名。</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Global_list_rejects_a_cross_name_hidden_in_its_own_dictionary(bool hideOriginal)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Global_single_rejects_a_cross_name_hidden_in_its_own_dictionary(bool hideOriginal, bool singleSelection = false)
     {
-        var catalog = ListOverlayCatalog(0, 0, "country_name", "area_name", baselinePublished: !hideOriginal);
+        var catalog = ListOverlayCatalog(0, 0, "country_name", "area_name", baselinePublished: !hideOriginal,
+            singleSelection: singleSelection);
         PublishGlobalCrossDictionary(catalog, dictionaryProject: true);
         if (!hideOriginal) catalog.ConfigPageColumns.RemoveAll(field => field.Id == "202name");
         var source = catalog.ConfigTables.Single(table => table.Id == "9");
@@ -103,9 +132,11 @@ public sealed class CrossTableDisplayTests
 
     /// <summary>使用实际生成的服务核对读取、原 Excel 以及冗余名称传播的发布范围。</summary>
     private static async Task CheckListPageOverride(int sourceStorage, int targetStorage, string baselineName,
-        string pageName, bool baselinePublished, bool globalDictionary, bool dictionaryProject = true)
+        string pageName, bool baselinePublished, bool globalDictionary, bool dictionaryProject = true,
+        bool singleSelection = false)
     {
-        var catalog = ListOverlayCatalog(sourceStorage, targetStorage, baselineName, pageName, baselinePublished);
+        var catalog = ListOverlayCatalog(sourceStorage, targetStorage, baselineName, pageName, baselinePublished,
+            singleSelection);
         if (globalDictionary) PublishGlobalCrossDictionary(catalog, dictionaryProject);
         var dictionaryId = sourceStorage == 0 ? "202" : "201";
         var displayField = "target_" + baselineName;
@@ -144,8 +175,16 @@ public sealed class CrossTableDisplayTests
             RuntimeHelpers.RunClassConstructor(dictionaryService.TypeHandle);
             var service = assembly.GetType(ns + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
-            Assert.NotNull(service.GetMethod("OptionsPage901_93Async"));
-            Assert.NotNull(service.GetMethod("OptionsSelected901_93Async"));
+            if (singleSelection)
+            {
+                var vo = assembly.GetType(ns + ".Generated.VOs." + relation.TargetPage.Name + "Vo", throwOnError: true)!;
+                Assert.NotNull(vo.GetProperty(GenerationModel.Pascal(pageName)));
+            }
+            else
+            {
+                Assert.NotNull(service.GetMethod("OptionsPage901_93Async"));
+                Assert.NotNull(service.GetMethod("OptionsSelected901_93Async"));
+            }
             Assert.NotNull(service.GetMethod("ImportRelation901_93Async", BindingFlags.Instance | BindingFlags.NonPublic));
             Assert.NotNull(service.GetMethod("Export901Async"));
             if (sourceStorage == 0)
@@ -157,7 +196,9 @@ public sealed class CrossTableDisplayTests
                 var scope = Assert.Single(NonRedundantReadCompilation.ForPage(model, owner, page).SingleTargets,
                     item => item.ColumnId == "93");
                 Assert.Equal(dictionaryId, scope.PageId);
-                Assert.Equal(relation.NameColumn.Source.Id, scope.DisplayNameColumnId);
+                // 未覆盖名称时，冻结目标页后仍直接使用表级显示字段。
+                Assert.Equal(singleSelection && baselineName == pageName ? null : relation.NameColumn.Source.Id,
+                    scope.DisplayNameColumnId);
                 const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
                 var mysql = plan.GetType().GetProperty("MySql", hidden)!.GetValue(plan)!;
                 if (targetStorage == 0 && pageName != "name")
@@ -250,7 +291,7 @@ public sealed class CrossTableDisplayTests
 
     /// <summary>复用真实候选页、原辅助字段与两种存储定义。</summary>
     private static MetadataCatalog ListOverlayCatalog(int sourceStorage, int targetStorage, string baselineName,
-        string pageName, bool baselinePublished = true)
+        string pageName, bool baselinePublished = true, bool singleSelection = false)
     {
         var catalog = CrossTableReadTests.Catalog("cross_overlay", "int64", "int64");
         // 双冗余关系仍发布在混合项目中，纯冗余项目走原有下拉合同。
@@ -259,7 +300,8 @@ public sealed class CrossTableDisplayTests
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = targetStorage;
         var defaultDictionary = catalog.ConfigPages.Single(page => page.Id == "201");
         defaultDictionary.WhereSql += " AND name <> '停用'";
-        defaultDictionary.Extra["type"] = JsonSerializer.SerializeToElement(0);
+        var pageType = JsonSerializer.SerializeToElement(singleSelection ? 1 : 0);
+        defaultDictionary.Extra["type"] = pageType;
         var dictionaryId = sourceStorage == 0 ? "202" : "201";
         if (sourceStorage == 0)
         {
@@ -267,7 +309,7 @@ public sealed class CrossTableDisplayTests
             if (baselineName == "name" || !baselinePublished)
                 catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "201" && field.ConfigColumnId == "25");
             catalog.ConfigPages.Add(new() { Id = dictionaryId, ConfigTableId = "2", WhereSql = "yz_project_id=@current_yz_project_id AND name <> '旧范围'",
-                Extra = new() { ["type"] = JsonSerializer.SerializeToElement(0) } });
+                Extra = new() { ["type"] = pageType } });
             catalog.ConfigPageColumns.Add(new() { Id = "202name", ConfigPageId = dictionaryId,
                 ConfigColumnId = pageName == "name" ? "22" : "25", IsShow = 1 });
         }
@@ -278,7 +320,8 @@ public sealed class CrossTableDisplayTests
         catalog.ConfigColumns.AddRange([
             new() { Id = "91", ConfigTableId = "9", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
             new() { Id = "92", ConfigTableId = "9", ColumnName = "yz_project_id", LogicalType = "int64" },
-            new() { Id = "93", ConfigTableId = "9", ColumnName = "target_id", LogicalType = "int64", ControlKind = "List", LinkConfigTableId = "2",
+            new() { Id = "93", ConfigTableId = "9", ColumnName = "target_id", LogicalType = "int64",
+                ControlKind = singleSelection ? "SelectPage" : "List", LinkConfigTableId = "2",
                 ControlDetail = JsonSerializer.Serialize(new { pageId = "201", nameField = baselineName }) },
             new() { Id = "94", ConfigTableId = "9", ColumnName = displayField, LogicalType = "string", Extra = new() {
                 ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement("target." + baselineName)
@@ -496,7 +539,8 @@ public sealed class CrossTableDisplayTests
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             if (globalDictionary)
             {
-                var importMethod = checkbox ? "ImportCheckbox901_93Async" : "ImportMulti901_93Async";
+                var importMethod = checkbox ? "ImportCheckbox901_93Async" :
+                    multiple ? "ImportMulti901_93Async" : "ImportRelation901_93Async";
                 Assert.NotNull(service.GetMethod(importMethod, BindingFlags.Instance | BindingFlags.NonPublic));
                 Assert.NotNull(service.GetMethod("Export901Async"));
             }

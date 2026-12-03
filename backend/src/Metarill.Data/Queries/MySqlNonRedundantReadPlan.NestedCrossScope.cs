@@ -53,6 +53,17 @@ public static partial class MySqlNonRedundantReadCompiler
         var globalExactParent=globalExactSingle?GlobalCrossTableTarget.ExactPageParent(catalog,table,page):null;
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==tableId));
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
+        // 单选页的独立读取、Excel 与写前校验都沿实际发布的级联层名编译。
+        if(global&&pageType=="1"&&!globalExactSingle)
+        {
+            if(displayBindings is null)
+            {
+                var labels=outputs.Concat(dependencies).Where(field=>
+                    GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,table,page,field) is not null).ToHashSet(StringComparer.Ordinal);
+                if(labels.Count>0)displayBindings=CrossMembershipBindings(catalog,table,page,labels);
+            }
+            crossLevelCandidate|=displayBindings is {Count:>0};
+        }
         var projectSelectionRows=globalExactSingle&&HasExactCandidateProjectIdentity(catalog,table,page);
         if(projectBusinessRows)
         {
@@ -1361,13 +1372,13 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             if(proof is not null&&proof.Page.Id!=page.Id)
                 throw new InvalidOperationException("全局单值读取与发布目标页不一致。");
-            // 已证明的全局下拉级联名称同样沿实际字典页取完整路径。
-            var globalListLabel=global&&relation.ControlKind=="List"&&
+            // 已证明的全局单值级联名称同样沿实际字典页取完整路径。
+            var globalSingleLabel=global&&relation.ControlKind is ("List" or "SelectPage")&&
                 CrossTableStorageColumns.IsLogicalPathField(target,columns[target.Id].Values,
                     binding.DisplayNameColumnId is {} labelId
                         ? columns[target.Id].Values.Single(column=>column.Id==labelId).ColumnName
                         : proof!.Name.ColumnName);
-            if(globalListLabel||CrossNamePage(ownerAlias) is not null)crossNameSourcePages[alias]=page;
+            if(globalSingleLabel||CrossNamePage(ownerAlias) is not null)crossNameSourcePages[alias]=page;
             if(binding.NestedTargets.Count>0)
             {
                 projectAliasTargets.Add(alias,binding.NestedTargets.ToDictionary(item=>item.ColumnId,StringComparer.Ordinal));

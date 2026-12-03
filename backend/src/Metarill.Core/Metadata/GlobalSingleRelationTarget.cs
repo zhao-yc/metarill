@@ -219,7 +219,7 @@ public static class GlobalSingleRelationTarget
         if((joined.ValueKind!=JsonValueKind.True&&joined.ToString()!="1")||
             path!=stem+"."+original.ColumnName&&path!=foreign.ColumnName+"."+original.ColumnName)
             return null;
-        return PublishedPageLabel(catalog,target,page,field,resolving,allowCross:foreign.ControlKind=="List");
+        return PublishedPageLabel(catalog,target,page,field,resolving);
     }
 
     /// <summary>实时简称沿同一已发布字典页验证，联接字段逐段证明实际目标及类型。</summary>
@@ -230,14 +230,14 @@ public static class GlobalSingleRelationTarget
         if(owner.IsRongyu!=0||!supportedLabel||foreign.ControlKind is not ("List" or "SelectPage")||
             foreign.ControlKind=="SelectPage"&&(foreign.LogicalType!="int64"||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             return null;
-        return PublishedPageLabel(catalog,target,page,field,resolving,allowCross:foreign.ControlKind=="List");
+        return PublishedPageLabel(catalog,target,page,field,resolving);
     }
 
     /// <summary>读取和缓存模式使用同一候选证明。已有物理副本仍由表级名称决定。</summary>
     private static ColumnMetadata? PublishedPageLabel(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
-        string field,ISet<string>? resolving,bool allowCross)
+        string field,ISet<string>? resolving)
     {
-        if(allowCross&&GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,field) is {} cross)
+        if(GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,field) is {} cross)
             return cross;
         var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
@@ -501,15 +501,17 @@ public static class GlobalSingleRelationTarget
         var targetStorage=MetadataStoragePolicy.ForTable(catalog,target);
         var nameField=Value("nameField");
         if(nameField.Length==0)nameField="name";
+        var selectPage=foreign.ControlKind=="SelectPage"&&page.Extra.GetValueOrDefault("type").ToString()=="1";
+        var permitsCrossName=fixedList||!projectParent&&selectPage;
         // 原字典页独立证明表级名称，业务覆盖页不能替原定义开放隐藏的级联层。
-        var crossName=fixedList&&baselinePage is not null?GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,baselinePage,nameField):null;
+        var crossName=permitsCrossName&&baselinePage is not null
+            ?GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,baselinePage,nameField):null;
         var name=crossName??targetColumns.SingleOrDefault(column=>column.ColumnName==nameField);
         bool Scalar(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(targetStorage,target,column);
         var key=targetColumns.SingleOrDefault(column=>column.ColumnName=="id");
         if(key is null||key.LogicalType!="int64"||key.IsDbNotNull!=1||!Scalar(key))
             throw new InvalidOperationException("全局单值目标必须使用非空int64物理主键。");
         // 原单选可显示字典主键。各存储模式仍须通过本目录、物理外键和发布页范围证明。
-        var selectPage=foreign.ControlKind=="SelectPage"&&page.Extra.GetValueOrDefault("type").ToString()=="1";
         var allowsIdDisplay=!projectParent&&foreign.LogicalType=="int64"&&
             (foreign.ControlKind=="List"&&!GlobalCrossTableTarget.Declared(owner)||selectPage);
         // 普通与显式全局来源使用同一终点证明；来源的存储模式和发布身份已由各入口核验。
@@ -526,10 +528,6 @@ public static class GlobalSingleRelationTarget
             throw new NotSupportedException("全局单值名称要求已证明的非凭据单值标量。");
         if(foreign.ControlKind=="SelectPage"&&pageId!=baseline&&!selectPage)
             throw new InvalidOperationException("全局单选覆盖必须指向实际单选页。");
-        if(selectPage&&pageId!=baseline&&
-            !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
-                (Visible(field,"isInGrid",field.IsShow)||Visible(field,"isInEdit",field.IsEdit))))
-            throw new NotSupportedException("全局单选覆盖必须绑定开放显示字段的实际单选页。");
         // 与生成读取一致，优先使用明确的原页面可见标志。
         static bool Visible(PageColumnMetadata field,string key,int fallback)=>
             field.Extra.TryGetValue(key,out var value)?value.ValueKind==JsonValueKind.True||value.ToString()=="1":fallback==1;
@@ -564,9 +562,10 @@ public static class GlobalSingleRelationTarget
         var allSourcePages=!independentPages&&(usesListPageScope||fixedParent is not null||!globalOwner&&fixedSelectionPage||
             sourcePage is null&&(nestedScope||control is {Terms.Count:>0}));
         var realtimeNameOverride=false;
+        var realtimeCrossOverride=false;
         var cachedCrossOverride=false;
         // 全局字典没有行项目条件时，级联简称仍需要把真实字典页保留给名称副本维护。
-        var checkCachedCross=!allSourcePages&&sourcePage is null&&fixedList&&hasNameCache&&target.IsRongyu==0;
+        var checkCachedCross=!allSourcePages&&sourcePage is null&&permitsCrossName&&hasNameCache&&target.IsRongyu==0;
         if(allSourcePages||sourcePage is not null||checkCachedCross)
         {
             foreach(var field in catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==foreign.Id&&
@@ -577,7 +576,8 @@ public static class GlobalSingleRelationTarget
                 using var overlay=JsonDocument.Parse(detail);
                 var scope=overlay.RootElement;
                 var selectedField=ReadValue(scope,"nameField");
-                var crossAlias=fixedList&&CrossTableStorageColumns.IsLogicalPathField(target,targetColumns,selectedField);
+                var crossAlias=fixedList&&CrossTableStorageColumns.IsLogicalPathField(target,targetColumns,selectedField)||
+                    selectPage&&!projectParent&&GlobalCrossTableTarget.IsLogicalCrossName(target,targetColumns,selectedField);
                 if(checkCachedCross&&!crossAlias)continue;
                 if(!MatchesPublishedPage(scope,target,page))
                     throw new InvalidOperationException("全局单值关系范围要求来源页使用已发布的目标和名称。");
@@ -590,11 +590,17 @@ public static class GlobalSingleRelationTarget
                 if(!cacheControl&&RealtimePageLabel(catalog,owner,foreign,target,page,name,selectedField,resolving) is not null)
                 {
                     realtimeNameOverride|=field.ConfigPageId==sourcePage?.Id;
+                    realtimeCrossOverride|=crossAlias&&field.ConfigPageId==sourcePage?.Id;
                     continue;
                 }
                 throw new InvalidOperationException("全局单值关系范围要求来源页使用已发布的目标和名称。");
             }
         }
+        if(selectPage&&pageId!=baseline&&!realtimeCrossOverride&&
+            (crossName is null||GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,name.ColumnName) is null)&&
+            !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
+                (Visible(field,"isInGrid",field.IsShow)||Visible(field,"isInEdit",field.IsEdit))))
+            throw new NotSupportedException("全局单选覆盖必须绑定开放显示字段的实际单选页。");
         var usesSelectionPageScope=foreign.ControlKind=="SelectPage"&&(independentPages||pageId!=baseline||realtimeNameOverride);
         var plan=new GlobalSingleRelationPlan(page,name){ScopedSelfTree=scopedSelfTree,ScopedCrossTable=scopedCrossTable,
             ScopedAccount=scopedAccount,ScopedJoinedPage=joinedFields.Count>0,FixedSelectionPage=fixedSelectionPage,
@@ -605,7 +611,7 @@ public static class GlobalSingleRelationTarget
             Parent=fixedParent,SourceParent=sourceParent,
             CacheControl=control,NestedCacheScope=nestedScope||crossName is not null||cachedCrossOverride,
             AlternateListPage=alternateListPage,PageOnlyList=pageOnlyList,StoredListAccount=storedListAccount,
-            FixedListPage=fixedListPage||exactListProject||cachedCrossOverride||foreign.ControlKind=="List"&&(scopedExactProject||realtimeNameOverride),
+            FixedListPage=fixedListPage||exactListProject||foreign.ControlKind=="List"&&(cachedCrossOverride||scopedExactProject||realtimeNameOverride),
             UsesSelectionPageScope=usesSelectionPageScope};
         if(owner.IsRongyu==1&&GlobalCrossTableTarget.Declared(owner)&&foreign.ControlKind=="SelectPage"&&
             (!plan.RequiresScopedCache||page.Extra.GetValueOrDefault("type").ToString()!="1"))

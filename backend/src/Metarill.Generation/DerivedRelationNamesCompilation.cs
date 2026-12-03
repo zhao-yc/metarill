@@ -145,7 +145,7 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>读取用途与下发产物共用实际全局发布页。</summary>
     internal static bool UsesGlobalPlan(GenerationModel model, RelationModel relation) =>
         UsesGlobalPrimaryKeyDisplay(relation) || UsesStoredGlobalParentPlan(relation) ||
-        NonRedundantReadCompilation.UsesGlobalListCrossName(relation) ||
+        NonRedundantReadCompilation.UsesGlobalSingleCrossName(relation) ||
         relation.Target.IsGlobal && (relation.FunctionForm || IsPhysicalTypedName(model, relation.Target, relation.NameColumn)) ||
         NonRedundantReadCompilation.HasGlobalRowProject(relation.Target) || HasGlobalAccountScope(relation.Target, relation.TargetPage) ||
         NonRedundantReadCompilation.GlobalSingleParentPage(relation.Target,relation.TargetPage)||
@@ -236,6 +236,7 @@ internal static class DerivedRelationNamesCompilation
     internal static void RequireSelection(GenerationModel model,TableModel owner,TableModel target,PageModel page,ColumnModel name)
     {
         var globalExact=GlobalCrossTableTarget.DeclaresExactSingle(target.Source,page.Source);
+        var publishedCross=GlobalCrossTableTarget.PublishedLogicalCrossName(model.Catalog,target.Source,page.Source,name.Source.ColumnName);
         var fixedParent=SingleParent(model,target,page);
         var globalCached=owner.IsGlobal&&owner.Source.IsRongyu==1&&GlobalCachedSourceCompilation.ForModel(model)
             .Any(binding=>binding.Source.Source.Id==owner.Source.Id&&binding.ScopedSingle&&binding.Page.Source.Id==page.Source.Id);
@@ -256,14 +257,15 @@ internal static class DerivedRelationNamesCompilation
                 GlobalCrossTableTarget.RequireScopedSelfTreeName(model.Catalog,target.Source,page.Source,name.Source);
             else if(FixedPageConditionCompilation.HasCrossFields(page)||HasGlobalAccountScope(target,page))
                 GlobalCrossTableTarget.RequireCrossTableCandidate(model.Catalog,target.Source,page.Source,name.Source);
-            else if (name.Type == "string?") GlobalCrossTableTarget.RequireSingleName(model.Catalog, target.Source, page.Source, name.Source);
+            else if (name.Type == "string?" && publishedCross?.Id!=name.Source.Id)
+                GlobalCrossTableTarget.RequireSingleName(model.Catalog,target.Source,page.Source,name.Source);
             else GlobalCrossTableTarget.RequireSingle(model.Catalog, target.Source, page.Source);
         }
         // 项目内和全局单选均从实际候选页证明下游字典，保留各段的固定条件。
         var outputs=new[]{name.Source.ColumnName};
         var exact=ExactDataManageCompilation.Resolve(model,target,page);
         var targets=PublishedNameTargets(model,target,page,name);
-        var crossDisplay=CrossName(target,name);
+        var crossDisplay=CrossName(target,name)??publishedCross?.ColumnName;
         var plan=globalExact
             ?NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,target.Source.Id,page.Source.Id,
                 outputs,[exact!.Column.Source.ColumnName],
