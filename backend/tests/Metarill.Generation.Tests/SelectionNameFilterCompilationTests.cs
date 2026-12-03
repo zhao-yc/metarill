@@ -1094,10 +1094,32 @@ public sealed class SelectionNameFilterCompilationTests
     [InlineData("automatic", "int32")]
     [InlineData("automatic", "string", false)]
     [InlineData("stored-cache", "string")]
-    public async Task List_name_overlay_uses_existing_storage_or_a_fixed_read_dependency(string storage, string? alternateType = null, bool scoped = true)
+    public Task List_name_overlay_uses_existing_storage_or_a_fixed_read_dependency(string storage, string? alternateType = null, bool scoped = true) =>
+        AssertListNameOverlayAsync(storage, alternateType, scoped, "string");
+
+    /// <summary>非文本表级名称按真实副本类型筛选，页面简称仍沿用原表级键。</summary>
+    [Theory]
+    [InlineData("int32", null)]
+    [InlineData("int64", "string")]
+    [InlineData("decimal", null)]
+    [InlineData("double", null)]
+    [InlineData("date", "string")]
+    [InlineData("datetime", null)]
+    [InlineData("time", null)]
+    [InlineData("bool", null)]
+    public Task List_name_overlay_filters_typed_stored_labels(string nameType, string? alternateType) =>
+        AssertListNameOverlayAsync("stored-cache", alternateType, true, nameType);
+
+    private static async Task AssertListNameOverlayAsync(string storage, string? alternateType, bool scoped, string nameType)
     {
         var catalog = ListNameOverlayCatalog(storage);
         var stored = catalog.ConfigTables.Single(item => item.Id == "1").IsRongyu == 1;
+        if (nameType != "string")
+        {
+            // 字典显示名和来源物理副本必须使用同一逻辑类型。
+            catalog.ConfigColumns.Single(item => item.Id == "22").LogicalType = nameType;
+            catalog.ConfigColumns.Single(item => item.ConfigTableId == "2" && item.ColumnName == "name").LogicalType = nameType;
+        }
         if (alternateType is not null) ListNameOverlayAlternate(catalog, alternateType);
         if (!scoped) catalog.ConfigColumns.Single(item => item.Id == "21").ControlDetail = """{"tableId":"2","nameField":"name"}""";
         const string ns = "Example.ListNameOverlay";
@@ -1108,7 +1130,12 @@ public sealed class SelectionNameFilterCompilationTests
         Assert.Empty(plan.Gaps);
         var binding = Assert.Single(plan.Bindings);
         Assert.Equal("groupName", binding.FilterKey);
-        var kind = stored ? SelectionNameFilterKind.ScalarLike : SelectionNameFilterKind.JoinedScalarLike;
+        var kind = stored ? nameType switch
+        {
+            "string" => SelectionNameFilterKind.ScalarLike,
+            "int32" or "int64" => SelectionNameFilterKind.IntegerLike,
+            _ => SelectionNameFilterKind.TypedLike
+        } : SelectionNameFilterKind.JoinedScalarLike;
         Assert.Equal(kind, binding.Kind);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
 
@@ -1127,7 +1154,13 @@ public sealed class SelectionNameFilterCompilationTests
             Assert.Contains("Export101Async", service);
             if (stored)
             {
-                Assert.Contains("StringNameQuery.ApplyLike(session, query, entity => entity.GroupName, value)", service);
+                var predicate = kind switch
+                {
+                    SelectionNameFilterKind.IntegerLike => "ApplyIntegerLike(session, query, entity => entity.GroupName, value)",
+                    SelectionNameFilterKind.TypedLike => $"ApplyTypedLike(session, query, entity => entity.GroupName, \"{nameType}\", value)",
+                    _ => "ApplyLike(session, query, entity => entity.GroupName, value)"
+                };
+                Assert.Contains("StringNameQuery." + predicate, service);
                 Assert.Contains("Query101(request, actor).CountAsync", service);
                 Assert.Contains("Order101(Query101(request, actor), request)", service.Split("Export101Async")[^1]);
             }
@@ -1151,6 +1184,8 @@ public sealed class SelectionNameFilterCompilationTests
             await RunProbe(directory, "scalar");
             foreach (var operation in new[] { "restore", "build" })
                 await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+            if (stored && nameType != "string")
+                await AssertStoredListNameQueryAsync(directory, ns, catalog.YzProjectId);
             if (!stored)
             {
                 // 使用实际编译的完整包，确认精简发布快照能重建同一隐藏联接。
@@ -1174,6 +1209,30 @@ public sealed class SelectionNameFilterCompilationTests
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>实际执行已编译查询，核对名称条件和高位数字关键词的参数，不需要连接数据库。</summary>
+    private static async Task AssertStoredListNameQueryAsync(string directory, string ns, string projectId)
+    {
+        var assembly = Assembly.Load(await File.ReadAllBytesAsync(Path.Combine(directory,
+            "backend/Application.Host/bin/Debug/net10.0/Application.Host.dll")));
+        var type = assembly.GetType(ns + ".Generated.Services.CustomerService", true)!;
+        using var session = new DatabaseSession(new() { Provider = "mysql", ExpectedDatabase = "metarill_business_test",
+            ConnectionString = "Server=127.0.0.1;Database=metarill_business_test;User ID=unused;Password=unused;" });
+        var mapper = Activator.CreateInstance(assembly.GetType(ns + ".Generated.Mappers.CustomerMapper", true)!, [session])!;
+        var args = new object?[type.GetConstructors().Single().GetParameters().Length];
+        args[0] = session; args[1] = mapper; args[2] = new SnowflakeIdGenerator(863); args[3] = Array.Empty<IRecordMutationObserver>();
+        const string keyword = "9007199254740993_%!";
+        var input = new PageRequest { Filters = new() { ["groupName"] = JsonSerializer.SerializeToElement(keyword) } };
+        var actor = new RuntimeActor(863, "离线名称筛选", false, projectId, "5");
+        var query = type.GetMethod("Query101", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(Activator.CreateInstance(type, args), [input, actor])!;
+        var sql = (string)query.GetType().GetMethod("ToSql", [typeof(string)])!.Invoke(query, ["1"])!;
+        Assert.Contains("`group_name`", sql);
+        Assert.Contains(" LIKE ", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(keyword, sql);
+        var parameters = Assert.IsAssignableFrom<IEnumerable<DbParameter>>(query.GetType().GetField("_params")!.GetValue(query));
+        Assert.Contains(parameters, item => Equals(item.Value, "%9007199254740993!_!%!!%"));
     }
 
     /// <summary>原下拉显示 ID 时文本框使用物理源键，保留超过 JS 精确范围的主键。</summary>

@@ -106,7 +106,7 @@ internal static class NonRedundantSelectionCompilation
         ColumnModel source,PageColumnMetadata? settings,TableModel target,ColumnModel name,SelectionControlDefinition baseline) =>
         StoredDisplayOverride(model,table,page,source,target,name,baseline.NameField,settings);
 
-    /// <summary>源表已保存的文本列同时供原下拉详情、列表和筛选使用。</summary>
+    /// <summary>源表已保存的名称列同时供原下拉详情、列表和筛选使用。</summary>
     internal static MaterializedDerivedWriteBinding? StoredListNameOverride(GenerationModel model,TableModel table,PageModel page,
         ColumnModel source,TableModel target,ColumnModel name) =>
         StoredDisplayOverride(model,table,page,source,target,name,SelectionDisplayFieldCompilation.NameField(table,source),null);
@@ -151,7 +151,8 @@ internal static class NonRedundantSelectionCompilation
     /// <summary>固定副本继续读取表级名称，且实际选择页必须与原维护计划相同。</summary>
     internal static bool UsesManagedStoredName(GenerationModel model,TableModel table,ColumnModel source,ColumnModel storage,
         TableModel target,ColumnModel original,PageModel targetPage) =>
-        storage.Type=="string?" && !storage.IsJsonArray &&
+        (storage.Type=="string?" || DerivedRelationNamesCompilation.IsTypedLabel(storage) &&
+            storage.Type==original.Type && storage.Source.LogicalType==original.Source.LogicalType) && !storage.IsJsonArray &&
         GenerationModel.Enabled(storage.Source.Extra,"isJoinColumn") &&
         (IsDisplay(source,storage,original) || storage.Source.Extra.GetValueOrDefault("columnFullName").ToString()==
             source.Source.ColumnName+"."+original.Source.ColumnName) &&

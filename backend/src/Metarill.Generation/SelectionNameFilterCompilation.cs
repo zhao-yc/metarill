@@ -207,7 +207,10 @@ internal static class SelectionNameFilterCompilation
                 NonRedundantSelectionCompilation.UsesOrdinaryStoredName(model,table,source,storage,target,name))&&
                 !NonRedundantSelectionCompilation.UsesManagedStoredName(model,table,source,storage,target,name,relation.TargetPage))
                 throw new InvalidOperationException("原下拉名称缺少同一关系的物理存储证明。");
-            return new(source,storage,storage.JsonName,SelectionNameFilterKind.ScalarLike);
+            // 使用实际物理副本的类型，页级简称的类型不改变列表原名称。
+            var storedKind=storage.Source.LogicalType is "int32" or "int64" ? SelectionNameFilterKind.IntegerLike :
+                DerivedRelationNamesCompilation.IsTypedLabel(storage) ? SelectionNameFilterKind.TypedLike : SelectionNameFilterKind.ScalarLike;
+            return new(source,storage,storage.JsonName,storedKind);
         }
 
         if(displayOverride is null&&(changedName||!NonRedundantSelectionCompilation.IsDisplay(source,storage,name)))

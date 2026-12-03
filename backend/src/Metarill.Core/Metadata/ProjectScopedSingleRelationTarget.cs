@@ -262,6 +262,7 @@ public static class ProjectScopedSingleRelationTarget
         var linked=Text(foreign,"linkConfigPageId");
         var nameField=NameField(definition);
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
+        var originalName=columns.SingleOrDefault(column=>column.ColumnName==nameField);
         var names=RelationStorageColumns.Expand(target,columns).Select(column=>column.ColumnName).ToArray();
         // 主键显示使用整数外键，名称副本继续按表级定义和同一目标范围维护。
         var integerId=foreign.LogicalType=="int64"&&
@@ -272,7 +273,8 @@ public static class ProjectScopedSingleRelationTarget
         // 无父字典的固定条件只约束生成器管理的物理副本，普通同名字段仍由业务维护。
         var managedCache=nameCache is {IsVirtualColumn:0}&&nameCache.Extra.TryGetValue("isJoinColumn",out var joined)&&
             (joined.ValueKind==JsonValueKind.True||joined.ToString()=="1");
-        var managedListCache=foreign.ControlKind=="List"&&managedCache&&nameCache is {LogicalType:"string"}&&
+        var managedListCache=foreign.ControlKind=="List"&&managedCache&&nameCache is not null&&
+            (nameCache.LogicalType=="string"||MultiValueLabel.IsTyped(nameCache.LogicalType)&&nameCache.LogicalType==originalName?.LogicalType)&&
             MetadataStoragePolicy.ForTable(catalog,owner).IsPhysical(nameCache)&&
             nameCache.Extra.GetValueOrDefault("columnFullName").ToString() is {} path&&
             (path==foreign.ColumnName[..^3]+"."+nameField||path==foreign.ColumnName+"."+nameField)&&
@@ -284,7 +286,7 @@ public static class ProjectScopedSingleRelationTarget
                 (foreign.ControlKind=="SelectPage"&&page.Id==selected&&
                     PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name,allowScalar:true)||
                  managedListCache&&columns.SingleOrDefault(column=>column.ColumnName==match.Name) is {} display&&
-                    PublishedListOverride(catalog,sourcePage,foreign,target,page,nameField,display,allowJoinedBase:true)))
+                    PublishedListOverride(catalog,sourcePage,foreign,target,page,nameField,display,forStoredCache:true)))
                 return (match.Page,Name:nameField);
             return match;
         }).ToArray();
@@ -303,7 +305,7 @@ public static class ProjectScopedSingleRelationTarget
             owner.YzProjectId!=catalog.YzProjectId||target.YzProjectId!=catalog.YzProjectId)throw Invalid();
 
         RequirePhysicalRole(catalog,owner,foreign,target,definition);
-        var name=columns.SingleOrDefault(column=>column.ColumnName==nameField)??throw Invalid();
+        var name=originalName??throw Invalid();
         if(name.IsVirtualColumn!=0||name.LogicalType is "json" or "binary"||
             ExactDataManageValues.IsSensitiveField(name.ColumnName)||
             name.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "MultiList" or "CheckBoxList")
@@ -362,9 +364,9 @@ public static class ProjectScopedSingleRelationTarget
         return PublishedListOverride(catalog,sourcePage,foreign,target,page,NameField(definition.RootElement),display);
     }
 
-    /// <summary>同一已发布字典页可显示另一列，原文本名称继续服务于持久副本。</summary>
+    /// <summary>同一字典页可显示简称，持久副本继续取原名称的真实类型和值。</summary>
     private static bool PublishedListOverride(MetadataCatalog catalog,PageMetadata sourcePage,ColumnMetadata foreign,
-        TableMetadata target,PageMetadata page,string original,ColumnMetadata display,bool allowJoinedBase=false)
+        TableMetadata target,PageMetadata page,string original,ColumnMetadata display,bool forStoredCache=false)
     {
         using var overlay=PageDetail(catalog,sourcePage,foreign);
         if(overlay is null||!PointsToTarget(overlay.RootElement,target)||display.ColumnName=="id"||
@@ -373,15 +375,17 @@ public static class ProjectScopedSingleRelationTarget
                 (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
             return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        return catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==original&&
-                column.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
-                    allowJoinedBase&&PublishedText(column)))&&
-            (display.LogicalType=="string"?PublishedText(display):MultiValueLabel.IsTyped(display.LogicalType)&&
-                (GlobalPhysicalRelationValue.IsScalar(storage,target,display)||MultiNameStorageColumns.IsDerivedScalarLabel(target,display,storage)));
+        return catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==original&&PublishedBase(column))&&
+            (display.LogicalType=="string"?PublishedText(display):PublishedTyped(display));
 
+        bool PublishedBase(ColumnMetadata column)=>column.LogicalType=="string"
+            ? GlobalPhysicalRelationValue.IsScalar(storage,target,column)||forStoredCache&&PublishedText(column)
+            : forStoredCache&&PublishedTyped(column);
         bool PublishedText(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
             target.IsRongyu==0&&storage.Kind(column)==MetadataFieldStorage.Join&&
             column.ControlKind is ("" or "TextArea")&&!ExactDataManageValues.IsSensitiveField(column.ColumnName);
+        bool PublishedTyped(ColumnMetadata column)=>MultiValueLabel.IsTyped(column.LogicalType)&&
+            (GlobalPhysicalRelationValue.IsScalar(storage,target,column)||MultiNameStorageColumns.IsDerivedScalarLabel(target,column,storage));
     }
 
     private static bool HasRealtimeSelectionOverride(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
