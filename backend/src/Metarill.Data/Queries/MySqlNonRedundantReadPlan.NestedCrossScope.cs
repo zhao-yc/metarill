@@ -1316,7 +1316,10 @@ public static partial class MySqlNonRedundantReadCompiler
                 return ProjectStoredListCondition(owner,ownerAlias,relation,target,alias,nameSource,fixedName.Page,
                     null,fixedName.Control);
             }
-            if(owner.IsRongyu!=0||target.IsRongyu!=0||!global&&GlobalCrossTableTarget.Declared(owner)||
+            // 仅专用树联接已登记的实际中间页允许在全局业务行中读取项目内字典。
+            var projectTree=publishedTreeIntermediatePages.TryGetValue(alias,out var treePage)&&
+                treePage.Id==binding.PageId&&treePage.ConfigTableId==target.Id;
+            if(owner.IsRongyu!=0||target.IsRongyu!=0||!global&&GlobalCrossTableTarget.Declared(owner)&&!projectTree||
                 relation.ControlKind is not("List" or "SelectPage")||!storage[owner.Id].IsPhysical(relation))
                 throw new NotSupportedException("单值读取须使用非冗余表的实际物理外键。");
             var page=catalog.ConfigPages.Single(item=>item.Id==binding.PageId&&item.ConfigTableId==target.Id);
@@ -1634,6 +1637,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(InferredSingleDisplay(table,field) is not {} inferred)
                 throw new InvalidOperationException("缺少字段："+field);
             var target=Target(inferred.Foreign);
+            if(IsGlobalTreeBusinessRead()&&IsProjectTreeIntermediateDisplay(catalog,table,inferred.Foreign,target,inferred.Display))return;
             var sourcePage=SingleSourcePage(rootAlias,table,inferred.Foreign);
             var proof=sourcePage is null?GlobalSingleRelationTarget.Require(catalog,table,inferred.Foreign,target):
                 GlobalSingleRelationTarget.Require(catalog,table,inferred.Foreign,target,sourcePage);
@@ -1735,7 +1739,9 @@ public static partial class MySqlNonRedundantReadCompiler
         {
             var actual=SingleSourcePage(owner,table,foreign);
             var sourcePages=actual is null?catalog.ConfigPages.Where(page=>page.ConfigTableId==table.Id).ToArray():[actual];
-            var pages=sourcePages.Select(page=>ProjectScopedSingleRelationTarget.TreeIntermediatePage(catalog,table,page,foreign,target))
+            var globalSource=GlobalCrossTableTarget.Declared(table);
+            var pages=sourcePages.Select(page=>ProjectScopedSingleRelationTarget.TreeIntermediatePage(catalog,table,page,foreign,target,
+                    allowGlobalSource:globalSource))
                 .DistinctBy(page=>page?.Id).ToArray();
             var binding=ExplicitSingleBinding(owner,foreign);
             if(pages.Length!=1||pages[0] is not {} targetPage||
@@ -1747,7 +1753,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var scoped=JoinSingleCacheWithControl(table,owner,foreign,target,source,targetPage,cacheOwner,control,actual);
                 publishedTreeIntermediatePages[scoped.Alias]=targetPage;
-                return(scoped.Alias,scoped.Visibility,cacheOwner);
+                return(scoped.Alias,BindSourceProject(scoped.Visibility),cacheOwner);
             }
 
             MultiTargetParentScope? parent;
@@ -1772,7 +1778,10 @@ public static partial class MySqlNonRedundantReadCompiler
                     SourcePageId=sourcePages[0].Id,ControlSourcePageId=sourcePages[0].Id,
                     NestedTargets=binding?.NestedTargets??[]
                 });
-            return(alias,alias+".`id` IS NOT NULL"+(visible.Length==0?"":" AND ("+visible+")"),cacheOwner);
+            return(alias,BindSourceProject(alias+".`id` IS NOT NULL"+(visible.Length==0?"":" AND ("+visible+")")),cacheOwner);
+
+            // 业务根表为全局时，实际来源行也必须属于当前发布项目；中间表的范围不能替代此校验。
+            string BindSourceProject(string visibility)=>globalSource?Scope(table,owner)+" AND "+visibility:visibility;
         }
 
         /// <summary>全局字典先保留物理关系，固定条件再决定多值名称的可见性及维护依赖。</summary>

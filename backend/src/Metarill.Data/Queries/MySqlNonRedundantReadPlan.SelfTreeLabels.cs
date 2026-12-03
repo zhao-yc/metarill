@@ -23,7 +23,8 @@ public static partial class MySqlNonRedundantReadCompiler
         control.ControlKind=="CascadeTree"&&Value(Definition(control),"sourceMode")=="selfTree";
 
     /// <summary>全局业务表只沿明确声明的树控件和已发布中间页联接，按真实行归属证明项目范围。</summary>
-    internal static bool IsPublishedGlobalTreeJoin(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value)
+    internal static bool IsPublishedGlobalTreeJoin(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value,
+        bool includeDisplay=true)
     {
         if(!GlobalCrossTableTarget.Declared(source)||value.ConfigTableId!=source.Id||value.IsVirtualColumn!=0||
             !CrossFlag(value,"isJoinColumn")||ExactDataManageValues.IsSensitiveField(value.ColumnName))return false;
@@ -33,7 +34,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var foreign=sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]+"_id")??
             sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]);
         if(foreign is null)return false;
-        if(foreign.ControlKind is "List" or "SelectPage")return IsPublishedGlobalTreeIntermediateJoin(catalog,source,foreign,path,value);
+        if(foreign.ControlKind is "List" or "SelectPage")return IsPublishedGlobalTreeIntermediateJoin(catalog,source,foreign,path,value,includeDisplay);
         if(path.Length!=2||!IsSelfTreeControl(foreign))return false;
         var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);
         if(!IsPhysicalTreeKey(source,sourceStorage,foreign))return false;
@@ -50,20 +51,20 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>预检联接的字段和行归属。实际来源页绑定及中间字段可见性由联接时再次证明。</summary>
     private static bool IsPublishedGlobalTreeIntermediateJoin(MetadataCatalog catalog,TableMetadata source,
-        ColumnMetadata foreign,string[] path,ColumnMetadata output)
+        ColumnMetadata foreign,string[] path,ColumnMetadata output,bool includeDisplay)
     {
-        if(!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal)||
-            path.Length==2&&!path[1].EndsWith("_name",StringComparison.Ordinal))return false;
+        if(!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal))return false;
         var intermediate=GlobalSingleRelationTarget.ResolveTarget(catalog,foreign);
-        if(intermediate.IsRongyu is not(0 or 1)||!GlobalCrossTableTarget.Declared(intermediate))return false;
+        if(intermediate.IsRongyu is not(0 or 1))return false;
         var fields=catalog.ConfigColumns.Where(column=>column.ConfigTableId==intermediate.Id).ToArray();
         var control=path.Length==2?fields.SingleOrDefault(column=>IsSelfTreeLabel(column,path[1])):
             fields.SingleOrDefault(column=>column.ColumnName==path[1]+"_id")??fields.SingleOrDefault(column=>column.ColumnName==path[1]);
-        if(control is null||!IsSelfTreeControl(control))return false;
+        if(control is null||!IsSelfTreeControl(control))
+            return includeDisplay&&path.Length==2&&IsProjectTreeIntermediateDisplay(catalog,source,foreign,intermediate,path[1],output);
         var intermediateStorage=MetadataStoragePolicy.ForTable(catalog,intermediate);
         if(!IsPhysicalTreeKey(intermediate,intermediateStorage,control))return false;
         var tree=SelfTreeLabel(catalog,control);
-        if((tree.GlobalProjectScope||!GlobalCrossTableTarget.Declared(tree.Target))&&
+        if((!GlobalCrossTableTarget.Declared(intermediate)||tree.GlobalProjectScope||!GlobalCrossTableTarget.Declared(tree.Target))&&
             (!HasPhysicalTreeProject(MetadataStoragePolicy.ForTable(catalog,source),source)||
                 !HasPhysicalTreeProject(intermediateStorage,intermediate)))
             throw new NotSupportedException("限定项目的树要求全局业务行和中间行保留真实项目归属。");
@@ -77,6 +78,26 @@ public static partial class MySqlNonRedundantReadCompiler
         }
         var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==tree.Target.Id&&column.ColumnName==path[2]);
         return terminal is not null&&IsOrdinaryTreeScalar(MetadataStoragePolicy.ForTable(catalog,tree.Target),tree.Target,terminal,output);
+    }
+
+    /// <summary>同一已证明树联接的原单值名称随实际中间页读取，不能开放其它中间字段。</summary>
+    internal static bool IsProjectTreeIntermediateDisplay(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign,
+        TableMetadata intermediate,string? display=null,ColumnMetadata? output=null)
+    {
+        if(!GlobalCrossTableTarget.Declared(source)||GlobalCrossTableTarget.Declared(intermediate)||
+            foreign.ControlKind is not("List" or "SelectPage")||!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal))return false;
+        var stem=foreign.ColumnName[..^3];
+        var declaredDisplay=Value(Definition(foreign),"nameField") is {Length:>0} name?name:"name";
+        display??=declaredDisplay;
+        if(display!=declaredDisplay||output is not null&&
+            (output.ColumnName!=stem+"_"+display||output.LogicalType!="string"))return false;
+        var storage=MetadataStoragePolicy.ForTable(catalog,intermediate);
+        if(!storage.PhysicalColumns.Any(column=>column.ColumnName==display&&column.LogicalType=="string"&&
+            GlobalPhysicalRelationValue.IsScalar(storage,intermediate,column)))return false;
+        return catalog.ConfigColumns.Any(column=>column.ConfigTableId==source.Id&&
+            (Text(column,"columnFullName").StartsWith(stem+".",StringComparison.Ordinal)||
+                Text(column,"columnFullName").StartsWith(foreign.ColumnName+".",StringComparison.Ordinal))&&
+            IsPublishedGlobalTreeJoin(catalog,source,column,includeDisplay:false));
     }
 
     /// <summary>冗余叶名必须指向已发布树定义实际维护的物理副本。</summary>
@@ -203,7 +224,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new NotSupportedException("按项目发布的中间页需要全局业务行保留真实项目归属。");
             if(global)scopedGlobalCrossTarget=true;
             cascadeLabelPages.Add(page.Id);
-            return global;
+            return global||provedGlobalSource;
         }
 
         /// <summary>为冗余联接识别实际使用的中间树外键或逻辑叶名，两段条件都随来源行回填。</summary>

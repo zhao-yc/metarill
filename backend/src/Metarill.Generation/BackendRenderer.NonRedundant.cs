@@ -109,6 +109,14 @@ internal static partial class BackendRenderer
         static IEnumerable<string> NamePages(IEnumerable<Metarill.Data.Queries.NonRedundantSingleTargetScope> targets)=>
             targets.SelectMany(target=>new[]{target.PageId,target.SourcePageId,target.ControlSourcePageId}.OfType<string>()
                 .Concat(NamePages(target.NestedTargets)));
+        // 全局业务页的项目内树联接随读取计划冻结实际来源页和中间页。
+        var projectMiddlePages=model.Tables.Where(table=>table.IsGlobal&&table.Source.IsRongyu==0)
+            .SelectMany(table=>table.Pages.SelectMany(page=>NamePages(
+                NonRedundantReadCompilation.ProjectSingleTargets(model,table,page,[])
+                    .Where(target=>model.Tables.Any(middle=>!middle.IsGlobal&&middle.Pages.Any(p=>p.Source.Id==target.PageId))))))
+            .ToHashSet(StringComparer.Ordinal);
+        scopedPages=scopedPages.Concat(model.Tables.SelectMany(table=>table.Pages.Where(page=>projectMiddlePages.Contains(page.Source.Id))
+            .Select(page=>(table,page))));
         var multiSelections=model.Tables.Where(table=>table.Source.IsFunctionTable==0)
             .SelectMany(table=>table.Pages.SelectMany(page=>MultiSelectCompilation.ForService(model,table,page))).ToArray();
         // 即使名称是普通物理文本，业务回显和筛选也要保留全局多选页实际发布的范围。
@@ -241,7 +249,7 @@ internal static partial class BackendRenderer
         if(model.Tables.Any(table=>table.Source.IsRongyu==0&&table.Pages.Any(page=>SharedCrossTableCompilation.ForPage(model,table,page).Groups.Count>0)))helpers+="    /// <summary>共享R0由整组编译，成员不能分别打包覆盖。</summary>\n    internal static Metarill.Core.Metadata.SharedCrossTableSparseSelection CompileSharedSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.SharedCrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n";
         if(scopedRelations.Any(relation=>NonRedundantReadCompilation.UsesProjectSingleRead(relation)||
             NonRedundantReadCompilation.UsesPageBoundGlobalSingle(relation))||multiPageIds.Count>0||
-            singleNamePages.Count>0||
+            singleNamePages.Count>0||projectMiddlePages.Count>0||
             model.Tables.Any(table=>table.Pages.Any(FixedPageConditionCompilation.HasJoinedFields))||
             relations.Any(relation=>NonRedundantReadCompilation.PageSingleDisplayOverride(model,
                 model.Tables.Single(table=>table.Source.Id==relation.SourceColumn.Source.ConfigTableId),

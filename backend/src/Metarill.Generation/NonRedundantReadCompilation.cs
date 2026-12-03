@@ -336,7 +336,6 @@ internal static partial class NonRedundantReadCompilation
         if(table.Source.IsRongyu!=0)return [];
         var direct=RelationCompilation.ForPage(model,page).Concat(RelationCompilation.ForPage(model,page,true))
             .DistinctBy(relation=>relation.SourceColumn.Source.Id)
-            .Where(relation=>!table.IsGlobal||relation.Target.IsGlobal)
             .Select(relation=>PageTarget(model,table,page,relation))
             .OfType<NonRedundantSingleTargetScope>();
         // 原单选弹层直接读取目标业务页，该页的名称联接也应按实际冗余字典发布。
@@ -347,6 +346,14 @@ internal static partial class NonRedundantReadCompilation
     /// <summary>页级名称沿用相同的物理外键和原候选条件。纯名称变化不引入额外范围。</summary>
     private static NonRedundantSingleTargetScope? PageTarget(GenerationModel model,TableModel table,PageModel page,RelationModel relation)
     {
+        if(table.IsGlobal&&!relation.Target.IsGlobal)
+        {
+            var middle=NonRedundantReads.PublishedProjectTreeIntermediate(model.Catalog,table.Source,page.Source,
+                relation.SourceColumn.Source,relation.Target.Source);
+            return middle?.Id==relation.TargetPage.Source.Id
+                ?ProjectTarget(model,table,page,relation) with {SourcePageId=page.Source.Id,ControlSourcePageId=page.Source.Id}
+                :null;
+        }
         var display=PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn);
         var scoped=UsesProjectSingleRead(relation);
         var nested=DerivedRelationNamesCompilation.PublishedNameTargets(model,relation);

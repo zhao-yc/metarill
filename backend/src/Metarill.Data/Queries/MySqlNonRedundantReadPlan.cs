@@ -908,7 +908,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(InferredSingleDisplay(table,name,alias,column) is {} inferred)
                 {
                     var target=Target(inferred.Foreign);
-                    var joined=JoinSinglePath(table,alias,inferred.Foreign,target,singleCacheOwner);
+                    var projectTreeDisplay=alias==rootAlias&&IsGlobalTreeBusinessRead()&&
+                        IsProjectTreeIntermediateDisplay(catalog,table,inferred.Foreign,target,inferred.Display);
+                    var joined=JoinSinglePath(table,alias,inferred.Foreign,target,singleCacheOwner,
+                        globalTreeJoin:projectTreeDisplay,treeIntermediate:projectTreeDisplay);
+                    if(projectTreeDisplay)RequirePublishedTreeIntermediate(target,joined.Alias,Column(target,inferred.Display),provedGlobalSource:true);
                     var value=Resolve(target,joined.Alias,inferred.Display,joined.CacheOwner);
                     // 页级标量映射到原文本名称属性，字典列和 Excel 匹配仍保持实际类型。
                     if(ExplicitSingleBinding(alias,inferred.Foreign)?.DisplayNameColumnId is not null&&
@@ -953,6 +957,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         var declaredRootPath=alias==rootAlias&&table.Id==root.Id&&resolvedPath==publishedPath;
                         var globalTreeJoin=declaredRootPath&&
                             (refreshFields is not null||IsGlobalTreeBusinessRead())&&IsPublishedGlobalTreeJoin(catalog,table,column);
+                        var projectTreeDisplay=false;
                         List<string>? visibility=null;
                         for(var step=0;step<path.Length-1;step++)
                         {
@@ -961,12 +966,14 @@ public static partial class MySqlNonRedundantReadCompiler
                             var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
                             var target=Target(relation,ownerAlias:currentAlias);
+                            projectTreeDisplay=globalTreeJoin&&path.Length==2&&
+                                IsProjectTreeIntermediateDisplay(catalog,current,relation,target,path[^1],column);
                             var treeIntermediate=currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
                                 (!GlobalCrossTableTarget.Declared(root)||globalTreeJoin)&&
                                 (GlobalCrossTableTarget.Declared(target)||target.IsRongyu is (0 or 1)&&declaredRootPath&&
                                     (refreshFields is not null||IsGlobalTreeBusinessRead())&&
                                     relation.ControlKind is "List" or "SelectPage")&&
-                                UsesTreeIntermediate(target,path);
+                                (UsesTreeIntermediate(target,path)||projectTreeDisplay);
                             if(refreshFields is not null&&treeIntermediate)
                                 singleCacheOwner??=new CascadeCacheOwner(root,rootAlias,GlobalSingleSource:globalTreeJoin);
                             var publishedTreeField=declaredRootPath&&path.Length==3&&step==1&&IsSelfTreeControl(relation)&&
@@ -985,6 +992,8 @@ public static partial class MySqlNonRedundantReadCompiler
                             if(joined.Visibility is not null)(visibility??=new()).Add(joined.Visibility);
                             current=target;
                         }
+                        if(projectTreeDisplay)
+                            RequirePublishedTreeIntermediate(current,currentAlias,Column(current,path[^1]),provedGlobalSource:true);
                         var value=Resolve(current,currentAlias,path[^1],singleCacheOwner,forJoin:forJoin,provedGlobalTreePath:globalTreeJoin);
                         if(visibility is null)return value;
                         var sql="CASE WHEN "+string.Join(" AND ",visibility)+" THEN "+value.Sql+" END";

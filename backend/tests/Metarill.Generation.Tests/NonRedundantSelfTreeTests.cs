@@ -173,6 +173,16 @@ public sealed class NonRedundantSelfTreeTests
         bool fixedIntermediate=false) => VerifyJoinedSelfTree(storage,scope,globalIntermediate:false,scalarOnly,globalSource:false,
             intermediateControl:intermediateControl,fixedIntermediate:fixedIntermediate,projectRealtimeIntermediate:true);
 
+    /// <summary>标准发布入口重建全局业务来源经项目内中间页的实时读取和缓存维护。</summary>
+    [Theory]
+    [InlineData(0,"project",false,false,"List")]
+    [InlineData(1,"project",true,true,"SelectPage")]
+    [InlineData(0,"global",true,true,"SelectPage")]
+    [InlineData(1,"global-project",false,false,"List")]
+    public Task Global_business_join_reloads_a_project_intermediate(int storage,string scope,bool scalarOnly,bool storedIntermediate,
+        string intermediateControl) => VerifyJoinedSelfTree(storage,scope,globalIntermediate:false,scalarOnly,globalSource:true,
+            storedIntermediate,intermediateControl,projectRealtimeIntermediate:!storedIntermediate);
+
     private static async Task VerifyJoinedSelfTree(int storage,string scope,bool globalIntermediate,bool scalarOnly,bool globalSource,
         bool storedIntermediate=false,string intermediateControl="List",bool fixedIntermediate=false,bool projectRealtimeIntermediate=false)
     {
@@ -232,7 +242,7 @@ public sealed class NonRedundantSelfTreeTests
         if(globalSource)
         {
             catalog.ConfigTables.Single(table=>table.Id=="4").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
-            if(scope=="global")catalog.ConfigColumns.RemoveAll(column=>column.Id=="42");
+            if(scope=="global"&&globalIntermediate)catalog.ConfigColumns.RemoveAll(column=>column.Id=="42");
             else catalog.ConfigPages.Single(page=>page.Id=="401").WhereSql+=" AND yz_project_id=@current_yz_project_id";
         }
         if(storage==1&&(globalSource||storedIntermediate||projectRealtimeIntermediate))

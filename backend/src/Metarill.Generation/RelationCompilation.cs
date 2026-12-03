@@ -549,7 +549,8 @@ internal static class RelationCompilation
         source.Source.ControlKind=="List" && !target.IsGlobal && target.Source.IsView==0 && target.Source.IsFunctionTable==0 &&
         (target.Source.IsRongyu==0 || target.Source.IsRongyu==1 && ProjectScopedSingleRelationTarget.UsesFixedListCandidates(model.Catalog)) &&
         !FixedParentRelationCompilation.HasDeclaration(source) &&
-        model.Tables.Any(owner=>owner.Source.Id==page.Source.ConfigTableId && !owner.IsGlobal && owner.Source.IsFunctionTable==0);
+        model.Tables.Any(owner=>owner.Source.Id==page.Source.ConfigTableId && owner.Source.IsFunctionTable==0 &&
+            (!owner.IsGlobal||NonRedundantReads.PublishedProjectTreeIntermediate(model.Catalog,owner.Source,page.Source,source.Source,target.Source) is not null));
 
     /// <summary>父范围必须引用真实已声明的表与项目键，不能按请求选择父定义。</summary>
     private static TableModel Parent(GenerationModel model, ColumnModel column, TableModel? owner=null, PageModel? page=null)

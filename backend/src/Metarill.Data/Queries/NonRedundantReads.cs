@@ -168,6 +168,13 @@ public sealed record NonRedundantMultiTargetScope(string ColumnId,string SourceP
 /// <summary>在生成校验或宿主启动阶段编译，业务方法不判断数据库品牌。</summary>
 public static class NonRedundantReads
 {
+    /// <summary>生成器与读取计划共享全局业务页的项目内树中间关系证明。</summary>
+    public static PageMetadata? PublishedProjectTreeIntermediate(MetadataCatalog catalog,TableMetadata source,
+        PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target)=>
+        MySqlNonRedundantReadCompiler.IsProjectTreeIntermediateDisplay(catalog,source,foreign,target)
+            ?ProjectScopedSingleRelationTarget.TreeIntermediatePage(catalog,source,sourcePage,foreign,target,allowGlobalSource:true)
+            :null;
+
     /// <summary>声明可配置非冗余表的方言，具体字段和关系组合仍由生成编译校验。</summary>
     public static bool SupportsProvider(string? provider) =>
         string.Equals(provider, "mysql", StringComparison.OrdinalIgnoreCase);

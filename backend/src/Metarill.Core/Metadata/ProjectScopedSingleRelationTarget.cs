@@ -405,16 +405,21 @@ public static class ProjectScopedSingleRelationTarget
         return owner.IsRongyu==0?ResolveNestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget):null;
     }
 
-    /// <summary>树联接的项目内中间页沿用原单值控件的来源页和物理外键验证。</summary>
+    /// <summary>树联接沿实际单值控件验证项目内中间页。全局来源页须显式限定真实行项目。</summary>
     public static PageMetadata? TreeIntermediatePage(MetadataCatalog catalog,TableMetadata owner,
-        PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target)=>
+        PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,bool allowGlobalSource=false)=>
         owner.IsRongyu is 0 or 1
-            ?ResolveNestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:true)?.Page:null;
+            ?ResolveNestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:true,allowGlobalSource)?.Page:null;
 
     private static (PageMetadata Page,bool Scoped)? ResolveNestedPage(MetadataCatalog catalog,TableMetadata owner,
-        PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,bool allowStoredTarget)
+        PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,bool allowStoredTarget,bool allowGlobalSource=false)
     {
-        if(sourcePage.ConfigTableId!=owner.Id||!IsProjectRole(owner,foreign,target,allowStoredTarget))return null;
+        if(sourcePage.ConfigTableId!=owner.Id||!IsProjectRole(owner,foreign,target,allowStoredTarget,allowGlobalSource))return null;
+        if(GlobalCrossTableTarget.Declared(owner)&&
+            (owner.YzProjectId!=catalog.YzProjectId||sourcePage.YzProjectId!=catalog.YzProjectId||
+                !catalog.YzAdminTypes.Any(admin=>admin.Id==sourcePage.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
+                !GlobalCrossTableTarget.HasExplicitPageProjectScope(catalog,owner,sourcePage)))
+            throw new NotSupportedException("全局业务来源页需要按真实行项目归属发布树联接。");
         var pages=TargetPages(catalog,target);
         if(pages.Length==0)return null;
         using var document=Definition(foreign);
@@ -577,9 +582,10 @@ public static class ProjectScopedSingleRelationTarget
     private static PageMetadata[] TargetPages(MetadataCatalog catalog,TableMetadata table)=>
         catalog.ConfigPages.Where(page=>page.ConfigTableId==table.Id).OrderBy(page=>page.Id,StringComparer.Ordinal).ToArray();
 
-    private static bool IsProjectRole(TableMetadata owner,ColumnMetadata foreign,TableMetadata target,bool allowStoredTarget=false)=>
+    private static bool IsProjectRole(TableMetadata owner,ColumnMetadata foreign,TableMetadata target,bool allowStoredTarget=false,
+        bool allowGlobalSource=false)=>
         (target.IsRongyu==0||allowStoredTarget&&target.IsRongyu==1)&&
-        !GlobalCrossTableTarget.Declared(owner)&&!GlobalCrossTableTarget.Declared(target)&&
+        (allowGlobalSource||!GlobalCrossTableTarget.Declared(owner))&&!GlobalCrossTableTarget.Declared(target)&&
         foreign.ControlKind is "List" or "SelectPage";
 
     /// <summary>所有显式表声明须吻合，并且物理外键和项目键都能参与持久化反查。</summary>

@@ -1,4 +1,5 @@
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using System.Text.Json;
 
 namespace Metarill.Generation;
@@ -41,13 +42,16 @@ internal static class NonRedundantSelectionCompilation
         var globalCached=table.IsGlobal&&table.Source.IsRongyu==1&&GlobalCachedSourceCompilation.ForModel(model)
             .Any(binding=>binding.ScopedSingle&&binding.Foreign.Source.Id==source.Source.Id);
         var cached=globalCached||table.Source.IsRongyu==1&&!table.IsGlobal&&table.Source.IsView==0&&table.Source.IsFunctionTable==0&&table.Source.YzProjectId==model.Catalog.YzProjectId&&table.Columns.Any(column=>column.Source.ColumnName=="yz_project_id"&&column.Source.LogicalType is "int64" or "string"&&NonRedundantReadCompilation.Physical(model,table,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn"));
-        if(table.Source.IsRongyu!=0&&!cached||source.Source.ControlKind!="SelectPage"||source.Source.ConfigTableId!=table.Source.Id||source.Type!="long?"||!source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)||!MetadataStoragePolicy.ForTable(model.Catalog,table.Source).IsPhysical(source.Source))throw new InvalidOperationException("非冗余单选必须绑定本表物理int64外键。");
+        if(source.Source.ControlKind!="SelectPage"||source.Source.ConfigTableId!=table.Source.Id||source.Type!="long?"||!source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)||!MetadataStoragePolicy.ForTable(model.Catalog,table.Source).IsPhysical(source.Source))throw new InvalidOperationException("非冗余单选必须绑定本表物理int64外键。");
         var field=model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==source.Source.Id);
         var definition=SelectionControlDefinition.Resolve(source,field);var baseline=SelectionControlDefinition.Resolve(source,null);
 
         var target=model.Tables.SingleOrDefault(table=>table.Pages.Any(page=>page.Source.Id==definition.PageId))??throw new InvalidOperationException("非冗余单选缺少明确目标页。");
         if(ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id)throw new InvalidOperationException("非冗余单选的显示、候选和写入目标不一致。");
         var targetPage=target.Pages.Single(page=>page.Source.Id==definition.PageId);
+        if(table.Source.IsRongyu!=0&&!cached&&
+            NonRedundantReads.PublishedProjectTreeIntermediate(model.Catalog,table.Source,page.Source,source.Source,target.Source)?.Id!=targetPage.Source.Id)
+            throw new InvalidOperationException("冗余单选需要已证明的原单值名称范围。");
         if(!targetPage.Source.Extra.TryGetValue("type",out var type)||type.ToString()!="1")throw new InvalidOperationException("非冗余SelectPage目标必须是原type=1单选页。");
         var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==definition.NameField);
         if (name is null || name.IsJsonArray || !targetPage.Readable.Any(column => column.Source.Id == name.Source.Id) ||
