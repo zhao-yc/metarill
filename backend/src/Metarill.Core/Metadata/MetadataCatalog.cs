@@ -100,6 +100,9 @@ public sealed class PageColumnMetadata : MetadataRecord
     /// <summary>实际发布的详情开关优先，旧配置沿用 IsEdit。</summary>
     public bool IsVisibleInEdit() => IsEnabled("isInEdit", IsEdit);
 
+    /// <summary>原筛选和旧查询标记均可启用页面筛选。</summary>
+    public bool IsListFilterEnabled() => IsEnabled("isInFilter", 0) || IsEnabled("isSearch", 0);
+
     /// <summary>后端的原必填开关与兼容标志任一启用，就保留页面必填。</summary>
     public bool HasRequiredFlag() => IsRequired == 1 || IsEnabled("isMust", 0);
 

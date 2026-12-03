@@ -131,18 +131,18 @@ internal static partial class OriginalUniappListRenderer
             markup.AppendLine("</uni-forms-item>");
             if (kind is "ConstList" or "ConstDownList")
                 data.Append(key).Append("Range:").Append(ConstantRange(column, detail, scalar: true)).Append(',');
-            if (value.Length == 0 || kind == "CascadeTree") continue;
+            if (string.IsNullOrWhiteSpace(value) || kind == "CascadeTree") continue;
             if (kind is "Month" or "month") defaults.Append($"this.{key}MonthFilterChange({{detail:{{value:{(value == "today" ? "(function(){var now=new Date();return now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');})()" : J(value))}}}}});");
             else if (kind is "DateTime" or "Date" or "date_time" or "date") { if (value == "today") defaults.Append($"this.filters.{key}=utils.getTodayDateAry();"); }
             else
             {
                 // 默认值与实际候选使用同一编码。单值控件的 v-model 接受字符串或数字。
-                var literal = kind switch
+                var integer = MetadataIntegerFilterDefault.Read(column.Source, field);
+                var literal = integer.HasValue ? J(integer.Value) : kind switch
                 {
                     "ConstList" or "ConstDownList" => J(ConstantValue(column, value, scalar: true)),
                     "CheckBox" when column.Type == "bool?" => J(StandardCheckboxValue(ConstantValue(column, value))),
-                    // 整数筛选的数字默认值先解析再序列化，避免前导零和千位分隔符进入脚本。
-                    // 普通小数输入沿用原文本，保留发出首次请求前的完整精度。
+                    // 其它标量控件沿用既有编码。普通小数保持文本精度。
                     _ => column.Type == "int?" && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? J(number) : J(value)
                 };
                 defaults.Append("this.filters.").Append(inputKey).Append('=').Append(literal).Append(';');

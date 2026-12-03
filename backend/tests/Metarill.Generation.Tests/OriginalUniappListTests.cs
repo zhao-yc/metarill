@@ -75,6 +75,45 @@ public sealed class OriginalUniappListTests
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
     }
 
+    /// <summary>不能生成首次请求就会失败的整数筛选配置，也不能留下部分文件。</summary>
+    [Theory]
+    [InlineData("1.5")]
+    [InlineData("2147483648")]
+    [InlineData("not-a-number")]
+    public async Task Invalid_integer_filter_default_is_rejected_before_generation(string value)
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-list");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var catalog = Catalog(1);
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "quantity", ConfigTableId = "1", ColumnName = "quantity", LogicalType = "int", ControlKind = "Text"
+        });
+        catalog.ConfigPageColumns.Add(new()
+        {
+            Id = "quantity_filter", ConfigPageId = "101", ConfigColumnId = "quantity",
+            Extra = new()
+            {
+                ["isInFilter"] = JsonSerializer.SerializeToElement(1),
+                ["queryDefaultValue"] = JsonSerializer.SerializeToElement(value)
+            }
+        });
+
+        try
+        {
+            var failure = Assert.ThrowsAny<InvalidOperationException>(() =>
+                new CSharpGenerator().Generate(catalog, output, "Example.InvalidIntegerFilter"));
+            Assert.Contains("quantity", failure.Message);
+            Assert.Contains("筛选默认值", failure.Message);
+            Assert.False(Directory.Exists(output));
+        }
+        finally
+        {
+            if (Directory.Exists(output))
+                await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+    }
+
     /// <summary>原常量、日期、下拉框和确认按钮均保留，来源列路由不改成新远程组件。</summary>
     [Fact]
     public async Task Original_controls_and_buttons_keep_their_declared_contracts()

@@ -243,7 +243,7 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
                 var pageColumns = columns.OrderBy(c => fields.FirstOrDefault(f => f.ConfigColumnId == c.Source.Id)?.SortNo ?? int.MaxValue).ThenBy(c => c.Source.ColumnName, StringComparer.Ordinal).ToArray();
                 var readable = pageColumns.Where(c => !c.IsLayoutOnly && (c.IsId || Has(c, f => f.IsVisibleInGrid() || f.IsVisibleInEdit()))).ToArray();
                 var writable = pageColumns.Where(c => table.IsView == 0 && !c.IsLayoutOnly && !c.IsSystem && !Enabled(c.Source.Extra, "isJoinColumn") && Has(c, f => f.IsVisibleInEdit() && !Enabled(f.Extra, "isReadOnly"))).ToArray();
-                var search = columns.Where(c => Has(c, f => Enabled(f.Extra, "isSearch") || Enabled(f.Extra, "isInFilter"))).ToArray();
+                var search = columns.Where(c => Has(c, f => f.IsListFilterEnabled())).ToArray();
                 var sortable = columns.Where(c => Has(c, f => Enabled(f.Extra, "isSort") || Enabled(c.Source.Extra, "isSort"))).ToArray();
                 // 功能表的原入口是无实体详情。条件和排序由下拉的真实目标页承担。
                 if (isFunction && (OriginalDetailContext.Integer(page.Extra,"type",0) != 0 ||

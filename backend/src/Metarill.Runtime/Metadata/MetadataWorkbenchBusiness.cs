@@ -104,6 +104,19 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                 var wasVisible = ConfigurationSelectionRules.PublishesDisplay(field);
                 var willBeVisible = ConfigurationSelectionRules.PublishesDisplay(field, patch.Values);
                 var column = SqlRowStore.Id(field, "config_column_id");
+                // 批量工作台绕过逐行观察器。在写入前验证本次启用的筛选及其历史默认值。
+                if (!ConfigurationPageDefaults.IsFunctionTable(scope.Table) &&
+                    patch.Values.TryGetValue("is_in_filter", out var filter) && Equals(filter, 1))
+                {
+                    var mapping = MetadataRepository.DecodeRow<PageColumnMetadata>(field);
+                    if (!mapping.IsListFilterEnabled())
+                    {
+                        mapping.Extra["isInFilter"] = JsonSerializer.SerializeToElement(1);
+                        var definition = MetadataRepository.DecodeRow<ColumnMetadata>(
+                            scope.Columns.Single(row => SqlRowStore.Id(row) == column));
+                        _ = MetadataIntegerFilterDefault.Read(definition, mapping);
+                    }
+                }
                 if (wasVisible && !willBeVisible)
                 {
                     hiding.Add(column);

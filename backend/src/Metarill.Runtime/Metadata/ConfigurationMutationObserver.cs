@@ -218,6 +218,15 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             key is "logical_type" or "column_type" or "control_kind" or "is_join_column"))
             await RequireConditionTypesAsync(project, tableId,
                 MetadataRepository.DecodeRow<TableMetadata>(tables[0]), column, token);
+        // 表字段改型或切换筛选控件后，仍启用的页面默认值须与首次列表请求一致。
+        if (!context.IsCreate && !ConfigurationPageDefaults.IsFunctionTable(tables[0]) &&
+            context.SubmittedFields.Keys.Any(key => key is "logical_type" or "column_type" or "control_kind" or "filter_control_kind"))
+        {
+            var definition = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+            definition.LogicalType = type;
+            foreach (var field in references.PageFields)
+                _ = MetadataIntegerFilterDefault.Read(definition, MetadataRepository.DecodeRow<PageColumnMetadata>(field));
+        }
         var changed = context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal);
         await SynchronizeColumnValuesAsync(row, references.PageFields, changed, token);
         await SynchronizeIndexColumnValuesAsync(row, references.IndexFields, changed, token);
