@@ -384,7 +384,9 @@ public sealed class CrossTableProjectNameScopeTests
     [InlineData(false,true)]
     [InlineData(true,true)]
     [InlineData(false,true,true)]
-    public async Task Cross_scalar_reads_a_published_realtime_dictionary_projection(bool redundant,bool global,bool projectScoped=false)
+    [InlineData(false,true,true,true)]
+    public async Task Cross_scalar_reads_a_published_realtime_dictionary_projection(
+        bool redundant,bool global,bool projectScoped=false,bool joinedProjectScope=false)
     {
         const string ns="Example.CrossDerivedProjection";
         var catalog=Catalog(redundant);
@@ -408,6 +410,7 @@ public sealed class CrossTableProjectNameScopeTests
         var value=Join("9504",dictionary.Id,"dictionary_reference_code","dictionary.reference_code");
         var projection=Join("9505",owner.Id,"country_reference_code","country.dictionary_reference_code");
         catalog.ConfigColumns.AddRange([value,projection]);
+        if(joinedProjectScope)page.WhereSql+=" AND dictionary_reference_code=615.25";
         var exposed=new PageColumnMetadata{Id="3019504",ConfigPageId=page.Id,ConfigColumnId=value.Id,
             IsShow=1,IsEdit=0,YzProjectId=catalog.YzProjectId};
         catalog.ConfigPageColumns.Add(exposed);
@@ -419,14 +422,45 @@ public sealed class CrossTableProjectNameScopeTests
                 IsShow=1,IsEdit=0,YzProjectId=catalog.YzProjectId});
             Assert.Equal(page.Id,NonRedundantReads.MultiGlobalParentPageId(catalog,owner.Id,"205"));
             const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
-            var parent=MySql(NonRedundantReads.CompileMultiGlobalParent(catalog,owner.Id,"205"));
+            var parentRead=NonRedundantReads.CompileMultiGlobalParent(catalog,owner.Id,"205");
+            var parent=MySql(parentRead);
             var scope=(string)parent.GetType().GetProperty("Scope",hidden)!.GetValue(parent)!;
             Assert.Contains("b.`yz_project_id`=@project_scope_number",scope);
             Assert.Contains("b.`delete_no` IS NULL",scope);
             Assert.Contains("b.`status`=",scope);
             Assert.True((bool)parent.GetType().GetProperty("RequiresPublishedProjectIdentity",hidden)!.GetValue(parent)!);
+            if(joinedProjectScope)
+            {
+                var actor=new RuntimeActor(33,"实际门店",false,catalog.YzProjectId,"5"){StoreId=9007199254740993L};
+                Assert.Throws<UnauthorizedAccessException>(()=>parentRead.BindAccount(actor with{StoreId=null}));
+                var bound=MySql(parentRead.BindAccount(actor));
+                var from=(string)bound.GetType().GetProperty("From",hidden)!.GetValue(bound)!;
+                var parameters=(IReadOnlyDictionary<string,object?>)bound.GetType().GetProperty("Constants",hidden)!.GetValue(bound)!;
+                Assert.Contains("`nr_cross_dictionary`",from);
+                Assert.Contains(".`reference_code`",scope);
+                Assert.Contains(".`store_id`",scope+from);
+                Assert.Contains(615.25m,parameters.Values);
+                Assert.Contains(17,parameters.Values);
+                Assert.DoesNotContain(7,parameters.Values);
+                Assert.Contains(actor.StoreId,parameters.Values);
+                // 附件快照也要从两条逻辑父路径恢复同一实际字典页。
+                var files=new Metarill.Runtime.Files.FileMetadataContext([catalog]);
+                var frozen=Assert.Single(files.Catalogs);
+                var fileScope=files.GetType().GetMethod("PageScope",hidden)!
+                    .Invoke(files,[frozen,frozen.ConfigPages.Single(item=>item.Id=="205")])!;
+                var filePaths=((System.Collections.IEnumerable)fileScope.GetType().GetProperty("Crosses",hidden)!
+                    .GetValue(fileScope)!).Cast<object>().ToArray();
+                Assert.Equal(2,filePaths.Length);
+                foreach(var filePath in filePaths)
+                {
+                    var bindings=(IReadOnlyList<NonRedundantCrossTableScope>)filePath.GetType().GetProperty("ReadBindings",hidden)!
+                        .GetValue(filePath)!;
+                    Assert.Equal(page.Id,Assert.Single(bindings).Levels[0].PageId);
+                }
+            }
             var publishedCondition=page.WhereSql;
-            page.WhereSql="yz_project_id<>@current_yz_project_id AND status=1";
+            page.WhereSql=publishedCondition.Replace("yz_project_id=@current_yz_project_id",
+                "yz_project_id<>@current_yz_project_id",StringComparison.Ordinal);
             Assert.Throws<NotSupportedException>(()=>NonRedundantReads.MultiGlobalParentPageId(catalog,owner.Id,"205"));
             page.WhereSql=publishedCondition;
             new FrontendPackager().Validate(catalog);
@@ -490,7 +524,12 @@ public sealed class CrossTableProjectNameScopeTests
                     {
                         var alias=join.Split(' ',3)[1];
                         Assert.Contains($"{alias}.`yz_project_id`=@project_scope_number",join);
-                        Assert.Contains($"{alias}.`status`",join);
+                        Assert.Contains($"{alias}.`status`",joinedProjectScope?string.Concat(keys.Values):join);
+                    }
+                    if(joinedProjectScope)
+                    {
+                        Assert.Contains(".`reference_code`",keys["country_id"]);
+                        Assert.Contains(".`reference_code`",keys["secondary_country_id"]);
                     }
                     var generated=File.ReadAllText(Path.Combine(directory,"generated/Services/NrCrossFullSourceService.g.cs"));
                     Assert.Contains("\"country_id\",\"mt_parent_0\"",generated);

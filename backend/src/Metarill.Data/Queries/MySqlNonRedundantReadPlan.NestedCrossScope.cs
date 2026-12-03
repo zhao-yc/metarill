@@ -636,7 +636,8 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 SelectedMultiPage=published,GlobalCrossCandidate=true,CrossAliasPrefix=prefix+"cross",
                 // 联接必须从父页恢复字典的发布条件，写事务使用同一范围锁读。
-                MultiNamePathPage=joined?published:null,LockPublishedJoinScopes=joined
+                MultiNamePathPage=joined?published:null,LockPublishedJoinScopes=joined,
+                PublishedProjectJoinedParent=joined&&GlobalCrossTableTarget.IsProjectSinglePage(parent,published,syntax,allowListPage:true)
             }.Compile(["id"],dependencies)
             :new Builder(catalog,parent.Id,rootAlias:alias,aliasPrefix:prefix,trackReverse:trackReverse,candidatePage:published,
                 cascadeCacheOwner:owner,accountPhysicalCandidate:true,
@@ -841,11 +842,12 @@ public static partial class MySqlNonRedundantReadCompiler
         bool projectBoundLevel=false)
     {
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
+        var projectLayer=projectBoundLevel&&GlobalCrossTableTarget.IsProjectSinglePage(catalog,table,page,allowListPage:true);
         if(PublishedSelfTreeConditionFields(catalog,table,page,columns).Count>0)
             GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page);
-        else if(GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page).Count>0)
+        else if(!projectLayer&&GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page).Count>0)
             GlobalCrossTableTarget.RequireJoinedSingleCandidate(catalog,table,page);
-        else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page,projectBoundLevel:projectBoundLevel);
+        else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page,projectBoundLevel:projectLayer);
     }
 
     private sealed partial class Builder
@@ -1061,10 +1063,14 @@ public static partial class MySqlNonRedundantReadCompiler
             (AllowsExactMultiSelection||AllowsStoredExactCheckbox)&&alias==rootAlias&&page.Id==SelectedMultiPage?.Id&&
             page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0;
 
+        /// <summary>固定父页使用原单值发布证明，联接条件与根项目绑定共同进入同一查询。</summary>
+        internal bool PublishedProjectJoinedParent{get;init;}
+
         /// <summary>全局多值读取和回填保留发布页明确声明的项目范围。</summary>
         private bool HasScopedMultiProject()
         {
             if(!GlobalCrossCandidate||SelectedMultiPage is not {} page)return false;
+            if(PublishedProjectJoinedParent)return true;
             var syntax=FixedConditionPlan.Compile(page.WhereSql,columns[root.Id].Keys);
             // 复选的精确发布页也可以显式声明项目；是否带行项目列不改变全局字典的默认范围。
             var exact=AllowsStoredExactCheckbox?GlobalCrossTableTarget.DeclaresExactPage(root,page):
@@ -1103,6 +1109,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 if(treeNames.Count>0||PublishedSelfTreeProjectScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,root,page,
                     allowMultiParent:MultiCandidateParent is not null,checkbox:AllowsStoredExactCheckbox);
+                else if(PublishedProjectJoinedParent)GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,root,page,projectBoundLevel:true);
                 else GlobalCrossTableTarget.RequireMultiCandidate(catalog,root,page,checkbox:AllowsStoredExactCheckbox);
             }
             var additional=MultiCandidateParent is {AdditionalTargets.Count:>0} compound
