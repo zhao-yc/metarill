@@ -21,6 +21,7 @@ const TAB_BAR_PAGES = [
 ];
 const CURRENT_PERMISSIONS_KEY = "currentPermissions";
 const CURRENT_PERMISSIONS_VERSION_KEY = "currentPermissionsVersion";
+const LEGACY_MEDIA_UPLOAD_PATH = '/admin/sys/upload/uploadImage';
 
 // 请求共用加载框：仅记录接口路径和耗时，不保存请求参数、响应内容或登录信息。
 const pendingRequests = new Map();
@@ -36,7 +37,7 @@ let requestLoadingElement = null;
 // #endif
 
 /** Web 沿用 uni-app 的原加载样式，公共请求独立持有遮罩节点。 */
-function showRequestLoading() {
+function showRequestLoading(titleText = '加载中') {
 	// #ifdef H5
 	if (typeof document !== 'undefined' && document.body) {
 		const overlay = document.createElement('uni-toast');
@@ -54,7 +55,7 @@ function showRequestLoading() {
 		spinner.className = 'uni-toast__icon uni-loading';
 		const title = document.createElement('p');
 		title.className = 'uni-toast__content';
-		title.textContent = '加载中';
+		title.textContent = titleText;
 
 		panel.append(spinner, title);
 		overlay.append(mask, panel);
@@ -63,7 +64,7 @@ function showRequestLoading() {
 		return;
 	}
 	// #endif
-	uni.showLoading({ title: '加载中', mask: true });
+	uni.showLoading({ title: titleText, mask: true });
 }
 
 /** Web 直接释放自己的遮罩，避免原生提示的交错过渡留下阻塞节点。 */
@@ -87,7 +88,7 @@ function recordRequestEvent(id, path, phase) {
 }
 
 /** 为每个请求取得独立凭据，只有最后一个请求结束时才关闭加载框。 */
-function beginRequestLoading(path, showLoading) {
+function beginRequestLoading(path, showLoading, title) {
 	const id = ++requestSequence;
 	pendingRequests.set(id, { id, path, startedAt: Date.now(), showLoading });
 	recordRequestEvent(id, path, 'start');
@@ -100,7 +101,7 @@ function beginRequestLoading(path, showLoading) {
 				requestLoadingTimer = null;
 				requestLoadingVisible = true;
 				requestLoadingShownAt = Date.now();
-				showRequestLoading();
+				showRequestLoading(title);
 				recordRequestEvent(id, path, 'show');
 			}, 150);
 		}
@@ -129,6 +130,13 @@ function beginRequestLoading(path, showLoading) {
 			}
 		}
 	};
+}
+
+/** 裁切和顺序上传可能跨多次回调，完整批次只使用发起时的会话及项目。 */
+function captureUploadContext(isCurrent) {
+	const identity = () => JSON.stringify([uni.getStorageSync('loginStateId'), uni.getStorageSync('sysParams')]);
+	const initial = identity();
+	return () => (typeof isCurrent !== 'function' || isCurrent()) && identity() === initial;
 }
 
 var yzp = {
@@ -624,8 +632,8 @@ var yzp = {
 		return evaluateButtonVisibleRuleCore(currentConfig.visibleCondition, entity || {}, currentConfig.jsonObjectFields,
 			currentConfig.booleanOptionFields, currentConfig.fieldAliases, currentConfig.calendarFields, currentConfig.constantDisplayFields, currentConfig.timeFields);
 	},
-	showUploadSuccess: function () {
-		uni.hideLoading();
+	showUploadSuccess: function (hideLoading = true) {
+		if (hideLoading) uni.hideLoading();
 		uni.showToast({
 			title: "上传成功",
 			icon: "success"
@@ -692,13 +700,11 @@ var yzp = {
 	/**
 	 * 回收裁切过程生成的临时对象 URL，避免 H5 多图上传后占用内存。
 	 */
-	revokeCroppedUploadFile: function (file) {
-		if (!file || (!file.isCroppedUploadFile && !file.shouldRevokeUploadObjectUrl) || !file.nativeObjectUrl) {
-			return;
-		}
-		if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-			URL.revokeObjectURL(file.nativeObjectUrl);
-		}
+	revokeCroppedUploadFile: function (fileOrFiles) {
+		if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return;
+		const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
+		const owned = files.filter(file => file?.nativeObjectUrl && (file.isCroppedUploadFile || file.shouldRevokeUploadObjectUrl));
+		for (const url of new Set(owned.map(file => file.nativeObjectUrl))) URL.revokeObjectURL(url);
 	},
 	/**
 	 * 标准图片/附件控件的批量上传入口：默认原图直传，显式开启时才逐个裁切。
@@ -709,163 +715,148 @@ var yzp = {
 			options = {};
 		}
 		var uploadOptions = options || {};
+		const current = captureUploadContext(uploadOptions.isCurrent);
+		if (!current()) return [];
 		var selectedFiles = this.normalizeSelectedUploadFiles(e);
 		if (!selectedFiles.length) {
 			return [];
 		}
 		var preparedFiles = [];
 		var uploadedResults = [];
+		let loading;
 		try {
 			for (let i = 0; i < selectedFiles.length; i++) {
 				var preparedFile = uploadOptions.cropImages === true ? await cropImageFile(selectedFiles[i], uploadOptions) : selectedFiles[i];
 				if (preparedFile) {
 					preparedFiles.push(preparedFile);
 				}
+				if (!current()) return [];
 			}
 			if (!preparedFiles.length) {
 				return [];
 			}
-			this.showUploadToast();
+			loading = beginRequestLoading(LEGACY_MEDIA_UPLOAD_PATH, true, '上传中');
 			for (let i = 0; i < preparedFiles.length; i++) {
 				var res = await this.uploadFile(preparedFiles[i], null, Object.assign({}, uploadOptions, {
 					cropImages: false,
 					showLoading: false,
+					isCurrent: current,
+					releaseObjectUrls: false,
 					throwOnError: true
 				}));
+				if (!current()) return [];
 				if (res && res.data) {
 					uploadedResults.push(res.data);
 				}
 			}
-			if (uploadedResults.length) {
-				this.showUploadSuccess();
-			} else {
-				uni.hideLoading();
-			}
-			if (onComplete) {
+			loading.finish('success');
+			if (uploadedResults.length) this.showUploadSuccess(false);
+			if (onComplete && current()) {
 				onComplete(uploadedResults);
 			}
 			return uploadedResults;
 		} catch (e) {
-			uni.hideLoading();
-			uni.showModal({
-				title: "上传失败",
-				content: e.message || "上传失败",
-				showCancel: false
-			});
+			if (current()) {
+				loading?.finish('fail');
+				uni.showModal({
+					title: "上传失败",
+					content: e.message || "上传失败",
+					showCancel: false
+				});
+			}
 			return [];
 		} finally {
-			preparedFiles.forEach((file) => this.revokeCroppedUploadFile(file));
+			loading?.finish('stale');
+			this.revokeCroppedUploadFile([...selectedFiles, ...preparedFiles]);
 		}
 	},
 	uploadFile: async function (fileOrPath, success, options) {
-		var that = this;
-		var uploadOptions = options || {};
-		var uploadFile = this.normalizeUploadFileInput(fileOrPath);
-		var preparedFile = uploadFile;
-
+		const uploadOptions = options || {};
+		const current = captureUploadContext(uploadOptions.isCurrent);
+		if (!current()) return null;
+		const uploadFile = this.normalizeUploadFileInput(fileOrPath);
+		let preparedFile = uploadFile;
+		let loading;
 		try {
-			if (uploadOptions.cropImages === true) {
-				preparedFile = await cropImageFile(uploadFile, uploadOptions);
-				if (!preparedFile) {
-					return null;
-				}
+			try {
+				if (uploadOptions.cropImages === true) preparedFile = await cropImageFile(uploadFile, uploadOptions);
+			} catch (error) {
+				if (!current()) return null;
+				if (uploadOptions.throwOnError) throw error;
+				uni.showModal({ title: "裁切失败", content: error.message || "图片裁切失败", showCancel: false });
+				return null;
 			}
-		} catch (e) {
-			if (uploadOptions.throwOnError) {
-				throw e;
+			if (!preparedFile || !current()) return null;
+
+			const loginStateId = uni.getStorageSync('loginStateId');
+			if (!loginStateId) {
+				this.relogin(this.getCurrentPageRedirectUrl());
+				return null;
 			}
-			uni.showModal({
-				title: "裁切失败",
-				content: e.message || "图片裁切失败",
-				showCancel: false
-			});
-			return null;
-		}
+			const header = { loginStateId };
+			const sysParams = uni.getStorageSync('sysParams');
+			if (sysParams) header.sysParams = encodeURIComponent(JSON.stringify(sysParams));
+			if (uploadOptions.showLoading !== false) loading = beginRequestLoading(LEGACY_MEDIA_UPLOAD_PATH, true);
 
-		var header = {};
-		if (uni.getStorageSync("loginStateId")) {
-			header.loginStateId = uni.getStorageSync("loginStateId");
-		} else {
-			that.relogin(that.getCurrentPageRedirectUrl());
-			return null;
-		}
-
-		// 旧上传沿用普通请求的设备和项目选择，服务端仍须核对真实授权。
-		if (uni.getStorageSync("sysParams")) {
-			header.sysParams = encodeURIComponent(JSON.stringify(uni.getStorageSync("sysParams")));
-		}
-
-		if (uploadOptions.showLoading !== false) {
-			uni.showLoading({
-				title: '加载中',
-				mask: true
-			});
-		}
-
-		return new Promise(function (resolve, reject) {
-			var requestOptions = {
-				url: getApp().globalData.environment.base_url + '/admin/sys/upload/uploadImage',
-				name: 'file',
-				header: header,
-				formData: {
-					modelName: '',
-					column: '',
-					file: preparedFile.path
-				},
-				success: (uploadFileRes) => {
-					try {
-						// 只在后端业务成功时触发页面成功回调，避免 code=500 仍提示上传成功。
-						if (typeof (uploadFileRes.data) == "string") {
-							uploadFileRes.data = JSON.parse(uploadFileRes.data);
-						}
-						if (uploadFileRes.data.code != 200) {
-							throw new Error(uploadFileRes.data.msg || "上传失败");
-						}
-						if (success) {
-							success(uploadFileRes.data);
-						}
-						resolve(uploadFileRes.data);
-					} catch (e) {
-						if (uploadOptions.throwOnError) {
-							reject(e);
+			return await new Promise((resolve, reject) => {
+				let settled = false;
+				const finish = (settle, value) => {
+					if (settled) return;
+					settled = true;
+					settle(value);
+				};
+				const requestOptions = {
+					url: getApp().globalData.environment.base_url + LEGACY_MEDIA_UPLOAD_PATH,
+					name: 'file',
+					header,
+					formData: { modelName: '', column: '', file: preparedFile.path },
+					success(response) {
+						if (settled) return;
+						if (!current()) {
+							finish(resolve, null);
 							return;
 						}
-						uni.showModal({
-							title: "上传失败",
-							content: e.message || "上传失败",
-							showCancel: false
-						});
-						resolve(null);
-					}
-				},
-				fail: (uploadFileRes) => {
-					var error = new Error((uploadFileRes && uploadFileRes.errMsg) || "上传失败");
-					if (uploadOptions.throwOnError) {
-						reject(error);
-						return;
-					}
-					uni.showToast({
-						icon: "error",
-						title: "上传失败"
-					});
-					resolve(null);
-				},
-				complete: () => {
-					if (uploadOptions.showLoading !== false) {
-						uni.hideLoading();
-					}
-					that.revokeCroppedUploadFile(preparedFile);
+						try {
+							const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+							if (data.code != 200) throw new Error(data.msg || "上传失败");
+							if (success) success(data);
+							finish(resolve, data);
+						} catch (error) {
+							if (uploadOptions.throwOnError) {
+								finish(reject, error);
+								return;
+							}
+							uni.showModal({ title: "上传失败", content: error.message || "上传失败", showCancel: false });
+							finish(resolve, null);
+						}
+					},
+					fail(response) {
+						if (settled) return;
+						if (!current()) {
+							finish(resolve, null);
+							return;
+						}
+						const error = new Error(response?.errMsg || "上传失败");
+						if (uploadOptions.throwOnError) {
+							finish(reject, error);
+							return;
+						}
+						uni.showToast({ icon: "error", title: "上传失败" });
+						finish(resolve, null);
+					},
+					complete() { finish(resolve, null); }
+				};
+				// 原生 H5 文件走 file，其他客户端沿用 filePath。
+				if (preparedFile.rawFile && (preparedFile.nativeObjectUrl || (typeof File !== 'undefined' && preparedFile.rawFile instanceof File))) {
+					requestOptions.file = preparedFile.rawFile;
 				}
-			};
-			// H5 原生 File 和裁切后的 File 走 file；小程序/App 继续走 filePath。
-			if (preparedFile.rawFile && (preparedFile.nativeObjectUrl || (typeof File !== "undefined" && preparedFile.rawFile instanceof File))) {
-				requestOptions.file = preparedFile.rawFile;
-			}
-			if (preparedFile.path) {
-				requestOptions.filePath = preparedFile.path;
-			}
-			uni.uploadFile(requestOptions);
-		});
+				if (preparedFile.path) requestOptions.filePath = preparedFile.path;
+				uni.uploadFile(requestOptions);
+			});
+		} finally {
+			loading?.finish(current() ? 'complete' : 'stale');
+			if (uploadOptions.releaseObjectUrls !== false) this.revokeCroppedUploadFile([uploadFile, preparedFile]);
+		}
 	},
 	exitLogin: function () {
 		var that = this;

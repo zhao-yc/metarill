@@ -298,11 +298,13 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
         if(limit is < 1 or > 100)throw new InvalidOperationException("原上传数量上限无效。");
         var single = kind == "Image";
         var capture = single ? $"const upload=Symbol();that._{name}Upload=upload;" : "";
-        var stale = single ? $" || that._{name}Upload!==upload" : "";
+        var sameSelection = single ? $"&&that._{name}Upload===upload" : "";
         var assign = single ? $"that.entity.{name}=[uploadedResults[0]];"
             : $"const old=Array.isArray(that.entity.{name})?that.entity.{name}.slice():[];that.entity.{name}=old.concat(uploadedResults);";
         c.Methods.AppendLine($$$"""
-{{{name}}}FileSelect(e) { if(this.{{{ro}}})return; const that=this,current=this.originalContext();{{{capture}}} yzp.uploadSelectedFiles(e,{cropImages:{{{crop.ToString().ToLowerInvariant()}}}},function(uploadedResults){that.permissionVersion++;if(!current() || that.{{{ro}}} || !uploadedResults?.length{{{stale}}})return; {{{assign}}}}); },
+{{{name}}}FileSelect(e) { if(this.{{{ro}}})return; const that=this,current=this.originalContext();{{{capture}}}
+ const active=()=>current()&&!that.{{{ro}}}{{{sameSelection}}};
+ yzp.uploadSelectedFiles(e,{cropImages:{{{crop.ToString().ToLowerInvariant()}}},isCurrent:active},function(uploadedResults){that.permissionVersion++;if(!active() || !uploadedResults?.length)return; {{{assign}}}}); },
 """);
         // 单图组件收发对象，旧页 entity 始终使用由一个文件组成的数组或 null。
         if (single)

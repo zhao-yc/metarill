@@ -23,10 +23,12 @@ try {
  const selected = { tempFiles: [{ path: 'isolated-fixture' }] }
  form.state.photoFileSelect(selected)
  assert.equal(uploads[0].options.cropImages, true)
+ assert.equal(uploads[0].options.isCurrent(), true)
  uploads[0].finish([photo])
  assert.deepEqual(plain(form.state.entity.photo), [photo])
  form.state.photoPickerChange(null)
  assert.equal(form.state.entity.photo, null)
+ assert.equal(uploads[0].options.isCurrent(), false)
  form.state.photoFileSelect(selected)
  uploads[1].finish([photo])
  form.state.galleryFileSelect(selected)
@@ -50,12 +52,15 @@ try {
 
  form.state.photoFileSelect(selected)
  form.state.photoFileSelect(selected)
+ assert.equal(uploads[5].options.isCurrent(), false)
+ assert.equal(uploads[6].options.isCurrent(), true)
  uploads[6].finish([photo])
  uploads[5].finish([file('16')])
  assert.deepEqual(plain(form.state.entity.photo), [photo])
  form.state.photoFileSelect(selected)
  form.setProps({ parentReadOnlyCondition: true })
  await form.flush()
+ assert.equal(uploads[7].options.isCurrent(), false)
  uploads[7].finish([file('17')])
  assert.deepEqual(plain(form.state.entity.photo), [photo])
 } finally {
