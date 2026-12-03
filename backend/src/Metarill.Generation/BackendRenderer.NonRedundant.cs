@@ -60,7 +60,8 @@ internal static partial class BackendRenderer
         var scopedOwners=scopedRelations.Where(relation=>relation.ScopedStoredSingle||relation.CompoundProjectSource||
             relation.ListPageOverride||relation.SelectionPageOverride||relation.LogicalSourceParent||relation.CompoundGlobalSource||
             DerivedRelationNamesCompilation.UsesStoredGlobalParentPlan(relation)||
-            NonRedundantReadCompilation.UsesProjectControlRead(relation)||UsesProjectSelectionDisplay(relation)||
+            NonRedundantReadCompilation.UsesProjectControlRead(relation)||NonRedundantReadCompilation.UsesGlobalListCrossName(relation)||
+            UsesProjectSelectionDisplay(relation)||
             !relation.Target.IsGlobal&&relation.FixedParent is not null)
             .Select(relation=>relation.SourceColumn.Source.ConfigTableId).ToHashSet(StringComparer.Ordinal);
         scopedPages=scopedPages.Concat(model.Tables.Where(table=>scopedOwners.Contains(table.Source.Id))
@@ -307,6 +308,7 @@ internal static partial class BackendRenderer
             functionRelations.Any(relation => DerivedRelationNamesCompilation.UsesGlobalPlan(model, relation)) ||
             scopedRelations.Any(DerivedRelationNamesCompilation.UsesStoredGlobalParentPlan) ||
             scopedRelations.Any(DerivedRelationNamesCompilation.UsesGlobalPrimaryKeyDisplay) ||
+            scopedRelations.Any(NonRedundantReadCompilation.UsesGlobalListCrossName) ||
             model.Tables.SelectMany(table => table.Pages).SelectMany(page => RelationCompilation.ForPage(model, page, true))
                 .Any(relation => relation.Target.IsGlobal && DerivedRelationNamesCompilation.IsPhysicalTypedName(model, relation.Target, relation.NameColumn)))
             helpers+="    /// <summary>候选仅使用发布页的固定范围，普通记录仍按所属项目读写。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileGlobalCandidate(string tableId,string pageId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantSingleTargetScope[]? singleTargets=null)=>Metarill.Data.Queries.NonRedundantReads.CompileGlobalCandidate(Snapshot,tableId,pageId,outputs,dependencies,singleTargets);\n";

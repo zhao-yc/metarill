@@ -145,6 +145,7 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>读取用途与下发产物共用实际全局发布页。</summary>
     internal static bool UsesGlobalPlan(GenerationModel model, RelationModel relation) =>
         UsesGlobalPrimaryKeyDisplay(relation) || UsesStoredGlobalParentPlan(relation) ||
+        NonRedundantReadCompilation.UsesGlobalListCrossName(relation) ||
         relation.Target.IsGlobal && (relation.FunctionForm || IsPhysicalTypedName(model, relation.Target, relation.NameColumn)) ||
         NonRedundantReadCompilation.HasGlobalRowProject(relation.Target) || HasGlobalAccountScope(relation.Target, relation.TargetPage) ||
         NonRedundantReadCompilation.GlobalSingleParentPage(relation.Target,relation.TargetPage)||

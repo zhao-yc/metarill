@@ -966,6 +966,11 @@ public static partial class MySqlNonRedundantReadCompiler
             var importPath=table.Id==root.Id&&owner==rootAlias&&MultiImportCrossFields.Contains(field);
             var joinedPath=!multiLabel&&!matching&&owner!=rootAlias&&
                 !GlobalCrossTableTarget.Declared(table)&&!GlobalCrossTableTarget.Declared(root);
+            // 全局层名只在已经绑定的单值关系别名上读取，缓存写回沿同一冻结页计算。
+            var publishedGlobalPage=!multiLabel&&!matching&&owner!=rootAlias&&GlobalCrossTableTarget.Declared(table)&&
+                field.EndsWith("_name",StringComparison.Ordinal)&&
+                (crossNameSourcePages.GetValueOrDefault(owner)??singleCachePages.GetValueOrDefault(owner)) is {} candidate&&
+                CrossTableStorageColumns.PublishesPageField(catalog,table,candidate,field)?candidate:null;
             var joinedId=joinedPath&&field.EndsWith("_id",StringComparison.Ordinal)&&column.LogicalType is "string" or "int64";
             if(table.IsRongyu!=0||column.IsVirtualColumn!=0||ExactDataManageValues.IsSensitiveField(field)||
                 !importPath&&!joinedId&&(column.LogicalType!="string"||storage[table.Id].IsPhysical(column)||!field.EndsWith("_name",StringComparison.Ordinal)))
@@ -974,7 +979,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 (CrossTableStorageColumns.ContainsPathField(item,field)||IsSelfTreeLabel(item,field)));
             if(control is null)return null;
             var selfTree=IsSelfTreeLabel(control,field);
-            var joined=!selfTree&&joinedPath;
+            var joined=!selfTree&&(joinedPath||publishedGlobalPage is not null);
             if(!joined&&!AllowsCascadeLabel(table,owner))return null;
             if(selfTree)
             {
@@ -985,21 +990,21 @@ public static partial class MySqlNonRedundantReadCompiler
             var group=SharedCrossGroup(table,control.Id);
             var cacheOwner=joined?(singleCacheOwner??(refreshFields is null?null:new CascadeCacheOwner(root,rootAlias))):null;
             if(!joined||!trackReverse)
-                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner);
+                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner,publishedGlobalPage);
 
             // 同一路径可以供应多个名称副本。复用联接时为当前副本补齐整条路径的反查字段。
             var key=CrossValueKey(owner,group?.Branches[0].SourceColumnId??control.Id,joined,cacheOwner);
             if(joinedCascadeDependencies.TryGetValue(key,out var existing))
             {
                 foreach(var dependency in existing)Touch(dependency.Alias,dependency.Field);
-                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner);
+                return CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner,publishedGlobalPage);
             }
             var parent=activeJoinedCascadeDependencies;
             var captured=new HashSet<(string Alias,string Field)>();
             activeJoinedCascadeDependencies=captured;
             try
             {
-                var expression=CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner);
+                var expression=CompileCrossCascadeProjection(table,owner,control,group,field,joined,cacheOwner,publishedGlobalPage);
                 joinedCascadeDependencies.Add(key,captured);
                 parent?.UnionWith(captured);
                 return expression;
@@ -1009,13 +1014,18 @@ public static partial class MySqlNonRedundantReadCompiler
 
         /// <summary>中间路径无效时返回空值，继续联接时只使用已证明的实际目标键。</summary>
         private (string Sql,string Type) CompileCrossCascadeProjection(TableMetadata table,string owner,ColumnMetadata control,
-            SharedCrossTableSparseSelection? group,string field,bool joined,CascadeCacheOwner? cacheOwner)
+            SharedCrossTableSparseSelection? group,string field,bool joined,CascadeCacheOwner? cacheOwner,PageMetadata? publishedPage)
         {
+            var published=publishedPage is null?null:CrossMembershipBindings(catalog,table,publishedPage,
+                new HashSet<string>(StringComparer.Ordinal){field}).ToDictionary(binding=>binding.SourceColumnId,StringComparer.Ordinal);
+            if(publishedPage is not null)cascadeLabelPages.Add(publishedPage.Id);
+            NonRedundantCrossTableScope Binding(ColumnMetadata member)=>published is null
+                ?CascadeLabelScope(catalog,member):published[member.Id];
             (string Sql,string Type) expression;
             string[] controls;
             if(group is null)
             {
-                var binding=CascadeLabelScope(catalog,control);
+                var binding=Binding(control);
                 cascadeLabelPages.UnionWith(binding.Levels.Select(level=>level.PageId));
                 var selection=CrossTableSparseSelection.Compile(table,control.Id,columns[table.Id].Values);
                 expression=CrossValue(table,owner,control,selection,binding,field,labelPath:true,scopeOnly:joined,
@@ -1029,7 +1039,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 foreach(var controlId in controls)
                 {
                     var member=columns[table.Id].Values.Single(item=>item.Id==controlId);
-                    var binding=CascadeLabelScope(catalog,member);
+                    var binding=Binding(member);
                     cascadeLabelPages.UnionWith(binding.Levels.Select(level=>level.PageId));
                     bindings[member.Id]=binding;
                 }

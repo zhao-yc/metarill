@@ -116,7 +116,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var projectListScope=global&&(projectSingle||listJoins.Count>0||pageJoins.Count>0)&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
         var projectCascadeScope=global&&(treeNames.Count>0||selfTreeCandidate&&logical.Count>0||
-            crossLevelCandidate&&(logical.Count>0||pageJoins.Count>0))&&physicalParent is null&&
+            crossLevelCandidate&&(logical.Count>0||pageJoins.Count>0||displayBindings is {Count:>0}))&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
         if(global&&!globalExactSingle)
         {
@@ -137,7 +137,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(physicalParent is null)GlobalCrossTableTarget.RequireJoinedSingleCandidate(catalog,table,page);
             }
             else if(treeNames.Count>0)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page,allowMultiParent:hasParentScope,checkbox:checkbox);
-            else if(displayBindings is null&&!accountParentPage&&physicalParent is null)GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page);
+            else if((displayBindings is null||crossLevelCandidate)&&!accountParentPage&&physicalParent is null)
+                GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page);
             else GlobalCrossTableTarget.RequireMultiCandidate(catalog,table,page,checkbox);
         }
         if(!globalExactSingle&&!projectSingle&&!accountParentPage&&physicalParent is null&&
@@ -1355,8 +1356,13 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             if(proof is not null&&proof.Page.Id!=page.Id)
                 throw new InvalidOperationException("全局单值读取与发布目标页不一致。");
-            // 项目内跨表名称的后续联接也须保留当前字典页，空范围的中间段不能丢失来源。
-            if(CrossNamePage(ownerAlias) is not null)crossNameSourcePages[alias]=page;
+            // 已证明的全局下拉级联名称同样沿实际字典页取完整路径。
+            var globalListLabel=global&&relation.ControlKind=="List"&&
+                CrossTableStorageColumns.IsLogicalPathField(target,columns[target.Id].Values,
+                    binding.DisplayNameColumnId is {} labelId
+                        ? columns[target.Id].Values.Single(column=>column.Id==labelId).ColumnName
+                        : proof!.Name.ColumnName);
+            if(globalListLabel||CrossNamePage(ownerAlias) is not null)crossNameSourcePages[alias]=page;
             if(binding.NestedTargets.Count>0)
             {
                 projectAliasTargets.Add(alias,binding.NestedTargets.ToDictionary(item=>item.ColumnId,StringComparer.Ordinal));

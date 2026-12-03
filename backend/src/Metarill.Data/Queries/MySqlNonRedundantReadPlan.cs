@@ -212,6 +212,16 @@ public static partial class MySqlNonRedundantReadCompiler
         var page=catalog.ConfigPages.SingleOrDefault(item=>item.Id==pageId&&item.ConfigTableId==tableId)
             ??throw new InvalidOperationException("全局候选页必须属于固定目标表。");
         var table=catalog.ConfigTables.Single(item=>item.Id==tableId);
+        if(table.IsRongyu==0&&GlobalCrossTableTarget.Declared(table)&&!deferCascadeNames&&!exactSingleCandidate)
+        {
+            // 实际字典页开放的自动层名与原候选、回读及 Excel 共用完整级联路径。
+            var labels=outputs.Where(field=>field.EndsWith("_name",StringComparison.Ordinal)&&
+                CrossTableStorageColumns.PublishesPageField(catalog,table,page,field)).ToHashSet(StringComparer.Ordinal);
+            if(labels.Count>0)
+                return CompileCrossPageCandidate(catalog,tableId,pageId,outputs,dependencies??[],
+                    displayBindings:CrossMembershipBindings(catalog,table,page,labels),rootAlias:rootAlias,
+                    aliasPrefix:aliasPrefix,singleTargets:singleTargets,crossLevelCandidate:true);
+        }
         // 共用级联的全局字典只把该发布页已证明的物理常量副本加入候选计划。
         var storedFilters=storedCascadeDictionary?GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,table,page):null;
         if(storedCascadeDictionary&&(!GlobalCrossTableTarget.Declared(table)||storedFilters is not {Count:>0}))

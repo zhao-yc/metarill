@@ -50,10 +50,62 @@ public sealed class CrossTableDisplayTests
     [InlineData(1, 0, "country_name", "name")]
     [InlineData(1, 1, "country_name", "name")]
     [InlineData(0, 0, "country_name", "area_name", false)]
-    public async Task List_page_override_reads_published_implicit_cross_name(int sourceStorage, int targetStorage,
-        string baselineName, string pageName, bool baselinePublished = true)
+    public Task List_page_override_reads_published_implicit_cross_name(int sourceStorage, int targetStorage,
+        string baselineName, string pageName, bool baselinePublished = true) =>
+        CheckListPageOverride(sourceStorage, targetStorage, baselineName, pageName, baselinePublished, false);
+
+    /// <summary>全局字典开放的级联名称须沿实际发布页实时读取或维护原副本。</summary>
+    [Theory]
+    [InlineData(0, 0, "name", "country_name")]
+    [InlineData(1, 0, "name", "country_name")]
+    [InlineData(0, 0, "country_name", "area_name")]
+    [InlineData(1, 0, "country_name", "area_name")]
+    [InlineData(0, 0, "name", "country_name", false)]
+    [InlineData(1, 0, "name", "country_name", false)]
+    [InlineData(0, 0, "country_name", "area_name", false)]
+    [InlineData(1, 0, "country_name", "area_name", false)]
+    public Task Global_list_uses_published_implicit_cross_names(int sourceStorage, int targetStorage,
+        string baselineName, string pageName, bool dictionaryProject = true) =>
+        CheckListPageOverride(sourceStorage, targetStorage, baselineName, pageName, true, true, dictionaryProject);
+
+    /// <summary>业务覆盖页和原字典分别证明自己的可见层名。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Global_list_rejects_a_cross_name_hidden_in_its_own_dictionary(bool hideOriginal)
+    {
+        var catalog = ListOverlayCatalog(0, 0, "country_name", "area_name", baselinePublished: !hideOriginal);
+        PublishGlobalListDictionary(catalog, dictionaryProject: true);
+        if (!hideOriginal) catalog.ConfigPageColumns.RemoveAll(field => field.Id == "202name");
+        var source = catalog.ConfigTables.Single(table => table.Id == "9");
+        var target = catalog.ConfigTables.Single(table => table.Id == "2");
+        var foreign = catalog.ConfigColumns.Single(column => column.Id == "93");
+        var page = catalog.ConfigPages.Single(item => item.Id == "901");
+        var error = Record.Exception(() => GlobalSingleRelationTarget.RequireRealtimeForPage(catalog, source, foreign, target, page));
+        Assert.NotNull(error);
+        Assert.Contains("全局单值", error.Message);
+    }
+
+    /// <summary>发布全局字典和各级节点，字典可另有真实行项目范围。</summary>
+    private static void PublishGlobalListDictionary(MetadataCatalog catalog, bool dictionaryProject)
+    {
+        RedundantMultiNameCacheTests.Published(catalog);
+        foreach (var table in catalog.ConfigTables.Where(table => table.Id != "9"))
+            table.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        foreach (var levelPage in catalog.ConfigPages.Where(page => page.ConfigTableId is "3" or "4" or "5"))
+            levelPage.WhereSql = "status=1";
+        if (dictionaryProject) return;
+        catalog.ConfigColumns.RemoveAll(column => column.ConfigTableId == "2" && column.ColumnName == "yz_project_id");
+        foreach (var page in catalog.ConfigPages.Where(page => page.ConfigTableId == "2"))
+            page.WhereSql = page.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ", "", StringComparison.Ordinal);
+    }
+
+    /// <summary>使用实际生成的服务核对读取、原 Excel 以及冗余名称传播的发布范围。</summary>
+    private static async Task CheckListPageOverride(int sourceStorage, int targetStorage, string baselineName,
+        string pageName, bool baselinePublished, bool globalDictionary, bool dictionaryProject = true)
     {
         var catalog = ListOverlayCatalog(sourceStorage, targetStorage, baselineName, pageName, baselinePublished);
+        if (globalDictionary) PublishGlobalListDictionary(catalog, dictionaryProject);
         var dictionaryId = sourceStorage == 0 ? "202" : "201";
         var displayField = "target_" + baselineName;
 
