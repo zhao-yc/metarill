@@ -59,7 +59,7 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             var catalog = RealmResources(loaded, principal);
             // 原工作台可编辑super角色的资源草稿；这里只写授权行，不改角色超级属性或操作者角色。
             var existing=await Grants(request.RoleId,true,token);
-            if(request.Revision!=Revision(role,catalog,existing))throw new InvalidOperationException("YZP_CONFLICT：角色授权或资源目录已变化，请重新读取。");
+            if(request.Revision!=Revision(role,catalog,existing))throw Changed();
             if(request.Grants.MenuIds.Count+request.Grants.ButtonIds.Count+request.Grants.PagePermissions.Count>5000)throw new ArgumentException("授权资源数量过多。");
             foreach(var menu in request.Grants.MenuIds)if(!catalog.ConfigMenus.Any(m=>m.Id==menu&&!string.IsNullOrEmpty(m.ParentMenuId)))throw new ArgumentException("菜单授权包含不存在或不可授权的节点。");
             foreach(var(page,actions)in request.Grants.PagePermissions)
@@ -70,7 +70,13 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
                 if(actions.Any(a=>!enabled.Contains(a)))throw new ArgumentException("页面授权包含未开放动作。");
             }
             foreach(var button in request.Grants.ButtonIds)if(!catalog.ConfigButtons.Any(b=>b.GetProperty("id").ToString()==button))throw new ArgumentException("按钮授权包含无效按钮。");
-            foreach(var old in existing)await store.UpdateAsync("yz_role_permission",SqlRowStore.Id(old),new Dictionary<string,object?>{{"delete_no",BusinessCalendar.Now}},token);
+            // 每条旧授权都必须先撤销。任何未确认的写入都会使整份草稿回滚，防止旧权限继续生效。
+            foreach (var old in existing)
+            {
+                var affected = await store.UpdateAsync("yz_role_permission", SqlRowStore.Id(old),
+                    new Dictionary<string,object?> { ["delete_no"] = BusinessCalendar.Now }, token);
+                if (affected != 1) throw Changed();
+            }
             async Task Add(string field,string resource,string[] actions)
             {
                 await store.InsertAsync("yz_role_permission",new Dictionary<string,object?>{{"id",ids.NextId()},{"yz_role_id",long.Parse(request.RoleId)},{field,long.Parse(resource)},{"permission_values",JsonSerializer.Serialize(actions)},{"yz_project_id",long.Parse(principal.ProjectId)},{"insert_time",BusinessCalendar.Now},{"insert_manager_id",actor.AccountId}},token);
@@ -81,6 +87,9 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             return Snapshot(role,catalog,await Grants(request.RoleId,true,token));
         },token);
     }
+    /// <summary>沿用现有冲突回执，保留工作台草稿及重新读取操作。</summary>
+    private static InvalidOperationException Changed() => new("YZP_CONFLICT：角色授权或资源目录已变化，请重新读取。");
+
     /// <summary>请求只定位真实角色；后台和项目从角色及实际后台记录推导，不采用兼容project列。</summary>
     private async Task<Dictionary<string,object?>> Role(string id,PrincipalScope principal,bool locked,CancellationToken token)
     {

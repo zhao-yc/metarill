@@ -65,6 +65,7 @@ internal sealed class RealmMemoryProvider : IDatabaseProvider
     internal List<string> Commands {get;}=[]; internal IFreeSql Orm {get;}=DispatchProxy.Create<IFreeSql,ForbiddenRealmOrm>();
     internal PhysicalDatabaseIdentity PhysicalIdentity {get;set;}=new("offline",Guid.NewGuid().ToString("N"),"offline");
     internal Action<string>? BeforeWrite {get;set;}
+    internal Func<string,bool>? ReturnsZeroWithoutWriting {get;set;}
     internal Action? BeforeCommit {get;set;}
     internal Action? BeforeRollback {get;set;}
     internal Func<string,IDatabaseExecutionLease?>? AcquireLease {get;set;}
@@ -100,7 +101,9 @@ internal sealed class RealmMemoryProvider : IDatabaseProvider
     }
     internal int Write(string sql,DbParameterCollection parameters)
     {
-        Commands.Add(sql);BeforeWrite?.Invoke(sql);var update=Regex.Match(sql,@"^UPDATE \x60([^\x60]+)\x60 SET (.+) WHERE \x60id\x60=@record_id$");
+        Commands.Add(sql);BeforeWrite?.Invoke(sql);
+        if(ReturnsZeroWithoutWriting?.Invoke(sql)==true)return 0;
+        var update=Regex.Match(sql,@"^UPDATE \x60([^\x60]+)\x60 SET (.+) WHERE \x60id\x60=@record_id$");
         if(update.Success)
         {
             var row=(Rows.GetValueOrDefault(update.Groups[1].Value)??[]).SingleOrDefault(row=>Equal(row.GetValueOrDefault("id"),parameters["record_id"].Value)); if(row is null)return 0;

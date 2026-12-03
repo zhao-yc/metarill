@@ -41,6 +41,47 @@ public sealed class RolePermissionRealmTests
         Assert.Equal(stored, JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]));
     }
 
+    /// <summary>撤销任一旧授权未生效时，前面的撤销和整份新草稿一起回滚，重试后才返回成功。</summary>
+    [Fact]
+    public async Task Role_replacement_rolls_back_when_an_existing_grant_is_not_revoked()
+    {
+        using var f = new PrincipalRealmFixture();
+        await Seed(f);
+        var pages = f.Registry.Platform.ConfigPages.Where(page => page.YzAdminTypeId == f.PlatformAdmin).Take(2).ToArray();
+        var first = pages[0].Id;
+        var second = pages[1].Id;
+        var project = long.Parse(f.PlatformProject);
+        f.Add("yz_role_permission", ("id", 101L), ("yz_role_id", 11L), ("config_page_id", long.Parse(first)),
+            ("permission_values", "[\"is_query\"]"), ("yz_project_id", project));
+        f.Add("yz_role_permission", ("id", 102L), ("yz_role_id", 11L), ("config_page_id", long.Parse(second)),
+            ("permission_values", "[\"is_all\"]"), ("yz_project_id", project));
+
+        var business = Business(f, await f.Identity());
+        var snapshot = Json(await business.SnapshotAsync("11"));
+        var revision = snapshot.GetProperty("revision").GetString()!;
+        var request = new RolePermissionSave("11", revision, new([], new() { [first] = ["is_query"] }, []));
+        var original = JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]);
+        var updates = 0;
+        f.Provider.Commands.Clear();
+        f.Provider.ReturnsZeroWithoutWriting = sql => sql.StartsWith("UPDATE `yz_role_permission`", StringComparison.Ordinal) && ++updates == 2;
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => business.SaveAsync(request));
+        Assert.Contains("YZP_CONFLICT", error.Message);
+        Assert.Equal(2, updates);
+        Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("INSERT INTO `yz_role_permission`", StringComparison.Ordinal));
+        Assert.Equal(original, JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]));
+
+        f.Provider.ReturnsZeroWithoutWriting = null;
+        var saved = Json(await business.SaveAsync(request));
+        var grant = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
+        Assert.Equal(first, SqlRowStore.Text(grant, "config_page_id"));
+        Assert.False(saved.GetProperty("grants").GetProperty("pagePermissions").TryGetProperty(second, out _));
+        f.Account["yz_role_ids"] = "[\"11\"]";
+        var identity = await f.Identity();
+        Assert.Contains(first + ":is_query", identity.Permissions);
+        Assert.DoesNotContain(identity.Permissions, permission => permission.StartsWith(second + ":", StringComparison.Ordinal));
+    }
+
     /// <summary>表类型撤掉页面复制和导入时，拒绝从旧动作目录提交的整份草稿，并保留已保存授权。</summary>
     [Theory]
     [InlineData("is_function_table")]
