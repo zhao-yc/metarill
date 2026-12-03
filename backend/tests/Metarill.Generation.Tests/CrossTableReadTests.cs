@@ -132,6 +132,12 @@ public sealed class CrossTablePackageTests
             LogicalType="int32",Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
                 ["columnFullName"]=JsonSerializer.SerializeToElement("country.rank_no")}});
         catalog.ConfigPageColumns.Add(new(){Id="2019302",ConfigPageId="201",ConfigColumnId="9302",IsShow=1,IsEdit=0});
+        // 原配置修改与实际生成都要认出同一物理副本和唯一候选页。
+        var sourceTable=catalog.ConfigTables.Single(table=>table.Id=="2");
+        var projection=catalog.ConfigColumns.Single(column=>column.Id=="9302");
+        NonRedundantReads.RequireJoinProjection(catalog,sourceTable,projection);
+        var candidatePage=Assert.Single(catalog.ConfigPages,page=>page.ConfigTableId==dictionary.Id);
+        Assert.True(NonRedundantReads.JoinRefreshUsesPage(catalog,sourceTable,projection,candidatePage.Id));
         new FrontendPackager().Validate(catalog);
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-scalar-copy");

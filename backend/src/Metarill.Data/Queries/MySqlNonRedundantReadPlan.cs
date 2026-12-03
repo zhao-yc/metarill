@@ -1134,6 +1134,11 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>名称副本按字段归属定位，备注等联接字段沿首段外键复用其页面绑定。</summary>
         private IReadOnlyList<RelationCacheDefinition> JoinProjectionBindings(ColumnMetadata column)
         {
+            if(RedundantSharedParents.FindPublishedScalarJoin(catalog,root,column) is{} cascade)
+            {
+                cascadeLabelPages.UnionWith(cascade.Pages);
+                return [cascade.Definition];
+            }
             var path = Text(column, "columnFullName").Split('.');
             var pathForeign = path.Length >= 2 ? JoinForeign(root, path[0]) : null;
             var bindings = new List<RelationCacheDefinition>();

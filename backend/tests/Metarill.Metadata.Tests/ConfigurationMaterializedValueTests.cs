@@ -5366,7 +5366,40 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         var saved = JsonSerializer.SerializeToElement(await workbench.SaveJoinColumnsAsync(request));
         Assert.Equal(2,saved.GetProperty("createdCount").GetInt32());
-        var catalog = await new MetadataRepository(f.Store,f.Registry).LoadProjectAsync("1");
+        var metadata = new MetadataRepository(f.Store,f.Registry);
+        var guard = new ConfigurationMutationGuard(f.Store,f.Registry,f.Authorization,
+            new(f.Store,f.Registry,f.Authorization,new(f.Store,f.Registry,new PlatformSecurityCurrentResources(f.Store,metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var fields = new McpColumnMutationBusiness(f.Store,f.Authorization,[guard],[f.Observer]);
+        var beforeTypeChange = f.Snapshot();
+        var mcpRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync("114",
+            JsonSerializer.SerializeToElement(new {columnType="bigint"}),null,default));
+        Assert.Contains("country_rank_no",mcpRejected.Message);
+        Assert.Equal(beforeTypeChange,f.Snapshot());
+
+        var webRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => f.Session.InTransactionAsync(async () =>
+        {
+            var actor = f.Authorization.RequireAdministrator();
+            var configTable = f.Registry.Platform.ConfigTables.Single(table=>table.TableName=="config_column");
+            var page = f.Registry.Platform.ConfigPages.First(item=>item.ConfigTableId==configTable.Id);
+            await guard.BeforeMutationAsync(new(page.Id,"config_column",RecordMutationOperation.Update,actor,f.Session.CurrentTransaction!));
+            var original = (await f.Store.ReadForUpdateAsync("config_column",Row(("id",124L)))).Single();
+            var patch = Row(("logical_type","int64"),("column_type","bigint"));
+            var changed = new Dictionary<string,object?>(original);
+            foreach (var (key,value) in patch) changed[key] = value;
+            await guard.BeforeWriteAsync(new(page.Id,"config_column",RecordMutationOperation.Update,124L,actor,
+                original,changed,patch.Keys.ToHashSet(StringComparer.Ordinal),f.Session.CurrentTransaction!));
+            Assert.Equal(1,await f.Store.UpdateAsync("config_column",124L,patch));
+            return true;
+        }));
+        Assert.Contains("depot_rank_no",webRejected.Message);
+        Assert.Equal(beforeTypeChange,f.Snapshot());
+
+        var pages = new McpPageConfigurationBusiness(f.Store,f.Authorization,f.Ids,[guard],[f.Observer]);
+        await pages.UpdateAsync("31",JsonSerializer.SerializeToElement(new {whereSql="rank_no >= 0"}),default);
+        Assert.Equal("rank_no >= 0",SqlRowStore.Text(f.Get("config_page",31L),"where_sql"));
+
+        var catalog = await metadata.LoadProjectAsync("1");
         foreach (var prefix in new[]{"country","depot"})
         {
             var projection = Assert.Single(catalog.ConfigColumns, field => field.ConfigTableId=="10"&&field.ColumnName==prefix+"_rank_no");

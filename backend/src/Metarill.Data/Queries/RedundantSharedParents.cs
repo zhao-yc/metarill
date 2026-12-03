@@ -80,22 +80,8 @@ public static class RedundantSharedParents
     public static (IReadOnlyList<string> Dictionaries,IReadOnlySet<string> Dependencies) CompilePublishedCacheConditions(
         MetadataCatalog catalog,TableMetadata source,ColumnMetadata control)
     {
-        var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id).ToArray();
-        if(source.IsRongyu!=1||source.IsView!=0||source.IsFunctionTable!=0||pages.Length==0||
-            control.ConfigTableId!=source.Id||!IsCrossControl(control))
-            throw Unsupported();
-        var pageIds=pages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
-        if(catalog.ConfigPageColumns.Any(field=>field.ConfigColumnId==control.Id&&pageIds.Contains(field.ConfigPageId)&&
-            !CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,field.Extra.GetValueOrDefault("controlDetail").ToString())))
-            throw Unsupported();
-
-        var declared=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
-        var columns=RelationStorageColumns.Expand(source,declared);
-        var controls=declared.Where(column=>column.ControlKind=="CascadeTree"&&
-            CrossTableStorageColumns.ContainsPathField(column,column.ColumnName)).ToArray();
-        var branch=CompileBranch(catalog,source,pages[0],control,columns,controls,allowDictionaryList:true);
-        if(GlobalCrossTableTarget.Declared(source)&&!GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source))
-            throw AccountScopedCrossCache.MissingSourceOwnership(branch.Levels[0].PageId,projectScope:true);
+        var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id));
+        var branch=PublishedBranches(catalog,source,[control],columns).Single();
         var derived=Prove(catalog,source,[branch]);
         var dependencies=new HashSet<string>(StringComparer.Ordinal);
         if(derived.Count>0)
@@ -106,6 +92,58 @@ public static class RedundantSharedParents
             dependencies.UnionWith(read.CascadeLabelPages);
         }
         return(branch.Levels.Select(level=>level.PageId).Distinct(StringComparer.Ordinal).ToArray(),dependencies);
+    }
+
+    /// <summary>沿与名称回填相同的层定位定义及实际字典页，供原联接配置校验类型和范围。</summary>
+    internal static (RelationCacheDefinition Definition,IReadOnlyList<string> Pages)? FindPublishedScalarJoin(
+        MetadataCatalog catalog,TableMetadata source,ColumnMetadata cache)
+    {
+        if(source.IsRongyu!=1||!Join(cache)||
+            cache.Extra.GetValueOrDefault("columnFullName").ToString().Split('.') is not [var prefix,var field])return null;
+
+        var declared=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
+        var controls=declared.Where(column=>column.ControlKind=="CascadeTree"&&
+            CrossTableStorageColumns.DictionaryLevels(column).Any(level=>Matches(level.Prefix))).ToArray();
+        if(controls.Length==0)return null;
+
+        var columns=RelationStorageColumns.Expand(source,declared);
+        var branches=PublishedBranches(catalog,source,controls,columns);
+        // 旧名称缓存的资格和共享槽身份仍使用原证明，不把另一个控制列当作等价的候选范围。
+        _=Prove(catalog,source,branches);
+        var uses=branches.SelectMany(branch=>branch.Levels.Select((level,index)=>(Branch:branch,Level:level,Index:index)))
+            .Where(use=>Matches(use.Level.Prefix)).ToArray();
+        if(uses.Select(use=>use.Branch.Ids[use.Index].Id).Distinct(StringComparer.Ordinal).Count()!=1)throw Unsupported();
+        var chosen=uses.OrderBy(use=>use.Branch.Control.Id==use.Branch.Ids[use.Index].Id?0:1)
+            .ThenBy(use=>use.Branch.Control.Id,StringComparer.Ordinal).First();
+        var target=catalog.ConfigTables.Single(table=>table.Id==chosen.Level.TableId);
+        var value=catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
+        var definition=CacheDefinition(catalog,source,chosen.Branch,chosen.Index,value.Id,cache.Id) with{CrossTableScalarProjection=true};
+        DerivedCrossTableCaches.Validate(catalog,[definition],[]);
+        var pages=branches.SelectMany(branch=>branch.Levels).Select(level=>level.PageId).Distinct(StringComparer.Ordinal).ToArray();
+        return(definition,pages);
+
+        bool Matches(string candidate)=>cache.ColumnName!=candidate+"_name"&&(prefix==candidate||prefix==candidate+"_id");
+    }
+
+    /// <summary>同一发布链校验来源页、覆盖及物理槽，名称和普通标量均沿实际候选。</summary>
+    private static Branch[] PublishedBranches(MetadataCatalog catalog,TableMetadata source,
+        IReadOnlyList<ColumnMetadata> selected,IReadOnlyList<ColumnMetadata> columns)
+    {
+        var pages=catalog.ConfigPages.Where(page=>page.ConfigTableId==source.Id).ToArray();
+        if(source.IsRongyu!=1||source.IsView!=0||source.IsFunctionTable!=0||pages.Length==0||
+            selected.Any(control=>control.ConfigTableId!=source.Id||!IsCrossControl(control)))
+            throw Unsupported();
+        var pageIds=pages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
+        if(selected.Any(control=>catalog.ConfigPageColumns.Any(field=>field.ConfigColumnId==control.Id&&pageIds.Contains(field.ConfigPageId)&&
+            !CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,field.Extra.GetValueOrDefault("controlDetail").ToString()))))
+            throw Unsupported();
+
+        var controls=columns.Where(column=>column.ControlKind=="CascadeTree"&&
+            CrossTableStorageColumns.ContainsPathField(column,column.ColumnName)).ToArray();
+        var branches=selected.Select(control=>CompileBranch(catalog,source,pages[0],control,columns,controls,allowDictionaryList:true)).ToArray();
+        if(GlobalCrossTableTarget.Declared(source)&&!GlobalDerivedRelationSource.HasRedundantRowProjectScope(catalog,source))
+            throw AccountScopedCrossCache.MissingSourceOwnership(branches[0].Levels[0].PageId,projectScope:true);
+        return branches;
     }
 
     /// <summary>只报告完整跨表字典的来源归属缺失。尚无明确候选的配置草稿仍可逐步补齐。</summary>
@@ -217,22 +255,29 @@ public static class RedundantSharedParents
         foreach(var uses in branches.SelectMany(b=>b.Ids.Select((id,index)=>(Branch:b,Id:id,Index:index))).GroupBy(x=>x.Id.Id,StringComparer.Ordinal))
         {
             var chosen=uses.OrderBy(x=>x.Branch.Control.Id==x.Id.Id?0:1).ThenBy(x=>x.Branch.Control.Id,StringComparer.Ordinal).First();var b=chosen.Branch;var level=b.Levels[chosen.Index];var target=catalog.ConfigTables.Single(t=>t.Id==level.TableId);var value=catalog.ConfigColumns.Single(c=>c.ConfigTableId==target.Id&&c.Id==level.NameId);
-            var globals=b.Levels.Where(l=>GlobalCrossTableTarget.Declared(catalog.ConfigTables.Single(table=>table.Id==l.TableId)))
-                .ToDictionary(l=>l.Key,l=>l.PageId,StringComparer.Ordinal);
-            var recursivePage=level.RecursiveCandidate is not null?level.PageId:null;
-            var accountPage=recursivePage is null&&level.Condition?.Variables.Count>0?level.PageId:null;
-            var definition=new RelationCacheDefinition(source.Id,chosen.Id.Id,target.Id,value.Id,b.Names[chosen.Index].Id,false)
-            {
-                CrossTableColumnId=b.Control.Id,CrossTableLevelKey=level.Key,
-                CrossTablePageId=GlobalCrossTableTarget.Declared(target)?level.PageId:null,
-                CrossTableGlobalPages=globals.Count==0?null:new ReadOnlyDictionary<string,string>(globals),
-                CrossTableAccountPageId=accountPage,
-                CrossTableRecursivePageId=recursivePage
-            };
-            if(accountPage is null&&recursivePage is null&&MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(value))physical.Add(definition);else derived.Add(definition);
+            var definition=CacheDefinition(catalog,source,b,chosen.Index,value.Id,b.Names[chosen.Index].Id);
+            if(definition.CrossTableAccountPageId is null&&definition.CrossTableRecursivePageId is null&&MetadataStoragePolicy.ForTable(catalog,target).IsPhysical(value))physical.Add(definition);else derived.Add(definition);
         }
         _=RelationMutationPlan.Compile(catalog,physical);DerivedCrossTableCaches.Validate(catalog,derived,physical);
         return derived;
+    }
+
+    /// <summary>各类副本共用该层冻结的目标页、账号及递归范围。</summary>
+    private static RelationCacheDefinition CacheDefinition(MetadataCatalog catalog,TableMetadata source,Branch branch,int index,
+        string valueId,string cacheId)
+    {
+        var level=branch.Levels[index];
+        var globalPages=branch.Levels.Where(item=>GlobalCrossTableTarget.Declared(catalog.ConfigTables.Single(table=>table.Id==item.TableId)))
+            .ToDictionary(item=>item.Key,item=>item.PageId,StringComparer.Ordinal);
+        var recursivePage=level.RecursiveCandidate is not null?level.PageId:null;
+        return new(source.Id,branch.Ids[index].Id,level.TableId,valueId,cacheId,false)
+        {
+            CrossTableColumnId=branch.Control.Id,CrossTableLevelKey=level.Key,
+            CrossTablePageId=globalPages.GetValueOrDefault(level.Key),
+            CrossTableGlobalPages=globalPages.Count==0?null:new ReadOnlyDictionary<string,string>(globalPages),
+            CrossTableAccountPageId=recursivePage is null&&level.Condition?.Variables.Count>0?level.PageId:null,
+            CrossTableRecursivePageId=recursivePage
+        };
     }
     /// <summary>目标角色包含完整祖先，重复表名或数值ID不代表同一父身份。</summary>
     internal static string Identity(RedundantSharedParentPlan plan)=>JsonSerializer.Serialize(plan.Levels.Select(LevelIdentity));
