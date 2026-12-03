@@ -15,7 +15,7 @@ namespace Metarill.Api.Tests;
 
 public sealed class PlatformBootstrapSchemaTests
 {
-    /// <summary>运行真实平台显式初始化到预览结束，确认它向结构服务登记原目录及登录日志表。</summary>
+    /// <summary>运行显式初始化到结构预览，核对受管实体表、登录日志表及非物理功能表。</summary>
     [Fact]
     public async Task Explicit_platform_bootstrap_previews_the_login_audit_table()
     {
@@ -32,8 +32,11 @@ public sealed class PlatformBootstrapSchemaTests
         await Assert.ThrowsAsync<StopBeforeApply>(() => bootstrap.InitializeAsync("synthetic-owner", "synthetic-password", options));
 
         Assert.DoesNotContain(registry.Platform.ConfigTables, table => table.TableName == "yz_manager_log");
-        Assert.Equal(registry.Platform.ConfigTables.Select(table => table.TableName).Append("yz_manager_log").Order(StringComparer.Ordinal),
-            provider.PreviewTables);
+        Assert.Contains(registry.Platform.ConfigTables, table => table.TableName == "copy_table" && table.IsFunctionTable == 1);
+        Assert.DoesNotContain("copy_table", provider.PreviewTables);
+        var expectedTables = registry.Platform.ConfigTables.Where(table => table.IsFunctionTable == 0 && table.IsView == 0)
+            .Select(table => table.TableName).Append("yz_manager_log").Order(StringComparer.Ordinal);
+        Assert.Equal(expectedTables, provider.PreviewTables);
     }
 
     /// <summary>查找当前编译来源，固定测试使用同一份发布元数据。</summary>

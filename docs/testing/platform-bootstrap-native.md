@@ -57,3 +57,9 @@
 私有证据：`451bd67d598adf91/native.trx`、`test-result.json`、`verified.json`、`execution.json`、`cleanup.json`、`independent-absence.json`，以及独立`readonly-final-zero.json`和`formal-closure.json`；生产进程的脱敏日志在固定检出的本轮evidence目录。原批准前permission-plan单独归档，不重新开放已结束租约。
 
 2026-11-01后续A22已独立完成固定c4347a4的真实末段故障与恢复1／1通过，平台及示例目录分别回滚、既有平台目录保留并恢复，清理核零。该结果不回填为本A21执行内容，见[A22正式结果](platform-seed-rollback-native.md)。
+
+## 2026-12-03 平台物理表预览回归
+
+C176 记录的自举基线失败来自旧断言把 `copy_table` 也当作物理实体表。当前平台元数据已按 B299 将其登记为「复制表」功能页所用的功能表。
+
+离线测试执行显式初始化的真实预览入口，逐项比较实际查询的受管实体表，单独确认包含 `yz_manager_log`，排除 `copy_table`。测试在执行结构变更之前停止，结果 1 项通过、0 项跳过。正式安装记录继续沿用各自固定版本。
