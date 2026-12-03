@@ -293,9 +293,14 @@ public static class ProjectScopedSingleRelationTarget
                 PublishedListOverride(catalog,sourcePage,foreign,target,page,nameField,display,forStoredCache:true);
             return (match.Page,Name:selectionOverride||listOverride?nameField:match.Name,SelectionOverride:selectionOverride);
         }).ToArray();
-        // 普通项目字典仅依赖真实项目归属。发现已发布的同页简称时，仍登记原名称副本的保存和回填。
+        // 普通项目字典只需真实项目归属。默认物理名称和已发布的同页简称均可沿用原名称副本。
+        var defaultSelection=foreign.ControlKind=="SelectPage"&&foreign.LogicalType=="int64"&&
+            originalName is {ColumnName:not "id"}&&(originalName.LogicalType=="string"||typedCache)&&
+            GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,target),target,originalName)&&
+            matches.All(match=>match.Page?.Id==selected&&match.Name==nameField);
         var projectOnlySelection=managedNamePath&&nameCache?.LogicalType==originalName?.LogicalType&&matches.Any(match=>
-            match.SelectionOverride&&match.Page is {} page&&!HasPageScope(page,names)&&
+            (match.SelectionOverride||defaultSelection)&&match.Page is {} page&&page.Id==selected&&
+            page.Extra.GetValueOrDefault("type").ToString()=="1"&&!HasPageScope(page,names)&&
             string.IsNullOrWhiteSpace(page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()));
         if(storedList&&!fixedList&&!managedCache)return null;
         if(storedSelection&&!projectOnlySelection&&!matches.Any(match=>match.Page is {} page&&

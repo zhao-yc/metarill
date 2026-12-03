@@ -1176,6 +1176,18 @@ public sealed class SelectionNameFilterCompilationTests
             catalog.ConfigPages.Single(page => page.Id == "201").WhereSql = "yz_project_id=@current_yz_project_id";
         });
 
+    /// <summary>项目内默认字典未配置简称时，仍保存同类型的名称副本并登记维护。</summary>
+    [Theory]
+    [InlineData("string", 0)]
+    [InlineData("int64", 1)]
+    public Task Selection_page_uses_managed_default_name_for_project_only_dictionary(string nameType, int targetStorage) =>
+        AssertListNameOverlayAsync("stored-cache", null, true, nameType, catalog =>
+        {
+            ConfigureSelectionOverlayPages(catalog, false, false, targetStorage);
+            catalog.ConfigPages.Single(page => page.Id == "201").WhereSql = "yz_project_id=@current_yz_project_id";
+            catalog.ConfigPageColumns.Single(field => field.Id == "10221").Extra.Remove("controlDetail");
+        });
+
     private static void ConfigureSelectionOverlayPages(MetadataCatalog catalog, bool globalSource, bool globalTarget, int targetStorage)
     {
         ConfigureListNameOverlayPages(catalog, globalSource, targetStorage, globalTarget);
@@ -1304,7 +1316,7 @@ public sealed class SelectionNameFilterCompilationTests
         {
             var edit = table.Pages.Single(item => item.Source.Id == "102");
             var relation = Assert.Single(RelationCompilation.ForPage(model, edit, forExcel: stored), item => item.SourceColumn.Source.Id == "21");
-            Assert.Equal("short_name", relation.NameColumn.Source.ColumnName);
+            Assert.Equal(alternateType is null ? "name" : "short_name", relation.NameColumn.Source.ColumnName);
             Assert.Equal("201", relation.TargetPage.Source.Id);
             if (stored)
             {
@@ -1328,9 +1340,10 @@ public sealed class SelectionNameFilterCompilationTests
             if (configurePages is not null && catalog.ConfigColumns.Single(field => field.Id == "21").ControlKind == "SelectPage")
             {
                 var detail = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-102.vue"));
-                Assert.Contains("selected-name-field=\"shortName\"", detail);
+                Assert.Contains(alternateType is null ? "selected-name-field=\"name\"" : "selected-name-field=\"shortName\"", detail);
                 Assert.Contains(alternateType switch
                 {
+                    null => "this.entity.groupName=row.name;",
                     "string" => "this.entity.groupName=row.shortName;",
                     "int32" => "this.entity.groupName=row.shortName==null?null:String(row.shortName);",
                     _ => """this.entity.groupName=row.$selectionLabels?.["shortName"]??null;"""
