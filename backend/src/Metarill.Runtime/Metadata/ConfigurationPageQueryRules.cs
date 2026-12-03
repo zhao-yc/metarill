@@ -86,7 +86,7 @@ internal static class ConfigurationPageQueryRules
         return false;
     }
 
-    /// <summary>按生成器的字段扩展规则对比变更前后，保护页面及候选的排序和条件。</summary>
+    /// <summary>按生成器的字段扩展规则对比变更前后，保护页面和候选的查询及显示引用。</summary>
     internal static async Task RequireRetainedDerivedColumnsAsync(SqlRowStore store, long project, long tableId,
         RecordMutationValidation change, CancellationToken token)
     {

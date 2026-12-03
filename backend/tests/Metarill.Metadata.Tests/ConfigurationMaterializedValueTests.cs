@@ -2205,7 +2205,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(where, f.Get("config_page", 32)["where_sql"]);
     }
 
-    /// <summary>字典的自动级联字段可用于候选及页面配置，后续维护须保留有效的比较和排序。</summary>
+    /// <summary>字典的自动级联字段可用于候选及页面配置，后续维护须保留有效的显示、比较和排序。</summary>
     [Theory]
     [InlineData("List", 0, false, true, "remove")]
     [InlineData("SelectPage", 1, true, false, "remove")]
@@ -2219,17 +2219,23 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("SelectPage", 1, true, false, "order")]
     [InlineData("MultiSelectPage", 2, false, false, "order")]
     [InlineData("MultiCheckBoxDatabase", 0, true, true, "order")]
+    [InlineData("List", 0, false, true, "display")]
+    [InlineData("List", 0, true, false, "display")]
+    [InlineData("MultiCheckBoxDatabase", 0, false, true, "display")]
+    [InlineData("MultiCheckBoxDatabase", 0, true, false, "display")]
     public async Task Query_configuration_protects_implicit_candidate_fields(string kind, int pageType, bool overlay, bool mcp, string mode)
     {
         using var f = new Fixture();
         var changesType = mode is "literal" or "form";
+        var display = mode == "display";
+        var crossTable = changesType || display && kind == "List";
         var order = mode == "order";
         var pageOrder = kind == "Page";
         AddSelectionTargets(f);
         f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
         f.Get("config_page", 32)["type"] = pageType;
         f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
-        f.Get("config_table", 11)["is_rongyu"] = overlay ? 1 : 0;
+        f.Get("config_table", 11)["is_rongyu"] = overlay || display && kind == "MultiCheckBoxDatabase" ? 1 : 0;
         f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "office")));
         f.Add("config_page", Row(("id", 35L), ("yz_project_id", 1L), ("config_table_id", 12L), ("yz_admin_type_id", 90L)));
         f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 12L),
@@ -2240,7 +2246,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             ("column_name", "parent_id"), ("logical_type", "int64")));
         AddSelectionProjection(f, 72, 35, 66);
         AddSelectionProjection(f, 73, 35, 67);
-        if (changesType)
+        if (crossTable)
         {
             f.Add("config_table", Row(("id", 13L), ("yz_project_id", 1L), ("table_name", "country")));
             f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 13L), ("yz_admin_type_id", 90L)));
@@ -2250,7 +2256,7 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("column_name", "name"), ("logical_type", "string")));
             AddSelectionProjection(f, 74, 36, 69);
         }
-        var cascadeDetail = changesType
+        var cascadeDetail = crossTable
             ? """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"office","parentField":"parent_id"}]}"""
             : """{"sourceMode":"selfTree","selfTree":{"table":"office","parentField":"parent_id"}}""";
         f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
@@ -2277,10 +2283,14 @@ public sealed partial class ConfigurationMaterializedValueTests
             "remove" => "office_name = '启用' AND name <> 'office_name'",
             "literal" => "country_id LIKE '10%'",
             "order" => overlay ? "`office_name` DESC, name ASC" : "officeName ASC, name DESC",
+            "display" => "office_name",
             _ => "country_id = @formParameters.regionCode"
         };
         string Detail(string value) => JsonSerializer.Serialize(new
-            { tableId = "11", pageId = "32", whereSql = order ? "" : value, orderBy = order ? value : "" });
+        {
+            tableId = "11", pageId = "32", whereSql = order || display ? "" : value,
+            orderBy = order ? value : "", nameField = display && value.Length > 0 ? value : "name"
+        });
         string StoredValue(string value) => pageOrder ? value : Detail(value);
         source["control_detail"] = Detail("");
         var bindingTable = pageOrder ? "config_page" : overlay ? "config_page_column" : "config_column";
@@ -2293,7 +2303,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var before = f.Snapshot();
 
         var error = await Assert.ThrowsAsync<BusinessRuleException>(ChangeCascade);
-        Assert.Contains(order ? "排序" : "附加条件", error.Message);
+        Assert.Contains(display ? "显示" : order ? "排序" : "附加条件", error.Message);
         Assert.Contains(changesType ? "country_id" : order && !overlay ? "officeName" : "office_name", error.Message);
         Assert.Contains(pageOrder ? "页面 32" : overlay ? "页面 30 的字段覆盖" : "字段 department", error.Message);
         Assert.Equal(before, f.Snapshot());
@@ -2303,10 +2313,11 @@ public sealed partial class ConfigurationMaterializedValueTests
             // 同名显式字段承接现有引用时，可继续修改级联来源。
             f.Add("config_column", Row(("id", 81L), ("yz_project_id", 1L), ("config_table_id", 11L),
                 ("column_name", "office_name"), ("logical_type", "string"), ("column_type", "nvarchar")));
+            if (display) AddSelectionProjection(f, 82, 32, 81);
         }
         else
         {
-            reference = order ? "name DESC" : "name <> 'office_name'";
+            reference = display ? "name" : order ? "name DESC" : "name <> 'office_name'";
             await SaveReference(reference);
         }
         await ChangeCascade();

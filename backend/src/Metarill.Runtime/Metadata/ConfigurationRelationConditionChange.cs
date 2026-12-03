@@ -4,7 +4,7 @@ using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
 
-/// <summary>自动字段的原查询范围和实际受影响字段，用于识别变更后的排序与条件引用。</summary>
+/// <summary>自动字段的原查询范围和实际受影响字段，用于识别变更后的显示及查询引用。</summary>
 internal sealed record DerivedConditionTargets(IReadOnlyCollection<string> PreviousFields, IReadOnlySet<string> ChangedFields,
     string? ReplacedControlId);
 
@@ -19,7 +19,7 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
 
     internal string TableId => table.Id;
 
-    /// <summary>原下拉、选择和复选沿各自实际候选页及有效覆盖检查排序和比较。</summary>
+    /// <summary>原下拉、选择和复选沿各自实际候选页及有效覆盖检查显示、排序和条件。</summary>
     internal async Task RequireCompatibleAsync()
     {
         await ConfigurationListRules.RequireCompatibleColumnAsync(store, project, this, token);
@@ -31,10 +31,18 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
     internal bool MayUseSource(ColumnMetadata source, string definition) =>
         name is not null && source.ConfigTableId == TableId && definition.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal);
 
-    /// <summary>先定位可能失效的排序字段，实际命中仍以该控件解析后的目标表为准。</summary>
-    internal string? FindUnavailableSortField(string order) => derived is null ? null :
-        ConfigurationSortRules.FindLostReference(order, derived.PreviousFields, columns.Values.Select(column => column.ColumnName),
-            derived.ChangedFields);
+    /// <summary>先定位可能失效的显示或排序字段，再按控件解析后的实际目标验证引用。</summary>
+    internal string? FindUnavailableProjection(string nameField, string order, string label)
+    {
+        if (derived is null) return null;
+        if (derived.ChangedFields.Contains(nameField) &&
+            (!columns.TryGetValue(nameField, out var column) || column.ColumnName != nameField ||
+                ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind)))
+            return $"{label}显示自动字段 {nameField}，变更后没有可读的标量";
+        var lost = ConfigurationSortRules.FindLostReference(order, derived.PreviousFields,
+            columns.Values.Select(column => column.ColumnName), derived.ChangedFields);
+        return lost is null ? null : $"{label}排序自动字段 {lost}，变更后不可读取或无法唯一确定";
+    }
 
     /// <summary>按同项目活动表读取实际候选或表单归属。</summary>
     internal async Task<TableMetadata?> ReadTableAsync(string id)
@@ -48,16 +56,15 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
         return found;
     }
 
-    /// <summary>仅复核实际触及的比较项，已有无法解析的历史条件仍由原配置和生成入口报告。</summary>
+    /// <summary>按实际目标复核有效投影及此次变更触及的比较。</summary>
     internal async Task<string?> FindConflictAsync(ColumnMetadata source, TableMetadata target, string definition, string label,
-        string? lostSortField)
+        string? unavailableProjection)
     {
         var changesTarget = target.Id == TableId && target.IsFunctionTable == 0;
         var changesSource = MayUseSource(source, definition);
         if (!changesTarget && !changesSource || source.Id == derived?.ReplacedControlId)
             return null;
-        if (changesTarget && lostSortField is not null)
-            return $"{label}排序自动字段 {lostSortField}，变更后不可读取或无法唯一确定";
+        if (changesTarget && unavailableProjection is not null) return unavailableProjection;
         if (string.IsNullOrWhiteSpace(definition)) return null;
         var targetFields = await ReadFieldsAsync(target);
         FixedConditionPlan syntax;
