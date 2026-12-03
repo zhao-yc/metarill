@@ -21,7 +21,7 @@ internal static partial class OriginalUniappListRenderer
         if (ExportRenderer.Enabled(page))
         {
             markup.Append("<button size='mini' ").Append(child ? "" : "v-if=\"permissionVersion >= 0 && $yzp.hasPagePermission(page_sn, 'is_export')\" ").Append("@click='initExport'>导出</button>");
-            methods.Append("initExport(){var that=this;yzp.request({url:").Append(J(endpoint+"/initExport")).Append(",data:{menuId:this.menu_id,filters:this.filters,parentId:this.parent_id},method:'POST',sendSessionId:true,success(res){if(res.code==200){var exportId=res.data;utils.openUrl(getApp().globalData.environment.base_url+'/admin/sys/export/export?exportId='+exportId);}else{uni.showModal({showCancel:false,content:res.msg});}}});},");
+            methods.Append("initExport(){const current=this.captureListActionContext();if(!current())return;yzp.request({url:").Append(J(endpoint+"/initExport")).Append(",data:{menuId:this.menu_id,filters:this.filters,parentId:this.parent_id},method:'POST',sendSessionId:true,isCurrent:current,success(res){if(!current())return;if(res.code==200){var exportId=res.data;utils.openUrl(getApp().globalData.environment.base_url+'/admin/sys/export/export?exportId='+exportId);}else{uni.showModal({showCancel:false,content:res.msg});}}});},");
         }
         if (ImportRenderer.Enabled(page))
         {
@@ -35,12 +35,12 @@ internal static partial class OriginalUniappListRenderer
                 column.Source.ControlKind is "List" or "SelectPage" or "CascadeTree").Select(ImportRenderer.Header).ToArray();
             var hasIntegers = integerHeaders.Length > 0;
             var usesExactBody = custom || hasIntegers;
-            methods.Append("initImport(){var that=this;yzp.chooseImportFile(function(importData").Append(usesExactBody ? ",writeBody" : "")
-                .Append("){yzp.request({url:").Append(J(endpoint+"/importDatas"+page.Source.Id))
-                .Append(",data:").Append(usesExactBody ? "writeBody ? writeBody(that.parent_id) : " : "")
-                .Append("{parentId:that.parent_id,requestJson:importData},method:'POST',sendSessionId:true,success(res){if(res.code==200)that.notifyMenuMutation();yzp.importSuccessAction(res,that);}});}")
-                .Append(custom ? ",[],[],[],true" : $",{J(timeHeaders)},{J(decimalHeaders)},{J(integerHeaders)},false,true")
-                .Append(");},");
+            methods.Append("initImport(){const that=this,parentId=this.parent_id,current=this.captureListActionContext();if(!current())return;yzp.chooseImportFile(function(importData").Append(usesExactBody ? ",writeBody" : "")
+                .Append("){if(!current())return;yzp.request({url:").Append(J(endpoint+"/importDatas"+page.Source.Id))
+                .Append(",data:").Append(usesExactBody ? "writeBody ? writeBody(parentId) : " : "")
+                .Append("{parentId,requestJson:importData},method:'POST',sendSessionId:true,isCurrent:current,success(res){if(!current())return;if(res.code==200)that.notifyMenuMutation();yzp.importSuccessAction(res,that,current);}});}")
+                .Append(custom ? ",[],[],[],true,false" : $",{J(timeHeaders)},{J(decimalHeaders)},{J(integerHeaders)},false,true")
+                .Append(",current);},");
         }
         foreach (var button in grid)
         {

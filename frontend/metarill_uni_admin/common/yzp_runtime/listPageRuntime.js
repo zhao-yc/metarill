@@ -39,7 +39,7 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 	/** 按组件实例惰性建立请求状态。 */
 	function state(page) {
 		if (!instances.has(page)) instances.set(page, {
-			sequence: 0, active: null, disposed: false, scope: null,
+			sequence: 0, contextSequence: 0, active: null, disposed: false, scope: null,
 			scopeKey: '', confirmed: false, retry: null, pullPending: false
 		})
 		return instances.get(page)
@@ -89,6 +89,7 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 	function resetContext(page) {
 		const value = state(page)
 		if (value.disposed) return
+		value.contextSequence++
 		invalidate(page)
 		clearRows(page)
 		value.scope = null
@@ -237,7 +238,9 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 
 	/** 父上下文改变时先交给页面清理选择和弹窗，再加载新的列表范围。 */
 	function parentChanged(page) {
-		if (state(page).disposed) return
+		const value = state(page)
+		if (value.disposed) return
+		value.contextSequence++
 		if (typeof onParentChanged === 'function') onParentChanged.call(page)
 		return refresh(page)
 	}
@@ -284,6 +287,14 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 		methods: {
 			/** 只清理当前身份的旧行、分页、统计与在途请求；下一次登录仍可刷新。 */
 			resetListContext() { resetContext(this) },
+			/** 文件选择及回执只属于发起时的列表上下文，普通查询刷新不影响仍在当前页的操作。 */
+			captureListActionContext() {
+				const value = state(this), sequence = value.contextSequence, identity = queryIdentity()
+				const { parent_id, parent_page_sn, is_son_page, menu_id } = this
+				return () => !value.disposed && value.contextSequence === sequence && identity === queryIdentity()
+					&& this.parent_id === parent_id && this.parent_page_sn === parent_page_sn
+					&& this.is_son_page === is_son_page && this.menu_id === menu_id
+			},
 			/** 兼容旧按钮：PC 重取当前已确认页，移动端及查询范围变化从第一页替换。 */
 			getList() { return refresh(this, true) },
 			/** 保存、筛选和按钮刷新复用同一个刷新入口。 */

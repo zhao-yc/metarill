@@ -30,6 +30,35 @@ function chooseImportFile(binary, extension, decimalHeaders = [], integerHeaders
  return { selections, bodies, errors, choices, modals }
 }
 
+test('原文件选择和读取期间上下文失效时不会解析或提交工作簿', () => {
+ let current = true, chooser, reader, reads = 0, submissions = 0
+ const context = {
+  ...relationRuntime, ...precision, decimalFormValue,
+  Blob,
+  FileReader: class { readAsBinaryString() { reader = this } },
+  XLSX: { read() { reads++; throw new Error('旧范围不得读取工作簿') } },
+  console: { error() {} },
+  uni: { chooseFile: options => { chooser = options }, showModal: () => assert.fail('旧范围不得弹出解析提示') }
+ }
+ vm.runInNewContext(source.slice(source.indexOf('const TAB_BAR_PAGES')).replace('export default yzp;', 'globalThis.runtime = yzp;'), context)
+ const selected = { tempFiles: [{ path: '模拟浏览器文件', name: '导入.xlsx' }] }
+ const open = () => context.runtime.chooseImportFile(() => { submissions++ }, [], [], [], false, true, () => current)
+
+ open()
+ current = false
+ chooser.success(selected)
+ assert.equal(reader, undefined, '离开原页面后，文件选择回调不应读取文件')
+
+ current = true
+ open()
+ chooser.success(selected)
+ assert.ok(reader, '当前页面仍按原方式读取文件')
+ current = false
+ reader.onload({ target: { result: '模拟数据' } })
+ assert.equal(reads, 0)
+ assert.equal(submissions, 0)
+})
+
 for (const [bookType, extension] of [['xlsx', 'xlsx'], ['biff8', 'xls'], ['csv', 'csv']]) {
  test(`标准${extension}导入拒绝原文件的重复标题，第二列为空也不提交`, () => {
   const book = XLSX.utils.book_new()

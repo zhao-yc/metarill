@@ -237,14 +237,15 @@ var yzp = {
 			}
 		});
 	},
-	importSuccessAction(res, that) {
+	importSuccessAction(res, that, isCurrent = () => true) {
+		if (!isCurrent()) return;
 		if (res.code == 200) {
 			uni.showModal({
 				showCancel: false,
 				title: "导入成功",
 				content: res.data,
 				success(modal) {
-					if (modal.confirm) {
+					if (modal.confirm && isCurrent()) {
 						that.refreshData();
 					}
 				}
@@ -256,17 +257,19 @@ var yzp = {
 			})
 		}
 	},
-	chooseImportFile(onSelect, timeHeaders = [], decimalHeaders = [], integerHeaders = [], preserveAllNumbers = false, rejectDuplicateHeaders = false) {
+	chooseImportFile(onSelect, timeHeaders = [], decimalHeaders = [], integerHeaders = [], preserveAllNumbers = false, rejectDuplicateHeaders = false, isCurrent = () => true) {
 		uni.chooseFile({
 			count: 1, //默认100
 			extension: ['.xls', '.xlsx', '.csv'],
 			success: function (res) {
+				if (!isCurrent()) return;
 				const file = res.tempFiles[0];
 				this.filePath = file.path
 				this.fileName = file.name.split('.')[0]
 				// 获取文件流
 				const fileReader = new FileReader();
 				fileReader.onload = ev => {
+					if (!isCurrent()) return;
 					try {
 						const data = ev.target.result;
 						const isCsv = /\.csv$/i.test(file.name);

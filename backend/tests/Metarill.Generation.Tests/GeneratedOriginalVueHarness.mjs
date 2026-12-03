@@ -9,7 +9,7 @@ const Vue=require('vue'),{parse}=require('@vue/compiler-sfc')
 const defaultRuntime=path.join(sourceRoot,'frontend/metarill_uni_admin/common/yzp_runtime')
 export const plain=value=>JSON.parse(JSON.stringify(value))
 /** 真实Vue3解析、编译并挂载生成页面；仅网络和外部控件底层渲染受控，不复制生成逻辑。 */
-export function mountGenerated(source,props={},route,{components={},runtimeDirectory=defaultRuntime,storage={loginStateId:'测试身份',sysParams:{yzProjectId:'100'}},project={}}={}){
+export function mountGenerated(source,props={},route,{components={},runtimeDirectory=defaultRuntime,storage={loginStateId:'测试身份',sysParams:{yzProjectId:'100'}},project={},globalData={readOnly:false}}={}){
  const runtime=runtimeDirectory // 完整包探针可使用包内原运行时，既有探针保持原默认路径。
  const requests=[],dialogs=[],navigations=[],events=[],toasts=[],targets=[],subscriptions=new Map(),inputProps=Vue.reactive({...props})
  let permission=true,valid=true,validationCount=0
@@ -32,7 +32,7 @@ export function mountGenerated(source,props={},route,{components={},runtimeDirec
  const {descriptor,errors}=parse(source);assert.deepEqual(errors,[])
  for(const match of descriptor.script.content.matchAll(/from\s+['"](@\/pages\/yzp[^'"]+)['"]/g))imports[match[1]]={props:['selectedIds','selectedNames','selectedNameField','parent_id','parentReadOnlyCondition','parent_page_sn','is_son_page','child_page_open_type'],emits:['onPopSelect','onPopClose'],mounted(){targets.push(this)},methods:{confirm(rows){this.$emit('onPopSelect',rows);this.$emit('onPopClose')},cancel(){this.$emit('onPopClose')},refreshData(){}},render(){return Vue.h('linked-page')}}
  const script=descriptor.script.content.replace(/import\s+(.+?)\s+from\s+(['"])([^'"]+)\2\s*;/g,(_,name,q,id)=>`const ${name}=imports[${JSON.stringify(id)}];`).replace('export default','return')
- const component=new Function('imports','uni','getApp',script)(imports,uni,()=>({globalData:{readOnly:false}}));component.render=Vue.compile(descriptor.template.content)
+ const component=new Function('imports','uni','getApp',script)(imports,uni,()=>({globalData}));component.render=Vue.compile(descriptor.template.content)
  const element=(tag,text='')=>({tag,text,props:{},style:{},addEventListener(){},removeEventListener(){},setAttribute(){},removeAttribute(){},parent:null,children:[]})
  const renderer=Vue.createRenderer({createElement:tag=>element(tag),createText:text=>element('#text',text),createComment:text=>element('#comment',text),setElementText(node,text){node.text=text;node.children=[]},setText(node,text){node.text=text},patchProp(node,key,previous,value){node.props[key]=value},insert(node,parent,anchor){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);const i=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(i<0?parent.children.length:i,0,node);node.parent=parent},remove(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);node.parent=null},parentNode:node=>node.parent,nextSibling:node=>node.parent?.children[node.parent.children.indexOf(node)+1]||null})
  const app=renderer.createApp({render(){return Vue.h(component,{onOnChange:value=>events.push(['onChange',value]),onOnPopClose:()=>events.push(['onPopClose']),onOnPopSelect:value=>events.push(['onPopSelect',value]),...inputProps,ref:'page'})}})

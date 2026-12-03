@@ -206,7 +206,7 @@ public sealed class CalendarExcelWorkbookTests
             new CSharpGenerator().Generate(catalog, output, "Example.GuardContract");
             var list = Assert.Single(Directory.EnumerateFiles(output, "*-list-101.vue", SearchOption.AllDirectories));
             var button = Assert.Single(await File.ReadAllLinesAsync(list), line => line.Contains("chooseImportFile(", StringComparison.Ordinal));
-            var hint = Regex.Match(button, @"\}\);\},(\[[^\]]+\]),\[[^\]]*\],\[[^\]]*\],false,true\);");
+            var hint = Regex.Match(button, @"\}\);\},(\[[^\]]+\]),\[[^\]]*\],\[[^\]]*\],false,true,current\);");
             Assert.True(hint.Success, "必须由原导入按钮传递 TIME 字段标题。");
             var titles = JsonSerializer.Deserialize<string[]>(hint.Groups[1].Value)!;
             Assert.Equal(new[] { "时刻", "时长", "默认时刻" }.Order(StringComparer.Ordinal), titles.Order(StringComparer.Ordinal));

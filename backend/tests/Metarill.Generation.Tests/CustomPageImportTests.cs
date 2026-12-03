@@ -25,7 +25,7 @@ public sealed class CustomPageImportTests
             var list = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-list-101.vue"));
             var detail = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-101.vue"));
             Assert.Contains("$yzp.hasPagePermission(page_sn, 'is_import')", list);
-            Assert.Contains(",false,true);},", list);
+            Assert.Contains(",false,true,current);},", list);
             Assert.Contains("yzp.hasPagePermission(this.page_sn,'is_copy')", detail);
             Assert.Equal(1, detail.Split("copyEntity() {", StringSplitOptions.None).Length - 1);
             Assert.Contains("确定要复制吗？", detail);
@@ -71,8 +71,8 @@ public sealed class CustomPageImportTests
             generator.Generate(catalog, output, rootNamespace);
             var list = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/customer-list-101.vue"));
             Assert.Contains("chooseImportFile(function(importData,writeBody)", list);
-            Assert.Contains("data:writeBody ? writeBody(that.parent_id) : {parentId:that.parent_id,requestJson:importData}", list);
-            Assert.Contains("yzp.importSuccessAction(res,that);}});},[],[],[],true);", list);
+            Assert.Contains("data:writeBody ? writeBody(parentId) : {parentId,requestJson:importData}", list);
+            Assert.Contains("yzp.importSuccessAction(res,that,current);}});},[],[],[],true,false,current);", list);
             var manual = Path.Combine(output, "Services/CustomerService.cs");
             await File.WriteAllTextAsync(manual, Handler);
             generator.Generate(catalog, output, rootNamespace);
