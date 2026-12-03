@@ -1110,7 +1110,69 @@ public sealed class SelectionNameFilterCompilationTests
     public Task List_name_overlay_filters_typed_stored_labels(string nameType, string? alternateType) =>
         AssertListNameOverlayAsync("stored-cache", alternateType, true, nameType);
 
-    private static async Task AssertListNameOverlayAsync(string storage, string? alternateType, bool scoped, string nameType)
+    /// <summary>全局字典简称用于当前候选，原标量副本仍用于列表和维护。</summary>
+    [Theory]
+    [InlineData("int64", false, 0)]
+    [InlineData("date", false, 1)]
+    [InlineData("decimal", true, 0)]
+    [InlineData("time", true, 1)]
+    public Task Global_List_name_overlay_filters_typed_stored_labels(string nameType, bool globalSource, int targetStorage) =>
+        AssertListNameOverlayAsync("stored-cache", "string", true, nameType, catalog =>
+            EnableGlobalListNameOverlay(catalog, globalSource, targetStorage));
+
+    /// <summary>同一 CLR 日期类型不代表同一逻辑副本，字典页隐藏的简称不能参与原候选。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Global_List_name_overlay_rejects_unpublished_or_mismatched_label(bool hiddenLabel)
+    {
+        var catalog = ListNameOverlayCatalog("stored-cache");
+        var name = catalog.ConfigColumns.Single(field => field.Id == "202");
+        var cache = catalog.ConfigColumns.Single(field => field.Id == "22");
+        name.LogicalType = cache.LogicalType = "date";
+        ListNameOverlayAlternate(catalog, "string");
+        EnableGlobalListNameOverlay(catalog, false, 0);
+        var owner = catalog.ConfigTables.Single(table => table.Id == "1");
+        var target = catalog.ConfigTables.Single(table => table.Id == "2");
+        var foreign = catalog.ConfigColumns.Single(field => field.Id == "21");
+        var sourcePage = catalog.ConfigPages.Single(page => page.Id == "101");
+        Assert.Equal("short_name", GlobalSingleRelationTarget.RequireCachedForPage(catalog, owner, foreign, target, sourcePage).Name.ColumnName);
+        if (hiddenLabel)
+        {
+            var label = catalog.ConfigPageColumns.Single(field => field.Id == "2205");
+            label.Extra["isInGrid"] = JsonSerializer.SerializeToElement(0);
+            label.Extra["isInEdit"] = JsonSerializer.SerializeToElement(0);
+        }
+        else cache.LogicalType = "datetime";
+        Assert.Throws<InvalidOperationException>(() => GlobalSingleRelationTarget.RequireCachedForPage(catalog, owner, foreign, target, sourcePage));
+    }
+
+    /// <summary>两类冗余业务来源共用一个实际发布的全局字典页。</summary>
+    private static void EnableGlobalListNameOverlay(MetadataCatalog catalog, bool globalSource, int targetStorage)
+    {
+        var target = catalog.ConfigTables.Single(table => table.Id == "2");
+        var source = catalog.ConfigTables.Single(table => table.Id == "1");
+        target.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        target.IsRongyu = targetStorage;
+        if (globalSource) source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        var targetPage = catalog.ConfigPages.Single(page => page.Id == "201");
+        targetPage.WhereSql += " AND status=1";
+        var foreign = catalog.ConfigColumns.Single(field => field.Id == "21");
+        foreign.ControlDetail = """{"tableId":"2","pageId":"201","nameField":"name"}""";
+        // 同一个项目发布原筛选页和实际可编辑业务页，校对同一字典的显示及持久值。
+        var original = catalog.ConfigPages.Single(page => page.Id == "101");
+        catalog.ConfigPages.Add(new() { Id = "102", ConfigTableId = "1", Name = "客户编辑", YzProjectId = catalog.YzProjectId,
+            YzAdminTypeId = original.YzAdminTypeId, WhereSql = original.WhereSql, IsNew = 1, IsSave = 1, IsImport = 1, IsExport = 1 });
+        catalog.ConfigPageColumns.AddRange([
+            new() { Id = "10212", ConfigPageId = "102", ConfigColumnId = "12", YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 },
+            new() { Id = "10221", ConfigPageId = "102", ConfigColumnId = "21", YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1,
+                Extra = new() { ["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""") } },
+            new() { Id = "10222", ConfigPageId = "102", ConfigColumnId = "22", YzProjectId = catalog.YzProjectId, IsShow = 1 }
+        ]);
+    }
+
+    private static async Task AssertListNameOverlayAsync(string storage, string? alternateType, bool scoped, string nameType,
+        Action<MetadataCatalog>? configureGlobal = null)
     {
         var catalog = ListNameOverlayCatalog(storage);
         var stored = catalog.ConfigTables.Single(item => item.Id == "1").IsRongyu == 1;
@@ -1122,10 +1184,11 @@ public sealed class SelectionNameFilterCompilationTests
         }
         if (alternateType is not null) ListNameOverlayAlternate(catalog, alternateType);
         if (!scoped) catalog.ConfigColumns.Single(item => item.Id == "21").ControlDetail = """{"tableId":"2","nameField":"name"}""";
+        configureGlobal?.Invoke(catalog);
         const string ns = "Example.ListNameOverlay";
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(item => item.Source.Id == "1");
-        var page = Assert.Single(table.Pages);
+        var page = table.Pages.Single(item => item.Source.Id == "101");
         var plan = SelectionNameFilterCompilation.ForPage(model, table, page);
         Assert.Empty(plan.Gaps);
         var binding = Assert.Single(plan.Bindings);
@@ -1138,6 +1201,16 @@ public sealed class SelectionNameFilterCompilationTests
         } : SelectionNameFilterKind.JoinedScalarLike;
         Assert.Equal(kind, binding.Kind);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if (configureGlobal is not null)
+        {
+            var edit = table.Pages.Single(item => item.Source.Id == "102");
+            var relation = Assert.Single(RelationCompilation.ForPage(model, edit), item => item.SourceColumn.Source.Id == "21");
+            Assert.Equal("short_name", relation.NameColumn.Source.ColumnName);
+            Assert.Equal("201", relation.TargetPage.Source.Id);
+            var maintenance = Assert.Single(RelationPropagationCompilation.DerivedBindings(model), item => item.Foreign.Source.Id == "21");
+            Assert.Equal("name", maintenance.Value.Source.ColumnName);
+            Assert.Equal("201", maintenance.ScopedSinglePageId);
+        }
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-list-name-overlay");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));

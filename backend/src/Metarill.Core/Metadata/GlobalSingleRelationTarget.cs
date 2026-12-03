@@ -204,12 +204,14 @@ public static class GlobalSingleRelationTarget
     private static ColumnMetadata? CachedPageLabel(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata page,ColumnMetadata original,string field,ISet<string>? resolving)
     {
-        if(owner.IsRongyu!=1||original.LogicalType!="string"||foreign.ControlKind is not ("List" or "SelectPage")||
+        // 原下拉可使用已证明的非文本副本。简称仍只来自同一实际发布页。
+        var storedLabel=original.LogicalType=="string"||foreign.ControlKind=="List"&&MultiValueLabel.IsTyped(original.LogicalType);
+        if(owner.IsRongyu!=1||!storedLabel||foreign.ControlKind is not ("List" or "SelectPage")||
             foreign.ControlKind=="SelectPage"&&(foreign.LogicalType!="int64"||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             return null;
         var stem=foreign.ColumnName[..^3];
         var cache=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==owner.Id&&column.ColumnName==stem+"_"+original.ColumnName);
-        if(cache is not {LogicalType:"string",IsVirtualColumn:0}||
+        if(cache is not {IsVirtualColumn:0}||cache.LogicalType!=original.LogicalType||
             !MetadataStoragePolicy.ForTable(catalog,owner).IsPhysical(cache)||ExactDataManageValues.IsSensitiveField(cache.ColumnName))
             return null;
         var joined=cache.Extra.GetValueOrDefault("isJoinColumn");
