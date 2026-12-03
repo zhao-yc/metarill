@@ -71,12 +71,15 @@ public static partial class MySqlNonRedundantReadCompiler
                 var name=Value(Definition(relation),"nameField");
                 if(name.Length==0)name="name";
                 var display=relation.ColumnName[..^4]+"_"+(name.EndsWith('s')?name:name+"s");
-                if(!field.Equals(relation.ColumnName,StringComparison.OrdinalIgnoreCase)&&
-                    (name=="id"||!field.Equals(display,StringComparison.OrdinalIgnoreCase)))continue;
-                // 精确业务计划仅可投影本页已开放的来源字段，字典页及精确匹配计划不读取业务数组。
+                var readsIds=field.Equals(relation.ColumnName,StringComparison.OrdinalIgnoreCase);
+                if(!readsIds&&(name=="id"||!field.Equals(display,StringComparison.OrdinalIgnoreCase)))continue;
+                // 原页面可以独立展示名称联接列，查询内部取 ID，但名称的可见性不能反向开放 ID 投影。
+                var label=!readsIds?columns[root.Id].GetValueOrDefault(display):null;
                 if(exactBusinessPage is not null&&!catalog.ConfigPageColumns.Any(mapping=>
-                    mapping.ConfigPageId==exactBusinessPage.Id&&mapping.ConfigColumnId==relation.Id&&
-                    (mapping.IsVisibleInGrid()||mapping.IsVisibleInEdit()||mapping.IsListFilterEnabled())))continue;
+                    mapping.ConfigPageId==exactBusinessPage.Id&&
+                    (mapping.IsVisibleInGrid()||mapping.IsVisibleInEdit()||
+                        mapping.ConfigColumnId==relation.Id&&mapping.IsListFilterEnabled())&&
+                    (mapping.ConfigColumnId==relation.Id||label is not null&&mapping.ConfigColumnId==label.Id)))continue;
                 var target=MultiTarget(relation);
                 _=GlobalMultipleRelationTarget.Require(catalog,root,relation,target);
                 return true;

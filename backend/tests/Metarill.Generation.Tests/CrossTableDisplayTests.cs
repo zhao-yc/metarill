@@ -439,6 +439,13 @@ public sealed class CrossTableDisplayTests
     public Task Global_exact_business_keeps_original_multivalue_fields(string kind, bool overrideName) =>
         CheckOriginalSelection(kind, 0, 0, overrideName, globalDictionary: true, exactBusiness: true);
 
+    /// <summary>页面可以只公开已选名称，原多值 ID 仍限于内部查询。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage")]
+    [InlineData("MultiCheckBoxDatabase")]
+    public Task Global_exact_business_shows_only_published_multivalue_names(string kind) =>
+        CheckOriginalSelection(kind, 0, 0, false, globalDictionary: true, exactBusiness: true, displayOnly: true);
+
     /// <summary>另一字典页开放同名字段时，当前多值字典页仍须独立证明可见性。</summary>
     [Theory]
     [InlineData("MultiSelectPage")]
@@ -467,7 +474,7 @@ public sealed class CrossTableDisplayTests
 
     private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName,
         bool globalDictionary = false, bool dictionaryProject = true, string? exactMatch = null,
-        bool checkboxSelectionPage = false, bool exactBusiness = false)
+        bool checkboxSelectionPage = false, bool exactBusiness = false, bool displayOnly = false)
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
         var checkbox = kind == "MultiCheckBoxDatabase";
@@ -534,6 +541,16 @@ public sealed class CrossTableDisplayTests
             catalog.ConfigPageColumns.Single(item => item.Id == "90193").Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
             catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"] = JsonSerializer.SerializeToElement("realName");
         }
+        if (displayOnly)
+        {
+            catalog.ConfigPageColumns.RemoveAll(item => item.Id == "90193");
+            catalog.ConfigColumns.Add(new() { Id = "94", ConfigTableId = "9", YzProjectId = catalog.YzProjectId,
+                ColumnName = "target_country_names", Name = "已选国家", LogicalType = "string",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("target.country_name") } });
+            catalog.ConfigPageColumns.Add(new() { Id = "90194", ConfigPageId = "901", ConfigColumnId = "94",
+                YzProjectId = catalog.YzProjectId, IsShow = 1 });
+        }
         if (exactMatch is not null)
         {
             if (exactMatch == "level_access")
@@ -569,13 +586,13 @@ public sealed class CrossTableDisplayTests
         }
         else if (checkbox)
         {
-            var selection = DatabaseCheckboxCompilation.Resolve(model, owner, page, source);
+            var selection = DatabaseCheckboxCompilation.Resolve(model, owner, page, source, forService: displayOnly);
             Assert.True(selection.Definition is not null, selection.Reason);
             Assert.Equal("country_name", selection.Definition!.Name.Source.ColumnName);
         }
         else if (multiple)
         {
-            var selection = MultiSelectCompilation.Resolve(model, owner, page, source);
+            var selection = MultiSelectCompilation.Resolve(model, owner, page, source, forService: displayOnly);
             Assert.True(selection.Definition is not null, selection.Reason);
             Assert.Equal("country_name", selection.Definition!.Name.Source.ColumnName);
         }
@@ -650,8 +667,8 @@ public sealed class CrossTableDisplayTests
             var service = assembly.GetType(projectNamespace + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             if (exactBusiness)
-                await CheckExactBusinessRead(catalog, assembly, service, projectNamespace, page, output, owner.Name);
-            if (globalDictionary)
+                await CheckExactBusinessRead(catalog, assembly, service, projectNamespace, page, output, owner.Name, displayOnly);
+            if (globalDictionary && !displayOnly)
             {
                 var importMethod = checkbox ? "ImportCheckbox901_93Async" :
                     multiple ? "ImportMulti901_93Async" : "ImportRelation901_93Async";
@@ -706,10 +723,11 @@ public sealed class CrossTableDisplayTests
 
     /// <summary>实际生成的列表、详情和导出计划共享来源行范围，并沿本页发布的字典读取名称。</summary>
     private static async Task CheckExactBusinessRead(MetadataCatalog catalog, Assembly assembly, Type service,
-        string projectNamespace, PageModel page, string output, string ownerName)
+        string projectNamespace, PageModel page, string output, string ownerName, bool displayOnly)
     {
         var businessVo = assembly.GetType(projectNamespace + ".Generated.VOs." + page.Name + "Vo", throwOnError: true)!;
-        Assert.NotNull(businessVo.GetProperty("TargetIds"));
+        Assert.Equal(!displayOnly, businessVo.GetProperty("TargetIds") is not null);
+        Assert.NotNull(businessVo.GetProperty("TargetCountryNames") ?? businessVo.GetProperty("TargetNames"));
         Assert.Null(businessVo.GetProperty("BusinessAccess"));
         var code = await File.ReadAllTextAsync(Path.Combine(output, "Services", ownerName + "Service.g.cs"));
         Assert.Contains("ResolveExactDataManage(\"901\", authorizationOperation, \"real_name\")", code);
@@ -722,6 +740,11 @@ public sealed class CrossTableDisplayTests
             var plan = Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
                 service.GetField(field, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
             Assert.Contains("id", plan.OutputTypes.Keys);
+            if (displayOnly)
+            {
+                Assert.Contains("target_country_names", plan.OutputTypes.Keys);
+                Assert.DoesNotContain("target_ids", plan.OutputTypes.Keys);
+            }
             return plan.GetType().GetProperty("MySql", hidden)!.GetValue(plan)!;
         }
 
@@ -731,7 +754,7 @@ public sealed class CrossTableDisplayTests
             var mysql = MySqlPlan(field);
             var scope = Assert.IsType<string>(mysql.GetType().GetProperty("Scope", hidden)!.GetValue(mysql));
             Assert.Contains("b.`yz_project_id`=@project_scope_number", scope);
-            if (checkbox && field == "ExportReadPlan901")
+            if (checkbox && !displayOnly && field == "ExportReadPlan901")
             {
                 Assert.Contains("await ExportCheckbox901_93Async(entities,actor,", code);
                 var dictionary = MySqlPlan("DerivedCheckboxPlan901_93");
@@ -747,6 +770,13 @@ public sealed class CrossTableDisplayTests
 
         Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
             catalog, "9", "901", ["id", "target_ids"], []));
+        if (displayOnly)
+        {
+            Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
+                catalog, "9", "901", ["id", "target_ids"], [], null, null, null, projectBusinessRows: true));
+            Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
+                catalog, "9", "901", ["id", "target_country_names"], []));
+        }
         Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
             catalog, "9", "901", ["id", "target_ids"], [], null, null, null, projectBusinessRows: true,
             multiTargets: [new("93", "902", "201", true)]));
