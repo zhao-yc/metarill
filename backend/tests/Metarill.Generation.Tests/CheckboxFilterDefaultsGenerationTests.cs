@@ -54,6 +54,10 @@ public sealed class CheckboxFilterDefaultsGenerationTests
         Add("79", "constant_flags", "bool", "ConstList", "停用|false,启用|true", """["1",false]""");
         Add("80", "override_flags", "bool", "Text", "停用|false,启用|1", """["0",true]""", pageControl: "ConstList");
         Add("81", "plain_string_flags", "bool", "Text", "停用|0,启用|1", "[false,true]", pageControl: "ConstDownList");
+        Add("82", "wide_references", "int64", "ConstList",
+            "奇数|9007199254740993,偶数|9007199254740994,最小值|-9223372036854775808,最大值|9223372036854775807",
+            """[9007199254740993,"+09007199254740994",-9223372036854775808,"9223372036854775807"]""");
+        Add("83", "wide_input", "int64", "Text", "", "+09007199254740993", multiple: false);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-defaults");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));

@@ -14,17 +14,20 @@ public static class MetadataFilterDefault
         var usesDecimal = logicalType is "decimal" or "money" or "number";
         var usesDouble = logicalType == "double";
         var usesBoolean = logicalType is "bool" or "boolean";
+        var usesLong = logicalType is "id" or "long" or "bigint" or "int64";
         var checkboxArray = column.Extra.TryGetValue("filterControlKind", out var filter) && filter.ToString() == "CheckBox";
-        if ((!usesDecimal && !usesDouble && !usesBoolean && logicalType is not ("int" or "integer" or "int32")) ||
+        if ((!usesDecimal && !usesDouble && !usesBoolean && !usesLong && logicalType is not ("int" or "integer" or "int32")) ||
             (usesBoolean && !checkboxArray) ||
-            ConfiguredValue(column, field, out var control) is not { } text)
+            ConfiguredValue(column, field, out var control) is not { } text ||
+            (control == "List" && !usesLong))
             return null;
 
-        var canonical = checkboxArray || control is "ConstList" or "ConstDownList";
+        var canonical = checkboxArray || control is "ConstList" or "ConstDownList" or "List";
         var valueType = logicalType switch
         {
             "bool" or "boolean" => "布尔选项 0、1、true 或 false",
             "double" => "可表示的有限双精度数",
+            _ when usesLong => "有效的 64 位整数",
             _ when usesDecimal => "可精确表示的十进制数",
             _ => "有效的 32 位整数"
         };
@@ -61,6 +64,16 @@ public static class MetadataFilterDefault
             }
             if (checkboxArray) return ReadArray(text, ReadDouble, InvalidDefault);
             var value = ReadDouble(text);
+            return canonical ? value : text;
+        }
+
+        if (usesLong)
+        {
+            // 逐项解析整数原文，按原候选的十进制字符串输出，避免经过 JavaScript 数字。
+            string ReadLong(string item) => long.TryParse(item, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+                ? value.ToString(CultureInfo.InvariantCulture) : throw InvalidDefault();
+            if (checkboxArray) return ReadArray(text, ReadLong, InvalidDefault);
+            var value = ReadLong(text);
             return canonical ? value : text;
         }
 
@@ -110,7 +123,7 @@ public static class MetadataFilterDefault
 
         if (field.Extra.TryGetValue("controlKind", out var value) && value.ToString().Length > 0)
             control = value.ToString();
-        if (control is not ("" or "Text" or "TextArea" or "Number" or "RTF" or "ConstList" or "ConstDownList" or "CheckBox") ||
+        if (control is not ("" or "Text" or "TextArea" or "Number" or "RTF" or "ConstList" or "ConstDownList" or "CheckBox" or "List") ||
             !field.Extra.TryGetValue("queryDefaultValue", out var configured))
             return null;
         var text = configured.ToString();

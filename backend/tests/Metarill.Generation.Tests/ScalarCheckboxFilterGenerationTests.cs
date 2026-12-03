@@ -27,7 +27,10 @@ public sealed class ScalarCheckboxFilterGenerationTests
             "开场|2024-02-01 09:30:00,中场|2024-02-03 10:30:00,终场|2024-02-09 14:00:00", true);
         Add("52", "event_range", "date", "date", "", false);
         Add("53", "batch_code", "string", "ConstList", "甲|a%,乙|b", true);
-        Add("54", "reference_no", "int64", "ConstList", "奇数|9007199254740993,偶数|9007199254740994", true);
+        Add("54", "reference_no", "int64", "ConstList",
+            "奇数|9007199254740993,偶数|9007199254740994,最小值|-9223372036854775808,最大值|9223372036854775807", true);
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "54").Extra["queryDefaultValue"] =
+            JsonSerializer.SerializeToElement("""[9007199254740993,"+09007199254740994",-9223372036854775808,9223372036854775807]""");
         Add("55", "is_active", "bool", "CheckBox", "有效|1,无效|0", true);
         Add("56", "archived", "bool", "Text", "", false);
         Add("57", "enabled_flag", "bool", "Text", "", false);
@@ -54,7 +57,8 @@ public sealed class ScalarCheckboxFilterGenerationTests
             var vue = await File.ReadAllTextAsync(Path.Combine(generated, $"frontend/pages/yzp/{tableName}-list-101.vue"));
             Assert.Contains("multiple v-model='filters.eventTime' :localdata='eventTimeRange'", vue);
             Assert.Contains("multiple v-model='filters.batchCode' :localdata='batchCodeRange'", vue);
-            Assert.Contains("\"9007199254740993\"", vue);
+            var referenceIds = new[] { "9007199254740993", "9007199254740994", "-9223372036854775808", "9223372036854775807" };
+            Assert.Contains($"this.filters.referenceNo={JsonSerializer.Serialize(referenceIds)};", vue);
             Assert.Contains("type='daterange' v-model='filters.eventRange'", vue);
 
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(fixture);
@@ -69,7 +73,7 @@ public sealed class ScalarCheckboxFilterGenerationTests
                     ["eventTime"] = JsonSerializer.SerializeToElement(eventTimes),
                     ["eventRange"] = JsonSerializer.SerializeToElement(new[] { "2024-02-01", "2024-02-29" }),
                     ["batchCode"] = JsonSerializer.SerializeToElement("a%"),
-                    ["referenceNo"] = JsonSerializer.SerializeToElement(new[] { "9007199254740993", "9007199254740994" }),
+                    ["referenceNo"] = JsonSerializer.SerializeToElement(referenceIds),
                     ["isActive"] = JsonSerializer.SerializeToElement(new[] { "1" }),
                     ["archived"] = JsonSerializer.SerializeToElement(0),
                     ["enabledFlag"] = JsonSerializer.SerializeToElement("0"),
@@ -93,7 +97,8 @@ public sealed class ScalarCheckboxFilterGenerationTests
                 Assert.True(Assert.IsType<bool>(Assert.Single(Assert.IsType<object[]>(active.Value))));
                 var references = Assert.Single(filters, filter => filter.Field == "reference_no");
                 Assert.Equal(FixedReadComparison.In, references.Comparison);
-                Assert.Equal(9007199254740993L, Assert.IsType<long>(Assert.IsType<object[]>(references.Value)[0]));
+                Assert.Equal(new[] { 9007199254740993L, 9007199254740994L, long.MinValue, long.MaxValue },
+                    Assert.IsType<object[]>(references.Value).Select(value => Assert.IsType<long>(value)));
                 Assert.Contains(filters, filter => filter.Field == "event_range" && filter.Comparison == FixedReadComparison.GreaterOrEqual);
                 Assert.Contains(filters, filter => filter.Field == "event_range" && filter.Comparison == FixedReadComparison.Less);
                 request.Filters["eventTime"] = JsonSerializer.SerializeToElement(Array.Empty<string>());
@@ -122,7 +127,7 @@ public sealed class ScalarCheckboxFilterGenerationTests
                 Assert.Contains("`enabled_flag` =", sql);
                 Assert.Contains("`approved_flag` =", sql);
                 Assert.Matches(@"(?i)`reference_no`\s*\)*\s*IN\s*\(", sql);
-                Assert.Contains("9007199254740993", sql);
+                foreach (var id in referenceIds) Assert.Contains(id, sql);
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }

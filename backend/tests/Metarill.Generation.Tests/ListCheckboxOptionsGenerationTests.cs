@@ -30,6 +30,8 @@ public sealed class ListCheckboxOptionsGenerationTests
         var field = catalog.ConfigPageColumns.Single(column => column.ConfigPageId == sourcePage.Id && column.ConfigColumnId == sourceColumn.Id);
         sourceColumn.Extra["filterControlKind"] = JsonSerializer.SerializeToElement("CheckBox");
         field.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        if (scenario is "same" or "nonredundant")
+            field.Extra["queryDefaultValue"] = JsonSerializer.SerializeToElement("""[9007199254740993,"+09223372036854775807"]""");
 
         if (scenario == "root")
         {
@@ -137,6 +139,8 @@ public sealed class ListCheckboxOptionsGenerationTests
         settings.Extra["isInGrid"]=settings.Extra["isInEdit"]=JsonSerializer.SerializeToElement(0);
         settings.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
         field.Extra.Remove("filterControlKind");
+        if (scenario is "ordinary-r1" or "ordinary-r0")
+            settings.Extra["queryDefaultValue"] = JsonSerializer.SerializeToElement("+09007199254740993");
         var model=GenerationModel.Create(catalog,"Example.FilterOnlyDropdown");
         var table=model.Tables.Single(item=>item.Source.Id==field.ConfigTableId);
         var page=table.Pages.Single(item=>item.Source.Id==pageId);
@@ -161,6 +165,8 @@ public sealed class ListCheckboxOptionsGenerationTests
         Assert.DoesNotContain($" {column.Property} {{",output[$"DTOs/{page.Name}Requests.g.cs"]);
         var list=OriginalUniappListRenderer.Render(model,table,page);
         Assert.Contains($"v-model='filters.{column.JsonName}'",list);
+        if (scenario is "ordinary-r1" or "ordinary-r0")
+            Assert.Contains("""this.filters.targetId="9007199254740993";""", list);
         Assert.Contains(endpoint,list);
         if(shared)await VerifySharedSelectedOptions(catalog,model.Namespace,fieldId);
 

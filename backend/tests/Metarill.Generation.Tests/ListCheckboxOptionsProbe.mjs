@@ -40,6 +40,12 @@ try {
     const rows = scenario === 'catalog' ? [option(id, 'Metarill C# v1')] : [option(id, '甲'), option(nextId, '乙')]
     page.respond(first, rows)
     assert.deepEqual(readOptions(), rows.map(({text, value}) => ({text, value})))
+    if (scenario === 'same' || scenario === 'nonredundant') {
+      const initial = page.requests.find(request => request.options.url.endsWith(`/${table}/${pageId}/page`))
+      assert.ok(initial)
+      assert.deepEqual(plain(initial.options.data.filters[key]), [id, nextId])
+      assert.deepEqual(plain(page.state.filters[key]), readOptions().map(option => option.value))
+    }
     page.state.filters[key] = rows.map(row => row.value)
     page.state.filterList()
     const businessQuery = page.requests.filter(request => request.options.url.endsWith(`/${table}/${pageId}/page`)).at(-1)

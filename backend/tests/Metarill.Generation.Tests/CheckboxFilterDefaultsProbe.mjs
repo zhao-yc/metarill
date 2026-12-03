@@ -65,8 +65,11 @@ try {
     standardFlags: [1, 0],
     constantFlags: [1, 0],
     overrideFlags: [false, '1'],
-    plainStringFlags: ['0', '1']
+    plainStringFlags: ['0', '1'],
+    wideReferences: ['9007199254740993', '9007199254740994', '-9223372036854775808', '9223372036854775807'],
+    wideInput: '+09007199254740993'
   }
+  assert.deepEqual(page.state.wideReferencesRange.map(option => option.value), selected.wideReferences)
   for (const key of ['standardFlags', 'constantFlags', 'overrideFlags', 'plainStringFlags']) {
     const candidates = page.state[key + 'Range'].map(option => option.value)
     assert.ok(selected[key].every(value => candidates.includes(value)), `默认值应匹配 ${key} 的候选类型`)
