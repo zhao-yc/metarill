@@ -32,7 +32,7 @@ public sealed class OriginalUniappListTests
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
-    /// <summary>整数筛选默认值应生成合法的模块脚本，并按原数字类型进入首次请求。</summary>
+    /// <summary>整数筛选和单值常量筛选应按原数字类型进入首次请求。</summary>
     [Fact]
     public async Task Integer_filter_defaults_keep_their_numeric_value_in_the_first_request()
     {
@@ -41,19 +41,22 @@ public sealed class OriginalUniappListTests
         try
         {
             var catalog = Catalog(1);
-            var cases = new (string Column, string LogicalType, string ConfiguredValue)[]
+            var cases = new (string Column, string LogicalType, string ConfiguredValue, string Control, string Options)[]
             {
-                ("padded_count", "int", "0008"),
-                ("signed_count", "int", "-0002"),
-                ("grouped_count", "int", "1,200"),
-                ("integral_count", "int", "42.0"),
-                ("exact_amount", "decimal", "9007199254740993.01")
+                ("padded_count", "int", "0008", "Text", ""),
+                ("signed_count", "int", "-0002", "Text", ""),
+                ("grouped_count", "int", "1,200", "Text", ""),
+                ("integral_count", "int", "42.0", "Text", ""),
+                ("priority", "int", "42.0", "ConstDownList", "高|42,低|7"),
+                ("approval", "integer", "0.0", "ConstList", "否|0,是|1"),
+                ("exact_amount", "decimal", "9007199254740993.01", "Text", "")
             };
-            foreach (var (column, logicalType, configuredValue) in cases)
+            foreach (var (column, logicalType, configuredValue, control, options) in cases)
             {
                 catalog.ConfigColumns.Add(new()
                 {
-                    Id = column, ConfigTableId = "1", ColumnName = column, LogicalType = logicalType, Name = column
+                    Id = column, ConfigTableId = "1", ColumnName = column, LogicalType = logicalType, Name = column,
+                    ControlKind = control, ControlDetail = options
                 });
                 catalog.ConfigPageColumns.Add(new()
                 {
@@ -69,7 +72,8 @@ public sealed class OriginalUniappListTests
             new CSharpGenerator().Generate(catalog, output, "Example.OriginalIntegerFilter");
             await Probe(output, JsonSerializer.Serialize(new
             {
-                paddedCount = 8, signedCount = -2, groupedCount = 1200, integralCount = 42, exactAmount = "9007199254740993.01"
+                paddedCount = 8, signedCount = -2, groupedCount = 1200, integralCount = 42,
+                priority = 42, approval = 0, exactAmount = "9007199254740993.01"
             }));
         }
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
@@ -77,17 +81,20 @@ public sealed class OriginalUniappListTests
 
     /// <summary>不能生成首次请求就会失败的整数筛选配置，也不能留下部分文件。</summary>
     [Theory]
-    [InlineData("1.5")]
-    [InlineData("2147483648")]
-    [InlineData("not-a-number")]
-    public async Task Invalid_integer_filter_default_is_rejected_before_generation(string value)
+    [InlineData("1.5", "Text")]
+    [InlineData("2147483648", "Text")]
+    [InlineData("not-a-number", "Text")]
+    [InlineData("1.5", "ConstList")]
+    [InlineData("2147483648", "ConstDownList")]
+    public async Task Invalid_integer_filter_default_is_rejected_before_generation(string value, string control)
     {
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-list");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         var catalog = Catalog(1);
         catalog.ConfigColumns.Add(new()
         {
-            Id = "quantity", ConfigTableId = "1", ColumnName = "quantity", LogicalType = "int", ControlKind = "Text"
+            Id = "quantity", ConfigTableId = "1", ColumnName = "quantity", LogicalType = "int",
+            ControlKind = control, ControlDetail = control == "Text" ? "" : "默认|42"
         });
         catalog.ConfigPageColumns.Add(new()
         {

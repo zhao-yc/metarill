@@ -9,16 +9,24 @@ public sealed partial class ConfigurationMaterializedValueTests
 {
     /// <summary>原页面字段与 MCP 一起回滚非法默认值，原输入可在当前事务内修正。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Integer_query_default_rejects_invalid_page_field_save(bool mcp)
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, "ConstList")]
+    [InlineData(true, "ConstDownList")]
+    public async Task Integer_query_default_rejects_invalid_page_field_save(bool mcp, string? pageControl)
     {
         using var f = new Fixture();
         var column = f.Get("config_column", 20);
         column["logical_type"] = "int32";
         column["column_type"] = "int";
         column["control_kind"] = "Text";
-        f.Get("config_page_column", 40)["is_in_filter"] = 1;
+        var field = f.Get("config_page_column", 40);
+        field["is_in_filter"] = 1;
+        if (pageControl is not null)
+        {
+            field["control_kind"] = pageControl;
+            field["control_detail"] = "常用|1200,其他|42";
+        }
         var before = f.Snapshot();
         var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("1.5"));
         Assert.Contains("source_column", failure.Message);
