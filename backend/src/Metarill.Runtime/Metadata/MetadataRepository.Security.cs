@@ -50,6 +50,23 @@ public sealed partial class MetadataRepository
             ConfigColumns=columns.Select(DecodeRow<ColumnMetadata>).ToList(),ConfigPageColumns=fields.Select(DecodeRow<PageColumnMetadata>).ToList(),ConfigChildren=children.Select(DecodeRow<JsonElement>).ToList(),ConfigMenus=menus.Select(DecodeRow<MenuMetadata>).ToList(),ConfigButtons=buttons.Select(DecodeRow<JsonElement>).ToList()};
     }
 
+    /// <summary>同后台页面已锁读，工作台补齐该项目内实际引用的表。原认证投影已创建，仍按已发布资源鉴权。</summary>
+    internal async Task LoadMissingRoleTablesForUpdateAsync(MetadataCatalog catalog, CancellationToken token)
+    {
+        var known = catalog.ConfigTables.Select(table => table.Id).ToHashSet(StringComparer.Ordinal);
+        var missing = catalog.ConfigPages.Select(page => page.ConfigTableId).Distinct(StringComparer.Ordinal)
+            .Where(id => !known.Contains(id))
+            .Select(id => long.Parse(id, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        if (missing.Length == 0) return;
+
+        var project = long.Parse(catalog.YzProjectId, System.Globalization.CultureInfo.InvariantCulture);
+        var tables = await store.ReadForUpdateByIdsAsync("config_table", "id", missing,
+            new Dictionary<string, object?> { ["yz_project_id"] = project }, token);
+        if (tables.Count != missing.Length)
+            throw new InvalidOperationException("YZP_CONFLICT：角色目录包含已删除或不属于当前项目的表，请重新读取。");
+        catalog.ConfigTables.AddRange(tables.Select(DecodeRow<TableMetadata>));
+    }
+
     /// <summary>当前读与普通元数据加载使用相同物理别名和页面开关解释，避免授权分叉。</summary>
     internal static T DecodeRow<T>(Dictionary<string,object?> row)
     {

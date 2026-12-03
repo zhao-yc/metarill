@@ -25,6 +25,15 @@ public sealed class PlatformSecurityCurrentResources(SqlRowStore store,MetadataR
     /// <summary>跨程序集只开放必要目录合同，原CWT引用身份及实际事务证明保持不变。</summary>
     MetadataCatalog IRolePermissionCatalog.RequireLoaded(DatabaseSession session,DbTransaction transaction,SecurityResourceCatalog resources)=>RequireLoaded(session,transaction,resources);
 
+    /// <summary>角色工作台可为同后台的待发布页面登记授权。补读仅供草稿保存，在身份核验及项目预锁后执行。</summary>
+    async Task<MetadataCatalog> IRolePermissionCatalog.ReadForSaveAsync(DatabaseSession session, DbTransaction transaction,
+        SecurityResourceCatalog resources, CancellationToken cancellationToken)
+    {
+        var catalog = RequireLoaded(session, transaction, resources);
+        await metadata.LoadMissingRoleTablesForUpdateAsync(catalog, cancellationToken);
+        return catalog;
+    }
+
     /// <summary>只缓存本次真实FOR UPDATE目录，引用键不能被等值投影或另一个事务替换。</summary>
     public async Task<SecurityResourceCatalog> ReadForUpdateAsync(DatabaseSession session,DbTransaction transaction,long projectId,long adminTypeId,CancellationToken cancellationToken)
     {

@@ -53,7 +53,10 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             var principal=new PrincipalScope(actor,identity,identity.PrincipalAdminTypeId,identity.PrincipalProjectId);
             var role=scope.Role;
             // 必须取回同一适配在本事务锁读的原始目录；revision继续消费完整JSON，不能用瘦投影重算。
-            var catalog=RealmResources(catalogs.RequireLoaded(store.Session,store.Session.CurrentTransaction??throw new InvalidOperationException("角色工作台事务已结束。"),scope.Catalog)??throw new InvalidOperationException("角色工作台缺少本事务完整目录。"),principal);
+            var transaction = store.Session.CurrentTransaction ?? throw new InvalidOperationException("角色工作台事务已结束。");
+            var loaded = await catalogs.ReadForSaveAsync(store.Session, transaction, scope.Catalog, token)
+                ?? throw new InvalidOperationException("角色工作台缺少本事务完整目录。");
+            var catalog = RealmResources(loaded, principal);
             // 原工作台可编辑super角色的资源草稿；这里只写授权行，不改角色超级属性或操作者角色。
             var existing=await Grants(request.RoleId,true,token);
             if(request.Revision!=Revision(role,catalog,existing))throw new InvalidOperationException("YZP_CONFLICT：角色授权或资源目录已变化，请重新读取。");

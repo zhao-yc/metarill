@@ -45,12 +45,12 @@ public sealed partial class StandaloneWebAuthenticationTests
         await f.Session.InTransactionAsync(async()=>
         {
             var tx=f.Session.CurrentTransaction!;var resources=await current.ReadForUpdateAsync(f.Session,tx,f.Project,f.Admin,CancellationToken.None);
-            Assert.Equal(JsonSerializer.Serialize(normal),JsonSerializer.Serialize(roles.RequireLoaded(f.Session,tx,resources)));
+            Assert.Equal(JsonSerializer.Serialize(normal),JsonSerializer.Serialize(await roles.ReadForSaveAsync(f.Session,tx,resources,CancellationToken.None)));
             var copy=roles.RequireLoaded(f.Session,tx,resources);copy.ConfigPages[0].Name="不得污染下一次revision";
             Assert.Equal(JsonSerializer.Serialize(normal),JsonSerializer.Serialize(roles.RequireLoaded(f.Session,tx,resources)));
             Assert.Equal(package.Metadata.ConfigMenus.Any(menu=>menu.YzAdminTypeId==f.Admin.ToString()),await current.HasAdminMenuReferencesForUpdateAsync(f.Session,tx,f.Admin,CancellationToken.None));
             // 发布目录即使逻辑等值也没有本事务proof，不能作为current fallback。
-            var published=((ISecurityResourceRegistry)package.Registry()).PublishedCatalogs[0];Assert.Throws<InvalidOperationException>(()=>roles.RequireLoaded(f.Session,tx,published));
+            var published=((ISecurityResourceRegistry)package.Registry()).PublishedCatalogs[0];await Assert.ThrowsAsync<InvalidOperationException>(()=>roles.ReadForSaveAsync(f.Session,tx,published,CancellationToken.None));
             using var anotherScope=f.Services.CreateScope();Assert.Throws<InvalidOperationException>(()=>anotherScope.ServiceProvider.GetRequiredService<IRolePermissionCatalog>().RequireLoaded(f.Session,tx,resources));
             return true;
         });

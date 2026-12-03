@@ -11,4 +11,11 @@ public interface IRolePermissionCatalog
     Task<MetadataCatalog> ReadAsync(DatabaseSession session,string projectId,CancellationToken cancellationToken);
     /// <summary>仅取回同一实际事务已经加载的原完整目录；等值投影、另实例或另事务必须拒绝。</summary>
     MetadataCatalog RequireLoaded(DatabaseSession session,DbTransaction transaction,SecurityResourceCatalog resources);
+    /// <summary>平台可在已预锁的事务内补齐待发布页面所需的表。固定发布包继续使用已证明的原目录。</summary>
+    Task<MetadataCatalog> ReadForSaveAsync(DatabaseSession session, DbTransaction transaction, SecurityResourceCatalog resources,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(RequireLoaded(session, transaction, resources));
+    }
 }

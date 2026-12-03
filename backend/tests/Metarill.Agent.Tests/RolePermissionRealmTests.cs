@@ -83,6 +83,55 @@ public sealed class RolePermissionRealmTests
         Assert.Equal("[\"is_query\"]", SqlRowStore.Text(updated, "permission_values"));
     }
 
+    /// <summary>本后台已配置的新表页可保存权限草稿，正常请求仍须使用已发布的页面。</summary>
+    [Fact]
+    public async Task Workbench_saves_grants_for_configured_pages_before_publish()
+    {
+        using var f = new PrincipalRealmFixture();
+        await Seed(f);
+        const long tableId = 9007199254740901L;
+        const long pageId = 9007199254740902L;
+        const string pageKey = "9007199254740902";
+        var project = long.Parse(f.PlatformProject);
+        var admin = long.Parse(f.PlatformAdmin);
+        f.Add("config_table", ("id", tableId), ("table_name", "new_permission_table"), ("yz_project_id", project));
+        f.Add("config_page", ("id", pageId), ("config_table_id", tableId), ("yz_project_id", project),
+            ("name", "新配置页"), ("yz_admin_type_id", admin), ("is_copy", 1), ("import_method", "OnlyNew"));
+
+        var business = Business(f, await f.Identity());
+        var snapshot = Json(await business.SnapshotAsync("11"));
+        var page = Assert.Single(snapshot.GetProperty("catalog").GetProperty("pages").EnumerateArray(),
+            item => item.GetProperty("id").GetString() == pageKey);
+        Assert.Equal("new_permission_table", page.GetProperty("tableName").GetString());
+        Assert.Contains(page.GetProperty("actions").EnumerateArray(), action => action.GetString() == "is_import");
+
+        f.Provider.Commands.Clear();
+        var saved = Json(await business.SaveAsync(new("11", snapshot.GetProperty("revision").GetString()!,
+            new([], new() { [pageKey] = ["is_query", "is_import", "is_copy"] }, []))));
+        var persisted = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
+        Assert.Equal(pageId, SqlRowStore.Id(persisted, "config_page_id"));
+        Assert.Equal(project, SqlRowStore.Id(persisted, "yz_project_id"));
+        Assert.Equal("[\"is_copy\",\"is_import\",\"is_query\"]", SqlRowStore.Text(persisted, "permission_values"));
+        var missingTableRead = Assert.Single(f.Provider.Commands, sql => sql.Contains("FROM `config_table`", StringComparison.Ordinal)
+            && sql.Contains("`id` IN (@p1)", StringComparison.Ordinal));
+        Assert.Contains("`yz_project_id`=@p0", missingTableRead);
+        Assert.EndsWith(" FOR UPDATE", missingTableRead);
+        var revision = saved.GetProperty("revision").GetString()!;
+        Assert.Equal(revision, Json(await business.SnapshotAsync("11")).GetProperty("revision").GetString());
+
+        f.Row("config_table", tableId)["yz_project_id"] = long.Parse(f.DemoProject);
+        var invalid = await Assert.ThrowsAsync<InvalidOperationException>(() => business.SaveAsync(new("11", revision,
+            new([], new() { [pageKey] = ["is_query"] }, []))));
+        Assert.Contains("YZP_CONFLICT", invalid.Message);
+        Assert.Equal(SqlRowStore.Id(persisted), SqlRowStore.Id(Assert.Single(await f.Store.ReadAsync("yz_role_permission"))));
+
+        f.Account["yz_role_ids"] = "[\"11\"]";
+        var identity = await f.Identity();
+        Assert.DoesNotContain(pageKey + ":is_query", identity.Permissions);
+        Assert.DoesNotContain(pageKey + ":is_import", identity.Permissions);
+        Assert.DoesNotContain(pageKey + ":is_copy", identity.Permissions);
+    }
+
     /// <summary>平台 HTTP 边界实际消费同后台持久授权，普通角色分别调用已开放的复制或导入。</summary>
     [Theory]
     [InlineData("copy", "import", "is_copy")]
