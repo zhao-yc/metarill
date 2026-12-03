@@ -101,7 +101,7 @@ internal static class ConfigurationSelectionRules
         }
     }
 
-    /// <summary>单选和多选的条件沿实际发布的目标页和原表单归属检查改型列。</summary>
+    /// <summary>单选和多选沿实际发布的目标页和原表单归属检查排序和条件引用。</summary>
     internal static async Task RequireCompatibleColumnAsync(SqlRowStore store, long project,
         ConfigurationRelationConditionChange change, CancellationToken token)
     {
@@ -122,7 +122,8 @@ internal static class ConfigurationSelectionRules
                 effective = string.IsNullOrWhiteSpace(overlay) ? baseline : SelectionControlDetail.Resolve(source.ControlDetail, overlay, linked);
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
-            if (effective.WhereSql.Length == 0) return null;
+            var lostSort = change.FindUnavailableSortField(effective.OrderBy);
+            if (effective.WhereSql.Length == 0 && lostSort is null) return null;
             if (!targetPages.TryGetValue(effective.PageId, out var page))
             {
                 if (!change.MayUseSource(source, effective.WhereSql)) return null;
@@ -135,7 +136,7 @@ internal static class ConfigurationSelectionRules
             if (baseline.PageId.Length > 0 && baseline.PageId != effective.PageId &&
                 (await ReadTargetPageAsync(baseline.PageId) is not { } original ||
                     SqlRowStore.Text(original, "config_table_id") != target.Id)) return null;
-            return await change.FindConflictAsync(source, target, effective.WhereSql, "该选择页的");
+            return await change.FindConflictAsync(source, target, effective.WhereSql, "该选择页的", lostSort);
         }
 
         async Task<Dictionary<string, object?>?> ReadTargetPageAsync(string id)

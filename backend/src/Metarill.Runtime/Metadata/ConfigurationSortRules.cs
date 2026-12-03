@@ -18,6 +18,23 @@ internal static class ConfigurationSortRules
     internal static IEnumerable<string> Fields(string order) => string.IsNullOrWhiteSpace(order) ? [] :
         order.Split(',').Select(term => term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0].Trim('`'));
 
-    internal static bool MatchesColumnName(string column, string field) => column == field || MetadataNames.Camel(column) == field;
+    /// <summary>仅报告此次变更导致消失或不再唯一的原排序字段，同时接受物理名和驼峰名。</summary>
+    internal static string? FindLostReference(string order, IEnumerable<string> before, IEnumerable<string> after,
+        IReadOnlySet<string> affected)
+    {
+        if (!MetadataValidation.IsSortExpression(order)) return null;
+        foreach (var field in Fields(order))
+        {
+            var previous = before.Where(name => MatchesColumnName(name, field)).Take(2).ToArray();
+            if (previous.Length == 1 && affected.Contains(previous[0]) &&
+                after.Where(name => MatchesColumnName(name, field)).Take(2).Count() != 1)
+                return field;
+        }
+        return null;
+    }
+
+    /// <summary>旧的全下划线列仍支持物理名，没有生成的驼峰别名。</summary>
+    internal static bool MatchesColumnName(string column, string field) =>
+        column == field || column.Trim('_').Length > 0 && MetadataNames.Camel(column) == field;
 
 }

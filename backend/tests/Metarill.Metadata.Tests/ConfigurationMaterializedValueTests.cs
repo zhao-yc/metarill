@@ -2205,7 +2205,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(where, f.Get("config_page", 32)["where_sql"]);
     }
 
-    /// <summary>字典的级联字段在候选范围内可以使用，后续维护必须保留已保存的实际条件。</summary>
+    /// <summary>字典的自动级联字段可用于候选及页面配置，后续维护须保留有效的比较和排序。</summary>
     [Theory]
     [InlineData("List", 0, false, true, "remove")]
     [InlineData("SelectPage", 1, true, false, "remove")]
@@ -2213,9 +2213,18 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("MultiCheckBoxDatabase", 0, true, false, "remove")]
     [InlineData("List", 0, true, false, "literal")]
     [InlineData("SelectPage", 1, false, false, "form")]
-    public async Task Relation_condition_protects_implicit_candidate_fields(string kind, int pageType, bool overlay, bool mcp, string mode)
+    [InlineData("Page", 0, false, true, "order")]
+    [InlineData("Page", 0, true, false, "order")]
+    [InlineData("List", 0, false, true, "order")]
+    [InlineData("SelectPage", 1, true, false, "order")]
+    [InlineData("MultiSelectPage", 2, false, false, "order")]
+    [InlineData("MultiCheckBoxDatabase", 0, true, true, "order")]
+    public async Task Query_configuration_protects_implicit_candidate_fields(string kind, int pageType, bool overlay, bool mcp, string mode)
     {
         using var f = new Fixture();
+        var changesType = mode is "literal" or "form";
+        var order = mode == "order";
+        var pageOrder = kind == "Page";
         AddSelectionTargets(f);
         f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
         f.Get("config_page", 32)["type"] = pageType;
@@ -2231,7 +2240,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             ("column_name", "parent_id"), ("logical_type", "int64")));
         AddSelectionProjection(f, 72, 35, 66);
         AddSelectionProjection(f, 73, 35, 67);
-        if (mode != "remove")
+        if (changesType)
         {
             f.Add("config_table", Row(("id", 13L), ("yz_project_id", 1L), ("table_name", "country")));
             f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 13L), ("yz_admin_type_id", 90L)));
@@ -2241,12 +2250,12 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("column_name", "name"), ("logical_type", "string")));
             AddSelectionProjection(f, 74, 36, 69);
         }
-        var cascadeDetail = mode == "remove"
-            ? """{"sourceMode":"selfTree","selfTree":{"table":"office","parentField":"parent_id"}}"""
-            : """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"office","parentField":"parent_id"}]}""";
+        var cascadeDetail = changesType
+            ? """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"office","parentField":"parent_id"}]}"""
+            : """{"sourceMode":"selfTree","selfTree":{"table":"office","parentField":"parent_id"}}""";
         f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
-            ("column_name", "office_id"), ("logical_type", mode == "remove" ? "int64" : "string"),
-            ("column_type", mode == "remove" ? "bigint" : "nvarchar"), ("control_kind", "CascadeTree"),
+            ("column_name", "office_id"), ("logical_type", changesType ? "string" : "int64"),
+            ("column_type", changesType ? "nvarchar" : "bigint"), ("control_kind", "CascadeTree"),
             ("control_detail", cascadeDetail), ("is_virtual_column", 0), ("is_join_column", 0)));
         AddSelectionProjection(f, 75, 32, 63);
         if (mode == "form")
@@ -2259,44 +2268,53 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         var source = f.Get("config_column", 20);
         var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
-        source["control_kind"] = kind;
+        source["control_kind"] = pageOrder ? "List" : kind;
         source["column_name"] = multiple ? "department_ids" : "department_id";
         source["logical_type"] = multiple ? "string" : "int64";
         source["column_type"] = multiple ? "nvarchar" : "bigint";
-        var condition = mode switch
+        var reference = mode switch
         {
             "remove" => "office_name = '启用' AND name <> 'office_name'",
             "literal" => "country_id LIKE '10%'",
+            "order" => overlay ? "`office_name` DESC, name ASC" : "officeName ASC, name DESC",
             _ => "country_id = @formParameters.regionCode"
         };
-        string Detail(string whereSql) => JsonSerializer.Serialize(new { tableId = "11", pageId = "32", whereSql });
+        string Detail(string value) => JsonSerializer.Serialize(new
+            { tableId = "11", pageId = "32", whereSql = order ? "" : value, orderBy = order ? value : "" });
+        string StoredValue(string value) => pageOrder ? value : Detail(value);
         source["control_detail"] = Detail("");
-        var bindingTable = overlay ? "config_page_column" : "config_column";
-        var bindingId = overlay ? 40L : 20L;
-        await SaveCondition(condition);
+        var bindingTable = pageOrder ? "config_page" : overlay ? "config_page_column" : "config_column";
+        var bindingId = pageOrder ? 32L : overlay ? 40L : 20L;
+        var field = pageOrder ? "order_by" : "control_detail";
+        if (order && kind == "List")
+            f.Add("config_column", Row(("id", 80L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", "_"), ("logical_type", "string")));
+        await SaveReference(reference);
         var before = f.Snapshot();
 
         var error = await Assert.ThrowsAsync<BusinessRuleException>(ChangeCascade);
-        Assert.Contains("附加条件", error.Message);
-        Assert.Contains(mode == "remove" ? "office_name" : "country_id", error.Message);
-        Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 department", error.Message);
+        Assert.Contains(order ? "排序" : "附加条件", error.Message);
+        Assert.Contains(changesType ? "country_id" : order && !overlay ? "officeName" : "office_name", error.Message);
+        Assert.Contains(pageOrder ? "页面 32" : overlay ? "页面 30 的字段覆盖" : "字段 department", error.Message);
         Assert.Equal(before, f.Snapshot());
 
-        if (mode == "remove" && overlay)
+        if (!changesType && overlay)
         {
-            // 同名显式字段继续服务现有条件时，来源控件可以删除或改为普通字段。
+            // 同名显式字段承接现有引用时，可继续修改级联来源。
             f.Add("config_column", Row(("id", 81L), ("yz_project_id", 1L), ("config_table_id", 11L),
                 ("column_name", "office_name"), ("logical_type", "string"), ("column_type", "nvarchar")));
         }
         else
-            await SaveCondition("name <> 'office_name'");
-        await ChangeCascade();
-        Assert.Equal(Detail(mode == "remove" && overlay ? condition : "name <> 'office_name'"),
-            SqlRowStore.Text(f.Get(bindingTable, bindingId), "control_detail"));
-
-        Task<bool> SaveCondition(string whereSql) => f.Session.InTransactionAsync(async () =>
         {
-            var patch = Row(("control_detail", Detail(whereSql)));
+            reference = order ? "name DESC" : "name <> 'office_name'";
+            await SaveReference(reference);
+        }
+        await ChangeCascade();
+        Assert.Equal(StoredValue(reference), SqlRowStore.Text(f.Get(bindingTable, bindingId), field));
+
+        Task<bool> SaveReference(string value) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = Row((field, StoredValue(value)));
             await f.Store.UpdateAsync(bindingTable, bindingId, patch);
             await f.Observer.BeforeCommitAsync(f.Context(bindingTable, bindingId, patch));
             return true;
@@ -2317,7 +2335,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             await f.Session.InTransactionAsync(async () =>
             {
                 var original = f.Get("config_column", 63);
-                var patch = mode == "remove" ? Row(("control_kind", "Text")) : Row(("column_type", "bigint"), ("logical_type", "int64"));
+                var patch = changesType ? Row(("column_type", "bigint"), ("logical_type", "int64")) : Row(("control_kind", "Text"));
                 var replacement = new Dictionary<string, object?>(original);
                 foreach (var (key, value) in patch) replacement[key] = value;
                 await guard.BeforeWriteAsync(new(page, "config_column", RecordMutationOperation.Update, 63,

@@ -96,17 +96,18 @@ internal static class ConfigurationCheckboxRules
         }, token, deletedColumn: deletedColumn);
     }
 
-    /// <summary>普通复选按有效覆盖及真实目标表校验改型列，固定角色仍走专用流程。</summary>
+    /// <summary>普通复选按真实目标表校验有效排序和条件，固定角色走原专用流程。</summary>
     internal static Task RequireCompatibleColumnAsync(SqlRowStore store, long project,
         ConfigurationRelationConditionChange change, CancellationToken token) =>
         RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
         {
-            if (string.IsNullOrWhiteSpace(effective.WhereSql)) return null;
+            var lostSort = change.FindUnavailableSortField(effective.OrderBy);
+            if (string.IsNullOrWhiteSpace(effective.WhereSql) && lostSort is null) return null;
             var current = TargetReferences(effective, source);
             if (current.TableIds.Length > 0 && !current.TableIds.Contains(change.TableId, StringComparer.Ordinal) &&
                 !change.MayUseSource(source, effective.WhereSql)) return null;
             var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
-            return await change.FindConflictAsync(source, target, effective.WhereSql, "数据库复选");
+            return await change.FindConflictAsync(source, target, effective.WhereSql, "数据库复选", lostSort);
         }, token);
 
     /// <summary>共享活动控件扫描，固定账号角色的配置仍由专用流程处理。</summary>

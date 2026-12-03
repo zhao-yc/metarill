@@ -86,7 +86,7 @@ internal static class ConfigurationPageQueryRules
         return false;
     }
 
-    /// <summary>按生成器同一扩展规则比较来源字段变更前后，保护仍被页面条件引用的自动列。</summary>
+    /// <summary>按生成器的字段扩展规则对比变更前后，保护页面及候选的排序和条件。</summary>
     internal static async Task RequireRetainedDerivedColumnsAsync(SqlRowStore store, long project, long tableId,
         RecordMutationValidation change, CancellationToken token)
     {
@@ -119,17 +119,21 @@ internal static class ConfigurationPageQueryRules
             newDeclared[index] = column;
         }
         var after = QueryableColumns(table, newDeclared).ToDictionary(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
-        var affected = derived.Where(column => !after.TryGetValue(column.ColumnName, out var next) ||
+        var affected = derived.Where(column => !after.TryGetValue(column.ColumnName, out var next) || next.ColumnName != column.ColumnName ||
             next.LogicalType != column.LogicalType || next.ControlKind != column.ControlKind || IsJoined(next) != IsJoined(column))
             .Select(column => column.ColumnName).ToHashSet(StringComparer.Ordinal);
         if (affected.Count == 0) return;
         var fields = before.Select(column => column.ColumnName).ToArray();
-        var pages = (await store.ReadForUpdateAsync("config_page", scope, token))
-            .Where(page => !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "where_sql")));
+        var pages = await store.ReadForUpdateAsync("config_page", scope, token);
         foreach (var page in pages)
         {
+            var order = SqlRowStore.Text(page, "order_by");
+            if (ConfigurationSortRules.FindLostReference(order, fields, after.Values.Select(column => column.ColumnName), affected) is { } lost)
+                throw new BusinessRuleException($"页面 {SqlRowStore.Text(page, "id")} 的默认排序正在使用自动字段 {lost}，请先调整排序。");
+            var condition = SqlRowStore.Text(page, "where_sql");
+            if (string.IsNullOrWhiteSpace(condition)) continue;
             FixedConditionPlan syntax;
-            try { syntax = FixedConditionPlan.Compile(SqlRowStore.Text(page, "where_sql"), fields); }
+            try { syntax = FixedConditionPlan.Compile(condition, fields); }
             catch (ArgumentException) { continue; }
             foreach (var term in syntax.Terms.Where(term => affected.Contains(term.Field)))
             {

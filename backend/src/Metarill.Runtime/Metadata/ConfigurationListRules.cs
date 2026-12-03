@@ -101,17 +101,18 @@ internal static class ConfigurationListRules
         return await EffectiveWhereAsync(store, project, target, definition, token);
     }
 
-    /// <summary>按普通或固定候选的目标和覆写规则复核条件两端的改型字段。</summary>
+    /// <summary>按普通或固定候选的实际目标复核有效排序和条件。</summary>
     internal static Task RequireCompatibleColumnAsync(SqlRowStore store, long project,
         ConfigurationRelationConditionChange change, CancellationToken token) =>
         RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
-            if (definition.Where.Length == 0 && definition.FixedWhere.Length == 0) return null;
+            var lostSort = change.FindUnavailableSortField(definition.Order);
+            if (definition.Where.Length == 0 && definition.FixedWhere.Length == 0 && lostSort is null) return null;
             if (definition.TableId.Length > 0 && definition.TableId != change.TableId &&
                 !change.MayUseSource(source, definition.Where) && !change.MayUseSource(source, definition.FixedWhere)) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
             var condition = await EffectiveWhereAsync(store, project, target, definition, token);
-            return await change.FindConflictAsync(source, target, condition, "下拉");
+            return await change.FindConflictAsync(source, target, condition, "下拉", lostSort);
         }, token);
 
     /// <summary>保护显式发布到实际目标页的下拉显示字段，同表其他页可以独立调整。</summary>
