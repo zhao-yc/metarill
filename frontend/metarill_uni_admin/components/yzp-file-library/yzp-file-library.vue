@@ -465,6 +465,7 @@ export default {
       filesSnapshot: '',
       uploading: false,
       uploadBatchId: null,
+      uploadReservedSlots: 0,
       uploadLoading: false,
       attachmentEpoch: 0,
       fileAccessEpoch: 0,
@@ -559,7 +560,8 @@ export default {
       return Math.max(this.normalizedMaxCount - this.files.length, 0)
     },
     dialogRemainingCount() {
-      return Math.max(this.normalizedMaxCount - this.dialogFiles.length, 0)
+      // 上传及复用在同一窗口内共用字段的附件上限。
+      return Math.max(this.normalizedMaxCount - this.dialogFiles.length - this.uploadReservedSlots, 0)
     },
     selectedSummaryTitle() {
       if (!this.files.length) {
@@ -995,6 +997,7 @@ export default {
     finishUploadBatch(batch) {
       if (!batch || this.uploadBatchId !== batch) return
       this.uploadBatchId = null
+      this.uploadReservedSlots = 0
       this.uploading = false
       if (this.uploadLoading) uni.hideLoading()
       this.uploadLoading = false
@@ -1183,14 +1186,17 @@ export default {
         }
         batch = Symbol()
         this.uploadBatchId = batch
+        this.uploadReservedSlots = context.dialog ? acceptedFiles.length : 0
         this.uploading = true
         for (let i = 0; i < acceptedFiles.length; i++) {
           // 图片裁切默认关闭，只有控件明细显式开启时才透传裁切开关。
           var preparedFile = await cropImageFile(acceptedFiles[i], { cropImages: this.cropImagesValue })
+          if (!context.isCurrent()) return
           if (preparedFile) {
             uploadFiles.push(preparedFile)
+          } else if (context.dialog) {
+            this.uploadReservedSlots--
           }
-          if (!context.isCurrent()) return
         }
         if (!uploadFiles.length) {
           return
@@ -1278,13 +1284,18 @@ export default {
       if (!completed || !context.isCurrent()) return false
       var item = this.normalizeFileItem(completed)
       item.fileId = item.fileId || planResult.fileId
+      const selectedFiles = context.dialog ? this.dialogFiles : this.files
+      // 服务端已完成上传的文件也可能先从文件库被选中。完成回执只接收一次。
+      if (context.dialog) this.uploadReservedSlots--
+      if (!selectedFiles.some(file => file.fileId === item.fileId)) {
+        if (selectedFiles.length >= this.normalizedMaxCount) throw new Error('已达到文件数量上限')
+        selectedFiles.push(item)
+      }
       if (context.dialog) {
-        this.dialogFiles.push(item)
         this.resolveDialogFiles()
         this.loadLibraryFiles()
         this.loadFolders()
       } else {
-        this.files.push(item)
         this.resolveFiles()
       }
       return true

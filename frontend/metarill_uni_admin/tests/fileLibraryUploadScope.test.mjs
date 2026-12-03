@@ -653,6 +653,99 @@ test('退出事件丢弃裁切中的旧选择与弹窗草稿', async () => {
  } finally { f.app.unmount() }
 })
 
+test('上传占用剩余名额，复用文件和上传结果合计不能超过字段上限', async () => {
+ const f = fixture()
+ try {
+  f.props.maxCount = 2
+  await nextTick()
+  f.state.openManagerDialog()
+  const upload = f.state.uploadChosenFiles([file])
+  await tick()
+  f.state.toggleDialogFile({ fileId: '81', name: '先选.pdf' })
+  f.state.toggleDialogFile({ fileId: '82', name: '超出上限.pdf' })
+  f.respond(f.calls('upload-plan')[0], plan)
+  await tick()
+  f.transfers[0].success({ data: { code: 200 } })
+  await tick()
+  f.respond(f.calls('complete')[0], { fileId: plan.fileId, name: file.name })
+  await upload
+  f.state.confirmManagerDialog()
+  assert.equal(f.events.length, 1)
+  assert.deepEqual(Array.from(f.events[0], item => item.fileId), ['81', plan.fileId])
+  assert.equal(f.toasts.at(-1)?.title, '已达到文件数量上限')
+ } finally { f.app.unmount() }
+})
+
+test('部分文件取消裁切后，释放的名额可以继续从文件库选择', async () => {
+ let finishSecondCrop
+ const secondFile = { ...file, name: '第二个文件.pdf' }
+ const f = fixture({ cropImageFile: value => value === file
+  ? Promise.resolve(null)
+  : new Promise(resolve => { finishSecondCrop = () => resolve(value) }) })
+ try {
+  f.props.maxCount = 2
+  await nextTick()
+  f.state.openManagerDialog()
+  const upload = f.state.uploadChosenFiles([file, secondFile])
+  await tick()
+  f.state.toggleDialogFile({ fileId: '81', name: '复用.pdf' })
+  f.state.toggleDialogFile({ fileId: '82', name: '超出上限.pdf' })
+  assert.deepEqual(Array.from(f.state.dialogFiles, item => item.fileId), ['81'])
+  finishSecondCrop()
+  await tick()
+  f.calls('upload-plan')[0].complete()
+  await upload
+  f.state.toggleDialogFile({ fileId: '82', name: '继续复用.pdf' })
+  assert.deepEqual(Array.from(f.state.dialogFiles, item => item.fileId), ['81', '82'])
+ } finally { f.app.unmount() }
+})
+
+test('上传完成回执慢于文件库刷新时，相同文件只保留一份选择', async () => {
+ const f = fixture()
+ try {
+  f.props.maxCount = 2
+  await nextTick()
+  f.state.openManagerDialog()
+  const upload = f.state.uploadChosenFiles([file])
+  await tick()
+  f.respond(f.calls('upload-plan')[0], plan)
+  await tick()
+  f.transfers[0].success({ data: { code: 200 } })
+  await tick()
+  const libraryItem = { fileId: plan.fileId, name: file.name }
+  f.state.toggleDialogFile(libraryItem)
+  f.respond(f.calls('complete')[0], libraryItem)
+  await upload
+  assert.deepEqual(Array.from(f.state.dialogFiles, item => item.fileId), [plan.fileId])
+  assert.equal(f.state.dialogRemainingCount, 1)
+ } finally { f.app.unmount() }
+})
+
+test('上传过程中字段上限缩小时，迟到的回执不会追加超限附件', async () => {
+ const f = fixture()
+ try {
+  f.props.maxCount = 2
+  await nextTick()
+  f.state.openManagerDialog()
+  f.state.toggleDialogFile({ fileId: '81', name: '保留.pdf' })
+  const upload = f.state.uploadChosenFiles([file])
+  await tick()
+  f.respond(f.calls('upload-plan')[0], plan)
+  await tick()
+  f.transfers[0].success({ data: { code: 200 } })
+  await tick()
+  f.props.maxCount = 1
+  await nextTick()
+  f.respond(f.calls('complete')[0], { fileId: plan.fileId, name: file.name })
+  await upload
+  f.state.confirmManagerDialog()
+  assert.equal(f.events.length, 1)
+  assert.deepEqual(Array.from(f.events[0], item => item.fileId), ['81'])
+  assert.equal(f.alerts.at(-1)?.content, '已达到文件数量上限')
+  assert.equal(f.loading.includes('成功'), false)
+ } finally { f.app.unmount() }
+})
+
 test('公共请求已处理认证时，上传批次可以收尾并重新选文件', async () => {
  const f = fixture()
  try {
