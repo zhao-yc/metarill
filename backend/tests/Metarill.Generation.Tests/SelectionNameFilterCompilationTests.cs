@@ -1118,7 +1118,7 @@ public sealed class SelectionNameFilterCompilationTests
     [InlineData("time", true, 1)]
     public Task Global_List_name_overlay_filters_typed_stored_labels(string nameType, bool globalSource, int targetStorage) =>
         AssertListNameOverlayAsync("stored-cache", "string", true, nameType, catalog =>
-            EnableGlobalListNameOverlay(catalog, globalSource, targetStorage));
+            ConfigureListNameOverlayPages(catalog, globalSource, targetStorage));
 
     /// <summary>原名称本身为标量时，非冗余列表从实际发布页读取简称并使用原名称键。</summary>
     [Theory]
@@ -1129,7 +1129,41 @@ public sealed class SelectionNameFilterCompilationTests
     public Task Global_List_name_overlay_reads_typed_realtime_labels(string storage, string nameType, string alternateType,
         bool globalSource, int targetStorage) =>
         AssertListNameOverlayAsync(storage, alternateType, true, nameType, catalog =>
-            EnableGlobalListNameOverlay(catalog, globalSource, targetStorage));
+            ConfigureListNameOverlayPages(catalog, globalSource, targetStorage));
+
+    /// <summary>项目内新简称使用实际来源页及已发布字典，显式和自动名称共用原字段键。</summary>
+    [Theory]
+    [InlineData("joined", "int64", "string", 0)]
+    [InlineData("automatic", "decimal", "bool", 0)]
+    [InlineData("joined", "date", "string", 1)]
+    [InlineData("automatic", "time", "int32", 1)]
+    public Task Project_List_name_overlay_reads_typed_realtime_labels(string storage, string nameType, string alternateType,
+        int targetStorage) =>
+        AssertListNameOverlayAsync(storage, alternateType, true, nameType, catalog =>
+            ConfigureListNameOverlayPages(catalog, false, targetStorage, globalTarget: false));
+
+    /// <summary>发布后的读取计划必须重证简称，隐藏列或不同于原配置的字段 ID 均被拒绝。</summary>
+    [Fact]
+    public void Project_List_name_overlay_rejects_hidden_or_unbound_realtime_labels()
+    {
+        var catalog = ListNameOverlayCatalog("joined");
+        foreach (var field in catalog.ConfigColumns.Where(field => field.Id is "22" or "202"))
+            field.LogicalType = "int64";
+        ListNameOverlayAlternate(catalog, "string");
+        ConfigureListNameOverlayPages(catalog, false, 0, globalTarget: false);
+        var model = GenerationModel.Create(catalog, "Example.ProjectListNameProof");
+        var table = model.Tables.Single(item => item.Source.Id == "1");
+        var page = table.Pages.Single(item => item.Source.Id == "101");
+        var scope = Assert.Single(NonRedundantReadCompilation.ProjectSingleTargets(model, table, page, ["group_name"]));
+        Assert.Equal("205", scope.DisplayNameColumnId);
+        NonRedundantReadPlan Compile(NonRedundantSingleTargetScope binding) =>
+            NonRedundantReadCompilation.CompilePage(model, table, ["group_name"], [], [], [binding], []);
+        Assert.Equal("string", Compile(scope).OutputTypes["group_name"]);
+        Assert.Throws<InvalidOperationException>(() => Compile(scope with { DisplayNameColumnId = "202" }));
+        var label = catalog.ConfigPageColumns.Single(field => field.Id == "2205");
+        label.IsShow = label.IsEdit = 0;
+        Assert.Throws<InvalidOperationException>(() => Compile(scope));
+    }
 
     /// <summary>同一 CLR 日期类型不代表同一逻辑副本，字典页隐藏的简称不能参与原候选。</summary>
     [Theory]
@@ -1142,7 +1176,7 @@ public sealed class SelectionNameFilterCompilationTests
         var cache = catalog.ConfigColumns.Single(field => field.Id == "22");
         name.LogicalType = cache.LogicalType = "date";
         ListNameOverlayAlternate(catalog, "string");
-        EnableGlobalListNameOverlay(catalog, false, 0);
+        ConfigureListNameOverlayPages(catalog, false, 0);
         var owner = catalog.ConfigTables.Single(table => table.Id == "1");
         var target = catalog.ConfigTables.Single(table => table.Id == "2");
         var foreign = catalog.ConfigColumns.Single(field => field.Id == "21");
@@ -1158,12 +1192,12 @@ public sealed class SelectionNameFilterCompilationTests
         Assert.Throws<InvalidOperationException>(() => GlobalSingleRelationTarget.RequireCachedForPage(catalog, owner, foreign, target, sourcePage));
     }
 
-    /// <summary>业务来源共用一个实际发布的全局字典页。</summary>
-    private static void EnableGlobalListNameOverlay(MetadataCatalog catalog, bool globalSource, int targetStorage)
+    /// <summary>筛选页和编辑页共用一个实际发布的字典页。</summary>
+    private static void ConfigureListNameOverlayPages(MetadataCatalog catalog, bool globalSource, int targetStorage, bool globalTarget = true)
     {
         var target = catalog.ConfigTables.Single(table => table.Id == "2");
         var source = catalog.ConfigTables.Single(table => table.Id == "1");
-        target.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        if (globalTarget) target.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         target.IsRongyu = targetStorage;
         if (globalSource) source.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         var targetPage = catalog.ConfigPages.Single(page => page.Id == "201");
@@ -1195,7 +1229,7 @@ public sealed class SelectionNameFilterCompilationTests
     }
 
     private static async Task AssertListNameOverlayAsync(string storage, string? alternateType, bool scoped, string nameType,
-        Action<MetadataCatalog>? configureGlobal = null)
+        Action<MetadataCatalog>? configurePages = null)
     {
         var catalog = ListNameOverlayCatalog(storage);
         var stored = catalog.ConfigTables.Single(item => item.Id == "1").IsRongyu == 1;
@@ -1208,7 +1242,7 @@ public sealed class SelectionNameFilterCompilationTests
         }
         if (alternateType is not null) ListNameOverlayAlternate(catalog, alternateType);
         if (!scoped) catalog.ConfigColumns.Single(item => item.Id == "21").ControlDetail = """{"tableId":"2","nameField":"name"}""";
-        configureGlobal?.Invoke(catalog);
+        configurePages?.Invoke(catalog);
         const string ns = "Example.ListNameOverlay";
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(item => item.Source.Id == "1");
@@ -1225,7 +1259,7 @@ public sealed class SelectionNameFilterCompilationTests
         } : SelectionNameFilterKind.JoinedScalarLike;
         Assert.Equal(kind, binding.Kind);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
-        if (configureGlobal is not null)
+        if (configurePages is not null)
         {
             var edit = table.Pages.Single(item => item.Source.Id == "102");
             var relation = Assert.Single(RelationCompilation.ForPage(model, edit), item => item.SourceColumn.Source.Id == "21");
@@ -1274,7 +1308,7 @@ public sealed class SelectionNameFilterCompilationTests
                 Assert.DoesNotContain("group_name", read.ReadOutputs);
                 var scope = Assert.Single(read.SingleTargets);
                 Assert.Equal("201", scope.PageId);
-                if (configureGlobal is null)
+                if (configurePages is null)
                 {
                     Assert.Equal(scoped ? "101" : null, scope.ControlSourcePageId);
                     Assert.Equal(scoped, scope.ApplyPageCondition);
@@ -1310,7 +1344,7 @@ public sealed class SelectionNameFilterCompilationTests
                         Assert.Contains("`short_name`", expressions["group_name"]);
                     }
                 }
-                if (configureGlobal is not null)
+                if (configurePages is not null)
                 {
                     var read = Assert.IsType<NonRedundantReadPlan>(type.GetField("ReadPlan102", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
                     Assert.Equal("string", read.OutputTypes["group_name"]);

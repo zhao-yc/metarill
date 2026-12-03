@@ -352,11 +352,16 @@ public static class ProjectScopedSingleRelationTarget
         MultiValueLabel.IsTyped(display.LogicalType)&&
         HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowScalar:true);
 
-    /// <summary>原下拉的页级标量须来自同一外键实际发布的字典，名称属性沿用表级文本。</summary>
+    /// <summary>原下拉的标量简称沿同一实际发布页读取。</summary>
     public static bool HasRealtimeListScalar(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)=>
+        MultiValueLabel.IsTyped(display.LogicalType)&&HasRealtimeListLabel(catalog,owner,sourcePage,foreign,target,page,display);
+
+    /// <summary>项目内简称须来自实际来源页选择的字典和已开放字段，保持原外键与项目范围。</summary>
+    public static bool HasRealtimeListLabel(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
         ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)
     {
-        if(foreign.ControlKind!="List"||display.ColumnName=="id"||!MultiValueLabel.IsTyped(display.LogicalType)||
+        if(foreign.ControlKind!="List"||display.ColumnName=="id"||
             !ReferenceEquals(catalog.ConfigPages.SingleOrDefault(item=>item.Id==sourcePage.Id),sourcePage)||
             NestedPage(catalog,owner,sourcePage,foreign,target,allowStoredTarget:true)?.Page.Id!=page.Id)
             return false;
@@ -380,7 +385,7 @@ public static class ProjectScopedSingleRelationTarget
 
         bool PublishedBase(ColumnMetadata column)=>column.LogicalType=="string"
             ? GlobalPhysicalRelationValue.IsScalar(storage,target,column)||forStoredCache&&PublishedText(column)
-            : forStoredCache&&PublishedTyped(column);
+            : PublishedTyped(column);
         bool PublishedText(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
             target.IsRongyu==0&&storage.Kind(column)==MetadataFieldStorage.Join&&
             column.ControlKind is ("" or "TextArea")&&!ExactDataManageValues.IsSensitiveField(column.ColumnName);

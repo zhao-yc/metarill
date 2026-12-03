@@ -1572,9 +1572,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(binding is {DisplayNameColumnId:{} id})
                 {
                     var target=Target(foreign);
-                    // 同一来源名称键只能接替已发布关系的原类型；非文本原列仅接受全局页的证明。
+                    // 同一来源名称键只能接替已发布关系的原类型。
                     if(!columns[target.Id].TryGetValue(display,out var baseline)||
-                        baseline.LogicalType!="string"&&!GlobalCrossTableTarget.Declared(target)||
                         declared is not null&&!MetadataStoragePolicy.IsSingleDisplayJoin(foreign,declared,display,baseline.LogicalType))
                         continue;
                     var column=columns[target.Id].Values.SingleOrDefault(item=>item.Id==id);
@@ -1596,11 +1595,11 @@ public static partial class MySqlNonRedundantReadCompiler
                         if(proof.Page.Id!=binding.PageId||proof.Name.Id!=column.Id)
                             throw new InvalidOperationException("全局关系名称与同一发布页的可读列不一致。");
                     }
-                    else if(scalar)
+                    else if(scalar||baseline.LogicalType!="string")
                     {
                         if(SingleSourcePage(owner!,table,foreign) is not {} sourcePage||
                             !(foreign.ControlKind=="List"
-                                ?ProjectScopedSingleRelationTarget.HasRealtimeListScalar(catalog,table,sourcePage,foreign,target,page,column)
+                                ?ProjectScopedSingleRelationTarget.HasRealtimeListLabel(catalog,table,sourcePage,foreign,target,page,column)
                                 :ProjectScopedSingleRelationTarget.HasRealtimeSelectionScalar(catalog,table,sourcePage,foreign,target,page,column)))
                             throw new InvalidOperationException("项目内关系名称与实际发布页的可读列不一致。");
                     }

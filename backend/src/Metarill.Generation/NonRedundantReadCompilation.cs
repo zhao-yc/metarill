@@ -369,7 +369,7 @@ internal static partial class NonRedundantReadCompilation
         var scoped=UsesProjectSingleRead(relation);
         var nested=DerivedRelationNamesCompilation.PublishedNameTargets(model,relation);
         if(scoped||UsesPageBoundGlobalSingle(relation)||nested.Count>0||
-            display is not null&&(!Physical(model,relation.Target,relation.NameColumn)||DerivedRelationNamesCompilation.IsTypedLabel(relation.NameColumn)))
+            display is not null&&RequiresBoundNamePage(model,relation,display))
         {
             // 表级名称和页级简称都沿实际字典页保留自己的下游范围。
             return ProjectTarget(model,table,page,relation) with
@@ -381,8 +381,13 @@ internal static partial class NonRedundantReadCompilation
 
     /// <summary>项目内派生简称与全局简称一样，须随固定计划下发实际来源页。</summary>
     internal static bool UsesProjectSelectionDisplay(GenerationModel model,TableModel table,RelationModel relation)=>
-        !relation.Target.IsGlobal&&(!Physical(model,relation.Target,relation.NameColumn)||DerivedRelationNamesCompilation.IsTypedLabel(relation.NameColumn))&&
-        PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn) is not null;
+        !relation.Target.IsGlobal&&PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn) is {} display&&
+        RequiresBoundNamePage(model,relation,display);
+
+    /// <summary>涉及联接或标量的简称，重新加载时须核对本页真实的发布配置。</summary>
+    private static bool RequiresBoundNamePage(GenerationModel model,RelationModel relation,ColumnModel display)=>
+        !Physical(model,relation.Target,relation.NameColumn)||DerivedRelationNamesCompilation.IsTypedLabel(relation.NameColumn)||
+        DerivedRelationNamesCompilation.IsTypedLabel(display);
 
     /// <summary>显式标量名称本页显示为文本，原实体的名称类型仍取自表级定义。</summary>
     internal static IReadOnlySet<string> TextLabelOverrides(TableModel table,IReadOnlyList<NonRedundantSingleTargetScope> targets)=>
@@ -402,7 +407,7 @@ internal static partial class NonRedundantReadCompilation
             return null;
         var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
         if(baseline is null||baseline==name||!NameShape(baseline)&&
-            !(target.IsGlobal&&source.Source.ControlKind=="List"&&SafeName(baseline)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,baseline)))
+            !(source.Source.ControlKind=="List"&&SafeName(baseline)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,baseline)))
             return null;
         var automatic=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,baseline);
         if(automatic is not null)return automatic;
