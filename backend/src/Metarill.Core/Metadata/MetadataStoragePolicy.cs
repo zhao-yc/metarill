@@ -88,8 +88,7 @@ public static class MetadataStoragePolicy
     {
         if(source.ControlKind is not ("List" or "SelectPage")||!source.ColumnName.EndsWith("_id",StringComparison.Ordinal)||
             source.ConfigTableId!=display.ConfigTableId||baselineName=="id"||display.IsVirtualColumn!=0||
-            display.LogicalType!=baselineType||baselineType!="string"&&
-                (source.ControlKind!="List"||!Contracts.MultiValueLabel.IsTyped(baselineType))||
+            display.LogicalType!=baselineType||baselineType!="string"&&!Contracts.MultiValueLabel.IsTyped(baselineType)||
             display.ControlKind is not ("" or "Text" or "TextArea")||
             !Enabled(display,"isJoinColumn"))
             return false;

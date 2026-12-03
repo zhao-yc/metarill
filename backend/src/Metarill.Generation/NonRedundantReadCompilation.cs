@@ -407,7 +407,7 @@ internal static partial class NonRedundantReadCompilation
             return null;
         var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
         if(baseline is null||baseline==name||!NameShape(baseline)&&
-            !(source.Source.ControlKind=="List"&&SafeName(baseline)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,baseline)))
+            !(SafeName(baseline)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,baseline)))
             return null;
         var automatic=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,baseline);
         if(automatic is not null)return automatic;

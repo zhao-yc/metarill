@@ -124,11 +124,12 @@ internal static class SelectionNameFilterCompilation
                         // 同一稳定名称键必须使用实际业务页的联接表达式，不能按表级名称验证。
                         var read=NonRedundantReadCompilation.CompilePage(model,table,[field],[],[],
                             NonRedundantReadCompilation.ProjectSingleTargets(model,table,page,[field]),[]);
-                        var expectedType=selection.DisplayOverride is not null?storage.Source.LogicalType:
+                        var expectedType=selection.DisplayOverride is not null?"string":
                             DerivedRelationNamesCompilation.NameType(selection.Name);
                         if (read.OutputTypes[storage.Source.ColumnName] != expectedType)
                         { Gap("非冗余名称筛选路径的终点类型与辅助列不一致。"); continue; }
-                        kind = integerStorage ? SelectionNameFilterKind.JoinedIntegerLike :
+                        kind = expectedType=="string" ? SelectionNameFilterKind.JoinedScalarLike :
+                            integerStorage ? SelectionNameFilterKind.JoinedIntegerLike :
                             typedStorage ? SelectionNameFilterKind.JoinedTypedLike : SelectionNameFilterKind.JoinedScalarLike;
                     }
                 }

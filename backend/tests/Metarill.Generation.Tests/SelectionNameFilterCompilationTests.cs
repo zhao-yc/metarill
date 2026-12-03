@@ -1142,6 +1142,21 @@ public sealed class SelectionNameFilterCompilationTests
         AssertListNameOverlayAsync(storage, alternateType, true, nameType, catalog =>
             ConfigureListNameOverlayPages(catalog, false, targetStorage, globalTarget: false));
 
+    /// <summary>原弹窗单选的标量表级名称可以由实际发布页的简称替代。</summary>
+    [Theory]
+    [InlineData("joined", "int64", "string", false, 0)]
+    [InlineData("automatic", "decimal", "bool", false, 1)]
+    [InlineData("joined", "date", "string", true, 1)]
+    [InlineData("automatic", "time", "decimal", true, 0)]
+    public Task Selection_page_overlay_reads_typed_realtime_labels(string storage, string nameType, string alternateType,
+        bool globalTarget, int targetStorage) =>
+        AssertListNameOverlayAsync(storage, alternateType, true, nameType, catalog =>
+        {
+            ConfigureListNameOverlayPages(catalog, false, targetStorage, globalTarget);
+            catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(1);
+            catalog.ConfigColumns.Single(field => field.Id == "21").ControlKind = "SelectPage";
+        });
+
     /// <summary>发布后的读取计划必须重证简称，隐藏列或不同于原配置的字段 ID 均被拒绝。</summary>
     [Fact]
     public void Project_List_name_overlay_rejects_hidden_or_unbound_realtime_labels()
@@ -1284,6 +1299,14 @@ public sealed class SelectionNameFilterCompilationTests
             Assert.DoesNotContain("v-model='filters.groupId'", list);
             var backend = Path.Combine(directory, "backend/generated");
             var service = await File.ReadAllTextAsync(Path.Combine(backend, "Services/CustomerService.g.cs"));
+            if (configurePages is not null && catalog.ConfigColumns.Single(field => field.Id == "21").ControlKind == "SelectPage")
+            {
+                var detail = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-102.vue"));
+                Assert.Contains("selected-name-field=\"shortName\"", detail);
+                Assert.Contains(alternateType == "string" ? "this.entity.groupName=row.shortName;" :
+                    """this.entity.groupName=row.$selectionLabels?.["shortName"]??null;""", detail);
+                Assert.Contains("ImportRelation102_21Async", service);
+            }
             Assert.Contains("Count101Async", service);
             Assert.Contains("Export101Async", service);
             if (stored)

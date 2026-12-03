@@ -1600,7 +1600,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         if(SingleSourcePage(owner!,table,foreign) is not {} sourcePage||
                             !(foreign.ControlKind=="List"
                                 ?ProjectScopedSingleRelationTarget.HasRealtimeListLabel(catalog,table,sourcePage,foreign,target,page,column)
-                                :ProjectScopedSingleRelationTarget.HasRealtimeSelectionScalar(catalog,table,sourcePage,foreign,target,page,column)))
+                                :ProjectScopedSingleRelationTarget.HasRealtimeSelectionLabel(catalog,table,sourcePage,foreign,target,page,column)))
                             throw new InvalidOperationException("项目内关系名称与实际发布页的可读列不一致。");
                     }
                     else if(!storage[target.Id].IsPhysical(column)||target.IsRongyu==0&&

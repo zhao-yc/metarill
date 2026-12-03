@@ -226,7 +226,7 @@ public static class GlobalSingleRelationTarget
     private static ColumnMetadata? RealtimePageLabel(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata page,ColumnMetadata original,string field,ISet<string>? resolving=null)
     {
-        var supportedLabel=original.LogicalType=="string"||foreign.ControlKind=="List"&&MultiValueLabel.IsTyped(original.LogicalType);
+        var supportedLabel=original.LogicalType=="string"||MultiValueLabel.IsTyped(original.LogicalType);
         if(owner.IsRongyu!=0||!supportedLabel||foreign.ControlKind is not ("List" or "SelectPage")||
             foreign.ControlKind=="SelectPage"&&(foreign.LogicalType!="int64"||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             return null;

@@ -316,14 +316,16 @@ public static class ProjectScopedSingleRelationTarget
     /// <summary>同页简称只影响选择回执。副本继续用原目标页、原名称及行归属重算。</summary>
     private static bool PublishedSelectionOverride(MetadataCatalog catalog,PageMetadata sourcePage,ColumnMetadata foreign,
         TableMetadata target,PageMetadata targetPage,IReadOnlyList<ColumnMetadata> columns,string originalName,string alternateName,
-        bool samePage=true,bool allowScalar=false)
+        bool samePage=true,bool allowScalar=false,bool allowTypedOriginal=false)
     {
         if(targetPage.Extra.GetValueOrDefault("type").ToString()!="1"||foreign.LogicalType!="int64")
             return false;
-        var original=columns.SingleOrDefault(column=>column.ColumnName==originalName&&column.LogicalType=="string");
+        var original=columns.SingleOrDefault(column=>column.ColumnName==originalName);
         var alternate=columns.SingleOrDefault(column=>column.ColumnName==alternateName);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        if(original is null||alternate is null||!PublishedText(original)||!PublishedDisplay(alternate)||!catalog.ConfigPageColumns.Any(field=>
+        if(original is null||alternate is null||
+                !(original.LogicalType=="string"?PublishedText(original):allowTypedOriginal&&PublishedScalar(original))||
+                !PublishedDisplay(alternate)||!catalog.ConfigPageColumns.Any(field=>
                 field.ConfigPageId==targetPage.Id&&field.ConfigColumnId==alternate.Id&&(field.IsVisibleInGrid()||field.IsVisibleInEdit())))
             return false;
         using var overlay=PageDetail(catalog,sourcePage,foreign);
@@ -336,8 +338,8 @@ public static class ProjectScopedSingleRelationTarget
         bool PublishedText(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
             target.IsRongyu==0&&storage.Kind(column)==MetadataFieldStorage.Join&&
             column.ControlKind is ("" or "TextArea")&&!ExactDataManageValues.IsSensitiveField(column.ColumnName);
-        bool PublishedDisplay(ColumnMetadata column)=>column.LogicalType=="string"?PublishedText(column):
-            allowScalar&&MultiValueLabel.IsTyped(column.LogicalType)&&column.ColumnName!="id"&&
+        bool PublishedDisplay(ColumnMetadata column)=>column.LogicalType=="string"?PublishedText(column):allowScalar&&PublishedScalar(column);
+        bool PublishedScalar(ColumnMetadata column)=>MultiValueLabel.IsTyped(column.LogicalType)&&column.ColumnName!="id"&&
             (GlobalPhysicalRelationValue.IsScalar(storage,target,column)||MultiNameStorageColumns.IsDerivedScalarLabel(target,column,storage));
     }
 
@@ -346,10 +348,15 @@ public static class ProjectScopedSingleRelationTarget
         ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)=>
         HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowScalar:false);
 
-    /// <summary>页面标量名称必须由实际项目字典页发布。保留表级文本属性和真实的来源外键。</summary>
+    /// <summary>页面标量名称必须由实际项目字典页发布。保留原名称属性和真实外键。</summary>
     public static bool HasRealtimeSelectionScalar(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
         ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)=>
         MultiValueLabel.IsTyped(display.LogicalType)&&
+        HasRealtimeSelectionLabel(catalog,owner,sourcePage,foreign,target,page,display);
+
+    /// <summary>按原单选来源页验证实际发布的文本或标量简称。</summary>
+    public static bool HasRealtimeSelectionLabel(MetadataCatalog catalog,TableMetadata owner,PageMetadata sourcePage,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata page,ColumnMetadata display)=>
         HasRealtimeSelectionOverride(catalog,owner,sourcePage,foreign,target,page,display,allowScalar:true);
 
     /// <summary>原下拉的标量简称沿同一实际发布页读取。</summary>
@@ -404,7 +411,7 @@ public static class ProjectScopedSingleRelationTarget
         var original=NameField(definition.RootElement);
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
         return original!=display.ColumnName&&PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,
-            columns,original,display.ColumnName,samePage:false,allowScalar:allowScalar);
+            columns,original,display.ColumnName,samePage:false,allowScalar:allowScalar,allowTypedOriginal:true);
     }
 
     /// <summary>沿中间记录的实际页面解析下一个目标，即使当前段没有额外范围也继续保留页归属。</summary>
