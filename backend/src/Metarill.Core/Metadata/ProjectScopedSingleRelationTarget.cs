@@ -413,9 +413,25 @@ public static class ProjectScopedSingleRelationTarget
                 (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
             return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        return catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==original&&PublishedBase(column))&&
+        return (catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==original&&PublishedBase(column))||
+                PublishedBaselineCrossName())&&
             (crossName||(display.LogicalType=="string"?PublishedText(display):PublishedTyped(display)));
 
+        // 原名称必须由表级绑定的字典页公开，业务页选用另一字典页也不能替它提供证明。
+        bool PublishedBaselineCrossName()
+        {
+            if(!original.EndsWith("_name",StringComparison.Ordinal)||!UsesFixedListCandidates(catalog))
+                return false;
+            using var definition=Definition(foreign);
+            var selected=FixedListPageId(foreign,definition.RootElement,null);
+            var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
+            if(!columns.Any(column=>column.ColumnName==original&&column.LogicalType=="string"))
+                return false;
+            var members=columns.Select(column=>column.ColumnName).ToArray();
+            var baselinePage=TargetFor(catalog,sourcePage,foreign,definition.RootElement,selected,original,
+                TargetPages(catalog,target),members,applyPageDetail:false).Page;
+            return baselinePage is not null&&CrossTableStorageColumns.PublishesPageField(catalog,target,baselinePage,original);
+        }
         bool PublishedBase(ColumnMetadata column)=>column.LogicalType=="string"
             ? GlobalPhysicalRelationValue.IsScalar(storage,target,column)||forStoredCache&&PublishedText(column)
             : PublishedTyped(column);
@@ -593,9 +609,9 @@ public static class ProjectScopedSingleRelationTarget
     /// <summary>下拉回退与原页面一致，同后台优先且不选择带父参数的候选页。</summary>
     private static (PageMetadata? Page,string Name) TargetFor(MetadataCatalog catalog,PageMetadata sourcePage,
         ColumnMetadata foreign,JsonElement definition,string selected,string name,PageMetadata[] pages,string[] members,
-        bool integerId=false,bool fixedList=false)
+        bool integerId=false,bool fixedList=false,bool applyPageDetail=true)
     {
-        using var overlay=PageDetail(catalog,sourcePage,foreign);
+        using var overlay=applyPageDetail?PageDetail(catalog,sourcePage,foreign):null;
         if(overlay is not null)
         {
             var pageId=foreign.ControlKind=="SelectPage"?Value(overlay.RootElement,"pageId"):"";

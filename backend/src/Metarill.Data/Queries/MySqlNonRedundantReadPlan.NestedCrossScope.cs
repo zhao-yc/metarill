@@ -1595,9 +1595,10 @@ public static partial class MySqlNonRedundantReadCompiler
                         if(proof.Page.Id!=binding.PageId||proof.Name.Id!=column.Id)
                             throw new InvalidOperationException("全局关系名称与同一发布页的可读列不一致。");
                     }
-                    // 非冗余字典的跨表简称须按原下拉的实际字典页重新验证。
-                    else if(scalar||baseline.LogicalType!="string"||
-                        foreign.ControlKind=="List"&&CrossTableStorageColumns.IsLogicalPathField(target,columns[target.Id].Values,column.ColumnName))
+                    // 名称覆盖涉及级联路径时，分别验证表级字典和本页字典。
+                    else if(scalar||baseline.LogicalType!="string"||foreign.ControlKind=="List"&&
+                        (CrossTableStorageColumns.IsLogicalPathField(target,columns[target.Id].Values,baseline.ColumnName)||
+                            CrossTableStorageColumns.IsLogicalPathField(target,columns[target.Id].Values,column.ColumnName)))
                     {
                         if(SingleSourcePage(owner!,table,foreign) is not {} sourcePage||
                             !(foreign.ControlKind=="List"

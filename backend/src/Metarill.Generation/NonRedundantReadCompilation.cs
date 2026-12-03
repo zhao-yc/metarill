@@ -387,7 +387,10 @@ internal static partial class NonRedundantReadCompilation
     /// <summary>涉及联接或标量的简称，重新加载时须核对本页真实的发布配置。</summary>
     private static bool RequiresBoundNamePage(GenerationModel model,RelationModel relation,ColumnModel display)=>
         !Physical(model,relation.Target,relation.NameColumn)||DerivedRelationNamesCompilation.IsTypedLabel(relation.NameColumn)||
-        DerivedRelationNamesCompilation.IsTypedLabel(display);
+        DerivedRelationNamesCompilation.IsTypedLabel(display)||
+        relation.SourceColumn.Source.ControlKind=="List"&&
+        CrossTableStorageColumns.IsLogicalPathField(relation.Target.Source,relation.Target.Columns.Select(column=>column.Source),
+            BaselineSingleName(relation.SourceColumn));
 
     /// <summary>显式标量名称本页显示为文本，原实体的名称类型仍取自表级定义。</summary>
     internal static IReadOnlySet<string> TextLabelOverrides(TableModel table,IReadOnlyList<NonRedundantSingleTargetScope> targets)=>
@@ -406,7 +409,7 @@ internal static partial class NonRedundantReadCompilation
             !(NameShape(name)||ListCrossName(name)||SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
             return null;
         var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
-        if(baseline is null||baseline==name||!NameShape(baseline)&&
+        if(baseline is null||baseline==name||!NameShape(baseline)&&!ListCrossName(baseline)&&
             !(SafeName(baseline)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,baseline)))
             return null;
         var automatic=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,baseline);
@@ -421,7 +424,7 @@ internal static partial class NonRedundantReadCompilation
         bool ListCrossName(ColumnModel column)=>source.Source.ControlKind=="List"&&!target.IsGlobal&&
             column.Type=="string?"&&SafeName(column)&&column.Source.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
             CrossTableStorageColumns.IsLogicalPathField(target.Source,target.Columns.Select(candidate=>candidate.Source),column.Source.ColumnName);
-        // 单选和全局下拉的逻辑文本由实际发布页证明；普通下拉的原文本名称是物理列。
+        // 原物理名称及单选、全局下拉的联接文本继续沿各自的发布约定。
         bool SafeName(ColumnModel column)=>!column.IsJsonArray&&
             column.Source.ControlKind!="FileLibrary"&&
             !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(column.Source.ColumnName);
