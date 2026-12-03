@@ -38,7 +38,8 @@ internal static class DerivedRelationNamesRenderer
             : storedGlobalCascade
             ? $"CompileGlobalStoredCascadeDictionary({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
             : logical
-            ? DerivedRelationNamesCompilation.LogicalPagePlanStart(model,relation.Target,relation.TargetPage,projection,exact)
+            ? DerivedRelationNamesCompilation.LogicalPagePlanStart(model,relation.Target,relation.TargetPage,projection,exact,
+                DerivedRelationNamesCompilation.CrossSelectionName(relation))
             : DerivedRelationNamesCompilation.UsesGlobalPlan(model, relation)
             ? $"CompileGlobalCandidate({Literal(relation.Target.Source.Id)},{Literal(relation.TargetPage.Source.Id)}"
             : DerivedRelationNamesCompilation.UsesPhysicalPlan(model, relation)
@@ -210,9 +211,10 @@ internal static class DerivedRelationNamesRenderer
         }
         else
         {
+            var crossDisplay = DerivedRelationNamesCompilation.CrossSelectionName(relation);
             _ = DerivedRelationNamesCompilation.CompileLogicalPage(model, relation.Target, relation.TargetPage,
-                outputs, dependencies, condition, targets, exact);
-            planStart = DerivedRelationNamesCompilation.LogicalPagePlanStart(model, relation.Target, relation.TargetPage, condition, exact);
+                outputs, dependencies, condition, targets, exact, crossDisplay);
+            planStart = DerivedRelationNamesCompilation.LogicalPagePlanStart(model, relation.Target, relation.TargetPage, condition, exact, crossDisplay);
             if (DerivedRelationNamesCompilation.EmbedsParentScope(relation))
                 additional = NonRedundantCrossTableCompilation.BindingArgument(exact.CrossPlans ?? [], "bindings") +
                     ",listFields:" + Columns(fields);

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Metarill.Core.Metadata;
 using Xunit;
@@ -8,6 +9,61 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class CrossTableDisplayTests
 {
+    /// <summary>原选择页从已开放级联读取自动名称，生成的业务代码可独立编译。</summary>
+    [Theory]
+    [InlineData("SelectPage", 0)]
+    [InlineData("SelectPage", 1)]
+    [InlineData("MultiSelectPage", 0)]
+    [InlineData("MultiSelectPage", 1)]
+    public async Task Original_selection_reads_published_implicit_cross_name(string kind, int targetStorage)
+    {
+        var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
+        var multiple = kind == "MultiSelectPage";
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = targetStorage;
+        catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(multiple ? 2 : 1);
+        catalog.ConfigTables.Add(new() { Id = "9", TableName = "cross_pick_consumer", IsRongyu = 0 });
+        catalog.ConfigPages.Add(new() { Id = "901", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id" });
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "91", ConfigTableId = "9", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+            new() { Id = "92", ConfigTableId = "9", ColumnName = "yz_project_id", LogicalType = "int64" },
+            new() { Id = "93", ConfigTableId = "9", ColumnName = multiple ? "target_ids" : "target_id",
+                LogicalType = multiple ? "string" : "int64", ControlKind = kind, LinkConfigTableId = "2",
+                ControlDetail = """{"pageId":"201","nameField":"country_name"}""" }
+        ]);
+        catalog.ConfigPageColumns.Add(new() { Id = "90193", ConfigPageId = "901", ConfigColumnId = "93", IsShow = 1, IsEdit = 1 });
+        foreach (var entry in catalog.ConfigTables.Cast<MetadataRecord>().Concat(catalog.ConfigColumns)
+                     .Concat(catalog.ConfigPages).Concat(catalog.ConfigPageColumns))
+            entry.YzProjectId = catalog.YzProjectId;
+        const string projectNamespace = "Example.CrossPick";
+        var model = GenerationModel.Create(catalog, projectNamespace);
+        var owner = model.Tables.Single(table => table.Source.Id == "9");
+        var page = Assert.Single(owner.Pages);
+        var source = owner.Columns.Single(column => column.Source.Id == "93");
+        var published = model.Tables.Single(table => table.Source.Id == "2").Pages.Single();
+        Assert.Contains(published.Readable, field => field.Source.ColumnName == "country_name");
+        Assert.DoesNotContain(catalog.ConfigColumns, field => field.ColumnName == "country_name");
+        if (multiple)
+        {
+            var selection = MultiSelectCompilation.Resolve(model, owner, page, source);
+            Assert.True(selection.Definition is not null, selection.Reason);
+            Assert.Equal("country_name", selection.Definition!.Name.Source.ColumnName);
+        }
+        else
+            Assert.Equal("country_name", NonRedundantSelectionCompilation.Resolve(model, owner, page, source).Name.Source.ColumnName);
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-cross-pick-compile");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), projectNamespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            Assert.NotNull(assembly.GetType(projectNamespace + ".Generated.VOs." + published.Name + "Vo")?.GetProperty("CountryName"));
+            var service = assembly.GetType(projectNamespace + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
+            RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>四种来源/父键真实生成编译，存储名称跳空白而不需要当前目标记录。</summary>
     [Theory]
     [InlineData("string","string")]

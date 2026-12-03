@@ -24,6 +24,14 @@ internal static class ConfigurationSelectionRules
         CancellationToken token) =>
         RequireUnreferencedPagesAsync(store, project, pageIds, ["SelectPage", "MultiSelectPage"], deleting: true, deletedTable, displayName: null, token);
 
+    /// <summary>选择页的跨表自动投影与显式显示列共用实际页面和覆盖的引用规则。</summary>
+    internal static Task RequireUnusedProjectedDisplayAsync(SqlRowStore store, long project, long pageId, int type,
+        IReadOnlySet<string> names, CancellationToken token) => type is 1 or 2
+        ? RequireUnreferencedPagesAsync(store, project, [pageId], [type == 1 ? "SelectPage" : "MultiSelectPage"],
+            deleting: false, deletedTable: null, displayName: null, token,
+            queryReference: definition => names.Contains(definition.NameField) ? $"该选择页的显示字段 {definition.NameField}" : null)
+        : Task.CompletedTask;
+
     /// <summary>合并实际提交标志，普通保存和字段工作台共用目标页可读判定。</summary>
     internal static bool PublishesDisplay(IReadOnlyDictionary<string, object?> original,
         IReadOnlyDictionary<string, object?>? patch = null)
@@ -293,14 +301,17 @@ internal static class ConfigurationSelectionRules
     }
 
     /// <summary>主键由目标页隐式返回。其它字段须有同项目活动映射并参与列表或详情投影。</summary>
-    private static Task RequireProjectedDisplayFieldAsync(SqlRowStore store, long project, TableMetadata table,
+    private static async Task RequireProjectedDisplayFieldAsync(SqlRowStore store, long project, TableMetadata table,
         long pageId, ColumnMetadata display, ColumnMetadata[] columns, CancellationToken token)
     {
         var error = "选择页目标页面未开放读取显示字段：" + display.ColumnName;
         if (display.IsVirtualColumn != 0 || table.IsRongyu == 0 && display.ControlKind is ("Title" or "Tab") &&
             MetadataStoragePolicy.Compile(table, columns).Kind(display) == MetadataFieldStorage.Layout)
             throw new BusinessRuleException(error);
-        return RequirePageDisplayProjectionAsync(store, project, pageId, display, error, token);
+        if (display.ColumnName != "id" &&
+            await ConfigurationCascadeRules.PublishesCrossTableFieldAsync(store, project, pageId, table, columns, display.ColumnName, token))
+            return;
+        await RequirePageDisplayProjectionAsync(store, project, pageId, display, error, token);
     }
 
     /// <summary>单选和下拉共用目标页的可见字段查询，主键由生成页面直接开放。</summary>

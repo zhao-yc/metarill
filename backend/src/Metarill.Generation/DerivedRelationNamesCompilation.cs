@@ -51,7 +51,15 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>普通候选的逻辑条件来自发布页、父级或原控件查询。</summary>
     internal static bool UsesLogicalPage(RelationModel relation)=>
         EmbedsParentScope(relation)&&!UsesStoredGlobalParentPlan(relation)||FixedPageConditionCompilation.HasLogicalFields(relation.TargetPage)||
-        relation.Conditions?.HasLogicalFields==true||UsesSelfTreeExact(relation);
+        relation.Conditions?.HasLogicalFields==true||UsesSelfTreeExact(relation)||CrossSelectionName(relation) is not null;
+
+    /// <summary>非冗余项目字典的跨表单选名称，即使不参与筛选，也需要实际发布页的逻辑绑定。</summary>
+    internal static string? CrossSelectionName(RelationModel relation) =>
+        relation.SourceColumn.Source.ControlKind == "SelectPage" ? CrossName(relation.Target, relation.NameColumn) : null;
+
+    private static string? CrossName(TableModel target, ColumnModel name) =>
+        !target.IsGlobal && CrossTableStorageColumns.IsLogicalPathField(target.Source,
+            target.Columns.Select(column => column.Source), name.Source.ColumnName) ? name.Source.ColumnName : null;
 
     /// <summary>全局非冗余目标及冗余单选的账号范围来自实际发布页，生成目录须保留该页范围。</summary>
     internal static bool HasGlobalAccountScope(TableModel target,PageModel page)=>
@@ -68,7 +76,7 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>在生成时证明目标页所有逻辑成员，同时保留来源身份和实际父范围。</summary>
     internal static NonRedundantReadPlan CompileLogicalPage(GenerationModel model,TableModel target,PageModel page,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,RelationConditionModel? additional=null,
-        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,ExactDataManageModel? exact=null)
+        IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,ExactDataManageModel? exact=null,string? crossDisplay=null)
     {
         var logicalParent=EmbedsParentScope(target,SingleParent(model,target,page));
         if(ExactDataManageCompilation.Declared(page)&&(exact is null||target.IsGlobal)||
@@ -82,13 +90,13 @@ internal static class DerivedRelationNamesCompilation
             return additional is {HasLogicalFields:true}
                 ?NonRedundantReads.CompileGlobalListCandidate(model.Catalog,target.Source.Id,page.Source.Id,additional.Syntax.Fields,outputs,dependencies,singleTargets)
                 :NonRedundantReads.CompileCrossPageCandidate(model.Catalog,target.Source.Id,page.Source.Id,outputs,dependencies,null,singleTargets);
-        var (fields,cross,tree)=LogicalMembership(page,additional,exact);
+        var (fields,cross,tree)=LogicalMembership(page,additional,exact,crossDisplay);
         return NonRedundantReads.CompilePageMembership(model.Catalog,target.Source,page.Source,fields,cross,tree,outputs,dependencies,singleTargets);
     }
 
     /// <summary>生成查询复用发布时核验的字段集合，调用方仅绑定身份和业务参数。</summary>
     internal static string LogicalPagePlanStart(GenerationModel model,TableModel target,PageModel page,
-        RelationConditionModel? additional=null,ExactDataManageModel? exact=null)
+        RelationConditionModel? additional=null,ExactDataManageModel? exact=null,string? crossDisplay=null)
     {
         var targetIds=JsonSerializer.Serialize(target.Source.Id)+","+JsonSerializer.Serialize(page.Source.Id);
         string Fields(IEnumerable<string> names)=>"new string[]{"+string.Join(",",names.Select(name=>JsonSerializer.Serialize(name)))+"}";
@@ -97,18 +105,19 @@ internal static class DerivedRelationNamesCompilation
         if(target.IsGlobal||logicalParent)return additional is {HasLogicalFields:true}
             ?"CompileGlobalListCandidate("+targetIds+","+Fields(additional.Syntax.Fields)
             :"CompileCrossPageCandidate("+targetIds;
-        var (fields,cross,tree)=LogicalMembership(page,additional,exact);
+        var (fields,cross,tree)=LogicalMembership(page,additional,exact,crossDisplay);
         return "CompileRelationMembership("+string.Join(",",targetIds,
             Fields(fields),Fields(cross.Order(StringComparer.Ordinal)),Fields(tree.Order(StringComparer.Ordinal)));
     }
 
     /// <summary>固定条件及精确权限共用真实发布路径。权限字段只扩充依赖，授权值仍由当前账号提供。</summary>
     private static (IReadOnlyList<string> Fields,IReadOnlySet<string> Cross,IReadOnlySet<string> Tree) LogicalMembership(
-        PageModel page,RelationConditionModel? additional,ExactDataManageModel? exact)
+        PageModel page,RelationConditionModel? additional,ExactDataManageModel? exact,string? crossDisplay)
     {
         var cross = (page.Condition?.CrossFields ?? Enumerable.Empty<string>())
             .Concat(additional?.CrossFields ?? Enumerable.Empty<string>()).ToHashSet(StringComparer.Ordinal);
         if (exact?.CrossPlans is not null) cross.Add(exact.Column.Source.ColumnName);
+        if (crossDisplay is not null) cross.Add(crossDisplay);
         var tree = (page.Condition?.SelfTreeFields ?? Enumerable.Empty<string>())
             .Concat(additional?.SelfTreeFields ?? Enumerable.Empty<string>()).ToHashSet(StringComparer.Ordinal);
         if (exact is {SelfTree:true}) tree.Add(exact.Column.Source.ColumnName);
@@ -251,12 +260,13 @@ internal static class DerivedRelationNamesCompilation
         var outputs=new[]{name.Source.ColumnName};
         var exact=ExactDataManageCompilation.Resolve(model,target,page);
         var targets=PublishedNameTargets(model,target,page,name);
+        var crossDisplay=CrossName(target,name);
         var plan=globalExact
             ?NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,target.Source.Id,page.Source.Id,
                 outputs,[exact!.Column.Source.ColumnName],
                 NonRedundantReadCompilation.MergeProjectTargets(targets.Concat(exact.SingleTargets)))
-            :EmbedsParentScope(target,fixedParent)||FixedPageConditionCompilation.HasLogicalFields(page)||exact?.SelfTree==true
-            ?CompileLogicalPage(model,target,page,outputs,outputs,singleTargets:targets,exact:exact)
+            :EmbedsParentScope(target,fixedParent)||FixedPageConditionCompilation.HasLogicalFields(page)||exact?.SelfTree==true||crossDisplay is not null
+            ?CompileLogicalPage(model,target,page,outputs,outputs,singleTargets:targets,exact:exact,crossDisplay:crossDisplay)
             :globalProject||HasGlobalAccountScope(target,page)||NonRedundantReadCompilation.GlobalSingleParentPage(target,page)
                 ?NonRedundantReads.CompileGlobalCandidate(model.Catalog,target.Source.Id,page.Source.Id,outputs,[],targets)
                 :target.IsGlobal?NonRedundantReads.CompileProjectRelation(model.Catalog,target.Source.Id,outputs,[],targets)
@@ -340,7 +350,8 @@ internal static class DerivedRelationNamesCompilation
             ? NonRedundantReads.CompileGlobalStoredCascadeDictionary(model.Catalog,target.Source.Id,relation.TargetPage.Source.Id,
                 outputs,dependencies,projectTargets)
             : UsesLogicalPage(relation)
-            ? CompileLogicalPage(model,target,relation.TargetPage,outputs,dependencies,ProjectionCondition(relation),projectTargets,exact)
+            ? CompileLogicalPage(model,target,relation.TargetPage,outputs,dependencies,ProjectionCondition(relation),projectTargets,exact,
+                CrossSelectionName(relation))
             : exact is not null && (exact.CrossPlans is not null || exact.SingleTargets.Count > 0)
             ? NonRedundantReadCompilation.CompilePage(model, target, outputs, dependencies,
                 NonRedundantCrossTableCompilation.Bindings(exact.CrossPlans ?? []), projectTargets, [])

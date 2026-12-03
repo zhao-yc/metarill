@@ -2450,6 +2450,89 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>原选择控件沿实际字典页保存自动显示名，并保护已使用的发布映射。</summary>
+    [Theory]
+    [InlineData(1, 0, "table")]
+    [InlineData(1, 1, "mcp")]
+    [InlineData(2, 0, "page")]
+    [InlineData(2, 1, "batch")]
+    public async Task Selection_saves_only_published_implicit_cross_name(int pageType, int storage, string entry)
+    {
+        using var f = new Fixture();
+        AddCandidateCascadeDictionary(f, pageType, storage, crossTable: true);
+        f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("type", pageType), ("yz_admin_type_id", 90L)));
+        AddSelectionProjection(f, 76, 37, 62);
+        var multiple = pageType == 2;
+        var kind = multiple ? "MultiSelectPage" : "SelectPage";
+        var name = multiple ? "department_ids" : "department_id";
+        var physical = multiple ? "nvarchar" : "bigint";
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = kind;
+        source["column_name"] = name;
+        source["logical_type"] = multiple ? "string" : "int64";
+        source["column_type"] = physical;
+        source["link_config_table_id"] = 11L;
+        source["control_detail"] = Detail("32", "name");
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        string Detail(string page, string display) => JsonSerializer.Serialize(new { tableId = "11", pageId = page, nameField = display });
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var wrongPage = Detail("37", "office_name");
+        var actualPage = Detail("32", "office_name");
+        var before = f.Snapshot();
+        if (entry == "batch")
+        {
+            var wrong = Request(wrongPage);
+            var rejected = await workbench.PreviewBatchColumnsAsync(wrong);
+            Assert.False(rejected.Valid);
+            Assert.Contains("未开放读取显示字段", Assert.Single(rejected.Rows[0].Errors).Message);
+            await Assert.ThrowsAsync<BatchColumnValidationException>(() => workbench.SaveBatchColumnsAsync(wrong));
+            Assert.Equal(before, f.Snapshot());
+            var valid = Request(actualPage);
+            var preview = await workbench.PreviewBatchColumnsAsync(valid);
+            Assert.True(preview.Valid, string.Join("，", preview.Rows.SelectMany(row => row.Errors).Select(error => error.Message)));
+            await workbench.SaveBatchColumnsAsync(valid);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(wrongPage));
+            Assert.Contains("未开放读取显示字段", failure.Message);
+            Assert.Equal(before, f.Snapshot());
+            await Save(actualPage);
+            var row = f.Get(entry == "page" ? "config_page_column" : "config_column", entry == "page" ? 40L : 20L);
+            Assert.Equal(actualPage, SqlRowStore.Text(row, "control_detail"));
+        }
+        Assert.Empty(await f.Store.ReadAsync("config_column", Row(("config_table_id", 11L), ("column_name", "office_name"))));
+        var page = await workbench.PageFieldsAsync("32");
+        var patch = JsonSerializer.SerializeToElement(new[] { new { id = "75", isInGrid = 0 } });
+        var beforeHide = f.Snapshot();
+        var inUse = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(patch, page.Revision));
+        Assert.Contains("显示字段 office_name", inUse.Message);
+        Assert.Equal(beforeHide, f.Snapshot());
+
+        JsonElement Request(string detail) => JsonSerializer.SerializeToElement(new { config_table_id = "10",
+            content = JsonSerializer.Serialize(new[] { new { name = "选择部门", columnName = "chosen_" + name, columnType = physical,
+                columnLength = multiple ? "500" : "", controlKind = kind, controlDetail = JsonSerializer.Deserialize<JsonElement>(detail) } }) });
+
+        async Task Save(string detail)
+        {
+            if (entry == "mcp")
+            {
+                await McpColumnWriter(f).UpdateAsync("20", JsonSerializer.SerializeToElement(new { controlDetail = detail }), null, default);
+                return;
+            }
+            var table = entry == "page" ? "config_page_column" : "config_column";
+            var id = entry == "page" ? 40L : 20L;
+            await f.Session.InTransactionAsync(async () =>
+            {
+                var patch = Row(("control_detail", detail));
+                Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+                await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+                return true;
+            });
+        }
+    }
+
     /// <summary>给候选页登记可发布的自树或跨表级联与真实页面字段。</summary>
     private static void AddCandidateCascadeDictionary(Fixture f, int pageType, int redundant, bool crossTable, bool textKey = false)
     {

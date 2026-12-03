@@ -128,7 +128,7 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                 }
                 if (!wasVisible && willBeVisible) publishing.Add(column);
             }
-            await ConfigurationListRules.RequireRetainedCrossTablePageDisplayAsync(store, SqlRowStore.Id(scope.Project),
+            await ConfigurationCascadeRules.RequireRetainedCrossTablePageDisplayAsync(store, SqlRowStore.Id(scope.Project),
                 pageId, hiding, publishing, cancellationToken);
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, SqlRowStore.Id(scope.Project), pageId,
                 publishing, cancellationToken, hiding);
