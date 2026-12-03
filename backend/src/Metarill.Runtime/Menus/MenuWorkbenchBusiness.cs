@@ -1,6 +1,5 @@
 using Metarill.Core.Contracts;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
@@ -39,8 +38,11 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
         Validate(catalog);
         var menus=catalog.ConfigMenus.Where(m=>m.YzAdminTypeId==admin).ToArray();
         object[] Build(string? parent,string? root)=>(menus.Where(m=>string.IsNullOrEmpty(m.ParentMenuId)?parent is null:m.ParentMenuId==parent).OrderBy(m=>m.SortNo).ThenBy(m=>m.Id,StringComparer.Ordinal).Select(m=>(object)new
-        {m.Id,parentId=m.ParentMenuId,firstMenuId=root??m.Id,m.Kind,m.Name,m.SortNo,icon=m.IconName,hidden=m.IsHidden==1,targetPageId=m.ConfigPageId??m.ConfigCustomPageId??"",showCount=m.IsShowCount==1,m.VisibleScheme,children=Build(m.Id,root??m.Id)})).ToArray();
-        return new {projectId,adminTypeId=admin,adminTypes=catalog.YzAdminTypes,revision=Revision(catalog),isV8=true,canWrite=true,capabilities=new{first=new{create=true,update=true,delete=true},second=new{create=true,update=true,delete=true}},tree=Build(null,null),targets=catalog.ConfigPages.Where(p=>p.YzAdminTypeId==admin).Select(p=>(object)new{id=p.Id,kind="GENERATED_PAGE",name=p.Name,route=Route(catalog,p),showCountSupported=true}).Concat(catalog.ConfigCustomPages.Where(p=>p.YzAdminTypeId==admin).Select(p=>(object)new{id=p.Id,kind="CUSTOM_PAGE",name=p.Name,route=CustomRoute(p),showCountSupported=false}))};
+        {m.Id,parentId=m.ParentMenuId,firstMenuId=root??m.Id,m.Kind,m.Name,m.SortNo,icon=m.IconName,hidden=m.IsHidden==1,targetPageId=m.ConfigPageId??m.ConfigCustomPageId??"",showCount=m.IsShowCount==1&&SupportsCount(catalog,m),m.VisibleScheme,children=Build(m.Id,root??m.Id)})).ToArray();
+        var targets = catalog.ConfigPages.Where(page=>page.YzAdminTypeId==admin).Select(page=>GeneratedTarget(catalog,page))
+            .Concat(catalog.ConfigCustomPages.Where(page=>page.YzAdminTypeId==admin)
+                .Select(page=>(object)new{id=page.Id,kind="CUSTOM_PAGE",name=page.Name,route=CustomRoute(page),showCountSupported=false}));
+        return new {projectId,adminTypeId=admin,adminTypes=catalog.YzAdminTypes,revision=Revision(catalog),isV8=true,canWrite=true,capabilities=new{first=new{create=true,update=true,delete=true},second=new{create=true,update=true,delete=true}},tree=Build(null,null),targets};
     }
     public Task<object> SaveAsync(MenuSaveRequest request,bool deleting=false,CancellationToken cancellationToken=default)
     {
@@ -120,6 +122,10 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
             || (!string.IsNullOrEmpty(node.ConfigCustomPageId) && node.ConfigCustomPageId != current?.ConfigCustomPageId
                 && catalog.ConfigMenus.Any(menu => menu.ConfigCustomPageId == node.ConfigCustomPageId)))
             throw MenuRule("该页面已有菜单入口，请编辑现有菜单", changedOnly);
+        // 历史标志仅在有效目标时进入快照。新入口、改绑或新开启角标须有实际计数端点。
+        if (node.IsShowCount == 1 && (current is not { IsShowCount: 1 } || current.ConfigPageId != node.ConfigPageId || current.Kind != node.Kind)
+            && !SupportsCount(catalog, node))
+            throw MenuRule("该页面不支持菜单角标。", changedOnly);
         catalog.ConfigMenus.RemoveAll(menu => menu.Id == node.Id);
         catalog.ConfigMenus.Add(node);
         try { Validate(catalog); }
@@ -179,16 +185,30 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
             .Where(menu => menu.YzAdminTypeId == identity.PrincipalAdminTypeId && menu.IsHidden != 1)
             .ToArray();
         object[] Build(string? parent)=>menus.Where(m=>string.IsNullOrEmpty(m.ParentMenuId)?parent is null:m.ParentMenuId==parent).OrderBy(m=>m.SortNo).ThenBy(m=>m.Id,StringComparer.Ordinal).Where(m=>identity.Actor.IsAdministrator||m.Kind=="DIRECTORY"||identity.MenuIds.Contains(m.Id)).Select(m=>(object)new
-        {id=m.Id,menu_id=m.Id,m.Name,text=m.Name,icon=m.IconName,projectId=m.YzProjectId,adminTypeId=m.YzAdminTypeId,nodeType=m.Kind,isShowCount=m.IsShowCount,target=Target(catalog,m),children=Build(m.Id)}).ToArray();
+        {id=m.Id,menu_id=m.Id,m.Name,text=m.Name,icon=m.IconName,projectId=m.YzProjectId,adminTypeId=m.YzAdminTypeId,nodeType=m.Kind,isShowCount=m.IsShowCount==1&&SupportsCount(catalog,m)?1:0,target=Target(catalog,m),children=Build(m.Id)}).ToArray();
         return Build(null);
     }
+
+    /// <summary>候选能力和路由与实际导航一致，功能页只有详情入口。</summary>
+    private static object GeneratedTarget(MetadataCatalog catalog, PageMetadata page)
+    {
+        var table = catalog.ConfigTables.Single(table => table.Id == page.ConfigTableId);
+        return new { id = page.Id, kind = "GENERATED_PAGE", name = page.Name, route = Route(table, page.Id), showCountSupported = SupportsCount(table) };
+    }
+
+    private static bool SupportsCount(MetadataCatalog catalog, MenuMetadata menu) =>
+        menu.Kind == "GENERATED_PAGE" && catalog.ConfigPages.FirstOrDefault(page => page.Id == menu.ConfigPageId) is { } page &&
+        catalog.ConfigTables.FirstOrDefault(table => table.Id == page.ConfigTableId) is { } table && SupportsCount(table);
+
+    private static bool SupportsCount(TableMetadata table) => table.IsFunctionTable != 1;
+
     /// <summary>只把当前目录中登记的页面映射为内部前端路由，自定义页不携带计数接口。</summary>
     private static object? Target(MetadataCatalog catalog,MenuMetadata menu)
     {
         if(menu.ConfigPageId is{} id&&catalog.ConfigPages.FirstOrDefault(p=>p.Id==id)is{} page)
         {
             var table=catalog.ConfigTables.Single(t=>t.Id==page.ConfigTableId);
-            return new{route=Route(catalog,page),tableName=table.TableName,pageId=page.Id,tableId=page.ConfigTableId,countEndpoint=table.IsFunctionTable==1?null:"/admin/auto/"+table.TableName+"/"+page.Id+"/count"};
+            return new{route=Route(table,page.Id),tableName=table.TableName,pageId=page.Id,tableId=page.ConfigTableId,countEndpoint=SupportsCount(table)?"/admin/auto/"+table.TableName+"/"+page.Id+"/count":null};
         }
         if(menu.ConfigCustomPageId is{} custom&&catalog.ConfigCustomPages.FirstOrDefault(p=>p.Id==custom)is{} target)return new{route=CustomRoute(target),pageId=target.Id};
         return null;
@@ -201,12 +221,27 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
     }
     private bool CanRead(string pageId){try{authorization.RequirePagePermission(pageId,"list");return true;}catch(UnauthorizedAccessException){return false;}}
     /// <summary>功能表的原菜单直达详情，无业务记录列表。</summary>
-    public static string Route(MetadataCatalog catalog,PageMetadata page)
+    public static string Route(MetadataCatalog catalog,PageMetadata page) =>
+        Route(catalog.ConfigTables.Single(table=>table.Id==page.ConfigTableId), page.Id);
+
+    private static string Route(TableMetadata table, string pageId) =>
+        "/pages/yzp/"+table.TableName+(table.IsFunctionTable==1?"-detail-":"-list-")+pageId;
+
+    /// <summary>版本覆盖当前菜单和候选目标依赖，表名、路由及能力的变化要求重新读取工作台。</summary>
+    public static string Revision(MetadataCatalog catalog)
     {
-        var table=catalog.ConfigTables.Single(t=>t.Id==page.ConfigTableId);
-        return "/pages/yzp/"+table.TableName+(table.IsFunctionTable==1?"-detail-":"-list-")+page.Id;
+        var tables = catalog.ConfigPages.Select(page => page.ConfigTableId).ToHashSet(StringComparer.Ordinal);
+        var source = new
+        {
+            menus = catalog.ConfigMenus.OrderBy(menu => menu.Id, StringComparer.Ordinal),
+            pages = catalog.ConfigPages.OrderBy(page => page.Id, StringComparer.Ordinal),
+            generatedTargets = catalog.ConfigTables.Where(table => tables.Contains(table.Id)).OrderBy(table => table.Id, StringComparer.Ordinal)
+                .Select(table => new { table.Id, table.TableName, table.IsFunctionTable }),
+            customTargets = catalog.ConfigCustomPages.OrderBy(page => page.Id, StringComparer.Ordinal)
+                .Select(page => new { page.Id, page.YzAdminTypeId, page.Name, route = page.PagePath.TrimStart('/') })
+        };
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(source, JsonDefaults.Options))).ToLowerInvariant();
     }
-    public static string Revision(MetadataCatalog catalog)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{menus=catalog.ConfigMenus.OrderBy(m=>m.Id,StringComparer.Ordinal),pages=catalog.ConfigPages.OrderBy(p=>p.Id,StringComparer.Ordinal)},JsonDefaults.Options)))).ToLowerInvariant();
     public static void Validate(MetadataCatalog catalog)
     {
         if(catalog.ConfigMenus.Count>5000)throw new InvalidOperationException("菜单数量超过服务端上限。");

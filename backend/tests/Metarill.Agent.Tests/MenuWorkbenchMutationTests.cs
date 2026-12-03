@@ -12,6 +12,80 @@ public sealed class MenuWorkbenchMutationTests
 {
     private const long Root = 4810, Menu = 4811, CurrentPage = 4812, NextPage = 4813, Table = 4814;
 
+    /// <summary>用户按实际目标选菜单，页面路由和能力改变时须重读快照后保存。</summary>
+    [Theory]
+    [InlineData("config_custom_page", "page_path", "pages/custom/renamed")]
+    [InlineData("config_custom_page", "name", "改名后的自定义页")]
+    [InlineData("config_table", "table_name", "renamed_menu_record")]
+    [InlineData("config_table", "is_function_table", 1)]
+    public async Task Menu_snapshot_revision_follows_the_target_catalog(string table, string field, object updated)
+    {
+        using var f = new PrincipalRealmFixture();
+        var (business, request) = await Setup(f);
+        const long custom = 4815;
+        f.Add("config_custom_page", ("id", custom), ("yz_project_id", long.Parse(f.PlatformProject)),
+            ("yz_admin_type_id", long.Parse(f.PlatformAdmin)), ("name", "原自定义页"), ("page_path", "pages/custom/original"));
+        request.Revision = Revision(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin));
+        request.Name = "保存的菜单名";
+        f.Row(table, table == "config_table" ? Table : custom)[field] = updated;
+        f.Provider.Commands.Clear();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => business.SaveAsync(request));
+        Assert.Contains("YZP_CONFLICT", error.Message);
+        Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("UPDATE `config_menu`", StringComparison.Ordinal));
+        Assert.Equal("原菜单", f.Row("config_menu", Menu)["name"]);
+        var refreshed = Revision(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin));
+        Assert.NotEqual(request.Revision, refreshed);
+        request.Revision = refreshed;
+        await business.SaveAsync(request);
+        Assert.Equal(request.Name, f.Row("config_menu", Menu)["name"]);
+    }
+
+    /// <summary>功能表菜单直达原详情；Web 和 MCP 都依据真实表类型校验数量角标。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Menu_function_page_opens_detail_and_rejects_new_count_flags(bool mcp)
+    {
+        using var f = new PrincipalRealmFixture();
+        var (business, request) = await Setup(f);
+        f.Row("config_table", Table)["is_function_table"] = 1;
+        f.Row("config_menu", Menu)["is_show_count"] = 1;
+        var snapshot = JsonSerializer.SerializeToElement(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin), JsonDefaults.Options);
+        var option = Assert.Single(snapshot.GetProperty("targets").EnumerateArray(), item => item.GetProperty("id").GetString() == NextPage.ToString());
+        Assert.Equal("/pages/yzp/sample_menu_record-detail-4813", option.GetProperty("route").GetString());
+        Assert.False(option.GetProperty("showCountSupported").GetBoolean());
+        var root = Assert.Single(snapshot.GetProperty("tree").EnumerateArray());
+        Assert.False(Assert.Single(root.GetProperty("children").EnumerateArray()).GetProperty("showCount").GetBoolean());
+        Assert.Equal(1, f.Row("config_menu", Menu)["is_show_count"]);
+        var navigation = JsonSerializer.SerializeToElement(await business.NavigationAsync(), JsonDefaults.Options);
+        var current = Assert.Single(Assert.Single(navigation.EnumerateArray()).GetProperty("children").EnumerateArray());
+        Assert.Equal(0, current.GetProperty("isShowCount").GetInt32());
+        var target = current.GetProperty("target");
+        Assert.Equal("/pages/yzp/sample_menu_record-detail-4812", target.GetProperty("route").GetString());
+        Assert.True(!target.TryGetProperty("countEndpoint", out var endpoint) || endpoint.ValueKind == JsonValueKind.Null);
+
+        request.Id = "";
+        request.Revision = snapshot.GetProperty("revision").GetString()!;
+        request.TargetPageId = NextPage.ToString();
+        request.ShowCount = true;
+        async Task Save()
+        {
+            if (mcp) await business.SaveForMcpAsync(null, first: false,
+                new(FirstMenuId: Root.ToString(), ConfigPageId: request.TargetPageId, Name: request.Name, ShowCount: request.ShowCount), CancellationToken.None);
+            else await business.SaveAsync(request);
+        }
+
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(Save);
+        Assert.Contains("不支持菜单角标", error.Message);
+        Assert.DoesNotContain(f.Provider.Rows["config_menu"], row => Equals(row.GetValueOrDefault("config_page_id"), NextPage));
+
+        request.ShowCount = false;
+        await Save();
+        var created = Assert.Single(f.Provider.Rows["config_menu"], row => Equals(row.GetValueOrDefault("config_page_id"), NextPage));
+        Assert.Equal(0, created["is_show_count"]);
+    }
+
     /// <summary>原 Web 和 MCP 都保护仍有导航授权的入口。独立页面授权允许保留，移除导航授权后可以重试。</summary>
     [Theory]
     [InlineData(true, false)]
