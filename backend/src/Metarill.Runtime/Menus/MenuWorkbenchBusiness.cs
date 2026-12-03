@@ -98,9 +98,10 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
     {
         if (current is null) throw MenuRule("菜单不存在。", mcp);
         if (catalog.ConfigMenus.Any(node => node.ParentMenuId == current.Id)) throw MenuRule("请先处理子菜单。", mcp);
+        await RequireUnreferencedAsync(current, mcp, token);
         var count = await store.UpdateAsync("config_menu", long.Parse(current.Id),
             new Dictionary<string, object?> { ["delete_no"] = BusinessCalendar.Now, ["update_manager_id"] = actor.AccountId }, token);
-        if (count != 1 && mcp) throw new BusinessRuleException("菜单未删除，请重新读取。");
+        if (count != 1) throw MenuRule("菜单未删除，请重新读取。", mcp);
     }
 
     /// <summary>统一树校验和物理写入。原 MCP 补丁仅写实际变化的列，并继续沿用原菜单 ID。</summary>
@@ -124,16 +125,17 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
         try { Validate(catalog); }
         catch (InvalidOperationException error) when (changedOnly) { throw new BusinessRuleException(error.Message); }
         var values = MenuValues(node);
-        if (changedOnly)
+        if (changedOnly) values["navigate_url"] = node.NavigateUrl;
+        if (current is not null)
         {
-            values["navigate_url"] = node.NavigateUrl;
-            if (current is not null)
-            {
-                var previous = MenuValues(current);
-                previous["navigate_url"] = current.NavigateUrl;
-                values = values.Where(pair => !Equals(pair.Value, previous[pair.Key])).ToDictionary();
-                if (values.Count == 0) return;
-            }
+            var previous = MenuValues(current);
+            if (changedOnly) previous["navigate_url"] = current.NavigateUrl;
+            var changes = values.Where(pair => !Equals(pair.Value, previous[pair.Key])).ToDictionary();
+            if (changes.Count == 0) return;
+            // 只有实际入口目标变化才复核授权，移动、改名和排序仍保留原菜单 ID 与授权关系。
+            if (changes.ContainsKey("kind") || changes.ContainsKey("config_page_id") || changes.ContainsKey("config_custom_page_id"))
+                await RequireUnreferencedAsync(current, changedOnly, token);
+            if (changedOnly) values = changes;
         }
         values["update_time"] = BusinessCalendar.Now;
         values["update_manager_id"] = actor.AccountId;
@@ -143,8 +145,16 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
             values["insert_manager_id"] = actor.AccountId;
             await store.InsertAsync("config_menu", values, token);
         }
-        else if (await store.UpdateAsync("config_menu", long.Parse(node.Id), values, token) != 1 && changedOnly)
-            throw new BusinessRuleException("菜单未更新，请重新读取。");
+        else if (await store.UpdateAsync("config_menu", long.Parse(node.Id), values, token) != 1)
+            throw MenuRule("菜单未更新，请重新读取。", changedOnly);
+    }
+
+    /// <summary>在项目事务内核对有效菜单授权。独立页面权限不引用菜单，仍保留原授权形态。</summary>
+    private async Task RequireUnreferencedAsync(MenuMetadata menu, bool mcp, CancellationToken token)
+    {
+        var references = await store.ReadProjectedForUpdateAsync("yz_role_permission", ["id"],
+            new Dictionary<string, object?> { ["config_menu_id"] = ParseMenuId(menu.Id) }, token);
+        if (references.Count != 0) throw MenuRule("菜单仍有角色授权，请先处理引用。", mcp);
     }
 
     private static InvalidOperationException MenuRule(string message, bool mcp) =>

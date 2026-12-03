@@ -78,9 +78,7 @@ public sealed partial class MenuWorkbenchBusiness
         {
             if (current.Kind != "DIRECTORY" || catalog.ConfigMenus.Any(child => child.ParentMenuId == current.Id))
                 throw new BusinessRuleException("只有空目录可以更换所属后台。");
-            var references = await store.ReadProjectedForUpdateAsync("yz_role_permission", ["id"],
-                new Dictionary<string, object?> { ["config_menu_id"] = ParseMenuId(current.Id) }, token);
-            if (references.Count != 0) throw new BusinessRuleException("菜单仍有角色授权，请先处理引用。");
+            await RequireUnreferencedAsync(current, mcp: true, token);
         }
         node.YzAdminTypeId = target;
     }
