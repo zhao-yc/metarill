@@ -39,10 +39,10 @@ public static partial class MySqlNonRedundantReadCompiler
             =>!joinedLabel?owner+":"+source:owner+":"+source+":joined-label:"+cacheOwner?.Alias;
 
         /// <summary>逻辑祖先可能没有关联表字段，直接联接只认本页已绑定的层位与目标表。</summary>
-        private TableMetadata? PublishedRootCrossTarget(ColumnMetadata relation,string? ownerAlias)
+        private (TableMetadata Table,PageMetadata Page)? PublishedRootCrossTarget(ColumnMetadata relation,string? ownerAlias)
         {
             if(ownerAlias!=rootAlias||matching||root.IsRongyu!=0||relation.ConfigTableId!=root.Id)return null;
-            TableMetadata? target=null;
+            (TableMetadata Table,PageMetadata Page)? target=null;
             foreach(var binding in crossTables.Values)
             {
                 var control=columns[root.Id].Values.Single(column=>column.Id==binding.SourceColumnId);
@@ -51,14 +51,22 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     var level=levels[index];
                     if(relation.ColumnName!=level.Prefix+"_id")continue;
-                    if(levels.Count!=binding.Levels.Count||PageTarget(binding.Levels[index].PageId) is not{} candidate||
-                        candidate.TableName!=level.Table||target is not null&&candidate.Id!=target.Id)
+                    if(levels.Count!=binding.Levels.Count||
+                        catalog.ConfigPages.SingleOrDefault(page=>page.Id==binding.Levels[index].PageId) is not{} selected||
+                        !tables.TryGetValue(selected.ConfigTableId,out var candidate)||candidate.TableName!=level.Table||
+                        target is{} previous&&selected.Id!=previous.Page.Id)
                         throw new InvalidOperationException("级联联接字段没有唯一的实际发布目标表。");
-                    target=candidate;
+                    target=(candidate,selected);
                 }
             }
             return target;
         }
+
+        /// <summary>通过级联键读取当前层实际公开的普通列或已存联接，沿用目标列原类型。</summary>
+        private bool IsPublishedCrossScalar(TableMetadata target,PageMetadata page,ColumnMetadata value,ColumnMetadata output)=>
+            IsOrdinaryJoinedScalar(storage[target.Id],target,value,output)||
+            value.LogicalType==output.LogicalType&&!ExactDataManageValues.IsSensitiveField(output.ColumnName)&&
+            CrossTableStorageColumns.IsPublishedStoredProjection(catalog,target,storage[target.Id],page,value);
 
         /// <summary>全局业务页可从本页已绑定的稀疏层级续接同类型物理字段，实际层级键由读取计划再次核对。</summary>
         private bool IsPublishedGlobalCrossJoin(ColumnMetadata output)
@@ -67,11 +75,10 @@ public static partial class MySqlNonRedundantReadCompiler
             var path=Text(output,"columnFullName").Split('.');
             if(path.Length!=2||path.Any(segment=>!MetadataValidation.IsIdentifier(segment))||
                 JoinForeign(root,path[0]) is not {} key||!key.ColumnName.EndsWith("_id",StringComparison.Ordinal)||
-                !columns[root.Id].Values.Any(control=>crossTables.ContainsKey(control.Id)&&
-                    CrossTableStorageColumns.ContainsPathField(control,key.ColumnName)))return false;
+                PublishedRootCrossTarget(key,rootAlias) is not{} published)return false;
             var target=Target(key,ownerAlias:rootAlias);
             return columns[target.Id].TryGetValue(path[1],out var terminal)&&
-                IsOrdinaryJoinedScalar(storage[target.Id],target,terminal,output);
+                IsPublishedCrossScalar(target,published.Page,terminal,output);
         }
 
         /// <summary>从末层向根还原整条路径，联接名称保留已证明的物理终点。</summary>

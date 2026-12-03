@@ -5325,7 +5325,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1,true)]
     [InlineData(0,false)]
     [InlineData(0,true)]
-    public async Task Join_workbench_saves_cascade_scalars_for_generation(int storage,bool staleTarget)
+    [InlineData(0,false,true)]
+    [InlineData(1,false,true)]
+    public async Task Join_workbench_saves_cascade_scalars_for_generation(int storage,bool staleTarget,bool storedTarget=false)
     {
         using var f = new Fixture();
         f.Get("config_table", 10)["is_rongyu"] = storage;
@@ -5343,17 +5345,45 @@ public sealed partial class ConfigurationMaterializedValueTests
         AddDictionary(12,32,"source_depot");
         AddField(125,12,"country_id","bigint","int64");
         Publish(325,32,125);
+        if(storedTarget)
+        {
+            AddDictionary(13,33,"supplier");
+            f.Get("config_table",13)["is_rongyu"]=0;
+            Publish(334,33,134);
+            var link=AddField(126,11,"supplier_id","bigint","int64");
+            link["control_kind"]="List";
+            link["link_config_table_id"]=13L;
+            link["control_detail"]="""{"table":"supplier","pageId":"33","nameField":"rank_no"}""";
+            var cache=AddField(127,11,"supplier_rank_no","int","int32");
+            cache["is_join_column"]=1;
+            cache["column_full_name"]="supplier.rank_no";
+            Publish(317,31,127);
+            f.Get("config_page_column",317)["is_in_grid"]=0;
+            f.Get("config_page_column",317)["is_in_edit"]=0;
+        }
 
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
-        var candidates = await workbench.JoinColumnCandidatesAsync(JsonSerializer.SerializeToElement(new {configTableId="10"}));
+        var query=JsonSerializer.SerializeToElement(new {configTableId="10"});
+        var candidates = await workbench.JoinColumnCandidatesAsync(query);
+        if(storedTarget)
+        {
+            var hidden=Assert.Single(candidates.Groups,group=>group.SourcePrefix=="country");
+            Assert.DoesNotContain(hidden.Fields,field=>field.TargetColumnId=="127");
+            f.Get("config_page_column",317)["is_in_grid"]=1;
+            candidates=await workbench.JoinColumnCandidatesAsync(query);
+        }
         var country = Assert.Single(candidates.Groups, group => group.SourcePrefix=="country");
         Assert.StartsWith(CrossTableStorageColumns.ReservedIdPrefix,country.SourceColumnId);
         Assert.Equal("11",country.TargetTableId);
         var depot = Assert.Single(candidates.Groups, group => group.SourceColumnId=="23");
         Assert.Equal("12",depot.TargetTableId);
+        var countryTargetId=storedTarget?"127":"114";
+        var countryField=storedTarget?"supplier_rank_no":"rank_no";
+        var countryProjection="country_"+countryField;
+        Assert.Contains(country.Fields,field=>field.TargetColumnId==countryTargetId&&field.ColumnFullName=="country."+countryField);
         var request = JsonSerializer.SerializeToElement(new {configTableId="10",selections=new[]
         {
-            new {sourceColumnId=country.SourceColumnId,targetColumnId="114"},
+            new {sourceColumnId=country.SourceColumnId,targetColumnId=countryTargetId},
             new {sourceColumnId=depot.SourceColumnId,targetColumnId="124"}
         }});
         if (staleTarget)
@@ -5379,9 +5409,9 @@ public sealed partial class ConfigurationMaterializedValueTests
                 new PlatformSecurityCurrentSessionPolicy(f.Store))));
         var fields = new McpColumnMutationBusiness(f.Store,f.Authorization,[guard],[f.Observer]);
         var beforeTypeChange = f.Snapshot();
-        var mcpRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync("114",
+        var mcpRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync(countryTargetId,
             JsonSerializer.SerializeToElement(new {columnType="bigint"}),null,default));
-        Assert.Contains("country_rank_no",mcpRejected.Message);
+        Assert.Contains(storedTarget?"source_country."+countryField:countryProjection,mcpRejected.Message);
         Assert.Equal(beforeTypeChange,f.Snapshot());
 
         var webRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => f.Session.InTransactionAsync(async () =>
@@ -5408,10 +5438,10 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         var catalog = await metadata.LoadProjectAsync("1");
         var physical = MetadataStoragePolicy.ForTable(catalog,catalog.ConfigTables.Single(table=>table.Id=="10"));
-        foreach (var prefix in new[]{"country","depot"})
+        foreach (var (prefix,fieldName) in new[]{("country",countryField),("depot","rank_no")})
         {
-            var projection = Assert.Single(catalog.ConfigColumns, field => field.ConfigTableId=="10"&&field.ColumnName==prefix+"_rank_no");
-            Assert.Equal(prefix+".rank_no",projection.Extra["columnFullName"].ToString());
+            var projection = Assert.Single(catalog.ConfigColumns, field => field.ConfigTableId=="10"&&field.ColumnName==prefix+"_"+fieldName);
+            Assert.Equal(prefix+"."+fieldName,projection.Extra["columnFullName"].ToString());
             Assert.Equal("int32",projection.LogicalType);
             Assert.Empty(projection.ControlKind);
             Assert.Equal(0,projection.IsDbNotNull);
@@ -5429,7 +5459,7 @@ public sealed partial class ConfigurationMaterializedValueTests
                 var maintenanceFile = Assert.Single(generated.GeneratedFiles,path=>path=="GeneratedRegistration.g.cs");
                 var maintenance = await File.ReadAllTextAsync(Path.Combine(output.FullName,maintenanceFile));
                 Assert.Contains("CompileWithDerivedCrossTables",maintenance);
-                Assert.Contains("country_rank_no",maintenance);
+                Assert.Contains(countryProjection,maintenance);
                 Assert.Contains("depot_rank_no",maintenance);
                 Assert.Contains("source_country",maintenance);
                 Assert.Contains("source_depot",maintenance);
@@ -5440,7 +5470,7 @@ public sealed partial class ConfigurationMaterializedValueTests
                 var service = await File.ReadAllTextAsync(Path.Combine(output.FullName,serviceFile));
                 Assert.Contains("ReadPlan30",service);
                 Assert.Contains("ExportReadPlan30",service);
-                Assert.Contains("country_rank_no",service);
+                Assert.Contains(countryProjection,service);
                 Assert.Contains("depot_rank_no",service);
             }
         }

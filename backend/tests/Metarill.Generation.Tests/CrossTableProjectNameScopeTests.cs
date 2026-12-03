@@ -4,6 +4,8 @@ using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 using Metarill.Data.Queries;
+using Metarill.Data.Relations;
+using Metarill.Testing;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -222,6 +224,116 @@ public sealed class CrossTableProjectNameScopeTests
             Assert.NotEmpty(GenerationCapabilityAudit.Collect(hidden));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
+    }
+
+    /// <summary>普通级联联接读取实际公开的字典副本，实时与持久化计划沿同一物理值。</summary>
+    [Theory]
+    [InlineData(0,false,false)]
+    [InlineData(1,false,false)]
+    [InlineData(1,false,true)]
+    [InlineData(0,true,false)]
+    [InlineData(1,true,true)]
+    public async Task Cross_scalar_can_use_a_published_stored_dictionary_field(int storage,bool global,bool scopedOrShared)
+    {
+        const string ns="Example.StoredCascadeProjection";
+        var catalog=global
+            ?scopedOrShared?GlobalCrossCachedTargetFixture.CreateShared(storage,"string","int64",false)
+                :GlobalCrossCachedTargetFixture.Create(storage,0,"string","int64")
+            :StoredConditionCatalog(storage==1,scopedOrShared);
+        var owner=catalog.ConfigTables.Single(table=>table.Id==(global?"3":"2"));
+        var dictionary=catalog.ConfigTables.Single(table=>table.Id==(global?"1":"3"));
+        var pageId=global?"30":"201";
+        var dictPage=global?"10":"301";
+        var role=global&&scopedOrShared?"area":"country";
+        var stored=catalog.ConfigColumns.Single(column=>column.Id==(global?"114":"9906"));
+        if(global)
+        {
+            // 级联显示用真实普通名称，本用例读取的是额外的已存联接字段。
+            catalog.ConfigColumns.Add(new(){Id="9501",ConfigTableId=dictionary.Id,YzProjectId=catalog.YzProjectId,
+                ColumnName="caption",LogicalType="string"});
+            catalog.ConfigPageColumns.Add(new(){Id="109501",ConfigPageId=dictPage,ConfigColumnId="9501",
+                YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
+            foreach(var control in catalog.ConfigColumns.Where(column=>column.ConfigTableId==owner.Id&&column.ControlKind=="CascadeTree"))
+            {
+                var definition=JsonNode.Parse(control.ControlDetail)!;
+                definition["levels"]!.AsArray().Single(level=>level!["table"]!.GetValue<string>()==dictionary.TableName)!["nameField"]="caption";
+                control.ControlDetail=definition.ToJsonString();
+            }
+        }
+        else
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="99").IsRongyu=0;
+            catalog.ConfigColumns.Add(new(){Id="9909",ConfigTableId="99",YzProjectId=catalog.YzProjectId,
+                ColumnName="reference_code",LogicalType="decimal"});
+            catalog.ConfigPageColumns.Add(new(){Id="9909909",ConfigPageId="990",ConfigColumnId="9909",
+                YzProjectId=catalog.YzProjectId,IsShow=1});
+            catalog.ConfigColumns.Single(column=>column.Id=="9905").ControlDetail="""{"pageId":"990","tableId":"99","nameField":"reference_code"}""";
+            stored.ColumnName="company_reference_code";
+            stored.LogicalType="decimal";
+            stored.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.reference_code");
+            var page=catalog.ConfigPages.Single(item=>item.Id==dictPage);
+            page.WhereSql=page.WhereSql.Replace("company_name='可见字典'","name<>'停用地区'",StringComparison.Ordinal);
+            if(storage==1&&!scopedOrShared)page.WhereSql="";
+            catalog.ConfigPageColumns.Add(new(){Id="3019906",ConfigPageId=dictPage,ConfigColumnId=stored.Id,
+                YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
+        }
+        var projection=new ColumnMetadata{Id="9502",ConfigTableId=owner.Id,YzProjectId=catalog.YzProjectId,
+            ColumnName=role+"_"+stored.ColumnName,LogicalType=stored.LogicalType,Extra=new()
+            { ["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement(role+"."+stored.ColumnName) }};
+        catalog.ConfigColumns.Add(projection);
+        catalog.ConfigPageColumns.Add(new(){Id=pageId+"9502",ConfigPageId=pageId,ConfigColumnId=projection.Id,
+            YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=0});
+        NonRedundantReads.RequireJoinProjection(catalog,owner,projection);
+        new FrontendPackager().Validate(catalog);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-stored-cascade-projection");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            const BindingFlags instance=BindingFlags.Instance|BindingFlags.NonPublic;
+            if(storage==0)
+            {
+                var serviceName=global?"CrossConsumerService":"NrCrossFullSourceService";
+                var service=assembly.GetType(ns+".Generated.Services."+serviceName,true)!;
+                foreach(var planPrefix in new[]{"ReadPlan","ExportReadPlan"})
+                {
+                    var plan=(NonRedundantReadPlan)service.GetField(planPrefix+pageId,BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
+                    Assert.Equal(stored.LogicalType,plan.OutputTypes[projection.ColumnName]);
+                    plan.RequireScalarLabelOrigin(projection.ColumnName);
+                    var sql=(MySqlNonRedundantReadPlan)typeof(NonRedundantReadPlan).GetProperty("MySql",instance)!.GetValue(plan)!;
+                    Assert.Contains(".`"+stored.ColumnName+"`",SqlExpression(sql,projection.ColumnName));
+                }
+            }
+            else
+            {
+                var maintenance=(RelationMaintenanceCatalog)assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!
+                    .GetProperty("Catalog")!.GetValue(null)!;
+                Assert.Contains(stored.ColumnName,maintenance.MixedSourceColumns[dictionary.TableName]);
+                Assert.Contains(projection.ColumnName,maintenance.MixedSourceColumns[owner.TableName]);
+                var plans=(System.Collections.IDictionary)typeof(RelationMaintenanceCatalog).GetProperty("Plans",instance)!.GetValue(maintenance)!;
+                var consumer=plans[owner.Id]!;
+                Assert.Null(consumer.GetType().GetProperty("Error")!.GetValue(consumer));
+                var sql=(MySqlNonRedundantReadPlan)consumer.GetType().GetProperty("Read")!.GetValue(consumer)!;
+                Assert.Contains(".`"+stored.ColumnName+"`",SqlExpression(sql,projection.ColumnName));
+                var reverse=(System.Collections.IEnumerable)sql.GetType().GetProperty("Reverse",instance)!.GetValue(sql)!;
+                Assert.Contains(reverse.Cast<object>(),edge=>
+                    Equals(dictionary.TableName,edge.GetType().GetProperty("TargetTable")!.GetValue(edge))&&
+                    ((IReadOnlyDictionary<string,IReadOnlySet<string>>)edge.GetType().GetProperty("Outputs")!.GetValue(edge)!)
+                        .TryGetValue(projection.ColumnName,out var inputs)&&inputs.Contains(stored.ColumnName));
+                var bindings=RelationPropagationCompilation.DerivedBindings(GenerationModel.Create(catalog,ns));
+                Assert.Contains(bindings,binding=>binding.Cache.Source.Id==projection.Id&&binding.Value.Source.Id==stored.Id&&binding.CrossTableScalarProjection);
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+
+        var exposed=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId==dictPage&&field.ConfigColumnId==stored.Id);
+        exposed.IsShow=exposed.IsEdit=0;
+        Assert.ThrowsAny<Exception>(()=>NonRedundantReads.RequireJoinProjection(catalog,owner,projection));
+
+        static string SqlExpression(MySqlNonRedundantReadPlan plan,string field)=>(string)plan.GetType()
+            .GetMethod("Expression",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(plan,[field])!;
     }
 
     /// <summary>字典先维护目标自己的持久名称，外层级联再读取该字段。</summary>

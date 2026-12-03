@@ -234,6 +234,7 @@ internal static partial class BackendRenderer
             (ProjectScopedSingleRelationTarget.IsStoredProjectLabel(model.Catalog,level.Target.Source,level.Name.Source)||
                 GlobalPhysicalRelationValue.StoredPageConditionFields(model.Catalog,level.Target.Source,level.Page.Source).Count>0))
             .Select(level=>level.Page.Source.Id));
+        cascadeNamePages.UnionWith(RelationPropagationCompilation.PublishedStoredCrossScalarPages(model,0));
         // 精确复选的实际目标可能仅由来源页覆盖声明，宿主重建父计划时须保留该契约。
         var functionCheckboxProofFields=functionCheckboxBindings.Where(binding=>binding.Checkbox.GlobalParentPage is {} targetPage&&
             Metarill.Data.Queries.NonRedundantReads.IsProjectExactCheckboxGlobalParent(

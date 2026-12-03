@@ -196,7 +196,7 @@ internal static class CrossTableCacheProof
                 var sharedList=alternate is null&&foreign.ControlKind=="List"&&
                     NonRedundantReads.MatchesCrossTableDictionaryList(catalog,source,foreign,node,NamePage(catalog,node,name,definition).Page,name);
                 var cacheMatches=definition.CrossTableScalarProjection
-                    ?MatchesScalarProjection(cache,value,node,storage,prefix)
+                    ?MatchesScalarProjection(catalog,cache,value,node,storage,prefix,definition)
                     :cache.ColumnName==prefix+"_name"&&value.Id==name.Id;
                 if(alternate?.LogicalType=="string"&&foreign.LogicalType!="string"||
                     foreign.Id!=control.Id&&!CrossTableStorageColumns.IsPlainAuxiliary(foreign)&&!sharedList||
@@ -211,14 +211,17 @@ internal static class CrossTableCacheProof
     }
 
     /// <summary>物理副本的显式路径须和当前层位、字段类型一致，可以按范围变化清空。</summary>
-    private static bool MatchesScalarProjection(ColumnMetadata cache,ColumnMetadata value,TableMetadata target,
-        MetadataStoragePlan storage,string prefix)
+    private static bool MatchesScalarProjection(MetadataCatalog catalog,ColumnMetadata cache,ColumnMetadata value,TableMetadata target,
+        MetadataStoragePlan storage,string prefix,RelationCacheDefinition definition)
     {
         var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();
         return Enabled(cache)&&cache.ColumnName!=prefix+"_name"&&cache.IsDbNotNull==0&&cache.LogicalType==value.LogicalType&&
             (value.LogicalType=="string"||MultiValueLabel.IsTyped(value.LogicalType))&&
             (path==prefix+"."+value.ColumnName||path==prefix+"_id."+value.ColumnName)&&
-            !(target.TableName=="yz_manager"&&value.ColumnName=="salt")&&GlobalPhysicalRelationValue.IsScalar(storage,target,value);
+            !(target.TableName=="yz_manager"&&value.ColumnName=="salt")&&
+            (GlobalPhysicalRelationValue.IsScalar(storage,target,value)||
+                target.IsRongyu==1&&CrossTableStorageColumns.IsPublishedStoredProjection(catalog,target,storage,
+                    NamePage(catalog,target,value,definition).Page,value));
     }
 
     /// <summary>传播键取自已发布控制列和指定层位，目标表、字段和唯一约束均来自元数据。</summary>

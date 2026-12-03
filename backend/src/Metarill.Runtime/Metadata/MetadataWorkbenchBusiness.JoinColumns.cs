@@ -1,6 +1,7 @@
 using Metarill.Core.Contracts;
 using System.Globalization;
 using System.Text.Json;
+using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Runtime.Persistence;
@@ -61,6 +62,20 @@ public sealed partial class MetadataWorkbenchBusiness
     {
         var scope=await ReadTableScopeAsync(table,token);var project=MetadataWorkbenchRules.ParseId(authorization.RequireActor().ProjectId);var filter=new Dictionary<string,object?>{{"yz_project_id",project}};
         var tables=await store.ReadForUpdateAsync("config_table",filter,token);var pages=await store.ReadForUpdateAsync("config_page",filter,token);var columns=await store.ReadForUpdateAsync("config_column",filter,token);
-        return(scope,JoinColumnWorkbenchRules.Build(scope.Table,tables,columns,pages));
+        MetadataCatalog? catalog=null;
+        // 级联使用已存联接时，需要同一项目事务中的发布页字段和完整上游证明。
+        if(scope.Columns.Any(row=>SqlRowStore.Text(row,"control_kind")=="CascadeTree")&&
+            columns.Any(row=>MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_join_column"))==1))
+        {
+            catalog=new()
+            {
+                YzProjectId=project.ToString(CultureInfo.InvariantCulture),
+                ConfigTables=tables.Select(MetadataRepository.DecodeRow<TableMetadata>).ToList(),
+                ConfigColumns=columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList(),
+                ConfigPages=pages.Select(MetadataRepository.DecodeRow<PageMetadata>).ToList()
+            };
+            await ConfigurationJoinRules.LoadPlanInputsAsync(store,catalog,project,token);
+        }
+        return(scope,JoinColumnWorkbenchRules.Build(scope.Table,tables,columns,pages,catalog));
     }
 }

@@ -1169,7 +1169,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(publishedCross is null&&!MetadataStoragePolicy.IsRelationColumn(relation)||relation.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||
                 relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"||relation.ControlKind=="CascadeTree"&&publishedCross is null)
                 throw new NotSupportedException("当前路径仅支持明确单值关系或已发布的级联层位。");
-            var definition=Definition(relation);var target=publishedCross;
+            var definition=Definition(relation);var target=publishedCross?.Table;
             var id=Value(definition,"tableId");if(target is null&&id.Length>0)target=tables.GetValueOrDefault(id);
             var pageId=Value(definition,"pageId");if(target is null&&pageId.Length>0)target=PageTarget(pageId);
             if(target is null&&relation.LinkConfigTableId.Length>0)target=tables.GetValueOrDefault(relation.LinkConfigTableId);
@@ -1187,9 +1187,9 @@ public static partial class MySqlNonRedundantReadCompiler
                 Text(relation,"linkConfigPageId") is {Length:>0} linked&&PageTarget(linked)?.Id!=target.Id))
                 throw new InvalidOperationException("固定关系目标的有效声明相互矛盾。");
             ValidateTarget(target);
-            if(publishedCross is not null&&crossProjection is{} projection&&
-                !IsOrdinaryJoinedScalar(storage[target.Id],target,Column(target,projection.Member),projection.Output))
-                throw new NotSupportedException("直接级联联接只允许同类型的普通物理标量。");
+            if(publishedCross is{} published&&crossProjection is{} projection&&
+                !IsPublishedCrossScalar(target,published.Page,Column(target,projection.Member),projection.Output))
+                throw new NotSupportedException("直接级联联接只允许同类型的普通物理列或已发布副本。");
             return target;
         }
         /// <summary>固定审计目标与业务关系使用相同实体主键约束，不能因固定表名绕过唯一性前提。</summary>

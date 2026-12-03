@@ -20,6 +20,20 @@ public static class CrossTableStorageColumns
     public static bool IsScalarAuxiliary(ColumnMetadata column)=>
         IsPlainAuxiliary(column)||column.ControlKind=="List"&&!string.IsNullOrWhiteSpace(column.LinkConfigTableId);
 
+    /// <summary>只有实际字典页明确开放且能够证明上游单值来源的已存联接，才可成为本层的普通字段。</summary>
+    public static bool IsPublishedStoredProjection(MetadataCatalog catalog,TableMetadata target,MetadataStoragePlan storage,
+        PageMetadata page,ColumnMetadata value)
+    {
+        if(target is not {IsRongyu:1,IsView:0,IsFunctionTable:0}||target.YzProjectId!=catalog.YzProjectId||
+            page.ConfigTableId!=target.Id||page.YzProjectId!=catalog.YzProjectId||value.ConfigTableId!=target.Id||
+            !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==value.Id&&
+                (field.IsVisibleInGrid()||field.IsVisibleInEdit())))return false;
+
+        return GlobalCrossTableTarget.Declared(target)
+            ?GlobalPhysicalRelationValue.IsPublishedStoredCache(catalog,storage,target,value)
+            :ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,value);
+    }
+
     /// <summary>查找层级使用的唯一可读字典页。中间层还须开放实际父键。</summary>
     public static PageMetadata? DictionaryListPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name,string parentField)
     {

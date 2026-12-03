@@ -18,7 +18,8 @@ internal static class JoinColumnWorkbenchRules
 {
     private static readonly HashSet<string> SystemColumns=new(StringComparer.OrdinalIgnoreCase){"id","insert_time","update_time","insert_manager_id","update_manager_id","insert_manager_real_name","update_manager_real_name","insert_user_id","update_user_id","delete_no","import_no"};
     /// <summary>候选来源仅为同项目活动配置；名字、完整路径和原辅助名称三重去重。</summary>
-    internal static JoinColumnSnapshot Build(Dictionary<string,object?> source,IReadOnlyList<Dictionary<string,object?>> tables,IReadOnlyList<Dictionary<string,object?>> columns,IReadOnlyList<Dictionary<string,object?>> pages)
+    internal static JoinColumnSnapshot Build(Dictionary<string,object?> source,IReadOnlyList<Dictionary<string,object?>> tables,
+        IReadOnlyList<Dictionary<string,object?>> columns,IReadOnlyList<Dictionary<string,object?>> pages,MetadataCatalog? catalog=null)
     {
         var project=T(source,"yz_project_id");
         if(tables.Concat(columns).Concat(pages).Any(row=>T(row,"yz_project_id")!=project||row.GetValueOrDefault("delete_no") is not null))throw new InvalidOperationException("联接配置来源不属于当前项目或已删除。");
@@ -42,7 +43,7 @@ internal static class JoinColumnWorkbenchRules
             if(target.Table is not null)
             {
                 var targetColumns=Sort(columns.Where(row=>L(row,"config_table_id")==L(target.Table,"id"))).ToArray();
-                var scalars=cascade is null?null:CascadeScalarIds(target.Table,targetColumns);
+                var scalars=cascade is null?null:CascadeScalarIds(target.Table,targetColumns,cascade.Levels[0],catalog);
                 foreach(var column in targetColumns)
                 {
                     var columnName=T(column,"column_name");if(columnName.Length==0||SystemColumns.Contains(columnName)||T(column,"control_kind") is "Title" or "Tab")continue;MetadataValidation.RequireIdentifier(columnName);
@@ -91,15 +92,33 @@ internal static class JoinColumnWorkbenchRules
 
     /// <summary>实时联接和物理副本共用实际字典中的同类型非凭据单值终点。</summary>
     private static HashSet<string> CascadeScalarIds(Dictionary<string,object?> target,
-        IReadOnlyList<Dictionary<string,object?>> columns)
+        IReadOnlyList<Dictionary<string,object?>> columns,CrossTableDictionaryLevel level,MetadataCatalog? catalog)
     {
         var table=MetadataRepository.DecodeRow<TableMetadata>(target);
         var declared=columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
         var storage=MetadataStoragePolicy.Compile(table,declared);
+        var page=StoredProjectionPage();
         return declared.Where(column=>(column.LogicalType=="string"||MultiValueLabel.IsTyped(column.LogicalType))&&
                 (!column.ColumnName.EndsWith("_id",StringComparison.Ordinal)||column.LogicalType=="int64")&&
-                !(table.TableName=="yz_manager"&&column.ColumnName=="salt")&&GlobalPhysicalRelationValue.IsScalar(storage,table,column))
+                !(table.TableName=="yz_manager"&&column.ColumnName=="salt")&&
+                (GlobalPhysicalRelationValue.IsScalar(storage,table,column)||IsPublishedStoredProjection(column)))
             .Select(column=>column.Id).ToHashSet(StringComparer.Ordinal);
+
+        // 草稿的其它字典页或上游尚未齐备时，仍保留普通物理字段候选。
+        PageMetadata? StoredProjectionPage()
+        {
+            if(catalog is null||table.IsRongyu!=1||!declared.Any(ConfigurationReferenceRules.IsJoinColumn)||
+                declared.SingleOrDefault(column=>column.ColumnName==level.NameField) is not{} name)return null;
+            try{return CrossTableStorageColumns.DictionaryListPage(catalog,table,name,level.ParentField);}
+            catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException){return null;}
+        }
+
+        bool IsPublishedStoredProjection(ColumnMetadata column)
+        {
+            if(page is null)return false;
+            try{return CrossTableStorageColumns.IsPublishedStoredProjection(catalog!,table,storage,page,column);}
+            catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException){return false;}
+        }
     }
     /// <summary>整批键必须唯一且全部仍为当前可添加候选，不能默默保存合法子集。</summary>
     internal static IReadOnlyList<JoinColumnPlan> Select(JsonElement selections,JoinColumnSnapshot snapshot)

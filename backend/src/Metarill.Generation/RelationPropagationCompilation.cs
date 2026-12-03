@@ -60,7 +60,7 @@ internal static class RelationPropagationCompilation
                         CrossTableRecursivePageId=recursive?level.Read.Page.Source.Id:null
                     };
                     result.Add(nameBinding);
-                    result.AddRange(CrossTableScalarBindings(model,plan,nameBinding));
+                    result.AddRange(CrossTableScalarBindings(model,plan,nameBinding,level.Read));
                 }
             }
             // 同一上级下拉已由固定级联计划维护，避免为同一物理名称副本登记第二份关系。
@@ -74,20 +74,40 @@ internal static class RelationPropagationCompilation
 
     /// <summary>已声明的普通联接副本复用该级联层的实际候选和来源归属。</summary>
     private static IEnumerable<RelationPropagationBinding> CrossTableScalarBindings(GenerationModel model,CrossTableWriteModel plan,
-        RelationPropagationBinding layer)
+        RelationPropagationBinding layer,CrossTableLevelModel level)
     {
-        var slot=layer.Foreign.Source.ColumnName;
-        var storage=MetadataStoragePolicy.ForTable(model.Catalog,layer.Target.Source);
-        foreach(var cache in layer.Source.Columns.Where(column=>column!=layer.Cache&&GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")))
+        var storage=MetadataStoragePolicy.ForTable(model.Catalog,level.Target.Source);
+        foreach(var (cache,value) in CrossTableScalarColumns(layer.Source,level))
         {
-            var path=cache.Source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
-            if(path.Length!=2||path[0]!=slot[..^3]&&path[0]!=slot)continue;
-            var scalar=layer.Target.Columns.SingleOrDefault(column=>column.Source.ColumnName==path[1]);
-            if(scalar is not null&&GlobalPhysicalRelationValue.IsScalar(storage,layer.Target.Source,scalar.Source))
-                yield return layer with {Value=scalar,Cache=cache,CrossTableScalarProjection=true,
+            if(GlobalPhysicalRelationValue.IsScalar(storage,level.Target.Source,value.Source)||
+                CrossTableStorageColumns.IsPublishedStoredProjection(model.Catalog,level.Target.Source,storage,level.Page.Source,value.Source))
+                yield return layer with {Value=value,Cache=cache,CrossTableScalarProjection=true,
                     CrossTableGlobalPages=layer.CrossTableGlobalPages??GlobalPages(plan)};
         }
     }
+
+    /// <summary>读取与回填按同一个直接联接路径定位级联层的普通字段。</summary>
+    private static IEnumerable<(ColumnModel Cache,ColumnModel Value)> CrossTableScalarColumns(TableModel owner,CrossTableLevelModel level)
+    {
+        foreach(var cache in owner.Columns.Where(column=>column.Source.ColumnName!=level.Prefix+"_name"&&
+            GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")))
+        {
+            var path=cache.Source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
+            if(path.Length==2&&(path[0]==level.Prefix||path[0]==level.Prefix+"_id")&&
+                level.Target.Columns.SingleOrDefault(column=>column.Source.ColumnName==path[1]) is{} value)
+                yield return(cache,value);
+        }
+    }
+
+    /// <summary>生成后的实时读取及维护仍需实际字典页的可见性，保留被联接的已存副本所在页。</summary>
+    internal static IReadOnlySet<string> PublishedStoredCrossScalarPages(GenerationModel model,int sourceStorage)=>
+        model.Tables.Where(table=>table.Source.IsRongyu==sourceStorage&&table.Columns.Any(column=>
+                GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")))
+            .SelectMany(table=>table.Pages.SelectMany(page=>CrossTableWriteCompilation.ForService(model,table,page))
+                .SelectMany(plan=>plan.Read.Levels.Where(level=>level.Target.Source.IsRongyu==1&&
+                    CrossTableScalarColumns(table,level).Any(pair=>CrossTableStorageColumns.IsPublishedStoredProjection(model.Catalog,
+                        level.Target.Source,MetadataStoragePolicy.ForTable(model.Catalog,level.Target.Source),level.Page.Source,pair.Value.Source)))))
+            .Select(level=>level.Page.Source.Id).ToHashSet(StringComparer.Ordinal);
     /// <summary>从原单值外键登记名称副本，由实际固定目标页决定逻辑路径和账号归属。</summary>
     private static IEnumerable<RelationPropagationBinding> ScopedSingleBindings(GenerationModel model,TableModel table,IReadOnlySet<string> crossLists)
     {
@@ -370,7 +390,7 @@ internal static class RelationPropagationCompilation
         var pages=PublishedCascadePages(model,definitions,out var staticMultiPages);
         var proofFields=PublishedCacheProofFields(model,definitions,out var rootListPages);
         return GenerationMetadataPublisher.ForRelations(model.Catalog,pages,
-            selfTreeNamePages:treePages,nestedTables:scopedTables,cacheProofFields:proofFields,
+            selfTreeNamePages:treePages.Concat(PublishedStoredCrossScalarPages(model,1)),nestedTables:scopedTables,cacheProofFields:proofFields,
             staticMultiPages:staticMultiPages,rootListPages:rootListPages);
     }
 
