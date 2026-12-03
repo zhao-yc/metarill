@@ -820,6 +820,8 @@ public static partial class MySqlNonRedundantReadCompiler
                         singleCachePages[targetAlias]=joinedTree?publishedPage!:
                             crossGlobal?catalog.ConfigPages.Single(page=>page.Id==refresh.CrossTablePageId&&page.ConfigTableId==target.Id):
                                 CrossTableCacheProof.NamePage(catalog,target,value,refresh).Page;
+                        if(joinedCross&&refresh.CrossTableScalarProjection)
+                            crossNameSourcePages[targetAlias]=singleCachePages[targetAlias];
                         nameOwner=new CascadeCacheOwner(table,alias,GlobalSingleSource:projectBoundSource);
                     }
                     var projected=Resolve(target,targetAlias,value.ColumnName,nameOwner);
@@ -989,6 +991,10 @@ public static partial class MySqlNonRedundantReadCompiler
                             }
                             var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner,globalTreeJoin||globalTreeField,
                                 treeIntermediate);
+                            if(declaredRootPath&&path.Length==2&&target.IsRongyu==0&&
+                                PublishedRootCrossTarget(relation,currentAlias) is{} crossTarget&&
+                                storage[target.Id].Kind(Column(target,path[1]))==MetadataFieldStorage.Join)
+                                crossNameSourcePages[joined.Alias]=crossTarget.Page;
                             currentAlias=joined.Alias;
                             singleCacheOwner=joined.CacheOwner;
                             if(joined.Visibility is not null)(visibility??=new()).Add(joined.Visibility);
@@ -1189,7 +1195,7 @@ public static partial class MySqlNonRedundantReadCompiler
             ValidateTarget(target);
             if(publishedCross is{} published&&crossProjection is{} projection&&
                 !IsPublishedCrossScalar(target,published.Page,Column(target,projection.Member),projection.Output))
-                throw new NotSupportedException("直接级联联接只允许同类型的普通物理列或已发布副本。");
+                throw new NotSupportedException("直接级联联接要求实际字典页已证明的同类型单值字段。");
             return target;
         }
         /// <summary>固定审计目标与业务关系使用相同实体主键约束，不能因固定表名绕过唯一性前提。</summary>
@@ -1466,7 +1472,16 @@ public static partial class MySqlNonRedundantReadCompiler
             Use(target,alternate);
         }
 
-        private void Use(TableMetadata table,ColumnMetadata column){if(table.Id==root.Id)sourceDependencies.Add(column.ColumnName);if(trackReverse)references.TryAdd((table.TableName,column.ColumnName),new(table.TableName,Metarill.Data.Schema.MySqlSchemaPlanner.CompileColumn(column)));}
+        internal ISet<string>? PublishedTableIds{get;init;}
+
+        /// <summary>发布证明记录读取涉及的元数据表；只有回填编译才需要核验物理结构。</summary>
+        private void Use(TableMetadata table,ColumnMetadata column)
+        {
+            PublishedTableIds?.Add(table.Id);
+            if(table.Id==root.Id)sourceDependencies.Add(column.ColumnName);
+            if(trackReverse)
+                references.TryAdd((table.TableName,column.ColumnName),new(table.TableName,Metarill.Data.Schema.MySqlSchemaPlanner.CompileColumn(column)));
+        }
     }
     /// <summary>控件定义仅作结构解析；旧式或重复JSON键必须明确拒绝。</summary>
     private static JsonElement Definition(ColumnMetadata column)

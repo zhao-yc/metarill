@@ -1,4 +1,5 @@
 using System.Globalization;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 
@@ -707,6 +708,31 @@ public static class NonRedundantReads
     {
         if(catalog.DatabaseProvider!="mysql")throw new NotSupportedException("该数据库尚未完成实际发布页的固定名称适配。");
         return new(MySqlNonRedundantReadCompiler.CompilePublishedScalarMatch(catalog,tableId,pageId,field));
+    }
+
+    /// <summary>实际跨表字典页公开的实时联接，只接受同类型、非凭据的单值物理终点，返回生成目录需保留的表。</summary>
+    public static IReadOnlySet<string>? PublishedCrossDerivedProjection(MetadataCatalog catalog,TableMetadata target,
+        PageMetadata page,ColumnMetadata value)
+    {
+        if(target is not {IsRongyu:0,IsView:0,IsFunctionTable:0}||target.YzProjectId!=catalog.YzProjectId||
+            page.ConfigTableId!=target.Id||page.YzProjectId!=catalog.YzProjectId||value.ConfigTableId!=target.Id||
+            value.IsVirtualColumn!=0||(value.LogicalType!="string"&&!MultiValueLabel.IsTyped(value.LogicalType))||
+            ExactDataManageValues.IsSensitiveField(value.ColumnName)||
+            MetadataStoragePolicy.ForTable(catalog,target).Kind(value)!=MetadataFieldStorage.Join||
+            !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==value.Id&&
+                (field.IsVisibleInGrid()||field.IsVisibleInEdit())))return null;
+
+        try
+        {
+            var tables=new HashSet<string>(StringComparer.Ordinal);
+            var read=MySqlNonRedundantReadCompiler.CompilePublishedScalarMatch(catalog,target.Id,page.Id,value.ColumnName,tables);
+            read.RequireScalarLabelOrigin(value.ColumnName);
+            return read.Types[value.ColumnName]==value.LogicalType?tables:null;
+        }
+        catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>配置、生成和回填按同一发布页确认级联共用下拉的单值名称。</summary>

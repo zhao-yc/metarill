@@ -62,11 +62,12 @@ public static partial class MySqlNonRedundantReadCompiler
             return target;
         }
 
-        /// <summary>通过级联键读取当前层实际公开的普通列或已存联接，沿用目标列原类型。</summary>
+        /// <summary>通过级联键读取当前层实际公开的单值，沿用目标列原类型。</summary>
         private bool IsPublishedCrossScalar(TableMetadata target,PageMetadata page,ColumnMetadata value,ColumnMetadata output)=>
             IsOrdinaryJoinedScalar(storage[target.Id],target,value,output)||
             value.LogicalType==output.LogicalType&&!ExactDataManageValues.IsSensitiveField(output.ColumnName)&&
-            CrossTableStorageColumns.IsPublishedStoredProjection(catalog,target,storage[target.Id],page,value);
+            (CrossTableStorageColumns.IsPublishedStoredProjection(catalog,target,storage[target.Id],page,value)||
+                NonRedundantReads.PublishedCrossDerivedProjection(catalog,target,page,value) is not null);
 
         /// <summary>全局业务页可从本页已绑定的稀疏层级续接同类型物理字段，实际层级键由读取计划再次核对。</summary>
         private bool IsPublishedGlobalCrossJoin(ColumnMetadata output)

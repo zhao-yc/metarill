@@ -377,6 +377,117 @@ public sealed class CrossTableProjectNameScopeTests
         return catalog;
     }
 
+    /// <summary>字典可另行公开一项实时联接；读取和回填均沿原字典页覆盖而非表默认条件。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(true,false)]
+    [InlineData(false,true)]
+    [InlineData(true,true)]
+    public async Task Cross_scalar_reads_a_published_realtime_dictionary_projection(bool redundant,bool global)
+    {
+        const string ns="Example.CrossDerivedProjection";
+        var catalog=Catalog(redundant);
+        var owner=catalog.ConfigTables.Single(table=>table.Id=="2");
+        var dictionary=catalog.ConfigTables.Single(table=>table.Id=="3");
+        var upstream=catalog.ConfigTables.Single(table=>table.Id=="99");
+        var page=catalog.ConfigPages.Single(item=>item.Id=="301");
+        // 级联显示普通名称，被选择的数字来自字典自己的实时联接。
+        catalog.ConfigColumns.Single(column=>column.ConfigTableId==dictionary.Id&&column.ColumnName=="name").Extra.Clear();
+        if(global)
+        {
+            dictionary.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            upstream.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            // 全局级联可用固定条件；上游联接仍须校验项目及门店。
+            page.WhereSql="status=1";
+        }
+        catalog.ConfigColumns.Add(new(){Id="9503",ConfigTableId=upstream.Id,YzProjectId=catalog.YzProjectId,
+            ColumnName="reference_code",LogicalType="decimal"});
+        catalog.ConfigPageColumns.Add(new(){Id="9909503",ConfigPageId="990",ConfigColumnId="9503",IsShow=1,
+            YzProjectId=catalog.YzProjectId});
+        var value=Join("9504",dictionary.Id,"dictionary_reference_code","dictionary.reference_code");
+        var projection=Join("9505",owner.Id,"country_reference_code","country.dictionary_reference_code");
+        catalog.ConfigColumns.AddRange([value,projection]);
+        var exposed=new PageColumnMetadata{Id="3019504",ConfigPageId=page.Id,ConfigColumnId=value.Id,
+            IsShow=1,IsEdit=0,YzProjectId=catalog.YzProjectId};
+        catalog.ConfigPageColumns.Add(exposed);
+        catalog.ConfigPageColumns.Add(new(){Id="2019505",ConfigPageId="201",ConfigColumnId=projection.Id,
+            IsShow=1,IsEdit=0,YzProjectId=catalog.YzProjectId});
+        Assert.Contains(upstream.Id,NonRedundantReads.PublishedCrossDerivedProjection(catalog,dictionary,page,value)!);
+        NonRedundantReads.RequireJoinProjection(catalog,owner,projection);
+        var model=GenerationModel.Create(catalog,ns);
+        var source=model.Tables.Single(table=>table.Source.Id==owner.Id);
+        foreach(var sourcePage in source.Pages)
+        foreach(var control in source.Columns.Where(column=>column.Source.ControlKind=="CascadeTree"))
+        {
+            var chain=CrossTableWriteCompilation.Resolve(model,source,sourcePage,control);
+            Assert.True(chain.Definition is not null,$"级联 {sourcePage.Source.Id}/{control.Source.Id}：{chain.Reason}");
+        }
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-derived-projection");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            const BindingFlags instance=BindingFlags.Instance|BindingFlags.NonPublic;
+            if(redundant)
+            {
+                var maintenance=(RelationMaintenanceCatalog)assembly.GetType(ns+".Generated.GeneratedRelationMaintenance",true)!
+                    .GetProperty("Catalog")!.GetValue(null)!;
+                Assert.Contains(projection.ColumnName,maintenance.MixedSourceColumns[owner.TableName]);
+                Assert.Contains(upstream.TableName,maintenance.MixedTargets);
+                var plans=(System.Collections.IDictionary)typeof(RelationMaintenanceCatalog).GetProperty("Plans",instance)!.GetValue(maintenance)!;
+                var entry=plans[owner.Id]!;
+                Assert.Null(entry.GetType().GetProperty("Error")!.GetValue(entry));
+                VerifyFixedProjection((MySqlNonRedundantReadPlan)entry.GetType().GetProperty("Read")!.GetValue(entry)!,true);
+            }
+            else
+            {
+                var service=assembly.GetType(ns+".Generated.Services.NrCrossFullSourceService",true)!;
+                var actor=new RuntimeActor(33,"实际门店",false,catalog.YzProjectId,"5"){StoreId=9007199254740993L};
+                foreach(var planName in new[]{"ReadPlan201","ExportReadPlan201"})
+                {
+                    var read=(NonRedundantReadPlan)service.GetField(planName,BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
+                    Assert.Equal("decimal",read.OutputTypes[projection.ColumnName]);
+                    read.RequireScalarLabelOrigin(projection.ColumnName);
+                    Assert.True(read.RequiresAccount);
+                    VerifyFixedProjection((MySqlNonRedundantReadPlan)typeof(NonRedundantReadPlan).GetProperty("MySql",instance)!
+                        .GetValue(read.BindAccount(actor))!,false);
+                }
+            }
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+        exposed.IsShow=0;
+        Assert.Null(NonRedundantReads.PublishedCrossDerivedProjection(catalog,dictionary,page,value));
+        Assert.ThrowsAny<Exception>(()=>NonRedundantReads.RequireJoinProjection(catalog,owner,projection));
+
+        ColumnMetadata Join(string id,string table,string name,string path)=>new(){Id=id,ConfigTableId=table,
+            YzProjectId=catalog.YzProjectId,ColumnName=name,LogicalType="decimal",Extra=new()
+            { ["isJoinColumn"]=JsonSerializer.SerializeToElement(1),["columnFullName"]=JsonSerializer.SerializeToElement(path) }};
+
+        void VerifyFixedProjection(MySqlNonRedundantReadPlan sql,bool stored)
+        {
+            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var expression=(string)sql.GetType().GetMethod("Expression",flags)!.Invoke(sql,[projection.ColumnName])!;
+            var from=(string)sql.GetType().GetProperty("From",flags)!.GetValue(sql)!;
+            Assert.Contains(".`reference_code`",expression);
+            Assert.Contains("`nr_cross_dictionary`",from);
+            // 回填在 CASE 内限制副本可见性，未命中的上游仍留在物理反查中。
+            var condition=stored?expression:from+expression;
+            Assert.Contains(".`segment`",condition);
+            Assert.Contains(".`store_id`",condition);
+            var parameters=(IReadOnlyDictionary<string,object?>)sql.GetType().GetProperty("Constants",flags)!.GetValue(sql)!;
+            Assert.Contains(17,parameters.Values);
+            Assert.DoesNotContain(7,parameters.Values);
+            if(stored)
+            {
+                Assert.False((bool)sql.GetType().GetProperty("RequiresAccount",flags)!.GetValue(sql)!);
+                Assert.Contains("=BINARY CAST(b.`store_id` AS CHAR)",expression);
+            }
+            else Assert.Contains(9007199254740993L,parameters.Values);
+        }
+    }
+
     /// <summary>实际 SQL 使用账号与控件附加谓词。</summary>
     private static void Verify(NonRedundantReadPlan plan,RuntimeActor actor)
     {

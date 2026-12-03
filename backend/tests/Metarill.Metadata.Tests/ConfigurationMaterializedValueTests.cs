@@ -5327,7 +5327,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(0,true)]
     [InlineData(0,false,true)]
     [InlineData(1,false,true)]
-    public async Task Join_workbench_saves_cascade_scalars_for_generation(int storage,bool staleTarget,bool storedTarget=false)
+    [InlineData(0,false,true,true)]
+    [InlineData(1,false,true,true)]
+    public async Task Join_workbench_saves_cascade_scalars_for_generation(int storage,bool staleTarget,bool dictionaryJoin=false,bool derivedTarget=false)
     {
         using var f = new Fixture();
         f.Get("config_table", 10)["is_rongyu"] = storage;
@@ -5345,10 +5347,11 @@ public sealed partial class ConfigurationMaterializedValueTests
         AddDictionary(12,32,"source_depot");
         AddField(125,12,"country_id","bigint","int64");
         Publish(325,32,125);
-        if(storedTarget)
+        if(dictionaryJoin)
         {
             AddDictionary(13,33,"supplier");
             f.Get("config_table",13)["is_rongyu"]=0;
+            if(derivedTarget)f.Get("config_table",11)["is_rongyu"]=0;
             Publish(334,33,134);
             var link=AddField(126,11,"supplier_id","bigint","int64");
             link["control_kind"]="List";
@@ -5365,7 +5368,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
         var query=JsonSerializer.SerializeToElement(new {configTableId="10"});
         var candidates = await workbench.JoinColumnCandidatesAsync(query);
-        if(storedTarget)
+        if(dictionaryJoin)
         {
             var hidden=Assert.Single(candidates.Groups,group=>group.SourcePrefix=="country");
             Assert.DoesNotContain(hidden.Fields,field=>field.TargetColumnId=="127");
@@ -5377,8 +5380,8 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("11",country.TargetTableId);
         var depot = Assert.Single(candidates.Groups, group => group.SourceColumnId=="23");
         Assert.Equal("12",depot.TargetTableId);
-        var countryTargetId=storedTarget?"127":"114";
-        var countryField=storedTarget?"supplier_rank_no":"rank_no";
+        var countryTargetId=dictionaryJoin?"127":"114";
+        var countryField=dictionaryJoin?"supplier_rank_no":"rank_no";
         var countryProjection="country_"+countryField;
         Assert.Contains(country.Fields,field=>field.TargetColumnId==countryTargetId&&field.ColumnFullName=="country."+countryField);
         var request = JsonSerializer.SerializeToElement(new {configTableId="10",selections=new[]
@@ -5411,7 +5414,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var beforeTypeChange = f.Snapshot();
         var mcpRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => fields.UpdateAsync(countryTargetId,
             JsonSerializer.SerializeToElement(new {columnType="bigint"}),null,default));
-        Assert.Contains(storedTarget?"source_country."+countryField:countryProjection,mcpRejected.Message);
+        Assert.Contains(dictionaryJoin?"source_country."+countryField:countryProjection,mcpRejected.Message);
         Assert.Equal(beforeTypeChange,f.Snapshot());
 
         var webRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => f.Session.InTransactionAsync(async () =>

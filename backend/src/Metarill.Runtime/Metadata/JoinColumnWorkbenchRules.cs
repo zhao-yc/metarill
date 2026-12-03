@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
@@ -97,26 +98,27 @@ internal static class JoinColumnWorkbenchRules
         var table=MetadataRepository.DecodeRow<TableMetadata>(target);
         var declared=columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
         var storage=MetadataStoragePolicy.Compile(table,declared);
-        var page=StoredProjectionPage();
+        var page=ProjectionPage();
         return declared.Where(column=>(column.LogicalType=="string"||MultiValueLabel.IsTyped(column.LogicalType))&&
                 (!column.ColumnName.EndsWith("_id",StringComparison.Ordinal)||column.LogicalType=="int64")&&
                 !(table.TableName=="yz_manager"&&column.ColumnName=="salt")&&
-                (GlobalPhysicalRelationValue.IsScalar(storage,table,column)||IsPublishedStoredProjection(column)))
+                (GlobalPhysicalRelationValue.IsScalar(storage,table,column)||IsPublishedProjection(column)))
             .Select(column=>column.Id).ToHashSet(StringComparer.Ordinal);
 
         // 草稿的其它字典页或上游尚未齐备时，仍保留普通物理字段候选。
-        PageMetadata? StoredProjectionPage()
+        PageMetadata? ProjectionPage()
         {
-            if(catalog is null||table.IsRongyu!=1||!declared.Any(ConfigurationReferenceRules.IsJoinColumn)||
+            if(catalog is null||!declared.Any(ConfigurationReferenceRules.IsJoinColumn)||
                 declared.SingleOrDefault(column=>column.ColumnName==level.NameField) is not{} name)return null;
             try{return CrossTableStorageColumns.DictionaryListPage(catalog,table,name,level.ParentField);}
             catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException){return null;}
         }
 
-        bool IsPublishedStoredProjection(ColumnMetadata column)
+        bool IsPublishedProjection(ColumnMetadata column)
         {
             if(page is null)return false;
-            try{return CrossTableStorageColumns.IsPublishedStoredProjection(catalog!,table,storage,page,column);}
+            try{return CrossTableStorageColumns.IsPublishedStoredProjection(catalog!,table,storage,page,column)||
+                NonRedundantReads.PublishedCrossDerivedProjection(catalog!,table,page,column) is not null;}
             catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException){return false;}
         }
     }

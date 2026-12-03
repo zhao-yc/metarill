@@ -206,6 +206,7 @@ internal static partial class BackendRenderer
         var hasExactCheckboxParent=checkboxScopes.Any(checkbox=>DerivedCheckboxNamesCompilation.HasExactLogicalParent(model,checkbox));
         var hasExactCheckboxMembership=checkboxScopes.Any(checkbox=>DerivedCheckboxNamesCompilation.ExactMembershipPage(model,checkbox) is not null);
         var nestedTables=RelationPropagationCompilation.PublishedRecursiveTables(model,scopedPages).ToHashSet(StringComparer.Ordinal);
+        nestedTables.UnionWith(RelationPropagationCompilation.PublishedDerivedCrossScalarTables(model,0));
         if(scopedCheckboxes.Where(checkbox=>checkbox.SharedLogicalParentScope||checkbox.SharedDerivedPageScope).Any(checkbox=>
         {
             if(checkbox.SharedDerivedPageScope||!NonRedundantReadCompilation.Physical(model,checkbox.Target,checkbox.Name))return true;

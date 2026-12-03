@@ -220,8 +220,11 @@ internal static class CrossTableCacheProof
             (path==prefix+"."+value.ColumnName||path==prefix+"_id."+value.ColumnName)&&
             !(target.TableName=="yz_manager"&&value.ColumnName=="salt")&&
             (GlobalPhysicalRelationValue.IsScalar(storage,target,value)||
-                target.IsRongyu==1&&CrossTableStorageColumns.IsPublishedStoredProjection(catalog,target,storage,
-                    NamePage(catalog,target,value,definition).Page,value));
+                (target.IsRongyu==1
+                    ? CrossTableStorageColumns.IsPublishedStoredProjection(catalog,target,storage,
+                        NamePage(catalog,target,value,definition).Page,value)
+                    : NonRedundantReads.PublishedCrossDerivedProjection(catalog,target,
+                        NamePage(catalog,target,value,definition).Page,value) is not null));
     }
 
     /// <summary>传播键取自已发布控制列和指定层位，目标表、字段和唯一约束均来自元数据。</summary>

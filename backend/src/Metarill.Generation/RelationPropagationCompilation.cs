@@ -1,5 +1,6 @@
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Metarill.Data.Relations;
 using System.Text.Json;
 namespace Metarill.Generation;
@@ -80,7 +81,8 @@ internal static class RelationPropagationCompilation
         foreach(var (cache,value) in CrossTableScalarColumns(layer.Source,level))
         {
             if(GlobalPhysicalRelationValue.IsScalar(storage,level.Target.Source,value.Source)||
-                CrossTableStorageColumns.IsPublishedStoredProjection(model.Catalog,level.Target.Source,storage,level.Page.Source,value.Source))
+                CrossTableStorageColumns.IsPublishedStoredProjection(model.Catalog,level.Target.Source,storage,level.Page.Source,value.Source)||
+                NonRedundantReads.PublishedCrossDerivedProjection(model.Catalog,level.Target.Source,level.Page.Source,value.Source) is not null)
                 yield return layer with {Value=value,Cache=cache,CrossTableScalarProjection=true,
                     CrossTableGlobalPages=layer.CrossTableGlobalPages??GlobalPages(plan)};
         }
@@ -101,13 +103,24 @@ internal static class RelationPropagationCompilation
 
     /// <summary>生成后的实时读取及维护仍需实际字典页的可见性，保留被联接的已存副本所在页。</summary>
     internal static IReadOnlySet<string> PublishedStoredCrossScalarPages(GenerationModel model,int sourceStorage)=>
+        PublishedCrossScalarColumns(model,sourceStorage).Where(item=>item.Level.Target.Source.IsRongyu==1&&
+                CrossTableStorageColumns.IsPublishedStoredProjection(model.Catalog,item.Level.Target.Source,
+                    MetadataStoragePolicy.ForTable(model.Catalog,item.Level.Target.Source),item.Level.Page.Source,item.Value.Source))
+            .Select(item=>item.Level.Page.Source.Id).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>实时派生目标的下游单值联接需要来源页覆盖和上游固定范围一同进入生成目录。</summary>
+    internal static IReadOnlySet<string> PublishedDerivedCrossScalarTables(GenerationModel model,int sourceStorage)=>
+        PublishedCrossScalarColumns(model,sourceStorage).SelectMany(item=>
+            NonRedundantReads.PublishedCrossDerivedProjection(model.Catalog,item.Level.Target.Source,item.Level.Page.Source,item.Value.Source)
+                ?? Enumerable.Empty<string>()).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>生成目录只纳入业务表实际声明的级联联接。</summary>
+    private static IEnumerable<(CrossTableLevelModel Level,ColumnModel Value)> PublishedCrossScalarColumns(GenerationModel model,int sourceStorage)=>
         model.Tables.Where(table=>table.Source.IsRongyu==sourceStorage&&table.Columns.Any(column=>
                 GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")))
             .SelectMany(table=>table.Pages.SelectMany(page=>CrossTableWriteCompilation.ForService(model,table,page))
-                .SelectMany(plan=>plan.Read.Levels.Where(level=>level.Target.Source.IsRongyu==1&&
-                    CrossTableScalarColumns(table,level).Any(pair=>CrossTableStorageColumns.IsPublishedStoredProjection(model.Catalog,
-                        level.Target.Source,MetadataStoragePolicy.ForTable(model.Catalog,level.Target.Source),level.Page.Source,pair.Value.Source)))))
-            .Select(level=>level.Page.Source.Id).ToHashSet(StringComparer.Ordinal);
+                .SelectMany(plan=>plan.Read.Levels.SelectMany(level=>CrossTableScalarColumns(table,level)
+                    .Select(pair=>(level,pair.Value))))).DistinctBy(item=>(item.level.Page.Source.Id,item.Value.Source.Id));
     /// <summary>从原单值外键登记名称副本，由实际固定目标页决定逻辑路径和账号归属。</summary>
     private static IEnumerable<RelationPropagationBinding> ScopedSingleBindings(GenerationModel model,TableModel table,IReadOnlySet<string> crossLists)
     {
@@ -379,6 +392,7 @@ internal static class RelationPropagationCompilation
             model.Catalog.ConfigTables.Single(table=>table.Id==item.SourceTableId),item.SelfTreePageId,item.ValueColumnId)).Select(item=>item.SelfTreePageId!);
         // 维护目录保留来源页的选择控件覆盖，重新验证副本的固定实际目标。
         var scopedTables=PublishedRecursiveTables(model,roots).ToHashSet(StringComparer.Ordinal);
+        scopedTables.UnionWith(PublishedDerivedCrossScalarTables(model,1));
         var scalarReferences=DerivedCrossTableCaches.ScopedSingleReferencedTables(model.Catalog,definitions);
         scopedTables.UnionWith(model.Tables.Where(table=>scalarReferences.Contains(table.Source.TableName)).Select(table=>table.Source.Id));
         scopedTables.UnionWith(definitions.Where(definition=>definition.ScopedSinglePageId is not null&&

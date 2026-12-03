@@ -14,11 +14,13 @@ public static partial class MySqlNonRedundantReadCompiler
         CompileRelationScope(catalog,tableId,outputs,[],dependencies,deferCascadeNames:false,singleTargets:singleTargets);
 
     /// <summary>按实际候选页编译固定名称，沿页级控件绑定字典并校验单值来源。</summary>
-    internal static MySqlNonRedundantReadPlan CompilePublishedScalarMatch(MetadataCatalog catalog,string tableId,string pageId,string field)
+    internal static MySqlNonRedundantReadPlan CompilePublishedScalarMatch(MetadataCatalog catalog,string tableId,string pageId,string field,
+        ISet<string>? publishedTableIds=null)
     {
         MetadataValidation.Validate(catalog);
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
-        var plan=new Builder(catalog,tableId,matching:true){CrossNameSourcePage=page}.Compile([field],[]);
+        var plan=new Builder(catalog,tableId,matching:true)
+            {CrossNameSourcePage=page,PublishedTableIds=publishedTableIds}.Compile([field],[]);
         if(!plan.Origins.TryGetValue(field,out var terminal)||ExactDataManageValues.IsSensitiveField(terminal.Column)||
             plan.MultiProjections.Count>0||plan.Crosses.Count>0)
             throw new NotSupportedException("关系名称必须落到实际发布页的非凭据单值终点。");
@@ -2044,6 +2046,7 @@ public static partial class MySqlNonRedundantReadCompiler
             // 递归条件与派生名称共用实际发布页。先注册别名，使条件联接也进入物理反查。
             var joinedName=storage[target.Id].Kind(value)==MetadataFieldStorage.Join;
             if(joinedName||joined.Count>0)singleCachePages[alias]=page;
+            if(joinedName&&definition.CrossTableScalarProjection)crossNameSourcePages[alias]=page;
             var visible=NestedCrossCondition(level,alias,row,selfTreeFields:treeNames,joinedFields:joined,publishedProjectScope:project);
             var nameOwner=joinedName?row:null;
             var name=Resolve(target,alias,value.ColumnName,nameOwner);
