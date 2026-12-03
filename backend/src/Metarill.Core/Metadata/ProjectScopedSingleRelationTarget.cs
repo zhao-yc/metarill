@@ -262,8 +262,13 @@ public static class ProjectScopedSingleRelationTarget
         var linked=Text(foreign,"linkConfigPageId");
         var nameField=NameField(definition);
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
+        var expanded=RelationStorageColumns.Expand(target,columns);
+        var names=expanded.Select(column=>column.ColumnName).ToArray();
         var originalName=columns.SingleOrDefault(column=>column.ColumnName==nameField);
-        var names=RelationStorageColumns.Expand(target,columns).Select(column=>column.ColumnName).ToArray();
+        // 通过实际选择页开放的自动级联名称是可维护的固定来源，无需造一条字段映射。
+        var publishedCrossName=foreign.ControlKind=="SelectPage"&&pages.SingleOrDefault(page=>page.Id==selected) is {} selectedPage&&
+            CrossTableStorageColumns.PublishesPageField(catalog,target,selectedPage,nameField);
+        if(publishedCrossName)originalName??=expanded.Single(column=>column.ColumnName==nameField);
         // 主键显示使用整数外键，名称副本继续按表级定义和同一目标范围维护。
         var integerId=foreign.LogicalType=="int64"&&
             columns.Any(column=>column.ColumnName=="id"&&column.LogicalType=="int64");
@@ -296,7 +301,7 @@ public static class ProjectScopedSingleRelationTarget
         // 普通项目字典只需真实项目归属。默认物理名称和已发布的同页简称均可沿用原名称副本。
         var defaultSelection=foreign.ControlKind=="SelectPage"&&foreign.LogicalType=="int64"&&
             originalName is {ColumnName:not "id"}&&(originalName.LogicalType=="string"||typedCache)&&
-            GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,target),target,originalName)&&
+            (publishedCrossName||GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,target),target,originalName))&&
             matches.All(match=>match.Page?.Id==selected&&match.Name==nameField);
         var projectOnlySelection=managedNamePath&&nameCache?.LogicalType==originalName?.LogicalType&&matches.Any(match=>
             (match.SelectionOverride||defaultSelection)&&match.Page is {} page&&page.Id==selected&&

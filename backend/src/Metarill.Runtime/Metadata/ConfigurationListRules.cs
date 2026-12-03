@@ -120,13 +120,6 @@ internal static class ConfigurationListRules
         string columnName, CancellationToken token) =>
         RequireAvailablePageDisplayAsync(store, project, pageId, tableId, [columnName], token);
 
-    /// <summary>提供级联辅助下拉的表级显示字段，损坏的旧定义不能证明发布。</summary>
-    internal static string? ReadDefaultDisplayField(ColumnMetadata source)
-    {
-        try { return ReadDefinition(source, null)?.NameField; }
-        catch (BusinessRuleException) { return null; }
-    }
-
     internal static Task RequireAvailablePageDisplayAsync(SqlRowStore store, long project, long pageId, long tableId,
         IReadOnlyCollection<string> names, CancellationToken token)
     {

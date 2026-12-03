@@ -56,6 +56,10 @@ public static partial class MySqlNonRedundantReadCompiler
                         storedExactCheckbox:relation.ControlKind=="MultiCheckBoxDatabase",
                         allowLiteralMultiScope:compoundPhysical||globalOverride||storedStatic);
                 pages.UnionWith(plan.CascadeLabelPages);
+                // 维护目录须保留原多选目标页的类型与可见控件，才能重证没有独立映射的自动名称。
+                if(source is {IsRongyu:1}&&!checkbox&&namePage is not null&&!GlobalCrossTableTarget.Declared(target)&&
+                    CrossTableStorageColumns.PublishesPageField(catalog,target,namePage,field))
+                    pages.Add(namePage.Id);
                 if(selected is not null)
                 {
                     // 即使账号条件全在父页，也须冻结已证明的目标页及具体来源覆盖。

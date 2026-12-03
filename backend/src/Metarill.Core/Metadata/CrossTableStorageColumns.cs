@@ -20,6 +20,69 @@ public static class CrossTableStorageColumns
     public static bool IsScalarAuxiliary(ColumnMetadata column)=>
         IsPlainAuxiliary(column)||column.ControlKind=="List"&&!string.IsNullOrWhiteSpace(column.LinkConfigTableId);
 
+    /// <summary>已开放的跨表控件发布完整层位，已绑定辅助下拉只发布对应名称。</summary>
+    public static IReadOnlySet<string> ProjectedPageFields(IEnumerable<ColumnMetadata> declared,
+        IReadOnlyDictionary<string, ColumnMetadata> columns, IReadOnlySet<string> visible)
+    {
+        var fields = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var cascade in declared.Where(column => column.ControlKind == "CascadeTree" &&
+                     column.IsVirtualColumn == 0 && !Enabled(column, "isJoinColumn") && column.LogicalType is ("int64" or "string")))
+        foreach (var level in DictionaryLevels(cascade))
+        {
+            var id = level.Prefix + "_id";
+            var name = level.Prefix + "_name";
+            if (visible.Contains(cascade.Id))
+            {
+                if (columns.ContainsKey(id)) fields.Add(id);
+                if (columns.ContainsKey(name)) fields.Add(name);
+            }
+            else if (columns.ContainsKey(name) && columns.TryGetValue(id, out var auxiliary) &&
+                visible.Contains(auxiliary.Id) && auxiliary.ControlKind == "List" && IsScalarAuxiliary(auxiliary) &&
+                AuxiliaryDisplayField(auxiliary) is { } display &&
+                (display is "id" or "name" || !columns.ContainsKey(level.Prefix + "_" + display)))
+                fields.Add(name);
+        }
+        return fields;
+    }
+
+    /// <summary>实际发布页可通过原控件开放自动层位，不需要目录中存在合成字段映射。</summary>
+    public static bool PublishesPageField(MetadataCatalog catalog, TableMetadata table, PageMetadata page, string field)
+    {
+        if (table is not { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 } || page.ConfigTableId != table.Id ||
+            page.YzProjectId.Length > 0 && page.YzProjectId != catalog.YzProjectId) return false;
+        var declared = catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id).ToArray();
+        var visible = catalog.ConfigPageColumns.Where(mapping => mapping.ConfigPageId == page.Id &&
+                (mapping.YzProjectId.Length == 0 || mapping.YzProjectId == catalog.YzProjectId) &&
+                (mapping.IsVisibleInGrid() || mapping.IsVisibleInEdit()))
+            .Select(mapping => mapping.ConfigColumnId).ToHashSet(StringComparer.Ordinal);
+        var columns = RelationStorageColumns.Expand(table, declared)
+            .Where(column => column.IsVirtualColumn == 0 && !MetadataStoragePolicy.IsLayoutField(table,
+                column.ControlKind, Enabled(column, "isJoinColumn")))
+            .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
+        return ProjectedPageFields(declared, columns, visible).Contains(field);
+    }
+
+    /// <summary>级联辅助下拉按表级显示字段识别显式别名，旧无效明细不证明可见性。</summary>
+    private static string? AuxiliaryDisplayField(ColumnMetadata column)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(column.ControlDetail) ? "{}" : column.ControlDetail);
+            var root = document.RootElement;
+            if (!Object(root) || root.TryGetProperty("catalog", out _) ||
+                new[] { "tableId", "table", "pageId", "nameField", "orderBy" }.Any(key =>
+                    root.TryGetProperty(key, out var value) && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.String or JsonValueKind.Number)))
+                return null;
+
+            var field = root.TryGetProperty("nameField", out var name) ? name.ToString() : "";
+            if (string.IsNullOrWhiteSpace(field)) field = "name";
+            var order = root.TryGetProperty("orderBy", out var sort) ? sort.ToString() : "";
+            _ = ProjectScopedSingleRelationTarget.EffectiveListWhereSql(root, null, fixedQuery: true);
+            return MetadataValidation.IsIdentifier(field) && MetadataValidation.IsSortExpression(order) ? field : null;
+        }
+        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException) { return null; }
+    }
+
     /// <summary>只有实际字典页明确开放且能够证明上游单值来源的已存联接，才可成为本层的普通字段。</summary>
     public static bool IsPublishedStoredProjection(MetadataCatalog catalog,TableMetadata target,MetadataStoragePlan storage,
         PageMetadata page,ColumnMetadata value)

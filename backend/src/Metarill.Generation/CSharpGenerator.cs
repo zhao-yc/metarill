@@ -283,7 +283,10 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
             });
         }
         if (result.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != result.Count) throw new InvalidOperationException("表在 C# 命名转换后冲突。");
-        var model=FixedPageConditionCompilation.ValidateFinal(CrossTableFilterCompilation.Prepare(CrossTableWriteCompilation.Prepare(CascadeTreeWriteCompilation.Prepare(DatabaseCheckboxCompilation.Prepare(MultiSelectCompilation.Prepare(GlobalCachedSourceCompilation.AddReadAliases(new GenerationModel(catalog, rootNamespace, result))))))));
+        // 多值名称在准备缓存前必须已经能看到字典页开放的跨表级联投影。
+        var projected=CrossTableWriteCompilation.Prepare(GlobalCachedSourceCompilation.AddReadAliases(new GenerationModel(catalog,rootNamespace,result)));
+        var storedNames=CascadeTreeWriteCompilation.Prepare(DatabaseCheckboxCompilation.Prepare(MultiSelectCompilation.Prepare(projected)));
+        var model=FixedPageConditionCompilation.ValidateFinal(CrossTableFilterCompilation.Prepare(storedNames));
         return FixedPageQueryCompilation.PublishUnfilteredStoredPages(model);
     }
     /// <summary>只编译明确的身份或父记录范围。</summary>

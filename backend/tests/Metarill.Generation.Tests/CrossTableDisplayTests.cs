@@ -11,17 +11,21 @@ public sealed class CrossTableDisplayTests
 {
     /// <summary>原选择页从已开放级联读取自动名称，生成的业务代码可独立编译。</summary>
     [Theory]
-    [InlineData("SelectPage", 0)]
-    [InlineData("SelectPage", 1)]
-    [InlineData("MultiSelectPage", 0)]
-    [InlineData("MultiSelectPage", 1)]
-    public async Task Original_selection_reads_published_implicit_cross_name(string kind, int targetStorage)
+    [InlineData("SelectPage", 0, 0)]
+    [InlineData("SelectPage", 0, 1)]
+    [InlineData("MultiSelectPage", 0, 0)]
+    [InlineData("MultiSelectPage", 0, 1)]
+    [InlineData("SelectPage", 1, 0)]
+    [InlineData("SelectPage", 1, 1)]
+    [InlineData("MultiSelectPage", 1, 0)]
+    [InlineData("MultiSelectPage", 1, 1)]
+    public async Task Original_selection_reads_published_implicit_cross_name(string kind, int sourceStorage, int targetStorage)
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
         var multiple = kind == "MultiSelectPage";
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = targetStorage;
         catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(multiple ? 2 : 1);
-        catalog.ConfigTables.Add(new() { Id = "9", TableName = "cross_pick_consumer", IsRongyu = 0 });
+        catalog.ConfigTables.Add(new() { Id = "9", TableName = "cross_pick_consumer", IsRongyu = sourceStorage });
         catalog.ConfigPages.Add(new() { Id = "901", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id" });
         catalog.ConfigColumns.AddRange([
             new() { Id = "91", ConfigTableId = "9", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
@@ -31,6 +35,15 @@ public sealed class CrossTableDisplayTests
                 ControlDetail = """{"pageId":"201","nameField":"country_name"}""" }
         ]);
         catalog.ConfigPageColumns.Add(new() { Id = "90193", ConfigPageId = "901", ConfigColumnId = "93", IsShow = 1, IsEdit = 1 });
+        if (sourceStorage == 1 && !multiple)
+        {
+            catalog.ConfigColumns.Add(new() { Id = "94", ConfigTableId = "9", ColumnName = "target_country_name",
+                LogicalType = "string", Extra = new() {
+                    ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("target.country_name")
+                } });
+            catalog.ConfigPageColumns.Add(new() { Id = "90194", ConfigPageId = "901", ConfigColumnId = "94", IsShow = 1, IsEdit = 0 });
+        }
         foreach (var entry in catalog.ConfigTables.Cast<MetadataRecord>().Concat(catalog.ConfigColumns)
                      .Concat(catalog.ConfigPages).Concat(catalog.ConfigPageColumns))
             entry.YzProjectId = catalog.YzProjectId;
@@ -50,6 +63,19 @@ public sealed class CrossTableDisplayTests
         }
         else
             Assert.Equal("country_name", NonRedundantSelectionCompilation.Resolve(model, owner, page, source).Name.Source.ColumnName);
+        if (sourceStorage == 1)
+        {
+            var expected = multiple ? "target_country_names" : "target_country_name";
+            Assert.Contains(MetadataStoragePolicy.ForTable(catalog, owner.Source).PhysicalColumns, column => column.ColumnName == expected);
+            Assert.DoesNotContain(page.Writable, column => column.Source.ColumnName == expected);
+            var binding = Assert.Single(RelationPropagationCompilation.Bindings(model)
+                .Concat(RelationPropagationCompilation.DerivedBindings(model)),
+                item => item.Source.Source.Id == "9" && item.Cache.Source.ColumnName == expected);
+            Assert.Equal("country_name", binding.Value.Source.ColumnName);
+            Assert.Equal("93", binding.Foreign.Source.Id);
+            if (multiple)
+                Assert.True(owner.Columns.Single(column => column.Source.Id == binding.Cache.Source.Id).IsManagedMultiNames);
+        }
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-cross-pick-compile");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
@@ -60,6 +86,8 @@ public sealed class CrossTableDisplayTests
             Assert.NotNull(assembly.GetType(projectNamespace + ".Generated.VOs." + published.Name + "Vo")?.GetProperty("CountryName"));
             var service = assembly.GetType(projectNamespace + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            var maintenance = assembly.GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", throwOnError: true)!;
+            RuntimeHelpers.RunClassConstructor(maintenance.TypeHandle);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
