@@ -109,6 +109,16 @@ internal static partial class BackendRenderer
         static IEnumerable<string> NamePages(IEnumerable<Metarill.Data.Queries.NonRedundantSingleTargetScope> targets)=>
             targets.SelectMany(target=>new[]{target.PageId,target.SourcePageId,target.ControlSourcePageId}.OfType<string>()
                 .Concat(NamePages(target.NestedTargets)));
+        // 名称仅用于筛选时，发布实际联接所需的来源及字典页。
+        IEnumerable<string> ListFilterNamePages(TableModel table,PageModel page)
+        {
+            var bindings=SelectionNameFilterCompilation.ForPage(model,table,page).Bindings
+                .Where(binding=>binding.Source.Source.ControlKind=="List").ToArray();
+            if(bindings.Length==0)return [];
+            return NamePages(NonRedundantReadCompilation.ProjectSingleTargets(model,table,page,
+                bindings.Select(binding=>binding.StorageColumn.Source.ColumnName))
+                .Where(scope=>bindings.Any(binding=>binding.Source.Source.Id==scope.ColumnId)));
+        }
         // 全局业务页的项目内树联接随读取计划冻结实际来源页和中间页。
         var projectMiddlePages=model.Tables.Where(table=>table.IsGlobal&&table.Source.IsRongyu==0)
             .SelectMany(table=>table.Pages.SelectMany(page=>NamePages(
@@ -151,12 +161,8 @@ internal static partial class BackendRenderer
                 page.Readable.Concat(page.Searchable).Select(column=>column.Source.ColumnName),includeStoredNameScope:true))))
             .Concat(relations.Where(relation=>relation.SourceColumn.Source.ControlKind=="List")
                 .SelectMany(relation=>NamePages(DerivedRelationNamesCompilation.PublishedNameTargets(model,relation))))
-            // 名称只用于筛选时不会生成候选入口，读取目录仍需发布隐藏联接路径的实际来源及字典页。
-            .Concat(model.Tables.Where(table=>table.Source.IsRongyu==0).SelectMany(table=>table.Pages.SelectMany(page=>
-                NamePages(NonRedundantReadCompilation.ProjectPathTargets(model,table,page,
-                    SelectionNameFilterCompilation.ForPage(model,table,page).Bindings
-                        .Where(binding=>binding.Source.Source.ControlKind=="List")
-                        .Select(binding=>binding.StorageColumn.Source.ColumnName))))))
+            .Concat(model.Tables.Where(table=>table.Source.IsRongyu==0)
+                .SelectMany(table=>table.Pages.SelectMany(page=>ListFilterNamePages(table,page))))
             .ToHashSet(StringComparer.Ordinal);
         var candidateRelationPages=joinedConditionPages.SelectMany(root=>NamePages(
                 NonRedundantReadCompilation.ProjectPathTargets(model,root.Table,root.Page,root.Page.Condition!.JoinedFields)))

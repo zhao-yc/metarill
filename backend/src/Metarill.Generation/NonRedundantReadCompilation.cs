@@ -334,13 +334,23 @@ internal static partial class NonRedundantReadCompilation
         IEnumerable<string> fields)
     {
         if(table.Source.IsRongyu!=0)return [];
+        var requested=fields.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // 仅筛选的外键不生成候选入口。查询确实使用原辅助名称时，仍须绑定本页覆盖的显示列。
+        var filterDisplays=page.Searchable.Where(column=>column.Source.ControlKind=="List"&&!page.Readable.Contains(column)&&
+                !ControlRenderer.HasCheckboxArrayFilter(column)&&
+                SelectionNameFilterCompilation.IsListTextOverlay(page,column,SelectionNameFilterCompilation.EffectiveFilterKind(model,page,column))&&
+                column.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&
+                requested.Contains(column.Source.ColumnName[..^3]+"_"+SelectionDisplayFieldCompilation.NameField(table,column)))
+            .SelectMany(column=>RelationCompilation.ForPage(model,page,scopeSourceId:column.Source.Id))
+            .Where(relation=>PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn) is not null);
         var direct=RelationCompilation.ForPage(model,page).Concat(RelationCompilation.ForPage(model,page,true))
+            .Concat(filterDisplays)
             .DistinctBy(relation=>relation.SourceColumn.Source.Id)
             .Select(relation=>PageTarget(model,table,page,relation))
             .OfType<NonRedundantSingleTargetScope>();
         // 原单选弹层直接读取目标业务页，该页的名称联接也应按实际冗余字典发布。
         var selectionPage=page.Source.Extra.GetValueOrDefault("type").ToString()=="1";
-        return MergeProjectTargets(direct.Concat(ProjectPathTargets(model,table,page,fields,includeStoredNameScope:selectionPage)));
+        return MergeProjectTargets(direct.Concat(ProjectPathTargets(model,table,page,requested,includeStoredNameScope:selectionPage)));
     }
 
     /// <summary>页级名称沿用相同的物理外键和原候选条件。纯名称变化不引入额外范围。</summary>

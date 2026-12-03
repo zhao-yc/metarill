@@ -33,7 +33,7 @@ internal static class SelectionNameFilterCompilation
                 bindings.Add(key,new(source,storage,key,bindingKind));
             }
             var effectiveKind=EffectiveFilterKind(model,page,source);
-            var listNameInput=source.Source.ControlKind=="List"&&effectiveKind=="SelectPage"&&!page.DetailColumns.Contains(source);
+            var listNameInput=IsListTextOverlay(page,source,effectiveKind);
             if(effectiveKind!=source.Source.ControlKind&&!listNameInput){Gap("页级controlKind改变了名称筛选的存储种类，尚未建立完整证明。");continue;}
             if(table.Source.IsRongyu is not(0 or 1)){Gap("未识别的存储模式不能建立名称谓词。");continue;}
             try
@@ -183,27 +183,34 @@ internal static class SelectionNameFilterCompilation
 
         var target=relation.Target;
         var name=relation.NameColumn;
-        if(name.Source.ColumnName!=SelectionDisplayFieldCompilation.NameField(table,source)||name.IsId||
-            name.IsJsonArray||!relation.TargetPage.Readable.Contains(name)||
+        var changedName=name.Source.ColumnName!=SelectionDisplayFieldCompilation.NameField(table,source);
+        if(name.IsId||name.IsJsonArray||!relation.TargetPage.Readable.Contains(name)||
             name.Type!="string?"&&!DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)||
             ExactDataManageValues.IsSensitiveField(name.Source.ColumnName)||ManagerCredentialCompilation.IsCredential(target,name))
-            throw new InvalidOperationException("原下拉名称须来自目标页开放的同一表级显示字段。");
+            throw new InvalidOperationException("原下拉名称须来自实际目标页开放的安全标量字段。");
 
-        storage=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,name)??storage;
+        if(!changedName)storage=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,name)??storage;
+        var displayOverride=changedName&&table.Source.IsRongyu==0
+            ? NonRedundantReadCompilation.PageSingleDisplayOverride(model,table,source,target,name) : null;
+        storage=displayOverride??storage;
         if(storage.Source.Id==source.Source.Id||ExactDataManageValues.IsSensitiveField(storage.Source.ColumnName)||
             ManagerCredentialCompilation.IsCredential(table,storage))
             throw new InvalidOperationException("原下拉缺少独立的安全名称列。");
 
         if(table.Source.IsRongyu==1)
         {
-            var ordinary=table.Source.YzProjectId==model.Catalog.YzProjectId&&
-                NonRedundantSelectionCompilation.UsesOrdinaryStoredName(model,table,source,storage,target,name);
-            if(!ordinary&&!NonRedundantSelectionCompilation.UsesManagedStoredName(model,table,source,storage,target,name,relation.TargetPage))
+            // 原冗余详情回读的是已存表级值。页级选项简称也必须经过同一个写入及副本证明。
+            if(changedName)
+                storage=NonRedundantSelectionCompilation.StoredListNameOverride(model,table,page,source,target,name)?.Storage
+                    ??throw new InvalidOperationException("原下拉简称缺少表级物理名称的存储证明。");
+            else if(!(table.Source.YzProjectId==model.Catalog.YzProjectId&&
+                NonRedundantSelectionCompilation.UsesOrdinaryStoredName(model,table,source,storage,target,name))&&
+                !NonRedundantSelectionCompilation.UsesManagedStoredName(model,table,source,storage,target,name,relation.TargetPage))
                 throw new InvalidOperationException("原下拉名称缺少同一关系的物理存储证明。");
             return new(source,storage,storage.JsonName,SelectionNameFilterKind.ScalarLike);
         }
 
-        if(!NonRedundantSelectionCompilation.IsDisplay(source,storage,name))
+        if(displayOverride is null&&(changedName||!NonRedundantSelectionCompilation.IsDisplay(source,storage,name)))
             throw new InvalidOperationException("原下拉名称列没有绑定同一外键和目标名称。");
         var field=storage.Source.ColumnName;
         var targets=NonRedundantReadCompilation.ProjectSingleTargets(model,table,page,[field]);
@@ -213,10 +220,11 @@ internal static class SelectionNameFilterCompilation
             throw new InvalidOperationException("原下拉名称联接缺少实际字典页的固定范围。");
         var read=NonRedundantReadCompilation.CompilePage(model,table,[field],[],[],targets,[]);
         read.RequireScalarLabelOrigin(field);
-        if(read.OutputTypes[field]!=DerivedRelationNamesCompilation.NameType(name))
+        var type=read.OutputTypes[field];
+        if(type!=(displayOverride is null?DerivedRelationNamesCompilation.NameType(name):storage.Source.LogicalType))
             throw new InvalidOperationException("原下拉名称联接的类型与辅助列不一致。");
-        var kind=name.Type=="string?"?SelectionNameFilterKind.JoinedScalarLike:
-            name.Source.LogicalType is "int32" or "int64"?SelectionNameFilterKind.JoinedIntegerLike:
+        var kind=type=="string"?SelectionNameFilterKind.JoinedScalarLike:
+            type is "int32" or "int64"?SelectionNameFilterKind.JoinedIntegerLike:
             SelectionNameFilterKind.JoinedTypedLike;
         return new(source,storage,storage.JsonName,kind);
     }
@@ -253,7 +261,24 @@ internal static class SelectionNameFilterCompilation
     internal static bool UsesNameInput(GenerationModel model,PageModel page,ColumnModel column)
         => !ControlRenderer.HasCheckboxArrayFilter(column)&&
             EffectiveFilterKind(model,page,column) is ("SelectPage" or "MultiSelectPage")&&
-            !UsesMultiIdTextInput(model,page,column)&&!NonRedundantSelectionCompilation.DisplaysId(model,page,column);
+            !UsesMultiIdTextInput(model,page,column)&&!NonRedundantSelectionCompilation.DisplaysId(model,page,column)&&
+            !UsesListIdTextInput(model,page,column);
+
+    /// <summary>原 List 的文本筛选覆盖只改变查询控件，详情没有改用另一个关系编辑器。</summary>
+    internal static bool IsListTextOverlay(PageModel page,ColumnModel column,string effectiveKind) =>
+        column.Source.ControlKind=="List"&&effectiveKind=="SelectPage"&&!page.DetailColumns.Contains(column);
+
+    /// <summary>原下拉显示主键时，页面文本框继续用已绑定的源 ID 筛选，不注册名称键。</summary>
+    internal static bool UsesListIdTextInput(GenerationModel model,PageModel page,ColumnModel column)
+    {
+        if(column.Source.ControlKind!="List"||!IsListTextOverlay(page,column,EffectiveFilterKind(model,page,column)))return false;
+        try { return RelationCompilation.ListDisplaysId(model,page,column); }
+        catch(Exception error)when(error is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            // 无效目标仍应进入名称筛选诊断，不能因此开放普通 ID 分支。
+            return false;
+        }
+    }
 
     /// <summary>原纯 ID 显示页的文本框提交物理 ID 数组键，由普通原文筛选合同处理。</summary>
     internal static bool UsesMultiIdTextInput(GenerationModel model,PageModel page,ColumnModel column)

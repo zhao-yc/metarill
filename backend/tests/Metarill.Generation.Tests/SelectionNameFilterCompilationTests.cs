@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics;
 using System.Reflection;
 using Metarill.Core.Contracts;
@@ -8,6 +9,7 @@ using Metarill.Data.Queries;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Metarill.Core.Metadata;
 using Xunit;
 
@@ -1088,9 +1090,16 @@ public sealed class SelectionNameFilterCompilationTests
     [InlineData("stored")]
     [InlineData("joined")]
     [InlineData("automatic")]
-    public async Task List_name_overlay_uses_existing_storage_or_a_fixed_read_dependency(string storage)
+    [InlineData("joined", "string")]
+    [InlineData("automatic", "int32")]
+    [InlineData("automatic", "string", false)]
+    [InlineData("stored-cache", "string")]
+    public async Task List_name_overlay_uses_existing_storage_or_a_fixed_read_dependency(string storage, string? alternateType = null, bool scoped = true)
     {
         var catalog = ListNameOverlayCatalog(storage);
+        var stored = catalog.ConfigTables.Single(item => item.Id == "1").IsRongyu == 1;
+        if (alternateType is not null) ListNameOverlayAlternate(catalog, alternateType);
+        if (!scoped) catalog.ConfigColumns.Single(item => item.Id == "21").ControlDetail = """{"tableId":"2","nameField":"name"}""";
         const string ns = "Example.ListNameOverlay";
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(item => item.Source.Id == "1");
@@ -1099,8 +1108,8 @@ public sealed class SelectionNameFilterCompilationTests
         Assert.Empty(plan.Gaps);
         var binding = Assert.Single(plan.Bindings);
         Assert.Equal("groupName", binding.FilterKey);
-        Assert.Equal(storage == "stored" ? SelectionNameFilterKind.ScalarLike : SelectionNameFilterKind.JoinedScalarLike,
-            binding.Kind);
+        var kind = stored ? SelectionNameFilterKind.ScalarLike : SelectionNameFilterKind.JoinedScalarLike;
+        Assert.Equal(kind, binding.Kind);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-list-name-overlay");
@@ -1116,7 +1125,7 @@ public sealed class SelectionNameFilterCompilationTests
             var service = await File.ReadAllTextAsync(Path.Combine(backend, "Services/CustomerService.g.cs"));
             Assert.Contains("Count101Async", service);
             Assert.Contains("Export101Async", service);
-            if (storage == "stored")
+            if (stored)
             {
                 Assert.Contains("StringNameQuery.ApplyLike(session, query, entity => entity.GroupName, value)", service);
                 Assert.Contains("Query101(request, actor).CountAsync", service);
@@ -1132,8 +1141,9 @@ public sealed class SelectionNameFilterCompilationTests
                 Assert.DoesNotContain("group_name", read.ReadOutputs);
                 var scope = Assert.Single(read.SingleTargets);
                 Assert.Equal("201", scope.PageId);
-                Assert.Equal("101", scope.ControlSourcePageId);
-                Assert.True(scope.ApplyPageCondition);
+                Assert.Equal(scoped ? "101" : null, scope.ControlSourcePageId);
+                Assert.Equal(scoped, scope.ApplyPageCondition);
+                Assert.Equal(alternateType is null ? null : "205", scope.DisplayNameColumnId);
             }
             var vo = await File.ReadAllTextAsync(Path.Combine(backend, "VOs/CustomerPage101Vo.g.cs"));
             Assert.DoesNotContain("GroupName", vo);
@@ -1141,7 +1151,7 @@ public sealed class SelectionNameFilterCompilationTests
             await RunProbe(directory, "scalar");
             foreach (var operation in new[] { "restore", "build" })
                 await NonRedundantApplicationFixture.BuildAsync(directory, operation);
-            if (storage != "stored")
+            if (!stored)
             {
                 // 使用实际编译的完整包，确认精简发布快照能重建同一隐藏联接。
                 var assembly = Assembly.Load(await File.ReadAllBytesAsync(Path.Combine(directory,
@@ -1152,8 +1162,83 @@ public sealed class SelectionNameFilterCompilationTests
                     var read = Assert.IsType<NonRedundantReadPlan>(type.GetField(field, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
                     read.RequireScalarLabelOrigin("group_name");
                     Assert.DoesNotContain("group_name", read.OutputTypes.Keys);
+                    if (alternateType is not null)
+                    {
+                        // 实际独立包的筛选表达式应读取本页简称，而非只通过同类型检查。
+                        var mysql = typeof(NonRedundantReadPlan).GetProperty("MySql", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(read)!;
+                        var expressions = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(mysql.GetType()
+                            .GetProperty("Expressions", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(mysql));
+                        Assert.Contains("`short_name`", expressions["group_name"]);
+                    }
                 }
             }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>原下拉显示 ID 时文本框使用物理源键，保留超过 JS 精确范围的主键。</summary>
+    [Theory]
+    [InlineData("stored", false)]
+    [InlineData("automatic", true)]
+    public async Task List_id_overlay_keeps_exact_source_filter_and_original_text_input(string storage, bool pageOverride)
+    {
+        var catalog = ListNameOverlayCatalog(storage);
+        if (pageOverride)
+            catalog.ConfigPageColumns.Single(item => item.ConfigColumnId == "21").Extra["controlDetail"] =
+                JsonSerializer.SerializeToElement("""{"nameField":"id"}""");
+        else
+            catalog.ConfigColumns.Single(item => item.Id == "21").ControlDetail = """{"tableId":"2","nameField":"id"}""";
+        const string ns = "Example.ListIdOverlay";
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(item => item.Source.Id == "1");
+        var plan = SelectionNameFilterCompilation.ForPage(model, table, Assert.Single(table.Pages));
+        Assert.Empty(plan.Gaps);
+        Assert.Empty(plan.Bindings);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-list-id-overlay");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var output = Path.Combine(directory, "generated");
+        try
+        {
+            new CSharpGenerator().Generate(catalog, output, ns);
+            var list = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/customer-list-101.vue"));
+            Assert.Matches("<uni-easyinput[^>]*v-model='filters.groupId'", list);
+            Assert.DoesNotContain("v-model='filters.groupName'", list);
+            var generated = await File.ReadAllTextAsync(Path.Combine(output, "Services/CustomerService.g.cs"));
+            Assert.Contains("case \"groupId\":", generated);
+            Assert.DoesNotContain("case \"groupName\":", generated);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var type = assembly.GetType(ns + ".Generated.Services.CustomerService", true)!;
+            var actor = new RuntimeActor(863, "离线主键筛选", false, catalog.YzProjectId, "5");
+            const long largeId = 9007199254740993;
+            var input = new PageRequest { Filters = new() { ["groupId"] = JsonSerializer.SerializeToElement(largeId.ToString()) } };
+            if (storage == "stored")
+            {
+                using var session = new DatabaseSession(new() { Provider = "mysql", ExpectedDatabase = "metarill_business_test",
+                    ConnectionString = "Server=127.0.0.1;Database=metarill_business_test;User ID=unused;Password=unused;" });
+                var mapper = Activator.CreateInstance(assembly.GetType(ns + ".Generated.Mappers.CustomerMapper", true)!, [session])!;
+                var args = new object?[type.GetConstructors().Single().GetParameters().Length];
+                args[0] = session; args[1] = mapper; args[2] = new SnowflakeIdGenerator(863); args[3] = Array.Empty<IRecordMutationObserver>();
+                var query = type.GetMethod("Query101", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(Activator.CreateInstance(type, args), [input, actor])!;
+                var sql = (string)query.GetType().GetMethod("ToSql", [typeof(string)])!.Invoke(query, ["1"])!;
+                var comparison = Regex.Match(sql, """`group_id`\s*=\s*(@\w+)""");
+                Assert.True(comparison.Success, sql);
+                // FreeSql 单独保存参数。核对主键比较实际参数的值与类型，避免仅检查 SQL 参数占位符。
+                var parameters = Assert.IsAssignableFrom<IEnumerable<DbParameter>>(query.GetType().GetField("_params")!.GetValue(query));
+                var parameter = Assert.Single(parameters, item => item.ParameterName.TrimStart('@') == comparison.Groups[1].Value[1..]);
+                Assert.Equal(largeId, parameter.Value);
+            }
+            else
+            {
+                var filters = Assert.IsAssignableFrom<IEnumerable<FixedReadFilter>>(type.GetMethod("ReadFilters101", BindingFlags.Static | BindingFlags.NonPublic)!
+                    .Invoke(null, [input, actor]));
+                var filter = Assert.Single(filters, item => item.Field == "group_id");
+                Assert.Equal(FixedReadComparison.Equal, filter.Comparison);
+                Assert.Equal(largeId, filter.Value);
+            }
+            await RunProbe(output, "numeric-scalar-id");
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
@@ -1168,7 +1253,10 @@ public sealed class SelectionNameFilterCompilationTests
         var catalog = ListNameOverlayCatalog("joined");
         var field = catalog.ConfigPageColumns.Single(item => item.ConfigColumnId == "21");
         if (scenario == "renamed")
-            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"id"}""");
+        {
+            ListNameOverlayAlternate(catalog, "string");
+            catalog.ConfigPageColumns.RemoveAll(item => item.ConfigColumnId == "205");
+        }
         if (scenario == "foreign-page")
             field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"101"}""");
         if (scenario == "unbound-storage")
@@ -1179,6 +1267,17 @@ public sealed class SelectionNameFilterCompilationTests
         var plan = SelectionNameFilterCompilation.ForPage(model, table, Assert.Single(table.Pages));
         Assert.Empty(plan.Bindings);
         Assert.Contains("名称筛选尚未支持", Assert.Single(plan.Gaps).Reason);
+    }
+
+    /// <summary>另一个物理标量在同一字典页发布，来源页继续使用表级辅助名。</summary>
+    private static void ListNameOverlayAlternate(MetadataCatalog catalog, string type)
+    {
+        catalog.ConfigColumns.Add(new() { Id = "205", ConfigTableId = "2", ColumnName = "short_name",
+            LogicalType = type, YzProjectId = catalog.YzProjectId });
+        catalog.ConfigPageColumns.Add(new() { Id = "2205", ConfigPageId = "201", ConfigColumnId = "205",
+            YzProjectId = catalog.YzProjectId, IsShow = 1 });
+        catalog.ConfigPageColumns.Single(item => item.ConfigColumnId == "21").Extra["controlDetail"] =
+            JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""");
     }
 
     /// <summary>原 List 的字典页可为普通列表。筛选配置不把隐藏的外键和名称加入返回值。</summary>
@@ -1197,11 +1296,11 @@ public sealed class SelectionNameFilterCompilationTests
         catalog.ConfigPages.Single(item => item.Id == "101").IsExport = 1;
         var target = catalog.ConfigPages.Single(item => item.Id == "201");
         target.Extra["type"] = JsonSerializer.SerializeToElement(0);
+        catalog.ConfigColumns.Single(item => item.Id == "201").IsDbNotNull = 1;
         catalog.ConfigPageColumns.RemoveAll(item => item.ConfigColumnId == "22");
         if (storage != "stored")
         {
             foreach (var table in catalog.ConfigTables) table.IsRongyu = 0;
-            catalog.ConfigColumns.Single(item => item.Id == "201").IsDbNotNull = 1;
             catalog.ConfigColumns.Add(new() { Id = "204", ConfigTableId = "2", ColumnName = "status",
                 LogicalType = "int32", YzProjectId = catalog.YzProjectId });
             if (storage == "automatic") catalog.ConfigColumns.RemoveAll(item => item.Id == "22");
@@ -1211,6 +1310,7 @@ public sealed class SelectionNameFilterCompilationTests
                 name.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
                 name.Extra["columnFullName"] = JsonSerializer.SerializeToElement("group.name");
             }
+            if (storage == "stored-cache") catalog.ConfigTables.Single(item => item.Id == "1").IsRongyu = 1;
         }
         return catalog;
     }
