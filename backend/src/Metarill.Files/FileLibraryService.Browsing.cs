@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Security;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
@@ -21,12 +22,26 @@ public sealed partial class FileLibraryService
     {
         var actor=authorization.RequireActor();var column=BrowseColumn(configColumnId,actor,required:false);
         var rows=await store.ReadAsync(Folders,new Dictionary<string,object?>{{"yz_project_id",Project(actor)}},token);
-        var files=await FileCandidatesAsync(column is null?null:FileValidation.Policy(column,options).AccessMode,null,null,true,token);
-        var visible=column is null?files:await VisibleRowsAsync(files,actor,token);
+        var accessMode = FolderCountAccessMode(column);
+        var files=await FileCandidatesAsync(accessMode,null,null,true,token);
+        var visible=accessMode is null?files:await VisibleRowsAsync(files,actor,token);
         var counts=visible.Where(row=>NullableId(row,"folder_id") is not null).GroupBy(row=>SqlRowStore.Id(row,"folder_id")).ToDictionary(group=>group.Key,group=>(long)group.Count());
         return rows.OrderBy(row=>row.GetValueOrDefault("insert_time") as DateTime? ?? DateTime.MinValue).ThenBy(row=>SqlRowStore.Id(row))
             .Select(row=>new FileFolder(SqlRowStore.Id(row),SqlRowStore.Text(row,"name"),NullableId(row,"parent_folder_id")){FileCount=counts.GetValueOrDefault(SqlRowStore.Id(row))}).ToArray();
     }
+
+    /// <summary>字段明细无效时保留原项目目录和基础计数。项目授权及数据库查询均在此回退之外。</summary>
+    private string? FolderCountAccessMode(ColumnMetadata? column)
+    {
+        if (column is null) return null;
+
+        try { return FileValidation.Policy(column, options).AccessMode; }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>新建文件夹可按原字段定位上下文；省略字段沿当前真实项目，不引入文件编辑权门槛。</summary>
     public Task<FileFolder> CreateLibraryFolderAsync(string? name,long? parentId,string? configColumnId,CancellationToken token=default)
     {

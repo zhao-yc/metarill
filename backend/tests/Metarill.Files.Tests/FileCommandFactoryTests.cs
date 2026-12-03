@@ -183,6 +183,97 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(1L, command.Parameters["browse_project"].Value);
     }
 
+    /// <summary>合法字段按可见文件计数，无效明细保留项目目录和原基础计数。</summary>
+    [Theory]
+    [InlineData("14", """{"accessMode":"PUBLIC"}""", "PUBLIC", 1)]
+    [InlineData("14", """{"accessMode":"PROTECTED"}""", "PROTECTED", 0)]
+    [InlineData(null, null, null, 2)]
+    [InlineData("14", """{"maxCount":0}""", null, 2)]
+    [InlineData("14", """{"maxSizeMb":0}""", null, 2)]
+    [InlineData("14", """{"maxCount":"错误值"}""", null, 2)]
+    [InlineData("14", "{", null, 2)]
+    [InlineData("214", null, null, 0)]
+    public async Task Original_folder_tree_preserves_directory_when_field_counts_are_unavailable(
+        string? columnId, string? detail, string? expectedMode, int expectedCount)
+    {
+        var catalog = new MetadataCatalog
+        {
+            YzProjectId = "1",
+            ConfigTables = [new() { Id = "10", TableName = "attachment_form" }],
+            ConfigColumns = [
+                new() { Id = "11", ConfigTableId = "10", ColumnName = "id", LogicalType = "int64" },
+                new() { Id = "14", ConfigTableId = "10", ColumnName = "attachments", LogicalType = "string",
+                    ControlKind = "FileLibrary", ControlDetail = detail ?? "" }
+            ]
+        };
+        var source = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
+        var infrastructure = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(source), JsonDefaults.Options)!;
+        var reads = 0;
+        var provider = new Provider { Read = Read };
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline",
+            ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused" }, null, provider);
+        var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure)),
+            new FileMetadataContext([catalog]), new SnowflakeIdGenerator(29), new Authorization(), new FileLibraryOptions());
+
+        if (columnId == "214")
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => files.ListFolderTreeAsync(columnId));
+            Assert.Equal(0, reads);
+            return;
+        }
+
+        var folders = await files.ListFolderTreeAsync(columnId);
+        Assert.Collection(folders,
+            parent => { Assert.Equal(42, parent.Id); Assert.Equal(expectedCount, parent.FileCount); },
+            child => { Assert.Equal(43, child.Id); Assert.Equal(42, child.ParentFolderId); Assert.Equal(0, child.FileCount); });
+        Assert.Equal(2, reads);
+
+        if (expectedMode is null && columnId is not null)
+        {
+            var failure = await Record.ExceptionAsync(() => files.ListAccessibleAsync(columnId, null, 42));
+            Assert.True(failure is JsonException or InvalidOperationException or FormatException);
+            Assert.Equal(2, reads);
+        }
+
+        if (expectedMode == "PUBLIC")
+        {
+            var failure = new InvalidOperationException("模拟文件计数查询失败");
+            provider.Read = command => command.CommandText.Contains("FROM `yz_file_library`", StringComparison.Ordinal)
+                ? throw failure
+                : Read(command);
+            Assert.Same(failure, await Record.ExceptionAsync(() => files.ListFolderTreeAsync(columnId)));
+        }
+
+        DbDataReader Read(DbCommand command)
+        {
+            reads++;
+            var rows = new DataTable();
+            if (command.CommandText.Contains("FROM `yz_file_library_folder`", StringComparison.Ordinal))
+            {
+                Assert.Contains(command.Parameters.Cast<DbParameter>(), parameter => Equals(parameter.Value, 1L));
+                rows.Columns.Add("id", typeof(long));
+                rows.Columns.Add("name", typeof(string));
+                rows.Columns.Add("parent_folder_id", typeof(long));
+                rows.Rows.Add(42L, "资料", DBNull.Value);
+                rows.Rows.Add(43L, "子目录", 42L);
+                return rows.CreateDataReader();
+            }
+
+            Assert.Contains("FROM `yz_file_library`", command.CommandText);
+            Assert.Equal(1L, command.Parameters["browse_project"].Value);
+            Assert.Contains("`delete_no` IS NULL", command.CommandText);
+            var mode = command.Parameters.Contains("browse_mode") ? (string)command.Parameters["browse_mode"].Value! : null;
+            Assert.Equal(expectedMode, mode);
+            rows.Columns.Add("folder_id", typeof(long));
+            rows.Columns.Add("yz_project_id", typeof(long));
+            rows.Columns.Add("access_mode", typeof(string));
+            rows.Columns.Add("status", typeof(string));
+            if (mode is null or "PUBLIC") rows.Rows.Add(42L, 1L, "PUBLIC", "ready");
+            if (mode is null or "PROTECTED") rows.Rows.Add(42L, 1L, "PROTECTED", "planned");
+            return rows.CreateDataReader();
+        }
+    }
+
     /// <summary>原组件整批解析文件，保留请求顺序和重复项，到最后一条仍核对文件真实归属。</summary>
     [Theory]
     [InlineData("missing")]
