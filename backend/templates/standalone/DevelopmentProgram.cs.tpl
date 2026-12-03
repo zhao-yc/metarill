@@ -71,6 +71,15 @@ builder.Services.AddGeneratedServices();
 builder.Services.AddControllers().AddApplicationPart(typeof(FileLibraryController).Assembly).AddJsonOptions(options => { options.JsonSerializerOptions.Converters.Add(new StringLongJsonConverter()); options.JsonSerializerOptions.Converters.Add(new FiniteDoubleJsonConverter()); Metarill.Runtime.JsonDefaults.ConfigureOriginalCalendarInput(options.JsonSerializerOptions); Metarill.Runtime.JsonDefaults.ConfigureCounterResponse(options.JsonSerializerOptions); });
 // MVC与最小接口沿用同一有限浮点转换器，防止默认响应格式合并相邻double；其它JSON约定保持。
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new FiniteDoubleJsonConverter()));
+// 原管理页MVC解析/绑定错误沿平台API的HTTP200/R500，非管理路径交给宿主原工厂处理。
+builder.Services.Configure<Microsoft.AspNetCore.Mvc.ApiBehaviorOptions>(options =>
+{
+    var original = options.InvalidModelStateResponseFactory;
+    options.InvalidModelStateResponseFactory = context =>
+        context.HttpContext.Request.Path.StartsWithSegments("/api/admin")
+            ? new Microsoft.AspNetCore.Mvc.OkObjectResult(R<object>.Error("请求字段类型、字段名或必填项不正确。"))
+            : original(context);
+});
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;

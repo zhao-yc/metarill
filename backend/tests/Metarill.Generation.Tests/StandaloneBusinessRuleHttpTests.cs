@@ -48,6 +48,11 @@ public sealed class BusinessRuleProbeController:ControllerBase
         _=>R<string>.Error("原控制器业务失败")
     };
 
+    // 非管理路径保留宿主默认的 MVC 自动拒绝。
+    [HttpPost("model-state")]
+    public object ModelStateProbe([FromBody] Dictionary<string, string> request) =>
+        throw new InvalidOperationException("错误请求不应进入探针动作。");
+
     // 使用真实上传期限判定验证过期与坏数据不会落在同一种业务协议。
     private static R<string> UploadDeadline(object deadline)
     {
@@ -91,6 +96,9 @@ public sealed class BusinessRuleProbeController:ControllerBase
                 Assert.Equal(HttpStatusCode.Unauthorized,denied.StatusCode);
                 using var deniedWrite = await host.Client.PostAsJsonAsync("/api/admin/auto/sample_customer/81001/update", new { });
                 Assert.Equal(HttpStatusCode.Unauthorized, deniedWrite.StatusCode);
+                using var malformedBeforeLogin = new StringContent("{", Encoding.UTF8, "application/json");
+                using var deniedBinding = await host.Client.PostAsync("/api/admin/auto/sample_customer/81001/update", malformedBeforeLogin);
+                Assert.Equal(HttpStatusCode.Unauthorized, deniedBinding.StatusCode);
                 using var login=await host.Client.PostAsJsonAsync("/api/admin/sys/yz_manager/login",new{username,password});
                 Assert.Equal(HttpStatusCode.OK,login.StatusCode);
                 using var loginJson=JsonDocument.Parse(await login.Content.ReadAsStringAsync());
@@ -109,7 +117,14 @@ public sealed class BusinessRuleProbeController:ControllerBase
                 }
 
                 await RequireLegacyMissingRecordReplyAsync(host.Client);
+                await RequireAdminBindingReplyAsync(host.Client);
             }
+
+            using var probeBody = new StringContent("{", Encoding.UTF8, "application/json");
+            using var nonAdminBinding = await host.Client.PostAsync(route + "model-state", probeBody);
+            Assert.Equal(HttpStatusCode.BadRequest, nonAdminBinding.StatusCode);
+            Assert.Equal("application/problem+json", nonAdminBinding.Content.Headers.ContentType?.MediaType);
+
             const string internalError="操作失败，请由应用管理员核查服务端状态。";
             foreach(var (kind,status,code,message) in new[]
             {
@@ -140,6 +155,33 @@ public sealed class BusinessRuleProbeController:ControllerBase
             }
         }
         finally{if(host is not null)await host.DisposeAsync();if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>实际生成的管理路由在 MVC 解析和绑定层返回原 R 回执。</summary>
+    private static async Task RequireAdminBindingReplyAsync(HttpClient client)
+    {
+        const string page = "/api/admin/auto/sample_customer/81001/";
+        foreach (var (method, route, body) in new[]
+        {
+            (HttpMethod.Post, page + "update", "{"),
+            (HttpMethod.Post, page + "count", """{"pageNo":"私有请求标记"}"""),
+            (HttpMethod.Get, page + "detail/invalid-binding-id", (string?)null)
+        })
+        {
+            using var request = new HttpRequestMessage(method, route);
+            if (body is not null)
+                request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+            using var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+            using var reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal(500, reply.RootElement.GetProperty("code").GetInt32());
+            Assert.Equal("请求字段类型、字段名或必填项不正确。", reply.RootElement.GetProperty("msg").GetString());
+            Assert.Equal(JsonValueKind.Null, reply.RootElement.GetProperty("data").ValueKind);
+            Assert.Empty(reply.RootElement.GetProperty("map").EnumerateObject());
+            Assert.False(reply.RootElement.TryGetProperty("errors", out _));
+            Assert.False(reply.RootElement.TryGetProperty("traceId", out _));
+        }
     }
 
     /// <summary>经真实生成的 HTTP 入口检验业务空 ID、严格类型和重复键，不连接业务数据库。</summary>
