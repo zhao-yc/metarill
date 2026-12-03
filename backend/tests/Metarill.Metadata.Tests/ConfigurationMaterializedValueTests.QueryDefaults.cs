@@ -9,17 +9,20 @@ public sealed partial class ConfigurationMaterializedValueTests
 {
     /// <summary>原页面字段与 MCP 一起回滚非法默认值，原输入可在当前事务内修正。</summary>
     [Theory]
-    [InlineData(false, null)]
-    [InlineData(true, null)]
-    [InlineData(false, "ConstList")]
-    [InlineData(true, "ConstDownList")]
-    public async Task Integer_query_default_rejects_invalid_page_field_save(bool mcp, string? pageControl)
+    [InlineData(false, null, false)]
+    [InlineData(true, null, false)]
+    [InlineData(false, "ConstList", false)]
+    [InlineData(true, "ConstDownList", false)]
+    [InlineData(false, "ConstList", true)]
+    [InlineData(true, "ConstDownList", true)]
+    public async Task Integer_query_default_rejects_invalid_page_field_save(bool mcp, string? pageControl, bool checkboxArray)
     {
         using var f = new Fixture();
         var column = f.Get("config_column", 20);
         column["logical_type"] = "int32";
         column["column_type"] = "int";
         column["control_kind"] = "Text";
+        if (checkboxArray) column["filter_control_kind"] = "CheckBox";
         var field = f.Get("config_page_column", 40);
         field["is_in_filter"] = 1;
         if (pageControl is not null)
@@ -28,11 +31,12 @@ public sealed partial class ConfigurationMaterializedValueTests
             field["control_detail"] = "常用|1200,其他|42";
         }
         var before = f.Snapshot();
-        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save("1.5"));
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(checkboxArray ? "[42,1.5]" : "1.5"));
         Assert.Contains("source_column", failure.Message);
         Assert.Equal(before, f.Snapshot());
-        await Save("1,200");
-        Assert.Equal("1,200", f.Get("config_page_column", 40)["query_default_value"]);
+        var validDefault = checkboxArray ? """["1,200",42.0]""" : "1,200";
+        await Save(validDefault);
+        Assert.Equal(validDefault, f.Get("config_page_column", 40)["query_default_value"]);
         await Save("");
         Assert.Equal("", f.Get("config_page_column", 40)["query_default_value"]);
 
@@ -56,17 +60,24 @@ public sealed partial class ConfigurationMaterializedValueTests
 
     /// <summary>批量启用历史筛选和把文本列改成整数，均不能留下首次查询无法解析的默认值。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Integer_query_default_protects_filter_activation_and_type_change(bool changeType)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Integer_query_default_protects_filter_activation_and_type_change(bool changeType, bool checkboxArray)
     {
         using var f = new Fixture();
         var column = f.Get("config_column", 20);
         column["logical_type"] = changeType ? "string" : "int32";
         column["column_type"] = changeType ? "varchar" : "int";
-        column["control_kind"] = "Text";
+        column["control_kind"] = checkboxArray ? "ConstList" : "Text";
+        if (checkboxArray)
+        {
+            column["filter_control_kind"] = "CheckBox";
+            column["control_detail"] = "常用|42,其他|1200";
+        }
         var field = f.Get("config_page_column", 40);
-        field["query_default_value"] = "2147483648";
+        field["query_default_value"] = checkboxArray ? "[42,2147483648]" : "2147483648";
         field["is_in_filter"] = changeType ? 1 : 0;
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
         var snapshot = await workbench.PageFieldsAsync("30");

@@ -22,7 +22,7 @@ public sealed class CheckboxFilterDefaultsGenerationTests
         relationField.Extra["queryDefaultValue"] = JsonSerializer.SerializeToElement("""["1","9007199254740993"]""");
         Add("51", "billing_month", "string", "month", "本月|2026-10,下月|2026-11", "today");
         Add("52", "event_time", "datetime", "date_time", "上午|2026-10-20 09:30:00,下午|2026-10-20 17:15:00,昨天|2026-10-19", "today");
-        Add("53", "priority", "int32", "ConstList", "高|2,低|1", "2");
+        Add("53", "priority", "int32", "ConstList", "高|2,低|1", "2.0");
         Add("54", "reference_no", "int64", "ConstList", "甲|9007199254740993,乙|9007199254740994", "9007199254740993");
         Add("55", "is_active", "bool", "CheckBox", "", nonRedundant ? "true" : "0");
         Add("56", "is_archived", "bool", "Text", "已归档|true,未归档|false", "false", multiple: false, pageControl: "ConstList");
@@ -35,6 +35,7 @@ public sealed class CheckboxFilterDefaultsGenerationTests
         Add("63", "amount_option", "decimal", "ConstList", "甲|9007199254740993.50,乙|9007199254740993.51", "9007199254740993.5", multiple: false);
         Add("64", "amount_dropdown", "decimal", "ConstDownList", "甲|-9007199254740993.50,乙|-9007199254740993.51", "-9007199254740993.51", multiple: false);
         Add("65", "amount_checkbox", "decimal", "ConstList", "甲|9007199254740993.50,乙|9007199254740993.51", "9007199254740993.51");
+        Add("66", "rank_filter", "int32", "ConstDownList", "低|-1200,高|2147483647", """[-1200.0,"2147483647"]""");
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-defaults");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));

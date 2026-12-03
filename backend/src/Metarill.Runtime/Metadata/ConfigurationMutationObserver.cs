@@ -225,7 +225,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             var definition = MetadataRepository.DecodeRow<ColumnMetadata>(row);
             definition.LogicalType = type;
             foreach (var field in references.PageFields)
-                _ = MetadataIntegerFilterDefault.Read(definition, MetadataRepository.DecodeRow<PageColumnMetadata>(field));
+                MetadataIntegerFilterDefault.Validate(definition, MetadataRepository.DecodeRow<PageColumnMetadata>(field));
         }
         var changed = context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal);
         await SynchronizeColumnValuesAsync(row, references.PageFields, changed, token);

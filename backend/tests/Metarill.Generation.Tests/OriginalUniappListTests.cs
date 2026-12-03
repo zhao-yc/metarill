@@ -126,21 +126,29 @@ public sealed class OriginalUniappListTests
 
     /// <summary>不能生成首次请求就会失败的整数筛选配置，也不能留下部分文件。</summary>
     [Theory]
-    [InlineData("1.5", "Text")]
-    [InlineData("2147483648", "Text")]
-    [InlineData("not-a-number", "Text")]
-    [InlineData("1.5", "ConstList")]
-    [InlineData("2147483648", "ConstDownList")]
-    public async Task Invalid_integer_filter_default_is_rejected_before_generation(string value, string control)
+    [InlineData("1.5", "Text", false)]
+    [InlineData("2147483648", "Text", false)]
+    [InlineData("not-a-number", "Text", false)]
+    [InlineData("1.5", "ConstList", false)]
+    [InlineData("2147483648", "ConstDownList", false)]
+    [InlineData("1.5", "CheckBox", false)]
+    [InlineData("2147483648", "ConstList", true)]
+    [InlineData("[42,1.5]", "ConstList", true)]
+    [InlineData("[42,2147483648]", "ConstDownList", true)]
+    [InlineData("[true]", "ConstDownList", true)]
+    [InlineData("[42,]", "ConstList", true)]
+    public async Task Invalid_integer_filter_default_is_rejected_before_generation(string value, string control, bool checkboxArray)
     {
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-list");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         var catalog = Catalog(1);
-        catalog.ConfigColumns.Add(new()
+        var column = new ColumnMetadata
         {
             Id = "quantity", ConfigTableId = "1", ColumnName = "quantity", LogicalType = "int",
-            ControlKind = control, ControlDetail = control == "Text" ? "" : "默认|42"
-        });
+            ControlKind = control, ControlDetail = control.StartsWith("Const", StringComparison.Ordinal) ? "默认|42" : ""
+        };
+        if (checkboxArray) column.Extra["filterControlKind"] = JsonSerializer.SerializeToElement("CheckBox");
+        catalog.ConfigColumns.Add(column);
         catalog.ConfigPageColumns.Add(new()
         {
             Id = "quantity_filter", ConfigPageId = "101", ConfigColumnId = "quantity",

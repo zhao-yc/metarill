@@ -5,7 +5,7 @@ import { mountGenerated, plain } from './GeneratedOriginalVueHarness.mjs'
 
 const frontend = join(process.argv[2], 'frontend')
 const source = await readFile(join(frontend, 'pages/yzp/relation_source-list-201.vue'), 'utf8')
-for (const key of ['billingMonth', 'eventTime', 'priority', 'referenceNo', 'isActive', 'targetIds', 'amountCheckbox']) {
+for (const key of ['billingMonth', 'eventTime', 'priority', 'referenceNo', 'isActive', 'targetIds', 'amountCheckbox', 'rankFilter']) {
   assert(source.includes(`multiple v-model='filters.${key}' :localdata='${key}Range'`))
 }
 assert(!source.includes('billingMonthMonthFilterChange'))
@@ -21,6 +21,7 @@ try {
   assert.deepEqual(plain(page.state.isArchivedRange).map(option => option.value), [1, 0])
   assert.deepEqual(plain(page.state.enabledFlagRange).map(option => option.value), ['0', '1'])
   assert.deepEqual(plain(page.state.constantPriorityRange).map(option => option.value), [2, 1])
+  assert.deepEqual(plain(page.state.rankFilterRange).map(option => option.value), [-1200, 2147483647])
   assert.deepEqual(plain(page.state.amountOptionRange).map(option => option.value), ['9007199254740993.5', '9007199254740993.51'])
   assert.deepEqual(plain(page.state.amountDropdownRange).map(option => option.value), ['-9007199254740993.5', '-9007199254740993.51'])
   assert.deepEqual(plain(page.state.amountCheckboxRange).map(option => option.value), ['9007199254740993.5', '9007199254740993.51'])
@@ -44,7 +45,8 @@ try {
     exactAmount: '12345678901234567890.12345678',
     amountOption: '9007199254740993.5',
     amountDropdown: '-9007199254740993.51',
-    amountCheckbox: ['9007199254740993.51']
+    amountCheckbox: ['9007199254740993.51'],
+    rankFilter: [-1200, 2147483647]
   }
   assert.deepEqual(plain(page.state.filters), selected)
   assert.deepEqual(plain(initial.options.data.filters), selected)

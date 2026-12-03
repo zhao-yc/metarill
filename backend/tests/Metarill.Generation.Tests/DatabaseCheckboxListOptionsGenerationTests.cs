@@ -135,8 +135,10 @@ public sealed class DatabaseCheckboxListOptionsGenerationTests
         var sourcePage = catalog.ConfigPages.Single(page => page.Id=="201");
         sourcePage.IsImport=1;
         sourcePage.WhereSql+=" AND merchant_id=@current_merchant_id";
+        // 项目内候选在列表中使用分类表单值，按原规则开放实际的标量筛选入口。
         catalog.ConfigPageColumns.Add(new(){Id="20171",ConfigPageId="201",ConfigColumnId="71",
-            YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
+            YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1,
+            Extra=projectScoped?new(){["isInFilter"]=JsonSerializer.SerializeToElement(1)}:new()});
         var relation = catalog.ConfigColumns.Single(column => column.Id == "25");
         relation.ControlDetail = """{"tableId":"3","pageId":"301","nameField":"name","whereSql":"category_id=@formParameters.relationSource.categoryId AND merchant_id=@current_merchant_id AND name<>'停用'"}""";
         if(projectBound)

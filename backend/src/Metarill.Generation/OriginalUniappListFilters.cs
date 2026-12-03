@@ -72,7 +72,10 @@ internal static partial class OriginalUniappListRenderer
                     optionFields.Add(key + "Range");
                     checkboxOptions.Add(scope);
                 }
-                defaults.Append(CheckboxDefault(table,column,kind,value,standardBoolean,kind=="MultiCheckBoxDatabase"&&scope is not null));
+                var integerDefaults = MetadataIntegerFilterDefault.ReadCheckbox(column.Source, field);
+                defaults.Append(integerDefaults is null
+                    ? CheckboxDefault(table, column, kind, value, standardBoolean, kind == "MultiCheckBoxDatabase" && scope is not null)
+                    : $"this.filters.{key}={J(integerDefaults)};");
                 continue;
             }
             var inputKey = key;
