@@ -10,6 +10,12 @@
 
 MySQL规则参考[官方小数秒说明](https://dev.mysql.com/doc/refman/8.4/en/fractional-seconds.html)及[时间默认值/精度一致要求](https://dev.mysql.com/doc/refman/8.4/en/timestamp-initialization.html)。仅在MySQL适配器形成具体SQL，不据此宣布其它数据库已支持。
 
+## A49 小数及小数秒的无损扩宽
+
+既有 MySQL 字段可通过审核后的结构同步提高精度。有符号 DECIMAL 同时核对整数位和小数位，两个范围都能覆盖原定义才生成改列。TIME 和 DATETIME 各自允许提高小数秒精度，实际数据库裸类型按零位处理。收窄任一范围或切换时间类型时，预览要求独立迁移。 [MySQL 定点数](https://dev.mysql.com/doc/refman/8.4/en/fixed-point-types.html) [MySQL 小数秒](https://dev.mysql.com/doc/refman/8.4/en/fractional-seconds.html)
+
+Server-200 的独占 MySQL 8.4.11 实测三列的预览、执行及零差异复查，读回金额边界、负 TIME、闰日日历值和三列默认值，并验证收窄拒绝。测试容器已独立核清。168 项数据层定向回归及 API、CLI 严格构建通过。
+
 ## 审计默认值及反查
 
 仅原insert_time/update_time的datetime字段可声明精度匹配的now()/NOW(p)/CURRENT_TIMESTAMP(p)固定默认，同义词归一为CURRENT_TIMESTAMP或CURRENT_TIMESTAMP(p)。普通业务字段、delete_no、未知函数、表达式、尾句、精度不符仍拒绝；没有开放原生SQL默认值配置。

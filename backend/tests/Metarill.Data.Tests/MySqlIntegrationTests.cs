@@ -19,6 +19,83 @@ public sealed class MySqlIntegrationFactAttribute : FactAttribute
 
 public sealed class MySqlIntegrationTests
 {
+    /// <summary>真实扩宽小数和时间精度后，已有边界值、反查精度及省略列的默认值均可准确读回。</summary>
+    [MySqlIntegrationFact]
+    public async Task Schema_widens_decimal_and_time_precision_without_changing_existing_values()
+    {
+        using var session = new DatabaseSession(ReadOptions());
+        var service = new SchemaService(session);
+        var table = "mt_test_precision_" + Guid.NewGuid().ToString("N")[..12];
+        var quoted = session.Provider.QuoteIdentifier(table);
+        await using var connection = session.Provider.CreateConnection(session.Options);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            CREATE TABLE {quoted} (id BIGINT NOT NULL PRIMARY KEY,
+              amount DECIMAL(8,2) NULL DEFAULT -123.45,
+              duration TIME(2) NULL DEFAULT '-12:34:56.25',
+              booked_at DATETIME(2) NULL DEFAULT '2020-02-29 01:02:03.45')
+              ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """;
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            command.CommandText = $"""
+                INSERT INTO {quoted} (id, amount, duration, booked_at)
+                VALUES (1, 999999.99, '-838:59:59', '2024-02-29 23:59:59.99')
+                """;
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            var amount = new ColumnMetadata { Id = "amount", ConfigTableId = "table", ColumnName = "amount",
+                LogicalType = "decimal", Precision = 10, Scale = 4, DefaultValue = "-123.45" };
+            var duration = new ColumnMetadata { Id = "duration", ConfigTableId = "table", ColumnName = "duration",
+                LogicalType = "time", ColumnType = "time(6)", DefaultValue = "-12:34:56.25" };
+            var catalog = new MetadataCatalog
+            {
+                YzProjectId = "100",
+                ConfigTables = [new() { Id = "table", TableName = table }],
+                ConfigColumns = [
+                    new() { Id = "id", ConfigTableId = "table", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+                    amount, duration,
+                    new() { Id = "booked_at", ConfigTableId = "table", ColumnName = "booked_at",
+                        LogicalType = "datetime", ColumnType = "datetime(6)", DefaultValue = "2020-02-29 01:02:03.45" }]
+            };
+            var plan = await service.PreviewAsync(catalog);
+            Assert.Equal(3, plan.Changes.Count);
+            Assert.All(plan.Changes, change => Assert.Equal("widenColumn", change.Kind));
+            Assert.True((await service.ApplyAsync(plan)).Succeeded);
+            Assert.Empty((await service.PreviewAsync(catalog)).Changes);
+            var actual = Assert.Single((await service.InspectAsync(catalog)).Tables);
+            Assert.Equal("decimal(10,4)", Assert.Single(actual.Columns, column => column.Name == "amount").StoreType);
+            Assert.Equal("time(6)", Assert.Single(actual.Columns, column => column.Name == "duration").StoreType);
+            Assert.Equal("datetime(6)", Assert.Single(actual.Columns, column => column.Name == "booked_at").StoreType);
+
+            command.CommandText = $"INSERT INTO {quoted} (id) VALUES (2)";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            command.CommandText = $"""
+                SELECT CAST(amount AS CHAR), CAST(duration AS CHAR), DATE_FORMAT(booked_at, '%Y-%m-%d %H:%i:%s.%f')
+                FROM {quoted} ORDER BY id
+                """;
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal("999999.9900", reader.GetString(0));
+                Assert.Equal("-838:59:59.000000", reader.GetString(1));
+                Assert.Equal("2024-02-29 23:59:59.990000", reader.GetString(2));
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal("-123.4500", reader.GetString(0));
+                Assert.Equal("-12:34:56.250000", reader.GetString(1));
+                Assert.Equal("2020-02-29 01:02:03.450000", reader.GetString(2));
+                Assert.False(await reader.ReadAsync());
+            }
+            amount.Precision = 9;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(catalog));
+            amount.Precision = 10;
+            duration.ColumnType = "time(3)";
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(catalog));
+        }
+        finally { await DropTemporaryAsync(session, table); }
+    }
+
     /// <summary>已有混合大小写列和索引能直接预览，并沿原拼写执行原定向改列。</summary>
     [MySqlIntegrationFact]
     public async Task Schema_sync_keeps_physical_case_of_existing_columns_and_indexes()

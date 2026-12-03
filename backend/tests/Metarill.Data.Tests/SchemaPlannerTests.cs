@@ -87,6 +87,34 @@ public sealed class SchemaPlannerTests
         Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(desired, required));
     }
 
+    /// <summary>小数扩宽同时比较整数位和小数位，时间扩宽只提高同类型的小数秒精度。</summary>
+    [Theory]
+    [InlineData("decimal(8,2)", "decimal(10,4)", true)]
+    [InlineData("decimal(8,2)", "decimal(10,2)", true)]
+    [InlineData("decimal(8,2)", "decimal(9,4)", false)]
+    [InlineData("decimal(8,2)", "decimal(10,1)", false)]
+    [InlineData("decimal(8,2) unsigned", "decimal(10,4)", false)]
+    [InlineData("time", "time(3)", true)]
+    [InlineData("datetime(0)", "datetime(6)", true)]
+    [InlineData("datetime(2)", "datetime(4)", true)]
+    [InlineData("time(6)", "time(2)", false)]
+    [InlineData("datetime(4)", "datetime", false)]
+    [InlineData("time(2)", "datetime(4)", false)]
+    [InlineData("timestamp(2)", "datetime(4)", false)]
+    public void Precision_widening_preserves_the_full_existing_range(string oldType, string newType, bool allowed)
+    {
+        var actual = new DatabaseSchema("test_db", [new("test_record", [new("value", oldType, true)])]);
+        var desired = new DatabaseSchema("test_db", [new("test_record", [new("value", newType, true)])]);
+        if (allowed)
+        {
+            var change = Assert.Single(SchemaService.CompareOperation(SchemaOperationKind.ModifyColumn, actual, desired));
+            Assert.Equal("widenColumn", change.Kind);
+            Assert.Equal($"ALTER TABLE `test_record` MODIFY COLUMN `value` {newType} NULL", change.Sql);
+        }
+        else
+            Assert.Throws<SchemaOperationRejectedException>(() => SchemaService.CompareOperation(SchemaOperationKind.ModifyColumn, actual, desired));
+    }
+
     /// <summary>MySQL 用同一列和索引匹配不同大小写的名称；索引方向仍须相同。</summary>
     [Theory]
     [InlineData(false, "DESC", false)]

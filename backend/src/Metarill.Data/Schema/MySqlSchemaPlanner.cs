@@ -239,7 +239,34 @@ public static class MySqlSchemaPlanner
         if (actual == "int" && desired == "bigint") return true;
         if (TrySize(actual, "varchar", out var oldLength) && TrySize(desired, "varchar", out var newLength)) return newLength >= oldLength;
         if (TrySize(actual, "varbinary", out oldLength) && TrySize(desired, "varbinary", out newLength)) return newLength >= oldLength;
-        return false;
+        // 总精度增加仍可能挤占整数位，必须保留原整数位和小数位的容量。
+        if (TryDecimalStoreType(actual, out var oldDecimal) && TryDecimalStoreType(desired, out var newDecimal))
+            return newDecimal.Scale >= oldDecimal.Scale &&
+                   newDecimal.Precision - newDecimal.Scale >= oldDecimal.Precision - oldDecimal.Scale;
+        return TryTemporalStoreType(actual, out var oldFamily, out var oldPrecision) &&
+               TryTemporalStoreType(desired, out var newFamily, out var newPrecision) &&
+               oldFamily == newFamily && newPrecision >= oldPrecision;
+    }
+
+    /// <summary>只读取受管有符号定点类型，不允许借精度扩宽改掉列的有符号性。</summary>
+    private static bool TryDecimalStoreType(string type, out DecimalColumnShape shape)
+    {
+        const string prefix = "decimal(";
+        shape = default;
+        return type.StartsWith(prefix, StringComparison.Ordinal) && type.EndsWith(')') &&
+               DecimalColumnShape.TryParseLength(type[prefix.Length..^1], out shape);
+    }
+
+    /// <summary>物理库的裸 DATETIME 与 TIME 均为零位小数秒，区别于遗留元数据的默认六位。</summary>
+    private static bool TryTemporalStoreType(string type, out string family, out int precision)
+    {
+        if (type is "datetime" or "time")
+        {
+            family = type;
+            precision = 0;
+            return true;
+        }
+        return MetadataColumnTypePolicy.TryTemporalPhysicalType(type, out family, out precision);
     }
 
     private static bool TrySize(string type, string prefix, out int size)
