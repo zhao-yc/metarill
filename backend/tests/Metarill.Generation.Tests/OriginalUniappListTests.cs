@@ -203,7 +203,8 @@ public sealed class OriginalUniappListTests
             new CSharpGenerator().Generate(catalog,output,"Example.OriginalControls");
             var text=File.ReadAllText(Path.Combine(output,"frontend/pages/yzp/customer-list-101.vue"));
             Assert.Contains("<zxz-uni-data-select v-model='filters.remark' :localdata='remarkRange' filterable />",text);
-            Assert.Contains("primaryColor=\"#123456\"",text);Assert.Contains("@click='customerButtonHandlerbtn1'",text);Assert.Contains("list-action-link--warn",text);Assert.Contains("data:that.selectedList",text);
+            Assert.Contains("primaryColor=\"#123456\"",text);Assert.Contains("@click='customerButtonHandlerbtn1'",text);Assert.Contains("list-action-link--warn",text);
+            Assert.Contains("const selected=this.captureListActionSelection();",text);Assert.Contains("data:selected",text);
             Assert.Contains("/admin/sys/config_button/execute",text);Assert.Contains("confirmMsg",JsonSerializer.Serialize(catalog));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}

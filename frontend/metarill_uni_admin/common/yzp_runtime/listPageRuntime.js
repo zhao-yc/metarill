@@ -295,6 +295,8 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 					&& this.parent_id === parent_id && this.parent_page_sn === parent_page_sn
 					&& this.is_son_page === is_son_page && this.menu_id === menu_id
 			},
+			/** 批量确认使用点击时的完整行快照，保留原业务请求的字段。 */
+			captureListActionSelection() { return snapshot(this.selectedList) },
 			/** 兼容旧按钮：PC 重取当前已确认页，移动端及查询范围变化从第一页替换。 */
 			getList() { return refresh(this, true) },
 			/** 保存、筛选和按钮刷新复用同一个刷新入口。 */

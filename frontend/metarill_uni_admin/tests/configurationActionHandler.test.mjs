@@ -5,12 +5,16 @@ import { readFile } from 'node:fs/promises'
 import * as relationRuntime from '../common/yzp_runtime/relationReadValues.js'
 const source=await readFile(new URL('../common/yzp_runtime/yzp-runtime.js',import.meta.url),'utf8')
 /** 执行真实公共按钮处理器，隔离网络和页面宿主，验证刷新回执不会覆盖编辑实体。 */
-function fixture(){
- const events=[],toasts=[],dialogs=[]
- const uni={$emit:(...args)=>events.push(args),showToast:options=>toasts.push(options),showModal:options=>dialogs.push(options),hideToast(){},navigateBack(){}}
- const context={...relationRuntime,uni,setTimeout:callback=>callback(),clearTimeout(){}}
+function fixture({ deferred = false, downloadGeneration } = {}){
+ const events=[],toasts=[],dialogs=[],timers=[],navigations=[]
+ const storage={loginStateId:'会话',sysParams:{yzProjectId:'777'}}
+ const uni={$emit:(...args)=>events.push(args),showToast:options=>toasts.push(options),showModal:options=>dialogs.push(options),
+  hideToast(){},navigateBack(){},navigateTo:options=>navigations.push(options.url),getStorageSync:key=>storage[key]}
+ const context={...relationRuntime,uni,setTimeout:callback=>deferred?timers.push(callback):callback(),clearTimeout(){},
+  utils:{openUrl:url=>navigations.push(url)},getApp:()=>({globalData:{environment:{base_url:'http://test/api'}}}),
+  generationDownloadRequest:()=>({}),downloadGeneration}
  vm.runInNewContext(source.slice(source.indexOf('const TAB_BAR_PAGES')).replace('export default yzp;','globalThis.runtime=yzp;'),context)
- return {runtime:context.runtime,events,toasts,dialogs}
+ return {runtime:context.runtime,events,toasts,dialogs,timers,navigations}
 }
 const command=action=>({code:200,data:{type:'metarillRefresh',projectId:'777',configuration:{action,pageId:'999',adminTypeId:'888',created:true}}})
 test('复制和创建页面只执行原详情刷新，配置回执不污染当前实体',()=>{
@@ -37,4 +41,42 @@ test('配置回执仍遵守原自动关闭设置，失败不刷新也不污染�
 test('既有普通实体响应仍保留原赋值行为',()=>{
  const f=fixture(),entity={id:'原'},saved={id:'新'};const page={entity,getEntity(){}}
  f.runtime.customButtonHandler({code:200,data:saved},page,false,'detail');assert.equal(page.entity,saved)
+})
+test('旧业务按钮回执和已排队的提示都不能作用到新页面',()=>{
+ const f=fixture({deferred:true});let active=true, refreshes=0
+ const page={id:'当前记录',getList:()=>refreshes++},isCurrent=()=>active
+ f.runtime.customButtonHandler(command('createPage'),page,false,'list',isCurrent)
+ assert.equal(refreshes,1)
+ assert.equal(f.timers.length,1)
+ active=false
+ f.timers.shift()()
+ f.runtime.customButtonHandler({code:200,data:{type:'path',path:'/pages/old'}},page,false,'list',isCurrent)
+ f.runtime.customButtonHandler({code:200,data:{type:'url',url:'https://example.test/old'}},page,false,'list',isCurrent)
+ f.runtime.customButtonHandler({code:500,msg:'旧操作失败'},page,false,'list',isCurrent)
+ assert.equal(refreshes,1)
+ assert.deepEqual(f.toasts,[])
+ assert.deepEqual(f.dialogs,[])
+ assert.deepEqual(f.navigations,[])
+})
+test('生成包下载与结果提示沿用发起业务按钮时的列表范围',async()=>{
+ let active=true,resolve,reject,current
+ const f=fixture({downloadGeneration:(_,check)=>{
+  current=check
+  return new Promise((pass,fail)=>{resolve=pass;reject=fail})
+ }})
+ const result={code:200,data:{type:'metarillGenerate',projectId:'777'}}
+ f.runtime.customButtonHandler(result,{},false,'list',()=>active)
+ assert.equal(current(),true)
+ resolve()
+ await Promise.resolve()
+ assert.equal(f.toasts[0].title,'生成包已开始下载')
+
+ f.runtime.customButtonHandler(result,{},false,'list',()=>active)
+ active=false
+ assert.equal(current(),false)
+ reject(new Error('切换范围后的旧下载失败'))
+ await Promise.resolve()
+ await Promise.resolve()
+ assert.equal(f.toasts.length,1)
+ assert.deepEqual(f.dialogs,[])
 })

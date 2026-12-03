@@ -49,28 +49,33 @@ internal static partial class OriginalUniappListRenderer
                 ObjText(button, "visibleScheme", "Normal"), ObjText(button, "visibleRuleJson")));
             cells.Append('\n').Append(Link(ObjText(button,"name"),visible+"(item)",handler+"(item)",ButtonType(button)));
             methods.Append(visible).Append("(item){this.permissionVersion;return yzp.isButtonVisible(").Append(config).Append(",item,this.readOnlyCondition);},");
-            methods.Append(handler).Append("(item){var that=this;this.clicked_id=item.id;").Append(ConfirmStart(button));
-            methods.Append("yzp.request({url:'/admin/sys/config_button/execute',data:{buttonId:").Append(J(id)).Append(",entityId:item.id,visibleScheme:").Append(J(ObjText(button,"visibleScheme","Normal"))).Append(",visibleRuleJson:").Append(J(ObjText(button,"visibleRuleJson"))).Append("},sendSessionId:true,method:'POST',success(res){if(res.code==200)that.notifyMenuMutation();yzp.customButtonHandler(res,that,").Append(B(ObjInt(button,"isAutoCloseAfterAction")==1)).Append(",'list');}});").Append(ConfirmEnd(button)).Append("},");
+            methods.Append(handler).Append("(item){const that=this,current=this.captureListActionContext();if(!current())return;const entityId=item.id;this.clicked_id=entityId;").Append(ConfirmStart(button));
+            methods.Append("yzp.request({url:'/admin/sys/config_button/execute',data:{buttonId:").Append(J(id)).Append(",entityId,visibleScheme:").Append(J(ObjText(button,"visibleScheme","Normal"))).Append(",visibleRuleJson:").Append(J(ObjText(button,"visibleRuleJson"))).Append("},sendSessionId:true,method:'POST',isCurrent:current,success(res){if(!current())return;if(res.code==200)that.notifyMenuMutation();yzp.customButtonHandler(res,that,").Append(B(ObjInt(button,"isAutoCloseAfterAction")==1)).Append(",'list',current);}});").Append(ConfirmEnd(button)).Append("},");
         }
         foreach (var button in top)
         {
             var id=ButtonId(button); var handler="customerButtonHandler"+id;
             markup.Append("<button size='mini' type='").Append(ButtonType(button)).Append("' v-if=\"permissionVersion >= 0 && $yzp.hasButtonPermission('").Append(id).Append("')\" @click='").Append(handler).Append("'>").Append(Html(ObjText(button,"name"))).Append("</button>");
-            methods.Append(handler).Append("(){var that=this;");
-            if (ObjInt(button,"isBatchSelectButton")==1) methods.Append("if(!that.selectedList.length){uni.showModal({showCancel:false,content:'请至少选择一条数据'});return;}");
+            var action=ObjInt(button,"actionType");
+            var batchButton=ObjInt(button,"isBatchSelectButton")==1;
+            methods.Append(handler).Append("(){const that=this,current=this.captureListActionContext();if(!current())return;");
+            if (batchButton) methods.Append("if(!that.selectedList.length){uni.showModal({showCancel:false,content:'请至少选择一条数据'});return;}");
+            // 确认前固定列表范围和记录，等待确认期间的刷新及勾选变化不能改变提交目标。
+            if (action==1) methods.Append("const parentId=this.parent_id;");
+            if (action==1&&batchButton) methods.Append("const selected=this.captureListActionSelection();");
             methods.Append(ConfirmStart(button));
             var target=ObjText(button,"sql");
-            switch (ObjInt(button,"actionType"))
+            switch (action)
             {
                 case 1:
                     var parent=page.Scopes.Any(scope=>scope.Source=="parent"&&(
                         NonRedundantCrossParentCompilation.IsText(model,table,page,scope.Column)||
                         SharedRedundantParentCompilation.IsText(model,table,page,scope.Column)))
-                        ?"encodeURIComponent(that.parent_id || '')":"that.parent_id";
-                    methods.Append("yzp.request({url:").Append(J(target+"?parentId=")).Append('+').Append(parent).Append(",sendSessionId:true,method:'POST',");
-                    if (ObjInt(button,"isBatchSelectButton")==1) methods.Append("data:that.selectedList,");
-                    methods.Append("success(res){if(res.code==200)that.notifyMenuMutation();yzp.customButtonHandler(res,that,false,'list');}});"); break;
-                case 2: methods.Append("uni.navigateTo({url:").Append(J("/"+target)).Append(",success:()=>{project.").Append(handler).Append("(that.entity);}});"); break;
+                        ?"encodeURIComponent(parentId || '')":"parentId";
+                    methods.Append("yzp.request({url:").Append(J(target+"?parentId=")).Append('+').Append(parent).Append(",sendSessionId:true,method:'POST',isCurrent:current,");
+                    if (batchButton) methods.Append("data:selected,");
+                    methods.Append("success(res){if(!current())return;if(res.code==200)that.notifyMenuMutation();yzp.customButtonHandler(res,that,false,'list',current);}});"); break;
+                case 2: methods.Append("uni.navigateTo({url:").Append(J("/"+target)).Append(",success:()=>{if(current())project.").Append(handler).Append("(that.entity);}});"); break;
                 case 3: methods.Append("window.open(").Append(target.StartsWith("http",StringComparison.Ordinal) ? J(target) : "location.href.split('pages')[0]+"+J(target)).Append(",'_blank');"); break;
             }
             methods.Append(ConfirmEnd(button)).Append("},");
@@ -97,6 +102,6 @@ internal static partial class OriginalUniappListRenderer
         return id;
     }
     private static string ButtonType(JsonElement button)=>ObjInt(button,"type")switch{1=>"primary",2=>"warn",_=>"default"};
-    private static string ConfirmStart(JsonElement button)=>ObjInt(button,"isNeedConfirm")==1?"uni.showModal({content:"+J(ObjText(button,"confirmMsg").Length>0?ObjText(button,"confirmMsg"):"您确定"+ObjText(button,"name")+"吗？")+",success(modal){if(modal.confirm){":"";
+    private static string ConfirmStart(JsonElement button)=>ObjInt(button,"isNeedConfirm")==1?"uni.showModal({content:"+J(ObjText(button,"confirmMsg").Length>0?ObjText(button,"confirmMsg"):"您确定"+ObjText(button,"name")+"吗？")+",success(modal){if(modal.confirm&&current()){":"";
     private static string ConfirmEnd(JsonElement button)=>ObjInt(button,"isNeedConfirm")==1?"}}});":"";
 }
