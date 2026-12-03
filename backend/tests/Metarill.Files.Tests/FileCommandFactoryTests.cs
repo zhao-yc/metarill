@@ -91,6 +91,92 @@ public sealed class FileCommandFactoryTests
         }
     }
 
+    /// <summary>目录新建和两种重命名以原规则保留有意义的空格，实际写入与预期名称一致。</summary>
+    [Theory]
+    [InlineData("create-folder", "\u00a0", "\u00a0")]
+    [InlineData("create-folder", "\u001c甲\u001f", "甲")]
+    [InlineData("rename-folder", " \u3000归档\u3000 ", "\u3000归档\u3000")]
+    [InlineData("rename-file", " \u202f报告.txt\u00a0 ", "\u202f报告.txt\u00a0")]
+    public async Task Original_file_display_names_keep_java_trim_contract(string operation, string name, string expected)
+    {
+        var catalog = new MetadataCatalog { YzProjectId = "1" };
+        var source = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
+        var infrastructure = System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(source),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        var provider = new Provider { Read = Read };
+        var writes = 0;
+        provider.Write = command =>
+        {
+            Assert.NotNull(command.Transaction);
+            Assert.Contains(command.Parameters.Cast<DbParameter>(), parameter => Equals(parameter.Value, expected));
+            writes++;
+            return 1;
+        };
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline",
+            ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused" }, null, provider);
+        var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure)),
+            new FileMetadataContext([catalog]), new SnowflakeIdGenerator(29), new Authorization(), new FileLibraryOptions());
+
+        if (operation == "create-folder") Assert.Equal(expected, (await files.CreateFolderAsync(name)).Name);
+        else if (operation == "rename-folder") await files.RenameFolderAsync(41, name);
+        else await files.RenameAsync(41, name);
+
+        Assert.Equal(1, writes);
+        Assert.Equal(1, provider.Last!.Commits);
+        Assert.Equal(0, provider.Last.Rollbacks);
+
+        DbDataReader Read(DbCommand command)
+        {
+            var rows = new DataTable();
+            rows.Columns.Add("id", typeof(long));
+            rows.Columns.Add("yz_project_id", typeof(long));
+            rows.Columns.Add("name", typeof(string));
+            rows.Columns.Add("parent_folder_id", typeof(long));
+            rows.Columns.Add("access_mode", typeof(string));
+            rows.Columns.Add("status", typeof(string));
+            if (command.CommandText.Contains("WHERE `id`=@p0", StringComparison.Ordinal)
+                || command.CommandText.Contains("AND `id`=@p0", StringComparison.Ordinal))
+                rows.Rows.Add(41L, 1L, "旧名称", DBNull.Value, "PUBLIC", "ready");
+            return rows.CreateDataReader();
+        }
+    }
+
+    /// <summary>原文件库的关键词拆分决定跨目录查询，真实 SQL 继续使用各片段的参数。</summary>
+    [Theory]
+    [InlineData(null, new string[] { })]
+    [InlineData("\u001c\u3000", new string[] { })]
+    [InlineData("\u00a0", new[] { "%\u00a0%" })]
+    [InlineData("甲\u3000乙", new[] { "%甲%\u3000%乙%" })]
+    [InlineData("\u001c甲😀\t乙\u001f", new[] { "%甲%😀%", "%乙%" })]
+    [InlineData("甲 \u3000 乙", new[] { "%甲%", "%乙%" })]
+    public async Task Original_file_search_keeps_java_keyword_boundaries(string? keyword, string[] patterns)
+    {
+        var catalog = new MetadataCatalog
+        {
+            YzProjectId = "1",
+            ConfigTables = [new() { Id = "10", TableName = "attachment_form" }],
+            ConfigColumns = [
+                new() { Id = "11", ConfigTableId = "10", ColumnName = "id", LogicalType = "int64" },
+                new() { Id = "14", ConfigTableId = "10", ColumnName = "attachments", LogicalType = "string",
+                    ControlKind = "FileLibrary", ControlDetail = """{"accessMode":"PROTECTED"}""" }
+            ]
+        };
+        var provider = new Provider();
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline",
+            ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused" }, null, provider);
+        var files = new FileLibraryService(new SqlRowStore(session, catalog), new FileMetadataContext([catalog]),
+            new SnowflakeIdGenerator(29), new Authorization(), new FileLibraryOptions());
+        Assert.Empty(await files.ListAccessibleAsync("14", keyword, 42));
+
+        var command = Assert.IsType<Command>(provider.Last!.Command);
+        var parameters = command.Parameters.Cast<DbParameter>().ToArray();
+        Assert.Equal(patterns, parameters.Where(parameter => parameter.ParameterName.StartsWith("search_", StringComparison.Ordinal))
+            .Select(parameter => Assert.IsType<string>(parameter.Value)));
+        Assert.Equal(patterns.Length == 0, command.CommandText.Contains("`folder_id`=@browse_folder", StringComparison.Ordinal));
+        Assert.Equal("PROTECTED", command.Parameters["browse_mode"].Value);
+        Assert.Equal(1L, command.Parameters["browse_project"].Value);
+    }
+
     /// <summary>上传计划的可纠正输入错误必须返回固定提示，并且不写入草稿。</summary>
     [Theory]
     [InlineData(null, 1, null, "文件信息不能为空")]

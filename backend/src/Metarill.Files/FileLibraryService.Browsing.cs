@@ -97,7 +97,10 @@ public sealed partial class FileLibraryService
         var names=new[]{"id","name","content_type","size","access_mode","status","folder_id","sha256","owner_id","yz_project_id","insert_time"};
         var sql="SELECT "+string.Join(",",names.Select(provider.QuoteIdentifier))+" FROM "+provider.QuoteIdentifier(Files)+" WHERE "+provider.QuoteIdentifier("yz_project_id")+"="+Bind("browse_project",Project(actor))+" AND "+provider.QuoteIdentifier("delete_no")+" IS NULL AND "+provider.QuoteIdentifier("status")+"<>"+Bind("deleted_status","deleted");
         if(mode is not null)sql+=" AND "+provider.QuoteIdentifier("access_mode")+"="+Bind("browse_mode",mode);
-        var words=string.IsNullOrWhiteSpace(keyword)?Array.Empty<string>():Regex.Split(keyword.Trim(),@"\s+");
+        // 原 Java 使用 ASCII 空白拆词，并跳过按 Character.isWhitespace 判空的片段。
+        var words=JavaWhitespace.IsBlank(keyword)?Array.Empty<string>():
+            Regex.Split(JavaWhitespace.TrimToEmpty(keyword),@"[ \t\r\n\f\v]+")
+                .Where(part=>!JavaWhitespace.IsBlank(part)).ToArray();
         if(words.Length==0&&!allFolders)sql+=" AND "+provider.QuoteIdentifier("folder_id")+(folderId is null?" IS NULL":"="+Bind("browse_folder",folderId.Value));
         for(var index=0;index<words.Length;index++)sql+=" AND "+provider.QuoteIdentifier("name")+" LIKE "+Bind("search_"+index,"%"+string.Join("%",words[index].EnumerateRunes().Select(rune=>rune.ToString()))+"%");
         command.CommandText=sql+" ORDER BY "+provider.QuoteIdentifier("insert_time")+" DESC,"+provider.QuoteIdentifier("id")+" DESC";
@@ -114,8 +117,8 @@ public sealed partial class FileLibraryService
     /// <summary>展示名只影响显示，沿用原文件库对文件与文件夹的名称提示。</summary>
     private static string DisplayName(string? name, string item, int maximum)
     {
-        var value = name?.Trim() ?? "";
-        if (value.Length == 0) throw new BusinessRuleException($"{item}名称不能为空");
+        var value = JavaWhitespace.TrimToEmpty(name);
+        if (JavaWhitespace.IsBlank(value)) throw new BusinessRuleException($"{item}名称不能为空");
         if (value.Length > maximum) throw new BusinessRuleException($"{item}名称不能超过{maximum}个字符");
         return value;
     }
