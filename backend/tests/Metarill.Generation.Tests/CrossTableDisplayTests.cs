@@ -411,6 +411,25 @@ public sealed class CrossTableDisplayTests
         bool dictionaryProject = true, bool overrideName = false) =>
         CheckOriginalSelection(kind, sourceStorage, 0, overrideName, globalDictionary: true, dictionaryProject);
 
+    /// <summary>原多值控件的级联名称和精确数据范围均来自实际发布页。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage", 0, true, false)]
+    [InlineData("MultiSelectPage", 1, true, false)]
+    [InlineData("MultiCheckBoxDatabase", 0, true, false)]
+    [InlineData("MultiCheckBoxDatabase", 1, true, false)]
+    [InlineData("MultiSelectPage", 0, false, true)]
+    [InlineData("MultiSelectPage", 1, false, true)]
+    [InlineData("MultiCheckBoxDatabase", 0, false, true)]
+    [InlineData("MultiCheckBoxDatabase", 1, false, true)]
+    [InlineData("MultiCheckBoxDatabase", 0, true, false, true)]
+    [InlineData("MultiCheckBoxDatabase", 1, true, false, true)]
+    [InlineData("MultiCheckBoxDatabase", 0, false, true, true)]
+    [InlineData("MultiCheckBoxDatabase", 1, false, true, true)]
+    public Task Global_exact_multiple_reads_published_cross_name(string kind, int sourceStorage,
+        bool dictionaryProject, bool overrideName, bool checkboxSelectionPage = false) => CheckOriginalSelection(kind, sourceStorage, 0,
+            overrideName, globalDictionary: true, dictionaryProject,
+            exactMatch: overrideName ? "area_id" : "level_access", checkboxSelectionPage: checkboxSelectionPage);
+
     /// <summary>另一字典页开放同名字段时，当前多值字典页仍须独立证明可见性。</summary>
     [Theory]
     [InlineData("MultiSelectPage")]
@@ -438,14 +457,16 @@ public sealed class CrossTableDisplayTests
     }
 
     private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName,
-        bool globalDictionary = false, bool dictionaryProject = true)
+        bool globalDictionary = false, bool dictionaryProject = true, string? exactMatch = null,
+        bool checkboxSelectionPage = false)
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
         var checkbox = kind == "MultiCheckBoxDatabase";
         var list = kind == "List";
         var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = targetStorage;
-        catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(checkbox || list ? 0 : multiple ? 2 : 1);
+        catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] =
+            JsonSerializer.SerializeToElement(checkboxSelectionPage ? 2 : checkbox || list ? 0 : multiple ? 2 : 1);
         catalog.ConfigTables.Add(new() { Id = "9", TableName = "cross_pick_consumer", IsRongyu = sourceStorage });
         catalog.ConfigPages.Add(new() { Id = "901", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id",
             IsImport = list || globalDictionary ? 1 : 0, IsExport = list || globalDictionary ? 1 : 0 });
@@ -494,6 +515,25 @@ public sealed class CrossTableDisplayTests
                      .Concat(catalog.ConfigPages).Concat(catalog.ConfigPageColumns))
             entry.YzProjectId = catalog.YzProjectId;
         if (globalDictionary) PublishGlobalCrossDictionary(catalog, dictionaryProject);
+        if (exactMatch is not null)
+        {
+            if (exactMatch == "level_access")
+                catalog.ConfigColumns.Add(new() { Id = "26", ConfigTableId = "2", YzProjectId = catalog.YzProjectId,
+                    ColumnName = exactMatch, LogicalType = "int64" });
+            catalog.ConfigPages.Single(item => item.Id == "201").Extra["exactDataManageMatchField"] =
+                JsonSerializer.SerializeToElement(exactMatch);
+            catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"] = JsonSerializer.SerializeToElement("realName");
+            if (sourceStorage == 1)
+            {
+                var business = catalog.ConfigPages.Single(item => item.Id == "901");
+                catalog.ConfigColumns.Add(new() { Id = "96", ConfigTableId = "9", YzProjectId = catalog.YzProjectId,
+                    ColumnName = "record_code", LogicalType = "string", SortNo = -1 });
+                catalog.ConfigPageColumns.Add(new() { Id = "90196", ConfigPageId = "901", ConfigColumnId = "96",
+                    YzProjectId = catalog.YzProjectId, SortNo = -1 });
+                business.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+                business.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
+            }
+        }
         const string projectNamespace = "Example.CrossPick";
         var model = GenerationModel.Create(catalog, projectNamespace);
         var owner = model.Tables.Single(table => table.Source.Id == "9");
@@ -574,9 +614,20 @@ public sealed class CrossTableDisplayTests
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
         {
-            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), projectNamespace);
+            var output = Path.Combine(directory, "generated");
+            if (exactMatch is not null) new FrontendPackager().Validate(catalog);
+            new CSharpGenerator().Generate(catalog, output, projectNamespace);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            Assert.NotNull(assembly.GetType(projectNamespace + ".Generated.VOs." + published.Name + "Vo")?.GetProperty("CountryName"));
+            var dictionaryVo = assembly.GetType(projectNamespace + ".Generated.VOs." + published.Name + "Vo", throwOnError: true)!;
+            Assert.NotNull(dictionaryVo.GetProperty("CountryName"));
+            if (exactMatch is not null)
+            {
+                var code = await File.ReadAllTextAsync(Path.Combine(output, "Services", owner.Name + "Service.g.cs"));
+                Assert.Contains("ResolveExactDataManage(\"201\", \"list\", \"real_name\")", code);
+                Assert.Contains(exactMatch == "area_id" ? "FixedReadFilter.ForCrossExact(\"area_id\"" :
+                    "new(\"level_access\", FixedReadComparison.In", code);
+                if (exactMatch == "level_access") Assert.Null(dictionaryVo.GetProperty("LevelAccess"));
+            }
             var service = assembly.GetType(projectNamespace + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             if (globalDictionary)
