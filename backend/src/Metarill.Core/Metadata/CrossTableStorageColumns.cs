@@ -6,6 +6,9 @@ using Metarill.Core.Contracts;
 using Metarill.Core.Security;
 namespace Metarill.Core.Metadata;
 
+/// <summary>级联声明的物理槽及其目标列。实际候选页和业务键资格由读取计划验证。</summary>
+public sealed record CrossTableDictionaryLevel(string Prefix,string Table,string NameField,string IdField,string ParentField);
+
 /// <summary>跨表级联各级ID/名称的共同定义；是否物理由统一存储计划决定，不写元数据或执行DDL。</summary>
 public static class CrossTableStorageColumns
 {
@@ -371,18 +374,28 @@ public static class CrossTableStorageColumns
             source.IsVirtualColumn==0&&!Enabled(source,"isJoinColumn")&&ContainsPathField(source,field));
 
     /// <summary>只使用全局固定层级的结构形状；页覆盖不能改变表结构，系统列前缀不作托管列。</summary>
-    internal static IReadOnlyList<string> LevelPrefixes(ColumnMetadata source)
+    internal static IReadOnlyList<string> LevelPrefixes(ColumnMetadata source)=>
+        DictionaryLevels(source).Select(level=>level.Prefix).ToArray();
+
+    /// <summary>沿结构扩展的同一规则解析表级定义，供配置入口识别级联占用的槽位。</summary>
+    public static IReadOnlyList<CrossTableDictionaryLevel> DictionaryLevels(ColumnMetadata source)
     {
         try
         {
             using var json=JsonDocument.Parse(source.ControlDetail);var root=json.RootElement;if(!Object(root)||Text(root,"sourceMode","crossTable")!="crossTable"||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)return [];
-            var result=new List<string>();var keys=new HashSet<string>(StringComparer.Ordinal);var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result=new List<CrossTableDictionaryLevel>();var keys=new HashSet<string>(StringComparer.Ordinal);var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var level in levels.EnumerateArray())
             {
-                if(!Object(level))return [];var table=Text(level,"table","");MetadataValidation.RequireIdentifier(table);var prefix=Text(level,"columnPrefix",table);MetadataValidation.RequireIdentifier(prefix);MetadataValidation.RequireIdentifier(Text(level,"nameField","name"));MetadataValidation.RequireIdentifier(Text(level,"idField","id"));if(!keys.Add(Text(level,"key",table))||!names.Add(prefix)||prefix is "yz_project" or "insert_manager" or "update_manager" or "insert_user" or "update_user")return [];
-                if(result.Count>0)MetadataValidation.RequireIdentifier(Text(level,"parentField",""));result.Add(prefix);
+                if(!Object(level))return [];
+                var table=Text(level,"table","");var prefix=Text(level,"columnPrefix",table);
+                var name=Text(level,"nameField","name");var id=Text(level,"idField","id");
+                var parent=result.Count==0?"":Text(level,"parentField","");
+                foreach(var identifier in new[]{table,prefix,name,id})MetadataValidation.RequireIdentifier(identifier);
+                if(!keys.Add(Text(level,"key",table))||!names.Add(prefix)||prefix is "yz_project" or "insert_manager" or "update_manager" or "insert_user" or "update_user")return [];
+                if(result.Count>0)MetadataValidation.RequireIdentifier(parent);
+                result.Add(new(prefix,table,name,id,parent));
             }
-            return result[^1]+"_id"==source.ColumnName?result:[];
+            return result[^1].Prefix+"_id"==source.ColumnName?result:[];
         }
         catch(Exception error)when(error is JsonException or ArgumentException or InvalidOperationException){return [];}
     }

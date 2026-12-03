@@ -5319,6 +5319,109 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>执行原候选和保存入口，证明确切物理类型、只读页面映射、生成回填目录及过期选择整批拒绝。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Join_workbench_saves_cascade_scalars_for_generation(bool staleTarget)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = 1;
+        AddField(21, 10, "id", "bigint", "int64");
+        AddField(22, 10, "yz_project_id", "bigint", "int64");
+        var control = AddField(23, 10, "depot_id", "bigint", "int64");
+        control["control_kind"] = "CascadeTree";
+        control["control_detail"] = """
+            {"sourceMode":"crossTable","levels":[{"table":"source_country","columnPrefix":"country"},
+                {"table":"source_depot","columnPrefix":"depot","parentField":"country_id"}]}
+            """;
+        Publish(41,30,23);
+        AddDictionary(11,31,"source_country");
+        AddDictionary(12,32,"source_depot");
+        AddField(125,12,"country_id","bigint","int64");
+        Publish(325,32,125);
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var candidates = await workbench.JoinColumnCandidatesAsync(JsonSerializer.SerializeToElement(new {configTableId="10"}));
+        var country = Assert.Single(candidates.Groups, group => group.SourcePrefix=="country");
+        Assert.StartsWith(CrossTableStorageColumns.ReservedIdPrefix,country.SourceColumnId);
+        Assert.Equal("11",country.TargetTableId);
+        var depot = Assert.Single(candidates.Groups, group => group.SourceColumnId=="23");
+        Assert.Equal("12",depot.TargetTableId);
+        var request = JsonSerializer.SerializeToElement(new {configTableId="10",selections=new[]
+        {
+            new {sourceColumnId=country.SourceColumnId,targetColumnId="114"},
+            new {sourceColumnId=depot.SourceColumnId,targetColumnId="124"}
+        }});
+        if (staleTarget)
+        {
+            f.Get("config_column",124)["delete_no"]=DateTime.UtcNow;
+            var before = f.Snapshot();
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => workbench.SaveJoinColumnsAsync(request));
+            Assert.Contains("候选已变化",error.Message);
+            Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("INSERT INTO `config_page_column` ",StringComparison.Ordinal));
+            Assert.Equal(before,f.Snapshot());
+            return;
+        }
+
+        var saved = JsonSerializer.SerializeToElement(await workbench.SaveJoinColumnsAsync(request));
+        Assert.Equal(2,saved.GetProperty("createdCount").GetInt32());
+        var catalog = await new MetadataRepository(f.Store,f.Registry).LoadProjectAsync("1");
+        foreach (var prefix in new[]{"country","depot"})
+        {
+            var projection = Assert.Single(catalog.ConfigColumns, field => field.ConfigTableId=="10"&&field.ColumnName==prefix+"_rank_no");
+            Assert.Equal(prefix+".rank_no",projection.Extra["columnFullName"].ToString());
+            Assert.Equal("int32",projection.LogicalType);
+            Assert.Empty(projection.ControlKind);
+            Assert.Equal(0,projection.IsDbNotNull);
+            var mapping = Assert.Single(catalog.ConfigPageColumns, field => field.ConfigColumnId==projection.Id);
+            Assert.Equal("30",mapping.ConfigPageId);
+            Assert.Equal("1",mapping.Extra["isReadOnly"].ToString());
+        }
+        var output = Directory.CreateTempSubdirectory("metarill-join-cascade-");
+        try
+        {
+            var generated = new CSharpGenerator().Generate(catalog,output.FullName,"Example.JoinCascade");
+            var maintenanceFile = Assert.Single(generated.GeneratedFiles,path=>path=="GeneratedRegistration.g.cs");
+            var maintenance = await File.ReadAllTextAsync(Path.Combine(output.FullName,maintenanceFile));
+            Assert.Contains("CompileWithDerivedCrossTables",maintenance);
+            Assert.Contains("country_rank_no",maintenance);
+            Assert.Contains("depot_rank_no",maintenance);
+            Assert.Contains("source_country",maintenance);
+            Assert.Contains("source_depot",maintenance);
+        }
+        finally
+        {
+            var temporaryRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+            if (Path.GetDirectoryName(output.FullName) == temporaryRoot && output.LinkTarget is null)
+                output.Delete(recursive: true);
+        }
+
+        Dictionary<string,object?> AddField(long id,long table,string name,string columnType,string logicalType)
+        {
+            var field = Row(("id",id),("config_table_id",table),("yz_project_id",1L),("name",name),
+                ("column_name",name),("column_type",columnType),("logical_type",logicalType),("is_db_not_null",name=="id"?1:0),
+                ("control_kind",name=="rank_no"?"Text":""));
+            f.Add("config_column",field);
+            return field;
+        }
+
+        void Publish(long id,long page,long column) => f.Add("config_page_column",Row(("id",id),("yz_project_id",1L),
+            ("config_page_id",page),("config_column_id",column),("is_in_grid",1),("is_in_edit",1)));
+
+        void AddDictionary(long table,long page,string tableName)
+        {
+            f.Add("config_table",Row(("id",table),("yz_project_id",1L),("name",tableName),("table_name",tableName),
+                ("is_rongyu",1),("yz_admin_type_id",90L)));
+            f.Add("config_page",Row(("id",page),("config_table_id",table),("yz_project_id",1L),("yz_admin_type_id",90L)));
+            AddField(table*10+1,table,"id","bigint","int64");
+            AddField(table*10+2,table,"yz_project_id","bigint","int64");
+            AddField(table*10+3,table,"name","nvarchar","string");
+            AddField(table*10+4,table,"rank_no","int","int32");
+            Publish(page*10+3,page,table*10+3);
+        }
+    }
+
     /// <summary>自动页面映射少写一行时，联接工作台整批回滚，原候选仍可提交。</summary>
     [Fact]
     public async Task Join_workbench_rolls_back_when_a_page_mapping_insert_affects_no_rows()

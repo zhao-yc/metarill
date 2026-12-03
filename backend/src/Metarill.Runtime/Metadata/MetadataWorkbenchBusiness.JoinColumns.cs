@@ -35,6 +35,12 @@ public sealed partial class MetadataWorkbenchBusiness
                     ["insert_time"]=BusinessCalendar.Now,["update_time"]=BusinessCalendar.Now,["insert_manager_id"]=actor.AccountId,["update_manager_id"]=actor.AccountId
                 };
                 foreach(var key in new[]{"column_type","column_length","logical_type","control_kind","control_detail"})values[key]=SqlRowStore.Text(plan.Target,key);
+                if(plan.CascadeScalar)
+                {
+                    // 回填副本由级联控制列维护，目标字段上的编辑控件无权在来源页再建立一条关系。
+                    values["control_kind"]="";
+                    values["control_detail"]="";
+                }
                 foreach(var key in new[]{"precision","scale"})values[key]=plan.Target.GetValueOrDefault(key);
                 // 投影得到的外键续用原字段的已验证表和页面，生成时可继续读取该关系。
                 if (plan.LinkedTableId is { } linkedTable) values["link_config_table_id"] = linkedTable;

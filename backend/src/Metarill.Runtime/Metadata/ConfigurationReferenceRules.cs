@@ -139,6 +139,10 @@ internal static class ConfigurationReferenceRules
     {
         var byName = columns.ToLookup(column => (column.ConfigTableId, column.ColumnName));
         var tableNames = tables.Values.ToLookup(table => table.TableName, StringComparer.Ordinal);
+        var crossControls = columns.Where(column => column.ControlKind == "CascadeTree" && column.IsVirtualColumn == 0 &&
+                !IsJoinColumn(column) && tables.GetValueOrDefault(column.ConfigTableId)?.IsRongyu == 1)
+            .Select(column => (column, levels: CrossTableStorageColumns.DictionaryLevels(column)))
+            .Where(control => control.levels.Count > 0).ToLookup(control => control.column.ConfigTableId, StringComparer.Ordinal);
         var dependents = new Dictionary<ConfigurationRelationReference, List<string>>();
         foreach (var source in columns.Where(column => column.IsVirtualColumn == 0))
         {
@@ -180,6 +184,11 @@ internal static class ConfigurationReferenceRules
             if (parts.Length < 2 || parts.Any(part => !MetadataValidation.IsIdentifier(part))) return null;
             var tableId = source.ConfigTableId;
             var ids = new List<ConfigurationRelationReference>();
+            if (parts.Length == 2)
+            {
+                var controls = crossControls[tableId].Where(control => control.levels.Any(MatchesSlot)).ToArray();
+                if (controls.Length > 0) return ReadCascadePath(controls, parts[1], MatchesSlot);
+            }
             foreach (var segment in parts[..^1])
             {
                 var relation = byName[(tableId, segment + "_id")].SingleOrDefault() ??
@@ -194,6 +203,35 @@ internal static class ConfigurationReferenceRules
             if (leaf is null || leaf.IsVirtualColumn != 0) return null;
             ids.Add(new(ConfigurationRelationReferenceKind.Column, leaf.Id));
             return ids;
+
+            bool MatchesSlot(CrossTableDictionaryLevel level) => parts[0] == level.Prefix || parts[0] == level.Prefix + "_id";
+        }
+
+        // 级联层位可以没有字段记录。直接联接应保护实际控制列、目标字段及层定义使用的键和名称。
+        List<ConfigurationRelationReference>? ReadCascadePath(
+            (ColumnMetadata column, IReadOnlyList<CrossTableDictionaryLevel> levels)[] controls,
+            string field, Func<CrossTableDictionaryLevel, bool> matchesSlot)
+        {
+            var selected = controls.SelectMany(control => control.levels.Where(matchesSlot)).Distinct().ToArray();
+            if (selected.Length != 1 || ByName(selected[0].Table) is not { } targetTable ||
+                byName[(targetTable.Id, field)].SingleOrDefault() is not { IsVirtualColumn: 0 } leaf) return null;
+
+            var references = new List<ConfigurationRelationReference> { new(ConfigurationRelationReferenceKind.Column, leaf.Id) };
+            foreach (var (control, levels) in controls)
+            {
+                references.Add(new(ConfigurationRelationReferenceKind.Column, control.Id));
+                foreach (var level in levels)
+                {
+                    if (ByName(level.Table) is not { } table) return null;
+                    references.Add(new(ConfigurationRelationReferenceKind.Table, table.Id));
+                    foreach (var name in new[]{level.IdField, level.NameField, level.ParentField})
+                        if (byName[(table.Id, name)].SingleOrDefault() is { } member)
+                            references.Add(new(ConfigurationRelationReferenceKind.Column, member.Id));
+                    if (byName[(control.ConfigTableId, level.Prefix + "_id")].SingleOrDefault() is { } slot)
+                        references.Add(new(ConfigurationRelationReferenceKind.Column, slot.Id));
+                }
+            }
+            return references;
         }
 
         TableMetadata? ResolveTarget(ColumnMetadata relation, string segment, List<ConfigurationRelationReference> path)

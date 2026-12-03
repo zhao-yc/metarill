@@ -69,6 +69,81 @@ public sealed class JoinColumnWorkbenchRulesTests
         Assert.Empty(Assert.Single(f.Build().Detail.Groups).Fields);
     }
 
+    /// <summary>同一字典的两个层位用实际级联声明区分，隐式层位可经原请求选择。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Redundant_cross_workbench_uses_cascade_levels_for_original_selection(bool shared)
+    {
+        var f = CrossSample();
+        if (shared)
+            f.Columns.Add(Row(32, ("config_table_id", 1L), ("column_name", "depot_id"), ("logical_type", "int64"),
+                ("control_kind", "CascadeTree"), ("control_detail", """
+                {"levels":[{"table":"customer","columnPrefix":"buyer","nameField":"notes"},
+                 {"table":"city","columnPrefix":"depot","parentField":"customer_id"}]}
+                """)));
+
+        var snapshot = f.Build();
+        var root = Assert.Single(snapshot.Detail.Groups, group => group.SourceColumnName == "buyer_id");
+        var leaf = Assert.Single(snapshot.Detail.Groups, group => group.SourceColumnId == "30");
+        Assert.StartsWith(CrossTableStorageColumns.ReservedIdPrefix, root.SourceColumnId);
+        Assert.Equal("2", root.TargetTableId);
+        Assert.Equal("2", leaf.TargetTableId);
+        Assert.DoesNotContain(root.Fields, field => field.ColumnName is "notes" or "name" or "password" or "attachments");
+        var rank = Assert.Single(root.Fields, field => field.ColumnName == "rank_no");
+        Assert.Equal("int", rank.ColumnType);
+        Assert.Equal("buyer.rank_no", rank.ColumnFullName);
+        var selections = JsonSerializer.SerializeToElement(new[]
+        {
+            new {sourceColumnId=root.SourceColumnId,targetColumnId=rank.TargetColumnId},
+            new {sourceColumnId=leaf.SourceColumnId,targetColumnId=rank.TargetColumnId}
+        });
+        var plans = JoinColumnWorkbenchRules.Select(selections, snapshot);
+        Assert.All(plans, plan => Assert.True(plan.CascadeScalar));
+        Assert.Equal(new[]{"receiver_rank_no","buyer_rank_no"}, plans.Select(plan => plan.Field.JoinColumnName));
+
+        f.Columns.Add(Row(90, ("config_table_id", 1L), ("column_name", "older_rank"),
+            ("column_full_name", "buyer_id.rank_no"), ("is_join_column", 1)));
+        Assert.Throws<InvalidOperationException>(() => JoinColumnWorkbenchRules.Select(selections, f.Build()));
+    }
+
+    /// <summary>已有辅助列继续使用真实 ID；共享目标矛盾时不能回退查同名前缀表。</summary>
+    [Fact]
+    public void Redundant_cross_workbench_retains_explicit_slot_id_and_rejects_conflicting_shared_role()
+    {
+        var f = CrossSample();
+        f.Columns.Add(Row(31, ("config_table_id", 1L), ("column_name", "buyer_id"), ("logical_type", "int64")));
+        var root = Assert.Single(f.Build().Detail.Groups, group => group.SourceColumnId == "31");
+        Assert.Equal("2", root.TargetTableId);
+        f.Columns.Add(Row(32, ("config_table_id", 1L), ("column_name", "depot_id"), ("logical_type", "int64"),
+            ("control_kind", "CascadeTree"), ("control_detail", """
+            {"levels":[{"table":"buyer","columnPrefix":"buyer"},
+              {"table":"city","columnPrefix":"depot","parentField":"customer_id"}]}
+            """)));
+        root = Assert.Single(f.Build().Detail.Groups, group => group.SourceColumnId == "31");
+        Assert.Empty(root.Fields);
+        Assert.Empty(root.TargetTableId);
+    }
+
+    /// <summary>已保存的跨表联接保护真实终点、级联控制和父键，不会归到别名同名表。</summary>
+    [Fact]
+    public void Cascade_scalar_reference_protects_the_declared_dictionary_and_path()
+    {
+        var f = CrossSample();
+        f.Tables[0]["is_rongyu"] = 1;
+        f.Columns.Add(Row(49, ("config_table_id", 2L), ("column_name", "customer_id"), ("logical_type", "int64")));
+        f.Columns.Add(Row(90, ("config_table_id", 1L), ("column_name", "buyer_rank_no"),
+            ("column_full_name", "buyer.rank_no"), ("is_join_column", 1)));
+        var columns = f.Columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+        var tables = f.Tables.Select(MetadataRepository.DecodeRow<TableMetadata>).ToDictionary(table=>table.Id);
+        IReadOnlySet<string> Consumers(ConfigurationRelationReferenceKind kind,string id) =>
+            ConfigurationReferenceRules.FindRelationConsumers(columns,tables,new Dictionary<string,PageMetadata>(),new(kind,id));
+        Assert.Contains("90", Consumers(ConfigurationRelationReferenceKind.Table,"2"));
+        Assert.DoesNotContain("90", Consumers(ConfigurationRelationReferenceKind.Table,"7"));
+        foreach (var id in new[]{"30","41","46","49"})
+            Assert.Contains("90", Consumers(ConfigurationRelationReferenceKind.Column,id));
+    }
+
     /// <summary>发布联接的目标字典和末端字段均可从嵌套自树配置查到，允许阻止误删。</summary>
     [Fact]
     public void Self_tree_join_reference_follows_the_nested_dictionary_without_a_legacy_link()
@@ -189,6 +264,28 @@ public sealed class JoinColumnWorkbenchRulesTests
         internal readonly List<Dictionary<string,object?>> Pages=[Row(71,("config_table_id",2L))];
         internal Sample(){Columns.Add(Relation);Columns.AddRange([Row(40,("config_table_id",2L),("column_name","name")),Row(41,("config_table_id",2L),("name","备注"),("column_name","notes"),("column_type","nvarchar"),("column_length","255"),("sort_no",10)),Row(42,("config_table_id",2L),("column_name","city_id"),("sort_no",20)),Row(43,("config_table_id",2L),("column_name","id")),Row(44,("config_table_id",2L),("column_name","section"),("control_kind","Title")),Row(45,("config_table_id",2L),("column_name","insert_manager_real_name"))]);}
         internal JoinColumnSnapshot Build()=>JoinColumnWorkbenchRules.Build(Source,Tables,Columns,Pages);
+    }
+
+    /// <summary>使用与表配置相同的字段行，故意新增别名同名表及不可保存的标量。</summary>
+    private static Sample CrossSample()
+    {
+        var sample = new Sample();
+        sample.Source["is_rongyu"] = 1;
+        sample.Relation["column_name"] = "receiver_id";
+        sample.Relation["control_kind"] = "CascadeTree";
+        sample.Relation["logical_type"] = "int64";
+        sample.Relation["join_table"] = "";
+        sample.Relation["control_detail"] = """
+            {"levels":[{"key":"buyer","table":"customer","columnPrefix":"buyer","nameField":"notes"},
+              {"key":"receiver","table":"customer","columnPrefix":"receiver","parentField":"customer_id"}]}
+            """;
+        sample.Tables.Add(Row(7, ("table_name", "buyer")));
+        sample.Tables.Add(Row(8, ("table_name", "receiver")));
+        sample.Columns.Add(Row(46, ("config_table_id", 2L), ("name", "等级"), ("column_name", "rank_no"),
+            ("logical_type", "int32"), ("column_type", "int")));
+        sample.Columns.Add(Row(47, ("config_table_id", 2L), ("column_name", "password"), ("logical_type", "string")));
+        sample.Columns.Add(Row(48, ("config_table_id", 2L), ("column_name", "attachments"), ("logical_type", "string"), ("control_kind", "FileLibrary")));
+        return sample;
     }
     /// <summary>构造同项目纯配置行，避免依赖真实业务记录。</summary>
     private static Dictionary<string,object?> Row(long id,params(string Name,object? Value)[] fields){var row=new Dictionary<string,object?>{{"id",id},{"yz_project_id",10L}};foreach(var field in fields)row[field.Name]=field.Value;return row;}
