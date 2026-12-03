@@ -17,7 +17,7 @@ public static partial class MySqlNonRedundantReadCompiler
         internal string CrossAliasPrefix{get;init;}="cross";
         private readonly Dictionary<string,MySqlCrossTableProjection> crossProjections=new(StringComparer.Ordinal);
         private readonly Dictionary<string,IReadOnlyDictionary<string,(string Sql,string Type)>> crossValues=new(StringComparer.Ordinal);
-        private readonly Dictionary<(string Path,string Field),MySqlValueOrigin> joinedCrossOrigins=new();
+        private readonly Dictionary<(string Path,string Field),PublishedRelationKey> joinedCrossOrigins=new();
         private readonly Dictionary<string,object?> crossConstants=new(StringComparer.Ordinal);
         private readonly Dictionary<string,PageMetadata> crossNameSourcePages=new(StringComparer.Ordinal);
         internal PageMetadata? CrossNameSourcePage { get; init; }
@@ -168,7 +168,8 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(slot.LogicalType=="string")idExpression="CONVERT(("+idExpression+") USING utf8mb4) COLLATE utf8mb4_bin";
                     result.Add(slot.ColumnName,(idExpression,slot.LogicalType));
                     var level=levels[index];
-                    if(joinedLabel||rootPath)joinedCrossOrigins.Add((key,slot.ColumnName),new(level.Table.TableName,level.KeyColumn));
+                    if(joinedLabel||rootPath)joinedCrossOrigins.Add((key,slot.ColumnName),
+                        new(new(level.Table.TableName,level.KeyColumn),level.PublishedProjectScope));
                     var labelAlias=targetAliases[index];
                     if(trackReverse&&(labelPath||scopeOnly)&&level.Table.IsRongyu==1)Touch(labelAlias,level.Name.ColumnName);
                     CascadeCacheOwner? nameOwner=null;
@@ -192,7 +193,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     {
                         var terminal=level.Table.IsRongyu==0?origin:new(level.Table.TableName,level.Name.ColumnName);
                         MySqlNonRedundantReadPlan.RequireScalarLabelOrigin(terminal);
-                        joinedCrossOrigins.Add((key,nameField),terminal!);
+                        joinedCrossOrigins.Add((key,nameField),new(terminal!));
                     }
                     result.Add(nameField,("CASE WHEN "+string.Join(" OR ",paths.Skip(index))+" THEN "+text+" END","string"));
                 }
@@ -203,10 +204,11 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var projection=crossProjections[key];
                 var sql="CASE WHEN ("+projection.Validity+") AND "+projection.Reachable+" THEN "+value.Sql+" END";
-                return BindPublishedRelationKey((sql,value.Type),joinedCrossOrigins.GetValueOrDefault((key,name)));
+                var keyScope=joinedCrossOrigins.GetValueOrDefault((key,name));
+                return BindPublishedRelationKey((sql,value.Type),keyScope?.Origin,keyScope?.CrossProjectScope);
             }
             // 联接终点用于标识匹配及回填目录，表达式仍须校验整条路径。
-            origin=joinedLabel?joinedCrossOrigins.GetValueOrDefault((key,name)):null;
+            origin=joinedLabel?joinedCrossOrigins.GetValueOrDefault((key,name))?.Origin:null;
             if(joinedLabel)physicalOriginAlias=null;
             return value;
         }

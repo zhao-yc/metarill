@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Metarill.Core.Cascades;
 using Metarill.Core.Metadata;
 using Metarill.Data.Queries;
@@ -108,16 +109,23 @@ public sealed class CrossTableReadTests
 public sealed class CrossTablePackageTests
 {
     /// <summary>用同一页的实际级联继续联接普通字段，生成列表、详情及 Excel 计划均能加载。</summary>
-    [Fact]
-    public async Task Root_join_reloads_published_cross_table_keys_from_generated_catalog()
+    [Theory]
+    [InlineData("local",false)]
+    [InlineData("global",false)]
+    [InlineData("global-project",false)]
+    [InlineData("global",true)]
+    [InlineData("global-project",true)]
+    public async Task Root_join_reloads_published_cross_table_keys_from_generated_catalog(string scope,bool shared)
     {
         const string projectNamespace = "Example.RootCrossJoin";
-        var catalog = CrossTableReadTests.Catalog("root_cross");
+        var prefix = shared ? SharedCrossFreshCatalogTests.Prefix : "root_cross";
+        var catalog = shared ? SharedCrossFreshCatalogTests.Catalog("plain") : CrossTableReadTests.Catalog(prefix);
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = 0;
         catalog.ConfigPages.Single(page => page.Id == "201").IsExport = 1;
-        catalog.ConfigColumns.Add(new() { Id = "26", ConfigTableId = "2", ColumnName = "country_id", LogicalType = "string",
-            ColumnLength = "64", LinkConfigTableId = "3" });
-        foreach (var (id, role) in new[] { ("27", "country"), ("28", "place") })
+        if(!catalog.ConfigColumns.Any(column=>column.ConfigTableId=="2"&&column.ColumnName=="country_id"))
+            catalog.ConfigColumns.Add(new() { Id = "26", ConfigTableId = "2", ColumnName = "country_id", LogicalType = "string",
+                ColumnLength = "64", LinkConfigTableId = "3" });
+        foreach (var (id, role) in new[] { ("9207", "country"), ("9208", "place") })
         {
             catalog.ConfigColumns.Add(new() { Id = id, ConfigTableId = "2", ColumnName = role + "_status", Name = role + "状态",
                 LogicalType = "int32", Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
@@ -125,13 +133,28 @@ public sealed class CrossTablePackageTests
             catalog.ConfigPageColumns.Add(new() { Id = "201" + id, ConfigPageId = "201", ConfigColumnId = id, IsShow = 1,
                 IsEdit = 0, Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
         }
+        if(scope!="local")
+        {
+            if(!shared)RedundantMultiNameCacheTests.Published(catalog);
+            foreach(var target in catalog.ConfigTables.Where(table=>table.Id is "3" or "5"))
+            {
+                target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+                if(scope=="global")
+                {
+                    catalog.ConfigPages.Single(page=>page.ConfigTableId==target.Id).WhereSql="status=1";
+                    catalog.ConfigColumns.RemoveAll(column=>column.ConfigTableId==target.Id&&column.ColumnName=="yz_project_id");
+                }
+            }
+            new FrontendPackager().Validate(catalog);
+        }
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-root-cross-join");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
         {
             new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), projectNamespace);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            var service = assembly.GetType(projectNamespace + ".Generated.Services.RootCrossSourceService", true)!;
+            var serviceName=shared?"SharedFreshSourceService":"RootCrossSourceService";
+            var service = assembly.GetType(projectNamespace + ".Generated.Services."+serviceName, true)!;
             foreach (var field in new[] { "ReadPlan201", "ExportReadPlan201" })
             {
                 var plan = (NonRedundantReadPlan)service.GetField(field, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
@@ -139,6 +162,15 @@ public sealed class CrossTablePackageTests
                 {
                     Assert.Equal("int32", plan.OutputTypes[output]);
                     plan.RequireScalarLabelOrigin(output);
+                }
+                if(scope!="local")
+                {
+                    var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plan)!;
+                    var from=(string)mysql.GetType().GetProperty("From",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!.GetValue(mysql)!;
+                    var joins=Regex.Matches(from,$@"LEFT JOIN `{prefix}_(?:country|place)` (?<alias>r[0-9]+) ON (?<scope>.*?)(?= LEFT JOIN|$)");
+                    Assert.NotEmpty(joins);
+                    Assert.All(joins,join=>Assert.Equal(scope=="global-project",join.Groups["scope"].Value.Contains(
+                        join.Groups["alias"].Value+".`yz_project_id`=@project_scope_number",StringComparison.Ordinal)));
                 }
             }
         }
@@ -153,7 +185,9 @@ public sealed class CrossTablePackageTests
     [InlineData(1, "source.country.name")]
     [InlineData(0, "source_country.name")]
     [InlineData(1, "source_country.name")]
-    public async Task Ordinary_join_reloads_sparse_cross_table_scope_from_generated_catalog(int storage, string path)
+    [InlineData(0, "source.country.name", true)]
+    [InlineData(1, "source_country.name", true)]
+    public async Task Ordinary_join_reloads_sparse_cross_table_scope_from_generated_catalog(int storage, string path,bool globalCountry=false)
     {
         const string projectNamespace = "Example.JoinedCross";
         var catalog = CrossTableReadTests.Catalog("joined_cross");
@@ -182,6 +216,12 @@ public sealed class CrossTablePackageTests
                 LogicalType = "string", ColumnLength = "64", LinkConfigTableId = "3", Extra = new()
                 { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement("source.country_id") } });
             catalog.ConfigPageColumns.Add(new() { Id = "60166", ConfigPageId = "601", ConfigColumnId = "66", IsShow = 1, IsEdit = 0 });
+        }
+        if(globalCountry)
+        {
+            RedundantMultiNameCacheTests.Published(catalog);
+            catalog.ConfigTables.Single(table=>table.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            new FrontendPackager().Validate(catalog);
         }
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-joined-cross");

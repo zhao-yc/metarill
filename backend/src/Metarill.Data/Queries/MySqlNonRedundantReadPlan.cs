@@ -443,7 +443,8 @@ public static partial class MySqlNonRedundantReadCompiler
         private readonly Dictionary<(string,string),MySqlPhysicalReference> references=new();
         private readonly HashSet<string> sourceDependencies=new(StringComparer.Ordinal);
         private MySqlValueOrigin? origin;
-        private readonly Dictionary<string,MySqlValueOrigin> publishedJoinKeys=new(StringComparer.Ordinal);
+        private sealed record PublishedRelationKey(MySqlValueOrigin Origin,bool? CrossProjectScope=null);
+        private readonly Dictionary<string,PublishedRelationKey> publishedJoinKeys=new(StringComparer.Ordinal);
         private string? physicalOriginAlias;
         private readonly HashSet<string> directSaveAliases=new(StringComparer.Ordinal);
         private readonly Dictionary<string,HashSet<string>> directSaveOutputs=new(StringComparer.Ordinal);
@@ -1187,11 +1188,12 @@ public static partial class MySqlNonRedundantReadCompiler
             var key=Column(target,"id");if(key.LogicalType!="int64"||key.IsDbNotNull!=1||!storage[target.Id].IsPhysical(key))throw new InvalidOperationException("关联目标必须使用非空int64物理主键。");
         }
         /// <summary>保留通过完整发布路径校验的实际联接表和键。</summary>
-        private (string Sql,string Type) BindPublishedRelationKey((string Sql,string Type) value,MySqlValueOrigin? key)
+        private (string Sql,string Type) BindPublishedRelationKey((string Sql,string Type) value,MySqlValueOrigin? key,
+            bool? crossProjectScope=null)
         {
             origin=key??throw new NotSupportedException("续接字段须为已发布的级联标识。");
             physicalOriginAlias=null;
-            publishedJoinKeys[value.Sql]=origin;
+            publishedJoinKeys[value.Sql]=new(origin,crossProjectScope);
             return value;
         }
 
@@ -1202,12 +1204,18 @@ public static partial class MySqlNonRedundantReadCompiler
             var publishedKey=publishedJoinKeys.GetValueOrDefault(source);
             if(publishedKey is not null)
             {
-                if(publishedKey.Table!=target.TableName||targetKey is not null&&targetKey!=publishedKey.Column)
+                if(publishedKey.Origin.Table!=target.TableName||targetKey is not null&&targetKey!=publishedKey.Origin.Column)
                     throw new InvalidOperationException("连续联接的目标与级联已发布的物理键不一致。");
-                if(publishedKey.Column!="id")
+                if(publishedKey.Origin.Column!="id")
                 {
-                    targetKey=publishedKey.Column;
+                    targetKey=publishedKey.Origin.Column;
                     reverseAlternate=true;
+                }
+                // 跨表路径已校验实际层级的发布页和完整祖先。继续联接沿用其项目范围。
+                if(publishedKey.CrossProjectScope is {} crossProject)
+                {
+                    validatedCrossGlobal=true;
+                    projectScopedCross|=crossProject;
                 }
             }
             // 单值读取和已证明的缓存联接都按物理外键的规范整数文本匹配，避免相邻 bigint 被折叠。

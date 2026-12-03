@@ -998,7 +998,12 @@ public static partial class MySqlNonRedundantReadCompiler
             var validity=string.Join(" AND ",controls.Select(controlId=>"("+projections[CrossValueKey(owner,controlId,joined,cacheOwner)].Validity+")"));
             var sql="CASE WHEN "+validity+" THEN "+expression.Sql+" END";
             if(joined&&field.EndsWith("_id",StringComparison.Ordinal))
-                return BindPublishedRelationKey((sql,expression.Type),origin);
+            {
+                var keyScope=controls.Select(controlId=>joinedCrossOrigins.GetValueOrDefault(
+                    (CrossValueKey(owner,controlId,joined,cacheOwner),field)))
+                    .OfType<PublishedRelationKey>().Distinct().Single();
+                return BindPublishedRelationKey((sql,expression.Type),keyScope.Origin,keyScope.CrossProjectScope);
+            }
             cascadeLabelOutputs.Add(output);
             return(sql,expression.Type);
         }

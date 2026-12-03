@@ -62,7 +62,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(joinedLabel||followPublishedKey)
             {
                 var terminals=group.Branches.Select(branch=>joinedCrossOrigins.GetValueOrDefault((BranchKey(branch),name)))
-                    .OfType<MySqlValueOrigin>().Distinct().ToArray();
+                    .OfType<PublishedRelationKey>().Distinct().ToArray();
                 if(terminals.Length!=1)throw new NotSupportedException("共享级联的联接字段要求唯一的物理终点。");
                 if(followPublishedKey)
                 {
@@ -71,9 +71,9 @@ public static partial class MySqlNonRedundantReadCompiler
                         .Select(key=>"CASE WHEN "+projections[key].Reachable+" THEN "+crossValues[key][name].Sql+" END").ToArray();
                     var value=visible.Length==1?visible[0]:"COALESCE("+string.Join(",",visible)+")";
                     var sql="CASE WHEN "+projections[BranchKey(group.Branches[0])].Validity+" THEN "+value+" END";
-                    return BindPublishedRelationKey((sql,merged[name].Type),terminals[0]);
+                    return BindPublishedRelationKey((sql,merged[name].Type),terminals[0].Origin,terminals[0].CrossProjectScope);
                 }
-                origin=terminals[0];
+                origin=terminals[0].Origin;
                 physicalOriginAlias=null;
             }
             return merged[name];
