@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Persistence;
 using Metarill.Runtime.Metadata;
 using Xunit;
 
@@ -101,7 +102,9 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(before, f.Snapshot());
 
         f.Provider.SkipWrite = (sql, _) => sql.StartsWith("INSERT INTO `config_index_column`", StringComparison.Ordinal);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => writer.SaveMcpAsync("10", "yzp_idx_changed", "NORMAL", fields, "61", 1, reader, default));
+        var insertError = await Assert.ThrowsAsync<RecordWriteRejectedException>(
+            () => writer.SaveMcpAsync("10", "yzp_idx_changed", "NORMAL", fields, "61", 1, reader, default));
+        Assert.Equal(RecordMutationOperation.Create, insertError.Operation);
         Assert.Equal(before, f.Snapshot());
         f.Provider.SkipWrite = (sql, _) => sql.StartsWith("UPDATE `config_index`", StringComparison.Ordinal);
         await Assert.ThrowsAsync<InvalidOperationException>(() => writer.SaveMcpAsync("10", "yzp_idx_changed", "NORMAL", fields, "61", 1, reader, default));

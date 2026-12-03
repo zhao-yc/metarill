@@ -2,7 +2,9 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Metarill.Data;
 
 namespace Metarill.Runtime.Persistence;
@@ -175,6 +177,8 @@ public sealed class SqlRowStore(DatabaseSession session, MetadataCatalog infrast
             return result;
         }, cancellationToken);
     }
+    /// <summary>单行新增须确认写入一行，外层配置和派生记录共用的事务才能继续。</summary>
+    /// <summary>单行新增须确认写入，调用方事务以此决定是否继续创建从属记录。</summary>
     public async Task InsertAsync(string table, IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken = default)
     {
         session.RequireMutationAllowed();
@@ -190,12 +194,13 @@ public sealed class SqlRowStore(DatabaseSession session, MetadataCatalog infrast
         }
         var selected = columns.Where(c => values.ContainsKey(c.ColumnName)).ToArray();
         if (!selected.Any(c => c.ColumnName == "id")) throw new InvalidOperationException("基础设施写入必须明确标识。");
-        await CommandAsync(async command =>
+        var affected = await CommandAsync(async command =>
         {
             var placeholders = selected.Select(c => AddParameter(command,"p"+command.Parameters.Count,Coerce(values[c.ColumnName],c))).ToArray();
             command.CommandText = "INSERT INTO " + Q(table) + " (" + string.Join(",",selected.Select(c => Q(c.ColumnName))) + ") VALUES (" + string.Join(",",placeholders) + ")";
             return await command.ExecuteNonQueryAsync(cancellationToken);
         }, cancellationToken);
+        RecordWriteRejectedException.RequireOne(affected, RecordMutationOperation.Create);
     }
     /// <summary>只按明确主键更新；字段白名单来自发布元数据，不能执行客户端 SQL。</summary>
     public async Task<int> UpdateAsync(string table, long id, IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken = default)

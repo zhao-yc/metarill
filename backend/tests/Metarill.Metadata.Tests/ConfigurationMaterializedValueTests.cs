@@ -5319,6 +5319,55 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>自动页面映射少写一行时，联接工作台整批回滚，原候选仍可提交。</summary>
+    [Fact]
+    public async Task Join_workbench_rolls_back_when_a_page_mapping_insert_affects_no_rows()
+    {
+        using var f = new Fixture();
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "client_records"),
+            ("name", "客户"), ("yz_admin_type_id", 90L)));
+        f.Add("config_column", Row(("id", 21L), ("config_table_id", 10L), ("yz_project_id", 1L),
+            ("name", "客户"), ("column_name", "buyer_id"), ("column_type", "bigint"), ("logical_type", "int64"),
+            ("link_config_table_id", 11L)));
+        foreach (var (id, name) in new[] { (31L, "notes"), (32L, "alias_text") })
+            f.Add("config_column", Row(("id", id), ("config_table_id", 11L), ("yz_project_id", 1L),
+                ("name", name), ("column_name", name), ("column_type", "nvarchar"), ("logical_type", "string")));
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var scope = JsonSerializer.SerializeToElement(new { configTableId = "10" });
+        var requested = JsonSerializer.SerializeToElement(new
+        {
+            configTableId = "10",
+            selections = new[]
+            {
+                new { sourceColumnId = "21", targetColumnId = "31" },
+                new { sourceColumnId = "21", targetColumnId = "32" }
+            }
+        });
+        var before = f.Snapshot();
+        var mappingWrites = 0;
+        f.Provider.SkipWrite = (sql, _) =>
+            sql.StartsWith("INSERT INTO `config_page_column` ", StringComparison.Ordinal) && ++mappingWrites == 2;
+
+        var error = await Assert.ThrowsAsync<RecordWriteRejectedException>(() => workbench.SaveJoinColumnsAsync(requested));
+        Assert.Equal(RecordMutationOperation.Create, error.Operation);
+        Assert.Equal(2, mappingWrites);
+        Assert.Equal(before, f.Snapshot());
+        Assert.Equal(2, Assert.Single((await workbench.JoinColumnCandidatesAsync(scope)).Groups).Fields.Count);
+
+        f.Provider.SkipWrite = null;
+        var saved = JsonSerializer.SerializeToElement(await workbench.SaveJoinColumnsAsync(requested));
+        Assert.Equal(2, saved.GetProperty("createdCount").GetInt32());
+        var fields = f.Provider.Rows["config_page_column"];
+        foreach (var column in saved.GetProperty("createdColumns").EnumerateArray())
+        {
+            var id = long.Parse(column.GetProperty("id").GetString()!, CultureInfo.InvariantCulture);
+            var mapping = Assert.Single(fields, row => SqlRowStore.Id(row, "config_column_id") == id);
+            Assert.Equal(30L, SqlRowStore.Id(mapping, "config_page_id"));
+            Assert.Equal(1, mapping["is_read_only"]);
+        }
+        Assert.Empty(Assert.Single((await workbench.JoinColumnCandidatesAsync(scope)).Groups).Fields);
+    }
+
     /// <summary>改动多级联接中的外键或末端字段时，原 Web 和 MCP 的字段事务保护已配置引用。</summary>
     [Theory]
     [InlineData(false, false)]
