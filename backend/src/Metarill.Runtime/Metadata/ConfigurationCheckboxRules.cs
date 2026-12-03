@@ -33,6 +33,19 @@ internal static class ConfigurationCheckboxRules
         var queryable = ConfigurationPageQueryRules.QueryableColumns(target, columns);
         if (!queryable.Any(column => column.Id == display.Id) || ArrayFieldControl.UsesJsonArray(display.LogicalType, display.ControlKind))
             throw Error("显示字段必须为实际可读取的单值字段：" + effective.NameField);
+        // 页级简称在生成时必须从实际字典页读取，保存时先核对直接映射或级联投影。
+        var dictionaryId = DictionaryPageId(source, effective);
+        if (effective.NameField != baseline.NameField && dictionaryId.Length > 0 &&
+            SupportsCrossTableAlias(owner) && SupportsCrossTableAlias(target) &&
+            ConfigurationCascadeRules.CrossTableNames(columns).Contains(effective.NameField, StringComparer.Ordinal))
+        {
+            var pageId = Id(dictionaryId, "目标页");
+            if (!await ConfigurationCascadeRules.PublishesCrossTableFieldAsync(store, project, pageId, target, columns,
+                    effective.NameField, token))
+                await ConfigurationSelectionRules.RequirePageDisplayProjectionAsync(store, project, pageId, display,
+                    "数据库复选目标页面未开放读取显示字段：" + effective.NameField, token);
+        }
+
         ConfigurationSortRules.RequireFields(queryable, effective.OrderBy, "数据库复选");
         await ConfigurationRelationConditions.RequireValidAsync(store, project, target, queryable, source, "数据库复选",
             effective.WhereSql, token, formScope);
@@ -65,6 +78,25 @@ internal static class ConfigurationCheckboxRules
             var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
             return deletingTable ? target.Id == key ? "该数据库复选目标表" : null : "该数据库复选目标页";
         }, token, deletedTable: deletingTable ? recordId : null, deletedPages: deletedPages);
+    }
+
+    /// <summary>只保护仍在活动业务页使用、且依赖本字典页可见投影的级联简称。</summary>
+    internal static Task RequireRetainedCrossTableDisplayAsync(SqlRowStore store, long project, long pageId, TableMetadata dictionary,
+        IReadOnlySet<string> names, CancellationToken token)
+    {
+        if (!SupportsCrossTableAlias(dictionary)) return Task.CompletedTask;
+        var pageKey = pageId.ToString(CultureInfo.InvariantCulture);
+        return RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
+        {
+            if (effective.NameField == baseline.NameField || !names.Contains(effective.NameField) ||
+                DictionaryPageId(source, effective) != pageKey) return null;
+            var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
+            if (target.Id != dictionary.Id) return null;
+            var owner = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+                { ["id"] = Id(source.ConfigTableId, "来源表"), ["yz_project_id"] = project }, token)).SingleOrDefault();
+            return owner is not null && SupportsCrossTableAlias(MetadataRepository.DecodeRow<TableMetadata>(owner))
+                ? $"数据库复选字典页的显示字段 {effective.NameField}" : null;
+        }, token, requireActivePageOwner: true);
     }
 
     /// <summary>已用的普通复选显示、排序及条件列须先解除实际目标表上的引用。</summary>
@@ -113,13 +145,14 @@ internal static class ConfigurationCheckboxRules
     /// <summary>共享活动控件扫描，固定账号角色的配置仍由专用流程处理。</summary>
     private static Task RequireUnreferencedAsync(SqlRowStore store, long project,
         Func<ColumnMetadata, DatabaseCheckboxDefinition, DatabaseCheckboxDefinition, Task<string?>> evaluate, CancellationToken token,
-        long? deletedColumn = null, long? deletedTable = null, IReadOnlySet<long>? deletedPages = null) =>
+        long? deletedColumn = null, long? deletedTable = null, IReadOnlySet<long>? deletedPages = null,
+        bool requireActivePageOwner = false) =>
         ConfigurationControlReferences.RequireUnusedAsync(store, project, ControlKind, async (source, overlay) =>
         {
             if (source.Id == PlatformRoleCheckboxBinding.RoleColumn) return null;
             var (baseline, effective) = ReadDefinitions(source, overlay);
             return await evaluate(source, baseline, effective);
-        }, token, deletedColumn, deletedTable, deletedPages);
+        }, token, deletedColumn, deletedTable, deletedPages, requireActivePageOwner);
 
     /// <summary>普通复选的原格式及覆盖沿用 Core 解析，保留空值和四段格式。</summary>
     private static (DatabaseCheckboxDefinition Baseline, DatabaseCheckboxDefinition Effective) ReadDefinitions(ColumnMetadata source, string? overlay)
@@ -213,6 +246,13 @@ internal static class ConfigurationCheckboxRules
                 : throw Error("目标表不存在、不属于当前项目或无法唯一确定。");
         }
     }
+
+    /// <summary>沿原复选的独立字典页设置及旧链接字段确定实际页。</summary>
+    private static string DictionaryPageId(ColumnMetadata source, DatabaseCheckboxDefinition effective) =>
+        effective.PageId.Length > 0 ? effective.PageId : source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+
+    private static bool SupportsCrossTableAlias(TableMetadata table) =>
+        table is { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 } && !GlobalCrossTableTarget.Declared(table);
 
     private static long Id(string value, string label) =>
         long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 &&

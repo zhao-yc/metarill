@@ -19,7 +19,13 @@ internal static partial class ConfigurationCascadeRules
         return CrossTableStorageColumns.ProjectedPageFields(declared, columns, visible).Contains(name);
     }
 
-    /// <summary>比较保存前后的有效发布，保护下拉及选择页仍使用的自动字段。</summary>
+    /// <summary>识别可由普通跨表级联开放的字符串名称，保留不同层位的实际配置。</summary>
+    internal static IEnumerable<string> CrossTableNames(IEnumerable<ColumnMetadata> declared) =>
+        declared.Where(column => column.ControlKind == "CascadeTree" && column.IsVirtualColumn == 0 &&
+                column.LogicalType is ("string" or "int64") && !IsJoinColumn(column))
+            .SelectMany(CrossTableStorageColumns.DictionaryLevels).Select(level => level.Prefix + "_name");
+
+    /// <summary>比较保存前后的有效发布，保护已被原关系控件使用的级联字段。</summary>
     internal static async Task RequireRetainedCrossTablePageDisplayAsync(SqlRowStore store, long project, long pageId,
         IReadOnlySet<long> hiding, IReadOnlySet<long>? publishing, CancellationToken token)
     {
@@ -35,21 +41,32 @@ internal static partial class ConfigurationCascadeRules
         if (!SupportsCrossTablePageProjection(table)) return;
         var declared = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
             { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
-        if (!declared.Any(column => column.ControlKind == "CascadeTree" && CrossTableStorageColumns.DictionaryLevels(column).Count > 0))
-            return;
+        var cascadeNames = CrossTableNames(declared).ToHashSet(StringComparer.Ordinal);
+        if (cascadeNames.Count == 0) return;
         var columns = ConfigurationPageQueryRules.QueryableColumns(table, declared)
             .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
         var before = await ReadVisibleCrossTablePageFieldsAsync(store, project, pageId, token);
         var after = new HashSet<string>(before, StringComparer.Ordinal);
         after.ExceptWith(hiding.Select(id => id.ToString(CultureInfo.InvariantCulture)));
         if (publishing is not null) after.UnionWith(publishing.Select(id => id.ToString(CultureInfo.InvariantCulture)));
-        var lost = CrossTableStorageColumns.ProjectedPageFields(declared, columns, before)
-            .Except(CrossTableStorageColumns.ProjectedPageFields(declared, columns, after), StringComparer.Ordinal)
+        var projectedBefore = CrossTableStorageColumns.ProjectedPageFields(declared, columns, before);
+        var projectedAfter = CrossTableStorageColumns.ProjectedPageFields(declared, columns, after);
+        var lost = projectedBefore.Except(projectedAfter, StringComparer.Ordinal)
             .Where(field => !after.Contains(columns[field].Id)).ToHashSet(StringComparer.Ordinal);
-        if (lost.Count == 0) return;
-        await ConfigurationListRules.RequireAvailablePageDisplayAsync(store, project, pageId, tableId, lost, token);
-        await ConfigurationSelectionRules.RequireUnusedProjectedDisplayAsync(store, project, pageId,
-            MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")), lost, token);
+        if (lost.Count > 0)
+        {
+            await ConfigurationListRules.RequireAvailablePageDisplayAsync(store, project, pageId, tableId, lost, token);
+            await ConfigurationSelectionRules.RequireUnusedProjectedDisplayAsync(store, project, pageId,
+                MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")), lost, token);
+        }
+
+        // 复选简称可以在直接映射和级联投影之间切换，按整次保存的最终可读性检查。
+        var lostAliases = cascadeNames.Where(name => columns.TryGetValue(name, out var column) &&
+                (projectedBefore.Contains(name) || before.Contains(column.Id)) &&
+                !projectedAfter.Contains(name) && !after.Contains(column.Id))
+            .ToHashSet(StringComparer.Ordinal);
+        if (lostAliases.Count > 0)
+            await ConfigurationCheckboxRules.RequireRetainedCrossTableDisplayAsync(store, project, pageId, table, lostAliases, token);
     }
 
     private static bool SupportsCrossTablePageProjection(TableMetadata table) =>

@@ -2335,19 +2335,27 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("batch", false)]
     [InlineData("batchSwitch", true)]
     [InlineData("auxiliary", true)]
-    public async Task List_display_keeps_published_cross_table_mapping(string entry, bool overlay)
+    [InlineData("hide", true, true)]
+    [InlineData("delete", true, true)]
+    [InlineData("move", true, true)]
+    [InlineData("batch", true, true)]
+    [InlineData("batchSwitch", true, true)]
+    [InlineData("auxiliary", true, true)]
+    [InlineData("wrongPage", true, true)]
+    public async Task Candidate_display_keeps_published_cross_table_mapping(string entry, bool overlay, bool checkbox = false)
     {
         using var f = new Fixture();
-        AddCandidateCascadeDictionary(f, pageType: 0, redundant: overlay ? 1 : 0, crossTable: true);
+        var storage = checkbox && entry != "move" ? 0 : overlay ? 1 : 0;
+        AddCandidateCascadeDictionary(f, pageType: 0, redundant: storage, crossTable: true);
         f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
             ("type", 0), ("yz_admin_type_id", 90L)));
         var source = f.Get("config_column", 20);
-        source["control_kind"] = "List";
-        source["column_name"] = "department_id";
-        source["logical_type"] = "int64";
-        source["column_type"] = "bigint";
+        source["control_kind"] = checkbox ? "MultiCheckBoxDatabase" : "List";
+        source["column_name"] = checkbox ? "department_ids" : "department_id";
+        source["logical_type"] = checkbox ? "string" : "int64";
+        source["column_type"] = checkbox ? "nvarchar" : "bigint";
         source["control_detail"] = Detail("name");
-        string Detail(string name) => JsonSerializer.Serialize(new { tableId = "11", pageId = "32", nameField = name });
+        string Detail(string name, string pageId = "32") => JsonSerializer.Serialize(new { tableId = "11", pageId, nameField = name });
         var bindingTable = overlay ? "config_page_column" : "config_column";
         var bindingId = overlay ? 40L : 20L;
         var displayName = entry == "auxiliary" ? "country_name" : "office_name";
@@ -2357,6 +2365,16 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("column_name", "country_id"), ("logical_type", "int64"), ("control_kind", "List"),
                 ("link_config_table_id", 13L), ("control_detail", """{"tableId":"13","pageId":"36"}""")));
             AddSelectionProjection(f, 84, 32, 83);
+        }
+        if (entry == "wrongPage")
+        {
+            var beforeWrongPage = f.Snapshot();
+            var wrongPageError = await Assert.ThrowsAsync<BusinessRuleException>(() => SaveDisplay(displayName, "37"));
+            Assert.Contains("未开放读取显示字段", wrongPageError.Message);
+            Assert.Equal(beforeWrongPage, f.Snapshot());
+            await SaveDisplay(displayName);
+            Assert.Equal(Detail(displayName), SqlRowStore.Text(f.Get(bindingTable, bindingId), "control_detail"));
+            return;
         }
         await SaveDisplay(displayName);
 
@@ -2381,6 +2399,18 @@ public sealed partial class ConfigurationMaterializedValueTests
             Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 75), "is_in_grid"));
             Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page_column", 82), "is_in_grid"));
             Assert.Equal(Detail("office_name"), SqlRowStore.Text(f.Get(bindingTable, bindingId), "control_detail"));
+            if (checkbox)
+            {
+                var latest = (await workbench.PageFieldsAsync("32")).Revision;
+                var beforeRemoval = f.Snapshot();
+                var hideDirect = JsonSerializer.SerializeToElement(new[] { new { id = "82", isInGrid = 0 } });
+                var missing = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(hideDirect, latest));
+                Assert.Contains("显示字段 office_name", missing.Message);
+                Assert.Equal(beforeRemoval, f.Snapshot());
+                var restoreCascade = JsonSerializer.SerializeToElement(new[] { new { id = "82", isInGrid = 0 }, new { id = "75", isInGrid = 1 } });
+                await workbench.SavePageFieldsAsync(restoreCascade, latest);
+                Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page_column", 75), "is_in_grid"));
+            }
             return;
         }
         if (entry == "auxiliary")
@@ -2409,9 +2439,9 @@ public sealed partial class ConfigurationMaterializedValueTests
         else if (entry == "move") Assert.Equal(37L, SqlRowStore.Id(changed, "config_page_id"));
         else Assert.Equal(0L, SqlRowStore.Id(changed, "is_in_grid"));
 
-        Task<bool> SaveDisplay(string name) => f.Session.InTransactionAsync(async () =>
+        Task<bool> SaveDisplay(string name, string targetPage = "32") => f.Session.InTransactionAsync(async () =>
         {
-            var patch = Row(("control_detail", Detail(name)));
+            var patch = Row(("control_detail", Detail(name, targetPage)));
             Assert.Equal(1, await f.Store.UpdateAsync(bindingTable, bindingId, patch));
             await f.Observer.BeforeCommitAsync(f.Context(bindingTable, bindingId, patch));
             return true;
