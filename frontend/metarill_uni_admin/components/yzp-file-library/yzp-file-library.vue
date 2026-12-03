@@ -492,6 +492,7 @@ export default {
       folderNameDialogMode: 'create',
       folderNameDialogValue: '',
       folderNameDialogSubmitting: false,
+      folderNameSave: null,
       folderNameDialogParentId: '',
       folderNameDialogFolderId: '',
       folderNameDialogFileId: '',
@@ -793,7 +794,7 @@ export default {
      * 弹窗右侧已选列表也需要可预览地址，但确认前不写入外部字段。
      */
     resolveDialogFiles() {
-      const isCurrent = this.beginDialogRead('dialogPreviewRead')
+      const isCurrent = this.beginDialogRequest('dialogPreviewRead')
       if (!isCurrent()) return
       var ids = this.dialogFiles.map(function(file) {
         return file.fileId
@@ -941,8 +942,8 @@ export default {
           && this.dialogVisible === dialog && JSON.stringify(this.buildAuthHeader()) === identity
       }
     },
-    /** 列表、目录树和已选预览分别只接收当前弹窗中最近发出的同类请求。 */
-    beginDialogRead(channel) {
+    /** 各请求只接受当前管理窗口中仍属于该操作的回执。 */
+    beginDialogRequest(channel) {
       const context = this.dialogContext
       const ticket = Symbol(channel)
       this[channel] = ticket
@@ -1290,7 +1291,7 @@ export default {
       })
     },
     loadLibraryFiles() {
-      const isCurrent = this.beginDialogRead('libraryFilesRead')
+      const isCurrent = this.beginDialogRequest('libraryFilesRead')
       if (!isCurrent()) return
       if (!this.allowLibraryValue) {
         this.libraryFiles = []
@@ -1369,7 +1370,7 @@ export default {
      * 目录树是展示元数据，加载失败不会影响已选文件回显。
      */
     loadFolders() {
-      const isCurrent = this.beginDialogRead('folderTreeRead')
+      const isCurrent = this.beginDialogRequest('folderTreeRead')
       if (!isCurrent()) return
       var that = this
       this.foldersLoading = true
@@ -1517,12 +1518,7 @@ export default {
       this.moveRootFolderExpanded = !this.moveRootFolderExpanded
     },
     openCreateFolderDialog() {
-      this.folderNameDialogMode = 'create'
-      this.folderNameDialogParentId = this.currentFolderId || ''
-      this.folderNameDialogFolderId = ''
-      this.folderNameDialogFileId = ''
-      this.folderNameDialogValue = ''
-      this.folderNameDialogVisible = true
+      this.showFolderNameDialog('create', { parentId: this.currentFolderId || '' })
     },
     /**
      * 文件重命名复用名称弹窗，但提交到文件接口而不是文件夹接口。
@@ -1533,12 +1529,7 @@ export default {
         this.showToast('请选择文件')
         return
       }
-      this.folderNameDialogMode = 'renameFile'
-      this.folderNameDialogParentId = ''
-      this.folderNameDialogFolderId = ''
-      this.folderNameDialogFileId = fileId
-      this.folderNameDialogValue = file.originalName || file.name || fileId
-      this.folderNameDialogVisible = true
+      this.showFolderNameDialog('renameFile', { fileId, name: file.originalName || file.name || fileId })
     },
     openRenameFolderDialog(folder) {
       var targetFolder = folder || this.folders.find(function(item) {
@@ -1548,11 +1539,16 @@ export default {
         this.showToast('请选择文件夹')
         return
       }
-      this.folderNameDialogMode = 'rename'
-      this.folderNameDialogParentId = ''
-      this.folderNameDialogFolderId = targetFolder.id
-      this.folderNameDialogFileId = ''
-      this.folderNameDialogValue = targetFolder.name || ''
+      this.showFolderNameDialog('rename', { folderId: targetFolder.id, name: targetFolder.name || '' })
+    },
+    /** 打开名称弹窗时保存当前操作的文件或目录。 */
+    showFolderNameDialog(mode, { name = '', parentId = '', folderId = '', fileId = '' }) {
+      if (!this.dialogContext?.isCurrent() || this.folderNameDialogSubmitting) return
+      this.folderNameDialogMode = mode
+      this.folderNameDialogParentId = parentId
+      this.folderNameDialogFolderId = folderId
+      this.folderNameDialogFileId = fileId
+      this.folderNameDialogValue = name
       this.folderNameDialogVisible = true
     },
     cancelFolderNameDialog() {
@@ -1564,29 +1560,29 @@ export default {
     /**
      * 新建和重命名共用一个轻量弹窗，确认时再提交到原有文件夹接口。
      */
-    confirmFolderNameDialog() {
+    async confirmFolderNameDialog() {
+      if (!this.folderNameDialogVisible || this.folderNameDialogSubmitting) return
+      const isCurrent = this.beginDialogRequest('folderNameSave')
+      if (!isCurrent()) return
       var name = String(this.folderNameDialogValue || '').trim()
       if (!name) {
         this.showToast(this.folderNameDialogMode === 'renameFile' ? '请输入文件名称' : '请输入文件夹名称')
         return
       }
-      var that = this
       this.folderNameDialogSubmitting = true
-      var submitTask
-      if (this.folderNameDialogMode === 'renameFile') {
-        submitTask = this.renameFileWithName(name)
-      } else if (this.folderNameDialogMode === 'rename') {
-        submitTask = this.renameFolderWithName(name)
-      } else {
-        submitTask = this.createFolderWithName(name, this.folderNameDialogParentId)
+      try {
+        let saved
+        if (this.folderNameDialogMode === 'renameFile') {
+          saved = await this.renameFileWithName(name, isCurrent)
+        } else if (this.folderNameDialogMode === 'rename') {
+          saved = await this.renameFolderWithName(name, isCurrent)
+        } else {
+          saved = await this.createFolderWithName(name, this.folderNameDialogParentId, isCurrent)
+        }
+        if (saved && isCurrent()) this.resetFolderNameDialog()
+      } finally {
+        if (isCurrent()) this.folderNameDialogSubmitting = false
       }
-      submitTask.then(function() {
-        that.resetFolderNameDialog()
-      }).catch(function(error) {
-        that.showToast(error.message || '名称保存失败')
-      }).finally(function() {
-        that.folderNameDialogSubmitting = false
-      })
     },
     resetFolderNameDialog() {
       this.folderNameDialogVisible = false
@@ -1596,10 +1592,10 @@ export default {
       this.folderNameDialogFolderId = ''
       this.folderNameDialogFileId = ''
       this.folderNameDialogSubmitting = false
+      this.folderNameSave = null
     },
-    createFolderWithName(name, parentId) {
-      var that = this
-      return this.request({
+    createFolderWithName(name, parentId, isCurrent) {
+      return this.submitLibraryChange({
         url: '/admin/sys/file-library/folders',
         method: 'POST',
         data: {
@@ -1607,48 +1603,43 @@ export default {
           parentId: parentId || '',
           name: name
         }
-      }).then(function(folder) {
-        that.currentFolderId = (folder && folder.id) || ''
-        that.libraryKeyword = ''
-        that.loadFolders()
-        that.loadLibraryFiles()
-      })
+      }, isCurrent, folder => {
+        this.currentFolderId = folder.id || ''
+        this.libraryKeyword = ''
+        this.loadFolders()
+        this.loadLibraryFiles()
+      }, '名称保存失败')
     },
-    renameFolderWithName(name) {
-      var folderId = this.folderNameDialogFolderId || this.currentFolderId
+    renameFolderWithName(name, isCurrent) {
+      const folderId = this.folderNameDialogFolderId
       if (!folderId) {
         this.showToast('请选择文件夹')
-        return Promise.reject(new Error('请选择文件夹'))
+        return false
       }
-      var that = this
-      return this.request({
+      return this.submitLibraryChange({
         url: '/admin/sys/file-library/folders/' + folderId,
         method: 'PUT',
         data: {
           name: name
         }
-      }).then(function() {
-        that.loadFolders()
-      })
+      }, isCurrent, () => this.loadFolders(), '名称保存失败')
     },
-    renameFileWithName(name) {
-      var fileId = this.folderNameDialogFileId
+    renameFileWithName(name, isCurrent) {
+      const fileId = this.folderNameDialogFileId
       if (!fileId) {
         this.showToast('请选择文件')
-        return Promise.reject(new Error('请选择文件'))
+        return false
       }
-      var that = this
-      return this.request({
+      return this.submitLibraryChange({
         url: '/admin/sys/file-library/' + fileId + '/name',
         method: 'PUT',
         data: {
           name: name
         }
-      }).then(function(file) {
-        var fileName = (file && file.originalName) || name
-        that.applyRenamedFile(fileId, fileName)
-        that.loadLibraryFiles()
-      })
+      }, isCurrent, file => {
+        this.applyRenamedFile(fileId, file.originalName || name)
+        this.loadLibraryFiles()
+      }, '名称保存失败')
     },
     /**
      * 文件改名后同步当前列表、右侧已选和外部已选展示，避免需要重新打开弹窗才看到新名称。
@@ -1675,38 +1666,27 @@ export default {
       if (!folderId) {
         return
       }
-      var that = this
       var folderPath = buildFolderPath(this.folders, folderId).map(function(pathFolder) {
         return pathFolder.name
       }).join(' / ')
-      uni.showModal({
-        title: '删除文件夹',
-        content: '确定删除文件夹“' + folderPath + '”吗？只有空文件夹可以删除。',
-        success: function(res) {
-          if (res.confirm) {
-            that.deleteCurrentFolder(folderId)
-          }
-        }
-      })
+      this.confirmLibraryRemoval('删除文件夹', '确定删除文件夹“' + folderPath + '”吗？只有空文件夹可以删除。',
+        isCurrent => this.deleteCurrentFolder(folderId, isCurrent))
     },
-    deleteCurrentFolder(folderId) {
-      var that = this
-      this.request({
+    deleteCurrentFolder(folderId, isCurrent) {
+      return this.submitLibraryChange({
         url: '/admin/sys/file-library/folders/' + folderId,
         method: 'DELETE'
-      }).then(function() {
-        if (that.currentFolderId === folderId) {
-          that.currentFolderId = ''
+      }, isCurrent, () => {
+        if (this.currentFolderId === folderId) {
+          this.currentFolderId = ''
         }
-        that.loadFolders()
-        that.loadLibraryFiles()
-      }).catch(function(error) {
-        // 后端拒绝删除非空目录时，把业务错误明确反馈给用户。
-        that.showToast(error.message || '删除文件夹失败')
-      })
+        this.loadFolders()
+        this.loadLibraryFiles()
+      }, '删除文件夹失败')
     },
     chooseMoveTarget(item) {
-      var fileId = item.fileId || item.id
+      if (!this.dialogContext?.isCurrent()) return
+      var fileId = item && (item.fileId || item.id)
       if (!fileId) {
         return
       }
@@ -1720,6 +1700,7 @@ export default {
      * 文件夹移动复用树状目标选择，但会过滤自身及后代目录。
      */
     chooseMoveFolderTarget(folder) {
+      if (!this.dialogContext?.isCurrent()) return
       if (!folder || !folder.id) {
         this.showToast('请选择文件夹')
         return
@@ -1749,7 +1730,8 @@ export default {
      * 确认后才提交移动请求，避免用户浏览树结构时误触发移动。
      */
     confirmMoveTarget() {
-      if (!this.movingFile && !this.movingFolder) {
+      const isCurrent = this.dialogContext?.isCurrent
+      if (!this.moveDialogVisible || !isCurrent?.() || (!this.movingFile && !this.movingFolder)) {
         return
       }
       var targetFolderId = this.moveTargetFolderId || ''
@@ -1760,48 +1742,45 @@ export default {
           return
         }
         this.cancelMoveTarget()
-        this.moveLibraryFolder(folderId, targetFolderId)
+        this.moveLibraryFolder(folderId, targetFolderId, isCurrent)
         return
       }
       var fileId = this.movingFile.fileId || this.movingFile.id
       this.cancelMoveTarget()
-      this.moveLibraryFile(fileId, targetFolderId)
+      this.moveLibraryFile(fileId, targetFolderId, isCurrent)
     },
     /**
      * 移动文件只改变展示目录，后端不会迁移云存储对象。
      */
-    moveLibraryFile(fileId, targetFolderId) {
-      var that = this
-      this.request({
+    moveLibraryFile(fileId, targetFolderId, isCurrent) {
+      // 文件移动失败由原公共请求提示处理。
+      return this.submitLibraryChange({
         url: '/admin/sys/file-library/move',
         method: 'POST',
         data: {
           fileId: fileId,
           targetFolderId: targetFolderId || ''
         }
-      }).then(function() {
-        that.loadFolders()
-        that.loadLibraryFiles()
+      }, isCurrent, () => {
+        this.loadFolders()
+        this.loadLibraryFiles()
       })
     },
     /**
      * 移动文件夹只改变展示层级，当前浏览目录保持不变并刷新面包屑和列表。
      */
-    moveLibraryFolder(folderId, targetParentId) {
-      var that = this
-      return this.request({
+    moveLibraryFolder(folderId, targetParentId, isCurrent) {
+      return this.submitLibraryChange({
         url: '/admin/sys/file-library/folders/' + folderId + '/move',
         method: 'PUT',
         data: {
           targetParentId: targetParentId || ''
         }
-      }).then(function() {
-        that.libraryKeyword = ''
-        that.loadFolders()
-        that.loadLibraryFiles()
-      }).catch(function(error) {
-        that.showToast(error.message || '移动文件夹失败')
-      })
+      }, isCurrent, () => {
+        this.libraryKeyword = ''
+        this.loadFolders()
+        this.loadLibraryFiles()
+      }, '移动文件夹失败')
     },
     /**
      * 判断文件夹移动目标是否会形成“自己包含自己”的循环关系。
@@ -1878,6 +1857,8 @@ export default {
       this.foldersLoadError = ''
       this.rootDirectFolderFileCount = 0
       this.rootFolderFileCount = 0
+      this.resetFolderNameDialog()
+      this.cancelMoveTarget()
     },
     /**
      * 切换文件管理弹窗最大化状态，方便一次浏览更多文件。
@@ -1978,43 +1959,49 @@ export default {
       })
     },
     confirmDeleteLibraryFile(item) {
-      var that = this
+      const fileId = item && (item.fileId || item.id)
+      if (!fileId) return
+      this.confirmLibraryRemoval('删除文件', '确定删除该文件吗？如果文件已被其他记录引用，后端会拒绝删除。',
+        isCurrent => this.deleteLibraryFile(fileId, isCurrent))
+    },
+    /** 系统确认框可能晚于换页回调。旧确认不可借用新的项目和登录会话发出删除。 */
+    confirmLibraryRemoval(title, content, remove) {
+      const isCurrent = this.dialogContext?.isCurrent
+      if (!isCurrent?.()) return
+      let confirmed = false
       uni.showModal({
-        title: '删除文件',
-        content: '确定删除该文件吗？如果文件已被其他记录引用，后端会拒绝删除。',
-        success: function(res) {
-          if (res.confirm) {
-            that.deleteLibraryFile(item)
-          }
+        title,
+        content,
+        success(res) {
+          if (confirmed) return
+          confirmed = true
+          if (res.confirm && isCurrent()) remove(isCurrent)
         }
       })
     },
     /**
      * 删除文件成功后，同步清理文件库列表、弹窗临时选择和已保存值。
      */
-    deleteLibraryFile(item) {
-      var that = this
-      var fileId = item.fileId || item.id
-      this.request({
+    deleteLibraryFile(fileId, isCurrent) {
+      return this.submitLibraryChange({
         url: '/admin/sys/file-library/' + fileId,
         method: 'DELETE'
-      }).then(function() {
-        that.libraryFiles = that.libraryFiles.filter(function(file) {
+      }, isCurrent, () => {
+        this.libraryFiles = this.libraryFiles.filter(function(file) {
           return (file.fileId || file.id) !== fileId
         })
-        that.dialogFiles = that.dialogFiles.filter(function(file) {
+        this.dialogFiles = this.dialogFiles.filter(function(file) {
           return file.fileId !== fileId
         })
-        that.files = that.files.filter(function(file) {
+        this.files = this.files.filter(function(file) {
           return file.fileId !== fileId
         })
-        that.emitChange()
-        that.loadLibraryFiles()
-        that.loadFolders()
-      }).catch(function(error) {
-        // 后端拒绝删除被引用文件时，把业务错误明确反馈给用户。
-        that.showToast(error.message || '删除文件失败')
-      })
+        this.emitChange()
+        if (isCurrent()) {
+          this.loadLibraryFiles()
+          this.loadFolders()
+        }
+      }, '删除文件失败')
     },
     /**
      * 预览文件时统一补齐相对地址，文件库卡片和已选文件都能直接打开。
@@ -2097,6 +2084,19 @@ export default {
         }
       })
     },
+    /** 只在原管理窗口收到明确成功时应用变更。已发出的服务端请求继续按原协议处理。 */
+    async submitLibraryChange(options, isCurrent, apply, failureMessage) {
+      if (!isCurrent()) return false
+      try {
+        const result = await this.request({ ...options, isCurrent })
+        if (!isCurrent() || result == null) return false
+        apply(result)
+        return true
+      } catch (error) {
+        if (isCurrent() && failureMessage) this.showToast(error.message || failureMessage)
+        return false
+      }
+    },
     request(options) {
       return new Promise(function(resolve, reject) {
         yzp.request({
@@ -2117,7 +2117,7 @@ export default {
             reject(new Error((res && res.msg) || '请求失败'))
           },
           complete: function() {
-            // 公共请求处理过期或认证提示时可能直接结束。本次未收到成功回执时不继续上传。
+            // 公共请求处理过期或认证提示时可能直接结束，此时调用方只做收尾。
             if (options.isCurrent) resolve(null)
           }
         })

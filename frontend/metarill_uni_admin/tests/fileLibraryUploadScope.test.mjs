@@ -55,8 +55,181 @@ function fixture({ cropImageFile = async value => value } = {}) {
   if (request.isCurrent?.() !== false) request.success({ code: 200, data })
   request.complete?.()
  }
- return { app, state: host.$refs.fileLibrary, props, calls, transfers, choosers, alerts, events, loading, storage, uni, respond, downloads, toasts }
+ return { app, state: host.$refs.fileLibrary, props, requests, calls, transfers, choosers, alerts, events, loading, storage, uni, respond, downloads, toasts }
 }
+
+for (const kind of ['文件', '文件夹']) {
+ test(`切换项目后原${kind}删除确认失效，新确认只提交一次`, async () => {
+  const f = fixture()
+  try {
+   const openDelete = kind === '文件' ? f.state.confirmDeleteLibraryFile : f.state.confirmDeleteCurrentFolder
+   const oldItem = { id: '9007199254741980', name: '旧项目对象' }
+   const newItem = { id: '9007199254741981', name: '当前项目对象' }
+   f.state.openManagerDialog()
+   openDelete(oldItem)
+   const old = f.alerts.at(-1)
+   f.storage.sysParams = { yzProjectId: '200' }
+   f.uni.$emit('onChangeProject')
+   f.state.openManagerDialog()
+   old.success({ confirm: true })
+   assert.equal(f.requests.filter(request => request.method === 'DELETE').length, 0)
+   openDelete(newItem)
+   const current = f.alerts.at(-1)
+   current.success({ confirm: true })
+   current.success({ confirm: true })
+   const deletions = f.requests.filter(request => request.method === 'DELETE')
+   assert.equal(deletions.length, 1)
+   assert.equal(deletions[0].url, `/admin/sys/file-library/${kind === '文件夹' ? 'folders/' : ''}${newItem.id}`)
+   f.respond(deletions[0], '删除成功')
+   await tick()
+  } finally { f.app.unmount() }
+ })
+}
+
+test('已提交的旧文件删除成功不移除新窗口的附件或触发业务字段更新', async () => {
+ const f = fixture()
+ try {
+  const item = { id: '9007199254741980', fileId: '9007199254741980', name: '原附件.pdf' }
+  f.state.files = [item]
+  f.state.openManagerDialog()
+  f.state.confirmDeleteLibraryFile(item)
+  f.alerts.at(-1).success({ confirm: true })
+  const deletion = f.requests.at(-1)
+  assert.equal(deletion.method, 'DELETE')
+  // 回执先被接收，业务后续逻辑在新窗口打开之后才执行。
+  deletion.success({ code: 200, data: '删除成功' })
+  f.state.openManagerDialog()
+  const total = f.requests.length
+  await tick()
+  assert.equal(f.state.files[0].fileId, item.fileId)
+  assert.equal(f.state.dialogFiles[0].fileId, item.fileId)
+  assert.deepEqual(f.events, [])
+  assert.equal(f.requests.length, total)
+ } finally { f.app.unmount() }
+})
+
+test('重开后的名称弹窗不会被旧新建回执关掉或释放其提交状态', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  f.state.openCreateFolderDialog()
+  f.state.folderNameDialogValue = '旧目录'
+  f.state.confirmFolderNameDialog()
+  const old = f.requests.at(-1)
+  assert.equal(old.data.name, '旧目录')
+  f.state.openManagerDialog()
+  assert.equal(f.state.folderNameDialogVisible, false)
+  f.state.openRenameFolderDialog({ id: '47', name: '原名称' })
+  f.state.folderNameDialogValue = '当前名称'
+  f.state.confirmFolderNameDialog()
+  const current = f.requests.at(-1)
+  assert.equal(current.url, '/admin/sys/file-library/folders/47')
+  old.success({ code: 200, data: { id: '46', name: '旧目录' } })
+  await tick()
+  assert.equal(f.state.folderNameDialogVisible, true)
+  assert.equal(f.state.folderNameDialogSubmitting, true)
+  assert.equal(f.state.currentFolderId, '')
+  f.respond(current, { id: '47', name: '当前名称' })
+  await tick()
+  assert.equal(f.state.folderNameDialogVisible, false)
+  assert.equal(f.state.folderNameDialogSubmitting, false)
+ } finally { f.app.unmount() }
+})
+
+test('名称输入回车和按钮只提交一次，空回执允许原弹窗继续填写', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  f.state.openRenameFileDialog({ id: '9007199254741980', name: '原文件.pdf' })
+  f.state.folderNameDialogValue = '新文件.pdf'
+  f.state.confirmFolderNameDialog()
+  f.state.confirmFolderNameDialog()
+  assert.equal(f.calls('name').length, 1)
+  f.calls('name')[0].complete?.()
+  await tick()
+  assert.equal(f.state.folderNameDialogVisible, true)
+  assert.equal(f.state.folderNameDialogSubmitting, false)
+  assert.equal(f.state.folderNameDialogValue, '新文件.pdf')
+  f.state.confirmFolderNameDialog()
+  assert.equal(f.calls('name').length, 2)
+  f.respond(f.calls('name')[1], { originalName: '新文件.pdf' })
+  await tick()
+  assert.equal(f.state.folderNameDialogVisible, false)
+ } finally { f.app.unmount() }
+})
+
+test('当前新建成功按选择的父目录提交并打开服务端返回的目录', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  f.state.currentFolderId = '9007199254741979'
+  f.state.openCreateFolderDialog()
+  f.state.folderNameDialogValue = '当前子目录'
+  f.state.confirmFolderNameDialog()
+  const create = f.requests.at(-1)
+  assert.equal(create.url, '/admin/sys/file-library/folders')
+  assert.equal(create.data.parentId, '9007199254741979')
+  assert.equal(create.data.configColumnId, '15')
+  f.respond(create, { id: '9007199254741980', name: '当前子目录' })
+  await tick()
+  assert.equal(f.state.currentFolderId, '9007199254741980')
+  assert.equal(f.state.folderNameDialogVisible, false)
+  assert.equal(f.calls('list').at(-1).data.folderId, '9007199254741980')
+ } finally { f.app.unmount() }
+})
+
+for (const kind of ['文件', '文件夹']) {
+ test(`原${kind}移动只使用发起窗口，过期回执不刷新新项目`, async () => {
+  const f = fixture()
+  try {
+   const openMove = kind === '文件' ? f.state.chooseMoveTarget : f.state.chooseMoveFolderTarget
+   const item = { id: '9007199254741980', name: '移动对象' }
+   f.state.openManagerDialog()
+   openMove(item)
+   f.state.selectMoveTarget('47')
+   f.state.openManagerDialog()
+   f.state.confirmMoveTarget()
+   assert.equal(f.calls('move').length, 0)
+   openMove(item)
+   f.state.selectMoveTarget('48')
+   f.state.confirmMoveTarget()
+   const move = f.calls('move')[0]
+   assert.equal(move.method, kind === '文件' ? 'POST' : 'PUT')
+   assert.equal(move.data[kind === '文件' ? 'targetFolderId' : 'targetParentId'], '48')
+   f.storage.sysParams = { yzProjectId: '200' }
+   f.uni.$emit('onChangeProject')
+   f.state.openManagerDialog()
+   f.state.libraryKeyword = '当前搜索'
+   const total = f.requests.length
+   move.success({ code: 200, data: kind === '文件' ? '移动成功' : { id: item.id } })
+   await tick()
+   assert.equal(f.requests.length, total)
+   assert.equal(f.state.libraryKeyword, '当前搜索')
+   openMove(item)
+   f.state.selectMoveTarget('49')
+   f.state.confirmMoveTarget()
+   const current = f.calls('move').at(-1)
+   assert.equal(current.data[kind === '文件' ? 'targetFolderId' : 'targetParentId'], '49')
+   f.respond(current, kind === '文件' ? '移动成功' : { id: item.id })
+   await tick()
+   assert.equal(f.requests.length, total + 3)
+  } finally { f.app.unmount() }
+ })
+}
+
+test('当前删除拒绝仍保留后端业务提示和目录', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  f.state.currentFolderId = '47'
+  f.state.confirmDeleteCurrentFolder({ id: '47', name: '非空目录' })
+  f.alerts.at(-1).success({ confirm: true })
+  f.requests.at(-1).success({ code: 500, msg: '只能删除空文件夹' })
+  await tick()
+  assert.equal(f.state.currentFolderId, '47')
+  assert.equal(f.toasts.at(-1).title, '只能删除空文件夹')
+ } finally { f.app.unmount() }
+})
 
 test('先发的目录列表不能覆盖后来打开的目录或把计数转写到该目录', async () => {
  const f = fixture()
