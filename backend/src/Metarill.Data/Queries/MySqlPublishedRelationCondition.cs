@@ -33,7 +33,8 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             ?GlobalMultipleRelationTarget.RequireCached(catalog,source,relation,target):null;
         var page=sourceParentId is null?global?.Page??RequireProjectCheckboxPage(catalog,source,relation,target,pageId):
             RequireProjectCheckboxParent(catalog,source,relation,target,pageId,sourceParentId).Page;
-        var original=global?.Name??catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&column.ColumnName==baseline.NameField);
+        var original=global?.Name??RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
+            .Single(column=>column.ColumnName==baseline.NameField);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var exactNonRedundant=global is {UsesNonRedundantExactCheckboxPage:true};
         var globalScalarNames=global is {AllowsCheckboxScalarNameOverrides:true};
@@ -56,11 +57,15 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         bool ProjectScalarLabel(ColumnMetadata label)=>(projectJoinedScope||projectFixedScope&&target.IsRongyu==1)&&
             (MultiNameStorageColumns.IsPhysicalScalarLabel(source,relation,target,label,storage)||
                 MultiNameStorageColumns.IsDerivedScalarLabel(target,label,storage));
+        // 普通项目的字典页可以通过可见级联控件发布没有独立映射的名称。
+        bool PublishedCrossName(ColumnMetadata label)=>global is null&&label.LogicalType=="string"&&
+            label.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
+            CrossTableStorageColumns.PublishesPageField(catalog,target,page,label.ColumnName);
         bool PublishedLabel(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
             ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,label,page,allowTyped:globalScalarNames)
             :ProjectScalarLabel(label)||globalScalarNames&&GlobalMultipleRelationTarget.IsPublishedStoredCheckboxScalar(catalog,target,label,page)||
                 label.LogicalType=="string"&&(GlobalPhysicalRelationValue.IsScalar(storage,target,label)||
-                MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label));
+                MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,label)||PublishedCrossName(label));
         var baselineExtra=projectFixedScope?baseline.AdditionalProjectConditions(page.WhereSql,fields):"";
         var ordinaryForm=global is null?baseline.AdditionalPhysicalFormConditions(catalog,target,page):null;
         // 复用精确字典的两份副本都必须有已证明的物理终点，维护按来源行绑定。
@@ -100,7 +105,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             overrides.Any(definition=>!SameRange(definition)))
             throw new InvalidOperationException("复选名称副本各来源页须使用同一附加条件。");
         if(value.Id==original.Id)return page;
-        if(!CheckboxLabelPublished(catalog,pageId,value.Id)||
+        if((!CheckboxLabelPublished(catalog,pageId,value.Id)&&!PublishedCrossName(value))||
             !overrides.Any(definition=>definition.NameField==value.ColumnName&&SameRange(definition)))
             throw new InvalidOperationException("复选名称副本缺少已发布的来源覆盖或目标显示字段。");
         return page;

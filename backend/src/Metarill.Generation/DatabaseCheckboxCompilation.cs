@@ -297,7 +297,10 @@ internal static class DatabaseCheckboxCompilation
                         publishedGlobalScalarNames&&labelPage?.Source.Id==fixedPage&&
                         GlobalMultipleRelationTarget.IsPublishedStoredCheckboxScalar(model.Catalog,target.Source,label.Source,labelPage.Source)||
                         (sharedLogicalParentScope||sharedDerivedPageScope||realtimeFixedName)&&
-                        MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,storage,label.Source)||
+                        (MultiNameStorageColumns.IsDerivedCheckboxText(target.Source,storage,label.Source)||
+                            target.Source.IsRongyu==0&&!target.IsGlobal&&label.Type=="string?"&&labelPage is not null&&
+                            label.Source.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
+                            CrossTableStorageColumns.PublishesPageField(model.Catalog,target.Source,labelPage.Source,label.Source.ColumnName))||
                         (projectFixedRealtimeName||
                             (projectJoinedScope||projectStoredScope&&target.Source.IsRongyu==1)&&labelPage?.Source.Id==fixedPage)&&
                         labelPage?.Readable.Contains(label)==true&&

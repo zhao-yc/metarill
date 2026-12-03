@@ -537,6 +537,12 @@ public static partial class MySqlNonRedundantReadCompiler
         var projectFixedScope=IsProjectFixedMultiPage(catalog,table,page,checkboxAccount:storedExactCheckbox,allowStoredTextParent:true);
 
         var pageJoins=ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,table,page);
+        // 普通固定复选写入同时取全称和同一字典实际开放的自动级联简称。
+        var additionalCheckboxLabels=storedExactCheckbox&&allowLiteralMultiScope&&!exactMultiSelection&&
+            table.IsRongyu==0&&!GlobalCrossTableTarget.Declared(table)
+            ?outputs.Where(output=>output!=field&&output.EndsWith("_name",StringComparison.Ordinal)&&
+                CrossTableStorageColumns.PublishesPageField(catalog,table,page,output)).ToFrozenSet(StringComparer.Ordinal)
+            :FrozenSet<string>.Empty;
         var plan=new Builder(catalog,tableId,matching:true,multiLabel:true,cascadeLabelField:field,crossTables:crossBindings,
             scopedPhysicalCandidate:table.IsRongyu==1&&projectFixedScope,storedMultiParent:storedParent)
         {
@@ -550,6 +556,7 @@ public static partial class MySqlNonRedundantReadCompiler
             AllowLiteralMultiScope=extraFields.Count>0||allowLiteralMultiScope||projectFixedScope,
             MultiImportFields=extraFields,
             MultiImportCrossFields=crossFields,
+            AdditionalCheckboxLabels=additionalCheckboxLabels,
             ScopedRootControls=crossBindings.Select(binding=>binding.SourceColumnId).ToHashSet(StringComparer.Ordinal),
             ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
             GlobalCrossCandidate=GlobalCrossTableTarget.Declared(table)
@@ -936,13 +943,15 @@ public static partial class MySqlNonRedundantReadCompiler
 
         internal IReadOnlySet<string> MultiImportFields { get; init; }=new HashSet<string>(StringComparer.Ordinal);
         internal IReadOnlySet<string> MultiImportCrossFields { get; init; }=new HashSet<string>(StringComparer.Ordinal);
+        internal IReadOnlySet<string> AdditionalCheckboxLabels { get; init; }=FrozenSet<string>.Empty;
         private readonly Dictionary<string,HashSet<(string Alias,string Field)>> joinedCascadeDependencies=new(StringComparer.Ordinal);
         private HashSet<(string Alias,string Field)>? activeJoinedCascadeDependencies;
 
         /// <summary>精确名称和 Excel 固定条件都可读取已证明的级联表达式。</summary>
         private bool AllowsCascadeLabel(TableMetadata table,string alias)
         {
-            if(multiLabel&&(output==cascadeLabelField||MultiImportFields.Contains(output)))return true;
+            if(multiLabel&&(output==cascadeLabelField||MultiImportFields.Contains(output)||
+                table.Id==root.Id&&alias==rootAlias&&AdditionalCheckboxLabels.Contains(output)))return true;
             if(matching||refreshFields is not null||table.Id==root.Id&&alias==rootAlias)return false;
             declaredMultiLabelFields??=DeclaredMultiNameTargets(catalog).Where(item=>item.Table.Id==root.Id)
                 .Select(item=>item.Field).ToHashSet(StringComparer.OrdinalIgnoreCase);

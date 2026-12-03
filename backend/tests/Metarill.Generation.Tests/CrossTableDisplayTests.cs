@@ -19,12 +19,27 @@ public sealed class CrossTableDisplayTests
     [InlineData("SelectPage", 1, 1)]
     [InlineData("MultiSelectPage", 1, 0)]
     [InlineData("MultiSelectPage", 1, 1)]
-    public async Task Original_selection_reads_published_implicit_cross_name(string kind, int sourceStorage, int targetStorage)
+    [InlineData("MultiCheckBoxDatabase", 0, 0)]
+    [InlineData("MultiCheckBoxDatabase", 0, 1)]
+    [InlineData("MultiCheckBoxDatabase", 1, 0)]
+    [InlineData("MultiCheckBoxDatabase", 1, 1)]
+    public Task Original_selection_reads_published_implicit_cross_name(string kind, int sourceStorage, int targetStorage) =>
+        CheckOriginalSelection(kind, sourceStorage, targetStorage, overrideName: false);
+
+    /// <summary>页级数据库复选可维护原字典页实际通过级联控件开放的简称。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public Task Database_checkbox_page_override_reads_published_implicit_cross_name(int targetStorage) =>
+        CheckOriginalSelection("MultiCheckBoxDatabase", 1, targetStorage, overrideName: true);
+
+    private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName)
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
-        var multiple = kind == "MultiSelectPage";
+        var checkbox = kind == "MultiCheckBoxDatabase";
+        var multiple = kind != "SelectPage";
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = targetStorage;
-        catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(multiple ? 2 : 1);
+        catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(checkbox ? 0 : multiple ? 2 : 1);
         catalog.ConfigTables.Add(new() { Id = "9", TableName = "cross_pick_consumer", IsRongyu = sourceStorage });
         catalog.ConfigPages.Add(new() { Id = "901", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id" });
         catalog.ConfigColumns.AddRange([
@@ -35,6 +50,22 @@ public sealed class CrossTableDisplayTests
                 ControlDetail = """{"pageId":"201","nameField":"country_name"}""" }
         ]);
         catalog.ConfigPageColumns.Add(new() { Id = "90193", ConfigPageId = "901", ConfigColumnId = "93", IsShow = 1, IsEdit = 1 });
+        if (overrideName)
+        {
+            // 表级用默认全称，业务页用字典级联控件开放的简称，两份副本沿用真实同一页。
+            catalog.ConfigColumns.Single(column => column.Id == "93").ControlDetail = """{"pageId":"201","nameField":"name"}""";
+            catalog.ConfigPageColumns.Single(field => field.Id == "90193").Extra["controlDetail"] =
+                JsonSerializer.SerializeToElement(new { nameField = "country_name" });
+            catalog.ConfigPages.Single(item => item.Id == "201").WhereSql += " AND name <> '未发布'";
+            catalog.ConfigPages.Add(new() { Id = "902", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id" });
+            catalog.ConfigPageColumns.Add(new() { Id = "90293", ConfigPageId = "902", ConfigColumnId = "93", IsShow = 1, IsEdit = 1 });
+            catalog.ConfigColumns.Add(new() { Id = "95", ConfigTableId = "9", ColumnName = "target_country_names",
+                LogicalType = "string", ColumnLength = "max", Extra = new() {
+                    ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement("target.country_name")
+                } });
+            catalog.ConfigPageColumns.Add(new() { Id = "90195", ConfigPageId = "901", ConfigColumnId = "95", IsShow = 1, IsEdit = 0 });
+        }
         if (sourceStorage == 1 && !multiple)
         {
             catalog.ConfigColumns.Add(new() { Id = "94", ConfigTableId = "9", ColumnName = "target_country_name",
@@ -50,12 +81,18 @@ public sealed class CrossTableDisplayTests
         const string projectNamespace = "Example.CrossPick";
         var model = GenerationModel.Create(catalog, projectNamespace);
         var owner = model.Tables.Single(table => table.Source.Id == "9");
-        var page = Assert.Single(owner.Pages);
+        var page = owner.Pages.Single(item => item.Source.Id == "901");
         var source = owner.Columns.Single(column => column.Source.Id == "93");
         var published = model.Tables.Single(table => table.Source.Id == "2").Pages.Single();
         Assert.Contains(published.Readable, field => field.Source.ColumnName == "country_name");
         Assert.DoesNotContain(catalog.ConfigColumns, field => field.ColumnName == "country_name");
-        if (multiple)
+        if (checkbox)
+        {
+            var selection = DatabaseCheckboxCompilation.Resolve(model, owner, page, source);
+            Assert.True(selection.Definition is not null, selection.Reason);
+            Assert.Equal("country_name", selection.Definition!.Name.Source.ColumnName);
+        }
+        else if (multiple)
         {
             var selection = MultiSelectCompilation.Resolve(model, owner, page, source);
             Assert.True(selection.Definition is not null, selection.Reason);
@@ -75,6 +112,18 @@ public sealed class CrossTableDisplayTests
             Assert.Equal("93", binding.Foreign.Source.Id);
             if (multiple)
                 Assert.True(owner.Columns.Single(column => column.Source.Id == binding.Cache.Source.Id).IsManagedMultiNames);
+            if (overrideName)
+            {
+                var original = DatabaseCheckboxCompilation.Resolve(model, owner, owner.Pages.Single(item => item.Source.Id == "902"), source);
+                Assert.True(original.Definition is not null, original.Reason);
+                Assert.Equal("name", original.Definition!.Name.Source.ColumnName);
+                Assert.Equal("target_names", original.Definition.Names!.Source.ColumnName);
+                var bindings = RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model)).ToArray();
+                Assert.Contains(bindings, item => item.Source.Source.Id == "9" && item.Cache.Source.ColumnName == "target_names" &&
+                    item.Value.Source.ColumnName == "name");
+                var maintenance = RelationPropagationCompilation.PublishedMaintenanceMetadata(model, RelationPropagationCompilation.Definitions(bindings));
+                Assert.Equal(published.Source.WhereSql, maintenance.ConfigPages.Single(item => item.Id == "201").WhereSql);
+            }
         }
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-cross-pick-compile");

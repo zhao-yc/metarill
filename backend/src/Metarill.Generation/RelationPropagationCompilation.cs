@@ -377,12 +377,24 @@ internal static class RelationPropagationCompilation
     {
         var recursive=definitions.Select(item=>item.ScopedSinglePageId??item.CrossTableRecursivePageId??
             (SelfTreeCache.HasScopedPage(model.Catalog,item.SelfTreePageId)?item.SelfTreePageId:null)).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        // 文本父证明还会验证两端完整级联结构，父层之后的页面也须保留其原可见字段和范围。
+        var checkboxNamePages=new HashSet<string>(StringComparer.Ordinal);
+        // 文本父和级联名称须保留实际字典页的字段发布及内层条件，供维护重新验证。
         foreach(var binding in definitions.Where(item=>item.Multiple))
         {
-            var target=model.Catalog.ConfigTables.Single(table=>table.Id==binding.TargetTableId);
+            var target=model.Tables.Single(table=>table.Source.Id==binding.TargetTableId);
+            if(binding.CheckboxTargetPageId is {} checkboxPage&&!target.IsGlobal&&target.Source.IsRongyu==0)
+            {
+                var dictionary=target.Pages.Single(page=>page.Source.Id==checkboxPage).Source;
+                var name=target.Columns.Single(column=>column.Source.Id==binding.ValueColumnId).Source.ColumnName;
+                if(name.EndsWith("_name",StringComparison.Ordinal)&&
+                    CrossTableStorageColumns.PublishesPageField(model.Catalog,target.Source,dictionary,name))
+                {
+                    checkboxNamePages.Add(dictionary.Id);
+                    checkboxNamePages.UnionWith(NonRedundantReads.PublishedCheckboxNamePages(model.Catalog,target.Source.Id,dictionary.Id,name));
+                }
+            }
             var relation=model.Catalog.ConfigColumns.Single(column=>column.Id==binding.ForeignColumnId);
-            if(Metarill.Data.Queries.MySqlNonRedundantReadCompiler.StoredTextMultiTargetPage(model.Catalog,target,relation) is not {} page)
+            if(MySqlNonRedundantReadCompiler.StoredTextMultiTargetPage(model.Catalog,target.Source,relation) is not {} page)
                 continue;
             recursive.Add(page.Id);
             recursive.UnionWith(model.Catalog.ConfigPages.Where(source=>source.ConfigTableId==binding.SourceTableId).Select(source=>source.Id));
@@ -404,7 +416,8 @@ internal static class RelationPropagationCompilation
         var pages=PublishedCascadePages(model,definitions,out var staticMultiPages);
         var proofFields=PublishedCacheProofFields(model,definitions,out var rootListPages);
         return GenerationMetadataPublisher.ForRelations(model.Catalog,pages,
-            selfTreeNamePages:treePages.Concat(PublishedStoredCrossScalarPages(model,1)),nestedTables:scopedTables,cacheProofFields:proofFields,
+            selfTreeNamePages:treePages.Concat(PublishedStoredCrossScalarPages(model,1)).Concat(checkboxNamePages),
+            nestedTables:scopedTables,cacheProofFields:proofFields,
             staticMultiPages:staticMultiPages,rootListPages:rootListPages);
     }
 

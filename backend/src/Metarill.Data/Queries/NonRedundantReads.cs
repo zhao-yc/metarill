@@ -631,6 +631,10 @@ public static class NonRedundantReads
 
     /// <summary>保留全局复选名称的实际内层页，精简目录据此重建相同候选与回显范围。</summary>
     public static IReadOnlySet<string> PublishedGlobalCheckboxNamePages(MetadataCatalog metadata,string tableId,string pageId,string field)
+        =>PublishedCheckboxNamePages(metadata,tableId,pageId,field);
+
+    /// <summary>沿实际复选名称计划取得级联内层字典页，包括固定项目字典。</summary>
+    public static IReadOnlySet<string> PublishedCheckboxNamePages(MetadataCatalog metadata,string tableId,string pageId,string field)
     {
         var table=metadata.ConfigTables.Single(item=>item.Id==tableId);
         var page=metadata.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
