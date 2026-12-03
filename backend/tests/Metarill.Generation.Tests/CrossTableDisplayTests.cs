@@ -83,6 +83,25 @@ public sealed class CrossTableDisplayTests
         CheckListPageOverride(sourceStorage, 0, baselineName, pageName, true, true, dictionaryProject,
             singleSelection: true);
 
+    /// <summary>单选显示名使用级联投影时，字典仍按实际目标页的精确匹配字段授权。</summary>
+    [Theory]
+    [InlineData(0, "country_name", "country_name", true)]
+    [InlineData(1, "country_name", "country_name", true)]
+    [InlineData(0, "name", "country_name", true)]
+    [InlineData(1, "name", "country_name", true)]
+    [InlineData(0, "country_name", "area_name", false)]
+    [InlineData(1, "country_name", "area_name", false)]
+    [InlineData(0, "name", "country_name", false)]
+    [InlineData(1, "name", "country_name", false)]
+    [InlineData(0, "country_name", "country_name", true, "area_id")]
+    [InlineData(1, "country_name", "country_name", true, "area_id")]
+    [InlineData(0, "name", "country_name", false, "area_id")]
+    [InlineData(1, "name", "country_name", false, "area_id")]
+    public Task Global_exact_single_publishes_cross_name_and_role_scope(int sourceStorage, string baselineName,
+        string pageName, bool dictionaryProject, string exactMatch = "level_access") =>
+        CheckListPageOverride(sourceStorage, 0, baselineName, pageName, true, true, dictionaryProject,
+            singleSelection: true, exactMatch: exactMatch);
+
     /// <summary>没有任何业务页覆盖时，原单选也使用字典表级的自动层名。</summary>
     [Theory]
     [InlineData(0, true)]
@@ -133,11 +152,26 @@ public sealed class CrossTableDisplayTests
     /// <summary>使用实际生成的服务核对读取、原 Excel 以及冗余名称传播的发布范围。</summary>
     private static async Task CheckListPageOverride(int sourceStorage, int targetStorage, string baselineName,
         string pageName, bool baselinePublished, bool globalDictionary, bool dictionaryProject = true,
-        bool singleSelection = false)
+        bool singleSelection = false, string? exactMatch = null)
     {
         var catalog = ListOverlayCatalog(sourceStorage, targetStorage, baselineName, pageName, baselinePublished,
             singleSelection);
         if (globalDictionary) PublishGlobalCrossDictionary(catalog, dictionaryProject);
+        if (exactMatch is not null)
+        {
+            if (exactMatch == "level_access")
+                catalog.ConfigColumns.Add(new() { Id = "26", ConfigTableId = "2", YzProjectId = catalog.YzProjectId,
+                    ColumnName = exactMatch, LogicalType = "int64" });
+            catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"] = JsonSerializer.SerializeToElement("realName");
+            foreach (var dictionary in catalog.ConfigPages.Where(page => page.ConfigTableId == "2"))
+                dictionary.Extra["exactDataManageMatchField"] = JsonSerializer.SerializeToElement(exactMatch);
+            if (sourceStorage == 1)
+            {
+                var business = catalog.ConfigPages.Single(page => page.Id == "901");
+                business.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+                business.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
+            }
+        }
         var dictionaryId = sourceStorage == 0 ? "202" : "201";
         var displayField = "target_" + baselineName;
 
@@ -179,6 +213,14 @@ public sealed class CrossTableDisplayTests
             {
                 var vo = assembly.GetType(ns + ".Generated.VOs." + relation.TargetPage.Name + "Vo", throwOnError: true)!;
                 Assert.NotNull(vo.GetProperty(GenerationModel.Pascal(pageName)));
+                if (exactMatch is not null)
+                {
+                    var generatedService = await File.ReadAllTextAsync(Path.Combine(output, "Services", owner.Name + "Service.g.cs"));
+                    Assert.Contains($"ResolveExactDataManage(\"{dictionaryId}\", \"list\", \"real_name\")", generatedService);
+                    Assert.Contains("currentRead:true", generatedService);
+                    Assert.Contains(exactMatch == "area_id" ? "ExactDataManageSql.ApplyDerived" : "ExactDataManageSql.Apply(", generatedService);
+                    if (exactMatch == "level_access") Assert.Null(vo.GetProperty("LevelAccess"));
+                }
             }
             else
             {

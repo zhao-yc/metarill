@@ -53,8 +53,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var globalExactParent=globalExactSingle?GlobalCrossTableTarget.ExactPageParent(catalog,table,page):null;
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==tableId));
         var pageType=page.Extra.GetValueOrDefault("type").ToString();
-        // 单选页的独立读取、Excel 与写前校验都沿实际发布的级联层名编译。
-        if(global&&pageType=="1"&&!globalExactSingle)
+        // 单选页的级联显示投影统一取实际发布页。精确范围仍按该页自身的匹配字段编译。
+        if(global&&pageType=="1")
         {
             if(displayBindings is null)
             {
@@ -62,7 +62,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,table,page,field) is not null).ToHashSet(StringComparer.Ordinal);
                 if(labels.Count>0)displayBindings=CrossMembershipBindings(catalog,table,page,labels);
             }
-            crossLevelCandidate|=displayBindings is {Count:>0};
+            crossLevelCandidate|=!globalExactSingle&&displayBindings is {Count:>0};
         }
         var projectSelectionRows=globalExactSingle&&HasExactCandidateProjectIdentity(catalog,table,page);
         if(projectBusinessRows)
