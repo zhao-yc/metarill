@@ -473,11 +473,15 @@ export default {
       dialogMaximized: false,
       dialogFiles: [],
       dialogFilesSnapshot: '',
+      dialogPreviewRead: null,
       libraryKeyword: '',
       libraryLoading: false,
       libraryFiles: [],
+      libraryFilesRead: null,
+      libraryQueryKey: '',
       foldersLoading: false,
       folders: [],
+      folderTreeRead: null,
       libraryFilesLoadError: '',
       foldersLoadError: '',
       rootDirectFolderFileCount: 0,
@@ -500,7 +504,11 @@ export default {
   },
   created() {
     this.initLibraryViewMode()
-    this.resetAttachmentIdentity = () => this.cancelManagerDialog()
+    this.resetAttachmentIdentity = () => {
+      this.cancelManagerDialog()
+      this.currentFolderId = ''
+      this.libraryKeyword = ''
+    }
     for (const event of ATTACHMENT_IDENTITY_EVENTS) uni.$on(event, this.resetAttachmentIdentity)
   },
   beforeUnmount() {
@@ -785,6 +793,8 @@ export default {
      * 弹窗右侧已选列表也需要可预览地址，但确认前不写入外部字段。
      */
     resolveDialogFiles() {
+      const isCurrent = this.beginDialogRead('dialogPreviewRead')
+      if (!isCurrent()) return
       var ids = this.dialogFiles.map(function(file) {
         return file.fileId
       }).filter(function(fileId) {
@@ -794,7 +804,8 @@ export default {
         return
       }
       var that = this
-      this.resolveAccessForDisplay(ids).then(function(rows) {
+      this.resolveAccessForDisplay(ids, isCurrent).then(function(rows) {
+        if (!isCurrent()) return
         var map = {}
         ;(rows || []).forEach(function(row) {
           map[row.fileId] = row
@@ -805,7 +816,7 @@ export default {
             return file
           }
           return that.mergeResolvedAccess(file, resolved, function(updatedFile) {
-            that.replaceFilePreview('dialogFiles', updatedFile)
+            if (isCurrent()) that.replaceFilePreview('dialogFiles', updatedFile)
           })
         })
       })
@@ -813,7 +824,7 @@ export default {
     /**
      * 文件列表也统一解析访问地址，使公开和受保护图片都能直接显示缩略图。
      */
-    resolveLibraryFiles() {
+    resolveLibraryFiles(isCurrent) {
       var ids = this.libraryFiles.map(function(file) {
         return file.fileId || file.id
       }).filter(function(fileId) {
@@ -823,7 +834,8 @@ export default {
         return
       }
       var that = this
-      this.resolveAccessForDisplay(ids).then(function(rows) {
+      this.resolveAccessForDisplay(ids, isCurrent).then(function(rows) {
+        if (!isCurrent()) return
         var map = {}
         ;(rows || []).forEach(function(row) {
           map[row.fileId] = row
@@ -831,18 +843,19 @@ export default {
         that.libraryFiles = that.libraryFiles.map(function(file) {
           var resolved = map[file.fileId || file.id]
           return resolved ? that.mergeResolvedAccess(file, resolved, function(updatedFile) {
-            that.replaceFilePreview('libraryFiles', updatedFile)
+            if (isCurrent()) that.replaceFilePreview('libraryFiles', updatedFile)
           }) : file
         })
       })
     },
     /** 后台预览按原组件交互降级，文件不可读时保留条目与选择。 */
-    resolveAccessForDisplay(fileIds) {
+    resolveAccessForDisplay(fileIds, isCurrent) {
       return this.request({
         url: '/admin/sys/file-library/resolve',
         method: 'POST',
         data: { fileIds: fileIds },
-        showError: false
+        showError: false,
+        isCurrent: isCurrent
       }).catch(function() {
         return []
       })
@@ -927,6 +940,13 @@ export default {
         isCurrent: () => !this.readonly && this.attachmentEpoch === epoch && this.attachmentScopeKey === key
           && this.dialogVisible === dialog && JSON.stringify(this.buildAuthHeader()) === identity
       }
+    },
+    /** 列表、目录树和已选预览分别只接收当前弹窗中最近发出的同类请求。 */
+    beginDialogRead(channel) {
+      const context = this.dialogContext
+      const ticket = Symbol(channel)
+      this[channel] = ticket
+      return () => this[channel] === ticket && context?.isCurrent() === true
     },
     /** 只收尾当前批次持有的上传提示。 */
     finishUploadBatch(batch) {
@@ -1270,32 +1290,42 @@ export default {
       })
     },
     loadLibraryFiles() {
+      const isCurrent = this.beginDialogRead('libraryFilesRead')
+      if (!isCurrent()) return
       if (!this.allowLibraryValue) {
         this.libraryFiles = []
         this.libraryLoading = false
         return
       }
+      const folderId = this.isLibrarySearching() ? null : (this.currentFolderId || '')
+      const keyword = this.libraryKeyword
+      const key = JSON.stringify([folderId, keyword])
+      if (this.libraryQueryKey !== key) this.libraryFiles = []
+      this.libraryQueryKey = key
       var that = this
       this.libraryLoading = true
       this.libraryFilesLoadError = ''
       this.request({
         url: '/admin/sys/file-library/list',
         method: 'POST',
+        isCurrent: isCurrent,
         data: {
           configColumnId: this.configColumnId,
-          keyword: this.libraryKeyword,
-          folderId: this.isLibrarySearching() ? null : (this.currentFolderId || '')
+          keyword: keyword,
+          folderId: folderId
         }
       }).then(function(rows) {
-        that.libraryFiles = rows || []
-        that.syncCurrentFolderFileCount(that.libraryFiles.length)
-        that.resolveLibraryFiles()
+        if (!isCurrent() || rows == null) return
+        that.libraryFiles = rows
+        that.syncCurrentFolderFileCount(folderId, that.libraryFiles.length)
+        that.resolveLibraryFiles(isCurrent)
       }).catch(function(error) {
+        if (!isCurrent()) return
         // 文件库加载失败不能伪装成空目录，否则用户无法判断是无数据还是接口异常。
         that.libraryFilesLoadError = that.formatLoadError(error, '文件列表加载失败')
         that.showToast(that.libraryFilesLoadError)
       }).finally(function() {
-        that.libraryLoading = false
+        if (isCurrent()) that.libraryLoading = false
       })
     },
     /**
@@ -1307,24 +1337,24 @@ export default {
     /**
      * 当前目录列表是后端返回的真实结果，用它校准左侧目录树的文件数量。
      */
-    syncCurrentFolderFileCount(fileCount) {
-      if (String(this.libraryKeyword || '').trim()) {
+    syncCurrentFolderFileCount(folderId, fileCount) {
+      if (folderId === null) {
         return
       }
       var normalizedCount = this.normalizeFolderFileCount(fileCount)
-      if (!this.currentFolderId) {
+      if (!folderId) {
         this.rootDirectFolderFileCount = normalizedCount
         this.applyAggregatedFolderFileCounts()
         return
       }
       this.folders = this.folders.map(function(folder) {
-        if (folder.id !== this.currentFolderId) {
+        if (folder.id !== folderId) {
           return folder
         }
         return Object.assign({}, folder, {
           directFileCount: normalizedCount
         })
-      }, this)
+      })
       this.applyAggregatedFolderFileCounts()
     },
     normalizeFolder(item) {
@@ -1339,35 +1369,41 @@ export default {
      * 目录树是展示元数据，加载失败不会影响已选文件回显。
      */
     loadFolders() {
+      const isCurrent = this.beginDialogRead('folderTreeRead')
+      if (!isCurrent()) return
       var that = this
       this.foldersLoading = true
       this.foldersLoadError = ''
       this.request({
         url: '/admin/sys/file-library/folders/list',
         method: 'POST',
+        isCurrent: isCurrent,
         data: {
           configColumnId: this.configColumnId
         }
       }).then(function(rows) {
+        if (!isCurrent() || rows == null) return
         that.folders = normalizeFolders(rows)
         if (that.currentFolderId && !that.folders.some(function(folder) {
           return folder.id === that.currentFolderId
         })) {
           that.currentFolderId = ''
+          if (!that.isLibrarySearching()) that.loadLibraryFiles()
         }
-        return that.refreshFolderFileCounts()
+        return that.refreshFolderFileCounts(isCurrent)
       }).catch(function(error) {
+        if (!isCurrent()) return
         // 文件夹加载失败时保留已选文件回显，同时把真实错误展示出来。
         that.foldersLoadError = that.formatLoadError(error, '文件夹加载失败')
         that.showToast(that.foldersLoadError)
       }).finally(function() {
-        that.foldersLoading = false
+        if (isCurrent()) that.foldersLoading = false
       })
     },
     /**
      * 首屏目录数量复用文件列表接口计算，和用户点击目录后的回填结果保持一致。
      */
-    refreshFolderFileCounts() {
+    refreshFolderFileCounts(isCurrent) {
       if (!this.allowLibraryValue) {
         this.rootDirectFolderFileCount = 0
         this.rootFolderFileCount = 0
@@ -1391,15 +1427,17 @@ export default {
         return that.request({
           url: '/admin/sys/file-library/list',
           method: 'POST',
+          isCurrent: isCurrent,
           data: {
             configColumnId: that.configColumnId,
             keyword: '',
             folderId: folder.id || ''
           }
         }).then(function(rows) {
+          if (rows == null) return null
           return {
             folderId: folder.id || '',
-            fileCount: that.normalizeFolderFileCount((rows || []).length)
+            fileCount: that.normalizeFolderFileCount(rows.length)
           }
         }).catch(function() {
           // 单个目录数量刷新失败时保留原值，不阻断文件管理弹窗。
@@ -1407,8 +1445,9 @@ export default {
         })
       })
       return Promise.all(countTasks).then(function(results) {
+        if (!isCurrent()) return
         var fileCountMap = {}
-        var rootDirectFileCount = 0
+        var rootDirectFileCount = that.rootDirectFolderFileCount
         ;(results || []).forEach(function(result) {
           if (!result) {
             return
@@ -1830,6 +1869,15 @@ export default {
       this.dialogMaximized = false
       this.dialogVisible = false
       this.dialogContext = null
+      this.libraryLoading = false
+      this.foldersLoading = false
+      this.libraryFiles = []
+      this.folders = []
+      this.libraryQueryKey = ''
+      this.libraryFilesLoadError = ''
+      this.foldersLoadError = ''
+      this.rootDirectFolderFileCount = 0
+      this.rootFolderFileCount = 0
     },
     /**
      * 切换文件管理弹窗最大化状态，方便一次浏览更多文件。

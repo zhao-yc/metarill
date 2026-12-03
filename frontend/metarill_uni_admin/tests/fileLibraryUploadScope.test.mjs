@@ -8,6 +8,8 @@ import { createRenderer, h, nextTick, reactive } from 'vue'
 const source = await readFile(new URL('../components/yzp-file-library/yzp-file-library.vue', import.meta.url), 'utf8')
 const script = parse(source).descriptor.script.content
   .replace(/^import\s+[\s\S]+? from '[^']+'\s*$/gm, '').replace('export default {', '({') + ')'
+const folderTreeSource = await readFile(new URL('../common/yzp_runtime/fileLibraryFolderTree.js', import.meta.url))
+const folderTree = await import('data:text/javascript;base64,' + folderTreeSource.toString('base64'))
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const oldRecord = '9007199254740993', newRecord = '9007199254740994'
 const file = { path: 'synthetic-file', name: 'sample.pdf', mimeType: 'application/pdf', size: 123 }
@@ -15,13 +17,15 @@ const plan = { fileId: '9007199254741200', plan: { uploadUrl: '/admin/sys/file-l
 
 /** 挂载实际组件选项，网络与原生选择器使用可控回调。 */
 function fixture({ cropImageFile = async value => value } = {}) {
- const requests = [], transfers = [], choosers = [], alerts = [], events = [], loading = []
+ const requests = [], transfers = [], choosers = [], alerts = [], events = [], loading = [], downloads = [], toasts = []
  const listeners = new Map(), storage = { loginStateId: '合成会话', sysParams: { yzProjectId: '100' } }
  const uni = {
   getStorageSync: key => storage[key],
   showModal: options => alerts.push(options),
+  showToast: options => toasts.push(options),
   hideLoading: () => loading.push('关闭'),
   uploadFile: options => transfers.push(options),
+  downloadFile: options => downloads.push(options),
   chooseImage: options => choosers.push(options),
   $on(event, fn) { if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(fn) },
   $off(event, fn) { listeners.get(event)?.delete(fn) },
@@ -33,7 +37,7 @@ function fixture({ cropImageFile = async value => value } = {}) {
   showUploadSuccess: () => loading.push('成功')
  }
  const options = vm.runInNewContext(script, {
-  uni, yzp, cropImageFile,
+  uni, yzp, cropImageFile, ...folderTree,
   getApp: () => ({ globalData: { environment: { base_url: '/api' } } })
  })
  const props = reactive({ configColumnId: '15', pageId: '25', tableId: '35', recordId: oldRecord, parentId: '45' })
@@ -51,8 +55,165 @@ function fixture({ cropImageFile = async value => value } = {}) {
   if (request.isCurrent?.() !== false) request.success({ code: 200, data })
   request.complete?.()
  }
- return { app, state: host.$refs.fileLibrary, props, calls, transfers, choosers, alerts, events, loading, storage, uni, respond }
+ return { app, state: host.$refs.fileLibrary, props, calls, transfers, choosers, alerts, events, loading, storage, uni, respond, downloads, toasts }
 }
+
+test('先发的目录列表不能覆盖后来打开的目录或把计数转写到该目录', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  const folders = f.calls('list').find(request => request.url.endsWith('/folders/list'))
+  const root = f.calls('list').find(request => !request.url.endsWith('/folders/list'))
+  f.respond(folders, [{ id: '45', name: '当前目录' }])
+  await tick()
+  f.state.selectFolder('45')
+  const current = f.calls('list').at(-1)
+  assert.equal(current.data.folderId, '45')
+  f.respond(current, [{ id: '82', originalName: '当前文件.pdf' }])
+  await tick()
+  f.respond(root, [{ id: '91' }, { id: '92' }])
+  await tick()
+  assert.deepEqual(Array.from(f.state.libraryFiles, item => item.id), ['82'])
+  assert.equal(f.state.folders[0].directFileCount, 1)
+  assert.equal(f.state.currentFolderId, '45')
+ } finally { f.app.unmount() }
+})
+
+test('旧搜索失败不会隐藏当前加载状态或提示当前结果失败', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  f.state.libraryKeyword = '旧关键词'
+  f.state.loadLibraryFiles()
+  const first = f.calls('list').at(-1)
+  f.state.libraryKeyword = '新关键词'
+  f.state.loadLibraryFiles()
+  const second = f.calls('list').at(-1)
+  assert.equal(second.data.folderId, null)
+  first.fail({ msg: '旧搜索失败' })
+  first.complete?.()
+  await tick()
+  assert.equal(f.state.libraryLoading, true)
+  assert.equal(f.state.libraryFilesLoadError, '')
+  assert.equal(f.toasts.length, 0)
+  f.respond(second, [{ id: '83', originalName: '新结果.pdf' }])
+  await tick()
+  assert.equal(f.state.libraryLoading, false)
+  assert.equal(f.state.libraryFiles[0].id, '83')
+ } finally { f.app.unmount() }
+})
+
+test('换项目后只使用新窗口的根目录和最近一次目录树计数', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  const oldTree = f.calls('list').find(request => request.url.endsWith('/folders/list'))
+  f.respond(oldTree, [{ id: '46', name: '旧项目目录' }])
+  await tick()
+  const oldCount = f.calls('list').find(request => request.data.folderId === '46')
+  const oldRootCount = f.calls('list').at(-2)
+  f.state.selectFolder('46')
+  f.storage.sysParams = { yzProjectId: '200' }
+  f.uni.$emit('onChangeProject')
+  f.state.openManagerDialog()
+  const newRoot = f.calls('list').at(-1)
+  assert.equal(newRoot.data.folderId, '')
+  const newTree = f.calls('list').filter(request => request.url.endsWith('/folders/list')).at(-1)
+  f.respond(newTree, [{ id: '47', name: '新项目目录' }])
+  await tick()
+  const [newRootCount, newFolderCount] = f.calls('list').slice(-2)
+  f.respond(newRootCount, [{ id: '98' }])
+  f.respond(newFolderCount, [{ id: '99' }])
+  await tick()
+  f.respond(oldRootCount, [{ id: '92' }, { id: '93' }])
+  f.respond(oldCount, [{ id: '91' }])
+  await tick()
+  assert.deepEqual(Array.from(f.state.folders, item => item.id), ['47'])
+  assert.equal(f.state.rootDirectFolderFileCount, 1)
+  assert.equal(f.state.rootFolderFileCount, 2)
+  assert.equal(f.state.foldersLoading, false)
+ } finally { f.app.unmount() }
+})
+
+test('后台缩略图回执只用于发起请求的列表', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  const first = f.calls('list').at(-1)
+  f.respond(first, [{ id: '90', originalName: '照片.png' }])
+  await tick()
+  f.respond(f.calls('resolve').at(-1), [{ fileId: '90', url: '/protected', mode: 'LOCAL_STREAM', mimeType: 'image/png' }])
+  await tick()
+  assert.equal(f.downloads.length, 1)
+  f.state.libraryKeyword = '照片'
+  f.state.loadLibraryFiles()
+  f.respond(f.calls('list').at(-1), [{ id: '90', originalName: '当前照片.png' }])
+  await tick()
+  f.downloads[0].success({ statusCode: 200, tempFilePath: 'old-preview-address' })
+  assert.equal(f.state.libraryFiles[0].previewUrl, undefined)
+  f.respond(f.calls('resolve').at(-1), [{ fileId: '90', url: '/public/current.png', mode: 'PUBLIC_URL', mimeType: 'image/png' }])
+  await tick()
+  assert.equal(f.state.libraryFiles[0].previewUrl, '/api/public/current.png')
+ } finally { f.app.unmount() }
+})
+
+test('重新打开时目录已不存在会从真实根目录重新读取', async () => {
+ const f = fixture()
+ try {
+  f.state.currentFolderId = '46'
+  f.state.openManagerDialog()
+  const unavailable = f.calls('list').at(-1)
+  assert.equal(unavailable.data.folderId, '46')
+  f.respond(f.calls('list').find(request => request.url.endsWith('/folders/list')), [{ id: '47', name: '保留目录' }])
+  await tick()
+  const roots = f.calls('list').filter(request => request.data.folderId === '')
+  assert.equal(roots.length, 2) // 一次读取列表，一次刷新目录计数。
+  f.respond(roots[0], [{ id: '95', originalName: '根目录文件.pdf' }])
+  f.respond(unavailable, [{ id: '96' }])
+  await tick()
+  assert.equal(f.state.currentFolderId, '')
+  assert.equal(f.state.libraryFiles[0].id, '95')
+ } finally { f.app.unmount() }
+})
+
+test('同一个文件在新窗口重新选中时只使用新窗口的预览回执', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  f.state.toggleDialogFile({ id: '90', originalName: '旧回显.png' })
+  const old = f.calls('resolve').at(-1)
+  // 公共请求先交付回执，新窗口打开后才运行 Promise 后续逻辑。
+  old.success({ code: 200, data: [{ fileId: '90', originalName: '过期名称.png', url: '/old.png' }] })
+  f.state.openManagerDialog()
+  f.state.toggleDialogFile({ id: '90', originalName: '当前回显.png' })
+  const current = f.calls('resolve').at(-1)
+  await tick()
+  assert.equal(f.state.dialogFiles[0].name, '当前回显.png')
+  assert.equal(f.state.dialogFiles[0].previewUrl, '')
+  f.respond(current, [{ fileId: '90', originalName: '当前回显.png', url: '/current.png', mode: 'PUBLIC_URL', mimeType: 'image/png' }])
+  await tick()
+  assert.equal(f.state.dialogFiles[0].previewUrl, '/api/current.png')
+ } finally { f.app.unmount() }
+})
+
+test('旧目录树回执不能重置当前目录或发出一批过期计数查询', async () => {
+ const f = fixture()
+ try {
+  f.state.openManagerDialog()
+  const old = f.calls('list').find(request => request.url.endsWith('/folders/list'))
+  f.state.loadFolders()
+  const current = f.calls('list').at(-1)
+  f.respond(current, [{ id: '47', name: '实际目录' }])
+  await tick()
+  f.state.selectFolder('47')
+  const requestCount = f.calls('list').length
+  old.success({ code: 200, data: [{ id: '46', name: '旧目录' }] })
+  await tick()
+  assert.equal(f.state.currentFolderId, '47')
+  assert.deepEqual(Array.from(f.state.folders, item => item.id), ['47'])
+  assert.equal(f.calls('list').length, requestCount)
+ } finally { f.app.unmount() }
+})
 
 test('旧弹窗的选择结果不能进入重新打开的同一文件库', async () => {
  const f = fixture()

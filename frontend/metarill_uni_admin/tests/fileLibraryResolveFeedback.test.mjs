@@ -31,7 +31,7 @@ function fixture(baseUrl = '/api') {
  const script = component.match(/<script>([\s\S]*?)<\/script>/)[1]
  const { methods } = vm.runInContext(script.replace(/^import\s+[\s\S]+? from '[^']+'\s*$/gm, '').replace('export default {', '({') + ')', context)
  const record = { fileId: '9007199254740993' }
- const state = { ...methods, files: [record], dialogFiles: [record], libraryFiles: [record] }
+ const state = { ...methods, files: [record], dialogFiles: [record], libraryFiles: [record], dialogContext: { isCurrent: () => true } }
  state.normalizeFileItem = item => item
  return { dialogs, requests, downloads, saved, previews, state, record }
 }
@@ -42,7 +42,7 @@ test('三个后台解析在拒权时保留选项且不弹窗，下次仍可解�
  const { dialogs, requests, state, record } = fixture()
  state.resolveFiles()
  state.resolveDialogFiles()
- state.resolveLibraryFiles()
+ state.resolveLibraryFiles(() => true)
  assert.equal(requests.length, 3)
  for (const request of requests) {
   assert.equal(request.url, '/admin/sys/file-library/resolve')
