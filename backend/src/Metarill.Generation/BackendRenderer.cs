@@ -1208,7 +1208,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                     logicalPlan=$"DerivedOptionsPlan{suffix}.BindAccount(actor)";
                 else
                 {
-                    var crossDisplay=DerivedRelationNamesCompilation.CrossSelectionName(relation);
+                    var crossDisplay=DerivedRelationNamesCompilation.CrossDisplayName(relation);
                     _=DerivedRelationNamesCompilation.CompileLogicalPage(model,relation.Target,relation.TargetPage,["id"],[],relation.Conditions,crossDisplay:crossDisplay);
                     var planStart=DerivedRelationNamesCompilation.LogicalPagePlanStart(model,relation.Target,relation.TargetPage,relation.Conditions,crossDisplay:crossDisplay);
                     result.AppendLine($"    private static readonly Metarill.Data.Queries.NonRedundantReadPlan OptionsMembership{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.{planStart},new string[]{{\"id\"}}, Array.Empty<string>());");

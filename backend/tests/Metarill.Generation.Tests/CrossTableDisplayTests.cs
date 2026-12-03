@@ -26,6 +26,15 @@ public sealed class CrossTableDisplayTests
     public Task Original_selection_reads_published_implicit_cross_name(string kind, int sourceStorage, int targetStorage) =>
         CheckOriginalSelection(kind, sourceStorage, targetStorage, overrideName: false);
 
+    /// <summary>下拉使用实际字典页发布的隐式级联名称，并保留冗余来源的维护登记。</summary>
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    [InlineData(1, 1)]
+    public Task List_reads_published_implicit_cross_name(int sourceStorage, int targetStorage) =>
+        CheckOriginalSelection("List", sourceStorage, targetStorage, overrideName: false);
+
     /// <summary>页级数据库复选可维护原字典页实际通过级联控件开放的简称。</summary>
     [Theory]
     [InlineData(0, 0)]
@@ -39,11 +48,13 @@ public sealed class CrossTableDisplayTests
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
         var checkbox = kind == "MultiCheckBoxDatabase";
-        var multiple = kind != "SelectPage";
+        var list = kind == "List";
+        var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = targetStorage;
-        catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(checkbox ? 0 : multiple ? 2 : 1);
+        catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(checkbox || list ? 0 : multiple ? 2 : 1);
         catalog.ConfigTables.Add(new() { Id = "9", TableName = "cross_pick_consumer", IsRongyu = sourceStorage });
-        catalog.ConfigPages.Add(new() { Id = "901", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id" });
+        catalog.ConfigPages.Add(new() { Id = "901", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id",
+            IsImport = list ? 1 : 0, IsExport = list ? 1 : 0 });
         catalog.ConfigColumns.AddRange([
             new() { Id = "91", ConfigTableId = "9", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
             new() { Id = "92", ConfigTableId = "9", ColumnName = "yz_project_id", LogicalType = "int64" },
@@ -96,7 +107,13 @@ public sealed class CrossTableDisplayTests
         var published = model.Tables.Single(table => table.Source.Id == "2").Pages.Single();
         Assert.Contains(published.Readable, field => field.Source.ColumnName == "country_name");
         Assert.DoesNotContain(catalog.ConfigColumns, field => field.ColumnName == "country_name");
-        if (checkbox)
+        if (list)
+        {
+            var selection = Assert.Single(RelationCompilation.ForPage(model, page), item => item.SourceColumn.Source.Id == "93");
+            Assert.Equal("201", selection.TargetPage.Source.Id);
+            Assert.Equal("country_name", selection.NameColumn.Source.ColumnName);
+        }
+        else if (checkbox)
         {
             var selection = DatabaseCheckboxCompilation.Resolve(model, owner, page, source);
             Assert.True(selection.Definition is not null, selection.Reason);
@@ -115,13 +132,24 @@ public sealed class CrossTableDisplayTests
             var expected = multiple ? "target_country_names" : "target_country_name";
             Assert.Contains(MetadataStoragePolicy.ForTable(catalog, owner.Source).PhysicalColumns, column => column.ColumnName == expected);
             Assert.DoesNotContain(page.Writable, column => column.Source.ColumnName == expected);
-            var binding = Assert.Single(RelationPropagationCompilation.Bindings(model)
-                .Concat(RelationPropagationCompilation.DerivedBindings(model)),
-                item => item.Source.Source.Id == "9" && item.Cache.Source.ColumnName == expected);
-            Assert.Equal("country_name", binding.Value.Source.ColumnName);
-            Assert.Equal("93", binding.Foreign.Source.Id);
-            if (multiple)
-                Assert.True(owner.Columns.Single(column => column.Source.Id == binding.Cache.Source.Id).IsManagedMultiNames);
+            if (list)
+            {
+                var maintenance = MixedRelationPropagationCompilation.ForModel(model);
+                Assert.Contains(expected, maintenance.MixedSourceColumns.GetValueOrDefault(owner.Source.TableName, []));
+                Assert.Contains("cross_pick_source", maintenance.MixedTargets);
+                if (targetStorage == 0)
+                    Assert.Contains("cross_pick_country", maintenance.MixedTargets);
+            }
+            else
+            {
+                var binding = Assert.Single(RelationPropagationCompilation.Bindings(model)
+                    .Concat(RelationPropagationCompilation.DerivedBindings(model)),
+                    item => item.Source.Source.Id == "9" && item.Cache.Source.ColumnName == expected);
+                Assert.Equal("country_name", binding.Value.Source.ColumnName);
+                Assert.Equal("93", binding.Foreign.Source.Id);
+                if (multiple)
+                    Assert.True(owner.Columns.Single(column => column.Source.Id == binding.Cache.Source.Id).IsManagedMultiNames);
+            }
             if (overrideName)
             {
                 var original = DatabaseCheckboxCompilation.Resolve(model, owner, owner.Pages.Single(item => item.Source.Id == "902"), source);
@@ -145,6 +173,20 @@ public sealed class CrossTableDisplayTests
             Assert.NotNull(assembly.GetType(projectNamespace + ".Generated.VOs." + published.Name + "Vo")?.GetProperty("CountryName"));
             var service = assembly.GetType(projectNamespace + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            if (list)
+            {
+                Assert.NotNull(service.GetMethod("OptionsPage901_93Async"));
+                Assert.NotNull(service.GetMethod("OptionsSelected901_93Async"));
+                Assert.NotNull(service.GetMethod("ImportRelation901_93Async", BindingFlags.Instance | BindingFlags.NonPublic));
+                Assert.NotNull(service.GetMethod("Export901Async"));
+                if (targetStorage == 0)
+                {
+                    var field = service.GetField("DerivedOptionsPlan901_93", BindingFlags.Static | BindingFlags.NonPublic);
+                    Assert.NotNull(field);
+                    var plan = Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(field.GetValue(null));
+                    Assert.Equal("string", plan.OutputTypes["country_name"]);
+                }
+            }
             if (overrideName && sourceStorage == 0)
             {
                 Assert.NotNull(service.GetMethod("ImportCheckbox901_93Async", BindingFlags.Instance | BindingFlags.NonPublic));

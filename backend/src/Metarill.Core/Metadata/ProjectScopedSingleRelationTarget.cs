@@ -265,8 +265,9 @@ public static class ProjectScopedSingleRelationTarget
         var expanded=RelationStorageColumns.Expand(target,columns);
         var names=expanded.Select(column=>column.ColumnName).ToArray();
         var originalName=columns.SingleOrDefault(column=>column.ColumnName==nameField);
-        // 通过实际选择页开放的自动级联名称是可维护的固定来源，无需造一条字段映射。
-        var publishedCrossName=foreign.ControlKind=="SelectPage"&&pages.SingleOrDefault(page=>page.Id==selected) is {} selectedPage&&
+        // 通过实际单值字典页开放的自动级联名称可以作为固定来源，无需额外的字段映射。
+        var publishedCrossName=(foreign.ControlKind=="SelectPage"||fixedList&&nameField.EndsWith("_name",StringComparison.Ordinal))&&
+            pages.SingleOrDefault(page=>page.Id==selected) is {} selectedPage&&
             CrossTableStorageColumns.PublishesPageField(catalog,target,selectedPage,nameField);
         if(publishedCrossName)originalName??=expanded.Single(column=>column.ColumnName==nameField);
         // 主键显示使用整数外键，名称副本继续按表级定义和同一目标范围维护。
@@ -313,7 +314,11 @@ public static class ProjectScopedSingleRelationTarget
                 managedCache&&HasScopedUnparentedSelection(catalog,target,page,columns,names))))
             return null;
         var controlScope=nameCache is not null?ControlScope(catalog,owner,foreign,target):null;
-        if(!projectOnlySelection&&controlScope?.Terms.Count is not >0&&!matches.Any(match=>match.Page is not null&&(HasPageScope(match.Page,names)||
+        // 仅含项目范围的级联下拉也须保存实际路径，否则回填无法重证名称的发布范围。
+        var publishedListCache=fixedList&&publishedCrossName&&managedListCache&&originalName?.LogicalType==nameCache?.LogicalType&&
+            matches.Length>0&&matches.All(match=>match.Page is {} page&&page.Id==selected&&match.Name==nameField&&
+                string.IsNullOrWhiteSpace(page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()));
+        if(!projectOnlySelection&&!publishedListCache&&controlScope?.Terms.Count is not >0&&!matches.Any(match=>match.Page is not null&&(HasPageScope(match.Page,names)||
             NamePathHasScope(catalog,target,match.Page,[match.Name],new()))))return null;
         if(matches.Any(match=>match.Page is null||match.Name!=nameField)||
             matches.Select(match=>match.Page!.Id).Distinct(StringComparer.Ordinal).Count()!=1||

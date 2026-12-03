@@ -51,11 +51,13 @@ internal static class DerivedRelationNamesCompilation
     /// <summary>普通候选的逻辑条件来自发布页、父级或原控件查询。</summary>
     internal static bool UsesLogicalPage(RelationModel relation)=>
         EmbedsParentScope(relation)&&!UsesStoredGlobalParentPlan(relation)||FixedPageConditionCompilation.HasLogicalFields(relation.TargetPage)||
-        relation.Conditions?.HasLogicalFields==true||UsesSelfTreeExact(relation)||CrossSelectionName(relation) is not null;
+        relation.Conditions?.HasLogicalFields==true||UsesSelfTreeExact(relation)||CrossDisplayName(relation) is not null;
 
-    /// <summary>非冗余项目字典的跨表单选名称，即使不参与筛选，也需要实际发布页的逻辑绑定。</summary>
-    internal static string? CrossSelectionName(RelationModel relation) =>
-        relation.SourceColumn.Source.ControlKind == "SelectPage" ? CrossName(relation.Target, relation.NameColumn) : null;
+    /// <summary>原下拉及单选显示跨表逻辑名称时，候选和 Excel 复用实际发布页的路径。</summary>
+    internal static string? CrossDisplayName(RelationModel relation) =>
+        relation.SourceColumn.Source.ControlKind == "SelectPage" ||
+        relation.SourceColumn.Source.ControlKind == "List" && relation.NameColumn.Source.ColumnName.EndsWith("_name", StringComparison.Ordinal)
+            ? CrossName(relation.Target, relation.NameColumn) : null;
 
     private static string? CrossName(TableModel target, ColumnModel name) =>
         !target.IsGlobal && CrossTableStorageColumns.IsLogicalPathField(target.Source,
@@ -351,7 +353,7 @@ internal static class DerivedRelationNamesCompilation
                 outputs,dependencies,projectTargets)
             : UsesLogicalPage(relation)
             ? CompileLogicalPage(model,target,relation.TargetPage,outputs,dependencies,ProjectionCondition(relation),projectTargets,exact,
-                CrossSelectionName(relation))
+                CrossDisplayName(relation))
             : exact is not null && (exact.CrossPlans is not null || exact.SingleTargets.Count > 0)
             ? NonRedundantReadCompilation.CompilePage(model, target, outputs, dependencies,
                 NonRedundantCrossTableCompilation.Bindings(exact.CrossPlans ?? []), projectTargets, [])
