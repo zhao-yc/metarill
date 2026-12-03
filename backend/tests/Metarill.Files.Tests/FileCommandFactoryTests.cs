@@ -1,11 +1,15 @@
 using System.Data;
 using System.Data.Common;
+using System.Globalization;
+using System.Text.Json;
+using Metarill.Api.Controllers;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
 using Metarill.Data.Queries;
+using Metarill.Runtime;
 using Metarill.Runtime.Files;
 using Metarill.Runtime.Persistence;
 using MySqlConnector;
@@ -175,6 +179,84 @@ public sealed class FileCommandFactoryTests
         Assert.Equal(patterns.Length == 0, command.CommandText.Contains("`folder_id`=@browse_folder", StringComparison.Ordinal));
         Assert.Equal("PROTECTED", command.Parameters["browse_mode"].Value);
         Assert.Equal(1L, command.Parameters["browse_project"].Value);
+    }
+
+    /// <summary>原组件整批解析文件，保留请求顺序和重复项，到最后一条仍核对文件真实归属。</summary>
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("null")]
+    [InlineData("empty")]
+    [InlineData("duplicates")]
+    [InlineData("directory")]
+    [InlineData("foreign-at-end")]
+    public async Task Original_file_access_resolution_preserves_batch_contract(string scenario)
+    {
+        const long first = 9007199254740993;
+        var expected = scenario switch
+        {
+            "missing" or "null" or "empty" => Array.Empty<long>(),
+            "duplicates" => [first + 2, first, first + 2],
+            _ => Enumerable.Range(0, 125).Reverse().Select(offset => first + offset).ToArray()
+        };
+        var catalog = new MetadataCatalog { YzProjectId = "1" };
+        var source = Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json");
+        var metadata = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(source), JsonDefaults.Options)!;
+        var readIds = new List<long>();
+        var provider = new Provider { Read = Read };
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline",
+            ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused" }, null, provider);
+        var authorization = new Authorization();
+        var context = new FileMetadataContext([catalog]);
+        var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, metadata)),
+            context, new SnowflakeIdGenerator(29), authorization, new FileLibraryOptions());
+        var controller = new FileLibraryController(new SingleDatabaseFileLibraryResolver(files, context, authorization));
+        var requestJson = scenario switch
+        {
+            "missing" => "{}",
+            "null" => """{"fileIds":null}""",
+            _ => JsonSerializer.Serialize(new { fileIds = expected.Select(id => id.ToString(CultureInfo.InvariantCulture)) })
+        };
+        var request = JsonSerializer.Deserialize<ResolveFilesRequest>(requestJson, JsonDefaults.Options)!;
+
+        if (scenario == "foreign-at-end")
+        {
+            await Assert.ThrowsAsync<AuthenticatedFileReadDeniedException>(() => controller.Resolve(request, CancellationToken.None));
+            Assert.Equal(expected, readIds);
+            return;
+        }
+
+        var response = await controller.Resolve(request, CancellationToken.None);
+        var data = JsonSerializer.SerializeToElement(response, JsonDefaults.Options).GetProperty("data");
+        Assert.Equal(200, response.Code);
+        Assert.Equal(expected.Select(id => id.ToString(CultureInfo.InvariantCulture)),
+            data.EnumerateArray().Select(item => item.GetProperty("fileId").GetString()));
+        Assert.Equal(expected, readIds);
+        if (scenario == "directory")
+        {
+            Assert.Equal("LOCAL_STREAM", data[0].GetProperty("mode").GetString());
+            Assert.EndsWith($"/protected-content/{first + 124}", data[0].GetProperty("url").GetString());
+            Assert.Equal("REDIRECT_URL", data[1].GetProperty("mode").GetString());
+        }
+
+        DbDataReader Read(DbCommand command)
+        {
+            var rows = new DataTable();
+            rows.Columns.Add("id", typeof(long));
+            rows.Columns.Add("yz_project_id", typeof(long));
+            rows.Columns.Add("name", typeof(string));
+            rows.Columns.Add("content_type", typeof(string));
+            rows.Columns.Add("size", typeof(long));
+            rows.Columns.Add("access_mode", typeof(string));
+            rows.Columns.Add("status", typeof(string));
+            rows.Columns.Add("owner_id", typeof(long));
+            var id = Convert.ToInt64(command.Parameters["p0"].Value);
+            readIds.Add(id);
+            var isProtected = (id - first) % 2 == 0;
+            var project = scenario == "foreign-at-end" && id == first ? 2L : 1L;
+            rows.Rows.Add(id, project, "句式.png", "image/png", 16L, isProtected ? "PROTECTED" : "PUBLIC",
+                isProtected ? "uploaded" : "ready", 2L);
+            return rows.CreateDataReader();
+        }
     }
 
     /// <summary>上传计划的可纠正输入错误必须返回固定提示，并且不写入草稿。</summary>

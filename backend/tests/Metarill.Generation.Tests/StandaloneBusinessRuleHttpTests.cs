@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Xunit;
 namespace Metarill.Generation.Tests;
@@ -73,10 +74,16 @@ public sealed class BusinessRuleProbeController:ControllerBase
             {
                 start.Environment["Authentication__DevelopmentBootstrap__Username"]=username;
                 start.Environment["Authentication__DevelopmentBootstrap__Password"]=password;
+                // 文件服务构造时校验数据库配置，空列表用例不会向回环占位地址连接。
+                start.Environment["Database__ExpectedDatabase"]="contract_probe";
+                start.Environment["Database__ConnectionString"]="Server=127.0.0.1;Port=1;Database=contract_probe;User ID=contract_probe;Connection Timeout=1";
             }
             host=await FreshHost.StartAsync(start,"/health");
             var route=backendOnly?"/api/contract-probe/":"/contract-probe/";
             var unauthenticated=backendOnly?"请先登录；开发认证仅在 Development 且显式配置后可用。":"请先登录，或确认应用认证配置。";
+            const string resolveRoute="/api/admin/sys/file-library/resolve";
+            using(var deniedResolve=await host.Client.PostAsJsonAsync(resolveRoute,new{fileIds=Array.Empty<string>()}))
+                Assert.Equal(HttpStatusCode.Unauthorized,deniedResolve.StatusCode);
             if(backendOnly)
             {
                 // 走原开发登录端点建立会话，再从同一个 API 入口检查业务失败和其它异常。
@@ -87,6 +94,17 @@ public sealed class BusinessRuleProbeController:ControllerBase
                 using var loginJson=JsonDocument.Parse(await login.Content.ReadAsStringAsync());
                 Assert.Equal(200,loginJson.RootElement.GetProperty("code").GetInt32());
                 host.Client.DefaultRequestHeaders.Add("loginStateId",loginJson.RootElement.GetProperty("map").GetProperty("loginStateId").GetString()!);
+
+                // 原解析入口接受三种空列表形态，仍从真实开发会话获取项目信息。
+                foreach(var body in new[]{"{}", """{"fileIds":null}""", """{"fileIds":[]}"""})
+                {
+                    using var content=new StringContent(body,Encoding.UTF8,"application/json");
+                    using var resolved=await host.Client.PostAsync(resolveRoute,content);
+                    Assert.Equal(HttpStatusCode.OK,resolved.StatusCode);
+                    using var json=JsonDocument.Parse(await resolved.Content.ReadAsStringAsync());
+                    Assert.Equal(200,json.RootElement.GetProperty("code").GetInt32());
+                    Assert.Equal(0,json.RootElement.GetProperty("data").GetArrayLength());
+                }
             }
             const string internalError="操作失败，请由应用管理员核查服务端状态。";
             foreach(var (kind,status,code,message) in new[]

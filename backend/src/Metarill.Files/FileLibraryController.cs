@@ -6,7 +6,7 @@ namespace Metarill.Api.Controllers;
 
 public sealed record FilePlanRequest(string? OriginalName,string? MimeType,long? SizeBytes,string? ConfigColumnId=null,string? FolderId=null,string? Sha256=null);
 public sealed record FileListRequest(string? ConfigColumnId,string? Keyword,string? FolderId);
-public sealed record ResolveFilesRequest(IReadOnlyList<string> FileIds,string? PageId=null,string? RecordId=null);
+public sealed record ResolveFilesRequest(IReadOnlyList<string>? FileIds=null,string? PageId=null,string? RecordId=null);
 public sealed record CompleteFileRequest(long FileId);
 public sealed record FolderListRequest(string? ConfigColumnId,string? ParentId=null);
 public sealed record CreateFolderRequest(string? Name,string? ParentId=null,string? ConfigColumnId=null);
@@ -38,12 +38,18 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
         return R<FileDescriptor>.Success(await Files.UploadAsync(id,stream,token));
     }
     [HttpPost("complete")]public async Task<R<FileDescriptor>> Complete(CompleteFileRequest request,CancellationToken token)=>R<FileDescriptor>.Success(await Files.CompleteAsync(request.FileId,token));
+    /// <summary>原文件库整批解析，先确定登录项目，再按请求顺序逐个核对文件读取权。</summary>
     [HttpPost("resolve")]
     public async Task<R<object>> Resolve(ResolveFilesRequest request,CancellationToken token)
     {
-        if(request.FileIds.Count>100)throw new ArgumentException("单次最多解析100个文件。");
-        var result=new List<FileDescriptor>();
-        foreach(var id in request.FileIds.Distinct())result.Add(await Files.ResolveAsync(Id(id)??throw new ArgumentException("文件标识为空。"),request.PageId,Id(request.RecordId),token));
+        var files = Files;
+        var fileIds = request.FileIds ?? [];
+        var result = new List<FileDescriptor>(fileIds.Count);
+        foreach (var value in fileIds)
+        {
+            var id = Id(value) ?? throw new ArgumentException("文件标识为空。");
+            result.Add(await files.ResolveAsync(id, request.PageId, Id(request.RecordId), token));
+        }
         return R<object>.Success(result);
     }
     /// <summary>恢复原引用同步地址。只同步已保存记录的文件字段和当前项目引用。</summary>
