@@ -795,7 +795,8 @@ public static partial class MySqlNonRedundantReadCompiler
         }).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
         if(parentPages.Length!=1)throw new InvalidOperationException("多值全局父缺少唯一固定候选页。");
         var published=catalog.ConfigPages.Single(item=>item.Id==parentPages[0]&&item.ConfigTableId==parent.Parent.Id);
-        RequireFixedGlobalParent(catalog,parent.Parent,published);
+        // 已从真实级联层位取得发布页，沿用该层允许并绑定的当前项目等值。
+        RequireFixedGlobalParent(catalog,parent.Parent,published,projectBoundLevel:true);
         return published;
     }
 
@@ -836,14 +837,15 @@ public static partial class MySqlNonRedundantReadCompiler
     }
 
     /// <summary>全局父只使用实际发布页；级联和联接条件随后由同一读取计划执行。</summary>
-    private static void RequireFixedGlobalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page)
+    private static void RequireFixedGlobalParent(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
+        bool projectBoundLevel=false)
     {
         var columns=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
         if(PublishedSelfTreeConditionFields(catalog,table,page,columns).Count>0)
             GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page);
         else if(GlobalCrossTableTarget.PageJoinedConditionFields(catalog,table,page).Count>0)
             GlobalCrossTableTarget.RequireJoinedSingleCandidate(catalog,table,page);
-        else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page);
+        else GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page,projectBoundLevel:projectBoundLevel);
     }
 
     private sealed partial class Builder

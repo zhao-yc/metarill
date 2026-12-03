@@ -383,7 +383,8 @@ public sealed class CrossTableProjectNameScopeTests
     [InlineData(true,false)]
     [InlineData(false,true)]
     [InlineData(true,true)]
-    public async Task Cross_scalar_reads_a_published_realtime_dictionary_projection(bool redundant,bool global)
+    [InlineData(false,true,true)]
+    public async Task Cross_scalar_reads_a_published_realtime_dictionary_projection(bool redundant,bool global,bool projectScoped=false)
     {
         const string ns="Example.CrossDerivedProjection";
         var catalog=Catalog(redundant);
@@ -398,7 +399,7 @@ public sealed class CrossTableProjectNameScopeTests
             dictionary.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
             upstream.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
             // 全局级联可用固定条件；上游联接仍须校验项目及门店。
-            page.WhereSql="status=1";
+            if(!projectScoped)page.WhereSql="status=1";
         }
         catalog.ConfigColumns.Add(new(){Id="9503",ConfigTableId=upstream.Id,YzProjectId=catalog.YzProjectId,
             ColumnName="reference_code",LogicalType="decimal"});
@@ -412,6 +413,24 @@ public sealed class CrossTableProjectNameScopeTests
         catalog.ConfigPageColumns.Add(exposed);
         catalog.ConfigPageColumns.Add(new(){Id="2019505",ConfigPageId="201",ConfigColumnId=projection.Id,
             IsShow=1,IsEdit=0,YzProjectId=catalog.YzProjectId});
+        if(projectScoped)
+        {
+            catalog.ConfigPageColumns.Add(new(){Id="2059505",ConfigPageId="205",ConfigColumnId=projection.Id,
+                IsShow=1,IsEdit=0,YzProjectId=catalog.YzProjectId});
+            Assert.Equal(page.Id,NonRedundantReads.MultiGlobalParentPageId(catalog,owner.Id,"205"));
+            const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+            var parent=MySql(NonRedundantReads.CompileMultiGlobalParent(catalog,owner.Id,"205"));
+            var scope=(string)parent.GetType().GetProperty("Scope",hidden)!.GetValue(parent)!;
+            Assert.Contains("b.`yz_project_id`=@project_scope_number",scope);
+            Assert.Contains("b.`delete_no` IS NULL",scope);
+            Assert.Contains("b.`status`=",scope);
+            Assert.True((bool)parent.GetType().GetProperty("RequiresPublishedProjectIdentity",hidden)!.GetValue(parent)!);
+            var publishedCondition=page.WhereSql;
+            page.WhereSql="yz_project_id<>@current_yz_project_id AND status=1";
+            Assert.Throws<NotSupportedException>(()=>NonRedundantReads.MultiGlobalParentPageId(catalog,owner.Id,"205"));
+            page.WhereSql=publishedCondition;
+            new FrontendPackager().Validate(catalog);
+        }
         Assert.Contains(upstream.Id,NonRedundantReads.PublishedCrossDerivedProjection(catalog,dictionary,page,value)!);
         NonRedundantReads.RequireJoinProjection(catalog,owner,projection);
         var model=GenerationModel.Create(catalog,ns);
@@ -445,14 +464,38 @@ public sealed class CrossTableProjectNameScopeTests
             {
                 var service=assembly.GetType(ns+".Generated.Services.NrCrossFullSourceService",true)!;
                 var actor=new RuntimeActor(33,"实际门店",false,catalog.YzProjectId,"5"){StoreId=9007199254740993L};
-                foreach(var planName in new[]{"ReadPlan201","ExportReadPlan201"})
+                var readPlans=projectScoped
+                    ?new[]{"ReadPlan201","ExportReadPlan201","ReadPlan205","ExportReadPlan205"}
+                    :new[]{"ReadPlan201","ExportReadPlan201"};
+                foreach(var planName in readPlans)
                 {
                     var read=(NonRedundantReadPlan)service.GetField(planName,BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
                     Assert.Equal("decimal",read.OutputTypes[projection.ColumnName]);
                     read.RequireScalarLabelOrigin(projection.ColumnName);
                     Assert.True(read.RequiresAccount);
-                    VerifyFixedProjection((MySqlNonRedundantReadPlan)typeof(NonRedundantReadPlan).GetProperty("MySql",instance)!
-                        .GetValue(read.BindAccount(actor))!,false);
+                    VerifyFixedProjection(MySql(read.BindAccount(actor)),false);
+                }
+                if(projectScoped)
+                {
+                    // 两个逻辑父范围都进入生成写后校验，两个路径独立应用相同项目绑定。
+                    var logical=(NonRedundantReadPlan)service.GetField("LogicalParentPlan205",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
+                    var sql=MySql(logical.BindAccount(actor));
+                    var keys=(IReadOnlyDictionary<string,string>)sql.GetType().GetProperty("Expressions",instance)!.GetValue(sql)!;
+                    var from=(string)sql.GetType().GetProperty("From",instance)!.GetValue(sql)!;
+                    Assert.NotEqual(keys["country_id"],keys["secondary_country_id"]);
+                    var dictionaryJoins=from.Split(" LEFT JOIN ",StringSplitOptions.None)
+                        .Where(join=>join.StartsWith($"`{dictionary.TableName}` ",StringComparison.Ordinal)).ToArray();
+                    Assert.Equal(2,dictionaryJoins.Length);
+                    foreach(var join in dictionaryJoins)
+                    {
+                        var alias=join.Split(' ',3)[1];
+                        Assert.Contains($"{alias}.`yz_project_id`=@project_scope_number",join);
+                        Assert.Contains($"{alias}.`status`",join);
+                    }
+                    var generated=File.ReadAllText(Path.Combine(directory,"generated/Services/NrCrossFullSourceService.g.cs"));
+                    Assert.Contains("\"country_id\",\"mt_parent_0\"",generated);
+                    Assert.Contains("\"secondary_country_id\",\"mt_parent_1\"",generated);
+                    Assert.Contains("await VerifyLogicalParent205Async(entity,actor,parentId,cancellationToken)",generated);
                 }
             }
         }
@@ -460,6 +503,10 @@ public sealed class CrossTableProjectNameScopeTests
         exposed.IsShow=0;
         Assert.Null(NonRedundantReads.PublishedCrossDerivedProjection(catalog,dictionary,page,value));
         Assert.ThrowsAny<Exception>(()=>NonRedundantReads.RequireJoinProjection(catalog,owner,projection));
+
+        static MySqlNonRedundantReadPlan MySql(NonRedundantReadPlan read)=>
+            (MySqlNonRedundantReadPlan)typeof(NonRedundantReadPlan).GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!
+                .GetValue(read)!;
 
         ColumnMetadata Join(string id,string table,string name,string path)=>new(){Id=id,ConfigTableId=table,
             YzProjectId=catalog.YzProjectId,ColumnName=name,LogicalType="decimal",Extra=new()
