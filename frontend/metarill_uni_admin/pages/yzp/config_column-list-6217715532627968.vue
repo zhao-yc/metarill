@@ -98,24 +98,35 @@
   </view>
 </template>
 <script>
-  import utils from "@/common/utils";import yzp from "@/common/yzp_runtime/yzp-runtime";import config_column_detail_6217715532627968 from '@/pages/yzp/config_column-detail-6217715532627968.vue';export default {props: {    parent_id: {        type: String    },    parent_page_sn: {        type: String    },    is_son_page: {        type: Boolean,        default: false    },    child_page_open_type: {        type: Number,        default: 1    },    parentReadOnlyCondition: {        type: Boolean,        default: false    }},components: {config_column_detail_6217715532627968},
+import utils from "@/common/utils";
+import yzp from "@/common/yzp_runtime/yzp-runtime";
+import config_column_detail_6217715532627968 from '@/pages/yzp/config_column-detail-6217715532627968.vue';
+import { createListPageMixin } from '@/common/yzp_runtime/listPageRuntime';
+import { createOriginalListOptionsMixin } from '@/common/yzp_runtime/originalListOptionsMixin';
+
+const columnEndpoint = '/admin/auto/config_column/6217715532627968';
+export default {
+  mixins: [
+    createOriginalListOptionsMixin(),
+    createListPageMixin({
+      url: columnEndpoint + '/page',
+      pageSize: 15,
+      canLoad() { return this.hasOriginalListSession(); },
+      request(options) { return yzp.request(options); },
+      onLoaded() { if (this.isShowCount) uni.$emit('updateMenuCount'); },
+      onParentChanged() { this.closeChildDetailPopup(); }
+    })
+  ],
+  props: {    parent_id: {        type: String    },    parent_page_sn: {        type: String    },    is_son_page: {        type: Boolean,        default: false    },    child_page_open_type: {        type: Number,        default: 1    },    parentReadOnlyCondition: {        type: Boolean,        default: false    }},components: {config_column_detail_6217715532627968},
   data() {
     return {
       page_sn: '6217715532627968',page_is_new:  false,page_is_update:  true,page_is_edit:  true,permissionVersion: 0,page_is_filter: true,childDetailPopupVisible: false,childDetailPopupId: '',childDetailPopupKey: 0,
 
 
-      load_more_status: 'more',
       isShowCount: false,
-      list: [],
-      //menu_id: '',
-      page_no: 1,
-      page_size: 15,
-      pages_qty: 0,
-      rows_qty: 0,
       filters: {},
       clicked_id: '',
       orderBy: {},
-      statistics: {},
       yzManager: uni.getStorageSync("userInfo")
     }
   },
@@ -125,13 +136,7 @@
 			return true;
 		}
 		return false;
-	},
-    loadMoreText() {
-      return {
-        contentnomore: "共" + this.rows_qty + "条数据，当前" + this.page_no + "/" + this.pages_qty + "页，已全部加载",
-        contentdown: "共" + this.rows_qty + "条数据，当前" + this.page_no + "/" + this.pages_qty + "页，点击显示更多"
-      }
-    }
+	}
   },
   //作为子表时，onload不执行，所以放在这
   mounted: function (e) {
@@ -151,9 +156,6 @@
   },
   onReachBottom() {
     //this.loadNextPage();
-  },
-  onPullDownRefresh: function () {
-    this.refreshData();
   },
   methods: {
     openChildDetailPopup(id) {  this.childDetailPopupId = id || '';  this.childDetailPopupKey = this.childDetailPopupKey + 1;  this.childDetailPopupVisible = true;  this.$nextTick(() => {    this.$refs.child_detail_popup.open('center');  });},closeChildDetailPopup() {  this.childDetailPopupVisible = false;  this.childDetailPopupId = '';  if (this.$refs.child_detail_popup) {    this.$refs.child_detail_popup.close();  }},onChildDetailPopupChange(e) {  if (!e.show) {    this.childDetailPopupVisible = false;    this.childDetailPopupId = '';  }},handleChildDetailChange(change) {  this.handleDetailChange(change);},
@@ -180,37 +182,38 @@ yzp.customButtonHandler(res, that, false, 'list');
 }
 })
 },
-    initExport() {var that = this;yzp.request({	url: '/admin/auto/config_column/6217715532627968/initExport',	data: {		menuId: this.menu_id,		filters: this.filters,		parentId: this.parent_id	},	method: "POST",	sendSessionId: true,	success: function(res) {		if (res.code == 200) {			var exportId = res.data;			var url = getApp().globalData.environment.base_url + '/admin/sys/export/export?exportId=' + exportId;			utils.openUrl(url);		} else {			uni.showModal({				showCancel: false,				content: res.msg			})		}	}});},
+    /** 导出只下载发起页面的回执；切换父表或身份后由公共请求收尾。 */
+    initExport() {
+      if (!this.hasOriginalListSession() || (this.is_son_page && utils.isBlank(this.parent_id))) return;
+      const current = this.captureListActionContext();
+      if (!current()) return;
+      yzp.request({
+        url: columnEndpoint + '/initExport',
+        data: { menuId: this.menu_id, filters: this.filters, parentId: this.parent_id },
+        method: 'POST',
+        sendSessionId: true,
+        isCurrent: current,
+        success(res) {
+          if (!current()) return;
+          if (res.code == 200) {
+            utils.openUrl(getApp().globalData.environment.base_url + '/admin/sys/export/export?exportId=' + res.data);
+          } else {
+            uni.showModal({ showCancel: false, content: res.msg });
+          }
+        }
+      });
+    },
 
     // 刷新权限快照后递增版本，触发按钮显示重新计算。
     refreshCurrentPermissions: function() {
       var that = this;
       yzp.refreshCurrentPermissions(function() { that.permissionVersion++; }, function() { that.permissionVersion++; });
     },
-    initLists: function () {
-      var that = this;
-
-    },
-    loadNextPage: function () {
-      if (!this.$deviceInfo.is_pc) {
-        if (this.load_more_status != 'no-more') {
-          this.page_no = this.page_no + 1;
-          this.getList();
-        }
-      }
-    },
-    paginationChange: function (e) {
-      this.page_no = e.current;
-      this.getList();
-    },
+    // 本页只有文本筛选，父表及身份恢复无需加载候选。
+    initLists() {},
     filterList() {
       this.refreshData();
       this.closeFilterPopup();
-    },
-    refreshData() {
-      this.page_no = 1;
-      this.list = [];
-      this.getList();
     },
     handleDetailChange(change) {
       var action = typeof change === 'string' ? change : (change && change.action);
@@ -219,24 +222,6 @@ yzp.customButtonHandler(res, that, false, 'list');
         return;
       }
       this.refreshData();
-    },
-    applyUpdatedEntityFromDetail(change) {
-      // 仅修改保存可精准替换当前列表行；新增和其它动作保持刷新列表。
-      if (!change || typeof change === 'string' || change.action != 'save' || change.method != 'update') {
-        return false;
-      }
-      var entity = change.entity;
-      if (!entity || !entity.id) {
-        return false;
-      }
-      var index = this.list.findIndex(function (item) {
-        return item && item.id == entity.id;
-      });
-      if (index < 0) {
-        return false;
-      }
-      this.list.splice(index, 1, yzp.mergeListRowAfterSave(this.list[index], entity));
-      return true;
     },
     selectThis(item){
 	    this.$emit('onPopSelect', item);
@@ -264,60 +249,6 @@ if (id === '' && !this.page_is_new) {    return;}if (id !== '' && !this.page_is_
           }
         }
       })
-    },
-    getList(e) {
-      var that = this;
-
-      if (this.is_son_page && utils.isBlank(this.parent_id)) {
-        return;
-      }
-
-
-      that.load_more_status = 'loading';
-      yzp.request({
-        url: '/admin/auto/config_column/6217715532627968/page',
-        data: {
-          orderBy: this.orderBy,
-          pageNo: this.page_no,
-          pageSize: this.page_size,
-          filters: this.filters,
-          parentId: this.parent_id,
-
-        },
-        sendSessionId: true,
-        method: 'POST',
-        success: function (res) {
-          if (res.code == 200) {
-            var newList = res.data.records;
-            that.statistics = res.map.statistics;
-            if (that.$deviceInfo.is_pc) {
-              that.list = newList;
-
-            } else {
-              that.list = that.list.concat(newList);
-            }
-            that.pages_qty = res.data.pages;
-            that.rows_qty = res.data.total;
-            //that.dialogClose();
-            if (that.isShowCount) {
-                uni.$emit("updateMenuCount")
-            }
-          } else {
-            uni.showModal({
-              showCancel: false,
-              content: res.msg
-            })
-          }
-        },
-        complete() {
-          if (that.pages_qty == 0 || that.page_no == that.pages_qty) {
-            that.load_more_status = 'no-more';
-          } else {
-            that.load_more_status = 'more';
-          }
-          uni.stopPullDownRefresh();
-        }
-      });
     },
     openFilterPopup(type) {
       this.$refs['filter_popup'].open(type);

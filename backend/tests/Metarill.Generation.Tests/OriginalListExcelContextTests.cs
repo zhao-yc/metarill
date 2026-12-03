@@ -5,6 +5,15 @@ namespace Metarill.Generation.Tests;
 
 public sealed class OriginalListExcelContextTests
 {
+    /// <summary>平台的原字段子页与生成业务页使用相同的列表和导出上下文。</summary>
+    [Fact]
+    public async Task Original_platform_column_list_keeps_its_current_parent_and_session()
+    {
+        var probe = NonRedundantApplicationFixture.Start("node", NonRedundantApplicationFixture.Root());
+        probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(), "OriginalPlatformColumnListProbe.mjs"));
+        await NonRedundantApplicationFixture.RunAsync(probe);
+    }
+
     /// <summary>实际生成的子页必须在原父级和身份下完成 Excel 选择及回执。</summary>
     [Theory]
     [InlineData(false)]
