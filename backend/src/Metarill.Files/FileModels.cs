@@ -109,7 +109,7 @@ public static partial class FileValidation
         ".zip" => "application/zip", _ => "application/octet-stream"
     };
 
-    /// <summary>解析旧控件的 ID 数组或对象数组；URL 和其他字段永远不能成为存储定位。</summary>
+    /// <summary>解析原控件的 ID 数组或对象数组，保留首次出现顺序。附件数量由各发布字段校验。</summary>
     public static IReadOnlyList<long> ParseFileIds(object? value)
     {
         if (value is null || value is string empty && string.IsNullOrWhiteSpace(empty)) return [];
@@ -117,8 +117,9 @@ public static partial class FileValidation
         try { json = value is JsonElement element ? element : value is string text ? JsonSerializer.Deserialize<JsonElement>(text) : JsonSerializer.SerializeToElement(value); }
         catch (JsonException exception) { throw new InvalidOperationException("文件字段必须是合法 JSON 数组。", exception); }
         if (json.ValueKind == JsonValueKind.Null) return [];
-        if (json.ValueKind != JsonValueKind.Array || json.GetArrayLength() > 100) throw new InvalidOperationException("文件字段必须是最多 100 项的数组。");
+        if (json.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("文件字段必须是合法 JSON 数组。");
         var result = new List<long>();
+        var seen = new HashSet<long>();
         foreach (var item in json.EnumerateArray())
         {
             var idValue = item;
@@ -129,7 +130,7 @@ public static partial class FileValidation
             }
             if (idValue.ValueKind is not (JsonValueKind.String or JsonValueKind.Number) || !long.TryParse(idValue.ToString(), out var id) || id <= 0)
                 throw new InvalidOperationException("文件标识必须是正整数，不能使用 URL。");
-            if (!result.Contains(id)) result.Add(id);
+            if (seen.Add(id)) result.Add(id);
         }
         return result;
     }
@@ -164,7 +165,7 @@ public static partial class FileValidation
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
             }
         }
-        if (access is not ("PUBLIC" or "PROTECTED") || count is < 1 or > 100) throw new InvalidOperationException("文件控件访问模式或数量上限无效。");
+        if (access is not ("PUBLIC" or "PROTECTED") || count < 1) throw new InvalidOperationException("文件控件访问模式或数量上限无效。");
         return new FileControlPolicy(access, maximum, count, extensions);
     }
 }

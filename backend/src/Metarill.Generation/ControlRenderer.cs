@@ -257,7 +257,7 @@ internal static class ControlRenderer
             }
             if (detail.TryGetProperty("maxCount", out value) && value.ValueKind != JsonValueKind.Null) maximum = value.GetInt32();
             if (detail.TryGetProperty("maxSizeMb", out value) && value.ValueKind != JsonValueKind.Null) size = value.GetInt32();
-            if (maximum is < 1 or > 100 || size is < 1 or > 10240) throw new InvalidOperationException("文件库数量或大小上限无效。");
+            if (maximum < 1 || size is < 1 or > 10240) throw new InvalidOperationException("文件库数量或大小上限无效。");
             if (detail.TryGetProperty("extensions", out value) && value.ValueKind != JsonValueKind.Null)
             {
                 if (value.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("文件库扩展名必须是合法数组。");

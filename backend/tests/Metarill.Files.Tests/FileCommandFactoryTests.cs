@@ -294,6 +294,7 @@ public sealed class FileCommandFactoryTests
     [InlineData("", true, 100, 50, 0, "plan.txt", null)]
     [InlineData("", true, 100, 50, 1, "plan.txt", SizeLimitError)]
     [InlineData("{}", true, 100, 50, 1, "plan.txt", SizeLimitError)]
+    [InlineData("{\"maxCount\":125}", true, 100, 50, 0, "plan.txt", null)]
     [InlineData("{\"maxSizeMb\":null}", true, 100, 50, 1, "plan.txt", SizeLimitError)]
     [InlineData("{\"maxSizeMb\":80}", true, 100, 80, 0, "plan.txt", null)]
     [InlineData("{\"maxSizeMb\":80}", true, 100, 80, 1, "plan.txt", SizeLimitError)]
@@ -582,10 +583,18 @@ public sealed class FileCommandFactoryTests
     [InlineData("explicit-shown")]
     [InlineData("explicit-hidden")]
     [InlineData("explicit-hidden-standard")]
+    [InlineData("bulk-sync")]
+    [InlineData("bulk-standard")]
+    [InlineData("bulk-limit")]
+    [InlineData("bulk-foreign")]
     public async Task Original_reference_sync_only_reconciles_the_persisted_authorized_file_field(string mode)
     {
         const long recordId = 9007199254740993;
         const long fileId = 9007199254740994;
+        var bulk = mode.StartsWith("bulk-", StringComparison.Ordinal);
+        var selected = bulk ? Enumerable.Range(0, 125).Reverse().Select(offset => fileId + offset).ToArray() : [fileId];
+        var stringIds = selected.Select(value => value.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var stored = JsonSerializer.Serialize(stringIds);
         var catalog = new MetadataCatalog
         {
             YzProjectId = "1",
@@ -607,6 +616,12 @@ public sealed class FileCommandFactoryTests
             ],
             ConfigPageColumns = [new() { Id = "21", ConfigPageId = "20", ConfigColumnId = "14" }]
         };
+        if (bulk)
+        {
+            var field = catalog.ConfigColumns.Single(column => column.Id == "14");
+            field.LogicalType = "text";
+            field.ControlDetail = JsonSerializer.Serialize(new { accessMode = "PUBLIC", maxCount = mode == "bulk-limit" ? 124 : 125 });
+        }
         static void AddColumns(MetadataCatalog catalog, string tableId, params string[] names)
         {
             for (var i = 0; i < names.Length; i++)
@@ -643,8 +658,10 @@ public sealed class FileCommandFactoryTests
         var files = new FileLibraryService(store, registry, ids, authorization, new FileLibraryOptions());
         var mutations = new List<string>();
         var filters = new List<DbCommand>();
+        var locked = new List<long>();
+        var inserted = new List<long>();
         var requests = new FileReferenceSyncRequest("20", "10", "14", "sync_record", recordId.ToString(), null,
-            mode == "wrong-field" ? "other_field" : "attachments", [mode == "wrong-values" ? "1" : fileId.ToString()]);
+            mode == "wrong-field" ? "other_field" : "attachments", mode == "wrong-values" ? ["1"] : stringIds);
 
         provider.Read = command =>
         {
@@ -657,7 +674,7 @@ public sealed class FileCommandFactoryTests
                 table.Columns.Add("attachments", typeof(string)); table.Columns.Add("status", typeof(int));
                 if (sql.Contains("file_page", StringComparison.Ordinal)) filters.Add(command);
                 if (mode != "missing-scope" || !sql.Contains("file_page", StringComparison.Ordinal))
-                    table.Rows.Add(recordId, 1L, "[\"" + fileId + "\"]", 1);
+                    table.Rows.Add(recordId, 1L, stored, 1);
                 return table.CreateDataReader();
             }
             if (sql.Contains("FROM `yz_file_library`", StringComparison.Ordinal))
@@ -666,7 +683,10 @@ public sealed class FileCommandFactoryTests
                 table.Columns.Add("id", typeof(long)); table.Columns.Add("yz_project_id", typeof(long));
                 table.Columns.Add("status", typeof(string)); table.Columns.Add("name", typeof(string));
                 table.Columns.Add("size", typeof(long)); table.Columns.Add("access_mode", typeof(string));
-                table.Rows.Add(fileId, 1L, "ready", "document.txt", 3L, "PUBLIC");
+                var requestedId = Convert.ToInt64(command.Parameters["p0"].Value);
+                locked.Add(requestedId);
+                var project = mode == "bulk-foreign" && requestedId == selected[0] ? 2L : 1L;
+                table.Rows.Add(requestedId, project, "ready", "document.txt", 3L, "PUBLIC");
                 return table.CreateDataReader();
             }
             Assert.Contains("FROM `yz_file_ref`", sql);
@@ -676,33 +696,43 @@ public sealed class FileCommandFactoryTests
         {
             Assert.Same(session.CurrentTransaction, command.Transaction);
             mutations.Add(command.CommandText);
-            Assert.Contains(command.Parameters.Cast<DbParameter>(), parameter => Equals(parameter.Value, fileId));
+            inserted.Add(Convert.ToInt64(command.Parameters["p1"].Value));
             Assert.Contains(command.Parameters.Cast<DbParameter>(), parameter => Equals(parameter.Value, recordId));
             return 1;
         };
 
-        if (mode is "allowed" or "exact-allowed" or "explicit-shown")
+        if (mode is "allowed" or "exact-allowed" or "explicit-shown" or "bulk-sync" or "bulk-standard")
         {
-            await files.SynchronizeReferencesAsync(requests);
-            Assert.Contains("INSERT INTO `yz_file_ref`", Assert.Single(mutations));
+            if (mode == "bulk-standard") await ObserveStandardAsync();
+            else await files.SynchronizeReferencesAsync(requests);
+            Assert.Equal(selected.Length, mutations.Count);
+            Assert.All(mutations, sql => Assert.Contains("INSERT INTO `yz_file_ref`", sql));
+            Assert.Equal(selected, inserted);
+            Assert.Equal(selected.Order(), locked);
             Assert.Equal(1, provider.Last!.Commits);
         }
         else if (mode == "explicit-hidden-standard")
         {
-            var observer = new FileReferenceMutationObserver(store, registry, authorization, ids);
-            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>session.InTransactionAsync(async () =>
-            {
-                // 标准 Service 已经写入记录，观察器拒绝时整笔事务回滚。
-                var context = new RecordMutationContext("20", "sync_record", recordId, "1",
-                    new Dictionary<string, object?> { ["attachments"] = new[] { fileId } }, false, session.CurrentTransaction!)
-                    { AuthorizationOperation = RecordMutationOperation.Update };
-                await observer.BeforeCommitAsync(context);
-                return true;
-            }));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(ObserveStandardAsync);
             Assert.Contains("update", authorization.Operations);
             Assert.Equal(1, provider.Last!.Rollbacks);
             Assert.Empty(mutations);
             Assert.Empty(filters);
+        }
+        else if (mode == "bulk-limit")
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(ObserveStandardAsync);
+            Assert.Equal("文件数量超过控件上限。", error.Message);
+            Assert.Empty(locked);
+            Assert.Empty(mutations);
+            Assert.Equal(1, provider.Last!.Rollbacks);
+        }
+        else if (mode == "bulk-foreign")
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => files.SynchronizeReferencesAsync(requests));
+            Assert.Equal(selected.Order(), locked);
+            Assert.Empty(mutations);
+            Assert.Equal(1, provider.Last!.Rollbacks);
         }
         else
         {
@@ -716,7 +746,7 @@ public sealed class FileCommandFactoryTests
             Assert.Empty(filters);
             Assert.Equal(1, provider.Last!.Rollbacks);
         }
-        else if (mode != "explicit-hidden-standard")
+        else if (mode is not ("explicit-hidden-standard" or "bulk-standard" or "bulk-limit"))
         {
             var scopeCommand = Assert.Single(filters);
             Assert.Contains("FOR UPDATE", scopeCommand.CommandText);
@@ -724,6 +754,17 @@ public sealed class FileCommandFactoryTests
             if (mode == "exact-allowed") Assert.Contains("`status` IN (@exact_0)", scopeCommand.CommandText);
         }
         Assert.Equal(mode is "exact-allowed" or "exact-denied" ? 1 : 0, authorization.ExactCalls);
+
+        // 标准 Service 在观察器拒绝时回滚业务写入和引用。
+        Task ObserveStandardAsync() => session.InTransactionAsync(async () =>
+        {
+            var observer = new FileReferenceMutationObserver(store, registry, authorization, ids);
+            var context = new RecordMutationContext("20", "sync_record", recordId, "1",
+                new Dictionary<string, object?> { ["attachments"] = selected }, false, session.CurrentTransaction!)
+                { AuthorizationOperation = RecordMutationOperation.Update };
+            await observer.BeforeCommitAsync(context);
+            return true;
+        });
     }
 
     /// <summary>保护文件读取和原引用同步核对同一个实际存储父键，文本父键必须逐字对应真实父记录。</summary>

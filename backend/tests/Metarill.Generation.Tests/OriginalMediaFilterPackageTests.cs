@@ -21,6 +21,7 @@ public sealed class OriginalMediaFilterPackageTests
         page.IsExport = 1;
         var fields = AddMediaFields(catalog, page);
         var attachment = AddFileLibrary(catalog, page);
+        attachment.ControlDetail = """{"accessMode":"PROTECTED","maxCount":125}""";
         fields.Add(attachment);
 
         var model = GenerationModel.Create(catalog, "Example.MediaFilter");
@@ -34,6 +35,7 @@ public sealed class OriginalMediaFilterPackageTests
             var package = new ApplicationPackager().Create(catalog, directory, model.Namespace, NonRedundantApplicationFixture.Root());
             Assert.True(package.FrontendIncluded);
             var list = await File.ReadAllTextAsync(Path.Combine(directory, $"frontend/pages/yzp/{table.TableName}-list-{page.Id}.vue"));
+            var detail = await File.ReadAllTextAsync(Path.Combine(directory, $"frontend/pages/yzp/{table.TableName}-detail-{page.Id}.vue"));
             var entity = model.Tables.Single(table => table.Source.Id == page.ConfigTableId).Name;
             var service = await File.ReadAllTextAsync(Path.Combine(directory, $"backend/generated/Services/{entity}Service.g.cs"));
             foreach (var column in fields)
@@ -46,6 +48,8 @@ public sealed class OriginalMediaFilterPackageTests
 
             // 本页仍由原文件库组件承接受保护附件，文本筛选只查询业务记录中的附件 ID。
             Assert.Contains("access-mode=\"PROTECTED\"", list);
+            Assert.Contains(":max-count=\"125\"", list);
+            Assert.Contains(":max-count='125'", detail);
             // 同一页的 Export 应在原过滤入口基础上读取数据，不能只在列表使用筛选。
             var exportStart = service.IndexOf("Export" + page.Id + "Async(PageRequest request", StringComparison.Ordinal);
             Assert.True(exportStart >= 0);
