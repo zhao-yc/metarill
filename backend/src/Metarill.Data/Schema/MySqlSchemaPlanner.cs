@@ -103,7 +103,7 @@ public static class MySqlSchemaPlanner
             if (actual is null)
             {
                 changes.Add(new SchemaChange("createTable", expectedTable.Name, null,
-                    $"CREATE TABLE {Quote(expectedTable.Name)} ({string.Join(", ", expectedTable.Columns.Select(Definition).Concat((expectedTable.Indexes ?? []).Select(IndexDefinition)))}) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"));
+                    $"CREATE TABLE {Quote(expectedTable.Name)} ({string.Join(", ", expectedTable.Columns.Select(column => Definition(column)).Concat((expectedTable.Indexes ?? []).Select(IndexDefinition)))}) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"));
                 continue;
             }
             foreach (var column in expectedTable.Columns)
@@ -114,7 +114,7 @@ public static class MySqlSchemaPlanner
                     // 给已存在的行补必填值需要业务回填方案，首期不允许 MySQL 静默填零。
                     if (!column.Nullable && column.DefaultSql is null) throw new InvalidOperationException($"新增必填字段 {actual.Name}.{column.Name} 需要先制定回填方案。");
                     if (column.PrimaryKey) throw new InvalidOperationException("已有表缺少主键，必须单独处理。");
-                    changes.Add(new SchemaChange("addColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} {AlterColumnClause("addColumn", column)}"));
+                    changes.Add(new SchemaChange("addColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} ADD COLUMN {Definition(column)}"));
                 }
                 else if (!Equivalent(found, column))
                 {
@@ -122,7 +122,8 @@ public static class MySqlSchemaPlanner
                         throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 的空间约束或默认值需要独立迁移。");
                     if (found.Generated || found.PrimaryKey != column.PrimaryKey || (!column.Nullable && found.Nullable) || !CanWiden(found.StoreType, column.StoreType))
                         throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 涉及不支持或可能破坏数据的结构变化。");
-                    changes.Add(new SchemaChange("widenColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} {AlterColumnClause("widenColumn", column)}"));
+                    var definition = Definition(column, found.MySqlAttributes, current.NoBackslashEscapes);
+                    changes.Add(new SchemaChange("widenColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} MODIFY COLUMN {definition}"));
                 }
             }
             foreach (var index in expectedTable.Indexes ?? [])
@@ -189,23 +190,40 @@ public static class MySqlSchemaPlanner
     internal static IReadOnlyList<SchemaChange> GroupColumnChanges(TableSchema table, IReadOnlyList<SchemaChange> changes, string groupKind)
     {
         if (changes.Count <= 1) return changes;
-        var columns = table.Columns.ToDictionary(column => column.Name, StringComparer.Ordinal);
         var names = changes.Select(change => change.Column!).ToArray();
-        var clauses = changes.Select(change => AlterColumnClause(change.Kind, columns[change.Column!]));
-        return [new(groupKind, table.Name, null, $"ALTER TABLE {Quote(table.Name)} {string.Join(", ", clauses)}")
+        var prefix = $"ALTER TABLE {Quote(table.Name)} ";
+        if (changes.Any(change => change.Table != table.Name || change.Column is null ||
+                                  !change.Sql.StartsWith(prefix, StringComparison.Ordinal)))
+            throw new InvalidOperationException("只能合并同一张表的已编译列变更。");
+        // 使用已经读取物理属性的子句。重新编译目标元数据会丢失现有列的注释及排序规则。
+        var clauses = changes.Select(change => change.Sql[prefix.Length..]);
+        return [new(groupKind, table.Name, null, prefix + string.Join(", ", clauses))
             { AffectedColumns = names }];
     }
 
-    private static string AlterColumnClause(string kind, ColumnSchema column) => kind switch
+    /// <summary>修改已有列时保留 MySQL 不会自动继承的属性，字符集名称只接受合法标识符。</summary>
+    private static string Definition(ColumnSchema column, MySqlColumnAttributes? attributes = null, bool noBackslashEscapes = false)
     {
-        "addColumn" => $"ADD COLUMN {Definition(column)}",
-        "widenColumn" => $"MODIFY COLUMN {Definition(column)}",
-        "dropColumn" => $"DROP COLUMN {Quote(column.Name)}",
-        _ => throw new InvalidOperationException("无效字段结构变更。")
-    };
-
-    private static string Definition(ColumnSchema column) => $"{Quote(column.Name)} {column.StoreType} {(column.Nullable ? "NULL" : "NOT NULL")}" +
-        (column.DefaultSql is null ? "" : $" DEFAULT {column.DefaultSql}") + (column.PrimaryKey ? " PRIMARY KEY" : "");
+        var characterOptions = "";
+        if (attributes?.CharacterSet is { } characterSet)
+        {
+            MetadataValidation.RequireIdentifier(characterSet);
+            characterOptions += $" CHARACTER SET {characterSet}";
+        }
+        if (attributes?.Collation is { } collation)
+        {
+            MetadataValidation.RequireIdentifier(collation);
+            characterOptions += $" COLLATE {collation}";
+        }
+        var comment = attributes?.Comment ?? "";
+        if (!noBackslashEscapes)
+            comment = comment.Replace("\\", "\\\\", StringComparison.Ordinal)
+                .Replace("\0", "\\0", StringComparison.Ordinal).Replace("\u001a", "\\Z", StringComparison.Ordinal);
+        var commentOption = comment.Length == 0 ? "" : $" COMMENT '{comment.Replace("'", "''", StringComparison.Ordinal)}'";
+        return $"{Quote(column.Name)} {column.StoreType}{characterOptions} {(column.Nullable ? "NULL" : "NOT NULL")}" +
+            (column.DefaultSql is null ? "" : $" DEFAULT {column.DefaultSql}") + commentOption +
+            (column.PrimaryKey ? " PRIMARY KEY" : "");
+    }
 
     /// <summary>只把已验证方向附在对应的白名单字段上；ASC省略以保持旧DDL逐字一致。</summary>
     private static string IndexDefinition(IndexSchema index)

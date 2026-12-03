@@ -19,6 +19,81 @@ public sealed class MySqlIntegrationFactAttribute : FactAttribute
 
 public sealed class MySqlIntegrationTests
 {
+    /// <summary>从独占样本读取原列属性，真实执行两种改列入口并核对数据与排序语义。</summary>
+    [MySqlIntegrationFact]
+    public async Task Schema_modify_keeps_live_column_attributes()
+    {
+        using var session = new DatabaseSession(ReadOptions());
+        var service = new SchemaService(session);
+        var table = "mt_test_attrs_" + Guid.NewGuid().ToString("N")[..12];
+        var quoted = session.Provider.QuoteIdentifier(table);
+        const string comment = "原注释 '甲'，路径 C:\\files\\";
+        await using var connection = session.Provider.CreateConnection(session.Options);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT @@SESSION.sql_mode";
+        var mode = Assert.IsType<string>(await command.ExecuteScalarAsync());
+        var noBackslashEscapes = mode.Split(',').Contains("NO_BACKSLASH_ESCAPES", StringComparer.Ordinal);
+        var commentSql = comment.Replace("'", "''", StringComparison.Ordinal);
+        if (!noBackslashEscapes) commentSql = commentSql.Replace("\\", "\\\\", StringComparison.Ordinal);
+        command.CommandText = $"""
+            CREATE TABLE {quoted} (id BIGINT NOT NULL PRIMARY KEY,
+              value VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL DEFAULT '初始' COMMENT '{commentSql}')
+              ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """;
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            command.CommandText = $"INSERT INTO {quoted} (id, value) VALUES (1,'Alpha中文')";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            var field = new ColumnMetadata { Id = "text", ConfigTableId = "table", ColumnName = "value",
+                LogicalType = "string", ColumnLength = "96", DefaultValue = "初始" };
+            var catalog = new MetadataCatalog
+            {
+                YzProjectId = "100",
+                ConfigTables = [new() { Id = "table", TableName = table }],
+                ConfigColumns = [new() { Id = "id", ConfigTableId = "table", ColumnName = "id",
+                    LogicalType = "int64", IsDbNotNull = 1 }, field]
+            };
+
+            var plan = await service.PreviewAsync(catalog);
+            Assert.Contains("CHARACTER SET utf8mb4 COLLATE utf8mb4_bin", Assert.Single(plan.Changes).Sql);
+            Assert.True((await service.ApplyAsync(plan)).Succeeded);
+            await VerifyColumnAsync(96);
+
+            field.ColumnLength = "128";
+            var scope = new SchemaOperationScope(catalog.YzProjectId, 1, 1, SchemaOperationKind.ModifyColumn, field.Id);
+            var scoped = await service.PreviewOperationAsync(scope, catalog);
+            Assert.Contains("COMMENT", Assert.Single(scoped.Plan.Changes).Sql);
+            Assert.True((await service.ApplyOperationAsync(scope, catalog, scoped.Plan.Id, scoped.Confirmation)).Succeeded);
+            await VerifyColumnAsync(128);
+            Assert.Empty((await service.PreviewAsync(catalog)).Changes);
+            command.CommandText = $"SELECT value FROM {quoted} WHERE id=1";
+            Assert.Equal("Alpha中文", await command.ExecuteScalarAsync());
+            command.CommandText = $"SELECT COUNT(*) FROM {quoted} WHERE value='alpha中文'";
+            Assert.Equal(0L, await command.ExecuteScalarAsync());
+        }
+        finally { await DropTemporaryAsync(session, table); }
+
+        async Task VerifyColumnAsync(long length)
+        {
+            command.CommandText = "SELECT CHARACTER_MAXIMUM_LENGTH, CHARACTER_SET_NAME, COLLATION_NAME, COLUMN_COMMENT, COLUMN_DEFAULT " +
+                "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table AND COLUMN_NAME='value'";
+            command.Parameters.Clear();
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = "@table";
+            parameter.Value = table;
+            command.Parameters.Add(parameter);
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(length, reader.GetInt64(0));
+            Assert.Equal("utf8mb4", reader.GetString(1));
+            Assert.Equal("utf8mb4_bin", reader.GetString(2));
+            Assert.Equal(comment, reader.GetString(3));
+            Assert.Equal("初始", reader.GetString(4));
+        }
+    }
+
     /// <summary>真实序列变化不使计划过期，但默认值、列注释和表注释不得被归一成相同文本。</summary>
     [MySqlIntegrationFact]
     public async Task Schema_snapshot_preserves_counter_text_and_ignores_only_the_sequence_position()

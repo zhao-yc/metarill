@@ -10,7 +10,7 @@ internal static class MySqlTableDefinition
     {
         const string engine = " ENGINE=InnoDB";
         var modes = sqlMode?.Split(',') ?? [];
-        var backslashEscapes = !modes.Contains("NO_BACKSLASH_ESCAPES", StringComparer.Ordinal);
+        var backslashEscapes = !NoBackslashEscapes(sqlMode);
         var ansiQuotes = modes.Contains("ANSI_QUOTES", StringComparer.Ordinal);
         var depth = 0;
         for (var index = 0; index < ddl.Length; index++)
@@ -36,6 +36,9 @@ internal static class MySqlTableDefinition
         }
         return ddl;
     }
+
+    internal static bool NoBackslashEscapes(string? sqlMode) =>
+        sqlMode?.Split(',').Contains("NO_BACKSLASH_ESCAPES", StringComparer.Ordinal) == true;
 
     /// <summary>字面量可含闭括号和伪表选项。双写定界符及会话允许的反斜杠转义都属于正文。</summary>
     private static int EndOfQuotedToken(string ddl, int start, bool backslashEscapes)

@@ -83,6 +83,15 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             var names = pending.Desired.Tables.Select(t => t.Name).ToArray();
             var snapshot = await ReadSchemaAsync(connection, names, cancellationToken);
             if (MySqlSchemaPlanner.Fingerprint(snapshot) != pending.Plan.BeforeFingerprint) throw new InvalidOperationException("结构在预览后发生变化，必须重新预览。");
+            // 在执行连接核对已审核 SQL 的注释转义，避免连接间 SQL 模式变化改变其含义。
+            if (pending.Before.NoBackslashEscapes != snapshot.NoBackslashEscapes)
+            {
+                var currentChanges = pending.Operation is { } operation
+                    ? CompareOperation(operation.Kind, snapshot, pending.Desired)
+                    : MySqlSchemaPlanner.Compare(snapshot, pending.Desired);
+                if (!currentChanges.Select(change => change.Sql).SequenceEqual(plan.Changes.Select(change => change.Sql), StringComparer.Ordinal))
+                    throw new InvalidOperationException("当前 MySQL 会话转义模式与预览不一致，请重新预览。");
+            }
             var isDrop = pending.Operation is { Kind: SchemaOperationKind.DropTable or SchemaOperationKind.DropColumn };
             if (isDrop)
                 await ValidateDropAsync(connection, pending.Identity, pending.Operation!.Kind, pending.Desired.Tables.Single(),
@@ -100,6 +109,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 VerifyDrop(pending, actual);
             else if (MySqlSchemaPlanner.Compare(actual, pending.Desired).Count != 0)
                 throw new InvalidOperationException("DDL 执行后的结构与预期不符。");
+            if (plan.Changes.Count > 0 && !isDrop) VerifyRetainedColumnAttributes(pending.Before, actual);
             if (pending.Operation is { Kind: SchemaOperationKind.AddColumn or SchemaOperationKind.ModifyColumn })
                 VerifyOutsideColumns(pending.Before, actual, pending.Desired.Tables.Single().Columns.Select(column => column.Name));
             var result = new SchemaApplyResult(plan.Id, plan.Database, started, DateTimeOffset.UtcNow, true, applied, null);
@@ -187,7 +197,9 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             await using (var command = session.Provider.CreateCommand(connection))
             {
                 command.Transaction = transaction;
-                command.CommandText = "SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_KEY,COLUMN_DEFAULT,EXTRA,DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table ORDER BY ORDINAL_POSITION";
+                command.CommandText = "SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_KEY,COLUMN_DEFAULT,EXTRA,DATA_TYPE," +
+                    "CHARACTER_SET_NAME,COLLATION_NAME,COLUMN_COMMENT FROM information_schema.COLUMNS " +
+                    "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table ORDER BY ORDINAL_POSITION";
                 AddParameters(command, [("@table", name)]);
                 await using var reader = await command.ExecuteReaderAsync(token);
                 while (await reader.ReadAsync(token))
@@ -205,7 +217,14 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                     // 二进制默认先保留候选，必须再用 SHOW CREATE 核对，避免 COLUMN_DEFAULT 截断零字节。
                     if (MySqlBinaryDefault.Supports(type) && rawDefault is not null && extra is "" or "DEFAULT_GENERATED")
                         binaryDefaults.Add(reader.GetString(0));
-                    columns.Add(new ColumnSchema(reader.GetString(0), type, reader.GetString(2) == "YES", reader.GetString(3) == "PRI", defaultSql,generated));
+                    var characterSet = reader.IsDBNull(7) ? null : reader.GetString(7);
+                    var collation = reader.IsDBNull(8) ? null : reader.GetString(8);
+                    var comment = reader.GetString(9);
+                    columns.Add(new ColumnSchema(reader.GetString(0), type, reader.GetString(2) == "YES", reader.GetString(3) == "PRI", defaultSql,generated)
+                    {
+                        MySqlAttributes = characterSet is null && collation is null && comment.Length == 0
+                            ? null : new(characterSet, collation, comment)
+                    });
                 }
             }
             if (columns.Any(column => column.StoreType == "point"))
@@ -221,15 +240,14 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 ddl = ddlReader.GetString(1);
             }
             // 原表选项的当前序列值与结构无关，文本内容仍须留在快照和指纹中。
-            if (hasAutoIncrement && ddl.Contains(MySqlTableDefinition.AutoIncrementOption, StringComparison.Ordinal))
+            var hasCounter = hasAutoIncrement && ddl.Contains(MySqlTableDefinition.AutoIncrementOption, StringComparison.Ordinal);
+            if (sqlMode is null && (hasCounter && ddl.Contains('\\') ||
+                columns.Any(column => column.MySqlAttributes?.Comment.IndexOfAny(['\\', '\0', '\u001a']) >= 0)))
             {
-                if (ddl.Contains('\\') && sqlMode is null)
-                {
-                    var value = await ScalarInTransactionAsync(connection, transaction, "SELECT @@SESSION.sql_mode", token);
-                    sqlMode = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
-                }
-                ddl = MySqlTableDefinition.WithoutAutoIncrementCounter(ddl, sqlMode);
+                var value = await ScalarInTransactionAsync(connection, transaction, "SELECT @@SESSION.sql_mode", token);
+                sqlMode = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
             }
+            if (hasCounter) ddl = MySqlTableDefinition.WithoutAutoIncrementCounter(ddl, sqlMode);
             for (var index = 0; index < columns.Count; index++)
             {
                 var column = columns[index];
@@ -240,7 +258,24 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             }
             tables.Add(new TableSchema(name, columns, ddl, indexes));
         }
-        return new DatabaseSchema(session.Options.ExpectedDatabase, tables);
+        return new DatabaseSchema(session.Options.ExpectedDatabase, tables)
+        {
+            NoBackslashEscapes = MySqlTableDefinition.NoBackslashEscapes(sqlMode)
+        };
+    }
+
+    /// <summary>改列后重新读取原物理属性，防止类型核验通过却丢失列注释或排序语义。</summary>
+    private static void VerifyRetainedColumnAttributes(DatabaseSchema before, DatabaseSchema after)
+    {
+        foreach (var original in before.Tables)
+        {
+            var current = after.Tables.SingleOrDefault(table => table.Name == original.Name);
+            if (current is null) continue;
+            var columns = current.Columns.ToDictionary(column => column.Name, StringComparer.Ordinal);
+            if (original.Columns.Any(column => columns.TryGetValue(column.Name, out var found) &&
+                                               found.MySqlAttributes != column.MySqlAttributes))
+                throw new InvalidOperationException("核验发现原列的字符集、排序规则或注释发生变化。");
+        }
     }
 
     /// <summary>只为含 POINT 的表读取空间约束，保留未指定与显式 SRID 0 的区别。</summary>

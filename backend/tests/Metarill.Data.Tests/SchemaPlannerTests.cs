@@ -87,6 +87,36 @@ public sealed class SchemaPlannerTests
         Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(desired, required));
     }
 
+    /// <summary>全表预览和关系字段定向改列均保留未由元数据管理的列属性。</summary>
+    [Theory]
+    [InlineData(false, "操作员的''路径\\\\文档")]
+    [InlineData(true, "操作员的''路径\\文档")]
+    public void Modify_column_keeps_live_character_set_collation_and_comment(bool noBackslashEscapes, string commentLiteral)
+    {
+        var name = new ColumnSchema("value", "varchar(20)", true)
+        {
+            MySqlAttributes = new("utf8mb4", "utf8mb4_bin", "操作员的'路径\\文档")
+        };
+        var note = new ColumnSchema("related_name", "varchar(20)", true)
+        {
+            MySqlAttributes = new("latin1", "latin1_bin", "现有注释")
+        };
+        var actual = new DatabaseSchema("test_db", [new("test_record", [name, note])])
+        {
+            NoBackslashEscapes = noBackslashEscapes
+        };
+        var desired = new DatabaseSchema("test_db",
+            [new("test_record", [new("value", "varchar(50)", true), new("related_name", "varchar(50)", true)])]);
+        var changes = MySqlSchemaPlanner.Compare(actual, desired);
+        var first = $"MODIFY COLUMN `value` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL COMMENT '{commentLiteral}'";
+        const string second = "MODIFY COLUMN `related_name` varchar(50) CHARACTER SET latin1 COLLATE latin1_bin NULL COMMENT '现有注释'";
+        Assert.Equal("ALTER TABLE `test_record` " + first, changes[0].Sql);
+        Assert.Equal("ALTER TABLE `test_record` " + second, changes[1].Sql);
+        var grouped = Assert.Single(SchemaService.CompareOperation(SchemaOperationKind.ModifyColumn, actual, desired));
+        Assert.Equal($"ALTER TABLE `test_record` {first}, {second}", grouped.Sql);
+        Assert.Equal(new[] { "value", "related_name" }, grouped.AffectedColumns);
+    }
+
     [Fact]
     public void Required_new_column_without_backfill_is_rejected_and_extra_columns_are_preserved()
     {

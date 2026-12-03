@@ -7,7 +7,10 @@ public sealed record ColumnSchema(string Name, string StoreType, bool Nullable, 
     // MySQL 的无约束列为 null。显式 SRID 0 仍是约束，必须进入快照与指纹。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public uint? SpatialReferenceId { get; init; }
+    // 受管改列继续使用原物理属性，公开快照仍由 SHOW CREATE 展示这些属性。
+    internal MySqlColumnAttributes? MySqlAttributes { get; init; }
 }
+internal sealed record MySqlColumnAttributes(string? CharacterSet, string? Collation, string Comment);
 /// <summary>索引方向逐列绑定；null沿用全ASC，旧快照JSON及摘要不因新增能力改变。</summary>
 public sealed record IndexSchema(string Name, bool Unique, IReadOnlyList<string> Columns)
 {
@@ -17,7 +20,10 @@ public sealed record IndexSchema(string Name, bool Unique, IReadOnlyList<string>
     internal bool HasUnsupportedPhysicalFeatures { get; init; }
 }
 public sealed record TableSchema(string Name, IReadOnlyList<ColumnSchema> Columns, string? SnapshotDefinition = null, IReadOnlyList<IndexSchema>? Indexes = null);
-public sealed record DatabaseSchema(string Database, IReadOnlyList<TableSchema> Tables);
+public sealed record DatabaseSchema(string Database, IReadOnlyList<TableSchema> Tables)
+{
+    internal bool NoBackslashEscapes { get; init; }
+}
 /// <summary>适配器只读反查结果及其结构指纹，不包含可执行变更计划。</summary>
 public sealed record SchemaInspectionSnapshot(string Provider, DatabaseSchema Schema, string Fingerprint);
 public sealed record SchemaChange(string Kind, string Table, string? Column, string Sql)
