@@ -369,6 +369,7 @@ import {
 } from '@/common/yzp_runtime/fileLibraryFolderTree'
 
 const FILE_LIBRARY_VIEW_MODE_STORAGE_KEY = 'yzp:file-library:view-mode'
+const ATTACHMENT_IDENTITY_EVENTS = ['onLogin', 'onLogout', 'onChangeProject']
 
 function safeJsonParse(value, fallback) {
   if (typeof value !== 'string') {
@@ -463,8 +464,12 @@ export default {
       files: [],
       filesSnapshot: '',
       uploading: false,
+      uploadBatchId: null,
+      uploadLoading: false,
+      attachmentEpoch: 0,
       resolving: false,
       dialogVisible: false,
+      dialogContext: null,
       dialogMaximized: false,
       dialogFiles: [],
       dialogFilesSnapshot: '',
@@ -495,8 +500,18 @@ export default {
   },
   created() {
     this.initLibraryViewMode()
+    this.resetAttachmentIdentity = () => this.cancelManagerDialog()
+    for (const event of ATTACHMENT_IDENTITY_EVENTS) uni.$on(event, this.resetAttachmentIdentity)
+  },
+  beforeUnmount() {
+    for (const event of ATTACHMENT_IDENTITY_EVENTS) uni.$off(event, this.resetAttachmentIdentity)
+    this.cancelManagerDialog()
   },
   computed: {
+    attachmentScopeKey() {
+      return JSON.stringify([this.pageId, this.tableId, this.configColumnId, this.recordId, this.parentId,
+        this.parentPageSn, this.readonly])
+    },
     componentStyle() {
       return {
         '--file-library-primary': this.primaryColor || '#007aff'
@@ -620,6 +635,10 @@ export default {
     }
   },
   watch: {
+    attachmentScopeKey: {
+      flush: 'sync',
+      handler() { this.cancelManagerDialog() }
+    },
     value: {
       handler(value) {
         this.syncFromExternal(value)
@@ -896,14 +915,36 @@ export default {
         })
       })
     },
+    /** 每次选择从打开时固定记录、会话、管理窗口与上传目录。 */
+    captureAttachmentContext() {
+      const epoch = this.attachmentEpoch
+      const key = this.attachmentScopeKey
+      const identity = JSON.stringify(this.buildAuthHeader())
+      const dialog = this.dialogVisible
+      return {
+        dialog,
+        folderId: this.currentFolderId || '',
+        isCurrent: () => !this.readonly && this.attachmentEpoch === epoch && this.attachmentScopeKey === key
+          && this.dialogVisible === dialog && JSON.stringify(this.buildAuthHeader()) === identity
+      }
+    },
+    /** 只收尾当前批次持有的上传提示。 */
+    finishUploadBatch(batch) {
+      if (!batch || this.uploadBatchId !== batch) return
+      this.uploadBatchId = null
+      this.uploading = false
+      if (this.uploadLoading) uni.hideLoading()
+      this.uploadLoading = false
+    },
     chooseUploadType() {
       var count = this.dialogVisible ? this.dialogRemainingCount : this.remainingCount
       if (this.readonly || count <= 0 || this.uploading) {
         return
       }
       var modes = this.acceptModes
+      const context = this.captureAttachmentContext()
       if (modes.length === 1) {
-        this.chooseFilesByType(modes[0])
+        this.chooseFilesByType(modes[0], context)
         return
       }
       var labels = modes.map(this.uploadTypeLabel)
@@ -911,33 +952,33 @@ export default {
       uni.showActionSheet({
         itemList: labels,
         success: function(res) {
-          that.chooseFilesByType(modes[res.tapIndex])
+          if (context.isCurrent()) that.chooseFilesByType(modes[res.tapIndex], context)
         }
       })
     },
-    chooseFilesByType(type) {
+    chooseFilesByType(type, context = this.captureAttachmentContext()) {
       var that = this
       var count = this.dialogVisible ? this.dialogRemainingCount : this.remainingCount
+      if (!context.isCurrent() || count <= 0 || this.uploading) return
+      const accept = response => {
+        if (context.isCurrent()) that.uploadChosenFiles(that.normalizeChosenFiles(response), context)
+      }
       if (type === 'image') {
         uni.chooseImage({
           count: count,
-          success: function(res) {
-            that.uploadChosenFiles(that.normalizeChosenFiles(res))
-          }
+          success: accept
         })
         return
       }
       if (type === 'video') {
         uni.chooseVideo({
           success: function(res) {
-            that.uploadChosenFiles(that.normalizeChosenFiles({
-              tempFiles: [res]
-            }))
+            accept({ tempFiles: [res] })
           }
         })
         return
       }
-      if (this.chooseFilesWithNativeInput(type)) {
+      if (this.chooseFilesWithNativeInput(type, context)) {
         return
       }
       if (typeof uni.chooseFile !== 'function') {
@@ -948,11 +989,9 @@ export default {
         uni.chooseFile({
           count: count,
           extension: this.normalizedExtensions,
-          success: function(res) {
-            that.uploadChosenFiles(that.normalizeChosenFiles(res))
-          },
+          success: accept,
           fail: function(res) {
-            if (that.isChooseCancel(res)) {
+            if (!context.isCurrent() || that.isChooseCancel(res)) {
               return
             }
             that.showToast((res && res.errMsg) || '文件选择失败')
@@ -965,7 +1004,7 @@ export default {
     /**
      * H5 下普通文件选择优先使用浏览器原生 file input，避开部分 uni.chooseFile 无响应的问题。
      */
-    chooseFilesWithNativeInput(type) {
+    chooseFilesWithNativeInput(type, context = this.captureAttachmentContext()) {
       if (typeof document === 'undefined' || !document.body) {
         return false
       }
@@ -993,7 +1032,7 @@ export default {
       input.onchange = function(event) {
         var rawFiles = Array.prototype.slice.call((event.target && event.target.files) || [])
         cleanup()
-        if (!rawFiles.length) {
+        if (!context.isCurrent() || !rawFiles.length) {
           return
         }
         that.uploadChosenFiles(rawFiles.slice(0, count).map(function(rawFile) {
@@ -1009,7 +1048,7 @@ export default {
             rawFile: rawFile,
             nativeObjectUrl: objectUrl
           }
-        }))
+        }), context)
       }
       try {
         document.body.appendChild(input)
@@ -1065,19 +1104,22 @@ export default {
     /**
      * 上传流程：创建后端可信上传计划 -> 按供应商上传 -> complete 固化文件 -> 回写字段。
      */
-    async uploadChosenFiles(chosenFiles) {
+    async uploadChosenFiles(chosenFiles, context = this.captureAttachmentContext()) {
       if (!chosenFiles || !chosenFiles.length) {
         return
       }
-      var acceptedFiles = []
       var uploadFiles = []
+      let batch = null
       try {
+        if (!context.isCurrent() || this.uploading) return
         var count = this.dialogVisible ? this.dialogRemainingCount : this.remainingCount
-        acceptedFiles = chosenFiles.slice(0, count)
+        const acceptedFiles = chosenFiles.slice(0, count)
         if (!acceptedFiles.length) {
           this.showToast('已达到文件数量上限')
           return
         }
+        batch = Symbol()
+        this.uploadBatchId = batch
         this.uploading = true
         for (let i = 0; i < acceptedFiles.length; i++) {
           // 图片裁切默认关闭，只有控件明细显式开启时才透传裁切开关。
@@ -1085,6 +1127,7 @@ export default {
           if (preparedFile) {
             uploadFiles.push(preparedFile)
           }
+          if (!context.isCurrent()) return
         }
         if (!uploadFiles.length) {
           return
@@ -1094,25 +1137,29 @@ export default {
             return
           }
         }
+        this.uploadLoading = true
         yzp.showUploadToast()
         for (let i = 0; i < uploadFiles.length; i++) {
-          await this.uploadOneFile(uploadFiles[i])
+          const uploaded = await this.uploadOneFile(uploadFiles[i], context)
+          if (!uploaded || !context.isCurrent()) return
         }
+        this.uploadLoading = false
         yzp.showUploadSuccess()
-        if (!this.dialogVisible) {
+        if (!context.dialog) {
           this.emitChange()
         }
       } catch (e) {
-        uni.hideLoading()
-        uni.showModal({
-          title: '上传失败',
-          content: e.message || '上传失败',
-          showCancel: false
-        })
+        if (context.isCurrent()) {
+          this.finishUploadBatch(batch)
+          uni.showModal({
+            title: '上传失败',
+            content: e.message || '上传失败',
+            showCancel: false
+          })
+        }
       } finally {
-        this.uploading = false
-        this.revokeNativeObjectUrls(acceptedFiles)
-        this.revokeNativeObjectUrls(uploadFiles)
+        this.finishUploadBatch(batch)
+        this.revokeNativeObjectUrls([...chosenFiles, ...uploadFiles])
       }
     },
     validateChosenFile(file) {
@@ -1137,43 +1184,47 @@ export default {
       if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') {
         return
       }
-      ;(files || []).forEach(function(file) {
-        if (file && file.nativeObjectUrl) {
-          URL.revokeObjectURL(file.nativeObjectUrl)
-        }
-      })
+      const urls = new Set((files || []).map(file => file?.nativeObjectUrl).filter(Boolean))
+      for (const url of urls) URL.revokeObjectURL(url)
     },
-    async uploadOneFile(file) {
+    async uploadOneFile(file, context) {
+      if (!context.isCurrent()) return false
       var planResult = await this.request({
         url: '/admin/sys/file-library/upload-plan',
         method: 'POST',
+        isCurrent: context.isCurrent,
         data: {
           configColumnId: this.configColumnId,
           originalName: file.name,
           mimeType: file.mimeType || this.guessMimeType(file.name),
           sizeBytes: file.size || 0,
-          folderId: this.currentFolderId || ''
+          folderId: context.folderId
         }
       })
+      if (!planResult || !context.isCurrent()) return false
       await this.uploadWithPlan(file, planResult.plan || {})
+      if (!context.isCurrent()) return false
       var completed = await this.request({
         url: '/admin/sys/file-library/complete',
         method: 'POST',
+        isCurrent: context.isCurrent,
         data: {
           fileId: planResult.fileId
         }
       })
-      var item = this.normalizeFileItem(completed || {})
+      if (!completed || !context.isCurrent()) return false
+      var item = this.normalizeFileItem(completed)
       item.fileId = item.fileId || planResult.fileId
-      if (this.dialogVisible) {
+      if (context.dialog) {
         this.dialogFiles.push(item)
         this.resolveDialogFiles()
         this.loadLibraryFiles()
         this.loadFolders()
-        return
+      } else {
+        this.files.push(item)
+        this.resolveFiles()
       }
-      this.files.push(item)
-      this.resolveFiles()
+      return true
     },
     /**
      * DIRECT_FORM 代表对象存储签名表单直传；只有后端 multipart 才附带应用登录头。
@@ -1761,19 +1812,24 @@ export default {
       if (this.readonly) {
         return
       }
+      this.cancelManagerDialog()
       this.dialogFiles = this.cloneFiles(this.files)
       this.dialogFilesSnapshot = JSON.stringify(this.dialogFiles.map(this.toEmitFile))
       this.dialogMaximized = false
       this.dialogVisible = true
+      this.dialogContext = this.captureAttachmentContext()
       this.loadFolders()
       this.loadLibraryFiles()
       this.resolveDialogFiles()
     },
     cancelManagerDialog() {
+      this.attachmentEpoch++
+      this.finishUploadBatch(this.uploadBatchId)
       this.dialogFiles = []
       this.dialogFilesSnapshot = ''
       this.dialogMaximized = false
       this.dialogVisible = false
+      this.dialogContext = null
     },
     /**
      * 切换文件管理弹窗最大化状态，方便一次浏览更多文件。
@@ -1785,6 +1841,10 @@ export default {
      * 只有点击确定后，弹窗临时选择才写回业务字段。
      */
     confirmManagerDialog() {
+      if (!this.dialogContext?.isCurrent()) {
+        this.cancelManagerDialog()
+        return
+      }
       this.files = this.cloneFiles(this.dialogFiles)
       this.emitChange()
       this.resolveFiles()
@@ -1996,6 +2056,7 @@ export default {
           method: options.method || 'GET',
           data: options.data || {},
           showError: options.showError,
+          isCurrent: options.isCurrent,
           sendSessionId: true,
           success: function(res) {
             if (res.code === 200) {
@@ -2006,6 +2067,10 @@ export default {
           },
           fail: function(res) {
             reject(new Error((res && res.msg) || '请求失败'))
+          },
+          complete: function() {
+            // 公共请求处理过期或认证提示时可能直接结束。本次未收到成功回执时不继续上传。
+            if (options.isCurrent) resolve(null)
           }
         })
       })
