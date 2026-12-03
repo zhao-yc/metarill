@@ -55,7 +55,7 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
             throw new BusinessRuleException("准备输入弹窗只接受记录标识");
         var scoped = await RequireRecordAsync(button, request, context);
         var confirm = button.ConfirmationRequired
-            ? string.IsNullOrWhiteSpace(button.ConfirmationMessage) ? "您确定" + button.Name + "吗？" : button.ConfirmationMessage
+            ? JavaWhitespace.IsBlank(button.ConfirmationMessage) ? "您确定" + button.Name + "吗？" : button.ConfirmationMessage
             : "";
         var result = new Dictionary<string, object?> { ["dialog"] = dialog, ["confirmMsg"] = confirm };
         if (dialog.PreviewPath is not null)
@@ -86,12 +86,12 @@ public sealed class OriginalBusinessButtonExecutor(IAgentHostResources resources
         var scoped = await RequireRecordAsync(button, request, context);
         if (button.InputDialog is { } dialog)
         {
-            // 令牌只检查是否为空，手写业务仍收到预览返回的原始值。
-            if (dialog.PreviewPath is not null && JavaWhitespace.IsBlank(scoped.PreviewToken))
-                throw new BusinessRuleException("请先预览并确认操作");
             if (dialog.PreviewPath is null && scoped.PreviewToken is not null)
                 throw new BusinessRuleException("按钮配置已变更，请刷新页面");
+            // 原提交先报告字段错误，再检查预览令牌。令牌原文仍由业务处理器验证。
             scoped = scoped with { Values = dialog.ValidateValues(scoped.Values) };
+            if (dialog.PreviewPath is not null && JavaWhitespace.IsBlank(scoped.PreviewToken))
+                throw new BusinessRuleException("请先预览并确认操作");
         }
         var result = await execution.ExecuteAsync(button.Page.ProjectId, button.Id,
             () => handler.ExecuteAsync(scoped, cancellationToken), cancellationToken);

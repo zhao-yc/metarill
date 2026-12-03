@@ -84,6 +84,46 @@ public sealed partial class AgentBusinessActionTests
         Assert.Equal(1, handler.ExecuteCalls);
     }
 
+    /// <summary>先按原字段协议提示输入错误，字段合法后才提示用户重新预览。</summary>
+    [Theory]
+    [InlineData("{}", "请填写说明")]
+    [InlineData("""{"memo":7}""", "说明须为文本")]
+    [InlineData("""{"memo":"甲乙丙"}""", "说明最多 2 字")]
+    [InlineData("""{"unknown":"甲"}""", "请通过输入弹窗提交已配置的字段")]
+    [InlineData("""{"memo":"甲"}""", "请先预览并确认操作")]
+    public async Task Input_dialog_validates_fields_before_requiring_preview_token(string values, string message)
+    {
+        using var fixture = new Fixture("dialog-parent");
+        fixture.Authorization.AllowPage = true;
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, [handler]);
+        using var body = JsonDocument.Parse(values);
+        var request = new OriginalBusinessButtonRequest("31", "7", ParentId: "901", Values: body.RootElement);
+
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request, fixture.Context("Preview")));
+        Assert.Equal(message, error.Message);
+        Assert.Equal(0, fixture.Guard.Calls);
+        Assert.Equal(0, handler.ExecuteCalls);
+    }
+
+    /// <summary>原空白值才使用默认确认文案，原文存在时保持逐字符一致。</summary>
+    [Theory]
+    [InlineData("\u001c\u3000", "您确定原输入吗？")]
+    [InlineData("\u00a0\u2007\u202f", "\u00a0\u2007\u202f")]
+    [InlineData(" 请确认 ", " 请确认 ")]
+    public async Task Input_dialog_confirmation_uses_java_blank_check(string confirmation, string expected)
+    {
+        using var fixture = new Fixture("dialog-direct", dialogConfirmation: confirmation);
+        fixture.Authorization.AllowPage = true;
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, []);
+
+        var result = Assert.IsType<OkObjectResult>(await executor.PrepareInputAsync(
+            new OriginalBusinessButtonRequest("31", "7"), fixture.Context("Preview")));
+        var data = JsonSerializer.SerializeToElement(result.Value, JsonDefaults.Options).GetProperty("data");
+        Assert.Equal(expected, data.GetProperty("confirmMsg").GetString());
+    }
+
     /// <summary>通过原按钮执行器验证首尾空白和码点长度，确保传给业务处理器的文本符合原 Java 提交合同。</summary>
     [Theory]
     [InlineData("\u00a0甲", "\u00a0甲", null)]

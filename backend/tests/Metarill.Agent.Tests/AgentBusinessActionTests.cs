@@ -505,7 +505,8 @@ namespace Metarill.Agent.Tests
             internal readonly AgentCapabilityCatalog Catalog;
             private readonly IActionDescriptorCollectionProvider actions;
             internal Fixture(string variant = "", AgentTaskStore? tasks = null,string? rule=null,string? readOnly=null,bool? constantVisible=null,
-                string calendarLogicalType="date",string calendarControl="month",bool? timeIsClock=null)
+                string calendarLogicalType="date",string calendarControl="month",bool? timeIsClock=null,
+                string? dialogConfirmation = null)
             {
                 Metadata = new() { YzProjectId = "100", ConfigTables = [new() { Id = "11", TableName = "action_fixture", IsFunctionTable = variant == "function" ? 1 : 0, YzProjectId = variant == "table-foreign" ? "200" : "100" }],
                     ConfigPages = [new() { Id = "21", Name = "合同", ConfigTableId = "11", YzProjectId = variant == "page-foreign" ? "200" : "100", WhereSql = variant is "parent" or "dialog-parent" ? "parent_id=@parentId" : "" }] };
@@ -547,7 +548,7 @@ namespace Metarill.Agent.Tests
                     Metadata.ConfigButtons[0] = JsonSerializer.SerializeToElement(new
                     {
                         id = "31", name = "原输入", configPageId = "21", actionType = 1, place = "Edit", saveOption = "NotSave",
-                        visibleScheme = "Normal", isNeedConfirm = 1, confirmMsg = "",
+                        visibleScheme = "Normal", isNeedConfirm = 1, confirmMsg = dialogConfirmation ?? "",
                         sql = JsonSerializer.Serialize(new
                         {
                             path = "/admin/custom/agent-fixture/preview",
