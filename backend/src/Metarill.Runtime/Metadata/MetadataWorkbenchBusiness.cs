@@ -214,12 +214,28 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
     /// <summary>详情布局只返回设计元数据，不读取业务表数据。</summary>
     private static object BuildLayoutSnapshot(PageScope scope)
     {
-        // 保留原快照的两个不同ID，避免前端或MCP把页面字段ID误当成表字段ID；整批一次建索引。
-        var columns=scope.Fields.ToDictionary(field=>SqlRowStore.Text(field,"id"),field=>SqlRowStore.Text(field,"config_column_id"),StringComparer.Ordinal);
+        // 原布局使用页面字段名称，排序取真实表字段。空排序先于有值，业务标识始终以字符串回传。
+        var columns = scope.Columns.ToDictionary(row => SqlRowStore.Id(row));
+        var fields = scope.Fields.Select(field =>
+        {
+            var column = columns[SqlRowStore.Id(field, "config_column_id")];
+            return new
+            {
+                pageColumnId = SqlRowStore.Text(field, "id"),
+                columnId = SqlRowStore.Text(column, "id"),
+                name = field.GetValueOrDefault("name") as string,
+                columnName = SqlRowStore.Text(column, "column_name"),
+                sortNo = column.GetValueOrDefault("sort_no") is { } sort
+                    ? (int?)Convert.ToInt32(sort, CultureInfo.InvariantCulture)
+                    : null,
+                isInEdit = MetadataWorkbenchRules.StoredFlag(field.GetValueOrDefault("is_in_edit")),
+                detailGroupKey = SqlRowStore.Text(field, "detail_group_key")
+            };
+        }).OrderBy(field => field.sortNo).ThenBy(field => field.pageColumnId, StringComparer.Ordinal).ToArray();
         return new
         {
             pageId=SqlRowStore.Text(scope.Page,"id"),pageName=SqlRowStore.Text(scope.Page,"name"),revision=PageRevision(scope),detailLayout=ReadLayout(scope.Page),
-            fields=FieldRows(scope).Select(row=>new{pageColumnId=row["id"],columnId=columns[(string)row["id"]!],name=row["configColumnName"],columnName=row["configColumnColumnName"],sortNo=row["sortNo"],isInEdit=row["isInEdit"],detailGroupKey=row["detailGroupKey"]}).ToArray()
+            fields
         };
     }
     /// <summary>只投影工作台展示所需属性，字段顺序跟随原列排序。</summary>

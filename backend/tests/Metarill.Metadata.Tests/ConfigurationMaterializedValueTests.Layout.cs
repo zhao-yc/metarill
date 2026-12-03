@@ -56,16 +56,48 @@ public sealed partial class ConfigurationMaterializedValueTests
     public async Task Layout_aggregate_reassigns_every_field_before_returning_the_new_snapshot()
     {
         using var f=new Fixture();f.Get("config_page",30)["detail_layout"]=Layout("base");f.Get("config_page_column",40)["detail_group_key"]="base";
+        f.Get("config_page_column",40)["name"]="本页字段别名";
         var business=new MetadataWorkbenchBusiness(f.Store,f.Authorization,f.Registry,f.Ids,f.Observer);
         var before=JsonSerializer.SerializeToElement(await business.DetailLayoutSnapshotAsync(JsonSerializer.SerializeToElement(new{pageId="30"})));
         var input=JsonSerializer.SerializeToElement(new{pageId="30",revision=before.GetProperty("revision").GetString(),detailLayout=new{version=1,mode="tabs",groups=new[]{new{key="new_group",name="新组"}}},fields=new[]{new{pageColumnId="40",detailGroupKey="new_group"}}});
         var after=JsonSerializer.SerializeToElement(await business.SaveDetailLayoutAsync(input));
         Assert.NotEqual(before.GetProperty("revision").GetString(),after.GetProperty("revision").GetString());
-        Assert.Equal("new_group",Assert.Single(after.GetProperty("fields").EnumerateArray()).GetProperty("detailGroupKey").GetString());
+        var field = Assert.Single(after.GetProperty("fields").EnumerateArray());
+        Assert.Equal("new_group", field.GetProperty("detailGroupKey").GetString());
+        Assert.Equal("本页字段别名", field.GetProperty("name").GetString());
         Assert.Equal("new_group",f.Get("config_page_column",40)["detail_group_key"]);
         using var stored=JsonDocument.Parse((string)f.Get("config_page",30)["detail_layout"]!);
         Assert.Equal("new_group",Assert.Single(stored.RootElement.GetProperty("groups").EnumerateArray()).GetProperty("key").GetString());
         Assert.Contains(f.Provider.Reads,read=>read.Sql.Contains("FROM "+(char)96+"config_page"+(char)96,StringComparison.Ordinal)&&read.Sql.EndsWith(" FOR UPDATE",StringComparison.Ordinal)&&read.Transaction is not null);
+    }
+
+    /// <summary>布局字段按原列空排序优先和页面字段标识破同序，名称来自页面映射。</summary>
+    [Fact]
+    public async Task Layout_snapshot_preserves_original_nullable_field_order_and_page_names()
+    {
+        using var f = new Fixture();
+        f.Get("config_column", 20)["sort_no"] = -5;
+        f.Get("config_page_column", 40)["name"] = "本页字段别名";
+        f.Add("config_column", Row(("id", 21L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "unsorted_field"), ("name", "表标签"), ("sort_no", null)));
+        f.Add("config_column", Row(("id", 22L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "other_field"), ("name", "另一表标签"), ("sort_no", -5)));
+        f.Add("config_page_column", Row(("id", 41L), ("yz_project_id", 1L), ("config_column_id", 21L),
+            ("config_page_id", 30L), ("name", null), ("config_column_sort_no", 30), ("is_in_edit", 0)));
+        f.Add("config_page_column", Row(("id", 9L), ("yz_project_id", 1L), ("config_column_id", 22L),
+            ("config_page_id", 30L), ("name", "另一页面标签"), ("config_column_sort_no", -20), ("is_in_edit", 1)));
+        var business = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+
+        var snapshot = JsonSerializer.SerializeToElement(
+            await business.DetailLayoutSnapshotAsync(JsonSerializer.SerializeToElement(new { pageId = "30" })));
+        var fields = snapshot.GetProperty("fields").EnumerateArray().ToArray();
+        Assert.Equal(new[] { "41", "40", "9" }, fields.Select(field => field.GetProperty("pageColumnId").GetString()));
+        Assert.Equal(new[] { "21", "20", "22" }, fields.Select(field => field.GetProperty("columnId").GetString()));
+        Assert.Equal(JsonValueKind.Null, fields[0].GetProperty("sortNo").ValueKind);
+        Assert.Equal(JsonValueKind.Null, fields[0].GetProperty("name").ValueKind);
+        Assert.Equal("unsorted_field", fields[0].GetProperty("columnName").GetString());
+        Assert.Equal(0, fields[0].GetProperty("isInEdit").GetInt32());
+        Assert.Equal("本页字段别名", fields[1].GetProperty("name").GetString());
     }
 
     /// <summary>新页面字段也必须引用已有组，原观察器失败回滚本次插入。</summary>
