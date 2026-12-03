@@ -45,15 +45,17 @@ public sealed class PageConditionGenerationTests
     }
     /// <summary>普通与非冗余应用实际编译，写入使用新归属保护，原读取仍按项目且不公开隐藏归属列。</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task Account_context_is_generated_for_reads_and_writes(int storage)
+    [InlineData(0, "current_admin_type_id")]
+    [InlineData(1, "current_admin_type_id")]
+    [InlineData(0, "current_yz_admin_type_id")]
+    [InlineData(1, "current_yz_admin_type_id")]
+    public async Task Account_context_is_generated_for_reads_and_writes(int storage, string adminVariable)
     {
         var catalog=Catalog();
         catalog.ConfigTables[0].IsRongyu=storage;
         catalog.ConfigColumns.Add(new(){Id="17",ConfigTableId="1",ColumnName="store_id",LogicalType="int64"});
         catalog.ConfigColumns.Add(new(){Id="18",ConfigTableId="1",ColumnName="scope_admin_id",LogicalType="int64"});
-        catalog.ConfigPages[0].WhereSql+=" AND scope_admin_id=@current_admin_type_id";
+        catalog.ConfigPages[0].WhereSql+=" AND scope_admin_id=@"+adminVariable;
         catalog.ConfigPages[0].WhereSql+=" AND store_id=@current_store_id";
         catalog.ConfigPages[0].IsNew=catalog.ConfigPages[0].IsSave=catalog.ConfigPages[0].IsDelete=catalog.ConfigPages[0].IsCopy=1;
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-account-page");
@@ -81,9 +83,11 @@ public sealed class PageConditionGenerationTests
     [Theory]
     [InlineData("status=1",true)][InlineData("status=2",false)][InlineData("status>=1",false)]
     [InlineData("status=1 AND yz_project_id=@current_yz_project_id",true)][InlineData("status=1 AND id=1",false)]
-    public void Selection_proof_requires_each_actual_target_page_term(string extra,bool expected)
+    [InlineData("id=@current_yz_admin_type_id",true,"id=@current_admin_type_id")]
+    [InlineData("id=@current_admin_type_id",true,"id=@current_yz_admin_type_id")]
+    public void Selection_proof_requires_each_actual_target_page_term(string extra,bool expected,string targetCondition="status=1")
     {
-        var catalog=Catalog();catalog.ConfigPages[0].WhereSql="status=1";var model=GenerationModel.Create(catalog,"Example.Proof");var table=Assert.Single(model.Tables);var page=Assert.Single(table.Pages);
+        var catalog=Catalog();catalog.ConfigPages[0].WhereSql=targetCondition;var model=GenerationModel.Create(catalog,"Example.Proof");var table=Assert.Single(model.Tables);var page=Assert.Single(table.Pages);
         Assert.Equal(expected,FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(table,page),new("101","name","选择",extra,""),out _));
     }
     /// <summary>非冗余条件依赖不进入公开输出，写后读取另有固定事务入口，记录可离开筛选页。</summary>
@@ -106,7 +110,9 @@ public sealed class PageConditionGenerationTests
     [InlineData("", false)]
     [InlineData("name LIKE '可用%'", false)]
     [InlineData("name LIKE '其它%'", true)]
-    public async Task Multi_selection_keeps_extra_conditions_in_excel_only(string extra, bool hasImportCondition)
+    [InlineData("id=@current_yz_admin_type_id", true, true)]
+    public async Task Multi_selection_keeps_extra_conditions_in_excel_only(string extra, bool hasImportCondition,
+        bool accountCondition = false)
     {
         var catalog=GeneratedMultiSelectContractTests.Catalog();catalog.ConfigPages.Single(p=>p.Id=="301").WhereSql+=" AND name LIKE '可用%'";
         catalog.ConfigPages.Single(p=>p.Id=="201").IsImport=1;
@@ -157,11 +163,15 @@ public sealed class PageConditionGenerationTests
             }
             Assert.Contains("condition:importCondition,currentRead:true",import);
             var importPlan=Assert.IsType<Metarill.Data.Queries.FixedConditionSqlPlan>(planField!.GetValue(null));
-            var bound=importPlan.BindVariables(new Dictionary<string,object?>());
+            const long adminTypeId=9007199254740995;
+            var bound=accountCondition
+                ?importPlan.BindAccount(new RuntimeActor(7,"账号",false,"100",adminTypeId.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                :importPlan.BindVariables(new Dictionary<string,object?>());
+            if(accountCondition)Assert.Contains("AccountConditionVariables.Require(actor, \"current_admin_type_id\")",import);
             var clause=bound.GetType().GetMethod("RenderConstants",hidden)!
                 .Invoke(bound,[new Metarill.Data.MySqlDatabaseProvider(),"excel",new Func<string,string>(name=>name)])!;
             var arguments=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(clause.GetType().GetProperty("Parameters")!.GetValue(clause));
-            Assert.Equal("其它%",Assert.Single(arguments).Value);
+            Assert.Equal(accountCondition?(object)adminTypeId:"其它%",Assert.Single(arguments).Value);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }

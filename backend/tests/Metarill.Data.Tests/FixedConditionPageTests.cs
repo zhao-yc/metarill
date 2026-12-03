@@ -14,16 +14,22 @@ public sealed partial class FixedConditionSqlTests
         Assert.Contains("=NULL",sql);Assert.DoesNotContain("IS NULL",sql,StringComparison.OrdinalIgnoreCase);Assert.Contains("IN (NULL,@page_0)",sql);Assert.DoesNotContain("9007199254740993",sql);Assert.DoesNotContain("A_%",sql);
     }
     /// <summary>原账号和业务归属参数均来自已认证快照，高位ID精度和文本类型保持。</summary>
-    [Fact]
-    public void Account_conditions_bind_all_original_contexts_and_reject_missing_affiliations()
+    [Theory]
+    [InlineData("current_admin_type_id")]
+    [InlineData("current_yz_admin_type_id")]
+    [InlineData("CURRENT_YZ_ADMIN_TYPE_ID")]
+    public void Account_conditions_bind_all_original_contexts_and_reject_missing_affiliations(string adminVariable)
     {
         var types=new Dictionary<string,string>{{"id","int64"},{"merchant_id","string"},{"dealer_id","int64"},{"main_dealer_id","int64"},{"store_id","int64"},
             {"scope_admin_id","string"}};
         var plan=FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile(
             "id=@current_yz_manager_id AND merchant_id=@current_merchant_id AND dealer_id=@current_dealer_id AND main_dealer_id=@current_main_dealer_id AND store_id=@current_store_id AND "+
-            "scope_admin_id=@current_admin_type_id",types.Keys),types);
+            "scope_admin_id=@"+adminVariable,types.Keys),types);
         var actor=new Metarill.Core.Security.RuntimeActor(9007199254740993,"账号",true,"100","9007199254740995")
             {MerchantId=9007199254740994,DealerId=8,MainDealerId=9,StoreId=10};
+        Assert.Equal("9007199254740995",Metarill.Core.Security.AccountConditionVariables.Require(actor,adminVariable));
+        Assert.Equal(adminVariable,Assert.Single(FixedConditionPlan.ReadVariableReferences(
+            $"scope_admin_id=@{adminVariable} AND name='@{adminVariable}'")));
         using var session=Session();using var command=new MySqlConnector.MySqlCommand();
         var sql=plan.BindAccount(actor).BindConstants(command,session,"account");
         Assert.DoesNotContain("9007199254740993",sql);

@@ -80,15 +80,19 @@ public sealed class CrossTableCachePlanTests
     [InlineData("int64",true,true,0)]
     [InlineData("string",false,false,1,true)]
     [InlineData("int64",true,true,0,true)]
+    [InlineData("string",false,false,1,true,true)]
+    [InlineData("int64",true,true,0,true,true)]
     public void Account_backfill_binds_row_ownership_and_preserves_other_caches(string ownerType,bool global,
-        bool globalSource=false,int targetStorage=1,bool scalarProjection=false)
+        bool globalSource=false,int targetStorage=1,bool scalarProjection=false,bool adminAlias=false)
     {
         var catalog=Catalog("string","caption");
         catalog.ConfigColumns.Add(new(){Id="source_owner",ConfigTableId="source",ColumnName="record_owner_id",LogicalType=ownerType});
         catalog.ConfigColumns.Add(new(){Id="country_owner",ConfigTableId="country",ColumnName="owner_id",LogicalType="int64"});
         catalog.ConfigColumns.Add(new(){Id="country_state",ConfigTableId="country",ColumnName="enabled",LogicalType="bool"});
-        catalog.ConfigPages.Add(new(){Id="source_edit",ConfigTableId="source",WhereSql="record_owner_id=@current_yz_manager_id AND place_id IS NOT NULL"});
-        catalog.ConfigPages.Add(new(){Id="country_list",ConfigTableId="country",WhereSql="owner_id=@current_yz_manager_id AND enabled=1",YzProjectId=catalog.YzProjectId});
+        var sourceVariable=adminAlias?"current_admin_type_id":"current_yz_manager_id";
+        var targetVariable=adminAlias?"current_yz_admin_type_id":"current_yz_manager_id";
+        catalog.ConfigPages.Add(new(){Id="source_edit",ConfigTableId="source",WhereSql=$"record_owner_id=@{sourceVariable} AND place_id IS NOT NULL"});
+        catalog.ConfigPages.Add(new(){Id="country_list",ConfigTableId="country",WhereSql=$"owner_id=@{targetVariable} AND enabled=1",YzProjectId=catalog.YzProjectId});
         if(globalSource)
         {
             catalog.ConfigTables.Single(table=>table.Id=="source").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
@@ -130,7 +134,7 @@ public sealed class CrossTableCachePlanTests
         Assert.Contains("BINARY CAST(b.`record_owner_id` AS CHAR)",sql);
         Assert.Contains(".`owner_id` AS CHAR)=BINARY",sql);
         Assert.Contains(".`enabled`=@mt_cross_cache_",sql);
-        Assert.DoesNotContain("current_yz_manager_id",sql);
+        Assert.DoesNotContain(targetVariable,sql);
         if(scalarProjection)
         {
             var read=Assert.Single(result.Mixed.Consumers).Read;
