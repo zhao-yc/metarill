@@ -24,7 +24,7 @@ internal static class JoinColumnWorkbenchRules
         if(tables.Concat(columns).Concat(pages).Any(row=>T(row,"yz_project_id")!=project||row.GetValueOrDefault("delete_no") is not null))throw new InvalidOperationException("联接配置来源不属于当前项目或已删除。");
         var own=columns.Where(row=>L(row,"config_table_id")==L(source,"id")).ToArray();var names=own.Select(row=>T(row,"column_name")).ToHashSet(StringComparer.OrdinalIgnoreCase);var paths=own.Where(row=>Flag(row,"is_join_column")).Select(row=>T(row,"column_full_name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var groups=new List<JoinColumnGroup>();var plans=new List<JoinColumnPlan>();
-        var cascadeSlots=RedundantCascadeSlots(source,own);
+        var cascadeSlots=CrossTableSlots(source,own);
         var relations=Sort(own.Where(row=>T(row,"column_name").EndsWith("_id",StringComparison.Ordinal)&&!Flag(row,"is_join_column")))
             .Select(row=>(Id:T(row,"id"),Column:T(row,"column_name"),Name:T(row,"name"),Row:(Dictionary<string,object?>?)row)).ToList();
         relations.AddRange(cascadeSlots.Values.Where(slot=>!names.Contains(slot.Column.ColumnName))
@@ -66,10 +66,10 @@ internal static class JoinColumnWorkbenchRules
     private sealed record CascadeSlot(ColumnMetadata Column,IReadOnlyList<CrossTableDictionaryLevel> Levels);
 
     /// <summary>显式层位沿用字段 ID。隐式层位沿用生成器扩展的确定性 ID，共享层按同一槽去重。</summary>
-    private static Dictionary<string,CascadeSlot> RedundantCascadeSlots(Dictionary<string,object?> source,
+    private static Dictionary<string,CascadeSlot> CrossTableSlots(Dictionary<string,object?> source,
         IReadOnlyList<Dictionary<string,object?>> own)
     {
-        if(L(source,"is_rongyu")!=1||L(source,"is_function_table")!=0||L(source,"is_view")!=0||
+        if(L(source,"is_rongyu") is not(0 or 1)||L(source,"is_function_table")!=0||L(source,"is_view")!=0||
             !own.Any(row=>T(row,"control_kind")=="CascadeTree"))return new(StringComparer.Ordinal);
         var table=MetadataRepository.DecodeRow<TableMetadata>(source);
         var declared=Sort(own).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
@@ -89,7 +89,7 @@ internal static class JoinColumnWorkbenchRules
         return (levels.Count==1?tables.SingleOrDefault(table=>T(table,"table_name")==name):null,name,null);
     }
 
-    /// <summary>工作台普通字段副本只提供维护编译器可处理的物理单值终点。</summary>
+    /// <summary>实时联接和物理副本共用实际字典中的同类型非凭据单值终点。</summary>
     private static HashSet<string> CascadeScalarIds(Dictionary<string,object?> target,
         IReadOnlyList<Dictionary<string,object?>> columns)
     {

@@ -198,6 +198,7 @@ public static class NonRedundantReads
     /// <summary>回填依赖查询和配置保存共用联接结果的类型校验。</summary>
     private static void RequireJoinProjection(MetadataCatalog metadata, TableMetadata table, ColumnMetadata column, ISet<string>? scopePages)
     {
+        if(MySqlNonRedundantReadCompiler.TryRequireRootCrossJoinProjection(metadata,table,column))return;
         var fields = new[] { column.ColumnName };
         var type = table.IsRongyu == 1
             ? MySqlNonRedundantReadCompiler.CompileJoinRefresh(metadata, table.Id, column.ColumnName, scopePages).Types[column.ColumnName]

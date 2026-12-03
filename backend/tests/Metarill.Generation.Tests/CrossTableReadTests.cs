@@ -178,9 +178,6 @@ public sealed class CrossTablePackageTests
             : CrossTableReadTests.Catalog(prefix);
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = 0;
         catalog.ConfigPages.Single(page => page.Id == "201").IsExport = 1;
-        if(!catalog.ConfigColumns.Any(column=>column.ConfigTableId=="2"&&column.ColumnName=="country_id"))
-            catalog.ConfigColumns.Add(new() { Id = "26", ConfigTableId = "2", ColumnName = "country_id", LogicalType = "string",
-                ColumnLength = "64", LinkConfigTableId = "3" });
         if(!shared&&(globalSource||scope!="local"))RedundantMultiNameCacheTests.Published(catalog);
         if(scope!="local")
         {
@@ -209,6 +206,10 @@ public sealed class CrossTablePackageTests
                 IsEdit = 0, Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
         }
         if(globalSource||scope!="local")new FrontendPackager().Validate(catalog);
+        // 原配置保存使用同页实际级联读取，两种存储入口均保护已生成字段的静态类型。
+        var sourceTable=catalog.ConfigTables.Single(table=>table.Id=="2");
+        foreach(var projection in catalog.ConfigColumns.Where(column=>column.Id is "9207" or "9208"))
+            NonRedundantReads.RequireJoinProjection(catalog,sourceTable,projection);
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-root-cross-join");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
@@ -251,7 +252,13 @@ public sealed class CrossTablePackageTests
                 Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));
                 output.LogicalType="int32";
                 output.Extra["columnFullName"]=JsonSerializer.SerializeToElement("country.status");
-                catalog.ConfigColumns.Single(column=>column.ConfigTableId=="2"&&column.ColumnName=="country_id").LinkConfigTableId="5";
+                var explicitKey=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId=="2"&&column.ColumnName=="country_id");
+                if(explicitKey is null)
+                {
+                    explicitKey=new(){Id="26",ConfigTableId="2",ColumnName="country_id",LogicalType="string",ColumnLength="64"};
+                    catalog.ConfigColumns.Add(explicitKey);
+                }
+                explicitKey.LinkConfigTableId="5";
                 Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));
             }
         }

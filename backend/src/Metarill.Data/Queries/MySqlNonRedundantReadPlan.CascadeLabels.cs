@@ -630,6 +630,35 @@ public static partial class MySqlNonRedundantReadCompiler
         }).ToArray();
     }
 
+    /// <summary>在原业务页上复核直接级联联接；实时投影只能沿真实槽位及同页共享分支读取。</summary>
+    internal static bool TryRequireRootCrossJoinProjection(MetadataCatalog catalog,TableMetadata table,ColumnMetadata output)
+    {
+        if(table is not {IsRongyu:0,IsView:0,IsFunctionTable:0}||!CrossFlag(output,"isJoinColumn")||
+            Text(output,"columnFullName").Split('.') is not [var prefix,var member]||
+            !MetadataValidation.IsIdentifier(member))return false;
+        var slots=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id&&column.ControlKind=="CascadeTree"&&
+                column.IsVirtualColumn==0&&!CrossFlag(column,"isJoinColumn"))
+            .SelectMany(CrossTableStorageColumns.DictionaryLevels)
+            .Where(level=>output.ColumnName!=level.Prefix+"_name"&&(prefix==level.Prefix||prefix==level.Prefix+"_id"))
+            .Select(level=>level.Prefix+"_id").ToHashSet(StringComparer.Ordinal);
+        if(slots.Count==0)return false;
+        if(slots.Count!=1)throw new InvalidOperationException("联接字段未对应唯一的级联层位。");
+
+        var mappedPages=catalog.ConfigPageColumns.Where(field=>field.ConfigColumnId==output.Id)
+            .Select(field=>field.ConfigPageId).ToHashSet(StringComparer.Ordinal);
+        var pages=catalog.ConfigPages.Where(page=>mappedPages.Contains(page.Id)&&page.ConfigTableId==table.Id).ToArray();
+        if(pages.Length==0)throw new NotSupportedException("实时级联联接缺少实际来源页。");
+        foreach(var page in pages)
+        {
+            var bindings=CrossMembershipBindings(catalog,table,page,slots);
+            var plan=CompileProjectPage(catalog,table.Id,[output.ColumnName],[],bindings,[]);
+            if(plan.Types[output.ColumnName]!=output.LogicalType)
+                throw new InvalidOperationException("联接结果类型与字段配置不一致。");
+            plan.RequireScalarLabelOrigin(output.ColumnName);
+        }
+        return true;
+    }
+
     /// <summary>发现实际多值控件绑定的目标名称，普通非关联输出仍使用原读取计划。</summary>
     private static IEnumerable<(TableMetadata? Source,TableMetadata Table,string Field,ColumnMetadata Relation,
         PageMetadata? SourcePage,PageMetadata? NamePage)> DeclaredMultiNameTargets(MetadataCatalog catalog)

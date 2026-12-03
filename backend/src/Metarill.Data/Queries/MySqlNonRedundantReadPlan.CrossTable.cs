@@ -38,6 +38,28 @@ public static partial class MySqlNonRedundantReadCompiler
         private static string CrossValueKey(string owner,string source,bool joinedLabel,CascadeCacheOwner? cacheOwner)
             =>!joinedLabel?owner+":"+source:owner+":"+source+":joined-label:"+cacheOwner?.Alias;
 
+        /// <summary>逻辑祖先可能没有关联表字段，直接联接只认本页已绑定的层位与目标表。</summary>
+        private TableMetadata? PublishedRootCrossTarget(ColumnMetadata relation,string? ownerAlias)
+        {
+            if(ownerAlias!=rootAlias||matching||root.IsRongyu!=0||relation.ConfigTableId!=root.Id)return null;
+            TableMetadata? target=null;
+            foreach(var binding in crossTables.Values)
+            {
+                var control=columns[root.Id].Values.Single(column=>column.Id==binding.SourceColumnId);
+                var levels=CrossTableStorageColumns.DictionaryLevels(control);
+                for(var index=0;index<levels.Count;index++)
+                {
+                    var level=levels[index];
+                    if(relation.ColumnName!=level.Prefix+"_id")continue;
+                    if(levels.Count!=binding.Levels.Count||PageTarget(binding.Levels[index].PageId) is not{} candidate||
+                        candidate.TableName!=level.Table||target is not null&&candidate.Id!=target.Id)
+                        throw new InvalidOperationException("级联联接字段没有唯一的实际发布目标表。");
+                    target=candidate;
+                }
+            }
+            return target;
+        }
+
         /// <summary>全局业务页可从本页已绑定的稀疏层级续接同类型物理字段，实际层级键由读取计划再次核对。</summary>
         private bool IsPublishedGlobalCrossJoin(ColumnMetadata output)
         {

@@ -71,11 +71,14 @@ public sealed class JoinColumnWorkbenchRulesTests
 
     /// <summary>同一字典的两个层位用实际级联声明区分，隐式层位可经原请求选择。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Redundant_cross_workbench_uses_cascade_levels_for_original_selection(bool shared)
+    [InlineData(1,false)]
+    [InlineData(1,true)]
+    [InlineData(0,false)]
+    [InlineData(0,true)]
+    public void Cross_table_workbench_uses_cascade_levels_for_original_selection(int storage,bool shared)
     {
         var f = CrossSample();
+        f.Source["is_rongyu"] = storage;
         if (shared)
             f.Columns.Add(Row(32, ("config_table_id", 1L), ("column_name", "depot_id"), ("logical_type", "int64"),
                 ("control_kind", "CascadeTree"), ("control_detail", """
@@ -126,11 +129,13 @@ public sealed class JoinColumnWorkbenchRulesTests
     }
 
     /// <summary>已保存的跨表联接保护真实终点、级联控制和父键，不会归到别名同名表。</summary>
-    [Fact]
-    public void Cascade_scalar_reference_protects_the_declared_dictionary_and_path()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public void Cascade_scalar_reference_protects_the_declared_dictionary_and_path(int storage)
     {
         var f = CrossSample();
-        f.Tables[0]["is_rongyu"] = 1;
+        f.Tables[0]["is_rongyu"] = storage;
         f.Columns.Add(Row(49, ("config_table_id", 2L), ("column_name", "customer_id"), ("logical_type", "int64")));
         f.Columns.Add(Row(90, ("config_table_id", 1L), ("column_name", "buyer_rank_no"),
             ("column_full_name", "buyer.rank_no"), ("is_join_column", 1)));

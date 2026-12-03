@@ -37,7 +37,7 @@ public sealed partial class MetadataWorkbenchBusiness
                 foreach(var key in new[]{"column_type","column_length","logical_type","control_kind","control_detail"})values[key]=SqlRowStore.Text(plan.Target,key);
                 if(plan.CascadeScalar)
                 {
-                    // 回填副本由级联控制列维护，目标字段上的编辑控件无权在来源页再建立一条关系。
+                    // 级联联接沿现有层位取值，目标字段的编辑控件不能在来源页建立第二条关系。
                     values["control_kind"]="";
                     values["control_detail"]="";
                 }

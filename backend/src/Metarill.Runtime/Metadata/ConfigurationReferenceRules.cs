@@ -140,7 +140,8 @@ internal static class ConfigurationReferenceRules
         var byName = columns.ToLookup(column => (column.ConfigTableId, column.ColumnName));
         var tableNames = tables.Values.ToLookup(table => table.TableName, StringComparer.Ordinal);
         var crossControls = columns.Where(column => column.ControlKind == "CascadeTree" && column.IsVirtualColumn == 0 &&
-                !IsJoinColumn(column) && tables.GetValueOrDefault(column.ConfigTableId)?.IsRongyu == 1)
+                !IsJoinColumn(column) && tables.GetValueOrDefault(column.ConfigTableId) is
+                    { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 })
             .Select(column => (column, levels: CrossTableStorageColumns.DictionaryLevels(column)))
             .Where(control => control.levels.Count > 0).ToLookup(control => control.column.ConfigTableId, StringComparer.Ordinal);
         var dependents = new Dictionary<ConfigurationRelationReference, List<string>>();

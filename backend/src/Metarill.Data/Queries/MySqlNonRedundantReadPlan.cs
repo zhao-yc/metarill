@@ -966,7 +966,8 @@ public static partial class MySqlNonRedundantReadCompiler
                             MetadataValidation.RequireIdentifier(segment);
                             var relation=JoinForeign(current,segment)
                                 ??throw new InvalidOperationException("联接路径关系不存在。");
-                            var target=Target(relation,ownerAlias:currentAlias);
+                            var target=Target(relation,ownerAlias:currentAlias,
+                                crossProjection:declaredRootPath&&path.Length==2?(column,path[1]):null);
                             projectTreeDisplay=globalTreeJoin&&path.Length==2&&
                                 IsProjectTreeIntermediateDisplay(catalog,current,relation,target,path[^1],column);
                             var treeIntermediate=currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
@@ -1159,23 +1160,24 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>按原优先级解析明确单值关系，所有目标必须在同项目内。</summary>
-        private TableMetadata Target(ColumnMetadata relation,string? ownerAlias=null)
+        private TableMetadata Target(ColumnMetadata relation,string? ownerAlias=null,
+            (ColumnMetadata Output,string Member)? crossProjection=null)
         {
             if(ownerAlias is not null&&!matching&&IsSelfTreeControl(relation))
                 return SelfTreeLabel(catalog,relation).Target;
-            var publishedCross=ownerAlias==rootAlias&&!matching&&root.IsRongyu==0&&relation.ConfigTableId==root.Id&&crossTables.ContainsKey(relation.Id);
-            if(!MetadataStoragePolicy.IsRelationColumn(relation)||relation.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||
-                relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"||relation.ControlKind=="CascadeTree"&&!publishedCross)
+            var publishedCross=PublishedRootCrossTarget(relation,ownerAlias);
+            if(publishedCross is null&&!MetadataStoragePolicy.IsRelationColumn(relation)||relation.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||
+                relation.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"||relation.ControlKind=="CascadeTree"&&publishedCross is null)
                 throw new NotSupportedException("当前路径仅支持明确单值关系或已发布的级联层位。");
-            var definition=Definition(relation);TableMetadata? target=null;
-            var id=Value(definition,"tableId");if(id.Length>0)target=tables.GetValueOrDefault(id);
+            var definition=Definition(relation);var target=publishedCross;
+            var id=Value(definition,"tableId");if(target is null&&id.Length>0)target=tables.GetValueOrDefault(id);
             var pageId=Value(definition,"pageId");if(target is null&&pageId.Length>0)target=PageTarget(pageId);
             if(target is null&&relation.LinkConfigTableId.Length>0)target=tables.GetValueOrDefault(relation.LinkConfigTableId);
             if(target is null&&Text(relation,"linkConfigPageId").Length>0)target=PageTarget(Text(relation,"linkConfigPageId"));
             if(target is null){var name=Value(definition,"table");if(name.Length==0)name=Text(relation,"joinTable");if(name.Length==0&&relation.ColumnName.EndsWith("_id",StringComparison.Ordinal))name=relation.ColumnName[..^3];target=tables.Values.SingleOrDefault(table=>table.TableName==name);}
             if(target is null)throw new InvalidOperationException("关联目标缺失或不是同项目实体表。");
             // 文本键参与精确授权时，控件与字段的实际目标声明须一致。
-            var verifyDeclarations=refreshFields is not null||multiLabel||matching&&relation.LogicalType=="string";
+            var verifyDeclarations=publishedCross is not null||refreshFields is not null||multiLabel||matching&&relation.LogicalType=="string";
             if(verifyDeclarations&&(
                 id.Length>0&&tables.GetValueOrDefault(id)?.Id!=target.Id||
                 pageId.Length>0&&PageTarget(pageId)?.Id!=target.Id||
@@ -1184,7 +1186,11 @@ public static partial class MySqlNonRedundantReadCompiler
                 Text(relation,"joinTable") is {Length:>0} joined&&joined!=target.TableName||
                 Text(relation,"linkConfigPageId") is {Length:>0} linked&&PageTarget(linked)?.Id!=target.Id))
                 throw new InvalidOperationException("固定关系目标的有效声明相互矛盾。");
-            ValidateTarget(target);return target;
+            ValidateTarget(target);
+            if(publishedCross is not null&&crossProjection is{} projection&&
+                !IsOrdinaryJoinedScalar(storage[target.Id],target,Column(target,projection.Member),projection.Output))
+                throw new NotSupportedException("直接级联联接只允许同类型的普通物理标量。");
+            return target;
         }
         /// <summary>固定审计目标与业务关系使用相同实体主键约束，不能因固定表名绕过唯一性前提。</summary>
         private void ValidateTarget(TableMetadata target)

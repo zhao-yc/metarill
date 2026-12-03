@@ -5321,12 +5321,15 @@ public sealed partial class ConfigurationMaterializedValueTests
 
     /// <summary>执行原候选和保存入口，证明确切物理类型、只读页面映射、生成回填目录及过期选择整批拒绝。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Join_workbench_saves_cascade_scalars_for_generation(bool staleTarget)
+    [InlineData(1,false)]
+    [InlineData(1,true)]
+    [InlineData(0,false)]
+    [InlineData(0,true)]
+    public async Task Join_workbench_saves_cascade_scalars_for_generation(int storage,bool staleTarget)
     {
         using var f = new Fixture();
-        f.Get("config_table", 10)["is_rongyu"] = 1;
+        f.Get("config_table", 10)["is_rongyu"] = storage;
+        f.Get("config_page", 30)["is_export"] = 1;
         AddField(21, 10, "id", "bigint", "int64");
         AddField(22, 10, "yz_project_id", "bigint", "int64");
         var control = AddField(23, 10, "depot_id", "bigint", "int64");
@@ -5367,6 +5370,10 @@ public sealed partial class ConfigurationMaterializedValueTests
         var saved = JsonSerializer.SerializeToElement(await workbench.SaveJoinColumnsAsync(request));
         Assert.Equal(2,saved.GetProperty("createdCount").GetInt32());
         var metadata = new MetadataRepository(f.Store,f.Registry);
+        var published = await metadata.LoadProjectAsync("1");
+        var owner = published.ConfigTables.Single(table=>table.Id=="10");
+        foreach(var projection in published.ConfigColumns.Where(field=>field.ConfigTableId==owner.Id&&field.ColumnName.EndsWith("_rank_no",StringComparison.Ordinal)))
+            NonRedundantReads.RequireJoinProjection(published,owner,projection);
         var guard = new ConfigurationMutationGuard(f.Store,f.Registry,f.Authorization,
             new(f.Store,f.Registry,f.Authorization,new(f.Store,f.Registry,new PlatformSecurityCurrentResources(f.Store,metadata),
                 new PlatformSecurityCurrentSessionPolicy(f.Store))));
@@ -5400,6 +5407,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("rank_no >= 0",SqlRowStore.Text(f.Get("config_page",31L),"where_sql"));
 
         var catalog = await metadata.LoadProjectAsync("1");
+        var physical = MetadataStoragePolicy.ForTable(catalog,catalog.ConfigTables.Single(table=>table.Id=="10"));
         foreach (var prefix in new[]{"country","depot"})
         {
             var projection = Assert.Single(catalog.ConfigColumns, field => field.ConfigTableId=="10"&&field.ColumnName==prefix+"_rank_no");
@@ -5407,6 +5415,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             Assert.Equal("int32",projection.LogicalType);
             Assert.Empty(projection.ControlKind);
             Assert.Equal(0,projection.IsDbNotNull);
+            Assert.Equal(storage==1,physical.IsPhysical(projection));
             var mapping = Assert.Single(catalog.ConfigPageColumns, field => field.ConfigColumnId==projection.Id);
             Assert.Equal("30",mapping.ConfigPageId);
             Assert.Equal("1",mapping.Extra["isReadOnly"].ToString());
@@ -5415,13 +5424,25 @@ public sealed partial class ConfigurationMaterializedValueTests
         try
         {
             var generated = new CSharpGenerator().Generate(catalog,output.FullName,"Example.JoinCascade");
-            var maintenanceFile = Assert.Single(generated.GeneratedFiles,path=>path=="GeneratedRegistration.g.cs");
-            var maintenance = await File.ReadAllTextAsync(Path.Combine(output.FullName,maintenanceFile));
-            Assert.Contains("CompileWithDerivedCrossTables",maintenance);
-            Assert.Contains("country_rank_no",maintenance);
-            Assert.Contains("depot_rank_no",maintenance);
-            Assert.Contains("source_country",maintenance);
-            Assert.Contains("source_depot",maintenance);
+            if(storage==1)
+            {
+                var maintenanceFile = Assert.Single(generated.GeneratedFiles,path=>path=="GeneratedRegistration.g.cs");
+                var maintenance = await File.ReadAllTextAsync(Path.Combine(output.FullName,maintenanceFile));
+                Assert.Contains("CompileWithDerivedCrossTables",maintenance);
+                Assert.Contains("country_rank_no",maintenance);
+                Assert.Contains("depot_rank_no",maintenance);
+                Assert.Contains("source_country",maintenance);
+                Assert.Contains("source_depot",maintenance);
+            }
+            else
+            {
+                var serviceFile = Assert.Single(generated.GeneratedFiles,path=>path=="Services/ActualTableService.g.cs");
+                var service = await File.ReadAllTextAsync(Path.Combine(output.FullName,serviceFile));
+                Assert.Contains("ReadPlan30",service);
+                Assert.Contains("ExportReadPlan30",service);
+                Assert.Contains("country_rank_no",service);
+                Assert.Contains("depot_rank_no",service);
+            }
         }
         finally
         {
