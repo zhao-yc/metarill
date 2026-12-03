@@ -19,6 +19,70 @@ public sealed class MySqlIntegrationFactAttribute : FactAttribute
 
 public sealed class MySqlIntegrationTests
 {
+    /// <summary>已有混合大小写列和索引能直接预览，并沿原拼写执行原定向改列。</summary>
+    [MySqlIntegrationFact]
+    public async Task Schema_sync_keeps_physical_case_of_existing_columns_and_indexes()
+    {
+        using var session = new DatabaseSession(ReadOptions());
+        var service = new SchemaService(session);
+        var table = "mt_test_case_" + Guid.NewGuid().ToString("N")[..12];
+        var quoted = session.Provider.QuoteIdentifier(table);
+        await using var connection = session.Provider.CreateConnection(session.Options);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            CREATE TABLE {quoted} (ID BIGINT NOT NULL PRIMARY KEY,
+              State_Code INT NULL, Display_Name VARCHAR(40) NULL,
+              INDEX Ix_State (State_Code DESC, Display_Name ASC))
+              ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """;
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            command.CommandText = $"INSERT INTO {quoted} (id, state_code, display_name) VALUES (1,5,'现有记录')";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            var name = new ColumnMetadata { Id = "name", ConfigTableId = "table", ColumnName = "display_name",
+                LogicalType = "string", ColumnLength = "40" };
+            var normalIndex = JsonSerializer.SerializeToElement(new
+                { id = "idx", indexName = "ix_state", configTableId = "table", isUnique = 0 });
+            var catalog = new MetadataCatalog
+            {
+                YzProjectId = "100",
+                ConfigTables = [new() { Id = "table", TableName = table }],
+                ConfigColumns = [
+                    new() { Id = "id", ConfigTableId = "table", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+                    new() { Id = "state", ConfigTableId = "table", ColumnName = "state_code", LogicalType = "int32" }, name],
+                ConfigIndexes = [normalIndex],
+                ConfigIndexColumns = [
+                    JsonSerializer.SerializeToElement(new { configIndexId = "idx", configColumnId = "state", sortNo = 10, sortDirection = "DESC" }),
+                    JsonSerializer.SerializeToElement(new { configIndexId = "idx", configColumnId = "name", sortNo = 20, sortDirection = "ASC" })]
+            };
+            Assert.Empty((await service.PreviewAsync(catalog)).Changes);
+            catalog.ConfigIndexes[0] = JsonSerializer.SerializeToElement(new
+                { id = "idx", indexName = "ix_state", configTableId = "table", isUnique = 1 });
+            var conflict = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(catalog));
+            Assert.Contains("已存在但结构不同", conflict.Message);
+            catalog.ConfigIndexes[0] = normalIndex;
+
+            name.ColumnLength = "64";
+            var scope = new SchemaOperationScope(catalog.YzProjectId, 1, 1, SchemaOperationKind.ModifyColumn, name.Id);
+            var scoped = await service.PreviewOperationAsync(scope, catalog);
+            Assert.Equal("Display_Name", Assert.Single(scoped.Plan.Changes).Column);
+            Assert.True((await service.ApplyOperationAsync(scope, catalog, scoped.Plan.Id, scoped.Confirmation)).Succeeded);
+            Assert.Empty((await service.PreviewAsync(catalog)).Changes);
+            var actual = Assert.Single((await service.InspectAsync(catalog)).Tables);
+            Assert.Equal("varchar(64)", Assert.Single(actual.Columns, column => column.Name == "Display_Name").StoreType);
+            Assert.Contains(actual.Columns, column => column is { Name: "ID", PrimaryKey: true });
+            var index = Assert.Single(actual.Indexes!);
+            Assert.Equal("Ix_State", index.Name);
+            Assert.Equal(new[] { "State_Code", "Display_Name" }, index.Columns);
+            Assert.Equal(new[] { "DESC", "ASC" }, index.Directions);
+            command.CommandText = $"SELECT display_name FROM {quoted} WHERE id=1";
+            Assert.Equal("现有记录", await command.ExecuteScalarAsync());
+        }
+        finally { await DropTemporaryAsync(session, table); }
+    }
+
     /// <summary>从独占样本读取原列属性，真实执行两种改列入口并核对数据与排序语义。</summary>
     [MySqlIntegrationFact]
     public async Task Schema_modify_keeps_live_column_attributes()

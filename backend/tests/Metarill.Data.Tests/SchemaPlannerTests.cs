@@ -87,6 +87,38 @@ public sealed class SchemaPlannerTests
         Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(desired, required));
     }
 
+    /// <summary>MySQL 用同一列和索引匹配不同大小写的名称；索引方向仍须相同。</summary>
+    [Theory]
+    [InlineData(false, "DESC", false)]
+    [InlineData(true, "DESC", true)]
+    [InlineData(false, "ASC", true)]
+    public void Existing_column_and_index_names_follow_mysql_case_rules(bool unique, string direction, bool conflict)
+    {
+        var actual = new DatabaseSchema("test_db", [new("test_record",
+            [new("ID", "bigint", false, true), new("State_Code", "int", true), new("Display_Name", "varchar(40)", true)],
+            Indexes: [new("Ix_State", false, ["State_Code", "Display_Name"]) { Directions = ["DESC", "ASC"] }])]);
+        var desired = new DatabaseSchema("test_db", [new("test_record",
+            [new("id", "bigint", false, true), new("state_code", "int", true), new("display_name", "varchar(40)", true)],
+            Indexes: [new("ix_state", unique, ["state_code", "display_name"]) { Directions = [direction, "ASC"] }])]);
+        if (conflict)
+            Assert.Contains("已存在但结构不同", Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compare(actual, desired)).Message);
+        else
+            Assert.Empty(MySqlSchemaPlanner.Compare(actual, desired));
+    }
+
+    /// <summary>定向扩宽使用实际列名，保留原物理拼写。</summary>
+    [Fact]
+    public void Scoped_modify_matches_case_insensitively_and_keeps_physical_spelling()
+    {
+        var actual = new DatabaseSchema("test_db", [new("test_record", [new("Display_Name", "varchar(20)", true)])]);
+        var desired = new DatabaseSchema("test_db", [new("test_record", [new("display_name", "varchar(50)", true)])]);
+        Assert.Empty(SchemaService.CompareOperation(SchemaOperationKind.AddColumn, actual,
+            new("test_db", [new("test_record", [new("display_name", "varchar(20)", true)])])));
+        var change = Assert.Single(SchemaService.CompareOperation(SchemaOperationKind.ModifyColumn, actual, desired));
+        Assert.Equal("Display_Name", change.Column);
+        Assert.Equal("ALTER TABLE `test_record` MODIFY COLUMN `Display_Name` varchar(50) NULL", change.Sql);
+    }
+
     /// <summary>全表预览和关系字段定向改列均保留未由元数据管理的列属性。</summary>
     [Theory]
     [InlineData(false, "操作员的''路径\\\\文档")]

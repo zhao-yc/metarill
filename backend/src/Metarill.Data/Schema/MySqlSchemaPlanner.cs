@@ -108,7 +108,8 @@ public static class MySqlSchemaPlanner
             }
             foreach (var column in expectedTable.Columns)
             {
-                var found = actual.Columns.SingleOrDefault(c => c.Name == column.Name);
+                // MySQL 的列名不区分大小写。修改列时沿用数据库返回的实际拼写。
+                var found = actual.Columns.SingleOrDefault(c => c.Name.Equals(column.Name, StringComparison.OrdinalIgnoreCase));
                 if (found is null)
                 {
                     // 给已存在的行补必填值需要业务回填方案，首期不允许 MySQL 静默填零。
@@ -122,18 +123,18 @@ public static class MySqlSchemaPlanner
                         throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 的空间约束或默认值需要独立迁移。");
                     if (found.Generated || found.PrimaryKey != column.PrimaryKey || (!column.Nullable && found.Nullable) || !CanWiden(found.StoreType, column.StoreType))
                         throw new InvalidOperationException($"字段 {actual.Name}.{column.Name} 涉及不支持或可能破坏数据的结构变化。");
-                    var definition = Definition(column, found.MySqlAttributes, current.NoBackslashEscapes);
-                    changes.Add(new SchemaChange("widenColumn", actual.Name, column.Name, $"ALTER TABLE {Quote(actual.Name)} MODIFY COLUMN {definition}"));
+                    var definition = Definition(column with { Name = found.Name }, found.MySqlAttributes, current.NoBackslashEscapes);
+                    changes.Add(new SchemaChange("widenColumn", actual.Name, found.Name, $"ALTER TABLE {Quote(actual.Name)} MODIFY COLUMN {definition}"));
                 }
             }
             foreach (var index in expectedTable.Indexes ?? [])
             {
-                var foundIndex = actual.Indexes?.SingleOrDefault(x => x.Name == index.Name);
+                var foundIndex = actual.Indexes?.SingleOrDefault(x => x.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase));
                 if (foundIndex is null)
                     changes.Add(new SchemaChange("addIndex", actual.Name, null, $"ALTER TABLE {Quote(actual.Name)} ADD {IndexDefinition(index)}"));
                 // 元数据声明的普通索引要求覆盖完整列，且能被查询优化器使用。
                 else if (foundIndex.HasUnsupportedPhysicalFeatures || foundIndex.Unique != index.Unique ||
-                    !foundIndex.Columns.SequenceEqual(index.Columns, StringComparer.Ordinal) ||
+                    !foundIndex.Columns.SequenceEqual(index.Columns, StringComparer.OrdinalIgnoreCase) ||
                     !IndexDirectionRules.Read(foundIndex).SequenceEqual(IndexDirectionRules.Read(index), StringComparer.Ordinal))
                     throw new InvalidOperationException($"索引 {actual.Name}.{index.Name} 已存在但结构不同，请单独制定迁移方案。");
             }

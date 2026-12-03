@@ -271,7 +271,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
         {
             var current = after.Tables.SingleOrDefault(table => table.Name == original.Name);
             if (current is null) continue;
-            var columns = current.Columns.ToDictionary(column => column.Name, StringComparer.Ordinal);
+            var columns = current.Columns.ToDictionary(column => column.Name, StringComparer.OrdinalIgnoreCase);
             if (original.Columns.Any(column => columns.TryGetValue(column.Name, out var found) &&
                                                found.MySqlAttributes != column.MySqlAttributes))
                 throw new InvalidOperationException("核验发现原列的字符集、排序规则或注释发生变化。");

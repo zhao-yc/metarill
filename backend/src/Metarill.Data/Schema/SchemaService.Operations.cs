@@ -95,7 +95,8 @@ public sealed partial class SchemaService
         if (kind != SchemaOperationKind.CreateTable && actual is null)
             throw new SchemaOperationRejectedException("目标实体表不存在，请先按表配置建表。");
         if (kind == SchemaOperationKind.DropColumn) return PlanDropColumns(actual!, expected.Columns);
-        if (kind == SchemaOperationKind.ModifyColumn && !actual!.Columns.Any(column => column.Name == expected.Columns[0].Name))
+        if (kind == SchemaOperationKind.ModifyColumn && !actual!.Columns.Any(column =>
+                column.Name.Equals(expected.Columns[0].Name, StringComparison.OrdinalIgnoreCase)))
             throw new SchemaOperationRejectedException("目标字段尚未创建，请先使用增列入口。");
         IReadOnlyList<SchemaChange> changes;
         try { changes = MySqlSchemaPlanner.Compare(current, desired); }
@@ -108,7 +109,8 @@ public sealed partial class SchemaService
             _ => throw new SchemaOperationRejectedException("结构操作无效。")
         };
         if (changes.Any(change => change.Kind != expectedChange &&
-            !(kind == SchemaOperationKind.ModifyColumn && change.Kind == "addColumn" && change.Column != expected.Columns[0].Name)))
+            !(kind == SchemaOperationKind.ModifyColumn && change.Kind == "addColumn" &&
+                !string.Equals(change.Column, expected.Columns[0].Name, StringComparison.OrdinalIgnoreCase))))
             throw new SchemaOperationRejectedException("实际差异与指定结构操作不一致，请按正确范围重新预览。");
         return MySqlSchemaPlanner.GroupColumnChanges(expected, changes,
             kind == SchemaOperationKind.AddColumn ? "addColumns" : "modifyColumns");
