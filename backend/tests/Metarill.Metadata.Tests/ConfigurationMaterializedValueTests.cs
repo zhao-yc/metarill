@@ -1818,6 +1818,101 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("", SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
     }
 
+    /// <summary>原页面可按自动产生的级联名称筛选，来源字段变更不能留下无法发布的条件。</summary>
+    [Theory]
+    [InlineData(false, 0, false, false)]
+    [InlineData(true, 1, false, false)]
+    [InlineData(false, 1, true, false)]
+    [InlineData(true, 0, true, false)]
+    [InlineData(false, 1, true, true)]
+    public async Task Page_data_condition_protects_implicit_cascade_fields(bool mcp, int redundant, bool crossTable, bool changeType)
+    {
+        using var f = new Fixture();
+        var detail = crossTable
+            ? """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"department","parentField":"parent_id"}]}"""
+            : """{"sourceMode":"selfTree","selfTree":{"table":"department","parentField":"parent_id"}}""";
+        f.Get("config_table", 10)["is_rongyu"] = redundant;
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = 0;
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        f.Get("config_column", 61)["is_db_not_null"] = 1;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "parent_id"), ("logical_type", "int64")));
+        AddSelectionProjection(f, 71, 32, 63);
+        if (crossTable)
+        {
+            f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "country")));
+            f.Add("config_page", Row(("id", 35L), ("config_table_id", 12L), ("yz_project_id", 1L), ("yz_admin_type_id", 90L)));
+            f.Add("config_column", Row(("id", 65L), ("config_table_id", 12L), ("yz_project_id", 1L),
+                ("column_name", "id"), ("logical_type", "int64"), ("is_db_not_null", 1)));
+            f.Add("config_column", Row(("id", 66L), ("config_table_id", 12L), ("yz_project_id", 1L),
+                ("column_name", "name"), ("logical_type", "string")));
+            AddSelectionProjection(f, 72, 35, 66);
+        }
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "department_id";
+        source["logical_type"] = changeType ? "string" : "int64";
+        source["column_type"] = changeType ? "nvarchar" : "bigint";
+        source["control_kind"] = "CascadeTree";
+        source["control_detail"] = detail;
+        source["is_virtual_column"] = 0;
+        source["is_join_column"] = 0;
+
+        var conditionalColumn = changeType ? "country_id" : crossTable ? "country_name" : "department_name";
+        var condition = changeType ? "country_id LIKE '10%'" : conditionalColumn + " = '启用'";
+        await SaveWhere(condition);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(ChangeColumn);
+        Assert.Contains("页面 30", error.Message);
+        Assert.Contains(conditionalColumn, error.Message);
+        Assert.Equal(before, f.Snapshot());
+        var replacesWithExplicitField = crossTable && !changeType;
+        if (replacesWithExplicitField)
+        {
+            // 显式列已承担同名条件时，移除原级联不会使条件失效。
+            f.Add("config_column", Row(("id", 83L), ("config_table_id", 10L), ("yz_project_id", 1L),
+                ("column_name", conditionalColumn), ("logical_type", "string"), ("column_type", "nvarchar")));
+        }
+        else
+            await SaveWhere("");
+        await ChangeColumn();
+        Assert.Equal(replacesWithExplicitField ? condition : "", SqlRowStore.Text(f.Get("config_page", 30), "where_sql"));
+
+        Task<bool> SaveWhere(string text) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = Row(("where_sql", text));
+            await f.Store.UpdateAsync("config_page", 30, patch);
+            await f.Observer.BeforeCommitAsync(f.Context("config_page", 30, patch));
+            return true;
+        });
+
+        async Task ChangeColumn()
+        {
+            if (mcp)
+            {
+                await McpColumnWriter(f).DeleteAsync("20", default);
+                return;
+            }
+            var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+                new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+            var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+            var page = f.Registry.Platform.ConfigPages.First(p => p.ConfigTableId == "6217714881724416").Id;
+            await f.Session.InTransactionAsync(async () =>
+            {
+                var original = f.Get("config_column", 20);
+                var patch = changeType ? Row(("column_type", "bigint"), ("logical_type", "int64")) : Row(("control_kind", "Text"));
+                var replacement = new Dictionary<string, object?>(original);
+                foreach (var (key, value) in patch) replacement[key] = value;
+                await guard.BeforeWriteAsync(new(page, "config_column", RecordMutationOperation.Update, 20,
+                    f.Authorization.RequireAdministrator(), original, replacement, patch.Keys.ToHashSet(StringComparer.Ordinal),
+                    f.Session.CurrentTransaction!));
+                await f.Store.UpdateAsync("config_column", 20, patch);
+                await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+                return true;
+            });
+        }
+    }
+
     /// <summary>普通标量初始值在页面字段事务校验，合法输入和显式清空保留。</summary>
     [Theory]
     [InlineData("date", "date", "", "2024-02-29 12:34:56", "2024-02-29")]

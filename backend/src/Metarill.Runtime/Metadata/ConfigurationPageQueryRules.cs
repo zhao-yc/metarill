@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data.Queries;
 using Metarill.Runtime.Persistence;
@@ -83,6 +84,64 @@ internal static class ConfigurationPageQueryRules
         if (!AccountConditionVariables.IsPageField(variable, column.ColumnName) || !IsAccountColumn(column))
             throw InvalidCondition();
         return false;
+    }
+
+    /// <summary>按生成器同一扩展规则比较来源字段变更前后，保护仍被页面条件引用的自动列。</summary>
+    internal static async Task RequireRetainedDerivedColumnsAsync(SqlRowStore store, long project, long tableId,
+        RecordMutationValidation change, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project };
+        var pages = (await store.ReadForUpdateAsync("config_page", scope, token))
+            .Where(page => !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "where_sql"))).ToArray();
+        if (pages.Length == 0) return;
+        var tableRow = (await store.ReadForUpdateAsync("config_table",
+            new Dictionary<string, object?> { ["id"] = tableId, ["yz_project_id"] = project }, token)).SingleOrDefault();
+        if (tableRow is null) return;
+        var table = MetadataRepository.DecodeRow<TableMetadata>(tableRow);
+        var rows = await store.ReadForUpdateAsync("config_column", scope, token);
+        var index = rows.FindIndex(row => SqlRowStore.Id(row) == change.RecordId);
+        if (index < 0) return;
+        var declared = rows.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+        var declaredIds = declared.Select(column => column.Id).ToHashSet(StringComparer.Ordinal);
+        var before = QueryableColumns(table, declared);
+        var derived = before.Where(column => !declaredIds.Contains(column.Id)).ToArray();
+        if (derived.Length == 0) return;
+
+        var replacement = new Dictionary<string, object?>(rows[index]);
+        foreach (var (key, value) in change.ScopeValues) replacement[key] = value;
+        var newDeclared = declared.ToList();
+        if (change.Operation == RecordMutationOperation.Delete || SqlRowStore.Id(replacement, "config_table_id") != tableId)
+            newDeclared.RemoveAt(index);
+        else
+        {
+            var column = MetadataRepository.DecodeRow<ColumnMetadata>(replacement);
+            column.LogicalType = MetadataColumnTypePolicy.Resolve(column.ColumnName, column.LogicalType, column.ColumnType,
+                creating: false, logicalSubmitted: change.SubmittedFields.Contains("logical_type"),
+                physicalSubmitted: change.SubmittedFields.Contains("column_type"), allowTextCascadeLeaf: column.ControlKind == "CascadeTree");
+            newDeclared[index] = column;
+        }
+        var after = QueryableColumns(table, newDeclared).ToDictionary(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
+        var affected = derived.Where(column => !after.TryGetValue(column.ColumnName, out var next) ||
+            next.LogicalType != column.LogicalType || next.ControlKind != column.ControlKind || IsJoined(next) != IsJoined(column))
+            .Select(column => column.ColumnName).ToHashSet(StringComparer.Ordinal);
+        if (affected.Count == 0) return;
+        var fields = before.Select(column => column.ColumnName).ToArray();
+        foreach (var page in pages)
+        {
+            FixedConditionPlan syntax;
+            try { syntax = FixedConditionPlan.Compile(SqlRowStore.Text(page, "where_sql"), fields); }
+            catch (ArgumentException) { continue; }
+            foreach (var term in syntax.Terms.Where(term => affected.Contains(term.Field)))
+            {
+                if (!after.ContainsKey(term.Field))
+                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(page, "id")} 的数据条件正在使用自动字段 {term.Field}，请先调整条件。");
+                try { RequireTerms([term], after); }
+                catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
+                {
+                    throw new BusinessRuleException($"页面 {SqlRowStore.Text(page, "id")} 的数据条件与自动字段 {term.Field} 的新类型不兼容，请先调整条件。");
+                }
+            }
+        }
     }
 
     /// <summary>按变更后在当前事务中的列定义复核已用的条件，仅检查此次变更所涉及的比较项。</summary>
