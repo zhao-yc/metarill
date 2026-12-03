@@ -33,13 +33,22 @@ public static partial class MySqlNonRedundantReadCompiler
             GlobalCrossTableTarget.Declared(owner)||GlobalCrossTableTarget.Declared(target)||
             effective.TableId.Length>0&&effective.TableId!=target.Id||effective.Table.Length>0&&effective.Table!=target.TableName||
             !IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true))return null;
-        var labels=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id);
+        var labels=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var original=labels.SingleOrDefault(column=>column.ColumnName==baseline.NameField);
         var display=labels.SingleOrDefault(column=>column.ColumnName==effective.NameField);
+        if(original is null||display is null)return null;
+
+        // 自动名称没有独立字段映射，默认名称和简称各按其实际字典页证明。
+        bool PublishedCrossName(PageMetadata dictionary,ColumnMetadata label)=>label.LogicalType=="string"&&
+            label.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
+            CrossTableStorageColumns.PublishesPageField(catalog,target,dictionary,label.ColumnName);
+        var originalPageId=baseline.PageId.Length>0?baseline.PageId:Text(relation,"linkConfigPageId");
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
-        return original is not null&&display is not null&&IsProjectMultiLabel(owner,relation,target,storage,original)&&
-            IsProjectMultiLabel(owner,relation,target,storage,display)&&
-            MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,page.Id,display.Id)?display.ColumnName:null;
+        var validOriginal=IsProjectMultiLabel(owner,relation,target,storage,original)||
+            catalog.ConfigPages.Any(candidate=>candidate.Id==originalPageId&&PublishedCrossName(candidate,original));
+        var validDisplay=PublishedCrossName(page,display)||IsProjectMultiLabel(owner,relation,target,storage,display)&&
+            MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,page.Id,display.Id);
+        return validOriginal&&validDisplay?display.ColumnName:null;
     }
 
     private sealed partial class Builder

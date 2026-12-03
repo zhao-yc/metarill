@@ -28,10 +28,12 @@ public sealed class CrossTableDisplayTests
 
     /// <summary>页级数据库复选可维护原字典页实际通过级联控件开放的简称。</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public Task Database_checkbox_page_override_reads_published_implicit_cross_name(int targetStorage) =>
-        CheckOriginalSelection("MultiCheckBoxDatabase", 1, targetStorage, overrideName: true);
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    [InlineData(1, 1)]
+    public Task Database_checkbox_page_override_reads_published_implicit_cross_name(int sourceStorage, int targetStorage) =>
+        CheckOriginalSelection("MultiCheckBoxDatabase", sourceStorage, targetStorage, overrideName: true);
 
     private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName)
     {
@@ -59,12 +61,20 @@ public sealed class CrossTableDisplayTests
             catalog.ConfigPages.Single(item => item.Id == "201").WhereSql += " AND name <> '未发布'";
             catalog.ConfigPages.Add(new() { Id = "902", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id" });
             catalog.ConfigPageColumns.Add(new() { Id = "90293", ConfigPageId = "902", ConfigColumnId = "93", IsShow = 1, IsEdit = 1 });
-            catalog.ConfigColumns.Add(new() { Id = "95", ConfigTableId = "9", ColumnName = "target_country_names",
-                LogicalType = "string", ColumnLength = "max", Extra = new() {
-                    ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement("target.country_name")
-                } });
-            catalog.ConfigPageColumns.Add(new() { Id = "90195", ConfigPageId = "901", ConfigColumnId = "95", IsShow = 1, IsEdit = 0 });
+            if (sourceStorage == 0)
+            {
+                var businessPage = catalog.ConfigPages.Single(item => item.Id == "901");
+                businessPage.IsExport = businessPage.IsImport = 1;
+            }
+            if (sourceStorage == 1)
+            {
+                catalog.ConfigColumns.Add(new() { Id = "95", ConfigTableId = "9", ColumnName = "target_country_names",
+                    LogicalType = "string", ColumnLength = "max", Extra = new() {
+                        ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                        ["columnFullName"] = JsonSerializer.SerializeToElement("target.country_name")
+                    } });
+                catalog.ConfigPageColumns.Add(new() { Id = "90195", ConfigPageId = "901", ConfigColumnId = "95", IsShow = 1, IsEdit = 0 });
+            }
         }
         if (sourceStorage == 1 && !multiple)
         {
@@ -135,6 +145,29 @@ public sealed class CrossTableDisplayTests
             Assert.NotNull(assembly.GetType(projectNamespace + ".Generated.VOs." + published.Name + "Vo")?.GetProperty("CountryName"));
             var service = assembly.GetType(projectNamespace + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            if (overrideName && sourceStorage == 0)
+            {
+                Assert.NotNull(service.GetMethod("ImportCheckbox901_93Async", BindingFlags.Instance | BindingFlags.NonPublic));
+                Assert.NotNull(service.GetMethod("Export901Async"));
+                if (targetStorage == 0)
+                {
+                    var selected = NonRedundantReadCompilation.ForPage(model, owner, page);
+                    var names = DatabaseCheckboxCompilation.Resolve(model, owner, page, source).Definition!.Names!.Source.ColumnName;
+                    Assert.DoesNotContain(MetadataStoragePolicy.ForTable(catalog, owner.Source).PhysicalColumns,
+                        column => column.ColumnName == names);
+                    var plan = NonRedundantReadCompilation.CompilePage(model, owner, ["id", names], [names], [],
+                        selected.SingleTargets, selected.MultiTargets);
+                    const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+                    var sql = plan.GetType().GetProperty("MySql", hidden)!.GetValue(plan)!;
+                    var expressions = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(
+                        sql.GetType().GetProperty("Expressions", hidden)!.GetValue(sql));
+                    var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(
+                        sql.GetType().GetProperty("ArrayNamePredicates", hidden)!.GetValue(sql));
+                    Assert.Contains("`cross_pick_country`", expressions[names]);
+                    Assert.Contains("`cross_pick_country`", predicates[names]);
+                    Assert.Contains("multi_value.`yz_project_id`", predicates[names]);
+                }
+            }
             var maintenance = assembly.GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(maintenance.TypeHandle);
         }
