@@ -10,6 +10,50 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class RedundantPhysicalSelfTreeTests
 {
+    /// <summary>原字段工作台保存的空白覆盖与省略等效，详情、筛选均继承完整的表级定义。</summary>
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    public async Task Blank_cascade_page_settings_inherit_original_list_and_detail(bool crossTable, int storage)
+    {
+        const string prefix = "blank_tree_detail";
+        const string projectNamespace = "Example.BlankTreeDetail";
+        var catalog = crossTable ? CrossTableReadTests.Catalog(prefix) : storage == 0
+            ? NonRedundantSelfTreeTests.Catalog(prefix, automatic: true)
+            : Catalog(prefix, "string", "int64", "single");
+        if (crossTable || storage == 0)
+            RedundantMultiNameCacheTests.Published(catalog);
+        var table = catalog.ConfigTables.Single(item => item.Id == "2");
+        table.IsRongyu = storage;
+        var field = catalog.ConfigPageColumns.Single(item => item.ConfigPageId == "201" && item.ConfigColumnId == "25");
+        field.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-cascade-blank-settings");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var inherited = Path.Combine(directory, "inherited");
+            var blank = Path.Combine(directory, "blank");
+            new FrontendPackager().Validate(catalog);
+            new CSharpGenerator().Generate(catalog, inherited, projectNamespace);
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(" \t\r\n\u3000");
+            var metadata = JsonSerializer.Serialize(catalog);
+            new FrontendPackager().Validate(catalog);
+            new CSharpGenerator().Generate(catalog, blank, projectNamespace);
+            foreach (var kind in new[] { "list", "detail" })
+            {
+                var route = Path.Combine("frontend", "pages", "yzp", $"{table.TableName}-{kind}-201.vue");
+                var expected = await File.ReadAllTextAsync(Path.Combine(inherited, route));
+                Assert.Contains("yzp-cascade-tree", expected);
+                Assert.Equal(expected, await File.ReadAllTextAsync(Path.Combine(blank, route)));
+            }
+            Assert.Equal(metadata, JsonSerializer.Serialize(catalog));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>四键和八种目录逐页验证缓存、传播与Full能力，不能改写输入配置。</summary>
     [Theory][InlineData("string","string")][InlineData("string","int64")][InlineData("int64","string")][InlineData("int64","int64")]
     public void All_physical_self_and_mixed_pages_have_one_proven_leaf_cache(string type,string parent)

@@ -83,7 +83,10 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     {
         var detail = settings is null ? "" : Text(settings.Extra, "controlDetail");
         var kind = effectiveKind ?? column.Source.ControlKind;
-        return detail.Length == 0 || ((kind is "ConstList" or "ConstDownList") && JavaWhitespace.IsBlank(detail))
+        // 级联详情与固定候选编译一致，空白页设置沿用完整的表字段定义。
+        return detail.Length == 0 ||
+            kind == "CascadeTree" && string.IsNullOrWhiteSpace(detail) ||
+            (kind is "ConstList" or "ConstDownList") && JavaWhitespace.IsBlank(detail)
             ? column.Source.ControlDetail
             : detail;
     }

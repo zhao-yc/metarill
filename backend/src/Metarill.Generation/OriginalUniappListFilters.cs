@@ -133,7 +133,7 @@ internal static partial class OriginalUniappListRenderer
                 case "CheckBox": markup.Append($"<uni-data-checkbox v-model='filters.{key}' :localdata='$checkboxRange' />"); break;
                 case "CascadeTree":
                     // 后端级联能力仍由导出门禁检查；模板保持原组件，不能降级成普通输入框。
-                    var definition = CascadeDefinition(string.IsNullOrWhiteSpace(detail) ? column.Source.ControlDetail : detail);
+                    var definition = CascadeDefinition(detail);
                     var prefix = "/admin/auto/" + table.Source.TableName + "/" + page.Source.Id;
                     var leaf = key.EndsWith("Id", StringComparison.Ordinal) ? key[..^2] : key;
                     markup.Append($"<yzp-cascade-tree :value='filters.{key}' :definition='{Html(definition)}' request-url='{prefix}/cascadeTreeOptions{column.Source.Id}' path-request-url='{prefix}/cascadeTreePath{column.Source.Id}' leaf-id-property='{key}' leaf-name-property='{leaf}Name' placeholder=\"请选择{Html(column.Source.Name)}\" primary-color=\"{color}\" @input='receiveCascadeTreeFilter{column.Source.Id}' />");
