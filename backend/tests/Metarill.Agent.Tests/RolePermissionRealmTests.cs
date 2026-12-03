@@ -41,6 +41,48 @@ public sealed class RolePermissionRealmTests
         Assert.Equal(stored, JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]));
     }
 
+    /// <summary>表类型撤掉页面复制和导入时，拒绝从旧动作目录提交的整份草稿，并保留已保存授权。</summary>
+    [Theory]
+    [InlineData("is_function_table")]
+    [InlineData("is_view")]
+    public async Task Transfer_actions_changing_with_table_kind_invalidate_the_workbench_revision(string tableFlag)
+    {
+        using var f = new PrincipalRealmFixture();
+        await Seed(f);
+        var page = f.Registry.Platform.ConfigPages[0];
+        var table = f.Row("config_table", long.Parse(page.ConfigTableId));
+        var pageRow = f.Row("config_page", long.Parse(page.Id));
+        pageRow["is_copy"] = 1;
+        pageRow["import_method"] = "OnlyNew";
+        var business = Business(f, await f.Identity());
+        var snapshot = Json(await business.SnapshotAsync("11"));
+        var saved = Json(await business.SaveAsync(new("11", snapshot.GetProperty("revision").GetString()!,
+            new([], new() { [page.Id] = ["is_query", "is_copy", "is_import"] }, []))));
+        var oldRevision = saved.GetProperty("revision").GetString()!;
+        var oldGrant = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
+
+        table[tableFlag] = 1;
+        // 旧草稿只提交仍有效的查询动作，也必须先识别原动作目录已经变化。
+        var stale = await Assert.ThrowsAsync<InvalidOperationException>(() => business.SaveAsync(new("11", oldRevision,
+            new([], new() { [page.Id] = ["is_query"] }, []))));
+        Assert.Contains("YZP_CONFLICT", stale.Message);
+        var currentGrant = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
+        Assert.Equal(SqlRowStore.Id(oldGrant), SqlRowStore.Id(currentGrant));
+        Assert.Equal("[\"is_copy\",\"is_import\",\"is_query\"]", SqlRowStore.Text(currentGrant, "permission_values"));
+
+        var refreshed = Json(await business.SnapshotAsync("11"));
+        var actions = refreshed.GetProperty("catalog").GetProperty("pages").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == page.Id).GetProperty("actions").EnumerateArray()
+            .Select(item => item.GetString()).ToArray();
+        Assert.DoesNotContain("is_copy", actions);
+        Assert.DoesNotContain("is_import", actions);
+        var revision = refreshed.GetProperty("revision").GetString()!;
+        Assert.NotEqual(oldRevision, revision);
+        await business.SaveAsync(new("11", revision, new([], new() { [page.Id] = ["is_query"] }, [])));
+        var updated = Assert.Single(await f.Store.ReadAsync("yz_role_permission"));
+        Assert.Equal("[\"is_query\"]", SqlRowStore.Text(updated, "permission_values"));
+    }
+
     /// <summary>平台 HTTP 边界实际消费同后台持久授权，普通角色分别调用已开放的复制或导入。</summary>
     [Theory]
     [InlineData("copy", "import", "is_copy")]

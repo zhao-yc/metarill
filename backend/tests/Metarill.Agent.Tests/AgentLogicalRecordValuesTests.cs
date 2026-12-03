@@ -11,6 +11,7 @@ namespace Metarill.Agent.Tests;
 public sealed class AgentLogicalRecordValuesTests
 {
     private static readonly IReadOnlyDictionary<string,string> Names=new Dictionary<string,string>{{"countryId","country_id"}};
+    private static readonly AgentPublishedPage Page = new("1", "2", "示例详情", "sample_record", false, []);
     /// <summary>装载逻辑值优先于物理空位；已装载null也不能回落成实体值。</summary>
     [Theory][InlineData("9007199254740993")][InlineData(null)]
     public void Logical_proof_takes_precedence_over_physical_property(string? logical)
@@ -33,7 +34,7 @@ public sealed class AgentLogicalRecordValuesTests
     private static IReadOnlyDictionary<string,object?> Read(Record record)
     {
         var method=typeof(AgentCapabilityCatalog).Assembly.GetType("Metarill.Runtime.Agent.AgentRecordValues",true)!.GetMethod("Read",BindingFlags.Static|BindingFlags.NonPublic)!;
-        try{return (IReadOnlyDictionary<string,object?>)method.Invoke(null,[record,typeof(Record),Names,new[]{"countryId"}])!;}
+        try{return (IReadOnlyDictionary<string,object?>)method.Invoke(null,[record,typeof(Record),Names,new[]{"countryId"},Page])!;}
         catch(TargetInvocationException error)when(error.InnerException is not null){ExceptionDispatchInfo.Capture(error.InnerException).Throw();throw;}
     }
     private sealed class Record:IGeneratedRuleRecord

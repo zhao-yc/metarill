@@ -64,8 +64,11 @@ public sealed class SecurityCoordinationExtractionTests
             var clone=snapshot with{};Assert.True(snapshot.Equals(clone));
             Assert.Throws<InvalidOperationException>(()=>RequireLoaded(adapter,f.Session,previous,clone));
             Assert.Throws<InvalidOperationException>(()=>RequireLoaded(new(f.Store,metadata),f.Session,previous,snapshot));
-            // 继承读取补上固定选择列、当前页字段与真实父子行；顺序、范围及原事务证明仍严格检查。
-            Assert.Equal(new[]{"config_table","config_page","config_column","config_menu","config_page_column","config_child","config_button"},f.Provider.Commands.Select(Table));Assert.All(f.Provider.Commands,sql=>Assert.EndsWith(" FOR UPDATE",sql));
+            // 自定义页和生成页都在当前后台内锁读；固定选择列及父子继承仍使用原事务和顺序。
+            Assert.Equal(new[]{"config_table","config_page","config_custom_page","config_column","config_menu","config_page_column","config_child","config_button","config_button"},f.Provider.Commands.Select(Table));Assert.All(f.Provider.Commands,sql=>Assert.EndsWith(" FOR UPDATE",sql));
+            var custom=f.Provider.Commands.Single(sql=>Table(sql)=="config_custom_page");Assert.Contains("`yz_project_id`=@",custom);Assert.Contains("`yz_admin_type_id`=@",custom);
+            var buttons=f.Provider.Commands.Where(sql=>Table(sql)=="config_button").ToArray();
+            Assert.Contains("`config_page_id` IN (",buttons[0]);Assert.Contains("`config_custom_page_id` IN (",buttons[1]);Assert.All(buttons,sql=>Assert.Contains("`yz_project_id`=@",sql));
             var columns=f.Provider.Commands.Single(sql=>Table(sql)=="config_column");Assert.Contains("`id` IN (",columns);Assert.Contains("`yz_project_id`=@",columns);
             var fields=f.Provider.Commands.Single(sql=>Table(sql)=="config_page_column");Assert.Contains("`config_page_id` IN (",fields);Assert.Contains("`yz_project_id`=@",fields);
             var children=f.Provider.Commands.Single(sql=>Table(sql)=="config_child");Assert.Contains("`parent_config_page_id` IN (",children);Assert.Contains("`yz_project_id`=@",children);
@@ -161,10 +164,10 @@ public sealed class SecurityCoordinationExtractionTests
         });Assert.All(f.Provider.Commands,sql=>Assert.EndsWith(" FOR UPDATE",sql));
     }
 
-    /// <summary>原复制与importMethod开关按平台投影进入真实Guard门禁，不能误复用修改开关或改变旧非空解释。</summary>
+    /// <summary>复制和文本导入方式按原页面配置进入实际门禁，数字 JSON 不属于文本配置。</summary>
     [Theory]
     [InlineData("copy-on",true)][InlineData("copy-off",false)][InlineData("import-on",true)][InlineData("import-method",true)]
-    [InlineData("import-space",false)][InlineData("import-number",true)][InlineData("import-null",false)]
+    [InlineData("import-space",false)][InlineData("import-number",false)][InlineData("import-null",false)]
     public void Copy_and_import_flags_use_the_original_effective_page_contract(string mode,bool allowed)
     {
         using var f=new PrincipalRealmFixture();var page=f.Registry.Platform.ConfigPages.First();page.IsCopy=mode=="copy-on"?1:0;page.IsImport=mode=="import-on"?1:0;page.IsSave=0;

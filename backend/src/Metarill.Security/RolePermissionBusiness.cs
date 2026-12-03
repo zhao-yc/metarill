@@ -179,6 +179,12 @@ public sealed class RolePermissionBusiness(SqlRowStore store,IRolePermissionCata
             ["buttons"] = catalog.ConfigButtons.OrderBy(button=>button.GetProperty("id").ToString(),StringComparer.Ordinal)
         };
         if (catalog.CustomPages.Count > 0) catalogContent["customPages"] = catalog.CustomPages.OrderBy(page=>page.Id,StringComparer.Ordinal);
+        // 页面开关可保持不变，但表改成视图或功能表后，复制和导入会从草稿目录移除。
+        // 只记录被表类型禁用的页面，保留原有普通记录页的 revision。
+        var blockedTransfers = catalog.ConfigPages
+            .Where(page => !catalog.RecordTables.Contains(page.ConfigTableId) && (page.IsCopy == 1 || PageExcelPolicy.CanImport(page)))
+            .Select(page => page.Id).Order(StringComparer.Ordinal).ToArray();
+        if (blockedTransfers.Length > 0) catalogContent["blockedTransfers"] = blockedTransfers;
         var source=new
         {
             role=new{id=SqlRowStore.Text(role,"id"),adminTypeId=SqlRowStore.Text(role,"yz_admin_type_id"),isSuper=SqlRowStore.Text(role,"is_super"),isScope=SqlRowStore.Text(role,"is_scope")},
