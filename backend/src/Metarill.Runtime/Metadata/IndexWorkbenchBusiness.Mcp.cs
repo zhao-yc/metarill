@@ -38,33 +38,6 @@ public sealed partial class IndexWorkbenchBusiness
         }, token);
     }
 
-    /// <summary>按当前项目从索引定位真实表，再在同一项目锁内注销指定索引及其字段。</summary>
-    public Task<long> DeleteMcpAsync(string indexId, CancellationToken token)
-    {
-        var actor = RequireAdministrator();
-        var id = MetadataWorkbenchRules.ParseToolId(indexId);
-        return store.Session.InTransactionAsync(async () =>
-        {
-            var project = await LockProjectAsync(actor, token);
-            var rows = await store.ReadProjectedAsync("config_index", ["config_table_id"],
-                new Dictionary<string, object?> { ["id"] = id, ["yz_project_id"] = SqlRowStore.Id(project) }, token);
-            var row = rows.SingleOrDefault() ?? throw new UnauthorizedAccessException("索引不存在或不属于当前项目。");
-            var scope = await ReadLockedScopeAsync(SqlRowStore.Id(row, "config_table_id"), project, token);
-            RequireManagedTarget(scope, id);
-            foreach (var column in scope.IndexColumns.Where(column => SqlRowStore.Id(column, "config_index_id") == id))
-                await MarkDeletedAsync("config_index_column", SqlRowStore.Id(column), actor, token);
-            await MarkDeletedAsync("config_index", id, actor, token);
-            return id;
-        }, token);
-    }
-
-    private static void RequireManagedTarget(Scope scope, long id)
-    {
-        var target = scope.Indexes.SingleOrDefault(row => SqlRowStore.Id(row) == id)
-            ?? throw new UnauthorizedAccessException("索引不存在或不属于当前配置表。");
-        if (!IsManaged(target)) throw new BusinessRuleException("只能修改或删除业务托管索引。");
-    }
-
     /// <summary>原 MCP 以排序优先级提交联合字段，按稳定顺序重编号。兼容仅提交真实字段 ID。</summary>
     private static IndexWorkbenchRules.Index ParseMcpIndex(string indexName, string indexType,
         IReadOnlyList<McpIndexColumnInput?> columns, string? indexId, int? isEnabled)

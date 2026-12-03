@@ -22,5 +22,5 @@ public sealed partial class ConfigurationMetadataMcpTools
      Description("逻辑删除当前项目的托管索引和字段定义。")]
     public static Task<CallToolResult> DeleteIndexConfig(string indexId, IndexWorkbenchBusiness indexes,
         HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token) =>
-        WriteMetadata("索引", "索引配置删除成功", auth, logger, async _ => new { id = await indexes.DeleteMcpAsync(indexId, token) });
+        WriteMetadata("索引", "索引配置删除成功", auth, logger, async _ => new { id = await indexes.DeleteIndexAsync(indexId, token) });
 }

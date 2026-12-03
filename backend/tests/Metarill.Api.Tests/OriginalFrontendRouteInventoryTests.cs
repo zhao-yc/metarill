@@ -109,6 +109,25 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
                 Assert.Equal(HttpStatusCode.NoContent, button.StatusCode);
                 Assert.Equal("supported", Assert.Single(button.Headers.GetValues("X-Original-Route-Probe")));
             }
+            // 原索引单项操作必须进入聚合处理入口，普通配置表删除依然关闭。
+            using (var body = new StringContent("""{"indexId":"9007199254740993"}""", Encoding.UTF8, "application/json"))
+            using (var indexDelete = await client.PostAsync("/api/admin/custom/config_table/delete_index", body))
+            {
+                Assert.Equal(HttpStatusCode.NoContent, indexDelete.StatusCode);
+                Assert.Equal("supported", Assert.Single(indexDelete.Headers.GetValues("X-Original-Route-Probe")));
+            }
+            using (var anonymous = new HttpRequestMessage(HttpMethod.Post, "/api/admin/custom/config_table/delete_index")
+            {
+                Content = new StringContent("""{"indexId":"9007199254740993"}""", Encoding.UTF8, "application/json")
+            })
+            {
+                anonymous.Headers.Add("X-Test-Check-Index-Authorization", "true");
+                using var denied = await client.SendAsync(anonymous);
+                Assert.Equal(HttpStatusCode.OK, denied.StatusCode);
+                using var response = JsonDocument.Parse(await denied.Content.ReadAsStringAsync());
+                Assert.Equal(500, response.RootElement.GetProperty("code").GetInt32());
+                Assert.Equal("登录超时", response.RootElement.GetProperty("msg").GetString());
+            }
             // 原菜单排序的打开、列表和保存共用同一实际 MVC 路由。
             foreach (var action in new[] { "", "&action=list", "&action=save" })
             {
@@ -174,12 +193,15 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
         finally{Environment.SetEnvironmentVariable("METARILL_SETTINGS",previous);File.Delete(settings);Directory.Delete(directory);}
     }
 
-    /// <summary>在资源阶段结束请求，早于模型绑定与控制器实例/动作执行；只验证实际路由选择。</summary>
+    /// <summary>路由探针在资源阶段结束请求，索引登录检查才执行实际动作。</summary>
     private sealed class Probe:IAsyncResourceFilter
     {
         public Task OnResourceExecutionAsync(ResourceExecutingContext context,ResourceExecutionDelegate next)
         {
             var action=(ControllerActionDescriptor)context.ActionDescriptor;var supported=true;
+            if (action.ControllerName == "IndexWorkbench" && action.ActionName == "Delete" &&
+                context.HttpContext.Request.Headers.ContainsKey("X-Test-Check-Index-Authorization"))
+                return next();
             if(action.ControllerName=="CompatibilityButton"&&action.ActionName=="Legacy")
             {
                 // 通配路由不能证明功能存在，必须由生产策略验证固定地址确有登记。

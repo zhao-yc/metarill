@@ -53,11 +53,16 @@ public sealed partial class ConfigurationMaterializedValueTests
             configTableId = "10", revision = previous.Revision, indexes = Array.Empty<object>()
         })));
 
-        Assert.Equal(id, await writer.DeleteMcpAsync(idText, default));
+        var beforeDelete = await writer.SnapshotAsync(JsonSerializer.SerializeToElement(new { configTableId = "10" }));
+        Assert.Equal(id, await writer.DeleteIndexAsync(idText, default));
         Assert.IsType<DateTime>(f.Get("config_index", id)["delete_no"]);
         Assert.IsType<DateTime>(f.Get("config_index_column", activeId)["delete_no"]);
         Assert.Equal(sibling, JsonSerializer.Serialize(new[] { f.Get("config_index", 61), f.Get("config_index", 62),
             f.Get("config_index_column", 63), f.Get("config_index_column", 64) }));
+        await Assert.ThrowsAsync<MetadataRevisionConflictException>(() => writer.SaveAsync(JsonSerializer.SerializeToElement(new
+        {
+            configTableId = "10", revision = beforeDelete.Revision, indexes = Array.Empty<object>()
+        })));
 
         // 原 Web 入口仍按版本全量替换托管列表，已带回 ID 的字段保持归属。
         var current = await writer.SnapshotAsync(JsonSerializer.SerializeToElement(new { configTableId = "10" }));
@@ -88,8 +93,8 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         var before = f.Snapshot();
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => writer.SaveMcpAsync("16", "yzp_idx_target", "NORMAL", fields, "61", 1, reader, default));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => writer.DeleteMcpAsync("63", default));
-        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.DeleteMcpAsync("62", default));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => writer.DeleteIndexAsync("63", default));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.DeleteIndexAsync("62", default));
         await Assert.ThrowsAsync<BusinessRuleException>(() => writer.SaveMcpAsync("10", "yzp_idx_target", "NORMAL", fields, null, 1, reader, default));
         await Assert.ThrowsAsync<BusinessRuleException>(() => writer.SaveMcpAsync("10", "yzp_idx_target", "NORMAL",
             [new(ConfigColumnId: "20", ColumnName: "different_column")], "61", 1, reader, default));
@@ -101,7 +106,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Provider.SkipWrite = (sql, _) => sql.StartsWith("UPDATE `config_index`", StringComparison.Ordinal);
         await Assert.ThrowsAsync<InvalidOperationException>(() => writer.SaveMcpAsync("10", "yzp_idx_changed", "NORMAL", fields, "61", 1, reader, default));
         Assert.Equal(before, f.Snapshot());
-        await Assert.ThrowsAsync<RecordWriteRejectedException>(() => writer.DeleteMcpAsync("61", default));
+        await Assert.ThrowsAsync<RecordWriteRejectedException>(() => writer.DeleteIndexAsync("61", default));
         Assert.Equal(before, f.Snapshot());
     }
 

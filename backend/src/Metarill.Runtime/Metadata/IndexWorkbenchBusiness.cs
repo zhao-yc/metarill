@@ -42,6 +42,34 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
         }, cancellationToken);
     }
 
+    /// <summary>网页登录入口和 MCP 共用单项删除，在项目锁内注销真实索引及其从属字段。</summary>
+    public Task<long> DeleteIndexAsync(string? indexId, CancellationToken token)
+    {
+        var actor = RequireAdministrator();
+        var id = MetadataWorkbenchRules.ParseToolId(indexId);
+        return store.Session.InTransactionAsync(async () =>
+        {
+            var project = await LockProjectAsync(actor, token);
+            var rows = await store.ReadProjectedAsync("config_index", ["config_table_id"],
+                new Dictionary<string, object?> { ["id"] = id, ["yz_project_id"] = SqlRowStore.Id(project) }, token);
+            var row = rows.SingleOrDefault() ?? throw new UnauthorizedAccessException("索引不存在或不属于当前项目。");
+            var scope = await ReadLockedScopeAsync(SqlRowStore.Id(row, "config_table_id"), project, token);
+            RequireManagedTarget(scope, id);
+            foreach (var column in scope.IndexColumns.Where(column => SqlRowStore.Id(column, "config_index_id") == id))
+                await MarkDeletedAsync("config_index_column", SqlRowStore.Id(column), actor, token);
+            await MarkDeletedAsync("config_index", id, actor, token);
+            return id;
+        }, token);
+    }
+
+    /// <summary>实际目标必须在锁住的当前表内且属于业务托管索引。</summary>
+    private static void RequireManagedTarget(Scope scope, long id)
+    {
+        var target = scope.Indexes.SingleOrDefault(row => SqlRowStore.Id(row) == id)
+            ?? throw new UnauthorizedAccessException("索引不存在或不属于当前配置表。");
+        if (!IsManaged(target)) throw new BusinessRuleException("只能修改或删除业务托管索引。");
+    }
+
     /// <summary>锁后校验并应用索引。全量工作台与原单索引工具共用物理列、名称和序号规则。</summary>
     private async Task<IReadOnlyList<long>> ApplyLockedAsync(Scope scope, IReadOnlyList<IndexWorkbenchRules.Index> indexes,
         bool replaceAll, RuntimeActor actor, CancellationToken cancellationToken)

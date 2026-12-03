@@ -2,8 +2,11 @@ using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Runtime.Metadata;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Metarill.Api.Controllers;
+
+public sealed record IndexDeleteRequest(JsonElement IndexId);
 
 /// <summary>索引聚合接口保留原UI形状；保存配置不代表物理数据库已经同步。</summary>
 [ApiController]
@@ -17,6 +20,19 @@ public sealed class IndexWorkbenchController(IndexWorkbenchBusiness business) : 
     [HttpPost("save_indexes")]
     public async Task<R<IndexWorkbenchSnapshot>> Save([FromBody] JsonElement request, [FromHeader(Name = "X-Metarill-Metadata-Revision")] string? revision, CancellationToken cancellationToken)
     { try { return Envelope(await business.SaveAsync(request, revision, cancellationToken)); } catch (MetadataRevisionConflictException exception) { return R<IndexWorkbenchSnapshot>.Error(exception.Message, 409); } }
+
+    /// <summary>沿用原单项索引删除地址，聚合业务只注销指定索引的配置和从属字段。</summary>
+    [HttpPost("delete_index")]
+    public async Task<R<object?>> Delete([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] IndexDeleteRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var indexId = request?.IndexId is { ValueKind: JsonValueKind.String or JsonValueKind.Number } value
+            ? value.ToString()
+            : null;
+        await business.DeleteIndexAsync(indexId, cancellationToken);
+        return R<object?>.Success();
+    }
+
     /// <summary>map兼容既有工作台的版本读取方式。</summary>
     private static R<IndexWorkbenchSnapshot> Envelope(IndexWorkbenchSnapshot snapshot)
     { var response = R<IndexWorkbenchSnapshot>.Success(snapshot); response.Map["revision"] = snapshot.Revision; return response; }
