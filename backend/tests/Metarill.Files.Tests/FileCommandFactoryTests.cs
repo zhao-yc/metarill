@@ -305,8 +305,15 @@ public sealed class FileCommandFactoryTests
     [InlineData("{\"extensions\":[\" TXT \",\" .PDF \"]}", true, 100, 1, 0, "plan.pdf", null)]
     [InlineData("{\"extensions\":[\" TXT \",\" .PDF \"]}", true, 100, 1, 0, "plan.csv", SuffixLimitError)]
     [InlineData("{\"extensions\":[\"txt\",\" .EXE \"]}", true, 100, 1, 0, "plan.exe", SuffixLimitError)]
+    [InlineData("", true, 100, 1, 0, "扫描.BMP", null, "image/bmp")]
+    [InlineData("{\"extensions\":[\" .MOV \"]}", true, 100, 1, 0, "现场.MOV", null, "video/quicktime")]
+    [InlineData("", true, 100, 1, 0, "片段.avi", null, "video/x-msvideo")]
+    [InlineData("{\"extensions\":[\"mkv\"]}", true, 100, 1, 0, "回放.mkv", null, "video/matroska")]
+    [InlineData("{\"extensions\":[\"txt\"]}", true, 100, 1, 0, "扫描.bmp", SuffixLimitError)]
+    [InlineData("{\"extensions\":[\"mov\"]}", true, 100, 1, 0, "现场.mov", SuffixLimitError, null, ".txt")]
     public async Task Web_upload_plan_shares_original_file_field_limits(
-        string detail, bool published, int hostLimit, int sizeMb, int extraBytes, string fileName, string? expectedError)
+        string detail, bool published, int hostLimit, int sizeMb, int extraBytes, string fileName, string? expectedError,
+        string? expectedMime = null, string? hostExtension = null)
     {
         const long mib = 1024L * 1024L;
         var table = new TableMetadata { Id = "10", TableName = "attachment_form", IsFunctionTable = 1 };
@@ -326,14 +333,30 @@ public sealed class FileCommandFactoryTests
         var infrastructure = System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
             File.ReadAllText(infrastructurePath), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
         var writes = new List<string>();
-        var provider = new Provider { Write = command => { writes.Add(command.CommandText); return 1; } };
+        var provider = new Provider
+        {
+            Write = command =>
+            {
+                writes.Add(command.CommandText);
+                if (expectedMime is not null)
+                {
+                    var parameters = command.Parameters.Cast<DbParameter>();
+                    Assert.Contains(parameters, parameter => Equals(parameter.Value, expectedMime));
+                    Assert.DoesNotContain(parameters, parameter => Equals(parameter.Value, "text/html"));
+                }
+                return 1;
+            }
+        };
         using var session = new DatabaseSession(
             new() { ExpectedDatabase = "offline", ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused" },
             null, provider);
+        var options = new FileLibraryOptions { MaxFileBytes = hostLimit * mib };
+        if (hostExtension is not null)
+            options = options with { AllowedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { hostExtension } };
         var files = new FileLibraryService(new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(catalog, infrastructure)),
-            new FileMetadataContext([catalog]), new SnowflakeIdGenerator(29), new FunctionFileAuthorization("upload"),
-            new FileLibraryOptions { MaxFileBytes = hostLimit * mib });
-        var request = new FileUploadRequest(fileName, null, sizeMb * mib + extraBytes, published ? field.Id : null);
+            new FileMetadataContext([catalog]), new SnowflakeIdGenerator(29), new FunctionFileAuthorization("upload"), options);
+        var request = new FileUploadRequest(fileName, expectedMime is null ? null : "text/html",
+            sizeMb * mib + extraBytes, published ? field.Id : null);
 
         if (expectedError is null)
         {

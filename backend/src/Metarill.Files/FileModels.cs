@@ -16,7 +16,11 @@ public sealed record FileLibraryOptions
     public string? LegacyPublicBaseUrl { get; init; }
     public long MaxFileBytes { get; init; } = 100L * 1024 * 1024;
     public IReadOnlySet<string> AllowedExtensions { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".pdf", ".txt", ".csv", ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt", ".zip", ".mp3", ".mp4" };
+    {
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp",
+        ".pdf", ".txt", ".csv", ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt", ".zip",
+        ".mp3", ".mp4", ".mov", ".avi", ".mkv"
+    };
 }
 /// <summary>已建立真实文件访问身份后的读取拒绝；保留UnauthorizedAccessException继承以兼容现有拒权处理，宿主须映射403。</summary>
 public sealed class AuthenticatedFileReadDeniedException(string message) : UnauthorizedAccessException(message) { }
@@ -101,8 +105,9 @@ public static partial class FileValidation
     /// <summary>响应 MIME 来自服务端扩展名映射，上传者不能把普通文件声明成 HTML。</summary>
     public static string ContentType(string name) => Path.GetExtension(name).ToLowerInvariant() switch
     {
-        ".jpg" or ".jpeg" => "image/jpeg", ".png" => "image/png", ".gif" => "image/gif", ".webp" => "image/webp",
+        ".jpg" or ".jpeg" => "image/jpeg", ".png" => "image/png", ".gif" => "image/gif", ".webp" => "image/webp", ".bmp" => "image/bmp",
         ".pdf" => "application/pdf", ".txt" => "text/plain", ".csv" => "text/csv", ".mp3" => "audio/mpeg", ".mp4" => "video/mp4",
+        ".mov" => "video/quicktime", ".avi" => "video/x-msvideo", ".mkv" => "video/matroska",
         ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xls" => "application/vnd.ms-excel",
         ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".doc" => "application/msword",
         ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation", ".ppt" => "application/vnd.ms-powerpoint",

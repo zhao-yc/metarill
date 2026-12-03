@@ -149,3 +149,13 @@
 引用解析保留文件首次出现的顺序和字符串 ID 精度。事务按文件 ID 固定顺序加锁，核对项目、文件状态和读取权限后才写入引用。附件超过字段上限，或最后一项文件属于其他项目，整笔回滚。单文件大小、扩展名和访问级别继续按当前配置校验。已有独立应用同步 Files 后端运行时并按原入口重新生成。专项实库和正式浏览器验收留到后续。
 
 7 项对照在原基线均失败，修复后全部通过。文件模块 613 项通过、60 项依赖环境的用例跳过。23 项生成回归通过，含冗余和非冗余两个完整包的列表及详情生成、构建。API 和 CLI 严格构建零警告、零错误。
+
+## B1077 原文件控件的 BMP 和视频附件
+
+原控件识别的 BMP、MOV、AVI 和 MKV 加入服务端默认上传后缀。字段和部署配置都允许该后缀时，原上传入口可签发计划。已显式配置允许后缀的部署继续采用该配置。文件服务根据名称后缀写入内容类型，S3 直传计划的表单也使用该值。
+
+BMP、MOV 和 AVI 分别使用 `image/bmp`、`video/quicktime` 和 `video/x-msvideo`，MKV 使用 `video/matroska`。 [ASP.NET Core 文件类型映射](https://github.com/dotnet/aspnetcore/blob/main/src/Middleware/StaticFiles/src/FileExtensionContentTypeProvider.cs)、[Matroska 媒体类型登记](https://www.rfc-editor.org/rfc/rfc9559.html#section-27.18.1)
+
+已有独立应用同步 Files 后端运行时后重新构建。专项实库、真实 S3 和浏览器验收留到后续。
+
+修复前 5 项对照复现失败。修复后文件模块 620 项通过、60 项依赖环境的用例跳过。定向验证四种格式的上传计划、客户端声明的 MIME 与服务端保存值不同的情况、字段及部署限制、MKV 直传表单。6 项生成和独立包回归通过，API 和 CLI 严格构建零警告、零错误。

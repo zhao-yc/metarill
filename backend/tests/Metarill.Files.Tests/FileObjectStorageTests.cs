@@ -13,26 +13,29 @@ namespace Metarill.Files.Tests;
 public sealed class FileObjectStorageTests
 {
     /// <summary>使用真实 SDK 签名，验证浏览器表单只写暂存键并绑定精确大小。</summary>
-    [Fact]
-    public async Task Direct_form_is_opt_in_and_signs_only_the_staging_object()
+    [Theory]
+    [InlineData("notes.txt", "text/plain")]
+    [InlineData("回放.mkv", "video/matroska")]
+    public async Task Direct_form_is_opt_in_and_signs_only_the_staging_object(string fileName, string expectedType)
     {
         using var disabled = new FileObjectStorage(Options(Profile()));
         var deadline = DateTimeOffset.UtcNow.AddMinutes(30);
-        Assert.Null(await disabled.TryPlanDirectAsync(disabled.CreateKey(allowDirect: true), "text/plain", 12, deadline));
+        var contentType = FileValidation.ContentType(fileName);
+        Assert.Null(await disabled.TryPlanDirectAsync(disabled.CreateKey(allowDirect: true), contentType, 12, deadline));
 
         using var storage = new FileObjectStorage(Options(Profile() with
         {
             DirectUploadEndpoint = "https://uploads.invalid/"
         }));
-        Assert.Null(await storage.TryPlanDirectAsync(storage.CreateKey(), "text/plain", 12, deadline));
+        Assert.Null(await storage.TryPlanDirectAsync(storage.CreateKey(), contentType, 12, deadline));
         var key = storage.CreateKey(allowDirect: true);
         Assert.InRange(key.Length, 1, 100);
         Assert.True(FileObjectStorage.IsDirectUpload(key));
-        var plan = Assert.IsType<LocalUploadPlan>(await storage.TryPlanDirectAsync(key, "text/plain", 12, deadline));
+        var plan = Assert.IsType<LocalUploadPlan>(await storage.TryPlanDirectAsync(key, contentType, 12, deadline));
         Assert.Equal("DIRECT_FORM", plan.UploadMode);
         Assert.Equal("https://uploads.invalid/metarill-test", plan.UploadUrl);
         Assert.Empty(plan.Headers);
-        Assert.Equal("text/plain", plan.FormData["Content-Type"]);
+        Assert.Equal(expectedType, plan.FormData["Content-Type"]);
         Assert.StartsWith("objects/upload-staging/", plan.FormData["key"]);
         Assert.Equal(deadline, plan.ExpireAt);
         using var policy = System.Text.Json.JsonDocument.Parse(Convert.FromBase64String(plan.FormData.Single(field => field.Key.Equals("policy", StringComparison.OrdinalIgnoreCase)).Value));
