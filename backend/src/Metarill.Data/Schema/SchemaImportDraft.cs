@@ -110,11 +110,17 @@ public static class SchemaImportDraftCompiler
             var bare=type.Split('(')[0];var precision=type==bare?0:type[^2]-'0';
             column.LogicalType=bare;column.ColumnType=precision==6?bare:bare+"("+precision.ToString(CultureInfo.InvariantCulture)+")";
         }
+        else if (StringColumnShape.TextCapacity(type).HasValue)
+        {
+            // 新识别的文本宽度沿用原字段页的“字符”选项，长度记录实际物理类型。
+            column.LogicalType = "string";
+            column.ColumnType = type is "tinytext" or "mediumtext" ? "nvarchar" : type;
+            column.ColumnLength = type;
+        }
         else
         {
-            column.LogicalType = type switch { "int" => "int32", "bigint" => "int64", "double" => "double", "tinyint(1)" => "bool", "text" or "longtext" => "string", "date" => "date", "datetime(6)" => "datetime", "time(6)" => "time", "point" => "point", "json" => "json", "longblob" => "binary", _ => throw new NotSupportedException("当前逻辑类型不能无损表达物理类型：" + type) };
+            column.LogicalType = type switch { "int" => "int32", "bigint" => "int64", "double" => "double", "tinyint(1)" => "bool", "date" => "date", "datetime(6)" => "datetime", "time(6)" => "time", "point" => "point", "json" => "json", "longblob" => "binary", _ => throw new NotSupportedException("当前逻辑类型不能无损表达物理类型：" + type) };
             column.ColumnType = type switch { "tinyint(1)" => "tinyint", "datetime(6)" => "datetime", "time(6)" => "time", _ => type };
-            if (type is "text" or "longtext") column.ColumnLength = type;
         }
         // 配置物理类型沿用原词表；真实varbinary/longblob及长度由逻辑类型编译，不能伪造SQL字段。
         if (column.LogicalType == "binary") column.ColumnType = "blob";

@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using Metarill.Core.Metadata;
 using Metarill.Data.Schema;
@@ -60,9 +59,25 @@ public sealed class MySqlTextDefaultTests
     [InlineData("convert(0xFF using utf8mb4)")][InlineData("convert(0x1 using utf8mb4)")]
     [InlineData("convert(0x4142 using latin1)")][InlineData("convert(concat('A','B') using utf8mb4)")]
     public void Inspection_rejects_unproved_expressions(string raw)=>Assert.Null(Normalize(raw));
-    /// <summary>反射仅验证同程序集内部反查函数，不为测试暴露生产API。</summary>
-    private static string? Normalize(string raw)
+    /// <summary>真实列的默认值不能被别列注释里的伪定义覆盖，括号及多字节正文保留。</summary>
+    [Fact]
+    public void Show_create_reads_actual_text_literal_and_rejects_arbitrary_expression()
     {
-        var method=typeof(MySqlSchemaPlanner).Assembly.GetType("Metarill.Data.Schema.MySqlTextDefault",true)!.GetMethod("TryNormalize",BindingFlags.NonPublic|BindingFlags.Static)!;var arguments=new object?[]{raw,null};return (bool)method.Invoke(null,arguments)!?(string?)arguments[1]:null;
+        const string ddl = """
+            CREATE TABLE `source` (
+              `id` bigint NOT NULL COMMENT '相似内容
+              `value-text` mediumtext DEFAULT (_utf8mb4''别列''),
+              ',
+              `value-text` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT (_utf8mb4'中)文'),
+              `other_value` tinytext DEFAULT (lower(_utf8mb4'X'))
+            ) ENGINE=InnoDB
+            """;
+        Assert.True(MySqlTextDefault.TryReadCreateDefault(ddl, "value-text", "mediumtext", "", out var value));
+        Assert.Equal("('中)文')", value);
+        Assert.False(MySqlTextDefault.TryReadCreateDefault(ddl, "other_value", "tinytext", "", out _));
     }
+
+    /// <summary>现有草案仍能读取已识别的快照默认值拼写。</summary>
+    private static string? Normalize(string raw) =>
+        MySqlTextDefault.TryRead(raw, out var value) ? MySqlTextDefault.Format(value, longText: true) : null;
 }

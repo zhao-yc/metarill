@@ -31,6 +31,10 @@ public sealed class SchemaImportDraftTests
     [InlineData("varchar(64)", "string", null)]
     [InlineData("varchar(64)", "string", "'O''Brien'")]
     [InlineData("text", "string", "('多行常量')")]
+    [InlineData("tinytext", "string", "('短文本')")]
+    [InlineData("tinytext", "string", "('')")]
+    [InlineData("mediumtext", "string", "(CONVERT(X'E4B8ADE69687' USING utf8mb4))")]
+    [InlineData("mediumtext", "string", null)]
     [InlineData("longtext", "string", null)]
     [InlineData("int", "int32", "5")]
     [InlineData("bigint", "int64", "9223372036854775807")]
@@ -58,6 +62,12 @@ public sealed class SchemaImportDraftTests
         Assert.Equal(logical, column.LogicalType); Assert.StartsWith("draft_table_", column.ConfigTableId); Assert.StartsWith("draft_", column.Id);
         if (logical == "decimal")
             Assert.Equal(type["decimal(".Length..^1], column.ColumnLength);
+        if (type is "tinytext" or "mediumtext")
+        {
+            Assert.Equal("nvarchar", column.ColumnType);
+            Assert.Equal(type, column.ColumnLength);
+            Assert.Equal(type, MySqlSchemaPlanner.CompileColumn(column).StoreType);
+        }
         Assert.Empty(draft.LogicalMetadata.ConfigPages); Assert.Empty(draft.LogicalMetadata.ConfigMenus); Assert.True(draft.UsesDraftIdentifiers);
         Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(input));
     }

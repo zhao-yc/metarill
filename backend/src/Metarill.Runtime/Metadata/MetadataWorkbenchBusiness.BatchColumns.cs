@@ -67,7 +67,7 @@ public sealed partial class MetadataWorkbenchBusiness
             ["id"] = id, ["config_table_id"] = SqlRowStore.Id(scope.Table), ["config_table_name"] = SqlRowStore.Text(scope.Table, "name"),
             ["yz_project_id"] = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture),
             ["name"] = row.Name, ["column_name"] = row.ColumnName, ["column_type"] = row.ColumnType, ["logical_type"] = row.LogicalType,
-            ["column_length"] = row.ColumnType is "text" or "longtext" ? row.ColumnType : row.ColumnLength,
+            ["column_length"] = row.ColumnLength,
             ["control_kind"] = row.ControlKind, ["control_detail"] = row.ControlDetail, ["join_table"] = row.JoinTable,
             ["link_config_table_id"] = row.LinkTableId, ["precision"] = row.Precision, ["scale"] = row.Scale, ["sort_no"] = sortNo,
             ["insert_time"] = now, ["update_time"] = now, ["insert_manager_id"] = actor.AccountId, ["update_manager_id"] = actor.AccountId

@@ -33,7 +33,9 @@ public sealed class SchemaPlannerTests
 
     /// <summary>仅受支持的标量生成普通索引，禁用配置可保留供修复。</summary>
     [Theory]
+    [InlineData("string", "tinytext", false)]
     [InlineData("string", "text", false)]
+    [InlineData("string", "mediumtext", false)]
     [InlineData("string", "longtext", false)]
     [InlineData("string", "max", false)]
     [InlineData("binary", "", false)]
@@ -57,6 +59,17 @@ public sealed class SchemaPlannerTests
         catalog.ConfigIndexes[0] = JsonSerializer.SerializeToElement(new
             { id = "idx", indexName = "yzp_idx_value", configTableId = "table1", isEnabled = 0 });
         Assert.Empty(Assert.Single(MySqlSchemaPlanner.Compile(catalog, "test_db").Tables).Indexes!);
+    }
+
+    /// <summary>页面初值认的是 UTF-8 字节，保留四字节字符的边界。</summary>
+    [Fact]
+    public void Tinytext_checks_actual_utf8_capacity()
+    {
+        var shape = StringColumnShape.FromLength("TINYTEXT");
+        var emoji = string.Concat(Enumerable.Repeat("😀", 63));
+        Assert.True(shape.CanStore(emoji + "abc"));
+        Assert.False(shape.CanStore(emoji + "abcd"));
+        Assert.Equal(16_777_215, StringColumnShape.FromLength("mediumtext").ByteLimit);
     }
 
     [Theory]

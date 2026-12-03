@@ -26,7 +26,7 @@ CLI仍从 `METARILL_LOGIN_STATE_ID` 或指定 `--token-env` 读取原网页登�
 
 映射后逐列用原正向编译器核对类型、可空性、主键和安全默认值，再两向比较列/索引，防止遗漏。普通索引保留原名、唯一性和列序，不自动改成托管前缀。`columnsAndIndexesRepresentable:true` 仅说明当前模型内的列和索引能够往返，不说明可保存、源库可完整重建或其业务数据、权限和生成页面已验收。
 
-支持当前逻辑模型能够无损往返的有符号 int／bigint、varchar／text／longtext、decimal（完整数值范围限 28 位精度）、double、tinyint(1)、date、datetime／time（0 至 6 位小数秒）、json、varbinary／longblob，以及已证明的默认值。时间默认值和实际导入另有 [C104 固定 MySQL 证据](testing/time-values-model-native.md)。
+支持当前逻辑模型能够无损往返的有符号 int／bigint、varchar／tinytext／text／mediumtext／longtext、decimal（完整数值范围限 28 位精度）、double、tinyint(1)、date、datetime／time（0 至 6 位小数秒）、json、varbinary／longblob，以及已证明的默认值。时间默认值和实际导入另有 [C104 固定 MySQL 证据](testing/time-values-model-native.md)。
 
 普通和唯一 BTREE 索引保留逐列 ASC／DESC 及顺序。含 DESC 的建表与新增索引计划要求 MySQL 8.0.11 或更新的正式版。分库同名表、混合方向反查保存和审核后漂移拒绝见 [V659](testing/current-descending-index-import-v659.md)。
 
@@ -162,3 +162,11 @@ Server-200 的独占 MySQL 8.4.11 容器在普通模式及 `NO_BACKSLASH_ESCAPES
 隔离 MySQL 8.4.11 核对了三种文本列的缺省、空串、显式 `null` 和旧配置增列后的标志值。数据层 426 项、元数据 1028 项、生成 3 项、接口 16 项回归通过。按平台元数据重新生成实体和服务，API 严格构建通过。隔离容器已清理并复核。
 
 固定 `db8444c5` 在 Server-200 独占 MySQL 8.4.11 分库和专用 Redis 上完成 Production 显式初始化，原 Web 登录接口及真实 CLI 审核、错误摘要拒绝、确认保存和状态回读通过。源表的 `VARCHAR DEFAULT ''` 保存为标志 `1`，从真实平台配置回读后重新编译仍得到空串默认值。重复确认拒绝，源表数据和结构保持。实库定向用例 1 项通过，临时转发和配置已清理，独占容器由新 SSH 连接复核均不存在。
+
+## A51 TINYTEXT 与 MEDIUMTEXT 的反向导入
+
+反查保留 `TINYTEXT` 和 `MEDIUMTEXT` 的物理类型。草案沿用原字段页的“字符”类型，长度分别为 `tinytext` 和 `mediumtext`。Web 与 MCP 批量预检也使用相同的长度定义。两类字段都遵循原普通全列索引的校验。TEXT 家族可向更大字节容量扩宽，改列继续保留字符集、排序规则和注释。 [MySQL 字符类型容量](https://dev.mysql.com/doc/refman/8.4/en/storage-requirements.html)
+
+MySQL 8.4.11 的 `COLUMN_DEFAULT` 对合成样本中的中文表达式返回乱码。反查改从同一次快照的 `SHOW CREATE TABLE` 定位实际列并还原已支持的文本常量，保留显式空字符串和中文。动态表达式继续受结构保护。
+
+隔离 MySQL 8.4.11 在默认模式和 `NO_BACKSLASH_ESCAPES` 下各通过 1 项。实测反查往返零差异、原有 255 字节和 69,000 字节文本保留、扩宽后空串和中文默认值保持、收窄被拒绝。容器及临时转发已核清。数据层 142 项、元数据 736 项定向回归通过，2 项元数据用例缺少相应实库配置而跳过。API 与 CLI 严格构建通过。平台 Web 的完整导入和生成业务验收另行跟踪。

@@ -122,7 +122,14 @@ internal static partial class BatchColumnParser
         var validIdentifier = MetadataValidation.IsIdentifier(row.ColumnName);
         if (!validIdentifier)
             Error(row, "columnName", "INVALID_IDENTIFIER", "数据库字段名须为不超过64字符的字母、数字、下划线标识符");
-        row.LogicalType=row.ColumnType switch{"nvarchar" or "varchar" or "text" or "longtext"=>"string","int"=>"int32","bigint"=>"int64","decimal"=>"decimal","datetime"=>"datetime",_=>""};
+        row.LogicalType=row.ColumnType switch{"nvarchar" or "varchar"=>"string","int"=>"int32","bigint"=>"int64","decimal"=>"decimal","datetime"=>"datetime",_=>""};
+        if (StringColumnShape.TextCapacity(row.ColumnType).HasValue)
+        {
+            row.LogicalType = "string";
+            row.ColumnLength = row.ColumnType.ToLowerInvariant();
+            // 新增的文本宽度沿用原编辑页“字符”选项。
+            if (row.ColumnLength is "tinytext" or "mediumtext") row.ColumnType = "nvarchar";
+        }
         if (row.LogicalType.Length == 0)
         {
             row.LogicalType = row.ColumnType switch
@@ -154,9 +161,10 @@ internal static partial class BatchColumnParser
             var maximum = hasPhysicalSchema && row.ControlKind != "List"
                 ? MySqlSchemaPlanner.MaximumVariableColumnLength : 65535;
             if (row.ColumnLength.Length > 0 && !row.ColumnLength.Equals("max", StringComparison.OrdinalIgnoreCase) &&
+                !StringColumnShape.TextCapacity(row.ColumnLength).HasValue &&
                 (!int.TryParse(row.ColumnLength, NumberStyles.None, CultureInfo.InvariantCulture, out var size) ||
                     size < 1 || size > maximum))
-                Error(row, "columnLength", "INVALID_LENGTH", $"字符长度须为1至{maximum}的整数或max");
+                Error(row, "columnLength", "INVALID_LENGTH", $"字符长度须为1至{maximum}的整数、TEXT 类型或 max");
         }
         if (row.JoinTable.Length > 0 && !MetadataValidation.IsIdentifier(row.JoinTable))
             Error(row, "joinTable", "INVALID_IDENTIFIER", "关联表名称无效");

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Metarill.Core.Metadata;
 namespace Metarill.Data.Schema;
 
 /// <summary>编译与还原 MySQL 文本默认常量，字节敏感值不依赖会话的反斜杠模式。</summary>
@@ -10,7 +11,7 @@ internal static class MySqlTextDefault
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>按当前逻辑类型映射限定可反向导入的物理文本列。</summary>
-    internal static bool Supports(string type) => type is "text" or "longtext" ||
+    internal static bool Supports(string type) => StringColumnShape.TextCapacity(type).HasValue ||
         type.StartsWith("varchar(", StringComparison.Ordinal) && type.EndsWith(')');
 
     /// <summary>长文本默认按 MySQL 表达式形式保留确定的 UTF-8 转换。</summary>
@@ -25,17 +26,37 @@ internal static class MySqlTextDefault
         return longText ? "(" + quoted + ")" : quoted;
     }
 
-    /// <summary>只对可还原完整内容的长文本表达式解除结构保护。</summary>
-    internal static bool TryNormalize(string? raw,out string? sql)
+    /// <summary>COLUMN_DEFAULT 的表达式可能误解码。只从 SHOW CREATE 的实际列定义还原已支持的常量。</summary>
+    internal static bool TryReadCreateDefault(string ddl, string column, string type, string? sqlMode, out string? sql)
     {
         sql = null;
-        if (!TryRead(raw, out var value)) return false;
-        sql = Format(value, longText: true);
-        return true;
+        var definition = MySqlTableDefinition.ColumnDefinition(ddl, column, sqlMode);
+        if (definition is null) return false;
+        var prefix = Regex.Match(definition, @"\A" + Regex.Escape(type) +
+            @"\s+(?:CHARACTER SET\s+\w+\s+)?(?:COLLATE\s+\w+\s+)?(?:(?:NOT\s+)?NULL\s+)?DEFAULT\s*(?=\()",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!prefix.Success) return false;
+        var noBackslash = MySqlTableDefinition.NoBackslashEscapes(sqlMode);
+        var expression = definition[prefix.Length..];
+        var depth = 0;
+        for (var index = 0; index < expression.Length; index++)
+        {
+            if (expression[index] == '\'')
+                index = MySqlTableDefinition.EndOfQuotedToken(expression, index, !noBackslash);
+            else if (expression[index] == '(')
+                depth++;
+            else if (expression[index] == ')' && --depth == 0)
+            {
+                if (!TryRead(expression[..(index + 1)], out var value, noBackslash)) return false;
+                sql = Format(value, longText: true);
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>读取受支持的字符字面量和固定字节转换，拒绝任意函数、未知转义和无效 UTF-8。</summary>
-    internal static bool TryRead(string? raw, out string value)
+    internal static bool TryRead(string? raw, out string value, bool noBackslash = false)
     {
         value="";
         if(raw is null)return false;
@@ -61,7 +82,7 @@ internal static class MySqlTextDefault
         {
             var character=text[index];
             if(character==(char)39){if(index+1>=text.Length-1||text[index+1]!=(char)39)return false;index++;}
-            else if(character==(char)92)
+            else if(character==(char)92&&!noBackslash)
             {
                 if(++index>=text.Length-1)return false;
                 if(escapedExpression&&text[index]==(char)92)

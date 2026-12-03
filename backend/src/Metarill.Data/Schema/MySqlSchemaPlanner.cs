@@ -69,7 +69,7 @@ public static class MySqlSchemaPlanner
                 "time" => CompileTimeDefault(column),
                 "binary" => MySqlBinaryDefault.Compile(column, sqlType),
                 "string" => column.DefaultValue.Length==0&&column.IsEmptyStringDefault==0?null:
-                    MySqlTextDefault.Format(column.DefaultValue, longText: sqlType is "text" or "longtext"),
+                    MySqlTextDefault.Format(column.DefaultValue, longText: StringColumnShape.TextCapacity(sqlType).HasValue),
                 _ => CompileDefault(column.DefaultValue, logical)
             };
         return new ColumnSchema(column.ColumnName, sqlType, column.IsDbNotNull == 0, isId, defaultSql);
@@ -84,7 +84,7 @@ public static class MySqlSchemaPlanner
     }
 
     internal static bool SupportsFullColumnIndex(string storeType) =>
-        storeType is not ("text" or "longtext" or "longblob" or "json" or "point");
+        !StringColumnShape.TextCapacity(storeType).HasValue && storeType is not ("longblob" or "json" or "point");
 
     private static string StoreType(ColumnMetadata column, string logical) => logical switch
     {
@@ -192,7 +192,7 @@ public static class MySqlSchemaPlanner
         // 二进制只按明确字节归一大小写/字面量包装，不把字符默认或函数当作相同值。
         if(MySqlBinaryDefault.Supports(column.StoreType)&&MySqlBinaryDefault.TryNormalize(value,out var binary))return binary;
         if(MySqlTextDefault.Supports(column.StoreType)&&MySqlTextDefault.TryRead(value,out var text))
-            return MySqlTextDefault.Format(text,longText:column.StoreType is "text" or "longtext");
+            return MySqlTextDefault.Format(text, longText: StringColumnShape.TextCapacity(column.StoreType).HasValue);
         // DOUBLE默认值按真实浮点往返格式归一，避免MySQL指数大小写与尾零导致重复差异；decimal仍走精确文本。
         if(value is not null&&column.StoreType=="double"&&Metarill.Core.Contracts.ExactNumericValue.TryDouble(value,out var floating))return (floating==0?"0":global::Metarill.Core.Contracts.ExactNumericValue.FormatDouble(floating));
         if(value is null||!System.Text.RegularExpressions.Regex.IsMatch(column.StoreType,@"^decimal[(][0-9]+,[0-9]+[)]$")||!System.Text.RegularExpressions.Regex.IsMatch(value,@"^[+-]?[0-9]+(?:[.][0-9]+)?$"))return value;
@@ -252,6 +252,9 @@ public static class MySqlSchemaPlanner
         if (actual == "int" && desired == "bigint") return true;
         if (TrySize(actual, "varchar", out var oldLength) && TrySize(desired, "varchar", out var newLength)) return newLength >= oldLength;
         if (TrySize(actual, "varbinary", out oldLength) && TrySize(desired, "varbinary", out newLength)) return newLength >= oldLength;
+        if (StringColumnShape.TextCapacity(actual) is long oldBytes &&
+            StringColumnShape.TextCapacity(desired) is long newBytes)
+            return newBytes >= oldBytes;
         // 总精度增加仍可能挤占整数位，必须保留原整数位和小数位的容量。
         if (TryDecimalStoreType(actual, out var oldDecimal) && TryDecimalStoreType(desired, out var newDecimal))
             return newDecimal.Scale >= oldDecimal.Scale &&
@@ -292,7 +295,7 @@ public static class MySqlSchemaPlanner
     {
         var shape = StringColumnShape.FromLength(length);
         if (shape.CharacterLimit is int size) return $"varchar({size})";
-        return shape.ByteLimit.HasValue ? "text" : "longtext";
+        return StringColumnShape.TextCapacity(length).HasValue ? length.ToLowerInvariant() : "longtext";
     }
     private static string BinaryType(string length) => string.IsNullOrEmpty(length) ? "longblob" : $"varbinary({Length(length, 255, MaximumVariableColumnLength)})";
     private static int Length(string value, int fallback, int max)

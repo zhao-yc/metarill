@@ -19,6 +19,71 @@ public sealed class MySqlIntegrationFactAttribute : FactAttribute
 
 public sealed class MySqlIntegrationTests
 {
+    /// <summary>对既有两种文本列反查、扩宽并核对原数据和省略字段默认值。</summary>
+    [MySqlIntegrationFact]
+    public async Task Schema_imports_and_widens_tinytext_and_mediumtext()
+    {
+        using var session = new DatabaseSession(ReadOptions());
+        var service = new SchemaService(session);
+        var table = "mt_test_text_width_" + Guid.NewGuid().ToString("N")[..12];
+        var quoted = session.Provider.QuoteIdentifier(table);
+        await using var connection = session.Provider.CreateConnection(session.Options);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            CREATE TABLE {quoted} (id BIGINT NOT NULL PRIMARY KEY,
+                title TINYTEXT NULL DEFAULT (''), body MEDIUMTEXT NOT NULL DEFAULT ('默认正文'))
+                ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            """;
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            command.CommandText = $"""
+                INSERT INTO {quoted} (id, title, body)
+                VALUES (1, CONCAT(REPEAT('😀', 63), 'abc'), REPEAT('猫', 23000))
+                """;
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            var source = await service.InspectForImportAsync([table]);
+            var draft = SchemaImportDraftCompiler.Compile(source, "100");
+            Assert.True(draft.ColumnsAndIndexesRepresentable, string.Join(" | ", draft.Issues.Select(issue => issue.Message)));
+            var catalog = draft.LogicalMetadata;
+            var title = Assert.Single(catalog.ConfigColumns, column => column.ColumnName == "title");
+            var body = Assert.Single(catalog.ConfigColumns, column => column.ColumnName == "body");
+            Assert.Equal("tinytext", title.ColumnLength);
+            Assert.Equal(1, title.IsEmptyStringDefault);
+            Assert.Equal("mediumtext", body.ColumnLength);
+            Assert.Equal("默认正文", body.DefaultValue);
+            Assert.Empty((await service.PreviewAsync(catalog)).Changes);
+
+            title.ColumnLength = "text";
+            body.ColumnLength = "longtext";
+            var plan = await service.PreviewAsync(catalog);
+            Assert.Equal(2, plan.Changes.Count);
+            Assert.All(plan.Changes, change => Assert.Equal("widenColumn", change.Kind));
+            Assert.True((await service.ApplyAsync(plan)).Succeeded);
+            Assert.Empty((await service.PreviewAsync(catalog)).Changes);
+
+            command.CommandText = $"INSERT INTO {quoted} (id) VALUES (2)";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            command.CommandText = $"SELECT title, body, OCTET_LENGTH(title), OCTET_LENGTH(body) FROM {quoted} ORDER BY id";
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal(string.Concat(Enumerable.Repeat("😀", 63)) + "abc", reader.GetString(0));
+                Assert.Equal(new string('猫', 23_000), reader.GetString(1));
+                Assert.Equal(255L, reader.GetInt64(2));
+                Assert.Equal(69_000L, reader.GetInt64(3));
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal("", reader.GetString(0));
+                Assert.Equal("默认正文", reader.GetString(1));
+                Assert.False(await reader.ReadAsync());
+            }
+            title.ColumnLength = "tinytext";
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(catalog));
+        }
+        finally { await DropTemporaryAsync(session, table); }
+    }
+
     /// <summary>真实扩宽小数和时间精度后，已有边界值、反查精度及省略列的默认值均可准确读回。</summary>
     [MySqlIntegrationFact]
     public async Task Schema_widens_decimal_and_time_precision_without_changing_existing_values()

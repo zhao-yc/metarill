@@ -40,8 +40,43 @@ internal static class MySqlTableDefinition
     internal static bool NoBackslashEscapes(string? sqlMode) =>
         sqlMode?.Split(',').Contains("NO_BACKSLASH_ESCAPES", StringComparer.Ordinal) == true;
 
+    /// <summary>按表定义的一级分隔符定位实际列，跳过其它列名、注释和括号里的同形文字。</summary>
+    internal static string? ColumnDefinition(string ddl, string column, string? sqlMode)
+    {
+        var name = "`" + column.Replace("`", "``", StringComparison.Ordinal) + "`";
+        var start = -1;
+        var depth = 0;
+        var escapes = !NoBackslashEscapes(sqlMode);
+        var ansiQuotes = sqlMode?.Split(',').Contains("ANSI_QUOTES", StringComparer.Ordinal) == true;
+        for (var index = 0; index < ddl.Length; index++)
+        {
+            var character = ddl[index];
+            if (character is '\'' or '"' or '`')
+            {
+                index = EndOfQuotedToken(ddl, index, escapes && (character == '\'' || character == '"' && !ansiQuotes));
+                continue;
+            }
+            if (depth == 1 && character is ',' or ')')
+            {
+                var definition = ddl.AsSpan(start, index - start).Trim();
+                if (definition.StartsWith(name, StringComparison.Ordinal) &&
+                    definition.Length > name.Length && char.IsWhiteSpace(definition[name.Length]))
+                    return definition[name.Length..].TrimStart().ToString();
+                if (character == ')') return null;
+                start = index + 1;
+            }
+            else if (character == '(')
+            {
+                if (depth == 0) start = index + 1;
+                depth++;
+            }
+            else if (character == ')') depth--;
+        }
+        return null;
+    }
+
     /// <summary>字面量可含闭括号和伪表选项。双写定界符及会话允许的反斜杠转义都属于正文。</summary>
-    private static int EndOfQuotedToken(string ddl, int start, bool backslashEscapes)
+    internal static int EndOfQuotedToken(string ddl, int start, bool backslashEscapes)
     {
         var quote = ddl[start];
         for (var index = start + 1; index < ddl.Length; index++)

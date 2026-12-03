@@ -194,6 +194,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             var columns = new List<ColumnSchema>();
             var binaryDefaults = new HashSet<string>(StringComparer.Ordinal);
             var hasAutoIncrement = false;
+            var textDefaults = new HashSet<string>(StringComparer.Ordinal);
             await using (var command = session.Provider.CreateCommand(connection))
             {
                 command.Transaction = transaction;
@@ -205,13 +206,15 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 while (await reader.ReadAsync(token))
                 {
                     var type = NormalizeType(reader.GetString(1));
-                    var logicalString = reader.GetString(6) is "varchar" or "char" or "text" or "longtext" or "mediumtext" or "tinytext";
+                    var isText = StringColumnShape.TextCapacity(type).HasValue;
+                    var logicalString = isText || reader.GetString(6) is "varchar" or "char";
                     var rawDefault = reader.IsDBNull(4) ? null : Convert.ToString(reader.GetValue(4), CultureInfo.InvariantCulture);
                     var defaultSql = rawDefault is null ? null : logicalString ? MySqlTextDefault.Format(rawDefault) : rawDefault;
                     var extra=reader.GetString(5);var generated=!string.IsNullOrWhiteSpace(extra);
                     hasAutoIncrement |= extra.Contains("auto_increment", StringComparison.OrdinalIgnoreCase);
                     // DEFAULT_GENERATED 同时用于表达式默认值，只有可无损还原的文本常量允许受管修改。
-                    if(type is "text" or "longtext"&&extra.Equals("DEFAULT_GENERATED",StringComparison.Ordinal)&&MySqlTextDefault.TryNormalize(rawDefault,out var normalized)){defaultSql=normalized;generated=false;}
+                    if (isText && rawDefault is not null && extra.Equals("DEFAULT_GENERATED", StringComparison.Ordinal))
+                        textDefaults.Add(reader.GetString(0));
                     // 仅固定审计时间的已证明CURRENT_TIMESTAMP默认可解除DEFAULT_GENERATED，未知EXTRA继续保护。
                     if(extra.Equals("DEFAULT_GENERATED",StringComparison.Ordinal)&&MySqlSchemaPlanner.TryAuditTimestampDefault(reader.GetString(0),type,rawDefault,out var auditDefault)){defaultSql=auditDefault;generated=false;}
                     // 二进制默认先保留候选，必须再用 SHOW CREATE 核对，避免 COLUMN_DEFAULT 截断零字节。
@@ -241,7 +244,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             }
             // 原表选项的当前序列值与结构无关，文本内容仍须留在快照和指纹中。
             var hasCounter = hasAutoIncrement && ddl.Contains(MySqlTableDefinition.AutoIncrementOption, StringComparison.Ordinal);
-            if (sqlMode is null && (hasCounter && ddl.Contains('\\') ||
+            if (sqlMode is null && ((hasCounter || textDefaults.Count > 0) && ddl.Contains('\\') ||
                 columns.Any(column => column.MySqlAttributes?.Comment.IndexOfAny(['\\', '\0', '\u001a']) >= 0)))
             {
                 var value = await ScalarInTransactionAsync(connection, transaction, "SELECT @@SESSION.sql_mode", token);
@@ -251,6 +254,9 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             for (var index = 0; index < columns.Count; index++)
             {
                 var column = columns[index];
+                if (textDefaults.Contains(column.Name) &&
+                    MySqlTextDefault.TryReadCreateDefault(ddl, column.Name, column.StoreType, sqlMode, out var textDefault))
+                    columns[index] = column with { DefaultSql = textDefault, Generated = false };
                 if (!binaryDefaults.Contains(column.Name)) continue;
                 columns[index] = MySqlBinaryDefault.TryReadCreateDefault(ddl, column.Name, column.StoreType, out var binaryDefault)
                     ? column with { DefaultSql = binaryDefault, Generated = false }
