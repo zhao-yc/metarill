@@ -151,10 +151,16 @@ internal static partial class OriginalUniappListRenderer
             else
             {
                 // 默认值与实际候选使用同一编码。单值控件的 v-model 接受字符串或数字。
-                var literal = typedDefault is not null ? J(typedDefault) : kind switch
+                var literal = (column.Type, typedDefault, kind) switch
                 {
-                    "ConstList" or "ConstDownList" => J(ConstantValue(column, value, scalar: true)),
-                    "CheckBox" when column.Type == "bool?" => J(StandardCheckboxValue(ConstantValue(column, value))),
+                    ("bool?", string configured, "CheckBox") =>
+                        J(StandardCheckboxValue(ConstantValue(column, configured))),
+                    ("bool?", string configured, "ConstList" or "ConstDownList") =>
+                        J(MatchBooleanChoice(ConstantValue(column, configured, scalar: true),
+                            ConstantOptions(column, detail, scalar: true).Select(option => option.Value).ToArray())),
+                    (_, not null, _) => J(typedDefault),
+                    (_, _, "ConstList" or "ConstDownList") => J(ConstantValue(column, value, scalar: true)),
+                    ("bool?", _, "CheckBox") => J(StandardCheckboxValue(ConstantValue(column, value))),
                     // 其它标量控件沿用既有编码。普通小数保持文本精度。
                     _ => column.Type == "int?" && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? J(number) : J(value)
                 };
@@ -296,10 +302,16 @@ internal static partial class OriginalUniappListRenderer
         {
             var choice = ConstantValue(column, value);
             if (standardBoolean) return StandardCheckboxValue(choice);
-            if (candidates.Contains(choice)) return choice;
-            var canonical = StandardCheckboxValue(choice);
-            return candidates.FirstOrDefault(candidate => Equals(StandardCheckboxValue(candidate), canonical)) ?? choice;
+            return MatchBooleanChoice(choice, candidates);
         }).ToArray();
+    }
+
+    /// <summary>保留原候选数字、布尔或字符串编码，等价写法以实际候选值回显。</summary>
+    private static object MatchBooleanChoice(object choice, IReadOnlyList<object> candidates)
+    {
+        if (candidates.Contains(choice)) return choice;
+        var canonical = StandardCheckboxValue(choice);
+        return candidates.FirstOrDefault(candidate => Equals(StandardCheckboxValue(candidate), canonical)) ?? choice;
     }
 
     /// <summary>保留原样匹配的文本选项，只展开可逐项匹配已配置候选的 JSON 字符串数组。</summary>

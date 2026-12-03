@@ -25,8 +25,8 @@ public sealed class CheckboxFilterDefaultsGenerationTests
         Add("53", "priority", "int32", "ConstList", "高|2,低|1", "2.0");
         Add("54", "reference_no", "int64", "ConstList", "甲|9007199254740993,乙|9007199254740994", "9007199254740993");
         Add("55", "is_active", "bool", "CheckBox", "", nonRedundant ? "true" : "0");
-        Add("56", "is_archived", "bool", "Text", "已归档|true,未归档|false", "false", multiple: false, pageControl: "ConstList");
-        Add("57", "enabled_flag", "bool", "Text", "停用|0,启用|1", "0", multiple: false, pageControl: "ConstDownList");
+        Add("56", "is_archived", "bool", "Text", "已归档|true,未归档|false", "0", multiple: false, pageControl: "ConstList");
+        Add("57", "enabled_flag", "bool", "Text", "停用|0,启用|1", "false", multiple: false, pageControl: "ConstDownList");
         Add("58", "verified_flag", "bool", "CheckBox", "", nonRedundant ? "true" : "0", multiple: false);
         Add("59", "approved_flag", "bool", "Text", "", "1", multiple: false, pageControl: "CheckBox");
         Add("60", "constant_priority", "int32", "ConstDownList", "高|02,低|1", "02", multiple: false);

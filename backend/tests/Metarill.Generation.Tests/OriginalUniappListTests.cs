@@ -151,6 +151,14 @@ public sealed class OriginalUniappListTests
     public Task Invalid_decimal_filter_default_is_rejected_before_generation(string value, string control, bool checkboxArray) =>
         VerifyInvalidNumericFilterDefault(value, control, checkboxArray, "decimal");
 
+    /// <summary>历史配置中的非法布尔单值不能进入首次列表请求。</summary>
+    [Theory]
+    [InlineData("2", "CheckBox")]
+    [InlineData("yes", "ConstList")]
+    [InlineData("[false]", "ConstDownList")]
+    public Task Invalid_single_boolean_filter_default_is_rejected_before_generation(string value, string control) =>
+        VerifyInvalidNumericFilterDefault(value, control, false, "bool");
+
     private static async Task VerifyInvalidNumericFilterDefault(string value, string control, bool checkboxArray, string logicalType)
     {
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-list");
@@ -159,7 +167,8 @@ public sealed class OriginalUniappListTests
         var column = new ColumnMetadata
         {
             Id = "quantity", ConfigTableId = "1", ColumnName = "quantity", LogicalType = logicalType,
-            ControlKind = control, ControlDetail = control.StartsWith("Const", StringComparison.Ordinal) ? "默认|42" : ""
+            ControlKind = control, ControlDetail = control.StartsWith("Const", StringComparison.Ordinal)
+                ? logicalType == "bool" ? "默认|1" : "默认|42" : ""
         };
         if (checkboxArray) column.Extra["filterControlKind"] = JsonSerializer.SerializeToElement("CheckBox");
         catalog.ConfigColumns.Add(column);

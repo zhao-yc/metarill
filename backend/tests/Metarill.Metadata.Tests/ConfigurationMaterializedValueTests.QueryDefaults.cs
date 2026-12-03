@@ -49,6 +49,15 @@ public sealed partial class ConfigurationMaterializedValueTests
     public Task Boolean_query_default_rejects_invalid_page_field_save(bool mcp, string invalidDefault) =>
         VerifyFilterDefaultSave(mcp, "ConstList", true, "bool", "bool", invalidDefault, """[false,"1"]""");
 
+    /// <summary>单值布尔选项拒绝非布尔值及数组，同时保留原字段的合法文本存储。</summary>
+    [Theory]
+    [InlineData(false, "CheckBox", "2", "true")]
+    [InlineData(true, "CheckBox", "yes", "0")]
+    [InlineData(false, "ConstList", "[true]", "false")]
+    [InlineData(true, "ConstDownList", "1.0", "1")]
+    public Task Single_boolean_query_default_rejects_invalid_page_field_save(bool mcp, string control, string invalid, string valid) =>
+        VerifyFilterDefaultSave(mcp, null, false, "bool", "bool", invalid, valid, columnControl: control);
+
     /// <summary>普通输入和常量选项的默认值须落入有符号 64 位整数范围。</summary>
     [Theory]
     [InlineData(false, null, false, "9223372036854775808")]
@@ -60,13 +69,14 @@ public sealed partial class ConfigurationMaterializedValueTests
             checkboxArray ? """[9007199254740993,"-9223372036854775808"]""" : "+09007199254740993");
 
     private static async Task VerifyFilterDefaultSave(bool mcp, string? pageControl, bool checkboxArray, string logicalType,
-        string physicalType, string invalidDefault, string validDefault)
+        string physicalType, string invalidDefault, string validDefault, string? columnControl = null)
     {
         using var f = new Fixture();
         var column = f.Get("config_column", 20);
         column["logical_type"] = logicalType;
         column["column_type"] = physicalType;
-        column["control_kind"] = "Text";
+        column["control_kind"] = columnControl ?? "Text";
+        if (columnControl is "ConstList" or "ConstDownList") column["control_detail"] = "停用|0,启用|1";
         if (checkboxArray) column["filter_control_kind"] = "CheckBox";
         var field = f.Get("config_page_column", 40);
         field["is_in_filter"] = 1;
@@ -117,6 +127,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(true, false, "double", "double")]
     [InlineData(false, true, "bool", "bool")]
     [InlineData(true, true, "bool", "bool")]
+    [InlineData(false, false, "bool", "bool")]
+    [InlineData(true, false, "bool", "bool")]
     [InlineData(false, true, "int64", "bigint")]
     [InlineData(true, false, "int64", "bigint")]
     public async Task Query_default_protects_filter_activation_and_type_change(bool changeType, bool checkboxArray,
@@ -126,7 +138,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var column = f.Get("config_column", 20);
         column["logical_type"] = changeType ? "string" : logicalType;
         column["column_type"] = changeType ? "varchar" : physicalType;
-        column["control_kind"] = checkboxArray ? "ConstList" : "Text";
+        column["control_kind"] = checkboxArray ? "ConstList" : logicalType == "bool" ? "CheckBox" : "Text";
         if (checkboxArray)
         {
             column["filter_control_kind"] = "CheckBox";

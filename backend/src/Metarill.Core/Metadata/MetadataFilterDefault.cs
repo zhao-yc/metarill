@@ -7,7 +7,7 @@ namespace Metarill.Core.Metadata;
 /// <summary>配置写入与列表生成共用默认值校验。</summary>
 public static class MetadataFilterDefault
 {
-    /// <summary>数值按原控件类型提交。布尔复选保留合法的选项值文本，供模板匹配候选编码。</summary>
+    /// <summary>数值按原控件类型提交。布尔选项保留合法的值文本，供模板匹配候选编码。</summary>
     public static object? Read(ColumnMetadata column, PageColumnMetadata field)
     {
         var logicalType = column.LogicalType.ToLowerInvariant();
@@ -17,8 +17,8 @@ public static class MetadataFilterDefault
         var usesLong = logicalType is "id" or "long" or "bigint" or "int64";
         var checkboxArray = column.Extra.TryGetValue("filterControlKind", out var filter) && filter.ToString() == "CheckBox";
         if ((!usesDecimal && !usesDouble && !usesBoolean && !usesLong && logicalType is not ("int" or "integer" or "int32")) ||
-            (usesBoolean && !checkboxArray) ||
             ConfiguredValue(column, field, out var control) is not { } text ||
+            (usesBoolean && !checkboxArray && control is not ("CheckBox" or "ConstList" or "ConstDownList")) ||
             (control == "List" && !usesLong))
             return null;
 
@@ -40,7 +40,7 @@ public static class MetadataFilterDefault
             // 保留选项原文，由生成器匹配数字、布尔值或字符串候选。
             string ReadBoolean(string item) => item is "0" or "1" || bool.TryParse(item, out _)
                 ? item : throw InvalidDefault();
-            return ReadArray(text, ReadBoolean, InvalidDefault, acceptsBooleanTokens: true);
+            return checkboxArray ? ReadArray(text, ReadBoolean, InvalidDefault, acceptsBooleanTokens: true) : ReadBoolean(text);
         }
 
         if (usesDecimal)
