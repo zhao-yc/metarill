@@ -8,7 +8,7 @@
 - 部分更新继续使用 Optional：省略保持原值，显式 null 清空，空字符串表示零字节。禁止用 JSON 整数数组、无效编码或任意对象绕过输入合同。
 - Service 在手写 BeforeSave 后按实际字节数校验；超过配置长度即回滚，不依赖驱动截断，也不按 Base64 字符数计算。数据库 NOT NULL 与页面必填保持独立：前者拒绝 null，后者另拒绝零字节。
 - 普通生成筛选保留原空筛选处理，非空单值／IN 使用字节参数；非冗余读取同样按已发布 logical binary 接收 byte[]，不得使用文本 LIKE；冻结时复制可变字节数组，调用方后续改写不能影响 COUNT／明细绑定。基础设施 SqlRowStore 也保留 null、空字节与原生 byte[]。
-- 原已存在的 MySQL 结构规则不改变：未填长度是 longblob，明确长度是 varbinary(n)，空白长度沿既有 255 回退；结构反查草案保持逻辑 binary。物理长度范围仍由 MySQL 适配器负责，不在 Service 判断数据库品牌。
+- MySQL 的未填长度映射为 longblob，整数长度映射为 varbinary(n)，只有空白字符时沿用 varbinary(255)。长度也可明确选择 tinyblob、blob、mediumblob 或 longblob。结构反查草案继续使用逻辑 binary，记录实际容量。
 - 原 C# Excel 写出器已经将 byte[] 输出为 Base64 文本；本任务接通生成字段和导入解析。导入错误采用固定中文分类，不回显原值或底层异常。没有把二进制值改为图片。
 - 当前候选包必须包含 BinaryFieldValue 源码；旧目标允许预览升级，但须显式同步运行时，保护手写 partial，不能删掉文件及清单条目绕过完整性检查。
 

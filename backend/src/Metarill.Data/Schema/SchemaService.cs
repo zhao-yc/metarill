@@ -244,7 +244,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
             }
             // 原表选项的当前序列值与结构无关，文本内容仍须留在快照和指纹中。
             var hasCounter = hasAutoIncrement && ddl.Contains(MySqlTableDefinition.AutoIncrementOption, StringComparison.Ordinal);
-            if (sqlMode is null && ((hasCounter || textDefaults.Count > 0) && ddl.Contains('\\') ||
+            if (sqlMode is null && ((hasCounter || textDefaults.Count > 0 || binaryDefaults.Count > 0) && ddl.Contains('\\') ||
                 columns.Any(column => column.MySqlAttributes?.Comment.IndexOfAny(['\\', '\0', '\u001a']) >= 0)))
             {
                 var value = await ScalarInTransactionAsync(connection, transaction, "SELECT @@SESSION.sql_mode", token);
@@ -258,7 +258,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                     MySqlTextDefault.TryReadCreateDefault(ddl, column.Name, column.StoreType, sqlMode, out var textDefault))
                     columns[index] = column with { DefaultSql = textDefault, Generated = false };
                 if (!binaryDefaults.Contains(column.Name)) continue;
-                columns[index] = MySqlBinaryDefault.TryReadCreateDefault(ddl, column.Name, column.StoreType, out var binaryDefault)
+                columns[index] = MySqlBinaryDefault.TryReadCreateDefault(ddl, column.Name, column.StoreType, out var binaryDefault, sqlMode)
                     ? column with { DefaultSql = binaryDefault, Generated = false }
                     : column with { Generated = true };
             }

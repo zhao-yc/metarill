@@ -16,25 +16,31 @@ public sealed class BinaryGenerationTests
 {
     /// <summary>实际DTO、Service、导入与手写钩子保留字节，区分省略/null/空数组。</summary>
     [Theory]
-    [InlineData("AP8=")]
-    [InlineData(BinaryFieldValue.EmptyDefault)]
-    public async Task Generated_binary_crud_import_and_hooks_execute(string configuredDefault)
+    [InlineData("AP8=", "4", 4)]
+    [InlineData(BinaryFieldValue.EmptyDefault, "4", 4)]
+    [InlineData("AP8=", "tinyblob", 255)]
+    public async Task Generated_binary_crud_import_and_hooks_execute(string configuredDefault, string length, int limit)
     {
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-binary-generation");var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
-            var catalog=GeneratorTests.Catalog();AddBinary(catalog);catalog.ConfigColumns.Single(column=>column.ColumnName=="payload").DefaultValue=configuredDefault;new CSharpGenerator().Generate(catalog,Path.Combine(root,"generated"),"Example.GuardContract");
+            var catalog=GeneratorTests.Catalog();AddBinary(catalog);
+            var binary = catalog.ConfigColumns.Single(column => column.ColumnName == "payload");
+            binary.DefaultValue = configuredDefault;
+            binary.ColumnLength = length;
+            var overflow = Convert.ToBase64String(new byte[limit + 1]);
+            new CSharpGenerator().Generate(catalog,Path.Combine(root,"generated"),"Example.GuardContract");
             var vue = await File.ReadAllTextAsync(Path.Combine(root, "generated/frontend/pages/yzp/customer-detail-101.vue"));
             var base64 = configuredDefault == BinaryFieldValue.EmptyDefault ? "" : configuredDefault;
             Assert.Contains("payload:" + JsonSerializer.Serialize(base64), vue);
             var hand=Path.Combine(root,"generated/Services/CustomerService.cs");
-            await File.AppendAllTextAsync(hand,"""
+            await File.AppendAllTextAsync(hand,$$"""
 
 // 模拟手写规则产生超长内容，标准写入仍须拦截。
 public partial class CustomerService
 {
     partial void BeforeSave(global::Example.GuardContract.Generated.Entities.Customer entity,global::Metarill.Core.Security.RuntimeActor actor,bool creating,global::System.Collections.Generic.ISet<string> submittedFields)
-    {if(entity.Name=="超长钩子")entity.Payload=new byte[5];}
+    {if(entity.Name=="超长钩子")entity.Payload=new byte[{{limit + 1}}];}
 }
 """);
             var preserved=await File.ReadAllBytesAsync(hand);new CSharpGenerator().Generate(catalog,Path.Combine(root,"generated"),"Example.GuardContract");Assert.Equal(preserved,await File.ReadAllBytesAsync(hand));
@@ -74,11 +80,11 @@ public partial class CustomerService
                 Assert.Equal(PageImportError.Binary,error.Code);Assert.Equal("二进制",error.ColumnName);
                 var tooLong = await Assert.ThrowsAsync<PageImportException>(() => ClockTimeGenerationTests.Invoke(service,
                     "ParseImport101Async", JsonSerializer.SerializeToElement(new Dictionary<string, string>
-                    { { "名称", "过长输入" }, { "二进制", "AQIDBAU=" } }), null, run.Actor, CancellationToken.None));
+                    { { "名称", "过长输入" }, { "二进制", overflow } }), null, run.Actor, CancellationToken.None));
                 Assert.Equal(PageImportError.BinaryLength, tooLong.Code);
                 Assert.Equal("二进制", tooLong.ColumnName);
             }
-            foreach(var json in new[]{"""{"name":"超长输入","payload":"AQIDBAU="}""","""{"name":"超长钩子","payload":""}"""})
+            foreach(var json in new[]{JsonSerializer.Serialize(new { name = "超长输入", payload = overflow }), """{"name":"超长钩子","payload":""}"""})
             {
                 using var run=new GeneratedMutationGuardRun(assembly);
                 await Assert.ThrowsAsync<ArgumentException>(()=>ClockTimeGenerationTests.Invoke(run.Service([]),"Create101Async",Request("Create",json),null,run.Actor,CancellationToken.None));Assert.DoesNotContain("write:Insert",run.Trace);Assert.Contains("rollback",run.Trace);

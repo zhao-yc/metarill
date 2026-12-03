@@ -52,6 +52,9 @@ public sealed class SchemaImportDraftTests
     [InlineData("json", "json", null)]
     [InlineData("point", "point", null)]
     [InlineData("varbinary(16)", "binary", null)]
+    [InlineData("tinyblob", "binary", "(X'00FF')")]
+    [InlineData("blob", "binary", "(X'')")]
+    [InlineData("mediumblob", "binary", null)]
     [InlineData("longblob", "binary", null)]
     public void Supported_columns_roundtrip_without_allocating_real_ids(string type, string logical, string? value)
     {
@@ -65,6 +68,12 @@ public sealed class SchemaImportDraftTests
         if (type is "tinytext" or "mediumtext")
         {
             Assert.Equal("nvarchar", column.ColumnType);
+            Assert.Equal(type, column.ColumnLength);
+            Assert.Equal(type, MySqlSchemaPlanner.CompileColumn(column).StoreType);
+        }
+        if (type is "tinyblob" or "blob" or "mediumblob")
+        {
+            Assert.Equal("blob", column.ColumnType);
             Assert.Equal(type, column.ColumnLength);
             Assert.Equal(type, MySqlSchemaPlanner.CompileColumn(column).StoreType);
         }

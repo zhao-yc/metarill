@@ -19,6 +19,87 @@ public sealed class MySqlIntegrationFactAttribute : FactAttribute
 
 public sealed class MySqlIntegrationTests
 {
+    /// <summary>受管草案保留每类 BLOB 的字节容量和默认值，真实扩宽不转换原数据。</summary>
+    [MySqlIntegrationFact]
+    public async Task Schema_imports_and_widens_bounded_blob_types()
+    {
+        using var session = new DatabaseSession(ReadOptions());
+        var service = new SchemaService(session);
+        var table = "mt_test_blob_width_" + Guid.NewGuid().ToString("N")[..12];
+        var quoted = session.Provider.QuoteIdentifier(table);
+        await using var connection = session.Provider.CreateConnection(session.Options);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            CREATE TABLE {quoted} (id BIGINT NOT NULL PRIMARY KEY,
+                thumbnail TINYBLOB NULL DEFAULT (X''), raw_data BLOB NULL DEFAULT (X'00FF007F'),
+                payload MEDIUMBLOB NULL) ENGINE=InnoDB
+            """;
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            var tiny = Enumerable.Repeat((byte)255, 255).ToArray();
+            var blob = Enumerable.Repeat((byte)128, 65_535).ToArray();
+            var medium = Enumerable.Range(0, 69_000).Select(value => (byte)(value % 256)).ToArray();
+            command.CommandText = $"INSERT INTO {quoted} (id,thumbnail,raw_data,payload) VALUES (1,@tiny,@blob,@medium),(2,NULL,NULL,NULL)";
+            foreach (var (key, value) in new[] { ("@tiny", tiny), ("@blob", blob), ("@medium", medium) })
+            {
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = key;
+                parameter.DbType = System.Data.DbType.Binary;
+                parameter.Value = value;
+                command.Parameters.Add(parameter);
+            }
+            Assert.Equal(2, await command.ExecuteNonQueryAsync());
+            command.Parameters.Clear();
+
+            var source = await service.InspectForImportAsync([table]);
+            var draft = SchemaImportDraftCompiler.Compile(source, "100");
+            Assert.True(draft.ColumnsAndIndexesRepresentable, string.Join(" | ", draft.Issues.Select(issue => issue.Message)));
+            var catalog = draft.LogicalMetadata;
+            var thumbnail = Assert.Single(catalog.ConfigColumns, column => column.ColumnName == "thumbnail");
+            var raw = Assert.Single(catalog.ConfigColumns, column => column.ColumnName == "raw_data");
+            var payload = Assert.Single(catalog.ConfigColumns, column => column.ColumnName == "payload");
+            Assert.Equal("tinyblob", thumbnail.ColumnLength);
+            Assert.Equal("blob", raw.ColumnLength);
+            Assert.Equal("mediumblob", payload.ColumnLength);
+            Assert.Equal(BinaryFieldValue.EmptyDefault, thumbnail.DefaultValue);
+            Assert.Equal("AP8Afw==", raw.DefaultValue);
+            Assert.Empty(payload.DefaultValue);
+            Assert.Empty((await service.PreviewAsync(catalog)).Changes);
+
+            thumbnail.ColumnLength = "blob";
+            raw.ColumnLength = "mediumblob";
+            payload.ColumnLength = "";
+            var plan = await service.PreviewAsync(catalog);
+            Assert.Equal(3, plan.Changes.Count);
+            Assert.All(plan.Changes, change => Assert.Equal("widenColumn", change.Kind));
+            Assert.True((await service.ApplyAsync(plan)).Succeeded);
+            Assert.Empty((await service.PreviewAsync(catalog)).Changes);
+
+            command.CommandText = $"INSERT INTO {quoted} (id) VALUES (3)";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+            command.CommandText = $"SELECT thumbnail,raw_data,payload FROM {quoted} ORDER BY id";
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal(tiny, reader.GetFieldValue<byte[]>(0));
+                Assert.Equal(blob, reader.GetFieldValue<byte[]>(1));
+                Assert.Equal(medium, reader.GetFieldValue<byte[]>(2));
+                Assert.True(await reader.ReadAsync());
+                Assert.True(reader.IsDBNull(0) && reader.IsDBNull(1) && reader.IsDBNull(2));
+                Assert.True(await reader.ReadAsync());
+                Assert.Empty(reader.GetFieldValue<byte[]>(0));
+                Assert.Equal(new byte[] { 0, 255, 0, 127 }, reader.GetFieldValue<byte[]>(1));
+                Assert.True(reader.IsDBNull(2));
+                Assert.False(await reader.ReadAsync());
+            }
+            thumbnail.ColumnLength = "tinyblob";
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(catalog));
+        }
+        finally { await DropTemporaryAsync(session, table); }
+    }
+
     /// <summary>对既有两种文本列反查、扩宽并核对原数据和省略字段默认值。</summary>
     [MySqlIntegrationFact]
     public async Task Schema_imports_and_widens_tinytext_and_mediumtext()

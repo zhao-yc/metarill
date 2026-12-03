@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 
 namespace Metarill.Data.Schema;
@@ -117,12 +118,18 @@ public static class SchemaImportDraftCompiler
             column.ColumnType = type is "tinytext" or "mediumtext" ? "nvarchar" : type;
             column.ColumnLength = type;
         }
+        else if (BinaryFieldValue.BlobCapacity(type).HasValue)
+        {
+            column.LogicalType = "binary";
+            // 旧工程空长度仍对应 LONGBLOB，有限字节容量必须写入长度配置。
+            column.ColumnLength = type == "longblob" ? "" : type;
+        }
         else
         {
-            column.LogicalType = type switch { "int" => "int32", "bigint" => "int64", "double" => "double", "tinyint(1)" => "bool", "date" => "date", "datetime(6)" => "datetime", "time(6)" => "time", "point" => "point", "json" => "json", "longblob" => "binary", _ => throw new NotSupportedException("当前逻辑类型不能无损表达物理类型：" + type) };
+            column.LogicalType = type switch { "int" => "int32", "bigint" => "int64", "double" => "double", "tinyint(1)" => "bool", "date" => "date", "datetime(6)" => "datetime", "time(6)" => "time", "point" => "point", "json" => "json", _ => throw new NotSupportedException("当前逻辑类型不能无损表达物理类型：" + type) };
             column.ColumnType = type switch { "tinyint(1)" => "tinyint", "datetime(6)" => "datetime", "time(6)" => "time", _ => type };
         }
-        // 配置物理类型沿用原词表；真实varbinary/longblob及长度由逻辑类型编译，不能伪造SQL字段。
+        // 配置物理类型沿用原词表，VARBINARY 和 BLOB 家族由长度声明明确区分。
         if (column.LogicalType == "binary") column.ColumnType = "blob";
         MetadataColumnTypePolicy.Resolve(column.ColumnName, column.LogicalType, column.ColumnType, true, true, true);
         if (column.LogicalType == "decimal" && column.Precision > 28) throw new NotSupportedException("当前C# decimal不能无损覆盖超过28位精度的全部数值范围。");
@@ -136,7 +143,7 @@ public static class SchemaImportDraftCompiler
             }
             else if(column.LogicalType=="binary")
             {
-                column.DefaultValue = Metarill.Core.Contracts.BinaryFieldValue.EncodeDefault(MySqlBinaryDefault.Read(value));
+                column.DefaultValue = BinaryFieldValue.EncodeDefault(MySqlBinaryDefault.Read(value));
             }
             else if (MySqlSchemaPlanner.TryCalendarDefault(type, value, out var calendar, fromSnapshot: true))
                 column.DefaultValue = calendar;

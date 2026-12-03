@@ -69,6 +69,26 @@ public sealed class BatchColumnParserTests
         });
     }
 
+    /// <summary>原二进制字段的长度可以明确选择有限容量的 BLOB。</summary>
+    [Theory]
+    [InlineData("tinyblob")]
+    [InlineData("blob")]
+    [InlineData("mediumblob")]
+    public void Blob_width_is_kept_in_web_and_mcp_batch_previews(string length)
+    {
+        var input = $$"""[{"name":"原始数据","columnName":"payload","columnType":"blob","columnLength":"{{length}}"}]""";
+        var web = BatchColumnParser.Parse(42, input);
+        var mcp = BatchColumnParser.ParseMcp(42, input);
+        BatchColumnParser.ValidateMcpRows(mcp, true);
+        Assert.True(BatchColumnParser.Preview(web).Valid);
+        Assert.True(BatchColumnParser.Preview(mcp).Valid);
+        Assert.All(web.Concat(mcp), row =>
+        {
+            Assert.Equal("binary", row.LogicalType);
+            Assert.Equal(length, row.ColumnLength);
+        });
+    }
+
     /// <summary>限制与原服务一致，且不接受未知或无法配置的数据类型。</summary>
     [Fact]
     public void Size_count_and_type_validation_are_explicit()

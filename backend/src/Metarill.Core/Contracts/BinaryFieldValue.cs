@@ -39,13 +39,25 @@ public static class BinaryFieldValue
         null=>null,byte[] bytes=>bytes,JsonElement json=>Parse(json),string text=>ParseText(text),
         _=>throw new JsonException("二进制字段必须是字节数组或Base64文本。")
     };
-    /// <summary>空长度表示不设逻辑上限；空白保持既有DDL的255回退，物理最大值仍由数据库适配器验证。</summary>
+    /// <summary>明确的 BLOB 容量和 VARBINARY 字节数共用运行时校验，旧空长度与空白的语义保持。</summary>
     public static int? MaximumLength(string length)
     {
         if(length.Length==0)return null;if(string.IsNullOrWhiteSpace(length))return 255;
-        if(!int.TryParse(length,NumberStyles.None,CultureInfo.InvariantCulture,out var maximum)||maximum<=0)throw new InvalidOperationException("二进制字段长度必须是正整数或留空。");
+        if (BlobCapacity(length) is long capacity)
+            return capacity <= int.MaxValue ? (int)capacity : null;
+        if(!int.TryParse(length,NumberStyles.None,CultureInfo.InvariantCulture,out var maximum)||maximum<=0)throw new InvalidOperationException("二进制字段长度必须是正整数、BLOB 类型或留空。");
         return maximum;
     }
+
+    /// <summary>以物理字节容量区分可变长 BLOB 类型，LONGBLOB 的上限超过单个托管字节数组可用长度。</summary>
+    public static long? BlobCapacity(string type) => type.ToLowerInvariant() switch
+    {
+        "tinyblob" => 255,
+        "blob" => 65_535,
+        "mediumblob" => 16_777_215,
+        "longblob" => 4_294_967_295,
+        _ => null
+    };
     /// <summary>按实际字节数校验，不能按Base64字符数截断或把空数组改为null。</summary>
     public static void Validate(byte[]? bytes,int? maximum)
     {

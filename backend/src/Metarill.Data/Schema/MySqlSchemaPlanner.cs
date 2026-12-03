@@ -84,7 +84,8 @@ public static class MySqlSchemaPlanner
     }
 
     internal static bool SupportsFullColumnIndex(string storeType) =>
-        !StringColumnShape.TextCapacity(storeType).HasValue && storeType is not ("longblob" or "json" or "point");
+        !StringColumnShape.TextCapacity(storeType).HasValue && !BinaryFieldValue.BlobCapacity(storeType).HasValue &&
+        storeType is not ("json" or "point");
 
     private static string StoreType(ColumnMetadata column, string logical) => logical switch
     {
@@ -255,6 +256,9 @@ public static class MySqlSchemaPlanner
         if (StringColumnShape.TextCapacity(actual) is long oldBytes &&
             StringColumnShape.TextCapacity(desired) is long newBytes)
             return newBytes >= oldBytes;
+        if (BinaryFieldValue.BlobCapacity(actual) is long oldBlobBytes &&
+            BinaryFieldValue.BlobCapacity(desired) is long newBlobBytes)
+            return newBlobBytes >= oldBlobBytes;
         // 总精度增加仍可能挤占整数位，必须保留原整数位和小数位的容量。
         if (TryDecimalStoreType(actual, out var oldDecimal) && TryDecimalStoreType(desired, out var newDecimal))
             return newDecimal.Scale >= oldDecimal.Scale &&
@@ -297,7 +301,13 @@ public static class MySqlSchemaPlanner
         if (shape.CharacterLimit is int size) return $"varchar({size})";
         return StringColumnShape.TextCapacity(length).HasValue ? length.ToLowerInvariant() : "longtext";
     }
-    private static string BinaryType(string length) => string.IsNullOrEmpty(length) ? "longblob" : $"varbinary({Length(length, 255, MaximumVariableColumnLength)})";
+    /// <summary>区分明确的 BLOB 容量与既有 VARBINARY(n)，空长度继续声明 LONGBLOB。</summary>
+    private static string BinaryType(string length)
+    {
+        if (string.IsNullOrEmpty(length)) return "longblob";
+        if (BinaryFieldValue.BlobCapacity(length).HasValue) return length.ToLowerInvariant();
+        return $"varbinary({Length(length, 255, MaximumVariableColumnLength)})";
+    }
     private static int Length(string value, int fallback, int max)
     {
         if (string.IsNullOrWhiteSpace(value)) return fallback;

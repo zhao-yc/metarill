@@ -1,5 +1,6 @@
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using System.Text.RegularExpressions;
 namespace Metarill.Data.Schema;
 
 /// <summary>逻辑Base64只编译为MySQL十六进制常量；未知表达式不解除结构保护。</summary>
@@ -9,7 +10,8 @@ internal static class MySqlBinaryDefault
     internal static string? Compile(ColumnMetadata column,string storeType)
     {
         var bytes=BinaryFieldValue.DefaultBytes(column.DefaultValue,column.ColumnLength);if(bytes is null)return null;
-        var literal="X'"+Convert.ToHexString(bytes)+"'";return storeType=="longblob"?"("+literal+")":literal;
+        var literal="X'"+Convert.ToHexString(bytes)+"'";
+        return BinaryFieldValue.BlobCapacity(storeType).HasValue ? "(" + literal + ")" : literal;
     }
     /// <summary>仅接受服务端明确十六进制常量及一层括号，不执行函数、字符转换或客户端SQL。</summary>
     internal static bool TryNormalize(string? raw,out string? sql)
@@ -24,27 +26,23 @@ internal static class MySqlBinaryDefault
         sql="X'"+hex.ToUpperInvariant()+"'";return true;
     }
     /// <summary>MySQL 的 VARBINARY 默认快照可能在零字节处截断，改从同一次反查的建表文本核对明确常量。</summary>
-    internal static bool TryReadCreateDefault(string ddl, string column, string storeType, out string? sql)
+    internal static bool TryReadCreateDefault(string ddl, string column, string storeType, out string? sql, string? sqlMode = null)
     {
         sql = null;
         if (!Supports(storeType)) return false;
-        var name = "\x60" + column.Replace("\x60", "\x60\x60") + "\x60";
-        var hex = "(?:0x[0-9a-f]*|x'[0-9a-f]*')";
-        // MySQL 的 SHOW CREATE 将 VARBINARY 的 X'' 输出为字符形式的空字面量。
-        // 只在实际列定义末尾或已知的列注释前接受该拼写，避免把其它表达式截断成零字节。
-        var emptyVarbinary = storeType.StartsWith("varbinary(", StringComparison.Ordinal)
-            ? @"|''(?=[ \t]*(?:,|\r?$|COMMENT[ \t]))"
-            : "";
-        var pattern = @"^[ \t]*" + System.Text.RegularExpressions.Regex.Escape(name)
-            + @"[ \t]+" + System.Text.RegularExpressions.Regex.Escape(storeType)
-            + @"[ \t]+(?:(?:NOT[ \t]+)?NULL[ \t]+)?DEFAULT[ \t]+(?<value>"
-            + hex + @"|\(" + hex + @"\)" + emptyVarbinary + @")(?=[ \t,\r\n]|$)";
-        var matches = System.Text.RegularExpressions.Regex.Matches(ddl, pattern,
-            System.Text.RegularExpressions.RegexOptions.Multiline
-            | System.Text.RegularExpressions.RegexOptions.IgnoreCase
-            | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-        if (matches.Count != 1) return false;
-        var value = matches[0].Groups["value"].Value;
+        var definition = MySqlTableDefinition.ColumnDefinition(ddl, column, sqlMode);
+        if (definition is null) return false;
+        const string hex = "(?:0x[0-9a-f]*|x'[0-9a-f]*')";
+        // SHOW CREATE 可将 VARBINARY 的字面量 X'' 写作 ''，BLOB 默认值使用括号表达式。
+        var accepted = BinaryFieldValue.BlobCapacity(storeType).HasValue
+            ? @"\(" + hex + @"\)"
+            : hex + @"|\(" + hex + @"\)|''";
+        var pattern = @"\A" + Regex.Escape(storeType) +
+            @"\s+(?:(?:NOT\s+)?NULL\s+)?DEFAULT\s+(?<value>" +
+            accepted + @")(?=\s*(?:\z|COMMENT\s))";
+        var match = Regex.Match(definition, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (!match.Success) return false;
+        var value = match.Groups["value"].Value;
         return TryNormalize(value == "''" ? "X''" : value, out sql);
     }
 
@@ -55,5 +53,6 @@ internal static class MySqlBinaryDefault
         return Convert.FromHexString(sql![2..^1]);
     }
     /// <summary>仅为已开放的可变长二进制物理类型归一；固定长BINARY填零语义仍不支持。</summary>
-    internal static bool Supports(string type)=>type=="longblob"||type.StartsWith("varbinary(",StringComparison.Ordinal)&&type.EndsWith(')');
+    internal static bool Supports(string type) => BinaryFieldValue.BlobCapacity(type).HasValue ||
+        type.StartsWith("varbinary(", StringComparison.Ordinal) && type.EndsWith(')');
 }
