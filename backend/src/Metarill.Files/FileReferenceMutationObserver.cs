@@ -149,7 +149,8 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
                     if(!firstOwned&&!await FileReferenceReadAuthorization.CanReadAsync(store,registry,authorization,fileId,actor,cancellationToken))
                         throw new UnauthorizedAccessException("没有引用文件的当前业务记录读取权限。");
                 }
-                if (SqlRowStore.Text(row, "access_mode") != policy.AccessMode || SqlRowStore.Id(row, "size") > policy.MaximumBytes || !policy.Extensions.Contains(Path.GetExtension(SqlRowStore.Text(row, "name"))))
+                if (SqlRowStore.Text(row, "access_mode") != policy.AccessMode || SqlRowStore.Id(row, "size") > policy.MaximumBytes ||
+                    !FileValidation.AllowsReferenceExtension(SqlRowStore.Text(row, "name"), SqlRowStore.Text(row, "content_type"), policy.Extensions))
                     throw new InvalidOperationException("文件不符合当前控件的访问级别、大小或扩展名规则。");
             }
         }

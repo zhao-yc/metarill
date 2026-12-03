@@ -52,6 +52,32 @@ public static partial class FileValidation
     [GeneratedRegex("^[a-f0-9]{32}\\.blob$", RegexOptions.CultureInvariant)] private static partial Regex StorageKeyPattern();
     [GeneratedRegex("^[a-fA-F0-9]{64}$", RegexOptions.CultureInvariant)] private static partial Regex DigestPattern();
 
+    private static readonly IReadOnlyDictionary<string, string> ContentTypes =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [".jpg"] = "image/jpeg",
+            [".jpeg"] = "image/jpeg",
+            [".png"] = "image/png",
+            [".gif"] = "image/gif",
+            [".webp"] = "image/webp",
+            [".bmp"] = "image/bmp",
+            [".pdf"] = "application/pdf",
+            [".txt"] = "text/plain",
+            [".csv"] = "text/csv",
+            [".mp3"] = "audio/mpeg",
+            [".mp4"] = "video/mp4",
+            [".mov"] = "video/quicktime",
+            [".avi"] = "video/x-msvideo",
+            [".mkv"] = "video/matroska",
+            [".xlsx"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            [".xls"] = "application/vnd.ms-excel",
+            [".docx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            [".doc"] = "application/msword",
+            [".pptx"] = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            [".ppt"] = "application/vnd.ms-powerpoint",
+            [".zip"] = "application/zip"
+        };
+
     /// <summary>文件名仅用于显示；拒绝路径、控制字符和平台保留符号。</summary>
     public static string RequireName(string? name)
     {
@@ -103,16 +129,20 @@ public static partial class FileValidation
     }
 
     /// <summary>响应 MIME 来自服务端扩展名映射，上传者不能把普通文件声明成 HTML。</summary>
-    public static string ContentType(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    public static string ContentType(string name) =>
+        ContentTypes.GetValueOrDefault(Path.GetExtension(name), "application/octet-stream");
+
+    /// <summary>用上传时登记的内容类型校验改名文件。缺少已知类型的旧记录仍按展示后缀校验。</summary>
+    internal static bool AllowsReferenceExtension(string displayName, string storedType, IReadOnlySet<string> allowedExtensions)
     {
-        ".jpg" or ".jpeg" => "image/jpeg", ".png" => "image/png", ".gif" => "image/gif", ".webp" => "image/webp", ".bmp" => "image/bmp",
-        ".pdf" => "application/pdf", ".txt" => "text/plain", ".csv" => "text/csv", ".mp3" => "audio/mpeg", ".mp4" => "video/mp4",
-        ".mov" => "video/quicktime", ".avi" => "video/x-msvideo", ".mkv" => "video/matroska",
-        ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xls" => "application/vnd.ms-excel",
-        ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".doc" => "application/msword",
-        ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation", ".ppt" => "application/vnd.ms-powerpoint",
-        ".zip" => "application/zip", _ => "application/octet-stream"
-    };
+        var extension = Path.GetExtension(displayName);
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        if ((ContentTypes.TryGetValue(extension, out var displayType) && comparer.Equals(displayType, storedType)) ||
+            !ContentTypes.Values.Contains(storedType, comparer))
+            return allowedExtensions.Contains(extension);
+
+        return ContentTypes.Any(format => comparer.Equals(format.Value, storedType) && allowedExtensions.Contains(format.Key));
+    }
 
     /// <summary>解析原控件的 ID 数组或对象数组，保留首次出现顺序。附件数量由各发布字段校验。</summary>
     public static IReadOnlyList<long> ParseFileIds(object? value)

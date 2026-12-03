@@ -610,7 +610,15 @@ public sealed class FileCommandFactoryTests
     [InlineData("bulk-standard")]
     [InlineData("bulk-limit")]
     [InlineData("bulk-foreign")]
-    public async Task Original_reference_sync_only_reconciles_the_persisted_authorized_file_field(string mode)
+    [InlineData("allowed", "归档.txt", "application/pdf", ".pdf")]
+    [InlineData("rename-standard", "报告.docx", "application/pdf", ".pdf")]
+    [InlineData("allowed", "归档", "image/jpeg", ".jpg")]
+    [InlineData("file-type-denied", "归档.pdf", "text/plain", ".pdf")]
+    [InlineData("allowed", "历史回放.mkv", "application/octet-stream", ".mkv")]
+    [InlineData("file-type-denied", "证照.jpeg", "image/jpeg", ".jpg")]
+    [InlineData("allowed", "历史.pdf", "", ".pdf")]
+    public async Task Original_reference_sync_only_reconciles_the_persisted_authorized_file_field(
+        string mode, string displayName = "document.txt", string contentType = "", string? allowedExtension = null)
     {
         const long recordId = 9007199254740993;
         const long fileId = 9007199254740994;
@@ -645,6 +653,9 @@ public sealed class FileCommandFactoryTests
             field.LogicalType = "text";
             field.ControlDetail = JsonSerializer.Serialize(new { accessMode = "PUBLIC", maxCount = mode == "bulk-limit" ? 124 : 125 });
         }
+        if (allowedExtension is not null)
+            catalog.ConfigColumns.Single(column => column.Id == "14").ControlDetail =
+                JsonSerializer.Serialize(new { accessMode = "PUBLIC", extensions = new[] { allowedExtension } });
         static void AddColumns(MetadataCatalog catalog, string tableId, params string[] names)
         {
             for (var i = 0; i < names.Length; i++)
@@ -652,12 +663,12 @@ public sealed class FileCommandFactoryTests
                     LogicalType = names[i] switch
                     {
                         "insert_time" or "delete_no" => "datetime",
-                        "field_name" or "status" or "name" or "access_mode" => "string",
+                        "field_name" or "status" or "name" or "access_mode" or "content_type" => "string",
                         _ => "int64"
                     } });
         }
         AddColumns(catalog, "40", "id", "file_id", "page_id", "record_id", "field_name", "yz_project_id", "insert_time", "insert_manager_id", "delete_no");
-        AddColumns(catalog, "50", "id", "yz_project_id", "status", "name", "size", "access_mode", "owner_id", "delete_no");
+        AddColumns(catalog, "50", "id", "yz_project_id", "status", "name", "size", "access_mode", "owner_id", "delete_no", "content_type");
         if (mode == "legacy-disabled") catalog.ConfigPages[0].Extra["isUpdate"] = System.Text.Json.JsonSerializer.SerializeToElement(0);
         if (mode is "explicit-shown" or "explicit-hidden" or "explicit-hidden-standard")
         {
@@ -706,10 +717,11 @@ public sealed class FileCommandFactoryTests
                 table.Columns.Add("id", typeof(long)); table.Columns.Add("yz_project_id", typeof(long));
                 table.Columns.Add("status", typeof(string)); table.Columns.Add("name", typeof(string));
                 table.Columns.Add("size", typeof(long)); table.Columns.Add("access_mode", typeof(string));
+                table.Columns.Add("content_type", typeof(string));
                 var requestedId = Convert.ToInt64(command.Parameters["p0"].Value);
                 locked.Add(requestedId);
                 var project = mode == "bulk-foreign" && requestedId == selected[0] ? 2L : 1L;
-                table.Rows.Add(requestedId, project, "ready", "document.txt", 3L, "PUBLIC");
+                table.Rows.Add(requestedId, project, "ready", displayName, 3L, "PUBLIC", contentType);
                 return table.CreateDataReader();
             }
             Assert.Contains("FROM `yz_file_ref`", sql);
@@ -724,9 +736,9 @@ public sealed class FileCommandFactoryTests
             return 1;
         };
 
-        if (mode is "allowed" or "exact-allowed" or "explicit-shown" or "bulk-sync" or "bulk-standard")
+        if (mode is "allowed" or "exact-allowed" or "explicit-shown" or "bulk-sync" or "bulk-standard" or "rename-standard")
         {
-            if (mode == "bulk-standard") await ObserveStandardAsync();
+            if (mode is "bulk-standard" or "rename-standard") await ObserveStandardAsync();
             else await files.SynchronizeReferencesAsync(requests);
             Assert.Equal(selected.Length, mutations.Count);
             Assert.All(mutations, sql => Assert.Contains("INSERT INTO `yz_file_ref`", sql));
@@ -757,6 +769,13 @@ public sealed class FileCommandFactoryTests
             Assert.Empty(mutations);
             Assert.Equal(1, provider.Last!.Rollbacks);
         }
+        else if (mode == "file-type-denied")
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => files.SynchronizeReferencesAsync(requests));
+            Assert.Equal("文件不符合当前控件的访问级别、大小或扩展名规则。", error.Message);
+            Assert.Empty(mutations);
+            Assert.Equal(1, provider.Last!.Rollbacks);
+        }
         else
         {
             var failure = await Record.ExceptionAsync(() => files.SynchronizeReferencesAsync(requests));
@@ -769,7 +788,7 @@ public sealed class FileCommandFactoryTests
             Assert.Empty(filters);
             Assert.Equal(1, provider.Last!.Rollbacks);
         }
-        else if (mode is not ("explicit-hidden-standard" or "bulk-standard" or "bulk-limit"))
+        else if (mode is not ("explicit-hidden-standard" or "bulk-standard" or "bulk-limit" or "rename-standard"))
         {
             var scopeCommand = Assert.Single(filters);
             Assert.Contains("FOR UPDATE", scopeCommand.CommandText);
