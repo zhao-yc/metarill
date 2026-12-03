@@ -45,6 +45,11 @@ public sealed class CheckboxFilterDefaultsGenerationTests
         Add("72", "literal_code", "string", "ConstList", "保留| 001 ,乙|010", " 001 ");
         Add("73", "hard_space_code", "string", "ConstList", "保留|\u00a0,乙|010", "\u00a0");
         Add("74", "blank_plain", "string", "Text", "", "\u001d", multiple: false);
+        Add("75", "double_options", "double", "ConstList", "负值|-1.25e-12,最大值|1.7976931348623157e308",
+            """["-1.250e-12",1.7976931348623157e308]""");
+        Add("76", "double_dropdown", "double", "ConstDownList", "负值|-1.25e-12,最大值|1.7976931348623157e308",
+            "-1.250e-12", multiple: false);
+        Add("77", "double_input", "double", "Text", "", "+1.250e-12", multiple: false);
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-defaults");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));

@@ -7,17 +7,24 @@ namespace Metarill.Core.Metadata;
 /// <summary>数值筛选默认值使用与原控件和列表请求一致的数值类型。</summary>
 public static class MetadataNumericFilterDefault
 {
-    /// <summary>整数以 Int32 提交，小数按精确数值文本提交，复选保持相同类型的数组。</summary>
+    /// <summary>整数、小数和双精度默认值按实际控件的值类型提交，复选使用对应数组。</summary>
     public static object? Read(ColumnMetadata column, PageColumnMetadata field)
     {
         var logicalType = column.LogicalType.ToLowerInvariant();
         var usesDecimal = logicalType is "decimal" or "money" or "number";
-        if ((!usesDecimal && logicalType is not ("int" or "integer" or "int32")) ||
+        var usesDouble = logicalType == "double";
+        if ((!usesDecimal && !usesDouble && logicalType is not ("int" or "integer" or "int32")) ||
             ConfiguredValue(column, field, out var control) is not { } text)
             return null;
 
         var checkboxArray = column.Extra.TryGetValue("filterControlKind", out var filter) && filter.ToString() == "CheckBox";
-        var valueType = usesDecimal ? "可精确表示的十进制数" : "有效的 32 位整数";
+        var canonical = checkboxArray || control is "ConstList" or "ConstDownList";
+        var valueType = logicalType switch
+        {
+            "double" => "可表示的有限双精度数",
+            _ when usesDecimal => "可精确表示的十进制数",
+            _ => "有效的 32 位整数"
+        };
         var requirement = checkboxArray ? $"{valueType}或由这些值构成的数组" : valueType;
         BusinessRuleException InvalidDefault() =>
             new($"页面 {field.ConfigPageId} 的字段 {column.ColumnName} 的筛选默认值须为{requirement}。");
@@ -25,13 +32,25 @@ public static class MetadataNumericFilterDefault
         if (usesDecimal)
         {
             // 普通输入保留配置文本，常量选项和复选统一成与候选值相同的规范十进制文本。
-            var canonical = checkboxArray || control is "ConstList" or "ConstDownList";
             string ReadDecimal(string item)
             {
                 if (!ExactNumericValue.TryDecimal(item, out var value)) throw InvalidDefault();
                 return canonical ? value.ToString("G29", CultureInfo.InvariantCulture) : item;
             }
             return checkboxArray ? ReadArray(text, ReadDecimal, InvalidDefault) : ReadDecimal(text);
+        }
+
+        if (usesDouble)
+        {
+            // 原普通输入保留科学计数法文本，选项使用和候选一致的有限数字。
+            double ReadDouble(string item)
+            {
+                if (!ExactNumericValue.TryDouble(item, out var value)) throw InvalidDefault();
+                return value == 0 ? 0 : value;
+            }
+            if (checkboxArray) return ReadArray(text, ReadDouble, InvalidDefault);
+            var value = ReadDouble(text);
+            return canonical ? value : text;
         }
 
         // 整数仍兼容千位分隔、符号和整值小数。

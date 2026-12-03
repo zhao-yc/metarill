@@ -32,6 +32,8 @@ try {
   assert.deepEqual(plain(page.state.blankCodeRange).map(option => option.value), ['001', '010'])
   assert.equal(page.state.literalCodeRange[0].value, ' 001 ')
   assert.equal(page.state.hardSpaceCodeRange[0].value, '\u00a0')
+  assert.deepEqual(plain(page.state.doubleOptionsRange).map(option => option.value), [-1.25e-12, Number.MAX_VALUE])
+  assert.deepEqual(plain(page.state.doubleDropdownRange).map(option => option.value), [-1.25e-12, Number.MAX_VALUE])
   assert(source.includes("v-model='filters.verifiedFlag' :localdata='$checkboxRange'"))
   assert(source.includes("v-model='filters.approvedFlag' :localdata='$checkboxRange'"))
   const sourcePages = () => page.requests.filter(request => request.options.url.endsWith("/relation_source/201/page"))
@@ -56,7 +58,10 @@ try {
     amountSingleCheckbox: ['9007199254740993.51'],
     rankFilter: [-1200, 2147483647],
     literalCode: [' 001 '],
-    hardSpaceCode: ['\u00a0']
+    hardSpaceCode: ['\u00a0'],
+    doubleOptions: [-1.25e-12, Number.MAX_VALUE],
+    doubleDropdown: -1.25e-12,
+    doubleInput: '+1.250e-12'
   }
   assert.deepEqual(plain(page.state.filters), selected)
   assert.deepEqual(plain(initial.options.data.filters), selected)

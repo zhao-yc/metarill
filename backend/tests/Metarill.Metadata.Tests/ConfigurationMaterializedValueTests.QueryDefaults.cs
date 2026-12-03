@@ -30,6 +30,16 @@ public sealed partial class ConfigurationMaterializedValueTests
             checkboxArray ? "[42,1e-40]" : "12345678901234567890123456789.01",
             checkboxArray ? """[9007199254740993.50,"9007199254740993.51"]""" : "9007199254740993.50");
 
+    /// <summary>双精度默认值按实际控件校验，拒绝非有限值、溢出及非零下溢。</summary>
+    [Theory]
+    [InlineData(false, null, false, "1.8e308")]
+    [InlineData(true, "ConstDownList", false, "NaN")]
+    [InlineData(false, "ConstList", true, "[42,-1e-400]")]
+    [InlineData(true, "ConstList", true, "[42,\"Infinity\"]")]
+    public Task Double_query_default_rejects_nonfinite_page_field_save(bool mcp, string? pageControl, bool checkboxArray,
+        string invalidDefault) => VerifyNumericDefaultSave(mcp, pageControl, checkboxArray, "double", "double", invalidDefault,
+            checkboxArray ? """["-1.250e-12",1.7976931348623157e308]""" : "+1.250e-12");
+
     private static async Task VerifyNumericDefaultSave(bool mcp, string? pageControl, bool checkboxArray, string logicalType,
         string physicalType, string invalidDefault, string validDefault)
     {
@@ -84,6 +94,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(true, true, "int32", "int")]
     [InlineData(false, true, "decimal", "decimal")]
     [InlineData(true, false, "decimal", "decimal")]
+    [InlineData(false, true, "double", "double")]
+    [InlineData(true, false, "double", "double")]
     public async Task Numeric_query_default_protects_filter_activation_and_type_change(bool changeType, bool checkboxArray,
         string logicalType, string physicalType)
     {
@@ -98,7 +110,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             column["control_detail"] = "常用|42,其他|1200";
         }
         var field = f.Get("config_page_column", 40);
-        var invalidValue = logicalType == "decimal" ? "1e-40" : "2147483648";
+        var invalidValue = logicalType switch { "double" => "1e-400", "decimal" => "1e-40", _ => "2147483648" };
         field["query_default_value"] = checkboxArray ? $"[42,{invalidValue}]" : invalidValue;
         field["is_in_filter"] = changeType ? 1 : 0;
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
