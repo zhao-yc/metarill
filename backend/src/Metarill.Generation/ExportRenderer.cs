@@ -76,11 +76,13 @@ internal static class ExportRenderer
             NonRedundantCrossParentCompilation.ChecksPhysicalParentOnExport(model,table,page)))
             result.AppendLine($"        await ValidateParents{page.Source.Id}Async(request.ParentId, actor, cancellationToken, locking: false);");
         var logicalReads=NonRedundantReadCompilation.Requires(model,table);
+        IReadOnlySet<string> textLabels=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if(logicalReads)
         {
             // 布局仍占原导出表头的位置，单元格留空，不从数据库读取布局字段。
             var projection=columns.Where(column=>!column.IsLayoutOnly).Concat(dependencies).Concat(crossDependencies).Concat(CascadeTreeExcelRenderer.ExportPlans(model,table,page,columns).Select(plan=>plan.Source)).Concat(table.Columns.Where(column=>column.IsId)).DistinctBy(column=>column.Source.Id).ToArray();
             var plan=NonRedundantReadCompilation.ForPage(model,table,page);var names=projection.Select(column=>column.Source.ColumnName).Concat(multis.Select(multi=>multi.Names!.Source.ColumnName)).Distinct(StringComparer.Ordinal).ToArray();
+            textLabels=NonRedundantReadCompilation.TextLabelOverrides(table,plan.SingleTargets);
             // 实际导出用途另编译窄投影，不能复用整页可读集合读取未导出列。
             var globalExact=Metarill.Core.Metadata.GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source);
             var projectBusinessRows=NonRedundantReadCompilation.GlobalExactProjectBusinessPage(table,page);
@@ -107,7 +109,8 @@ internal static class ExportRenderer
             result.Insert(0,$"    /// <summary>导出只读取原列及必要依赖，普通请求不重编译元数据。</summary>\n    private static readonly Metarill.Data.Queries.NonRedundantReadPlan ExportReadPlan{page.Source.Id}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.{planCall};\n");
             result.AppendLine($"        var rawRows=await new Metarill.Data.Queries.NonRedundantReader(session).RowsAsync({NonRedundantCrossTableCompilation.BoundPlan(model,table,page,"ExportReadPlan"+page.Source.Id,singleTargets:plan.SingleTargets.Count>0||compiled.RequiresAccount)},{BackendRenderer.NonRedundantFilterCall(model,table,page,operation:"\"export\"",globalCandidate:globalCandidate)},ReadOrder{page.Source.Id}(request),maxRows+1,cancellationToken,actor.ProjectId{(globalCandidate?"":FixedPageConditionCompilation.ReadArgument(page))});")
                 .AppendLine($"        var entities=rawRows.Select(row=>new {table.EntityType}").AppendLine("        {");
-            foreach(var column in projection)result.AppendLine($"            {column.Property}=Metarill.Data.Queries.NonRedundantReads.Value<{column.Type}>(row,{Literal(column.Source.ColumnName)}),");
+            foreach(var column in projection.Where(column=>!textLabels.Contains(column.Source.ColumnName)))
+                result.AppendLine($"            {column.Property}=Metarill.Data.Queries.NonRedundantReads.Value<{column.Type}>(row,{Literal(column.Source.ColumnName)}),");
             result.AppendLine("        }).ToList();").AppendLine("        if(entities.Count>maxRows)throw new InvalidOperationException(\"导出记录数量超过服务端上限，请缩小筛选范围后重试。\");");
         }
         else
@@ -175,12 +178,20 @@ internal static class ExportRenderer
             relation=>ValueExpression(table,page,relation.SourceColumn,relation));
         result.Append(CascadeTreeExcelRenderer.Export(model,table,page,columns))
             .Append(CrossTableExcelRenderer.VerifyAuxiliaryExports(model,table,page,columns,crossLabels,relationCells));
-        result.AppendLine(admin is null ? "        var rows = entities.Select(entity => (IReadOnlyList<object?>)new object?[]" : "        var rows = entities.Select((entity,index) => (IReadOnlyList<object?>)new object?[]").AppendLine("        {");
+        result.AppendLine(admin is null && !columns.Any(column=>textLabels.Contains(column.Source.ColumnName))
+            ? "        var rows = entities.Select(entity => (IReadOnlyList<object?>)new object?[]"
+            : "        var rows = entities.Select((entity,index) => (IReadOnlyList<object?>)new object?[]").AppendLine("        {");
         foreach (var column in columns)
         {
             if (column.IsLayoutOnly)
             {
                 result.AppendLine("            null,");
+                continue;
+            }
+            if(textLabels.Contains(column.Source.ColumnName))
+            {
+                // 页级显示值直接进入工作簿，避免将简称写进原类型的实体字段。
+                result.AppendLine($"            Metarill.Data.Queries.NonRedundantReads.Value<string?>(rawRows[index],{Literal(column.Source.ColumnName)}),");
                 continue;
             }
             var relation = relations.SingleOrDefault(relation => relation.SourceColumn == column);

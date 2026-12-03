@@ -127,6 +127,7 @@ internal static partial class BackendRenderer
             .Concat(treeFields).Distinct(StringComparer.Ordinal).ToArray();
         var singleTargets=NonRedundantReadCompilation.ProjectSingleTargets(model,table,page,
             derived.Select(column=>column.Source.ColumnName).Concat(dependencies));
+        var textLabels=NonRedundantReadCompilation.TextLabelOverrides(table,singleTargets);
         // 按钮和只读规则沿用列表、详情的实际目标页，避免读取目标范围外的名称后得出不同规则结论。
         var multiTargets=NonRedundantReadCompilation.ProjectMultiTargets(model,table,page);
         var compiled=NonRedundantReads.CompileRuleRecord(model.Catalog,table.Source.Id,columns.Select(column=>column.Source.ColumnName).ToArray(),
@@ -174,10 +175,17 @@ internal static partial class BackendRenderer
             .AppendLine($"        var rows=locking?await reader.CurrentRowsAsync({readPlan},filters,Array.Empty<FixedReadOrder>(),1,cancellationToken,projectId:actor.ProjectId{FixedPageConditionCompilation.ReadArgument(page,true)}):await reader.RowsAsync({readPlan},filters,Array.Empty<FixedReadOrder>(),1,cancellationToken,projectId:actor.ProjectId{FixedPageConditionCompilation.ReadArgument(page,true)});")
             .AppendLine("        if(rows.Count==0)return null;var row=rows.Single();")
             .AppendLine($"        var entity=new {table.EntityType}").AppendLine("        {");
-        foreach(var column in columns.Where(column=>table.Columns.Any(entity=>entity.Source.Id==column.Source.Id)))
+        foreach(var column in columns.Where(column=>!textLabels.Contains(column.Source.ColumnName)&&
+            table.Columns.Any(entity=>entity.Source.Id==column.Source.Id)))
             result.AppendLine($"            {column.Property}=NonRedundantReads.Value<{column.Type}>(row,{Literal(column.Source.ColumnName)}),");
         result.AppendLine("        };");
-        for(var index=0;index<derived.Count;index++)result.AppendLine($"        var ruleValue{index}=NonRedundantReads.RuleValue<{derived[index].Type}>(RuleRecordPlan{page.Source.Id},row,{Literal(derived[index].Source.ColumnName)});");
+        for(var index=0;index<derived.Count;index++)
+        {
+            var column=derived[index];
+            // 规则和页面读取同一个简称文本，实体本身继续使用表级声明类型。
+            var type=textLabels.Contains(column.Source.ColumnName)?"string?":column.Type;
+            result.AppendLine($"        var ruleValue{index}=NonRedundantReads.RuleValue<{type}>(RuleRecordPlan{page.Source.Id},row,{Literal(column.Source.ColumnName)});");
+        }
         result.AppendLine("        entity.SetGeneratedRuleValues(new Dictionary<string,object?>")
             .AppendLine("        {");
         for(var index=0;index<derived.Count;index++)

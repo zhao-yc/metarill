@@ -1568,12 +1568,15 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(display=="id"||!name.Equals(foreign.ColumnName[..^3]+"_"+display,StringComparison.OrdinalIgnoreCase))
                     continue;
                 var binding=owner is null?null:ExplicitSingleBinding(owner,foreign);
-                if(declared is not null&&(binding?.DisplayNameColumnId is null||
-                    !MetadataStoragePolicy.IsTextSingleDisplayJoin(foreign,declared,display)))
-                    continue;
+                if(declared is not null&&binding?.DisplayNameColumnId is null)continue;
                 if(binding is {DisplayNameColumnId:{} id})
                 {
                     var target=Target(foreign);
+                    // 同一来源名称键只能接替已发布关系的原类型；非文本原列仅接受全局页的证明。
+                    if(!columns[target.Id].TryGetValue(display,out var baseline)||
+                        baseline.LogicalType!="string"&&!GlobalCrossTableTarget.Declared(target)||
+                        declared is not null&&!MetadataStoragePolicy.IsSingleDisplayJoin(foreign,declared,display,baseline.LogicalType))
+                        continue;
                     var column=columns[target.Id].Values.SingleOrDefault(item=>item.Id==id);
                     var scalar=column is not null&&MultiValueLabel.IsTyped(column.LogicalType);
                     var global=GlobalCrossTableTarget.Declared(table)||GlobalCrossTableTarget.Declared(target);

@@ -224,7 +224,7 @@ internal static class SelectionNameFilterCompilation
         var read=NonRedundantReadCompilation.CompilePage(model,table,[field],[],[],targets,[]);
         read.RequireScalarLabelOrigin(field);
         var type=read.OutputTypes[field];
-        if(type!=(displayOverride is null?DerivedRelationNamesCompilation.NameType(name):storage.Source.LogicalType))
+        if(type!=(displayOverride is null?DerivedRelationNamesCompilation.NameType(name):"string"))
             throw new InvalidOperationException("原下拉名称联接的类型与辅助列不一致。");
         var kind=type=="string"?SelectionNameFilterKind.JoinedScalarLike:
             type is "int32" or "int64"?SelectionNameFilterKind.JoinedIntegerLike:

@@ -1120,6 +1120,17 @@ public sealed class SelectionNameFilterCompilationTests
         AssertListNameOverlayAsync("stored-cache", "string", true, nameType, catalog =>
             EnableGlobalListNameOverlay(catalog, globalSource, targetStorage));
 
+    /// <summary>原名称本身为标量时，非冗余列表从实际发布页读取简称并使用原名称键。</summary>
+    [Theory]
+    [InlineData("joined", "int64", "string", false, 0)]
+    [InlineData("automatic", "decimal", "bool", true, 0)]
+    [InlineData("joined", "date", "string", false, 1)]
+    [InlineData("automatic", "time", "int32", true, 1)]
+    public Task Global_List_name_overlay_reads_typed_realtime_labels(string storage, string nameType, string alternateType,
+        bool globalSource, int targetStorage) =>
+        AssertListNameOverlayAsync(storage, alternateType, true, nameType, catalog =>
+            EnableGlobalListNameOverlay(catalog, globalSource, targetStorage));
+
     /// <summary>同一 CLR 日期类型不代表同一逻辑副本，字典页隐藏的简称不能参与原候选。</summary>
     [Theory]
     [InlineData(false)]
@@ -1147,7 +1158,7 @@ public sealed class SelectionNameFilterCompilationTests
         Assert.Throws<InvalidOperationException>(() => GlobalSingleRelationTarget.RequireCachedForPage(catalog, owner, foreign, target, sourcePage));
     }
 
-    /// <summary>两类冗余业务来源共用一个实际发布的全局字典页。</summary>
+    /// <summary>业务来源共用一个实际发布的全局字典页。</summary>
     private static void EnableGlobalListNameOverlay(MetadataCatalog catalog, bool globalSource, int targetStorage)
     {
         var target = catalog.ConfigTables.Single(table => table.Id == "2");
@@ -1166,9 +1177,21 @@ public sealed class SelectionNameFilterCompilationTests
         catalog.ConfigPageColumns.AddRange([
             new() { Id = "10212", ConfigPageId = "102", ConfigColumnId = "12", YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 },
             new() { Id = "10221", ConfigPageId = "102", ConfigColumnId = "21", YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1,
-                Extra = new() { ["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""") } },
-            new() { Id = "10222", ConfigPageId = "102", ConfigColumnId = "22", YzProjectId = catalog.YzProjectId, IsShow = 1 }
+                Extra = new() { ["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""") } }
         ]);
+        if (catalog.ConfigColumns.Any(field => field.Id == "22"))
+        {
+            catalog.ConfigPageColumns.Add(new() { Id = "10222", ConfigPageId = "102", ConfigColumnId = "22",
+                YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 0 });
+            if (source.IsRongyu == 0)
+            {
+                var edit = catalog.ConfigPages.Single(page => page.Id == "102");
+                // 实际业务页还会在详情钩子和原只读规则中读取该名称。
+                edit.Extra["isBeforeGet"] = JsonSerializer.SerializeToElement(1);
+                edit.Extra["isUpdate"] = JsonSerializer.SerializeToElement(1);
+                edit.Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement("groupName == '简称示例'");
+            }
+        }
     }
 
     private static async Task AssertListNameOverlayAsync(string storage, string? alternateType, bool scoped, string nameType,
@@ -1178,8 +1201,9 @@ public sealed class SelectionNameFilterCompilationTests
         var stored = catalog.ConfigTables.Single(item => item.Id == "1").IsRongyu == 1;
         if (nameType != "string")
         {
-            // 字典显示名和来源物理副本必须使用同一逻辑类型。
-            catalog.ConfigColumns.Single(item => item.Id == "22").LogicalType = nameType;
+            // 显式名称列使用字典表级的同一逻辑类型。
+            if (catalog.ConfigColumns.SingleOrDefault(item => item.Id == "22") is { } nameColumn)
+                nameColumn.LogicalType = nameType;
             catalog.ConfigColumns.Single(item => item.ConfigTableId == "2" && item.ColumnName == "name").LogicalType = nameType;
         }
         if (alternateType is not null) ListNameOverlayAlternate(catalog, alternateType);
@@ -1207,9 +1231,12 @@ public sealed class SelectionNameFilterCompilationTests
             var relation = Assert.Single(RelationCompilation.ForPage(model, edit), item => item.SourceColumn.Source.Id == "21");
             Assert.Equal("short_name", relation.NameColumn.Source.ColumnName);
             Assert.Equal("201", relation.TargetPage.Source.Id);
-            var maintenance = Assert.Single(RelationPropagationCompilation.DerivedBindings(model), item => item.Foreign.Source.Id == "21");
-            Assert.Equal("name", maintenance.Value.Source.ColumnName);
-            Assert.Equal("201", maintenance.ScopedSinglePageId);
+            if (stored)
+            {
+                var maintenance = Assert.Single(RelationPropagationCompilation.DerivedBindings(model), item => item.Foreign.Source.Id == "21");
+                Assert.Equal("name", maintenance.Value.Source.ColumnName);
+                Assert.Equal("201", maintenance.ScopedSinglePageId);
+            }
         }
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-list-name-overlay");
@@ -1247,8 +1274,12 @@ public sealed class SelectionNameFilterCompilationTests
                 Assert.DoesNotContain("group_name", read.ReadOutputs);
                 var scope = Assert.Single(read.SingleTargets);
                 Assert.Equal("201", scope.PageId);
-                Assert.Equal(scoped ? "101" : null, scope.ControlSourcePageId);
-                Assert.Equal(scoped, scope.ApplyPageCondition);
+                if (configureGlobal is null)
+                {
+                    Assert.Equal(scoped ? "101" : null, scope.ControlSourcePageId);
+                    Assert.Equal(scoped, scope.ApplyPageCondition);
+                }
+                else Assert.Equal("101", scope.SourcePageId);
                 Assert.Equal(alternateType is null ? null : "205", scope.DisplayNameColumnId);
             }
             var vo = await File.ReadAllTextAsync(Path.Combine(backend, "VOs/CustomerPage101Vo.g.cs"));
@@ -1277,6 +1308,22 @@ public sealed class SelectionNameFilterCompilationTests
                         var expressions = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(mysql.GetType()
                             .GetProperty("Expressions", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(mysql));
                         Assert.Contains("`short_name`", expressions["group_name"]);
+                    }
+                }
+                if (configureGlobal is not null)
+                {
+                    var read = Assert.IsType<NonRedundantReadPlan>(type.GetField("ReadPlan102", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
+                    Assert.Equal("string", read.OutputTypes["group_name"]);
+                    var display = assembly.GetType(ns + ".Generated.VOs.CustomerPage102Vo", true)!;
+                    var row = read.OutputTypes.Keys.ToDictionary(key => key, _ => (object?)null);
+                    row["group_name"] = "简称示例";
+                    var detailVo = display.GetMethod("FromReadRow")!.Invoke(null, [row]);
+                    Assert.Equal("简称示例", display.GetProperty("GroupName")!.GetValue(detailVo));
+                    if (storage == "joined")
+                    {
+                        Assert.Contains("""NonRedundantReads.Value<string?>(rawRows[index],"group_name")""", service);
+                        Assert.Contains("""NonRedundantReads.RuleValue<string?>(RuleRecordPlan102,row,"group_name")""", service);
+                        Assert.Contains("PrepareDetailRow102", service);
                     }
                 }
             }

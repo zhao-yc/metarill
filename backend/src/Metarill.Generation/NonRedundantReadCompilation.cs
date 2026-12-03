@@ -308,7 +308,8 @@ internal static partial class NonRedundantReadCompilation
                         :NonRedundantReads.CompileGlobalCandidate(model.Catalog,table.Source.Id,page.Source.Id,readOutputs,dependencies,singleTargets);
             account|=candidate.RequiresAccount;
         }
-        outputs=outputs.Select(output=>output.Type.Length>0?output:output with{Type=compiled.OutputTypes[output.Storage] switch{"string"=>"string?","int64"=>"long?","int32"=>"int?","decimal"=>"decimal?","double"=>"double?","bool"=>"bool?","datetime" or "date"=>"DateTime?","time"=>"TimeSpan?",_=>throw new InvalidOperationException("自动显示字段类型尚未接线。")}}).ToList();
+        var textLabels=TextLabelOverrides(table,singleTargets);
+        outputs=outputs.Select(output=>output.Type.Length>0&&!textLabels.Contains(output.Storage)?output:output with{Type=compiled.OutputTypes[output.Storage] switch{"string"=>"string?","int64"=>"long?","int32"=>"int?","decimal"=>"decimal?","double"=>"double?","bool"=>"bool?","datetime" or "date"=>"DateTime?","time"=>"TimeSpan?",_=>throw new InvalidOperationException("自动显示字段类型尚未接线。")}}).ToList();
         if(outputs.Select(output=>output.Property).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=outputs.Count)throw new InvalidOperationException("派生显示属性冲突。");
         return new(outputs,dependencies,readOutputs,singleTargets,multiTargets,account);
     }
@@ -383,7 +384,15 @@ internal static partial class NonRedundantReadCompilation
         !relation.Target.IsGlobal&&(!Physical(model,relation.Target,relation.NameColumn)||DerivedRelationNamesCompilation.IsTypedLabel(relation.NameColumn))&&
         PageSingleDisplayOverride(model,table,relation.SourceColumn,relation.Target,relation.NameColumn) is not null;
 
-    /// <summary>按原稳定辅助属性覆盖同一目标的显示值，显式联接仍指向同一外键和表级文本名。</summary>
+    /// <summary>显式标量名称本页显示为文本，原实体的名称类型仍取自表级定义。</summary>
+    internal static IReadOnlySet<string> TextLabelOverrides(TableModel table,IReadOnlyList<NonRedundantSingleTargetScope> targets)=>
+        targets.Where(scope=>scope.DisplayNameColumnId is not null)
+            .Select(scope=>table.Columns.Single(column=>column.Source.Id==scope.ColumnId))
+            .Select(source=>(Source:source,Display:SelectionDisplayFieldCompilation.Resolve(table,source)))
+            .Where(pair=>pair.Display.Source.Id!=pair.Source.Source.Id&&DerivedRelationNamesCompilation.IsTypedLabel(pair.Display))
+            .Select(pair=>pair.Display.Source.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>按原辅助属性覆盖同一目标的显示值，显式联接须指向同一外键及表级名称。</summary>
     internal static ColumnModel? PageSingleDisplayOverride(GenerationModel model,TableModel table,ColumnModel source,TableModel target,ColumnModel name)
     {
         if(source.Source.ControlKind is not ("List" or "SelectPage")||table.Source.IsRongyu!=0||
@@ -392,12 +401,15 @@ internal static partial class NonRedundantReadCompilation
             !(NameShape(name)||SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
             return null;
         var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
-        if(baseline is null||baseline==name||!NameShape(baseline))return null;
+        if(baseline is null||baseline==name||!NameShape(baseline)&&
+            !(target.IsGlobal&&source.Source.ControlKind=="List"&&SafeName(baseline)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,baseline)))
+            return null;
         var automatic=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,baseline);
         if(automatic is not null)return automatic;
 
         var declared=SelectionDisplayFieldCompilation.Resolve(table,source);
-        return !declared.IsJsonArray&&MetadataStoragePolicy.IsTextSingleDisplayJoin(source.Source,declared.Source,baseline.Source.ColumnName)
+        return !declared.IsJsonArray&&MetadataStoragePolicy.IsSingleDisplayJoin(source.Source,declared.Source,
+            baseline.Source.ColumnName,baseline.Source.LogicalType)
             ?declared:null;
 
         // 单选和全局下拉的逻辑文本由实际发布页证明；普通下拉的原文本名称是物理列。

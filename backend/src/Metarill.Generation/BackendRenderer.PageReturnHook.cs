@@ -32,7 +32,10 @@ internal static partial class BackendRenderer
         result.AppendLine("    }");
         if (!NonRedundantReadCompilation.Requires(model, table)) return result.ToString();
 
-        var outputs = NonRedundantReadCompilation.ForPage(model, table, page).Outputs.Select(output => output.Storage)
+        var plan = NonRedundantReadCompilation.ForPage(model, table, page);
+        var textLabels = NonRedundantReadCompilation.TextLabelOverrides(table, plan.SingleTargets);
+        // 页级文本简称保留在响应投影中，类型不同的辅助列不装入手写实体。
+        var outputs = plan.Outputs.Where(output => !textLabels.Contains(output.Storage)).Select(output => output.Storage)
             .ToHashSet(StringComparer.Ordinal);
         var columns = table.Columns.Where(column => outputs.Contains(column.Source.ColumnName) &&
             !ManagerCredentialCompilation.IsCredential(table, column)).ToArray();

@@ -79,12 +79,18 @@ public static class MetadataStoragePolicy
     private static bool IsLayoutControl(string controlKind) => controlKind is "Title" or "Tab";
     /// <summary>原始业务_id本身不是关系，必须有明确控件、关联表或关联页声明。</summary>
     public static bool IsRelationColumn(ColumnMetadata column)=>RelationKinds.Contains(column.ControlKind)||column.LinkConfigTableId.Length>0||Text(column,"joinTable").Length>0||Text(column,"linkConfigPageId").Length>0;
-    /// <summary>显式名称列只能接替同一外键的原辅助属性，不能借页级名称覆盖改写其他联接。</summary>
-    public static bool IsTextSingleDisplayJoin(ColumnMetadata source,ColumnMetadata display,string baselineName)
+    /// <summary>兼容已生成项目的文本名称路径检查。</summary>
+    public static bool IsTextSingleDisplayJoin(ColumnMetadata source,ColumnMetadata display,string baselineName) =>
+        IsSingleDisplayJoin(source,display,baselineName,"string");
+
+    /// <summary>显式名称列必须匹配同一外键的表级名称及逻辑类型。</summary>
+    public static bool IsSingleDisplayJoin(ColumnMetadata source,ColumnMetadata display,string baselineName,string baselineType)
     {
         if(source.ControlKind is not ("List" or "SelectPage")||!source.ColumnName.EndsWith("_id",StringComparison.Ordinal)||
             source.ConfigTableId!=display.ConfigTableId||baselineName=="id"||display.IsVirtualColumn!=0||
-            display.LogicalType!="string"||display.ControlKind is not ("" or "Text" or "TextArea")||
+            display.LogicalType!=baselineType||baselineType!="string"&&
+                (source.ControlKind!="List"||!Contracts.MultiValueLabel.IsTyped(baselineType))||
+            display.ControlKind is not ("" or "Text" or "TextArea")||
             !Enabled(display,"isJoinColumn"))
             return false;
         var stem=source.ColumnName[..^3];
