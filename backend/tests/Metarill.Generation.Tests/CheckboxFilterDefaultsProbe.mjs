@@ -67,10 +67,18 @@ try {
     overrideFlags: [false, '1'],
     plainStringFlags: ['0', '1'],
     wideReferences: ['9007199254740993', '9007199254740994', '-9223372036854775808', '9223372036854775807'],
-    wideInput: '+09007199254740993'
+    wideInput: '+09007199254740993',
+    textChoices: ['处理中', ' 甲|乙 '],
+    literalBrackets: ['["A"]'],
+    overrideTextChoices: ['A%', ' 复核 '],
+    emptyTextChoices: [],
+    bracketCode: ['[7]'],
+    legacyBracketText: ['[暂存'],
+    legacyUnlistedArray: ['["旧值","A"]']
   }
   assert.deepEqual(page.state.wideReferencesRange.map(option => option.value), selected.wideReferences)
-  for (const key of ['standardFlags', 'constantFlags', 'overrideFlags', 'plainStringFlags']) {
+  for (const key of ['standardFlags', 'constantFlags', 'overrideFlags', 'plainStringFlags',
+    'textChoices', 'literalBrackets', 'overrideTextChoices', 'bracketCode']) {
     const candidates = page.state[key + 'Range'].map(option => option.value)
     assert.ok(selected[key].every(value => candidates.includes(value)), `默认值应匹配 ${key} 的候选类型`)
   }

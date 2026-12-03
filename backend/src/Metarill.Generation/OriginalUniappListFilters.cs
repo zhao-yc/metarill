@@ -77,6 +77,9 @@ internal static partial class OriginalUniappListRenderer
                 }
                 var checkboxDefault = column.Type == "bool?" && typedDefault is string[] booleanDefaults
                     ? BooleanCheckboxDefaults(column, detail, standardBoolean, booleanDefaults) : typedDefault;
+                if (checkboxDefault is null && column.Type == "string?" && kind is ("ConstList" or "ConstDownList") &&
+                    ControlRenderer.UsesScalarCheckboxFilter(column))
+                    checkboxDefault = TextCheckboxDefaults(column, detail, value);
                 // 已发布的多选页与数据库复选都按候选 ID 数组筛选，默认值须使用同一形状。
                 defaults.Append(checkboxDefault is null
                     ? CheckboxDefault(table, column, kind, value, standardBoolean, scope is not null)
@@ -294,6 +297,32 @@ internal static partial class OriginalUniappListRenderer
             var canonical = StandardCheckboxValue(choice);
             return candidates.FirstOrDefault(candidate => Equals(StandardCheckboxValue(candidate), canonical)) ?? choice;
         }).ToArray();
+    }
+
+    /// <summary>保留原样匹配的文本选项，只展开可逐项匹配已配置候选的 JSON 字符串数组。</summary>
+    private static string[]? TextCheckboxDefaults(ColumnModel column, string detail, string value)
+    {
+        if (!value.TrimStart().StartsWith('[')) return null;
+        var choices = ConstantOptions(column, detail).Select(option => option.Value).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        if (choices.Contains(value)) return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(value);
+            var selected = new List<string>();
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String || item.GetString() is not { } text || !choices.Contains(text))
+                    return null;
+                selected.Add(text);
+            }
+            return selected.ToArray();
+        }
+        catch (JsonException)
+        {
+            // 方括号也可能是旧默认文本的一部分，仍按单值筛选。
+            return null;
+        }
     }
 
     /// <summary>旧选项路径按来源列生成；空POST不改成候选分页协议。</summary>

@@ -35,6 +35,9 @@ public sealed class ScalarCheckboxFilterGenerationTests
         Add("56", "archived", "bool", "Text", "", false);
         Add("57", "enabled_flag", "bool", "Text", "", false);
         Add("58", "approved_flag", "bool", "Text", "", false);
+        Add("59", "text_choice", "string", "ConstList", "原百分号|A%,原下划线| B_ ", true);
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "59").Extra["queryDefaultValue"] =
+            JsonSerializer.SerializeToElement("""["A%"," B_ "]""");
         SetPageControl("56", "ConstList", "已归档|true,未归档|false");
         SetPageControl("57", "ConstDownList", "停用|0,启用|1");
         SetPageControl("58", "CheckBox", "");
@@ -59,6 +62,8 @@ public sealed class ScalarCheckboxFilterGenerationTests
             Assert.Contains("multiple v-model='filters.batchCode' :localdata='batchCodeRange'", vue);
             var referenceIds = new[] { "9007199254740993", "9007199254740994", "-9223372036854775808", "9223372036854775807" };
             Assert.Contains($"this.filters.referenceNo={JsonSerializer.Serialize(referenceIds)};", vue);
+            var textChoices = new[] { "A%", " B_ " };
+            Assert.Contains($"this.filters.textChoice={JsonSerializer.Serialize(textChoices)};", vue);
             Assert.Contains("type='daterange' v-model='filters.eventRange'", vue);
 
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(fixture);
@@ -73,6 +78,7 @@ public sealed class ScalarCheckboxFilterGenerationTests
                     ["eventTime"] = JsonSerializer.SerializeToElement(eventTimes),
                     ["eventRange"] = JsonSerializer.SerializeToElement(new[] { "2024-02-01", "2024-02-29" }),
                     ["batchCode"] = JsonSerializer.SerializeToElement("a%"),
+                    ["textChoice"] = JsonSerializer.SerializeToElement(textChoices),
                     ["referenceNo"] = JsonSerializer.SerializeToElement(referenceIds),
                     ["isActive"] = JsonSerializer.SerializeToElement(new[] { "1" }),
                     ["archived"] = JsonSerializer.SerializeToElement(0),
@@ -89,6 +95,9 @@ public sealed class ScalarCheckboxFilterGenerationTests
                 Assert.Equal(FixedReadComparison.In, events.Comparison);
                 Assert.Equal(new DateTime(2024, 2, 3, 10, 30, 0), Assert.IsType<DateTime>(Assert.IsType<object[]>(events.Value)[1]));
                 Assert.Equal(FixedReadComparison.Equal, Assert.Single(filters, filter => filter.Field == "batch_code").Comparison);
+                var textFilter = Assert.Single(filters, filter => filter.Field == "text_choice");
+                Assert.Equal(FixedReadComparison.In, textFilter.Comparison);
+                Assert.Equal(textChoices, Assert.IsType<object[]>(textFilter.Value).Select(value => Assert.IsType<string>(value)));
                 Assert.False(Assert.IsType<bool>(Assert.Single(filters, filter => filter.Field == "archived").Value));
                 Assert.False(Assert.IsType<bool>(Assert.Single(filters, filter => filter.Field == "enabled_flag").Value));
                 Assert.True(Assert.IsType<bool>(Assert.Single(filters, filter => filter.Field == "approved_flag").Value));
@@ -123,6 +132,8 @@ public sealed class ScalarCheckboxFilterGenerationTests
                 Assert.Contains("`event_range` >=", sql);
                 Assert.Contains("`event_range` <", sql);
                 Assert.Contains("`batch_code` =", sql);
+                Assert.Matches(@"(?i)`text_choice`\s*\)*\s*IN\s*\(", sql);
+                foreach (var value in textChoices) Assert.Contains(value, sql);
                 Assert.Contains("`archived` =", sql);
                 Assert.Contains("`enabled_flag` =", sql);
                 Assert.Contains("`approved_flag` =", sql);

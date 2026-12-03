@@ -58,6 +58,13 @@ public sealed class CheckboxFilterDefaultsGenerationTests
             "奇数|9007199254740993,偶数|9007199254740994,最小值|-9223372036854775808,最大值|9223372036854775807",
             """[9007199254740993,"+09007199254740994",-9223372036854775808,"9223372036854775807"]""");
         Add("83", "wide_input", "int64", "Text", "", "+09007199254740993", multiple: false);
+        Add("84", "text_choices", "string", "ConstList", "状态|处理中,编码| 甲|乙 ", """["处理中"," 甲|乙 "]""");
+        Add("85", "literal_brackets", "string", "Text", "原样|[\"A\"],普通|A", """["A"]""", pageControl: "ConstList");
+        Add("86", "override_text_choices", "string", "Text", "甲|A%,乙| 复核 ", """["A%"," 复核 "]""", pageControl: "ConstDownList");
+        Add("87", "empty_text_choices", "string", "ConstList", "有限|A,停用|B", "[]");
+        Add("88", "bracket_code", "string", "ConstList", "编码|[7],默认|7", "[7]");
+        Add("89", "legacy_bracket_text", "string", "ConstList", "普通|A", "[暂存");
+        Add("90", "legacy_unlisted_array", "string", "ConstList", "普通|A", """["旧值","A"]""");
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-defaults");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
