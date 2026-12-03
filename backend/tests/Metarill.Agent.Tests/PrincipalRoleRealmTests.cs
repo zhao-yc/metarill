@@ -83,8 +83,14 @@ public sealed class PrincipalRoleRealmTests
         fixture.WebSession["grant_id"] = 123L;
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => authentication.AuthenticateAsync(fixture.Token, "web"));
         fixture.WebSession["grant_id"] = null;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => authentication.AuthenticateAsync(fixture.Token, "web", "9999999"));
         clock.Advance(7200);
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => authentication.AuthenticateAsync(fixture.Token, "web"));
+        await Assert.ThrowsAsync<WebSessionExpiredException>(() => authentication.AuthenticateAsync(fixture.Token, "web"));
+
+        // 撤销后不再有会话行，原网页同样应走重登；通用查询仍保留缺省返回值。
+        fixture.Provider.Rows["sys_session"].Clear();
+        await Assert.ThrowsAsync<WebSessionExpiredException>(() => authentication.AuthenticateAsync(fixture.Token, "web"));
+        Assert.Null(await fixture.Authentication.AuthenticateAsync(fixture.Token, null));
     }
 
     /// <summary>执行真实认证类，SQL为离线夹具；范围角色变化在下次认证刷新，旧身份对象不被原地修改。</summary>

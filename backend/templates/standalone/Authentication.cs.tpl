@@ -53,6 +53,13 @@ internal sealed class DevelopmentSessions
         lock(sync) { RefreshCredential(); if(!sessions.TryGetValue(Key(token),out var session))return null;
         if(session.ExpiresAt>DateTimeOffset.UtcNow)return session.Actor; sessions.TryRemove(Key(token),out _);return null; }
     }
+    /// <summary>显式启用开发认证后，让失效的网页会话沿用原重登提示。</summary>
+    public RuntimeActor RequireActor(HttpContext context)
+    {
+        if (Resolve(ReadToken(context)) is { } actor) return actor;
+        if (enabled && OriginalWebSessionResponse.HasBrowserCredential(context.Request)) throw new WebSessionExpiredException();
+        throw new UnauthorizedAccessException();
+    }
     /// <summary>退出时只移除当前令牌，不影响其他会话。</summary>
     public void Logout(string token) { lock(sync) { if (token.Length == 64) sessions.TryRemove(Key(token), out _); } }
     /// <summary>仅当前显式开发账户可改自己的密码；写入成功才替换摘要并使全部旧会话失效。</summary>
@@ -90,7 +97,7 @@ internal sealed class DevelopmentSessions
 internal sealed class DevelopmentAuthorization(IHttpContextAccessor accessor, DevelopmentSessions sessions, MetadataCatalog metadata) : IRuntimeAuthorization
 {
     /// <summary>身份始终来自服务端有效会话。</summary>
-    public RuntimeActor RequireActor() => accessor.HttpContext is { } context && sessions.Resolve(DevelopmentSessions.ReadToken(context)) is { } actor ? actor : throw new UnauthorizedAccessException();
+    public RuntimeActor RequireActor() => accessor.HttpContext is { } context ? sessions.RequireActor(context) : throw new UnauthorizedAccessException();
     /// <summary>先认证，再按当前项目和声明的页面能力授权。</summary>
     public void RequirePagePermission(string pageId, string operation)
     {
@@ -110,4 +117,20 @@ internal sealed class DevelopmentAuthorization(IHttpContextAccessor accessor, De
         };
         if (!allowed) throw new SecurityException();
     }
+}
+
+/// <summary>仅在原管理端网页请求上返回重登回执，保持其他客户端的认证协议。</summary>
+internal static class OriginalWebSessionResponse
+{
+    /// <summary>只识别登录接口签发的网页令牌格式，拒绝混用认证通道。</summary>
+    public static bool HasBrowserCredential(HttpRequest request)
+    {
+        var values = request.Headers["loginStateId"];
+        return request.Headers.Authorization.Count == 0 && values.Count == 1
+            && values[0] is { Length: 64 } token && token.All(char.IsAsciiHexDigitLower);
+    }
+
+    /// <summary>Agent 管理接口与公开接口沿用各自的认证回执。</summary>
+    public static bool Applies(HttpRequest request) => request.Path.StartsWithSegments("/api/admin")
+        && !request.Path.StartsWithSegments("/api/admin/sys/agent") && HasBrowserCredential(request);
 }

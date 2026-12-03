@@ -168,6 +168,19 @@ test('菜单静默请求不弹空响应或服务器错误，仍完成收尾并�
 	assert.equal(f.runtime.getRequestLoadingState().pending.length, 0)
 })
 
+test('独立包失效会话的 401 沿用原重登，普通认证和授权错误交给原回调', () => {
+	const f = createFixture()
+	const replies = []
+	f.runtime.request({ url: '/admin/sys/yz_manager/getMenu', success: value => replies.push(value) })
+	f.finish(0, 'success', { statusCode: 401, data: { code: 401, msg: '登录超时' } })
+	for (const data of [{ code: 401, msg: '请先登录。' }, { code: 403, msg: '没有当前操作权限。' }]) {
+		f.runtime.request({ url: '/admin/sys/yz_manager/getMenu', success: value => replies.push(value) })
+		f.finish(f.requests.length - 1, 'success', { statusCode: data.code, data })
+	}
+	assert.deepEqual(f.dialogs.map(item => item.title), ['重新登录'])
+	assert.deepEqual(replies.map(item => item.code), [401, 403])
+})
+
 test('页面单独刷新权限遇到身份切换，不覆盖菜单已经提交的新权限', () => {
 	const f = createFixture(), writes = []
 	let context = '甲'

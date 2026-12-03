@@ -157,6 +157,69 @@ public sealed class BusinessRuleProbeController:ControllerBase
         finally{if(host is not null)await host.DisposeAsync();if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>真实登录后失效的浏览器会话沿用原重登提示，同时保留 HTTP 401。</summary>
+    [Theory]
+    [InlineData(ApplicationPackageMode.FullApplication)]
+    [InlineData(ApplicationPackageMode.BackendOnly)]
+    public async Task Generated_hosts_signal_unavailable_original_web_session(ApplicationPackageMode mode)
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-web-session");
+        var package = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new ApplicationPackager().Create(GlobalCachedSourceGenerationTests.Catalog(), package,
+                "Example.OriginalWebSession", NonRedundantApplicationFixture.Root(), mode);
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(package, operation);
+
+            var hostDirectory = Path.Combine(package, "backend/Application.Host");
+            var start = NonRedundantApplicationFixture.Start(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet", hostDirectory);
+            start.ArgumentList.Add(Path.Combine(hostDirectory, "bin/Debug/net10.0/Application.Host.dll"));
+            start.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
+            start.Environment["DOTNET_ENVIRONMENT"] = "Development";
+            start.Environment["Authentication__Mode"] = "Development";
+            start.Environment["Authentication__DevelopmentBootstrap__Enabled"] = "true";
+            const string username = "offline-session-user";
+            var password = Guid.NewGuid().ToString("N");
+            start.Environment["Authentication__DevelopmentBootstrap__Username"] = username;
+            start.Environment["Authentication__DevelopmentBootstrap__Password"] = password;
+            await using var host = await FreshHost.StartProbeAsync(start, "/health");
+
+            const string menu = "/api/admin/sys/yz_manager/getMenu";
+            var anonymous = await FreshWebHttp.SendAsync(host.Client, HttpMethod.Get, menu, expected: HttpStatusCode.Unauthorized);
+            Assert.NotEqual("登录超时", anonymous.GetProperty("msg").GetString());
+            var previous = await FreshWebHttp.LoginAsync(host.Client, username, password);
+            await FreshWebHttp.SendAsync(host.Client, HttpMethod.Get, menu);
+            await FreshWebHttp.SendAsync(host.Client, HttpMethod.Post, "/api/admin/sys/yz_manager/exit_login");
+
+            var revoked = await FreshWebHttp.SendAsync(host.Client, HttpMethod.Get, menu, expected: HttpStatusCode.Unauthorized);
+            Assert.Equal("登录超时", revoked.GetProperty("msg").GetString());
+            Assert.Equal(JsonValueKind.Null, revoked.GetProperty("data").ValueKind);
+            Assert.Empty(revoked.GetProperty("map").EnumerateObject());
+            var agent = await FreshWebHttp.SendAsync(host.Client, HttpMethod.Get, "/api/admin/sys/agent/grants",
+                expected: HttpStatusCode.Unauthorized);
+            Assert.NotEqual("登录超时", agent.GetProperty("msg").GetString());
+
+            host.Client.DefaultRequestHeaders.Remove("loginStateId");
+            host.Client.DefaultRequestHeaders.Add("loginStateId", new string('g', 64));
+            var malformed = await FreshWebHttp.SendAsync(host.Client, HttpMethod.Get, menu, expected: HttpStatusCode.Unauthorized);
+            Assert.NotEqual("登录超时", malformed.GetProperty("msg").GetString());
+
+            host.Client.DefaultRequestHeaders.Remove("loginStateId");
+            host.Client.DefaultRequestHeaders.Authorization = new("Bearer", previous);
+            // 完整包在开发态由 Agent 开关提前返回 HTTP403/R500，仅后端包沿用原 HTTP401/R401。
+            var full = mode == ApplicationPackageMode.FullApplication;
+            var bearer = await FreshWebHttp.SendAsync(host.Client, HttpMethod.Get, menu,
+                expected: full ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized, expectedCode: full ? 500 : 401);
+            if (full) Assert.Equal("当前应用未启用 Agent。", bearer.GetProperty("msg").GetString());
+            else Assert.NotEqual("登录超时", bearer.GetProperty("msg").GetString());
+            host.Client.DefaultRequestHeaders.Authorization = null;
+            await FreshWebHttp.LoginAsync(host.Client, username, password);
+            await FreshWebHttp.SendAsync(host.Client, HttpMethod.Get, menu);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(package, boundary); }
+    }
+
     /// <summary>实际生成的管理路由在 MVC 解析和绑定层返回原 R 回执。</summary>
     private static async Task RequireAdminBindingReplyAsync(HttpClient client)
     {

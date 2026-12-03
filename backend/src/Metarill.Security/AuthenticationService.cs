@@ -101,7 +101,7 @@ public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator
     public Task<AuthenticatedIdentity?> AuthenticateAsync(string token,string? selectedProject,CancellationToken cancellationToken=default)
         => AuthenticateCoreAsync(token,selectedProject,null,cancellationToken);
 
-    /// <summary>网页入口在共享认证读取中验证会话种类、授权关联与入口时钟。</summary>
+    /// <summary>网页入口验证会话种类、授权关联与入口时钟，并区分已失效会话。</summary>
     public Task<AuthenticatedIdentity?> AuthenticateWebAsync(string token,string? selectedProject,TimeProvider transportClock,CancellationToken cancellationToken=default)
     {
         ArgumentNullException.ThrowIfNull(transportClock);
@@ -113,12 +113,20 @@ public sealed partial class AuthenticationService(SqlRowStore store,IIdGenerator
     {
         if(token.Length is < 32 or > 200)return null;
         var session=(await store.ReadAsync("sys_session",new Dictionary<string,object?>{{"token_hash",PasswordHasher.Digest(token)}},cancellationToken)).SingleOrDefault();
-        if(session is null)return null;
+        if(session is null)
+        {
+            if(webTransportClock is not null)throw new WebSessionExpiredException();
+            return null;
+        }
         var kind=SqlRowStore.Text(session,"kind");
         if(kind is not ("web" or "agent"))return null;
         if(webTransportClock is not null&&(kind!="web"||session.GetValueOrDefault("grant_id") is not null))return null;
         var expiresAt=Convert.ToDateTime(session["expires_at"],CultureInfo.InvariantCulture);
-        if(expiresAt<=DateTime.UtcNow||webTransportClock is not null&&expiresAt<=webTransportClock.GetUtcNow().UtcDateTime)return null;
+        if(expiresAt<=DateTime.UtcNow||webTransportClock is not null&&expiresAt<=webTransportClock.GetUtcNow().UtcDateTime)
+        {
+            if(webTransportClock is not null)throw new WebSessionExpiredException();
+            return null;
+        }
         var account=(await store.ReadAsync("yz_manager",new Dictionary<string,object?>{{"id",SqlRowStore.Id(session,"account_id")}},cancellationToken)).SingleOrDefault();
         if(account is null||!AccountActive(account))return null;
         var realm=await PrincipalRolePolicy.LoadAsync(store,registry,account,cancellationToken);if(realm is null)return null;

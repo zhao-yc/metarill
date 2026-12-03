@@ -970,7 +970,7 @@ var yzp = {
 						if (obj.showError !== false) uni.showModal({ title: '请求失败', content: '接口返回内容为空', showCancel: false });
 					} else if (data.status == 500) {
 						if (obj.showError !== false) uni.showModal({ title: '请求失败', content: data.message || '服务器处理失败', showCancel: false });
-					} else if (data.code == 500 && data.msg === '登录超时') {
+					} else if ((data.code == 500 || data.code == 401) && data.msg === '登录超时') {
 						this.relogin(this.getCurrentPageRedirectUrl());
 					} else {
 						callCallback(obj.success, data);
