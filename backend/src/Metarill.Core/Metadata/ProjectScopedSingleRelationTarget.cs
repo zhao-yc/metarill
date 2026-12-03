@@ -284,22 +284,26 @@ public static class ProjectScopedSingleRelationTarget
         var matches=sourcePages.Select(sourcePage=>
         {
             var match=TargetFor(catalog,sourcePage,foreign,definition,selected,nameField,pages,names,integerId,fixedList);
-            if(managedCache&&match.Name!=nameField&&match.Page is {} page&&
-                (foreign.ControlKind=="SelectPage"&&page.Id==selected&&
-                    PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name,
-                        allowScalar:true,allowTypedOriginal:typedCache)||
-                 managedListCache&&columns.SingleOrDefault(column=>column.ColumnName==match.Name) is {} display&&
-                    PublishedListOverride(catalog,sourcePage,foreign,target,page,nameField,display,forStoredCache:true)))
-                return (match.Page,Name:nameField);
-            return match;
+            if(!managedCache||match.Name==nameField||match.Page is not {} page)
+                return (match.Page,match.Name,SelectionOverride:false);
+            var selectionOverride=foreign.ControlKind=="SelectPage"&&page.Id==selected&&
+                PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name,
+                    allowScalar:true,allowTypedOriginal:typedCache);
+            var listOverride=managedListCache&&columns.SingleOrDefault(column=>column.ColumnName==match.Name) is {} display&&
+                PublishedListOverride(catalog,sourcePage,foreign,target,page,nameField,display,forStoredCache:true);
+            return (match.Page,Name:selectionOverride||listOverride?nameField:match.Name,SelectionOverride:selectionOverride);
         }).ToArray();
+        // 普通项目字典仅依赖真实项目归属。发现已发布的同页简称时，仍登记原名称副本的保存和回填。
+        var projectOnlySelection=managedNamePath&&nameCache?.LogicalType==originalName?.LogicalType&&matches.Any(match=>
+            match.SelectionOverride&&match.Page is {} page&&!HasPageScope(page,names)&&
+            string.IsNullOrWhiteSpace(page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString()));
         if(storedList&&!fixedList&&!managedCache)return null;
-        if(storedSelection&&!matches.Any(match=>match.Page is {} page&&
+        if(storedSelection&&!projectOnlySelection&&!matches.Any(match=>match.Page is {} page&&
             (PhysicalSelectionParent(catalog,target,page) is not null||
                 managedCache&&HasScopedUnparentedSelection(catalog,target,page,columns,names))))
             return null;
         var controlScope=nameCache is not null?ControlScope(catalog,owner,foreign,target):null;
-        if(controlScope?.Terms.Count is not >0&&!matches.Any(match=>match.Page is not null&&(HasPageScope(match.Page,names)||
+        if(!projectOnlySelection&&controlScope?.Terms.Count is not >0&&!matches.Any(match=>match.Page is not null&&(HasPageScope(match.Page,names)||
             NamePathHasScope(catalog,target,match.Page,[match.Name],new()))))return null;
         if(matches.Any(match=>match.Page is null||match.Name!=nameField)||
             matches.Select(match=>match.Page!.Id).Distinct(StringComparer.Ordinal).Count()!=1||

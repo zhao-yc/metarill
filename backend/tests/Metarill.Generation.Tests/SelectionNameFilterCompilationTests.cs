@@ -1164,6 +1164,18 @@ public sealed class SelectionNameFilterCompilationTests
         AssertListNameOverlayAsync("stored-cache", alternateType, true, nameType, catalog =>
             ConfigureSelectionOverlayPages(catalog, globalSource, globalTarget, targetStorage));
 
+    /// <summary>普通项目字典的默认项目范围足以维护真实副本及同页简称。</summary>
+    [Theory]
+    [InlineData("string", "int32", 0)]
+    [InlineData("int64", "string", 1)]
+    public Task Selection_page_overlay_keeps_managed_name_for_project_only_dictionary(
+        string nameType, string alternateType, int targetStorage) =>
+        AssertListNameOverlayAsync("stored-cache", alternateType, true, nameType, catalog =>
+        {
+            ConfigureSelectionOverlayPages(catalog, false, false, targetStorage);
+            catalog.ConfigPages.Single(page => page.Id == "201").WhereSql = "yz_project_id=@current_yz_project_id";
+        });
+
     private static void ConfigureSelectionOverlayPages(MetadataCatalog catalog, bool globalSource, bool globalTarget, int targetStorage)
     {
         ConfigureListNameOverlayPages(catalog, globalSource, targetStorage, globalTarget);
@@ -1317,8 +1329,12 @@ public sealed class SelectionNameFilterCompilationTests
             {
                 var detail = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-detail-102.vue"));
                 Assert.Contains("selected-name-field=\"shortName\"", detail);
-                Assert.Contains(alternateType == "string" ? "this.entity.groupName=row.shortName;" :
-                    """this.entity.groupName=row.$selectionLabels?.["shortName"]??null;""", detail);
+                Assert.Contains(alternateType switch
+                {
+                    "string" => "this.entity.groupName=row.shortName;",
+                    "int32" => "this.entity.groupName=row.shortName==null?null:String(row.shortName);",
+                    _ => """this.entity.groupName=row.$selectionLabels?.["shortName"]??null;"""
+                }, detail);
                 Assert.Contains("ImportRelation102_21Async", service);
             }
             Assert.Contains("Count101Async", service);
