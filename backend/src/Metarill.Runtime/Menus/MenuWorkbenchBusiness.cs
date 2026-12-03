@@ -68,6 +68,8 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
                     await DeleteMenuNodeAsync(catalog, current, actor, mcp: false, cancellationToken);
                     return true;
                 }
+                if (request.Kind == "FIRST_MENU" && !string.IsNullOrWhiteSpace(request.ParentId))
+                    throw new InvalidOperationException("一级分组不能改成页面或移动到其他节点下。");
                 var kind = request.Kind == "FIRST_MENU" ? "DIRECTORY" : request.Kind;
                 var node = new MenuMetadata
                 {
@@ -137,7 +139,11 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
             throw MenuRule("该页面不支持菜单角标。", changedOnly);
         catalog.ConfigMenus.RemoveAll(menu => menu.Id == node.Id);
         catalog.ConfigMenus.Add(node);
-        try { Validate(catalog); }
+        try
+        {
+            Validate(catalog);
+            RequireValidMenuGroup(catalog, current, node);
+        }
         catch (InvalidOperationException error) when (changedOnly) { throw new BusinessRuleException(error.Message); }
         var values = MenuValues(node);
         if (changedOnly) values["navigate_url"] = node.NavigateUrl;
@@ -162,6 +168,31 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
         }
         else if (await store.UpdateAsync("config_menu", long.Parse(node.Id), values, token) != 1)
             throw MenuRule("菜单未更新，请重新读取。", changedOnly);
+    }
+
+    /// <summary>在已校验的单表树中保留原一级分组身份及子目录的跨组限制。</summary>
+    private static void RequireValidMenuGroup(MetadataCatalog catalog, MenuMetadata? previous, MenuMetadata node)
+    {
+        var isRoot = string.IsNullOrEmpty(node.ParentMenuId);
+        const string needsParent = "请选择有效的上级分组或目录。";
+        if (previous is null)
+        {
+            if (isRoot && node.Kind != "DIRECTORY") throw new InvalidOperationException(needsParent);
+            return;
+        }
+        if (string.IsNullOrEmpty(previous.ParentMenuId))
+        {
+            // 历史根节点可继续编辑原类型，一级分组禁止改成导航页或移到其它节点下。
+            if (!isRoot || (node.Kind != "DIRECTORY" && node.Kind != previous.Kind))
+                throw new InvalidOperationException("一级分组不能改成页面或移动到其他节点下。");
+            return;
+        }
+        if (isRoot) throw new InvalidOperationException(needsParent);
+        if (node.ParentMenuId == previous.ParentMenuId || !catalog.ConfigMenus.Any(child => child.ParentMenuId == node.Id)) return;
+
+        var scope = catalog.ConfigMenus.ToDictionary(menu => menu.Id, StringComparer.Ordinal);
+        if (scope.TryGetValue(previous.ParentMenuId, out var oldParent) && Root(oldParent, scope).Id != Root(node, scope).Id)
+            throw new InvalidOperationException("含子菜单的目录不能跨分组移动，请先迁移子菜单。");
     }
 
     /// <summary>在项目事务内核对有效菜单授权。独立页面权限不引用菜单，仍保留原授权形态。</summary>

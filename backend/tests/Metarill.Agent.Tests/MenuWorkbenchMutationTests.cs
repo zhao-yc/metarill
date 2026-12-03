@@ -12,6 +12,81 @@ namespace Metarill.Agent.Tests;
 public sealed class MenuWorkbenchMutationTests
 {
     private const long Root = 4810, Menu = 4811, CurrentPage = 4812, NextPage = 4813, Table = 4814;
+    private const long OtherRoot = 4816, NestedDirectory = 4817;
+
+    /// <summary>原 Web 保存入口必须保留一级分组身份，含子项的目录不能整体跨组。</summary>
+    [Theory]
+    [InlineData("branch", "含子菜单的目录不能跨分组移动")]
+    [InlineData("root-down", "一级分组不能改成页面或移动到其他节点下")]
+    [InlineData("root-as-page", "一级分组不能改成页面或移动到其他节点下")]
+    [InlineData("nested-up", "请选择有效的上级分组或目录")]
+    [InlineData("root-with-parent", "一级分组不能改成页面或移动到其他节点下")]
+    [InlineData("new-root-page", "请选择有效的上级分组或目录")]
+    public async Task Menu_workbench_preserves_group_boundaries(string move, string message)
+    {
+        using var f = new PrincipalRealmFixture();
+        var (business, request) = await Setup(f);
+        AddSecondGroupAndDirectory(f);
+        var root = move is "root-down" or "root-with-parent" or "root-as-page";
+        request.Id = move == "new-root-page" ? "" : (root ? OtherRoot : NestedDirectory).ToString();
+        request.Kind = move switch
+        {
+            "nested-up" or "root-with-parent" => "FIRST_MENU",
+            "root-as-page" or "new-root-page" => "GENERATED_PAGE",
+            _ => "DIRECTORY"
+        };
+        request.TargetPageId = NextPage.ToString();
+        request.ParentId = move is "nested-up" or "root-as-page" or "new-root-page" ? null : (root ? Root : OtherRoot).ToString();
+        request.Revision = Revision(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin));
+        var original = JsonSerializer.Serialize(f.Provider.Rows["config_menu"]);
+        f.Provider.Commands.Clear();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => business.SaveAsync(request));
+        Assert.Contains(message, error.Message);
+        Assert.Equal(original, JsonSerializer.Serialize(f.Provider.Rows["config_menu"]));
+        Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("UPDATE `config_menu`", StringComparison.Ordinal) ||
+            sql.StartsWith("INSERT INTO `config_menu`", StringComparison.Ordinal));
+    }
+
+    /// <summary>仍允许同组改名和独立页跨组移动，原 ID 与导航授权继续对应。</summary>
+    [Fact]
+    public async Task Menu_workbench_can_rename_directory_and_move_leaf_between_groups()
+    {
+        using var f = new PrincipalRealmFixture();
+        var (business, request) = await Setup(f);
+        AddSecondGroupAndDirectory(f);
+        f.Add("yz_role_permission", ("id", 4820L), ("yz_role_id", 10L), ("config_menu_id", Menu),
+            ("yz_project_id", long.Parse(f.PlatformProject)));
+        var authorization = JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]);
+        request.Id = NestedDirectory.ToString();
+        request.Kind = "DIRECTORY";
+        request.TargetPageId = null;
+        request.Name = "组内改名";
+        request.Revision = Revision(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin));
+
+        request.Revision = Revision(await business.SaveAsync(request));
+        Assert.Equal("组内改名", f.Row("config_menu", NestedDirectory)["name"]);
+        request.Id = Menu.ToString();
+        request.Kind = "GENERATED_PAGE";
+        request.Name = "原菜单";
+        request.TargetPageId = CurrentPage.ToString();
+        request.ParentId = OtherRoot.ToString();
+        await business.SaveAsync(request);
+        Assert.Equal(OtherRoot, f.Row("config_menu", Menu)["parent_menu_id"]);
+        Assert.Equal(CurrentPage, f.Row("config_menu", Menu)["config_page_id"]);
+        Assert.Equal(authorization, JsonSerializer.Serialize(f.Provider.Rows["yz_role_permission"]));
+    }
+
+    private static void AddSecondGroupAndDirectory(PrincipalRealmFixture fixture)
+    {
+        var project = long.Parse(fixture.PlatformProject);
+        var admin = long.Parse(fixture.PlatformAdmin);
+        fixture.Add("config_menu", ("id", OtherRoot), ("yz_project_id", project), ("yz_admin_type_id", admin),
+            ("name", "另一组"), ("kind", "DIRECTORY"));
+        fixture.Add("config_menu", ("id", NestedDirectory), ("yz_project_id", project), ("yz_admin_type_id", admin),
+            ("name", "带子项的目录"), ("kind", "DIRECTORY"), ("parent_menu_id", Root));
+        fixture.Row("config_menu", Menu)["parent_menu_id"] = NestedDirectory;
+    }
 
     /// <summary>候选和三个写入入口都按真实父参数判断，拒绝后保留原树和授权。</summary>
     [Theory]
