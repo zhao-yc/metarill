@@ -4,9 +4,14 @@ using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
 
+/// <summary>自动字段的原语法范围和实际受影响字段，用于识别删除后的旧引用。</summary>
+internal sealed record DerivedConditionTargets(IReadOnlyCollection<string> PreviousFields, IReadOnlySet<string> ChangedFields,
+    string? ReplacedControlId);
+
 /// <summary>按当前事务中已经归一化的字段检查候选比较的两端，所有控件共用已读取的表和字段。</summary>
 internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, long project, TableMetadata table,
-    IReadOnlyDictionary<string, ColumnMetadata> columns, string name, CancellationToken token)
+    IReadOnlyDictionary<string, ColumnMetadata> columns, string? name, CancellationToken token,
+    DerivedConditionTargets? derived = null)
 {
     private readonly Dictionary<string, TableMetadata?> tables = new(StringComparer.Ordinal) { [table.Id] = table };
     private readonly Dictionary<string, IReadOnlyDictionary<string, ColumnMetadata>> fields = new(StringComparer.Ordinal)
@@ -14,9 +19,17 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
 
     internal string TableId => table.Id;
 
+    /// <summary>原下拉、选择和复选沿各自实际候选页及页面覆盖检查同一字段变更。</summary>
+    internal async Task RequireCompatibleAsync()
+    {
+        await ConfigurationListRules.RequireCompatibleColumnAsync(store, project, this, token);
+        await ConfigurationSelectionRules.RequireCompatibleColumnAsync(store, project, this, token);
+        await ConfigurationCheckboxRules.RequireCompatibleColumnAsync(store, project, this, token);
+    }
+
     /// <summary>只有与被改字段同表的控件才可能以该字段作为表单参数。</summary>
     internal bool MayUseSource(ColumnMetadata source, string definition) =>
-        source.ConfigTableId == TableId && definition.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal);
+        name is not null && source.ConfigTableId == TableId && definition.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal);
 
     /// <summary>按同项目活动表读取实际候选或表单归属。</summary>
     internal async Task<TableMetadata?> ReadTableAsync(string id)
@@ -35,15 +48,24 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
     {
         var changesTarget = target.Id == TableId && target.IsFunctionTable == 0;
         var changesSource = MayUseSource(source, definition);
-        if (string.IsNullOrWhiteSpace(definition) || !changesTarget && !changesSource) return null;
+        if (string.IsNullOrWhiteSpace(definition) || !changesTarget && !changesSource || source.Id == derived?.ReplacedControlId)
+            return null;
         var targetFields = await ReadFieldsAsync(target);
-        if (changesTarget && ConfigurationRelationConditions.HasIncompatibleTargetField(target, targetFields, definition, name))
-            return $"{label}附加条件字段 {name}，改型后类型不兼容";
-        if (!definition.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal)) return null;
-
         FixedConditionPlan syntax;
-        try { syntax = FixedConditionPlan.Compile(definition, targetFields.Keys); }
+        try { syntax = FixedConditionPlan.Compile(definition, changesTarget && derived is not null ? derived.PreviousFields : targetFields.Keys); }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return null; }
+        // 使用变更前的合法语法定位已删除字段，用当前类型复核仍存在的比较。
+        if (changesTarget)
+        {
+            foreach (var term in syntax.Terms.Where(term => ChangesTargetField(term.Field)))
+            {
+                if (!targetFields.ContainsKey(term.Field))
+                    return $"{label}附加条件自动字段 {term.Field}，变更后不可读取";
+                if (ConfigurationRelationConditions.HasIncompatibleTargetTerm(target, targetFields, term))
+                    return $"{label}附加条件字段 {term.Field}，改型后类型不兼容";
+            }
+        }
+        if (!definition.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal)) return null;
         if (await ReadTableAsync(source.ConfigTableId) is not { } owner) return null;
         var formFields = await ReadFieldsAsync(owner);
         foreach (var term in syntax.Terms)
@@ -53,9 +75,9 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
                 !value.Text.StartsWith(RelationConditionForm.Prefix, StringComparison.Ordinal)) continue;
             var path = value.Text[RelationConditionForm.Prefix.Length..].Split('.');
             if (!RelationConditionForm.MatchesOwner(path, owner.TableName)) continue;
-            var changesFormField = changesSource && path[^1] == ConfigurationRelationConditions.FormPropertyName(name);
-            if (!changesFormField && (!changesTarget || term.Field != name)) continue;
-            var formField = changesFormField ? formFields.GetValueOrDefault(name) :
+            var changesFormField = changesSource && path[^1] == ConfigurationRelationConditions.FormPropertyName(name!);
+            if (!changesFormField && (!changesTarget || !ChangesTargetField(term.Field))) continue;
+            var formField = changesFormField ? formFields.GetValueOrDefault(name!) :
                 formFields.Values.FirstOrDefault(field => ConfigurationRelationConditions.FormPropertyName(field.ColumnName) == path[^1]);
             // 未找到的旧表单引用仍由生成器报告，只阻止本次编辑造成的改型冲突。
             if (formField is null) continue;
@@ -65,6 +87,8 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
         }
         return null;
     }
+
+    private bool ChangesTargetField(string field) => derived?.ChangedFields.Contains(field) ?? field == name;
 
     /// <summary>同一事务中的候选表与来源表字段每表读取一次。</summary>
     private async Task<IReadOnlyDictionary<string, ColumnMetadata>> ReadFieldsAsync(TableMetadata owner)

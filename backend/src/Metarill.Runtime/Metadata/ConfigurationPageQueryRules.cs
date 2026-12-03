@@ -91,9 +91,6 @@ internal static class ConfigurationPageQueryRules
         RecordMutationValidation change, CancellationToken token)
     {
         var scope = new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project };
-        var pages = (await store.ReadForUpdateAsync("config_page", scope, token))
-            .Where(page => !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "where_sql"))).ToArray();
-        if (pages.Length == 0) return;
         var tableRow = (await store.ReadForUpdateAsync("config_table",
             new Dictionary<string, object?> { ["id"] = tableId, ["yz_project_id"] = project }, token)).SingleOrDefault();
         if (tableRow is null) return;
@@ -110,7 +107,8 @@ internal static class ConfigurationPageQueryRules
         var replacement = new Dictionary<string, object?>(rows[index]);
         foreach (var (key, value) in change.ScopeValues) replacement[key] = value;
         var newDeclared = declared.ToList();
-        if (change.Operation == RecordMutationOperation.Delete || SqlRowStore.Id(replacement, "config_table_id") != tableId)
+        var removesOwner = change.Operation == RecordMutationOperation.Delete || SqlRowStore.Id(replacement, "config_table_id") != tableId;
+        if (removesOwner)
             newDeclared.RemoveAt(index);
         else
         {
@@ -126,6 +124,8 @@ internal static class ConfigurationPageQueryRules
             .Select(column => column.ColumnName).ToHashSet(StringComparer.Ordinal);
         if (affected.Count == 0) return;
         var fields = before.Select(column => column.ColumnName).ToArray();
+        var pages = (await store.ReadForUpdateAsync("config_page", scope, token))
+            .Where(page => !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "where_sql")));
         foreach (var page in pages)
         {
             FixedConditionPlan syntax;
@@ -142,6 +142,11 @@ internal static class ConfigurationPageQueryRules
                 }
             }
         }
+        // 来源定义本身被移除或改写时，由其保存入口校验新定义，其它候选仍须保留原引用。
+        var replacesControl = removesOwner || declared[index].ControlKind != newDeclared[index].ControlKind ||
+            change.SubmittedFields.Contains("control_detail");
+        var targets = new DerivedConditionTargets(fields, affected, replacesControl ? declared[index].Id : null);
+        await new ConfigurationRelationConditionChange(store, project, table, after, null, token, targets).RequireCompatibleAsync();
     }
 
     /// <summary>按变更后在当前事务中的列定义复核已用的条件，仅检查此次变更所涉及的比较项。</summary>

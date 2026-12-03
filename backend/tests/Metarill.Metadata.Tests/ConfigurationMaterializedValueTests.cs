@@ -2205,6 +2205,131 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(where, f.Get("config_page", 32)["where_sql"]);
     }
 
+    /// <summary>字典的级联字段在候选范围内可以使用，后续维护必须保留已保存的实际条件。</summary>
+    [Theory]
+    [InlineData("List", 0, false, true, "remove")]
+    [InlineData("SelectPage", 1, true, false, "remove")]
+    [InlineData("MultiSelectPage", 2, false, true, "remove")]
+    [InlineData("MultiCheckBoxDatabase", 0, true, false, "remove")]
+    [InlineData("List", 0, true, false, "literal")]
+    [InlineData("SelectPage", 1, false, false, "form")]
+    public async Task Relation_condition_protects_implicit_candidate_fields(string kind, int pageType, bool overlay, bool mcp, string mode)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Get("config_page", 32)["type"] = pageType;
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        f.Get("config_table", 11)["is_rongyu"] = overlay ? 1 : 0;
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "office")));
+        f.Add("config_page", Row(("id", 35L), ("yz_project_id", 1L), ("config_table_id", 12L), ("yz_admin_type_id", 90L)));
+        f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "id"), ("logical_type", "int64"), ("is_db_not_null", 1)));
+        f.Add("config_column", Row(("id", 66L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "name"), ("logical_type", "string")));
+        f.Add("config_column", Row(("id", 67L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "parent_id"), ("logical_type", "int64")));
+        AddSelectionProjection(f, 72, 35, 66);
+        AddSelectionProjection(f, 73, 35, 67);
+        if (mode != "remove")
+        {
+            f.Add("config_table", Row(("id", 13L), ("yz_project_id", 1L), ("table_name", "country")));
+            f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 13L), ("yz_admin_type_id", 90L)));
+            f.Add("config_column", Row(("id", 68L), ("yz_project_id", 1L), ("config_table_id", 13L),
+                ("column_name", "id"), ("logical_type", "int64"), ("is_db_not_null", 1)));
+            f.Add("config_column", Row(("id", 69L), ("yz_project_id", 1L), ("config_table_id", 13L),
+                ("column_name", "name"), ("logical_type", "string")));
+            AddSelectionProjection(f, 74, 36, 69);
+        }
+        var cascadeDetail = mode == "remove"
+            ? """{"sourceMode":"selfTree","selfTree":{"table":"office","parentField":"parent_id"}}"""
+            : """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"office","parentField":"parent_id"}]}""";
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "office_id"), ("logical_type", mode == "remove" ? "int64" : "string"),
+            ("column_type", mode == "remove" ? "bigint" : "nvarchar"), ("control_kind", "CascadeTree"),
+            ("control_detail", cascadeDetail), ("is_virtual_column", 0), ("is_join_column", 0)));
+        AddSelectionProjection(f, 75, 32, 63);
+        if (mode == "form")
+        {
+            f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 10L),
+                ("column_name", "region_code"), ("logical_type", "string")));
+            f.Add("config_page_column", Row(("id", 76L), ("yz_project_id", 1L), ("config_page_id", 30L),
+                ("config_column_id", 64L), ("is_in_edit", 1)));
+        }
+
+        var source = f.Get("config_column", 20);
+        var multiple = kind is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        source["control_kind"] = kind;
+        source["column_name"] = multiple ? "department_ids" : "department_id";
+        source["logical_type"] = multiple ? "string" : "int64";
+        source["column_type"] = multiple ? "nvarchar" : "bigint";
+        var condition = mode switch
+        {
+            "remove" => "office_name = '启用' AND name <> 'office_name'",
+            "literal" => "country_id LIKE '10%'",
+            _ => "country_id = @formParameters.regionCode"
+        };
+        string Detail(string whereSql) => JsonSerializer.Serialize(new { tableId = "11", pageId = "32", whereSql });
+        source["control_detail"] = Detail("");
+        var bindingTable = overlay ? "config_page_column" : "config_column";
+        var bindingId = overlay ? 40L : 20L;
+        await SaveCondition(condition);
+        var before = f.Snapshot();
+
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(ChangeCascade);
+        Assert.Contains("附加条件", error.Message);
+        Assert.Contains(mode == "remove" ? "office_name" : "country_id", error.Message);
+        Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 department", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        if (mode == "remove" && overlay)
+        {
+            // 同名显式字段继续服务现有条件时，来源控件可以删除或改为普通字段。
+            f.Add("config_column", Row(("id", 81L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", "office_name"), ("logical_type", "string"), ("column_type", "nvarchar")));
+        }
+        else
+            await SaveCondition("name <> 'office_name'");
+        await ChangeCascade();
+        Assert.Equal(Detail(mode == "remove" && overlay ? condition : "name <> 'office_name'"),
+            SqlRowStore.Text(f.Get(bindingTable, bindingId), "control_detail"));
+
+        Task<bool> SaveCondition(string whereSql) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = Row(("control_detail", Detail(whereSql)));
+            await f.Store.UpdateAsync(bindingTable, bindingId, patch);
+            await f.Observer.BeforeCommitAsync(f.Context(bindingTable, bindingId, patch));
+            return true;
+        });
+
+        async Task ChangeCascade()
+        {
+            if (mcp)
+            {
+                await McpColumnWriter(f).DeleteAsync("63", default);
+                return;
+            }
+            var metadata = new MetadataRepository(f.Store, f.Registry);
+            var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+                new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+            var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+            var page = f.Registry.Platform.ConfigPages.First(p => p.ConfigTableId == "6217714881724416").Id;
+            await f.Session.InTransactionAsync(async () =>
+            {
+                var original = f.Get("config_column", 63);
+                var patch = mode == "remove" ? Row(("control_kind", "Text")) : Row(("column_type", "bigint"), ("logical_type", "int64"));
+                var replacement = new Dictionary<string, object?>(original);
+                foreach (var (key, value) in patch) replacement[key] = value;
+                await guard.BeforeWriteAsync(new(page, "config_column", RecordMutationOperation.Update, 63,
+                    f.Authorization.RequireAdministrator(), original, replacement, patch.Keys.ToHashSet(StringComparer.Ordinal),
+                    f.Session.CurrentTransaction!));
+                await f.Store.UpdateAsync("config_column", 63, patch);
+                await f.Observer.BeforeCommitAsync(f.Context("config_column", 63, patch));
+                return true;
+            });
+        }
+    }
+
     /// <summary>改型后按实际目标与继承结果复核附加条件，保留边界内的字段修改。</summary>
     [Theory]
     [InlineData("List", 0, false, "int64", "bigint", "score>=2147483648", "column_type", "int", "int32")]

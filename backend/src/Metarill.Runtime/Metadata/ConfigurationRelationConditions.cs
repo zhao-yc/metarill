@@ -78,19 +78,13 @@ internal static class ConfigurationRelationConditions
     internal static string FormPropertyName(string name) =>
         MetadataValidation.IsIdentifier(name) && name.Trim('_').Length > 0 ? MetadataNames.Camel(name) : "";
 
-    /// <summary>只重新编译此次改型的目标字段。未关联字段和不可解析的历史条件维持原维护入口。</summary>
-    internal static bool HasIncompatibleTargetField(TableMetadata table, IReadOnlyDictionary<string, ColumnMetadata> columns,
-        string definition, string name)
+    /// <summary>使用候选字段的实际新类型重新编译本次变更所影响的一项比较。</summary>
+    internal static bool HasIncompatibleTargetTerm(TableMetadata table, IReadOnlyDictionary<string, ColumnMetadata> columns,
+        FixedConditionTerm term)
     {
-        if (string.IsNullOrWhiteSpace(definition)) return false;
-        FixedConditionPlan syntax;
-        try { syntax = FixedConditionPlan.Compile(definition, columns.Keys); }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
-        if (!syntax.Fields.Contains(name, StringComparer.Ordinal)) return false;
         try
         {
-            var affected = syntax.Terms.Where(term => term.Field == name).Select(term => term.ToDefinition());
-            RequireTypedTerms(table, FixedConditionPlan.Compile(string.Join(" AND ", affected), [name]), columns);
+            RequireTypedTerms(table, FixedConditionPlan.Compile(term.ToDefinition(), [term.Field]), columns);
             return false;
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException) { return true; }

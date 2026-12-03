@@ -267,10 +267,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         if (!columns.ContainsKey(name)) return;
         if (table.IsFunctionTable == 0)
             await ConfigurationPageQueryRules.RequireValidAfterColumnShapeChangeAsync(store, project, tableId, columns, name, token);
-        var change = new ConfigurationRelationConditionChange(store, project, table, columns, name, token);
-        await ConfigurationListRules.RequireCompatibleColumnAsync(store, project, change, token);
-        await ConfigurationSelectionRules.RequireCompatibleColumnAsync(store, project, change, token);
-        await ConfigurationCheckboxRules.RequireCompatibleColumnAsync(store, project, change, token);
+        await new ConfigurationRelationConditionChange(store, project, table, columns, name, token).RequireCompatibleAsync();
     }
 
     /// <summary>验证变更后的表级配置和同事务锁定的活动覆盖，保留每页原始明细。</summary>
