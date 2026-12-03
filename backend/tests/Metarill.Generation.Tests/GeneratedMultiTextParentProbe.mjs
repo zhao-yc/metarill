@@ -55,4 +55,47 @@ if (process.argv[3] === 'sparse') {
  assert.equal(requests[2].data.parentId, '001')
  listMixin.methods.loadOriginalSelectionCheckboxOptions.call(search, selection, '1')
  assert.equal(requests[3].data.parentId, '1')
+
+ if (process.argv[4] === 'defaults') {
+  const { mountGenerated, plain } = await import('./GeneratedOriginalVueHarness.mjs')
+  const page = mountGenerated(list, { parent_id: '001', is_son_page: true }, {}, {
+   runtimeDirectory: join(directory, 'common/yzp_runtime')
+  })
+  try {
+   await page.flush()
+   const initial = page.pages().find(request => request.options.url.endsWith('/textrel_source/201/page'))
+   assert.ok(initial, '挂载原列表后必须发送首次查询')
+   assert.equal(initial.options.data.parentId, '001')
+   const expected = {
+    multiitemIds: ['9007199254740993', '9223372036854775807'],
+    checkitemIds: ['9007199254740995', '9007199254740997']
+   }
+   for (const [field, ids] of Object.entries(expected)) {
+    assert.deepEqual(plain(initial.options.data.filters[field]), ids, `首次查询必须逐项提交 ${field} 默认值`)
+    assert.deepEqual(plain(page.state.filters[field]), ids)
+   }
+   const selectionRequest = page.pages().find(request => request.options.url.endsWith(`${selection.url}/page`))
+   const checkboxRequest = page.requests.find(request => request.options.url.endsWith(definition.url))
+   assert.ok(selectionRequest, '原多选必须按发布页加载候选')
+   assert.ok(checkboxRequest, '数据库复选必须按已发布端点加载候选')
+   assert.equal(selectionRequest.options.data.parentId, '001')
+   assert.equal(checkboxRequest.options.data.parentId, '001')
+   const records = expected.multiitemIds.map((id, index) => ({ id, [selection.nameField]: `候选${index + 1}` }))
+   page.respond(selectionRequest, { records, total: 2, current: 1, size: 1000, pages: 1 })
+   if (selection.textNames) {
+    const labels = page.requests.find(request => request.options.url.endsWith(`${selection.url}/selection/selected`))
+    assert.ok(labels)
+    assert.deepEqual(plain(labels.options.data.selectedIds), expected.multiitemIds)
+    page.respond(labels, records)
+   }
+   page.respond(checkboxRequest, expected.checkitemIds.map((id, index) => ({ id, value: id, text: `复选${index + 1}` })))
+   await page.flush()
+   for (const [field, ids] of Object.entries(expected)) {
+    const selected = page.state[`${field}Range`].filter(option => page.state.filters[field].includes(option.value))
+    assert.deepEqual(selected.map(option => option.value), ids, `原选项必须匹配 ${field} 默认值`)
+   }
+  } finally {
+   page.app.unmount()
+  }
+ }
 }

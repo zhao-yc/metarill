@@ -1606,8 +1606,11 @@ public sealed class TextCascadeParentRelationTests
             catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("real_name");
         foreach(var id in new[]{"704","706"})
         {
-            catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId==id)
-                .Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+            var field=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId=="201"&&item.ConfigColumnId==id);
+            field.Extra["isSearch"]=JsonSerializer.SerializeToElement(1);
+            field.Extra["queryDefaultValue"]=JsonSerializer.SerializeToElement(id=="704"
+                ? """[9007199254740993,"9223372036854775807"]"""
+                : """["9007199254740995",9007199254740997]""");
             catalog.ConfigColumns.Single(column=>column.Id==id).Extra["filterControlKind"]=JsonSerializer.SerializeToElement("CheckBox");
         }
         var model=GenerationModel.Create(catalog,"Example.StoredSparseMultiTextParent");
@@ -1686,6 +1689,7 @@ public sealed class TextCascadeParentRelationTests
             probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"GeneratedMultiTextParentProbe.mjs"));
             probe.ArgumentList.Add(Path.Combine(directory,"frontend"));
             probe.ArgumentList.Add("sparse");
+            probe.ArgumentList.Add("defaults");
             await NonRedundantApplicationFixture.RunAsync(probe);
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);
         }

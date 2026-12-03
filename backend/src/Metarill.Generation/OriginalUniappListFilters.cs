@@ -73,8 +73,9 @@ internal static partial class OriginalUniappListRenderer
                     optionFields.Add(key + "Range");
                     checkboxOptions.Add(scope);
                 }
+                // 已发布的多选页与数据库复选都按候选 ID 数组筛选，默认值须使用同一形状。
                 defaults.Append(numericDefault is null
-                    ? CheckboxDefault(table, column, kind, value, standardBoolean, kind == "MultiCheckBoxDatabase" && scope is not null)
+                    ? CheckboxDefault(table, column, kind, value, standardBoolean, scope is not null)
                     : $"this.filters.{key}={J(numericDefault)};");
                 continue;
             }
