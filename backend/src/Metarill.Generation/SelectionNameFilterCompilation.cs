@@ -138,8 +138,10 @@ internal static class SelectionNameFilterCompilation
                 else if (typedStorage)
                 {
                     var selection = NonRedundantSelectionCompilation.Resolve(model, table, page, source);
-                    if (!NonRedundantSelectionCompilation.IsDisplay(source, storage, selection.Name) ||
-                        !NonRedundantReadCompilation.Physical(model, table, storage))
+                    // 页级简称改变选中回执，已证明的物理副本仍使用表级名称。
+                    if (!NonRedundantReadCompilation.Physical(model, table, storage) ||
+                        selection.DisplayOverride?.Source.Id!=storage.Source.Id&&
+                        !NonRedundantSelectionCompilation.IsDisplay(source, storage, selection.Name))
                     { Gap("标量名称筛选需要同一选择关系的物理缓存。"); continue; }
                     kind = integerStorage ? SelectionNameFilterKind.IntegerLike : SelectionNameFilterKind.TypedLike;
                 }

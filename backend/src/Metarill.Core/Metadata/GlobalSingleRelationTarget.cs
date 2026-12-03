@@ -204,8 +204,8 @@ public static class GlobalSingleRelationTarget
     private static ColumnMetadata? CachedPageLabel(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata page,ColumnMetadata original,string field,ISet<string>? resolving)
     {
-        // 原下拉可使用已证明的非文本副本。简称仍只来自同一实际发布页。
-        var storedLabel=original.LogicalType=="string"||foreign.ControlKind=="List"&&MultiValueLabel.IsTyped(original.LogicalType);
+        // 冗余名称副本允许已证明的标量类型，简称仍只来自同一实际发布页。
+        var storedLabel=original.LogicalType=="string"||MultiValueLabel.IsTyped(original.LogicalType);
         if(owner.IsRongyu!=1||!storedLabel||foreign.ControlKind is not ("List" or "SelectPage")||
             foreign.ControlKind=="SelectPage"&&(foreign.LogicalType!="int64"||page.Extra.GetValueOrDefault("type").ToString()!="1"))
             return null;

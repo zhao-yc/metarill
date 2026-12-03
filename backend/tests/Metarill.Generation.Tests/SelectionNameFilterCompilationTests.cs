@@ -1151,11 +1151,25 @@ public sealed class SelectionNameFilterCompilationTests
     public Task Selection_page_overlay_reads_typed_realtime_labels(string storage, string nameType, string alternateType,
         bool globalTarget, int targetStorage) =>
         AssertListNameOverlayAsync(storage, alternateType, true, nameType, catalog =>
-        {
-            ConfigureListNameOverlayPages(catalog, false, targetStorage, globalTarget);
-            catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(1);
-            catalog.ConfigColumns.Single(field => field.Id == "21").ControlKind = "SelectPage";
-        });
+            ConfigureSelectionOverlayPages(catalog, false, globalTarget, targetStorage));
+
+    /// <summary>冗余单选用本页简称回执，已存标量名称仍是列表和维护的真实值。</summary>
+    [Theory]
+    [InlineData("int64", "string", false, false, 0)]
+    [InlineData("date", "string", false, false, 1)]
+    [InlineData("decimal", "bool", false, true, 0)]
+    [InlineData("time", "decimal", true, true, 1)]
+    public Task Selection_page_overlay_filters_typed_stored_labels(string nameType, string alternateType,
+        bool globalSource, bool globalTarget, int targetStorage) =>
+        AssertListNameOverlayAsync("stored-cache", alternateType, true, nameType, catalog =>
+            ConfigureSelectionOverlayPages(catalog, globalSource, globalTarget, targetStorage));
+
+    private static void ConfigureSelectionOverlayPages(MetadataCatalog catalog, bool globalSource, bool globalTarget, int targetStorage)
+    {
+        ConfigureListNameOverlayPages(catalog, globalSource, targetStorage, globalTarget);
+        catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(1);
+        catalog.ConfigColumns.Single(field => field.Id == "21").ControlKind = "SelectPage";
+    }
 
     /// <summary>发布后的读取计划必须重证简称，隐藏列或不同于原配置的字段 ID 均被拒绝。</summary>
     [Fact]
@@ -1277,7 +1291,7 @@ public sealed class SelectionNameFilterCompilationTests
         if (configurePages is not null)
         {
             var edit = table.Pages.Single(item => item.Source.Id == "102");
-            var relation = Assert.Single(RelationCompilation.ForPage(model, edit), item => item.SourceColumn.Source.Id == "21");
+            var relation = Assert.Single(RelationCompilation.ForPage(model, edit, forExcel: stored), item => item.SourceColumn.Source.Id == "21");
             Assert.Equal("short_name", relation.NameColumn.Source.ColumnName);
             Assert.Equal("201", relation.TargetPage.Source.Id);
             if (stored)

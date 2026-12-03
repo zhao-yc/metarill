@@ -273,18 +273,21 @@ public static class ProjectScopedSingleRelationTarget
         // 无父字典的固定条件只约束生成器管理的物理副本，普通同名字段仍由业务维护。
         var managedCache=nameCache is {IsVirtualColumn:0}&&nameCache.Extra.TryGetValue("isJoinColumn",out var joined)&&
             (joined.ValueKind==JsonValueKind.True||joined.ToString()=="1");
-        var managedListCache=foreign.ControlKind=="List"&&managedCache&&nameCache is not null&&
-            (nameCache.LogicalType=="string"||MultiValueLabel.IsTyped(nameCache.LogicalType)&&nameCache.LogicalType==originalName?.LogicalType)&&
+        var managedNamePath=managedCache&&nameCache is not null&&
             MetadataStoragePolicy.ForTable(catalog,owner).IsPhysical(nameCache)&&
             nameCache.Extra.GetValueOrDefault("columnFullName").ToString() is {} path&&
             (path==foreign.ColumnName[..^3]+"."+nameField||path==foreign.ColumnName+"."+nameField)&&
             !ExactDataManageValues.IsSensitiveField(nameCache.ColumnName);
+        var typedCache=managedNamePath&&nameCache is not null&&MultiValueLabel.IsTyped(nameCache.LogicalType)&&
+            nameCache.LogicalType==originalName?.LogicalType;
+        var managedListCache=foreign.ControlKind=="List"&&managedNamePath&&(nameCache?.LogicalType=="string"||typedCache);
         var matches=sourcePages.Select(sourcePage=>
         {
             var match=TargetFor(catalog,sourcePage,foreign,definition,selected,nameField,pages,names,integerId,fixedList);
             if(managedCache&&match.Name!=nameField&&match.Page is {} page&&
                 (foreign.ControlKind=="SelectPage"&&page.Id==selected&&
-                    PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name,allowScalar:true)||
+                    PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name,
+                        allowScalar:true,allowTypedOriginal:typedCache)||
                  managedListCache&&columns.SingleOrDefault(column=>column.ColumnName==match.Name) is {} display&&
                     PublishedListOverride(catalog,sourcePage,foreign,target,page,nameField,display,forStoredCache:true)))
                 return (match.Page,Name:nameField);
