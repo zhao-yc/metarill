@@ -25,6 +25,8 @@ public sealed class ScalarCheckboxFilterGenerationTests
         foreach (var column in catalog.ConfigColumns.Where(column => column.LogicalType == "id")) column.LogicalType = "int64";
         Add("51", "event_time", "datetime", "date_time",
             "开场|2024-02-01 09:30:00,中场|2024-02-03 10:30:00,终场|2024-02-09 14:00:00", true);
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "51").Extra["queryDefaultValue"] =
+            JsonSerializer.SerializeToElement("""["2024-02-01 09:30:00","2024-02-03 10:30:00","2024-02-09 14:00:00"]""");
         Add("52", "event_range", "date", "date", "", false);
         Add("53", "batch_code", "string", "ConstList", "甲|a%,乙|b", true);
         Add("54", "reference_no", "int64", "ConstList",
@@ -38,6 +40,9 @@ public sealed class ScalarCheckboxFilterGenerationTests
         Add("59", "text_choice", "string", "ConstList", "原百分号|A%,原下划线| B_ ", true);
         catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "59").Extra["queryDefaultValue"] =
             JsonSerializer.SerializeToElement("""["A%"," B_ "]""");
+        Add("60", "clock_choice", "time", "time", "开始|08:05:00.000001,完成|17:30", true);
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "60").Extra["queryDefaultValue"] =
+            JsonSerializer.SerializeToElement("""["08:05:00.000001","17:30"]""");
         SetPageControl("56", "ConstList", "已归档|true,未归档|false");
         SetPageControl("57", "ConstDownList", "停用|0,启用|1");
         SetPageControl("58", "CheckBox", "");
@@ -64,18 +69,22 @@ public sealed class ScalarCheckboxFilterGenerationTests
             Assert.Contains($"this.filters.referenceNo={JsonSerializer.Serialize(referenceIds)};", vue);
             var textChoices = new[] { "A%", " B_ " };
             Assert.Contains($"this.filters.textChoice={JsonSerializer.Serialize(textChoices)};", vue);
+            var eventTimes = new[] { "2024-02-01 09:30:00", "2024-02-03 10:30:00", "2024-02-09 14:00:00" };
+            Assert.Contains($"this.filters.eventTime={JsonSerializer.Serialize(eventTimes)};", vue);
+            var clockChoices = new[] { "08:05:00.000001", "17:30" };
+            Assert.Contains($"this.filters.clockChoice={JsonSerializer.Serialize(clockChoices)};", vue);
             Assert.Contains("type='daterange' v-model='filters.eventRange'", vue);
 
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(fixture);
             var service = assembly.GetType($"{rootNamespace}.Generated.Services.{entityName}Service", true)!;
             var actor = new RuntimeActor(1, "离线多选筛选", false, catalog.YzProjectId, "5");
-            var eventTimes = new[] { "2024-02-01 09:30:00", "2024-02-03 10:30:00", "2024-02-09 14:00:00" };
             var request = new PageRequest
             {
                 ParentId = "71",
                 Filters = new()
                 {
                     ["eventTime"] = JsonSerializer.SerializeToElement(eventTimes),
+                    ["clockChoice"] = JsonSerializer.SerializeToElement(clockChoices),
                     ["eventRange"] = JsonSerializer.SerializeToElement(new[] { "2024-02-01", "2024-02-29" }),
                     ["batchCode"] = JsonSerializer.SerializeToElement("a%"),
                     ["textChoice"] = JsonSerializer.SerializeToElement(textChoices),
@@ -94,6 +103,10 @@ public sealed class ScalarCheckboxFilterGenerationTests
                 var events = Assert.Single(filters, filter => filter.Field == "event_time");
                 Assert.Equal(FixedReadComparison.In, events.Comparison);
                 Assert.Equal(new DateTime(2024, 2, 3, 10, 30, 0), Assert.IsType<DateTime>(Assert.IsType<object[]>(events.Value)[1]));
+                var clocks = Assert.Single(filters, filter => filter.Field == "clock_choice");
+                Assert.Equal(FixedReadComparison.In, clocks.Comparison);
+                Assert.Equal(new[] { new TimeSpan(8, 5, 0).Add(TimeSpan.FromTicks(10)), new TimeSpan(17, 30, 0) },
+                    Assert.IsType<object[]>(clocks.Value).Select(value => Assert.IsType<TimeSpan>(value)));
                 Assert.Equal(FixedReadComparison.Equal, Assert.Single(filters, filter => filter.Field == "batch_code").Comparison);
                 var textFilter = Assert.Single(filters, filter => filter.Field == "text_choice");
                 Assert.Equal(FixedReadComparison.In, textFilter.Comparison);
@@ -128,6 +141,7 @@ public sealed class ScalarCheckboxFilterGenerationTests
                     .MakeGenericMethod(assembly.GetType($"{rootNamespace}.Generated.Entities.{entityName}", true)!).Invoke(null, [selection])!;
                 Assert.True(System.Text.RegularExpressions.Regex.IsMatch(sql, @"(?i)`event_time`\s*\)*\s*IN\s*\("), sql);
                 foreach (var time in eventTimes) Assert.Contains(time, sql);
+                Assert.Matches(@"(?i)`clock_choice`\s*\)*\s*IN\s*\(", sql);
                 Assert.DoesNotContain("`event_time` >=", sql);
                 Assert.Contains("`event_range` >=", sql);
                 Assert.Contains("`event_range` <", sql);

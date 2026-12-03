@@ -74,11 +74,17 @@ try {
     emptyTextChoices: [],
     bracketCode: ['[7]'],
     legacyBracketText: ['[暂存'],
-    legacyUnlistedArray: ['["旧值","A"]']
+    legacyUnlistedArray: ['["旧值","A"]'],
+    eventDays: ['2026-10-20', '2026-10-19'],
+    eventMoments: ['2026-10-20 09:30:00.123456', '2026-10-21 10:15:00'],
+    billingMonthChoices: ['2026-10', '2026-11'],
+    clockChoices: ['08:05:00.000001', '17:30'],
+    durationChoices: ['-02:30:00', '26:01:00.123456']
   }
   assert.deepEqual(page.state.wideReferencesRange.map(option => option.value), selected.wideReferences)
   for (const key of ['standardFlags', 'constantFlags', 'overrideFlags', 'plainStringFlags',
-    'textChoices', 'literalBrackets', 'overrideTextChoices', 'bracketCode']) {
+    'textChoices', 'literalBrackets', 'overrideTextChoices', 'bracketCode', 'eventDays', 'eventMoments',
+    'billingMonthChoices', 'clockChoices', 'durationChoices']) {
     const candidates = page.state[key + 'Range'].map(option => option.value)
     assert.ok(selected[key].every(value => candidates.includes(value)), `默认值应匹配 ${key} 的候选类型`)
   }

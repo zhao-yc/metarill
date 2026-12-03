@@ -65,6 +65,13 @@ public sealed class CheckboxFilterDefaultsGenerationTests
         Add("88", "bracket_code", "string", "ConstList", "编码|[7],默认|7", "[7]");
         Add("89", "legacy_bracket_text", "string", "ConstList", "普通|A", "[暂存");
         Add("90", "legacy_unlisted_array", "string", "ConstList", "普通|A", """["旧值","A"]""");
+        Add("91", "event_days", "date", "date", "周一|2026-10-19,周二|2026-10-20", """["2026-10-20","2026-10-19"]""");
+        Add("92", "event_moments", "datetime", "date_time", "开始|2026-10-20 09:30:00.123456,完成|2026-10-21 10:15:00",
+            """["2026-10-20 09:30:00.123456","2026-10-21 10:15:00"]""");
+        Add("93", "billing_month_choices", "string", "month", "本月|2026-10,下月|2026-11", """["2026-10","2026-11"]""");
+        Add("94", "clock_choices", "time", "time", "开始|08:05:00.000001,完成|17:30", """["08:05:00.000001","17:30"]""");
+        Add("95", "duration_choices", "time", "Text", "欠时|-02:30:00,结转|26:01:00.123456",
+            """["-02:30:00","26:01:00.123456"]""");
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-filter-defaults");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));

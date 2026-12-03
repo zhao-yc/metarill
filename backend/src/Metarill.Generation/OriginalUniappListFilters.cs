@@ -50,10 +50,11 @@ internal static partial class OriginalUniappListRenderer
             {
                 markup.AppendLine($"<uni-data-checkbox multiple v-model='filters.{key}' :localdata='{key}Range' /></uni-forms-item>");
                 var standardBoolean = kind == "CheckBox" && column.Type == "bool?" && string.IsNullOrWhiteSpace(detail);
-                var range = kind switch
+                var hasLocalOptions = kind is not ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree");
+                var range = (hasLocalOptions, standardBoolean) switch
                 {
-                    "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree" => "[]",
-                    _ when standardBoolean => "this.$checkboxRange",
+                    (false, _) => "[]",
+                    (_, true) => "this.$checkboxRange",
                     _ => ConstantRange(column, detail)
                 };
                 data.Append(key).Append("Range:").Append(range).Append(',');
@@ -77,9 +78,11 @@ internal static partial class OriginalUniappListRenderer
                 }
                 var checkboxDefault = column.Type == "bool?" && typedDefault is string[] booleanDefaults
                     ? BooleanCheckboxDefaults(column, detail, standardBoolean, booleanDefaults) : typedDefault;
-                if (checkboxDefault is null && column.Type == "string?" && kind is ("ConstList" or "ConstDownList") &&
-                    ControlRenderer.UsesScalarCheckboxFilter(column))
-                    checkboxDefault = TextCheckboxDefaults(column, detail, value);
+                // 日历、时刻和文本沿已配置候选的字面值回显，查询仍由各字段的原解析合同处理。
+                if (checkboxDefault is null && hasLocalOptions && ControlRenderer.UsesScalarCheckboxFilter(column) &&
+                    (column.Type is "DateTime?" or "TimeSpan?" ||
+                     column.Type == "string?" && kind is ("ConstList" or "ConstDownList" or "Month" or "month")))
+                    checkboxDefault = LiteralCheckboxDefaults(column, detail, value);
                 // 已发布的多选页与数据库复选都按候选 ID 数组筛选，默认值须使用同一形状。
                 defaults.Append(checkboxDefault is null
                     ? CheckboxDefault(table, column, kind, value, standardBoolean, scope is not null)
@@ -300,7 +303,7 @@ internal static partial class OriginalUniappListRenderer
     }
 
     /// <summary>保留原样匹配的文本选项，只展开可逐项匹配已配置候选的 JSON 字符串数组。</summary>
-    private static string[]? TextCheckboxDefaults(ColumnModel column, string detail, string value)
+    private static string[]? LiteralCheckboxDefaults(ColumnModel column, string detail, string value)
     {
         if (!value.TrimStart().StartsWith('[')) return null;
         var choices = ConstantOptions(column, detail).Select(option => option.Value).OfType<string>().ToHashSet(StringComparer.Ordinal);
