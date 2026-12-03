@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Metarill.Core.Metadata;
 using Metarill.Data.Schema;
 using Xunit;
@@ -28,6 +29,34 @@ public sealed class SchemaPlannerTests
     public void Logical_types_have_explicit_physical_mapping(string logical, string sql)
     {
         Assert.Equal(sql, MySqlSchemaPlanner.CompileColumn(Column("value", logical, 0)).StoreType);
+    }
+
+    /// <summary>仅受支持的标量生成普通索引，禁用配置可保留供修复。</summary>
+    [Theory]
+    [InlineData("string", "text", false)]
+    [InlineData("string", "longtext", false)]
+    [InlineData("string", "max", false)]
+    [InlineData("binary", "", false)]
+    [InlineData("json", "", false)]
+    [InlineData("point", "", false)]
+    [InlineData("string", "32", true)]
+    [InlineData("binary", "32", true)]
+    public void Ordinary_index_requires_a_type_that_accepts_full_column_keys(string type, string length, bool allowed)
+    {
+        var field = Column("value", type, 0);
+        field.ColumnLength = length;
+        var catalog = Catalog(field);
+        catalog.ConfigIndexes = [JsonSerializer.SerializeToElement(new
+            { id = "idx", indexName = "yzp_idx_value", configTableId = "table1", isEnabled = 1 })];
+        catalog.ConfigIndexColumns = [JsonSerializer.SerializeToElement(new
+            { configIndexId = "idx", configColumnId = field.Id, sortNo = 10 })];
+        if (allowed)
+            Assert.Single(Assert.Single(MySqlSchemaPlanner.Compile(catalog, "test_db").Tables).Indexes!);
+        else
+            Assert.Throws<InvalidOperationException>(() => MySqlSchemaPlanner.Compile(catalog, "test_db"));
+        catalog.ConfigIndexes[0] = JsonSerializer.SerializeToElement(new
+            { id = "idx", indexName = "yzp_idx_value", configTableId = "table1", isEnabled = 0 });
+        Assert.Empty(Assert.Single(MySqlSchemaPlanner.Compile(catalog, "test_db").Tables).Indexes!);
     }
 
     [Theory]

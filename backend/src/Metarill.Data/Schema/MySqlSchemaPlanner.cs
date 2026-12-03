@@ -56,21 +56,7 @@ public static class MySqlSchemaPlanner
         MetadataColumnTypePolicy.RequirePointPhysicalType(logical, column.ColumnType);
         MetadataColumnTypePolicy.RequirePointDefault(logical, column.DefaultValue);
         MetadataColumnTypePolicy.RequireEmptyStringDefault(column, logical);
-        var sqlType = logical switch
-        {
-            "string" => StringType(column.ColumnLength),
-            "int32" => "int",
-            "int64" => "bigint",
-            "decimal" => DecimalType(column.Precision, column.Scale),
-            "double" => "double",
-            "bool" => "tinyint(1)",
-            "date" => "date",
-            "datetime" or "time" => TemporalType(column),
-            "json" => "json",
-            "point" => "point",
-            "binary" => BinaryType(column.ColumnLength),
-            _ => throw new InvalidOperationException($"不支持的逻辑类型：{column.LogicalType}。")
-        };
+        var sqlType = StoreType(column, logical);
         var isId = column.ColumnName == "id";
         if (isId && logical != "int64") throw new InvalidOperationException("id 必须为 int64。");
         if (column.ColumnName == "delete_no" && (logical != "datetime" || column.IsDbNotNull != 0))
@@ -88,6 +74,33 @@ public static class MySqlSchemaPlanner
             };
         return new ColumnSchema(column.ColumnName, sqlType, column.IsDbNotNull == 0, isId, defaultSql);
     }
+
+    /// <summary>普通索引使用整列，不表达前缀、空间索引或 JSON 表达式。候选只按实际存储类型判定。</summary>
+    public static bool SupportsFullColumnIndex(ColumnMetadata column)
+    {
+        if (string.IsNullOrWhiteSpace(column.LogicalType)) return false;
+        try { return SupportsFullColumnIndex(StoreType(column, column.LogicalType.ToLowerInvariant())); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
+    }
+
+    internal static bool SupportsFullColumnIndex(string storeType) =>
+        storeType is not ("text" or "longtext" or "longblob" or "json" or "point");
+
+    private static string StoreType(ColumnMetadata column, string logical) => logical switch
+    {
+        "string" => StringType(column.ColumnLength),
+        "int32" => "int",
+        "int64" => "bigint",
+        "decimal" => DecimalType(column.Precision, column.Scale),
+        "double" => "double",
+        "bool" => "tinyint(1)",
+        "date" => "date",
+        "datetime" or "time" => TemporalType(column),
+        "json" => "json",
+        "point" => "point",
+        "binary" => BinaryType(column.ColumnLength),
+        _ => throw new InvalidOperationException($"不支持的逻辑类型：{column.LogicalType}。")
+    };
 
     /// <summary>只创建、增列和安全扩宽；未声明字段或索引不自动删除。</summary>
     public static IReadOnlyList<SchemaChange> Compare(DatabaseSchema current, DatabaseSchema desired)

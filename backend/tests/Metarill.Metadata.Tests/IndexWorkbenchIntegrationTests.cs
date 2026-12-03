@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Security;
 using Metarill.Runtime;
 using Metarill.Runtime.Metadata;
@@ -61,6 +62,53 @@ internal sealed class IndexWorkbenchFixture : IAsyncDisposable
 
 public sealed class IndexWorkbenchIntegrationTests
 {
+    /// <summary>验证字段修改事务及历史索引的修复路径都使用同一份类型规则。</summary>
+    [MetadataIntegrationFact]
+    public async Task UnsupportedIndexColumnIsRejectedButLegacyDefinitionCanBeDisabled()
+    {
+        await using var fixture = await IndexWorkbenchFixture.CreateAsync();
+        var metadata = fixture.Metadata;
+        var columnId = metadata.FirstColumnId;
+        var business = fixture.Business();
+        var saved = await business.SaveAsync(IndexWorkbenchFixture.Payload(await fixture.Snapshot(), fixture.Index()));
+        var index = Assert.Single(saved.Indexes);
+
+        var actor = new RuntimeActor(8013, "索引测试", true, metadata.ProjectId.ToString(), metadata.Registry.Platform.YzAdminTypes[0].Id);
+        var http = new DefaultHttpContext();
+        http.Items[typeof(AuthenticatedIdentity)] = new AuthenticatedIdentity(actor, new HashSet<string>(), 1, null);
+        var authorization = new HttpRuntimeAuthorization(new HttpContextAccessor { HttpContext = http }, metadata.Registry);
+        var observer = new ConfigurationMutationObserver(metadata.Store, metadata.Registry, new SnowflakeIdGenerator(855));
+        var columnMutations = new McpColumnMutationBusiness(metadata.Store, authorization, [], [observer]);
+        var textLength = IndexWorkbenchFixture.Json(new { columnLength = "text" });
+
+        var editError = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            columnMutations.UpdateAsync(columnId.ToString(), textLength, null, default));
+        Assert.Contains("仍被启用的普通索引引用", editError.Message);
+        var fieldFilter = new Dictionary<string, object?> { ["id"] = columnId };
+        var afterRejectedEdit = Assert.Single(await metadata.Store.ReadAsync("config_column", fieldFilter));
+        Assert.Equal("255", SqlRowStore.Text(afterRejectedEdit, "column_length"));
+
+        // 直接写测试夹具，模拟升级前已经存在的非法索引元数据。
+        Assert.Equal(1, await metadata.Store.UpdateAsync("config_column", columnId,
+            new Dictionary<string, object?> { ["column_length"] = "text" }));
+        var legacy = await fixture.Snapshot();
+        Assert.DoesNotContain(legacy.ColumnOptions, item => item.ConfigColumnId == columnId.ToString());
+        Assert.Equal(index.Id, Assert.Single(legacy.Indexes).Id);
+        var enabled = fixture.Index(id: index.Id, childId: Assert.Single(index.Columns).Id);
+        var saveError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            business.SaveAsync(IndexWorkbenchFixture.Payload(legacy, enabled)));
+        Assert.Contains("不能直接用于普通全列索引", saveError.Message);
+        Assert.Equal(legacy.Revision, (await fixture.Snapshot()).Revision);
+
+        var disabled = await business.SaveAsync(IndexWorkbenchFixture.Payload(legacy,
+            fixture.Index(id: index.Id, childId: index.Columns[0].Id, enabled: 0)));
+        Assert.Equal(0, Assert.Single(disabled.Indexes).IsEnabled);
+        await columnMutations.UpdateAsync(columnId.ToString(), IndexWorkbenchFixture.Json(new { columnLength = "longtext" }), null, default);
+        var afterDisabledEdit = await fixture.Snapshot();
+        Assert.Empty((await business.SaveAsync(IndexWorkbenchFixture.Payload(afterDisabledEdit))).Indexes);
+        Assert.Equal(0, await fixture.PhysicalTableCountAsync());
+    }
+
     [MetadataIntegrationFact]
     public async Task CompleteLifecycleMapsIdsPreservesUnmanagedAndDoesNotExecuteDdl()
     {

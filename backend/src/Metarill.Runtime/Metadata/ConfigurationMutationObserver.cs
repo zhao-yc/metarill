@@ -3,6 +3,7 @@ using Metarill.Core.Contracts;
 using System.Text.Json;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
+using Metarill.Data.Schema;
 using Metarill.Runtime.Persistence;
 
 namespace Metarill.Runtime.Metadata;
@@ -182,6 +183,15 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             }
         }
         MetadataColumnTypePolicy.RequirePointDefault(type, SqlRowStore.Text(row, "default_value"));
+        if (references.HasEnabledIndex && context.SubmittedFields.Keys.Any(key =>
+                key is "logical_type" or "column_type" or "column_length"))
+        {
+            // 先处理已有索引，再改变字段的存储类型，避免保存出无法同步的配置。
+            var indexColumn = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+            indexColumn.LogicalType = type;
+            if (!MySqlSchemaPlanner.SupportsFullColumnIndex(indexColumn))
+                throw new BusinessRuleException($"字段 {column} 仍被启用的普通索引引用，请先调整该索引。");
+        }
         NormalizeEmptyStringDefault(context, row, type, normalization);
         await ValidateCascadeColumnAsync(context, project, tables[0], row, type, cascade, token);
         var controlKind = SqlRowStore.Text(row, "control_kind");
@@ -323,7 +333,7 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         }
     }
     /// <summary>字段换表前核验页面与索引聚合，不能让原字段引用跨表或跨项目。</summary>
-    private async Task<(List<Dictionary<string, object?>> PageFields, List<Dictionary<string, object?>> IndexFields)>
+    private async Task<(List<Dictionary<string, object?>> PageFields, List<Dictionary<string, object?>> IndexFields, bool HasEnabledIndex)>
         ValidateColumnReferencesAsync(IReadOnlyDictionary<string,object?> column,long project,CancellationToken token)
     {
         var table=SqlRowStore.Id(column,"config_table_id");var id=SqlRowStore.Id(column);
@@ -352,15 +362,17 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             locked.Add(field);
         }
         var lockedIndexFields = new List<Dictionary<string, object?>>();
+        var hasEnabledIndex = false;
         foreach(var discovered in indexes.OrderBy(field=>SqlRowStore.Id(field)))
         {
             var field=await OwnedRowAsync("config_index_column",SqlRowStore.Id(discovered),project,token);
             if(SqlRowStore.Id(field,"config_column_id")!=id)throw new InvalidOperationException("索引字段关联已变化，请重试。");
             var index=await OwnedRowAsync("config_index",SqlRowStore.Id(field,"config_index_id"),project,token);
             if(SqlRowStore.Id(index,"config_table_id")!=table)throw new InvalidOperationException("字段仍被原表索引引用，不能直接修改字段所属表。");
+            hasEnabledIndex |= !index.TryGetValue("is_enabled", out var enabled) || MetadataWorkbenchRules.StoredFlag(enabled) != 0;
             lockedIndexFields.Add(field);
         }
-        return (locked, lockedIndexFields);
+        return (locked, lockedIndexFields, hasEnabledIndex);
     }
     /// <summary>从属记录按真实归属校验，过滤查询不能掩盖已存在的跨项目引用。</summary>
     private static void RequireProject(IReadOnlyDictionary<string,object?> row,long project)

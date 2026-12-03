@@ -8,6 +8,23 @@ namespace Metarill.Metadata.Tests;
 /// <summary>索引工作台候选和保存复用与DDL同一物理计划，仍保留原禁止联接/布局索引规则。</summary>
 public sealed class IndexNonRedundantStorageTests
 {
+    /// <summary>原工作台候选排除不能建立普通全列索引的列，保留可索引的定长声明。</summary>
+    [Fact]
+    public void Workbench_excludes_unsupported_full_column_index_types()
+    {
+        var table = new Dictionary<string, object?> { ["id"] = 1L, ["table_name"] = "orders", ["is_rongyu"] = 1 };
+        var rows = new[]
+        {
+            Row(11, "name", ("logical_type", "string"), ("column_length", "32")),
+            Row(12, "short_payload", ("logical_type", "binary"), ("column_length", "32")),
+            Row(13, "long_text", ("logical_type", "string"), ("column_length", "text")),
+            Row(14, "long_payload", ("logical_type", "binary"), ("column_length", "")),
+            Row(15, "metadata", ("logical_type", "json")),
+            Row(16, "location", ("logical_type", "point"))
+        };
+        Assert.Equal(new[] { 11L, 12L }, IndexWorkbenchBusiness.CompileIndexableColumns(table, rows).Select(row => SqlRowStore.Id(row)));
+    }
+
     /// <summary>非冗余审计名派生，冗余审计名真实存储；联接标志不因冗余开启而变为可索引。</summary>
     [Theory]
     [InlineData(0,false)][InlineData(1,true)]

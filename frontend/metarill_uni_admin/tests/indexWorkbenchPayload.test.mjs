@@ -35,3 +35,23 @@ test('版本冲突保留现有草稿，不误提示物理索引已删除',async(
  assert.equal(errors.at(-1),'版本冲突');assert.equal(instance.indexes[0].nameSuffix,'draft');assert.equal(instance.detail.revision,'b'.repeat(64));
  assert.match(text,/保存仅删除索引配置/);assert.doesNotMatch(text,/保存后目标项目会删除对应托管索引/);
 });
+
+test('不可新选的历史字段仍能回显和提交停用', async () => {
+ const {instance, requests} = await fixture();
+ requests[0].success({code: 200, data: {
+  revision: 'c'.repeat(64),
+  columnOptions: [{configColumnId: '51', columnName: 'id', label: 'ID'}],
+  indexes: [{id: '60', indexName: 'yzp_idx_notes', isEnabled: 1, columns: [
+   {id: '61', configColumnId: '52', columnName: 'notes', sortDirection: 'ASC'}
+  ]}]
+ }});
+ const index = instance.indexes[0];
+ const [legacy] = index.columns;
+ assert.equal(instance.availableColumnOptions(index, legacy)[0].label, 'notes');
+ assert.equal(instance.availableColumnOptions(index, {}).some(option => option.columnName === 'notes'), false);
+ instance.onColumnChange(legacy);
+ index.isEnabled = 0;
+ instance.save();
+ assert.equal(requests[1].data.indexes[0].isEnabled, 0);
+ assert.equal(requests[1].data.indexes[0].columns[0].configColumnId, '52');
+});

@@ -265,14 +265,24 @@
 						selected[column.columnName] = true;
 					}
 				});
-				return (this.detail.columnOptions || []).filter(function(option) {
+				var options = (this.detail.columnOptions || []).filter(function(option) {
 					return !selected[option.columnName];
 				});
+				// 历史字段仅在自己的下拉框回显，管理员可按原操作停用索引或换成可用字段。
+				if (currentColumn.id && currentColumn.columnName && !options.some(function(option) {
+					return option.columnName === currentColumn.columnName;
+				})) {
+					options.unshift({
+						configColumnId: currentColumn.configColumnId,
+						columnName: currentColumn.columnName,
+						label: currentColumn.columnName
+					});
+				}
+				return options;
 			},
-			// 系统字段没有 config_column_id；普通字段由候选项反查并随请求提交。
+			// 改选时提交候选的真实字段 ID，回显旧选项时保留原 ID。
 			onColumnChange: function(column) {
 				var options = this.detail.columnOptions || [];
-				column.configColumnId = "";
 				for (var i = 0; i < options.length; i++) {
 					if (options[i].columnName == column.columnName) {
 						column.configColumnId = options[i].configColumnId || "";
