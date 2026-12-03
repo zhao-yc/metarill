@@ -89,6 +89,8 @@ public sealed class BusinessRuleProbeController:ControllerBase
                 // 走原开发登录端点建立会话，再从同一个 API 入口检查业务失败和其它异常。
                 using var denied=await host.Client.GetAsync(route+"business");
                 Assert.Equal(HttpStatusCode.Unauthorized,denied.StatusCode);
+                using var deniedWrite = await host.Client.PostAsJsonAsync("/api/admin/auto/sample_customer/81001/update", new { });
+                Assert.Equal(HttpStatusCode.Unauthorized, deniedWrite.StatusCode);
                 using var login=await host.Client.PostAsJsonAsync("/api/admin/sys/yz_manager/login",new{username,password});
                 Assert.Equal(HttpStatusCode.OK,login.StatusCode);
                 using var loginJson=JsonDocument.Parse(await login.Content.ReadAsStringAsync());
@@ -105,6 +107,8 @@ public sealed class BusinessRuleProbeController:ControllerBase
                     Assert.Equal(200,json.RootElement.GetProperty("code").GetInt32());
                     Assert.Equal(0,json.RootElement.GetProperty("data").GetArrayLength());
                 }
+
+                await RequireLegacyMissingRecordReplyAsync(host.Client);
             }
             const string internalError="操作失败，请由应用管理员核查服务端状态。";
             foreach(var (kind,status,code,message) in new[]
@@ -136,5 +140,39 @@ public sealed class BusinessRuleProbeController:ControllerBase
             }
         }
         finally{if(host is not null)await host.DisposeAsync();if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>经真实生成的 HTTP 入口检验业务空 ID、严格类型和重复键，不连接业务数据库。</summary>
+    private static async Task RequireLegacyMissingRecordReplyAsync(HttpClient client)
+    {
+        const string page = "/api/admin/auto/sample_customer/81001/";
+        foreach (var (method, route) in new[] { (HttpMethod.Post, page + "update"), (HttpMethod.Delete, page) })
+        {
+            foreach (var (body, status, code, message) in new[]
+            {
+                ("{}", HttpStatusCode.OK, 500, "数据不存在或无权限"),
+                ("""{"id":null}""", HttpStatusCode.OK, 500, "数据不存在或无权限"),
+                ("""{"id":""}""", HttpStatusCode.OK, 500, "数据不存在或无权限"),
+                ("""{"id":"  \t"}""", HttpStatusCode.OK, 500, "数据不存在或无权限"),
+                ("""{"id":"非法编号"}""", HttpStatusCode.BadRequest, 400, "请求参数不符合页面定义。"),
+                ("""{"id":"9223372036854775808"}""", HttpStatusCode.BadRequest, 400, "请求参数不符合页面定义。"),
+                ("""{"id":2.5}""", HttpStatusCode.BadRequest, 400, "请求参数不符合页面定义。"),
+                ("""{"id":[7]}""", HttpStatusCode.BadRequest, 400, "请求参数不符合页面定义。"),
+                ("""{"id":"","id":"7"}""", HttpStatusCode.BadRequest, 400, "请求参数不符合页面定义。")
+            })
+            {
+                using var request = new HttpRequestMessage(method, route)
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+                using var response = await client.SendAsync(request);
+                Assert.Equal(status, response.StatusCode);
+                using var reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                Assert.Equal(code, reply.RootElement.GetProperty("code").GetInt32());
+                Assert.Equal(message, reply.RootElement.GetProperty("msg").GetString());
+                Assert.Equal(JsonValueKind.Null, reply.RootElement.GetProperty("data").ValueKind);
+                Assert.Empty(reply.RootElement.GetProperty("map").EnumerateObject());
+            }
+        }
     }
 }

@@ -49,6 +49,12 @@ public sealed class LegacyPageWriteContract(IReadOnlyList<string> writableFields
             if (!echoes.Contains(field.Name)) throw new ArgumentException("当前页面未声明该请求字段：" + field.Name);
             // 只读列、展示别名和服务器派生名称只作回显，客户端值永远不写入实体。
         }
+        // 原更新和删除需要已有记录的主键。先执行字段白名单及上下文检查，再返回统一的业务提示。
+        if ((operation is LegacyPageWriteOperation.Update or LegacyPageWriteOperation.Delete) &&
+            (!result.TryGetValue("id", out var id) || id.ValueKind == JsonValueKind.Null ||
+                id.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(id.GetString())))
+            throw new BusinessRuleException("数据不存在或无权限");
+
         return JsonSerializer.SerializeToElement(result);
     }
 

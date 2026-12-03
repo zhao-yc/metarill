@@ -42,6 +42,35 @@ public sealed class LegacyPageWriteContractTests
         Assert.Throws<ArgumentException>(() => Contract.Normalize(Json("""{"parentId":"9"}"""), LegacyPageWriteOperation.Update, "100", null));
     }
 
+    /// <summary>原更新和删除的空白记录键使用业务提示，避免被严格 DTO 转成参数错误。</summary>
+    [Theory]
+    [InlineData(LegacyPageWriteOperation.Update, "{}")]
+    [InlineData(LegacyPageWriteOperation.Update, "{\"id\":null}")]
+    [InlineData(LegacyPageWriteOperation.Update, "{\"id\":\"\"}")]
+    [InlineData(LegacyPageWriteOperation.Update, "{\"id\":\"  \\t\"}")]
+    [InlineData(LegacyPageWriteOperation.Delete, "{}")]
+    [InlineData(LegacyPageWriteOperation.Delete, "{\"id\":null}")]
+    [InlineData(LegacyPageWriteOperation.Delete, "{\"id\":\"\"}")]
+    [InlineData(LegacyPageWriteOperation.Delete, "{\"id\":\"  \\t\"}")]
+    public void Missing_existing_record_id_keeps_original_business_reply(LegacyPageWriteOperation operation, string body)
+    {
+        var error = Assert.Throws<BusinessRuleException>(() => Contract.Normalize(Json(body), operation, "100", null));
+        Assert.Equal("数据不存在或无权限", error.Message);
+    }
+
+    /// <summary>同一整数 ID 的数字及字符串输入保持精度。</summary>
+    [Theory]
+    [InlineData("9223372036854775807", long.MaxValue)]
+    [InlineData("\"9223372036854775807\"", long.MaxValue)]
+    [InlineData("\" +9007199254740993 \"", 9007199254740993L)]
+    public void Integer_identifier_preserves_int64_precision(string body, long expected)
+    {
+        var options = new JsonSerializerOptions();
+        options.Converters.Add(new StringLongJsonConverter());
+        Assert.Equal(expected, JsonSerializer.Deserialize<long>(body, options));
+        Assert.Equal($"\"{expected.ToString(System.Globalization.CultureInfo.InvariantCulture)}\"", JsonSerializer.Serialize(expected, options));
+    }
+
     [Fact]
     public void Original_update_flag_survives_roundtrip_despite_new_default_save_flag()
     {

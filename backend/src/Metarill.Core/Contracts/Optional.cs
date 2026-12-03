@@ -35,8 +35,16 @@ public sealed class OptionalJsonConverterFactory : JsonConverterFactory
 /// <summary>整型标识始终作为字符串输出，同时兼容已有数字输入。</summary>
 public sealed class StringLongJsonConverter : JsonConverter<long>
 {
-    public override long Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
-        reader.TokenType == JsonTokenType.String ? long.Parse(reader.GetString()!, System.Globalization.CultureInfo.InvariantCulture) : reader.GetInt64();
+    /// <summary>不合法或溢出的整型输入由 JSON 参数错误边界处理。</summary>
+    public override long Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out var number)) return number;
+        if (reader.TokenType == JsonTokenType.String &&
+            long.TryParse(reader.GetString(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out number))
+            return number;
+        throw new JsonException("记录标识必须为 int64 整数。");
+    }
     public override void Write(Utf8JsonWriter writer, long value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value.ToString(System.Globalization.CultureInfo.InvariantCulture));
 }
