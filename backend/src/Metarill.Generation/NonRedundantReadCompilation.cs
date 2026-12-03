@@ -403,7 +403,7 @@ internal static partial class NonRedundantReadCompilation
         if(source.Source.ControlKind is not ("List" or "SelectPage")||table.Source.IsRongyu!=0||
             table.IsGlobal&&!target.IsGlobal||
             source.IsSystem||!Physical(model,table,source)||ForeignValidationRenderer.Target(model,source)?.Source.Id!=target.Source.Id||
-            !(NameShape(name)||SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
+            !(NameShape(name)||ListCrossName(name)||SafeName(name)&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)))
             return null;
         var baseline=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==BaselineSingleName(source));
         if(baseline is null||baseline==name||!NameShape(baseline)&&
@@ -417,6 +417,10 @@ internal static partial class NonRedundantReadCompilation
             baseline.Source.ColumnName,baseline.Source.LogicalType)
             ?declared:null;
 
+        // 非冗余下拉的级联简称由实际字典页开放，重载计划时还要核对原控件配置。
+        bool ListCrossName(ColumnModel column)=>source.Source.ControlKind=="List"&&!target.IsGlobal&&
+            column.Type=="string?"&&SafeName(column)&&column.Source.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
+            CrossTableStorageColumns.IsLogicalPathField(target.Source,target.Columns.Select(candidate=>candidate.Source),column.Source.ColumnName);
         // 单选和全局下拉的逻辑文本由实际发布页证明；普通下拉的原文本名称是物理列。
         bool SafeName(ColumnModel column)=>!column.IsJsonArray&&
             column.Source.ControlKind!="FileLibrary"&&

@@ -35,6 +35,108 @@ public sealed class CrossTableDisplayTests
     public Task List_reads_published_implicit_cross_name(int sourceStorage, int targetStorage) =>
         CheckOriginalSelection("List", sourceStorage, targetStorage, overrideName: false);
 
+    /// <summary>业务页改用级联简称时，候选与原查询键共享实际字典页，冗余副本仍保存全称。</summary>
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    [InlineData(1, 1)]
+    public async Task List_page_override_reads_published_implicit_cross_name(int sourceStorage, int targetStorage)
+    {
+        var catalog = CrossTableReadTests.Catalog("cross_overlay", "int64", "int64");
+        // 双冗余关系仍发布在混合项目中，纯冗余项目走原有下拉合同。
+        if (sourceStorage == 1 && targetStorage == 1)
+            catalog.ConfigTables.Single(table => table.Id == "3").IsRongyu = 0;
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = targetStorage;
+        var defaultDictionary = catalog.ConfigPages.Single(page => page.Id == "201");
+        defaultDictionary.WhereSql += " AND name <> '停用'";
+        defaultDictionary.Extra["type"] = JsonSerializer.SerializeToElement(0);
+        var dictionaryId = sourceStorage == 0 ? "202" : "201";
+        if (sourceStorage == 0)
+        {
+            // 原字典只开放全称；备用字典单独发布级联，便于核对实际页没有退回原页。
+            catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "201" && field.ConfigColumnId == "25");
+            catalog.ConfigPages.Add(new() { Id = dictionaryId, ConfigTableId = "2", WhereSql = "yz_project_id=@current_yz_project_id AND name <> '旧范围'",
+                Extra = new() { ["type"] = JsonSerializer.SerializeToElement(0) } });
+            catalog.ConfigPageColumns.Add(new() { Id = "20225", ConfigPageId = dictionaryId, ConfigColumnId = "25", IsShow = 1 });
+        }
+        catalog.ConfigTables.Add(new() { Id = "9", TableName = "cross_overlay_consumer", IsRongyu = sourceStorage });
+        catalog.ConfigPages.Add(new() { Id = "901", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id",
+            IsImport = 1, IsExport = 1 });
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "91", ConfigTableId = "9", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+            new() { Id = "92", ConfigTableId = "9", ColumnName = "yz_project_id", LogicalType = "int64" },
+            new() { Id = "93", ConfigTableId = "9", ColumnName = "target_id", LogicalType = "int64", ControlKind = "List", LinkConfigTableId = "2",
+                ControlDetail = """{"pageId":"201","nameField":"name"}""" },
+            new() { Id = "94", ConfigTableId = "9", ColumnName = "target_name", LogicalType = "string", Extra = new() {
+                ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement("target.name")
+            } }
+        ]);
+        catalog.ConfigPageColumns.AddRange([
+            new() { Id = "90193", ConfigPageId = "901", ConfigColumnId = "93", IsShow = 1, IsEdit = 1,
+                Extra = new() { ["controlDetail"] = JsonSerializer.SerializeToElement(new { pageId = dictionaryId, nameField = "country_name" }) } },
+            new() { Id = "90194", ConfigPageId = "901", ConfigColumnId = "94", IsShow = 1, IsEdit = 0 }
+        ]);
+        foreach (var entry in catalog.ConfigTables.Cast<MetadataRecord>().Concat(catalog.ConfigColumns)
+                     .Concat(catalog.ConfigPages).Concat(catalog.ConfigPageColumns))
+            entry.YzProjectId = catalog.YzProjectId;
+
+        const string ns = "Example.CrossOverlay";
+        var model = GenerationModel.Create(catalog, ns);
+        var owner = model.Tables.Single(item => item.Source.Id == "9");
+        var page = Assert.Single(owner.Pages);
+        var relation = Assert.Single(RelationCompilation.ForPage(model, page), item => item.SourceColumn.Source.Id == "93");
+        Assert.Equal(dictionaryId, relation.TargetPage.Source.Id);
+        Assert.Equal("country_name", relation.NameColumn.Source.ColumnName);
+        if (sourceStorage == 1)
+        {
+            var binding = Assert.Single(RelationPropagationCompilation.DerivedBindings(model), item => item.Source.Source.Id == "9");
+            Assert.Equal("name", binding.Value.Source.ColumnName);
+            Assert.Equal("target_name", binding.Cache.Source.ColumnName);
+        }
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-cross-overlay-compile");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var dictionaryService = assembly.GetType(ns + ".Generated.Services." + relation.Target.Name + "Service", throwOnError: true)!;
+            RuntimeHelpers.RunClassConstructor(dictionaryService.TypeHandle);
+            var service = assembly.GetType(ns + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
+            RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            Assert.NotNull(service.GetMethod("OptionsPage901_93Async"));
+            Assert.NotNull(service.GetMethod("OptionsSelected901_93Async"));
+            Assert.NotNull(service.GetMethod("ImportRelation901_93Async", BindingFlags.Instance | BindingFlags.NonPublic));
+            Assert.NotNull(service.GetMethod("Export901Async"));
+            if (sourceStorage == 0)
+            {
+                var planField = service.GetField("ReadPlan901", BindingFlags.Static | BindingFlags.NonPublic);
+                Assert.NotNull(planField);
+                var plan = Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(planField.GetValue(null));
+                Assert.Equal("string", plan.OutputTypes["target_name"]);
+                var scope = Assert.Single(NonRedundantReadCompilation.ForPage(model, owner, page).SingleTargets,
+                    item => item.ColumnId == "93");
+                Assert.Equal(dictionaryId, scope.PageId);
+                Assert.Equal(relation.NameColumn.Source.Id, scope.DisplayNameColumnId);
+                const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+                var mysql = plan.GetType().GetProperty("MySql", hidden)!.GetValue(plan)!;
+                if (targetStorage == 0)
+                {
+                    var from = Assert.IsType<string>(mysql.GetType().GetProperty("From", hidden)!.GetValue(mysql));
+                    Assert.Contains("cross_overlay_country", from);
+                }
+                else
+                {
+                    var expressions = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(
+                        mysql.GetType().GetProperty("Expressions", hidden)!.GetValue(mysql));
+                    Assert.Contains(".`country_name`", expressions["target_name"]);
+                }
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>页级数据库复选可维护原字典页实际通过级联控件开放的简称。</summary>
     [Theory]
     [InlineData(0, 0)]

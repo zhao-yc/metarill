@@ -1476,6 +1476,8 @@ public partial class {{table.Name}}Service
         return result.AppendLine("        return services;").AppendLine("    }").Append(TrustedSecurityPhysicalCompilation.Method(model)).AppendLine("}").Append(model.Tables.Any(table => NonRedundantReadCompilation.Requires(model, table) ||
             table.Pages.Any(page => MultiGlobalParentCompilation.SingleTarget(model,table,page) is not null||
                 MultiGlobalParentCompilation.PhysicalPageParent(model,table,page) is not null||
+                // 级联的非冗余字典即使只有物理列，生成的逐层读取也引用固定目录。
+                CrossTableReadCompilation.ForService(model,table,page).Any(cross=>cross.Levels.Any(level=>level.Target.Source.IsRongyu==0))||
                 MultiSelectCompilation.ForService(model,table,page).Any(multi=>DerivedMultiNamesCompilation.UsesFixedRead(model,multi))||
                 table.Source.IsFunctionTable==1&&DatabaseCheckboxCompilation.ForPage(model,table,page).Any(checkbox=>checkbox.GlobalParent)||
                 DatabaseCheckboxCompilation.ForService(model,table,page).Any(checkbox=>checkbox.DerivedName&&

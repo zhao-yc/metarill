@@ -295,7 +295,7 @@ public static class ProjectScopedSingleRelationTarget
             var selectionOverride=foreign.ControlKind=="SelectPage"&&page.Id==selected&&
                 PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,columns,nameField,match.Name,
                     allowScalar:true,allowTypedOriginal:typedCache);
-            var listOverride=managedListCache&&columns.SingleOrDefault(column=>column.ColumnName==match.Name) is {} display&&
+            var listOverride=managedListCache&&expanded.SingleOrDefault(column=>column.ColumnName==match.Name) is {} display&&
                 PublishedListOverride(catalog,sourcePage,foreign,target,page,nameField,display,forStoredCache:true);
             return (match.Page,Name:selectionOverride||listOverride?nameField:match.Name,SelectionOverride:selectionOverride);
         }).ToArray();
@@ -404,13 +404,17 @@ public static class ProjectScopedSingleRelationTarget
     {
         using var overlay=PageDetail(catalog,sourcePage,foreign);
         if(overlay is null||!PointsToTarget(overlay.RootElement,target)||display.ColumnName=="id"||
-            Value(overlay.RootElement,"nameField")!=display.ColumnName||original==display.ColumnName||
-            !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==display.Id&&
+            Value(overlay.RootElement,"nameField")!=display.ColumnName||original==display.ColumnName)
+            return false;
+        // 级联简称由真正开放该路径的字典页发布，合成列无需单独配置页面字段。
+        var crossName=display.LogicalType=="string"&&display.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
+            CrossTableStorageColumns.PublishesPageField(catalog,target,page,display.ColumnName);
+        if(!crossName&&!catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==display.Id&&
                 (field.IsVisibleInGrid()||field.IsVisibleInEdit())))
             return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         return catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==original&&PublishedBase(column))&&
-            (display.LogicalType=="string"?PublishedText(display):PublishedTyped(display));
+            (crossName||(display.LogicalType=="string"?PublishedText(display):PublishedTyped(display)));
 
         bool PublishedBase(ColumnMetadata column)=>column.LogicalType=="string"
             ? GlobalPhysicalRelationValue.IsScalar(storage,target,column)||forStoredCache&&PublishedText(column)
