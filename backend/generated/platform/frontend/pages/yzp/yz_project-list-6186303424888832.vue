@@ -167,7 +167,7 @@ openChildDetailPopup(id){this.childDetailPopupId=id||'';this.childDetailPopupKey
 closeChildDetailPopup(){this.childDetailPopupVisible=false;this.childDetailPopupId='';this.$refs.child_detail_popup?.close();},
 onChildDetailPopupChange(e){if(!e.show){this.childDetailPopupVisible=false;this.childDetailPopupId='';}},
 handleChildDetailChange(change){this.handleDetailChange(change);},
-    customerButtonHandler2069009429197623296(){var that=this;uni.showModal({content:"\u60A8\u786E\u5B9A\u8981\u540C\u6B65\u5F53\u524D\u8BBE\u5907\u5168\u90E8\u9879\u76EE\u8FD0\u884C\u65F6\u5417\uFF1F",success(modal){if(modal.confirm){yzp.request({url:"/admin/custom/index/sync_runtime_all_projects?parentId="+that.parent_id,sendSessionId:true,method:'POST',success(res){if(res.code==200)that.notifyMenuMutation();yzp.customButtonHandler(res,that,false,'list');}});}}});},
+    customerButtonHandler2069009429197623296(){const that=this,current=this.captureListActionContext();if(!current())return;const parentId=this.parent_id;uni.showModal({content:"\u60A8\u786E\u5B9A\u8981\u540C\u6B65\u5F53\u524D\u8BBE\u5907\u5168\u90E8\u9879\u76EE\u8FD0\u884C\u65F6\u5417\uFF1F",success(modal){if(modal.confirm&&current()){yzp.request({url:"/admin/custom/index/sync_runtime_all_projects?parentId="+parentId,sendSessionId:true,method:'POST',isCurrent:current,success(res){if(!current())return;if(res.code==200)that.notifyMenuMutation();yzp.customButtonHandler(res,that,false,'list',current);}});}}});},
     
     
     // 刷新权限快照后递增版本，触发按钮显示重新计算。

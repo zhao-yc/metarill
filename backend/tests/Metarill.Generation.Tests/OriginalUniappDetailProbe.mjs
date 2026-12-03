@@ -20,9 +20,9 @@ const pageId='2200000000000100020',id='9007199254740993',plain=value=>JSON.parse
 const element=(tag,text='')=>({tag,text,props:{},style:{},addEventListener(){},removeEventListener(){},setAttribute(){},removeAttribute(){},parent:null,children:[]})
 /** 真实Vue3挂载原模板，网络与表单结果通过组件公开协议控制，不宣称浏览器或后端已验收。 */
 function fixture(loadOptions={id,parent_id:'9007199254742000'}){
- const requests=[],modals=[],navigations=[],events=[],storage={loginStateId:'当前会话',sysParams:{yzProjectId:'2200000000000100000'}};let valid=true,permission=true,validations=0,backs=0,childRefreshes=0
+ const requests=[],modals=[],navigations=[],events=[],buttonReceipts=[],linkedActions=[],storage={loginStateId:'当前会话',sysParams:{yzProjectId:'2200000000000100000'}};let valid=true,permission=true,validations=0,backs=0,childRefreshes=0
  const uni={getStorageSync:key=>storage[key],setStorageSync:(key,value)=>storage[key]=value,$on(){},$off(){},$emit:(...args)=>events.push(args),navigateTo:options=>navigations.push(options),showModal:options=>modals.push(options),showToast(){},showActionSheet:options=>modals.push(options),navigateBack(){backs++}}
- const yzp={back(){backs++},refreshCurrentPermissions:done=>done(),hasPagePermission:()=>permission,isColumnVisible:()=>true,isButtonVisible:()=>permission,relationArray:value=>value==null||value===''?[]:typeof value==='string'?JSON.parse(value):value,request:options=>{requests.push(options);return{abort(){}}},uploadSelectedFiles(e,options,done){done([{url:'测试上传结果'}])},customButtonHandler(){}}
+ const yzp={back(){backs++},refreshCurrentPermissions:done=>done(),hasPagePermission:()=>permission,isColumnVisible:()=>true,isButtonVisible:()=>permission,relationArray:value=>value==null||value===''?[]:typeof value==='string'?JSON.parse(value):value,request:options=>{requests.push(options);return{abort(){}}},uploadSelectedFiles(e,options,done){done([{url:'测试上传结果'}])},customButtonHandler(...args){buttonReceipts.push(args)}}
  const utils={isBlank:value=>value===null||value===undefined||value===''}
  if(visibleRuleSource){
   const evaluate=new Function('utils',visibleRuleSource.replace(/^import .*$/m,'').replace(/^export\s*\{[\s\S]*?\}\s*$/m,'')+';return evaluateRule')(utils)
@@ -37,7 +37,8 @@ function fixture(loadOptions={id,parent_id:'9007199254742000'}){
   linked.YzpButtonInputDialog={...new Function('yzp',original)(yzp),render(){return h('button-input-dialog')}}
  }
  const script=descriptor.script.content.replace(/^import[^\n]*\n/gm,'').replace('export default','return')
- const options=new Function('utils','yzp','project','uni','getApp','createDetailLayoutMixin','createMultiSelectFieldMixin',...Object.keys(linked),script)(utils,yzp,{},uni,()=>({globalData:{readOnly:false}}),createDetailLayoutMixin,createMultiSelectFieldMixin,...Object.values(linked))
+ const project={customerButtonHandler904:entity=>linkedActions.push(entity)}
+ const options=new Function('utils','yzp','project','uni','getApp','createDetailLayoutMixin','createMultiSelectFieldMixin',...Object.keys(linked),script)(utils,yzp,project,uni,()=>({globalData:{readOnly:false}}),createDetailLayoutMixin,createMultiSelectFieldMixin,...Object.values(linked))
  options.render=compile(descriptor.template.content)
  const renderer=createRenderer({createElement:tag=>element(tag),createText:text=>element('text',text),createComment:text=>element('comment',text),setElementText(node,text){node.text=text;node.children=[]},setText(node,text){node.text=text},patchProp(node,key,old,value){node.props[key]=value},insert(node,parent,anchor){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);const index=anchor?parent.children.indexOf(anchor):-1;parent.children.splice(index<0?parent.children.length:index,0,node);node.parent=parent},remove(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1)},parentNode:node=>node.parent,nextSibling:node=>node.parent?.children[node.parent.children.indexOf(node)+1]||null})
  const Stub={render(){return h('view',{},this.$slots.default?.())}}
@@ -50,7 +51,7 @@ function fixture(loadOptions={id,parent_id:'9007199254742000'}){
  const loads=()=>requests.filter(request=>request.url.includes('/detail/'))
  const respond=(request,data)=>{request.success({code:200,data});request.complete?.({})}
  const row={id,name:'原记录',notes:null,amount:0,isEnabled:0,rtf:null,constant:'a',constantShow:'甲',dropdown:'b',dropdownShow:'乙',relationId:null,readOnlyEcho:'服务端只读回显',protectedFiles:null}
- return{state,app,tree,requests,modals,navigations,events,storage,options,row,loads,respond,setValid:value=>valid=value,setPermission:value=>permission=value,setParentReadonly:value=>inputProps.parentReadOnlyCondition=value,validations:()=>validations,backs:()=>backs,childRefreshes:()=>childRefreshes,async loaded(){respond(loads().at(-1),plain(row));await new Promise(resolve=>setTimeout(resolve,310));await nextTick()},async flush(){await nextTick();await Promise.resolve();await nextTick()}}
+ return{state,app,tree,requests,modals,navigations,events,buttonReceipts,linkedActions,storage,options,row,loads,respond,setValid:value=>valid=value,setPermission:value=>permission=value,setParentReadonly:value=>inputProps.parentReadOnlyCondition=value,validations:()=>validations,backs:()=>backs,childRefreshes:()=>childRefreshes,async loaded(){respond(loads().at(-1),plain(row));await new Promise(resolve=>setTimeout(resolve,310));await nextTick()},async flush(){await nextTick();await Promise.resolve();await nextTick()}}
 }
 if(scenario==='json-visibility'){
  const f=fixture({id});try{
@@ -109,6 +110,27 @@ if(!['selection','json-visibility','button-dialog'].includes(scenario)){
  console.log('通过：原校验失败不写/跳到错误分组，确认按钮、整entity动作和权限变化阻断迟到确认')
 }
 {
+ const f=fixture();try {
+  await f.loaded()
+  f.state.customerButtonHandler904()
+  f.navigations.at(-1).success()
+  assert.equal(f.linkedActions[0].id,id)
+  f.state.customerButtonHandler904()
+  const pending=f.navigations.at(-1)
+  f.state.initPage({id:'9007199254740994',parent_id:'9007199254742001'})
+  f.respond(f.loads().at(-1),{...f.row,id:'9007199254740994'})
+  pending.success()
+  assert.equal(f.linkedActions.length,1,'旧导航回执不能把新记录交给原项目回调')
+
+  f.state.getEntity()
+  f.loads().at(-1).success({code:500,msg:'当前记录读取失败'})
+  const error=f.modals.at(-1)
+  f.state.initPage({id,parent_id:'9007199254742000'})
+  error.success({confirm:true})
+  assert.equal(f.backs(),0,'上一条详情的错误确认不能关闭新详情')
+ } finally { f.app.unmount() }
+}
+{
  const f=fixture();try{const first=f.loads()[0];f.options.onLoad.call(f.state,{id:'9007199254740994'});const second=f.loads().at(-1);f.respond(first,{id,name:'旧记录'});assert.notEqual(f.state.entity.name,'旧记录');f.respond(second,{id:'9007199254740994',name:'当前记录'});assert.equal(f.state.entity.name,'当前记录');f.app.unmount();f.respond(second,{id:'9007199254740994',name:'卸载迟到'});assert.equal(f.state.entity.name,'当前记录')
  }finally{if(f.state._alive)f.app.unmount()}
  console.log('通过：原props/页面初始化生命周期中换记录和卸载后的旧详情响应不会回填')
@@ -116,8 +138,26 @@ if(!['selection','json-visibility','button-dialog'].includes(scenario)){
 
 {
  const f=fixture({id:''});try{assert.equal(f.state.originalChildrenReady,false);f.state.page_is_save=false;f.state.entity.name='新建原记录';f.state.customerButtonHandler901();await f.flush();const add=f.requests.find(request=>request.url.includes('/add'));assert(add);assert.strictEqual(add.data,f.state.entity);f.respond(add,{...f.row,id:'9007199254740998',name:'新建保存后'});const action=f.requests.at(-1);assert.equal(action.url,'/admin/sys/config_button/execute');assert.equal(action.data.entityId,'9007199254740998');assert.strictEqual(action.data.entity,f.state.entity);assert.equal(f.state.id,'9007199254740998');assert.equal(f.state.originalChildrenReady,true)
+ f.respond(action,{})
+ const current=f.buttonReceipts.at(-1)[4]
+ assert.equal(current(),true,'先保存后执行的实际回执继承新记录上下文')
+ f.state.initPage({id,parent_id:'9007199254742000'})
+ assert.equal(current(),false)
  }finally{f.app.unmount()}
  console.log('通过：新建先保存再执行动作使用服务端真实ID、原整entity和原validate，不发送空ID动作')
+}
+{
+ const f=fixture();try {
+  await f.loaded()
+  f.state.customerButtonHandler901()
+  await f.flush()
+  const update=f.requests.find(request=>request.url.includes('/update?'))
+  assert(update)
+  f.setPermission(false)
+  f.respond(update,{...f.row,name:'保存完成'})
+  assert.equal(f.state.entity.name,'保存完成')
+  assert.equal(f.requests.some(request=>request.url.endsWith('/config_button/execute')),false,'保存完成前撤权时不能继续请求按钮')
+ } finally { f.app.unmount() }
 }
 }
 if(scenario==='children'){
@@ -163,9 +203,12 @@ if(scenario==='button-dialog'){
   f.respond(retry,{...prepared,previewToken:'v2'});assert.equal(dialog.value,' 甲😀 ')
   dialog.submit();assert.equal(f.requests.at(-1).data.previewToken,'v2');f.respond(f.requests.at(-1),{})
   assert.equal(dialog.request,null)
+  const current=f.buttonReceipts.at(-1)[4]
+  assert.equal(current(),true)
 
   f.state.customerButtonHandler903();const late=f.requests.at(-1)
   f.state.initPage({id:'9007199254740994',parent_id:'9007199254742001'});await f.flush()
+  assert.equal(current(),false,'旧输入按钮的完成回执必须保留原记录范围')
   f.respond(late,prepared);assert.equal(f.state.$refs.buttonInputDialog==null,true)
  }finally{f.app.unmount()}
  console.log('通过：原输入弹窗使用父记录范围、Unicode 长度、失败后预览、迟到响应隔离')

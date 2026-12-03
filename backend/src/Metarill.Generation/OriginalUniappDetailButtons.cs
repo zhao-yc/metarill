@@ -49,7 +49,7 @@ customerButtonHandler{{id}}() {
  this.$refs.buttonInputDialog?.open({buttonId:{{Js(id)}},entityId:this.id,parentId:this.parent_id||undefined},res=>{
   if(!active())return;
   if(res.code===200)this.notifyMenuMutation();
-  yzp.customButtonHandler(res,this,{{(closeAfterAction ? "true" : "false")}},'detail');
+  yzp.customButtonHandler(res,this,{{(closeAfterAction ? "true" : "false")}},'detail',current);
  },{{Js(buttonType)}},active,request=>this.originalRequest(request));
 },
 """);

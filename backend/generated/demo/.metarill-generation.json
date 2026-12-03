@@ -50,11 +50,11 @@
     },
     {
       "path": "frontend/pages/yzp/demo_customer-detail-2200000000000100020.vue",
-      "sha256": "27c48e2b5dde48dbda0811dda82fb97aa889daa8de7635fc8162a3c784c9b524"
+      "sha256": "589913498fb2cf11c1b1d058131584bf55194cabc3f18c80a6b8cc35566cfab0"
     },
     {
       "path": "frontend/pages/yzp/demo_customer-list-2200000000000100020.vue",
-      "sha256": "761bc1374f4b30449c56888f3dd8b9a3362b5f00a0a66f174b4c2468019d2222"
+      "sha256": "33a6b6b8fd0109ab02beea6d282d0373086dc9d98dac0cae564695bf877e02f9"
     },
     {
       "path": "generation-capabilities.json",

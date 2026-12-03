@@ -245,11 +245,12 @@ export default {
             that.markOriginalRecordReady();
             that.initLists();
           } else {
+            const current = that.originalContext(), read = that._detailRead;
             uni.showModal({
               showCancel: false,
               content: res.msg,
               success(modalRes) {
-                  if (modalRes.confirm) uni.navigateBack();
+                  if (modalRes.confirm && current() && read === that._detailRead) uni.navigateBack();
               }
             })
           }
@@ -266,9 +267,10 @@ export default {
       this.$refs.entityForm.validate().then(valid_res => {
         if (!validationCurrent() || this.readOnlyCondition || this.saving) return;
           if (successFunction) {
-            successFunction({ code: 200, data: that.entity });
+            successFunction({ code: 200, data: that.entity }, validationCurrent);
           }
         }).catch(err => {
+          if (!validationCurrent()) return;
           //##detail_layout_validation_error##
           console.log('表单错误信息：', err);
         })
@@ -290,20 +292,25 @@ export default {
           method: 'POST',
 ##save_complete##          success: function (res) {
             if (res.code == 200) {
-              if (!res.data || !originalRecordId(res.data.id) || method === 'update' && originalRecordId(res.data.id) !== that.id) {
+              const savedId = originalRecordId(res.data?.id);
+              if (!savedId || method === 'update' && savedId !== that.id) {
                 that.recordReady = false;
                 uni.showModal({ showCancel: false, content: '保存返回记录与当前页面不一致，请重新读取后确认' });
                 return;
               }
+              const savedCurrent = that.originalContext(savedId);
               that.notifyMenuMutation();
-              that.id = originalRecordId(res.data.id);
+              if (!validationCurrent()) return;
+              that.id = savedId;
               ##save_pending##that.applyOriginalServerForm(res.data);
               that.markOriginalRecordReady();
               ##save_restore##// 新建后先确认真实记录ID，再继续原“先保存再执行”按钮动作。
               if (successFunction) {
-                successFunction(res);
+                successFunction(res, savedCurrent);
               }
+              if (!savedCurrent()) return;
               that.emitDetailChange('save', res.data, method);
+              if (!savedCurrent()) return;
               if (that.is_props) {
                 that.closeDetail();
               } else if (close || (!that.$deviceInfo.is_pc && ##is_auto_back_on_mobile_save##)) {
@@ -320,6 +327,7 @@ export default {
           },
         })
       }).catch(err => {
+        if (!validationCurrent()) return;
         //##detail_layout_validation_error##
         console.log('表单错误信息：', err);
       })
