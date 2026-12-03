@@ -2231,39 +2231,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var crossTable = changesType || display && kind == "List";
         var order = mode == "order";
         var pageOrder = kind == "Page";
-        AddSelectionTargets(f);
-        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
-        f.Get("config_page", 32)["type"] = pageType;
-        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
-        f.Get("config_table", 11)["is_rongyu"] = overlay || display && kind == "MultiCheckBoxDatabase" ? 1 : 0;
-        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "office")));
-        f.Add("config_page", Row(("id", 35L), ("yz_project_id", 1L), ("config_table_id", 12L), ("yz_admin_type_id", 90L)));
-        f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 12L),
-            ("column_name", "id"), ("logical_type", "int64"), ("is_db_not_null", 1)));
-        f.Add("config_column", Row(("id", 66L), ("yz_project_id", 1L), ("config_table_id", 12L),
-            ("column_name", "name"), ("logical_type", "string")));
-        f.Add("config_column", Row(("id", 67L), ("yz_project_id", 1L), ("config_table_id", 12L),
-            ("column_name", "parent_id"), ("logical_type", "int64")));
-        AddSelectionProjection(f, 72, 35, 66);
-        AddSelectionProjection(f, 73, 35, 67);
-        if (crossTable)
-        {
-            f.Add("config_table", Row(("id", 13L), ("yz_project_id", 1L), ("table_name", "country")));
-            f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 13L), ("yz_admin_type_id", 90L)));
-            f.Add("config_column", Row(("id", 68L), ("yz_project_id", 1L), ("config_table_id", 13L),
-                ("column_name", "id"), ("logical_type", "int64"), ("is_db_not_null", 1)));
-            f.Add("config_column", Row(("id", 69L), ("yz_project_id", 1L), ("config_table_id", 13L),
-                ("column_name", "name"), ("logical_type", "string")));
-            AddSelectionProjection(f, 74, 36, 69);
-        }
-        var cascadeDetail = crossTable
-            ? """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"office","parentField":"parent_id"}]}"""
-            : """{"sourceMode":"selfTree","selfTree":{"table":"office","parentField":"parent_id"}}""";
-        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
-            ("column_name", "office_id"), ("logical_type", changesType ? "string" : "int64"),
-            ("column_type", changesType ? "nvarchar" : "bigint"), ("control_kind", "CascadeTree"),
-            ("control_detail", cascadeDetail), ("is_virtual_column", 0), ("is_join_column", 0)));
-        AddSelectionProjection(f, 75, 32, 63);
+        AddCandidateCascadeDictionary(f, pageType, overlay || display && kind == "MultiCheckBoxDatabase" ? 1 : 0, crossTable, changesType);
         if (mode == "form")
         {
             f.Add("config_column", Row(("id", 64L), ("yz_project_id", 1L), ("config_table_id", 10L),
@@ -2357,6 +2325,167 @@ public sealed partial class ConfigurationMaterializedValueTests
                 return true;
             });
         }
+    }
+
+    /// <summary>实际字典页撤掉级联映射时保护仍在用的隐式显示，同批直接开放可承接该名称。</summary>
+    [Theory]
+    [InlineData("hide", false)]
+    [InlineData("delete", true)]
+    [InlineData("move", true)]
+    [InlineData("batch", false)]
+    [InlineData("batchSwitch", true)]
+    [InlineData("auxiliary", true)]
+    public async Task List_display_keeps_published_cross_table_mapping(string entry, bool overlay)
+    {
+        using var f = new Fixture();
+        AddCandidateCascadeDictionary(f, pageType: 0, redundant: overlay ? 1 : 0, crossTable: true);
+        f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("type", 0), ("yz_admin_type_id", 90L)));
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["column_name"] = "department_id";
+        source["logical_type"] = "int64";
+        source["column_type"] = "bigint";
+        source["control_detail"] = Detail("name");
+        string Detail(string name) => JsonSerializer.Serialize(new { tableId = "11", pageId = "32", nameField = name });
+        var bindingTable = overlay ? "config_page_column" : "config_column";
+        var bindingId = overlay ? 40L : 20L;
+        var displayName = entry == "auxiliary" ? "country_name" : "office_name";
+        if (entry == "auxiliary")
+        {
+            f.Add("config_column", Row(("id", 83L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", "country_id"), ("logical_type", "int64"), ("control_kind", "List"),
+                ("link_config_table_id", 13L), ("control_detail", """{"tableId":"13","pageId":"36"}""")));
+            AddSelectionProjection(f, 84, 32, 83);
+        }
+        await SaveDisplay(displayName);
+
+        if (entry == "batchSwitch")
+        {
+            f.Add("config_column", Row(("id", 81L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", "office_name"), ("logical_type", "string"), ("column_type", "nvarchar")));
+            f.Add("config_page_column", Row(("id", 82L), ("yz_project_id", 1L), ("config_page_id", 32L),
+                ("config_column_id", 81L), ("is_in_grid", 0), ("is_in_edit", 0)));
+        }
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var revision = (await workbench.PageFieldsAsync("32")).Revision;
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var configPage = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6218035521716224").Id;
+
+        if (entry == "batchSwitch")
+        {
+            await ChangeProjection(revision);
+            Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 75), "is_in_grid"));
+            Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page_column", 82), "is_in_grid"));
+            Assert.Equal(Detail("office_name"), SqlRowStore.Text(f.Get(bindingTable, bindingId), "control_detail"));
+            return;
+        }
+        if (entry == "auxiliary")
+        {
+            await ChangeProjection(revision);
+            Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 75), "is_in_grid"));
+            var remainingRevision = (await workbench.PageFieldsAsync("32")).Revision;
+            var lastProjection = JsonSerializer.SerializeToElement(new[] { new { id = "84", isInGrid = 0 } });
+            var beforeAuxiliary = f.Snapshot();
+            var missing = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+                workbench.SavePageFieldsAsync(lastProjection, remainingRevision));
+            Assert.Contains("显示字段 country_name", missing.Message);
+            Assert.Equal(beforeAuxiliary, f.Snapshot());
+            return;
+        }
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => ChangeProjection(revision));
+        Assert.Contains("显示字段 office_name", error.Message);
+        Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 department_id", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        await SaveDisplay("name");
+        await ChangeProjection(revision);
+        var changed = f.Get("config_page_column", 75);
+        if (entry == "delete") Assert.NotNull(changed["delete_no"]);
+        else if (entry == "move") Assert.Equal(37L, SqlRowStore.Id(changed, "config_page_id"));
+        else Assert.Equal(0L, SqlRowStore.Id(changed, "is_in_grid"));
+
+        Task<bool> SaveDisplay(string name) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = Row(("control_detail", Detail(name)));
+            Assert.Equal(1, await f.Store.UpdateAsync(bindingTable, bindingId, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(bindingTable, bindingId, patch));
+            return true;
+        });
+
+        async Task ChangeProjection(string version)
+        {
+            if (entry is "batch" or "batchSwitch")
+            {
+                var patch = JsonSerializer.SerializeToElement(new[]
+                {
+                    new { id = "75", isInGrid = 0 },
+                    new { id = entry == "batchSwitch" ? "82" : "70", isInGrid = 1 }
+                });
+                await workbench.SavePageFieldsAsync(patch, version);
+                return;
+            }
+            var operation = entry == "delete" ? RecordMutationOperation.Delete : RecordMutationOperation.Update;
+            await f.Session.InTransactionAsync(async () =>
+            {
+                var original = f.Get("config_page_column", 75);
+                var patch = entry switch
+                {
+                    "delete" => Row(("delete_no", DateTime.UtcNow)),
+                    "move" => Row(("config_page_id", 37L)),
+                    _ => Row(("is_in_grid", 0), ("is_in_edit", 0))
+                };
+                var next = new Dictionary<string, object?>(original);
+                foreach (var (field, value) in patch) next[field] = value;
+                await guard.BeforeWriteAsync(new(configPage, "config_page_column", operation, 75,
+                    f.Authorization.RequireAdministrator(), original, next, patch.Keys.ToHashSet(StringComparer.Ordinal),
+                    f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 75, patch));
+                return true;
+            });
+        }
+    }
+
+    /// <summary>给候选页登记可发布的自树或跨表级联与真实页面字段。</summary>
+    private static void AddCandidateCascadeDictionary(Fixture f, int pageType, int redundant, bool crossTable, bool textKey = false)
+    {
+        AddSelectionTargets(f);
+        f.Get("config_page", 33)["delete_no"] = DateTime.UtcNow;
+        f.Get("config_page", 32)["type"] = pageType;
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        f.Get("config_table", 11)["is_rongyu"] = redundant;
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "office")));
+        f.Add("config_page", Row(("id", 35L), ("yz_project_id", 1L), ("config_table_id", 12L), ("yz_admin_type_id", 90L)));
+        f.Add("config_column", Row(("id", 65L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "id"), ("logical_type", "int64"), ("is_db_not_null", 1)));
+        f.Add("config_column", Row(("id", 66L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "name"), ("logical_type", "string")));
+        f.Add("config_column", Row(("id", 67L), ("yz_project_id", 1L), ("config_table_id", 12L),
+            ("column_name", "parent_id"), ("logical_type", "int64")));
+        AddSelectionProjection(f, 72, 35, 66);
+        AddSelectionProjection(f, 73, 35, 67);
+        if (crossTable)
+        {
+            f.Add("config_table", Row(("id", 13L), ("yz_project_id", 1L), ("table_name", "country")));
+            f.Add("config_page", Row(("id", 36L), ("yz_project_id", 1L), ("config_table_id", 13L), ("yz_admin_type_id", 90L)));
+            f.Add("config_column", Row(("id", 68L), ("yz_project_id", 1L), ("config_table_id", 13L),
+                ("column_name", "id"), ("logical_type", "int64"), ("is_db_not_null", 1)));
+            f.Add("config_column", Row(("id", 69L), ("yz_project_id", 1L), ("config_table_id", 13L),
+                ("column_name", "name"), ("logical_type", "string")));
+            AddSelectionProjection(f, 74, 36, 69);
+        }
+        var cascadeDetail = crossTable
+            ? """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"office","parentField":"parent_id"}]}"""
+            : """{"sourceMode":"selfTree","selfTree":{"table":"office","parentField":"parent_id"}}""";
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "office_id"), ("logical_type", textKey ? "string" : "int64"),
+            ("column_type", textKey ? "nvarchar" : "bigint"), ("control_kind", "CascadeTree"),
+            ("control_detail", cascadeDetail), ("is_virtual_column", 0), ("is_join_column", 0)));
+        AddSelectionProjection(f, 75, 32, 63);
     }
 
     /// <summary>改型后按实际目标与继承结果复核附加条件，保留边界内的字段修改。</summary>

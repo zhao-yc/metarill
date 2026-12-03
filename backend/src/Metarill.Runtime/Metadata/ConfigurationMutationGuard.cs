@@ -269,6 +269,9 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             await ConfigurationFieldVisibilityRules.RequireUnusedMappingAsync(store, project, pageId, columnId,
                 validation.RecordId, replacement, token);
             await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, project, pageId, columnId, token);
+            await ConfigurationListRules.RequireRetainedCrossTablePageDisplayAsync(store, project, pageId,
+                new HashSet<long> { columnId },
+                willBeVisible && pageId == nextPageId ? new HashSet<long> { nextColumnId } : null, token);
         }
         if (willBeVisible)
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, project, nextPageId,

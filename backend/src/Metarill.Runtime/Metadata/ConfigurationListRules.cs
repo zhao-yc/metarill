@@ -117,15 +117,75 @@ internal static class ConfigurationListRules
 
     /// <summary>保护显式发布到实际目标页的下拉显示字段，同表其他页可以独立调整。</summary>
     internal static Task RequireUnusedPageDisplayAsync(SqlRowStore store, long project, long pageId, long tableId,
-        string columnName, CancellationToken token)
+        string columnName, CancellationToken token) =>
+        RequireAvailablePageDisplayAsync(store, project, pageId, tableId, [columnName], token);
+
+    /// <summary>核对实际页面的前后投影，避免撤掉最后一个能够开放级联自动显示字段的映射。</summary>
+    internal static async Task RequireRetainedCrossTablePageDisplayAsync(SqlRowStore store, long project, long pageId,
+        IReadOnlySet<long> hiding, IReadOnlySet<long>? publishing, CancellationToken token)
+    {
+        if (hiding.Count == 0) return;
+        var pageScope = new Dictionary<string, object?> { ["id"] = pageId, ["yz_project_id"] = project };
+        var page = (await store.ReadForUpdateAsync("config_page", pageScope, token)).SingleOrDefault();
+        if (page is null) return;
+        var tableId = SqlRowStore.Id(page, "config_table_id");
+        pageScope["id"] = tableId;
+        var tableRow = (await store.ReadForUpdateAsync("config_table", pageScope, token)).SingleOrDefault();
+        if (tableRow is null) return;
+        var table = MetadataRepository.DecodeRow<TableMetadata>(tableRow);
+        if (table is not { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 }) return;
+        var declared = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+            { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+        var cascades = declared.Where(column => column.ControlKind == "CascadeTree" && column.IsVirtualColumn == 0 &&
+                column.LogicalType is ("string" or "int64") &&
+                column.Extra.GetValueOrDefault("isJoinColumn").ValueKind != JsonValueKind.True &&
+                column.Extra.GetValueOrDefault("isJoinColumn").ToString() != "1")
+            .Select(column => (column.Id, Levels: CrossTableStorageColumns.DictionaryLevels(column)))
+            .Where(item => item.Levels.Count > 0).ToArray();
+        if (cascades.Length == 0) return;
+        var columns = ConfigurationPageQueryRules.QueryableColumns(table, declared)
+            .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
+        var allLevels = cascades.SelectMany(item => item.Levels).DistinctBy(level => level.Prefix).ToArray();
+        var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var level in allLevels)
+        {
+            var name = level.Prefix + "_name";
+            if (!columns.ContainsKey(name) || !columns.TryGetValue(level.Prefix + "_id", out var auxiliary) ||
+                auxiliary.ControlKind != "List" || !CrossTableStorageColumns.IsScalarAuxiliary(auxiliary)) continue;
+            Definition? definition;
+            try { definition = ReadDefinition(auxiliary, null); }
+            catch (BusinessRuleException) { continue; }
+            // 级联辅助下拉的原显示按显式别名优先级决定，仍可单独开放其级联名称。
+            if (definition is not null && (definition.NameField is "id" or "name" ||
+                !columns.ContainsKey(level.Prefix + "_" + definition.NameField)))
+                aliases.TryAdd(auxiliary.Id, name);
+        }
+        var before = (await store.ReadForUpdateAsync("config_page_column",
+            new Dictionary<string, object?> { ["config_page_id"] = pageId, ["yz_project_id"] = project }, token))
+            .Where(mapping => ConfigurationSelectionRules.PublishesDisplay(mapping))
+            .Select(mapping => SqlRowStore.Text(mapping, "config_column_id")).ToHashSet(StringComparer.Ordinal);
+        var after = new HashSet<string>(before, StringComparer.Ordinal);
+        after.ExceptWith(hiding.Select(id => id.ToString(CultureInfo.InvariantCulture)));
+        if (publishing is not null) after.UnionWith(publishing.Select(id => id.ToString(CultureInfo.InvariantCulture)));
+        var lost = PublishedManaged(before).Except(PublishedManaged(after), StringComparer.Ordinal)
+            .Where(field => !after.Contains(columns[field].Id)).ToArray();
+        if (lost.Length > 0) await RequireAvailablePageDisplayAsync(store, project, pageId, tableId, lost, token);
+
+        IEnumerable<string> PublishedManaged(IReadOnlySet<string> visible) => cascades.Where(item => visible.Contains(item.Id))
+            .SelectMany(item => item.Levels).SelectMany(level => new[] { level.Prefix + "_id", level.Prefix + "_name" })
+            .Where(columns.ContainsKey).Concat(aliases.Where(alias => visible.Contains(alias.Key)).Select(alias => alias.Value));
+    }
+
+    private static Task RequireAvailablePageDisplayAsync(SqlRowStore store, long project, long pageId, long tableId,
+        IReadOnlyCollection<string> names, CancellationToken token)
     {
         var pageKey = pageId.ToString(CultureInfo.InvariantCulture);
         var tableKey = tableId.ToString(CultureInfo.InvariantCulture);
         return RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
-            if (definition.PageId != pageKey || definition.NameField != columnName) return null;
+            if (definition.PageId != pageKey || !names.Contains(definition.NameField)) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
-            return target.Id == tableKey ? $"下拉目标页面的显示字段 {columnName}" : null;
+            return target.Id == tableKey ? $"下拉目标页面的显示字段 {definition.NameField}" : null;
         }, token);
     }
 
