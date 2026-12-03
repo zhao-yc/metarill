@@ -10,7 +10,7 @@ namespace Metarill.Data.Tests;
 
 public sealed class CascadeMultiLabelReadTests
 {
-    /// <summary>项目内业务读取与缓存沿全局字典的实际树路径，项目型字典的键在相同项目内续接。</summary>
+    /// <summary>业务读取与缓存沿实际树路径，带行项目的来源和项目型字典均验证同一项目。</summary>
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
@@ -20,7 +20,11 @@ public sealed class CascadeMultiLabelReadTests
     [InlineData(true, false, false, true)]
     [InlineData(false, true, true, true)]
     [InlineData(true, true, true, true)]
-    public void Ordinary_join_reads_and_refreshes_a_published_global_tree(bool projectScoped, bool alternate, bool account, bool globalSource = false)
+    [InlineData(true, false, false, true, true)]
+    [InlineData(true, false, true, true, true)]
+    [InlineData(true, true, true, true, true)]
+    public void Ordinary_join_reads_and_refreshes_a_published_global_tree(bool projectScoped, bool alternate, bool account,
+        bool globalSource = false, bool localTree = false)
     {
         var keyType = alternate ? "string" : "int64";
         var catalog = DerivedMultipleCacheTests.Catalog(keyType, keyType);
@@ -28,7 +32,7 @@ public sealed class CascadeMultiLabelReadTests
         source.IsRongyu = 0;
         var tree = catalog.ConfigTables.Single(table => table.Id == "tree");
         tree.IsRongyu = 1;
-        tree.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        if (!localTree) tree.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
         tree.YzProjectId = catalog.YzProjectId;
         catalog.ConfigColumns.Single(column => column.Id == "tree_name").Extra.Clear();
         catalog.ConfigColumns.RemoveAll(column => column.Id is "choices" or "choice_names" || !projectScoped && column.Id == "tree_project");
@@ -100,6 +104,19 @@ public sealed class CascadeMultiLabelReadTests
             Assert.Throws<NotSupportedException>(() => NonRedundantReads.Compile(catalog, source.Id, ["leaf_status"], []));
             source.IsRongyu = 1;
             catalog.ConfigColumns.Add(rowProject);
+            if (localTree)
+            {
+                // 联接字段也要求来源物理项目列参与反查，项目变更时旧副本会随之重算。
+                Assert.Contains("b.`yz_project_id`", current.From);
+                Assert.Contains("yz_project_id", refresh.SourceDependencies);
+                var treeProject = catalog.ConfigColumns.Single(column => column.Id == "tree_project");
+                treeProject.IsVirtualColumn = 1;
+                Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[source.Id].Error);
+                source.IsRongyu = 0;
+                Assert.Throws<NotSupportedException>(() => NonRedundantReads.Compile(catalog, source.Id, ["leaf_status"], []));
+                source.IsRongyu = 1;
+                treeProject.IsVirtualColumn = 0;
+            }
         }
         if (account)
         {

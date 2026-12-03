@@ -38,11 +38,14 @@ public static partial class MySqlNonRedundantReadCompiler
         var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);
         if(!IsPhysicalTreeKey(source,sourceStorage,foreign))return false;
         var proof=SelfTreeLabel(catalog,foreign);
-        if(!GlobalCrossTableTarget.Declared(proof.Target))return false;
-        if(proof.GlobalProjectScope&&!HasPhysicalTreeProject(sourceStorage,source))
+        var targetGlobal=GlobalCrossTableTarget.Declared(proof.Target);
+        var targetStorage=MetadataStoragePolicy.ForTable(catalog,proof.Target);
+        if((proof.GlobalProjectScope||!targetGlobal)&&!HasPhysicalTreeProject(sourceStorage,source))
             throw new NotSupportedException("限定项目的树需要来源表保留真实行项目归属。");
+        if(!targetGlobal&&!HasPhysicalTreeProject(targetStorage,proof.Target))
+            throw new NotSupportedException("项目内自树需要节点表保留真实项目归属。");
         var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==proof.Target.Id&&column.ColumnName==path[1]);
-        return terminal is not null&&IsOrdinaryTreeScalar(MetadataStoragePolicy.ForTable(catalog,proof.Target),proof.Target,terminal,value);
+        return terminal is not null&&IsOrdinaryTreeScalar(targetStorage,proof.Target,terminal,value);
     }
 
     /// <summary>预检联接的字段和行归属。实际来源页绑定及中间字段可见性由联接时再次证明。</summary>
@@ -285,8 +288,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 throw new NotSupportedException("自树名称的已声明来源路径与原控件不符。");
             var global=GlobalCrossTableTarget.Declared(proof.Target);
             var projectScoped=!global||proof.GlobalProjectScope;
-            // 全局字典仍属于已发布目录，实时读取和回填都用该目录证明项目身份。
-            if(global&&(joinedLeaf||keyOnly))scopedGlobalCrossTarget=true;
+            // 全局联接沿已发布目录绑定项目身份，适用于直接联接项目内私有树。
+            if((global||globalTreeJoin&&projectScoped)&&(joinedLeaf||keyOnly))scopedGlobalCrossTarget=true;
             // 全局业务行只有在实际属于当前项目时，才可解读该项目的私有树节点。
             var sourceProjectScope="";
             if((proof.GlobalProjectScope||globalTreeJoin&&projectScoped)&&GlobalCrossTableTarget.Declared(table))
