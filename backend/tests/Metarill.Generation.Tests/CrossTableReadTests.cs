@@ -115,27 +115,24 @@ public sealed class CrossTablePackageTests
     [InlineData("global-project",false)]
     [InlineData("global",true)]
     [InlineData("global-project",true)]
-    public async Task Root_join_reloads_published_cross_table_keys_from_generated_catalog(string scope,bool shared)
+    [InlineData("local",false,true)]
+    [InlineData("global",false,true)]
+    [InlineData("global-project",true,true)]
+    public async Task Root_join_reloads_published_cross_table_keys_from_generated_catalog(string scope,bool shared,bool globalSource=false)
     {
         const string projectNamespace = "Example.RootCrossJoin";
         var prefix = shared ? SharedCrossFreshCatalogTests.Prefix : "root_cross";
-        var catalog = shared ? SharedCrossFreshCatalogTests.Catalog("plain") : CrossTableReadTests.Catalog(prefix);
+        var catalog = shared
+            ? globalSource ? SharedCrossTableGenerationTests.Catalog(prefix,"string","string") : SharedCrossFreshCatalogTests.Catalog("plain")
+            : CrossTableReadTests.Catalog(prefix);
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = 0;
         catalog.ConfigPages.Single(page => page.Id == "201").IsExport = 1;
         if(!catalog.ConfigColumns.Any(column=>column.ConfigTableId=="2"&&column.ColumnName=="country_id"))
             catalog.ConfigColumns.Add(new() { Id = "26", ConfigTableId = "2", ColumnName = "country_id", LogicalType = "string",
                 ColumnLength = "64", LinkConfigTableId = "3" });
-        foreach (var (id, role) in new[] { ("9207", "country"), ("9208", "place") })
-        {
-            catalog.ConfigColumns.Add(new() { Id = id, ConfigTableId = "2", ColumnName = role + "_status", Name = role + "状态",
-                LogicalType = "int32", Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement(role + ".status") } });
-            catalog.ConfigPageColumns.Add(new() { Id = "201" + id, ConfigPageId = "201", ConfigColumnId = id, IsShow = 1,
-                IsEdit = 0, Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
-        }
+        if(!shared&&(globalSource||scope!="local"))RedundantMultiNameCacheTests.Published(catalog);
         if(scope!="local")
         {
-            if(!shared)RedundantMultiNameCacheTests.Published(catalog);
             foreach(var target in catalog.ConfigTables.Where(table=>table.Id is "3" or "5"))
             {
                 target.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
@@ -145,8 +142,22 @@ public sealed class CrossTablePackageTests
                     catalog.ConfigColumns.RemoveAll(column=>column.ConfigTableId==target.Id&&column.ColumnName=="yz_project_id");
                 }
             }
+        }
+        if(globalSource)
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+            // 普通级联已允许发布，本用例新增的只有继续联接字典普通字段。
             new FrontendPackager().Validate(catalog);
         }
+        foreach (var (id, role) in new[] { ("9207", "country"), ("9208", "place") })
+        {
+            catalog.ConfigColumns.Add(new() { Id = id, ConfigTableId = "2", ColumnName = role + "_status", Name = role + "状态",
+                LogicalType = "int32", Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(role + ".status") } });
+            catalog.ConfigPageColumns.Add(new() { Id = "201" + id, ConfigPageId = "201", ConfigColumnId = id, IsShow = 1,
+                IsEdit = 0, Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+        }
+        if(globalSource||scope!="local")new FrontendPackager().Validate(catalog);
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-root-cross-join");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
@@ -163,15 +174,34 @@ public sealed class CrossTablePackageTests
                     Assert.Equal("int32", plan.OutputTypes[output]);
                     plan.RequireScalarLabelOrigin(output);
                 }
-                if(scope!="local")
+                if(globalSource||scope!="local")
                 {
                     var mysql=typeof(NonRedundantReadPlan).GetProperty("MySql",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plan)!;
                     var from=(string)mysql.GetType().GetProperty("From",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!.GetValue(mysql)!;
                     var joins=Regex.Matches(from,$@"LEFT JOIN `{prefix}_(?:country|place)` (?<alias>r[0-9]+) ON (?<scope>.*?)(?= LEFT JOIN|$)");
                     Assert.NotEmpty(joins);
-                    Assert.All(joins,join=>Assert.Equal(scope=="global-project",join.Groups["scope"].Value.Contains(
+                    Assert.All(joins,join=>Assert.Equal(scope!="global",join.Groups["scope"].Value.Contains(
                         join.Groups["alias"].Value+".`yz_project_id`=@project_scope_number",StringComparison.Ordinal)));
+                    if(globalSource)
+                    {
+                        var rootScope=(string)mysql.GetType().GetProperty("Scope",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!.GetValue(mysql)!;
+                        Assert.Contains("b.`yz_project_id`=@project_scope_number",rootScope);
+                    }
                 }
+            }
+            if(globalSource&&scope=="local")
+            {
+                // 同一受支持的联接不能请求字典的凭据，也不能改用其它实体的物理键。
+                var output=catalog.ConfigColumns.Single(column=>column.Id=="9207");
+                output.LogicalType="string";
+                output.Extra["columnFullName"]=JsonSerializer.SerializeToElement("country.name");
+                new FrontendPackager().Validate(catalog);
+                output.Extra["columnFullName"]=JsonSerializer.SerializeToElement("country.secret");
+                Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));
+                output.LogicalType="int32";
+                output.Extra["columnFullName"]=JsonSerializer.SerializeToElement("country.status");
+                catalog.ConfigColumns.Single(column=>column.ConfigTableId=="2"&&column.ColumnName=="country_id").LinkConfigTableId="5";
+                Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }

@@ -832,7 +832,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(!name.Equals(tree.ColumnName[..^3]+"_name",StringComparison.OrdinalIgnoreCase))continue;
                     if(table.IsRongyu!=0&&(table.IsRongyu!=1||alias==rootAlias||
                         !GlobalCrossTableTarget.Declared(table)&&!publishedTreeIntermediatePages.ContainsKey(alias)||
-                        refreshFields is null&&!IsGlobalTreeBusinessRead()))continue;
+                        refreshFields is null&&!IsGlobalBusinessJoinRead()))continue;
                     var definition=Definition(tree);if(Value(definition,"sourceMode")!="selfTree")continue;
                     if(table.IsRongyu!=0)
                     {
@@ -909,7 +909,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 if(InferredSingleDisplay(table,name,alias,column) is {} inferred)
                 {
                     var target=Target(inferred.Foreign);
-                    var projectTreeDisplay=alias==rootAlias&&IsGlobalTreeBusinessRead()&&
+                    var projectTreeDisplay=alias==rootAlias&&IsGlobalBusinessJoinRead()&&
                         IsProjectTreeIntermediateDisplay(catalog,table,inferred.Foreign,target,inferred.Display);
                     var joined=JoinSinglePath(table,alias,inferred.Foreign,target,singleCacheOwner,
                         globalTreeJoin:projectTreeDisplay,treeIntermediate:projectTreeDisplay);
@@ -957,7 +957,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         var current=table;var currentAlias=alias;
                         var declaredRootPath=alias==rootAlias&&table.Id==root.Id&&resolvedPath==publishedPath;
                         var globalTreeJoin=declaredRootPath&&
-                            (refreshFields is not null||IsGlobalTreeBusinessRead())&&IsPublishedGlobalTreeJoin(catalog,table,column);
+                            (refreshFields is not null||IsGlobalBusinessJoinRead())&&IsPublishedGlobalTreeJoin(catalog,table,column);
                         var projectTreeDisplay=false;
                         List<string>? visibility=null;
                         for(var step=0;step<path.Length-1;step++)
@@ -972,7 +972,7 @@ public static partial class MySqlNonRedundantReadCompiler
                             var treeIntermediate=currentAlias==rootAlias&&step==0&&(path.Length==2||declaredRootPath)&&
                                 (!GlobalCrossTableTarget.Declared(root)||globalTreeJoin)&&
                                 (GlobalCrossTableTarget.Declared(target)||target.IsRongyu is (0 or 1)&&declaredRootPath&&
-                                    (refreshFields is not null||IsGlobalTreeBusinessRead())&&
+                                    (refreshFields is not null||IsGlobalBusinessJoinRead())&&
                                     relation.ControlKind is "List" or "SelectPage")&&
                                 (UsesTreeIntermediate(target,path)||projectTreeDisplay);
                             if(refreshFields is not null&&treeIntermediate)
@@ -983,7 +983,7 @@ public static partial class MySqlNonRedundantReadCompiler
                             if(publishedTreeField)
                             {
                                 globalTreeField=RequirePublishedTreeIntermediate(current,currentAlias,relation,globalTreeJoin);
-                                if(!IsOrdinaryTreeScalar(storage[target.Id],target,Column(target,path[^1]),column))
+                                if(!IsOrdinaryJoinedScalar(storage[target.Id],target,Column(target,path[^1]),column))
                                     throw new NotSupportedException("经中间表联接的树字段须为同类型的普通物理标量。");
                             }
                             var joined=JoinSinglePath(current,currentAlias,relation,target,singleCacheOwner,globalTreeJoin||globalTreeField,

@@ -38,6 +38,20 @@ public static partial class MySqlNonRedundantReadCompiler
         private static string CrossValueKey(string owner,string source,bool joinedLabel,CascadeCacheOwner? cacheOwner)
             =>!joinedLabel?owner+":"+source:owner+":"+source+":joined-label:"+cacheOwner?.Alias;
 
+        /// <summary>全局业务页可从本页已绑定的稀疏层级续接同类型物理字段，实际层级键由读取计划再次核对。</summary>
+        private bool IsPublishedGlobalCrossJoin(ColumnMetadata output)
+        {
+            if(output.IsVirtualColumn!=0||!CrossEnabled(output,"isJoinColumn"))return false;
+            var path=Text(output,"columnFullName").Split('.');
+            if(path.Length!=2||path.Any(segment=>!MetadataValidation.IsIdentifier(segment))||
+                JoinForeign(root,path[0]) is not {} key||!key.ColumnName.EndsWith("_id",StringComparison.Ordinal)||
+                !columns[root.Id].Values.Any(control=>crossTables.ContainsKey(control.Id)&&
+                    CrossTableStorageColumns.ContainsPathField(control,key.ColumnName)))return false;
+            var target=Target(key,ownerAlias:rootAlias);
+            return columns[target.Id].TryGetValue(path[1],out var terminal)&&
+                IsOrdinaryJoinedScalar(storage[target.Id],target,terminal,output);
+        }
+
         /// <summary>从末层向根还原整条路径，联接名称保留已证明的物理终点。</summary>
         private (string Sql,string Type) CrossValue(TableMetadata table,string owner,ColumnMetadata source,CrossTableSparseSelection selection,NonRedundantCrossTableScope binding,string name,bool labelPath=false,bool scopeOnly=false,CascadeCacheOwner? cacheOwner=null,bool joinedLabel=false,bool followPublishedKey=false)
         {

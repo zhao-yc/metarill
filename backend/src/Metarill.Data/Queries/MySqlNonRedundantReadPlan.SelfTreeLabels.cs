@@ -46,7 +46,7 @@ public static partial class MySqlNonRedundantReadCompiler
         if(!targetGlobal&&!HasPhysicalTreeProject(targetStorage,proof.Target))
             throw new NotSupportedException("项目内自树需要节点表保留真实项目归属。");
         var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==proof.Target.Id&&column.ColumnName==path[1]);
-        return terminal is not null&&IsOrdinaryTreeScalar(targetStorage,proof.Target,terminal,value);
+        return terminal is not null&&IsOrdinaryJoinedScalar(targetStorage,proof.Target,terminal,value);
     }
 
     /// <summary>预检联接的字段和行归属。实际来源页绑定及中间字段可见性由联接时再次证明。</summary>
@@ -77,7 +77,7 @@ public static partial class MySqlNonRedundantReadCompiler
             return true;
         }
         var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==tree.Target.Id&&column.ColumnName==path[2]);
-        return terminal is not null&&IsOrdinaryTreeScalar(MetadataStoragePolicy.ForTable(catalog,tree.Target),tree.Target,terminal,output);
+        return terminal is not null&&IsOrdinaryJoinedScalar(MetadataStoragePolicy.ForTable(catalog,tree.Target),tree.Target,terminal,output);
     }
 
     /// <summary>同一已证明树联接的原单值名称随实际中间页读取，不能开放其它中间字段。</summary>
@@ -113,8 +113,8 @@ public static partial class MySqlNonRedundantReadCompiler
         storage.PhysicalColumns.Any(column=>column.ColumnName=="yz_project_id"&&column.LogicalType is "int64" or "string"&&
             GlobalPhysicalRelationValue.IsScalar(storage,table,column));
 
-    /// <summary>沿自树联接保持终点的原标量类型，并使用全局关系的物理值边界。</summary>
-    private static bool IsOrdinaryTreeScalar(MetadataStoragePlan storage,TableMetadata table,ColumnMetadata terminal,ColumnMetadata output)=>
+    /// <summary>沿级联联接保持终点的原标量类型，并使用全局关系的物理值边界。</summary>
+    private static bool IsOrdinaryJoinedScalar(MetadataStoragePlan storage,TableMetadata table,ColumnMetadata terminal,ColumnMetadata output)=>
         terminal.LogicalType==output.LogicalType&&!ExactDataManageValues.IsSensitiveField(output.ColumnName)&&
         !(table.TableName=="yz_manager"&&terminal.ColumnName=="salt")&&
         GlobalPhysicalRelationValue.IsScalar(storage,table,terminal);
@@ -214,7 +214,7 @@ public static partial class MySqlNonRedundantReadCompiler
         {
             var global=GlobalCrossTableTarget.Declared(table);
             if(!global&&!publishedTreeIntermediatePages.ContainsKey(alias))return false;
-            if((GlobalCrossTableTarget.Declared(root)&&!provedGlobalSource)||(refreshFields is null&&!IsGlobalTreeBusinessRead())||
+            if((GlobalCrossTableTarget.Declared(root)&&!provedGlobalSource)||(refreshFields is null&&!IsGlobalBusinessJoinRead())||
                 !publishedTreeIntermediatePages.TryGetValue(alias,out var page)||page.ConfigTableId!=table.Id||
                 !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==column.Id&&
                     (field.IsVisibleInGrid()||field.IsVisibleInEdit())))

@@ -1619,7 +1619,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 return true;
             if(rootStorage.Kind(column)!=MetadataFieldStorage.Join)
                 return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,rootStorage,root,column);
-            if(IsGlobalTreeBusinessRead()&&IsPublishedGlobalTreeJoin(catalog,root,column))return true;
+            if(IsGlobalBusinessJoinRead()&&(IsPublishedGlobalCrossJoin(column)||IsPublishedGlobalTreeJoin(catalog,root,column)))return true;
             var segment=Text(column,"columnFullName").Split('.',2)[0];
             var relation=columns[root.Id].GetValueOrDefault(segment+"_id")??columns[root.Id].GetValueOrDefault(segment);
             var sourcePage=relation is null?null:SingleSourcePage(rootAlias,root,relation);
@@ -1627,7 +1627,7 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>普通业务联接不为候选、授权匹配或其它关系的名称终点增加可读字段。</summary>
-        private bool IsGlobalTreeBusinessRead()=>!matching&&!multiLabel&&!GlobalCrossCandidate&&
+        private bool IsGlobalBusinessJoinRead()=>!matching&&!multiLabel&&!GlobalCrossCandidate&&
             !ExactProjectSelectionRows&&candidatePage is null&&SelectedMultiPage is null&&
             CrossNameSourcePage is null&&MultiCandidatePage is null;
 
@@ -1637,7 +1637,7 @@ public static partial class MySqlNonRedundantReadCompiler
             if(InferredSingleDisplay(table,field) is not {} inferred)
                 throw new InvalidOperationException("缺少字段："+field);
             var target=Target(inferred.Foreign);
-            if(IsGlobalTreeBusinessRead()&&IsProjectTreeIntermediateDisplay(catalog,table,inferred.Foreign,target,inferred.Display))return;
+            if(IsGlobalBusinessJoinRead()&&IsProjectTreeIntermediateDisplay(catalog,table,inferred.Foreign,target,inferred.Display))return;
             var sourcePage=SingleSourcePage(rootAlias,table,inferred.Foreign);
             var proof=sourcePage is null?GlobalSingleRelationTarget.Require(catalog,table,inferred.Foreign,target):
                 GlobalSingleRelationTarget.Require(catalog,table,inferred.Foreign,target,sourcePage);
