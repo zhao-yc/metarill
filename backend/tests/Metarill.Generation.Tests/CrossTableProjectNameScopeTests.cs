@@ -88,14 +88,14 @@ public sealed class CrossTableProjectNameScopeTests
             {
                 var type=assembly.GetType(package+".Generated.GeneratedRelationMaintenance",true)!;
                 var published=Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(type.GetProperty("Catalog")!.GetValue(null));
+                var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(published.GetType().GetProperty("Plans",hidden)!.GetValue(published));
+                var plan=plans["2"]!;
+                Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+                var sql=Assert.IsType<string>(read.GetType().GetProperty("From",hidden)!.GetValue(read));
+                Assert.Contains(".`company_name`=@",sql);
                 if(account)
                 {
-                    var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(published.GetType().GetProperty("Plans",hidden)!.GetValue(published));
-                    var plan=plans["2"]!;
-                    Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
-                    var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
-                    var sql=Assert.IsType<string>(read.GetType().GetProperty("From",hidden)!.GetValue(read));
-                    Assert.Contains(".`company_name`",sql);
                     Assert.Contains("b.`store_id`",sql);
                 }
                 else

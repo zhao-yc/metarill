@@ -797,8 +797,9 @@ public static partial class MySqlNonRedundantReadCompiler
                     var joinPage=joinedTree?null:publishedPage;
                     var treeKey=foreign.ControlKind=="CascadeTree"&&IsSelfTreeLabel(foreign,name)?SelfTreeCache.AlternateKey(catalog,target,foreign):null;
                     var crossKey=CrossTableCacheProof.AlternateKey(catalog,target,refresh);
-                    // 固定筛选约束的是级联层本身，即使显示值来自下一级联接，也要在当前层应用。
-                    var fixedScope=CrossTableCacheProof.FixedConditionPage(catalog,target,value,refresh);
+                    // 回填沿用该层实际发布的字典页。名称副本条件使用与传播相同的存储证明，账号条件仍按来源行绑定。
+                    var storedScope=account is null?CrossTableCacheProof.StoredConditionPage(catalog,target,value,refresh):null;
+                    var fixedScope=storedScope??CrossTableCacheProof.FixedConditionPage(catalog,target,value,refresh);
                     if(fixedScope is not null)joinPage=fixedScope;
                     else if((crossKey is not null||crossRootList)&&account is null)
                         joinPage=crossGlobal
@@ -809,7 +810,7 @@ public static partial class MySqlNonRedundantReadCompiler
                         GlobalCrossTableTarget.IsProjectSinglePage(catalog,target,scopedCrossPage,allowListPage:true);
                     var targetAlias=Join(alias,foreign,target,id.Sql,id.Type,crossGlobal||joinPage is not null,cachePage:joinPage,account:account,
                         scopedCacheLink:crossRootList||fixedScope is not null,targetKey:treeKey?.ColumnName??crossKey?.ColumnName,
-                        reverseAlternate:crossKey is not null,projectScopedCross:projectScopedCross);
+                        reverseAlternate:crossKey is not null,projectScopedCross:projectScopedCross,allowStoredConditionCaches:storedScope is not null);
                     CascadeCacheOwner? nameOwner=null;
                     // 旧项目内纯物理联接定义可以没有目标页，仍沿原项目及物理终点校验。
                     if((joinedCross||joinedTree)&&(crossGlobal||catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id)))
@@ -1186,7 +1187,7 @@ public static partial class MySqlNonRedundantReadCompiler
         }
 
         /// <summary>同一路径复用别名，不同角色到同表和自关联分别命名。</summary>
-        private string Join(string ownerAlias,ColumnMetadata relation,TableMetadata target,string source,string sourceType,bool validatedCrossGlobal=false,bool ordinaryRelation=false,PageMetadata? cachePage=null,AccountScopedCrossCache? account=null,bool scopedCacheLink=false,string? targetKey=null,bool reverseAlternate=false,bool projectScopedCross=false,bool publishedTreeIntermediate=false)
+        private string Join(string ownerAlias,ColumnMetadata relation,TableMetadata target,string source,string sourceType,bool validatedCrossGlobal=false,bool ordinaryRelation=false,PageMetadata? cachePage=null,AccountScopedCrossCache? account=null,bool scopedCacheLink=false,string? targetKey=null,bool reverseAlternate=false,bool projectScopedCross=false,bool publishedTreeIntermediate=false,bool allowStoredConditionCaches=false)
         {
             // 逻辑层位可能引用唯一业务键，按已发布的实际列继续联接。
             var publishedKey=publishedJoinKeys.GetValueOrDefault(source);
@@ -1272,7 +1273,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 Scope(target,existing,projectScoped:!global||scopedProject);
                 if(publishedPage is not null&&!scopedSingle&&accountParent is null)
                     _=PublishedCondition(target,existing,publishedPage,allowAccount:scopedAccount,projectParent:projectParent,
-                        storedProject:scopedProject);
+                        storedProject:scopedProject,allowStoredConditionCaches:allowStoredConditionCaches);
                 if(account is not null)_=AccountCacheScope(account,target,existing,ownerAlias,render:false);
                 aggregateFields[existing].Add(output);
                 Touch(existing,targetKey??"id");return existing;
@@ -1292,7 +1293,8 @@ public static partial class MySqlNonRedundantReadCompiler
             var scope=publishedPage is null?Scope(target,alias,projectScoped:!global||scopedProject):
                 PublishedScope(target,alias,publishedPage,alias,allowAccount:scopedAccount,projectParent:projectParent,
                     scopedSingle:scopedSingle,scopedCrossTable:scopedCrossTable,accountParent:accountParent,
-                    sourceParent:accountParent?.Logical==true?sourceParent:null,explicitProject:scopedProject);
+                    sourceParent:accountParent?.Logical==true?sourceParent:null,explicitProject:scopedProject,
+                    allowStoredConditionCaches:allowStoredConditionCaches);
             if(crossNameTargetPage is not null)
                 crossNameSourcePages[alias]=crossNameTargetPage;
             if(accountParent is {Logical:false})
@@ -1355,9 +1357,9 @@ public static partial class MySqlNonRedundantReadCompiler
                     PublishedSingleCondition(table,alias,page,parentField:accountParent?.Target,additionalScopes:accountParent?.AdditionalTargets);
                 return scope.Length==0?logical:logical.Length==0?scope:scope+" AND "+logical;
             }
-            // 多值字典已发布的物理名称副本只用于常量筛选，账号仍绑定真实归属列。
-            var storedMultiConditions=table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)&&(multiLabel||allowStoredConditionCaches);
-            var condition=PublishedCondition(table,alias,page,allowAccount,projectParent,publishedProject,storedMultiConditions);
+            // 显式允许的已发布名称副本只用于常量筛选，账号仍绑定真实归属列。
+            var storedConditions=table.IsRongyu==1&&(allowStoredConditionCaches||multiLabel&&GlobalCrossTableTarget.Declared(table));
+            var condition=PublishedCondition(table,alias,page,allowAccount,projectParent,publishedProject,storedConditions);
             if(condition is null)return scope;
             if((accountPhysicalCandidate||explicitProject||(explicitProjectCandidate||bindTreeCacheOwner)&&sourceCandidate)&&
                 table.Id==root.Id&&alias==rootAlias&&cascadeCacheOwner is {} owner&&condition.Variables.Count>0)
@@ -1366,7 +1368,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 var exactMulti=multiLabel&&!storedMultiParentCandidate&&table.IsRongyu==1&&GlobalCrossTableTarget.DeclaresExactPage(table,page);
                 var proof=publishedProject?AccountScopedCrossCache.CompileGlobalMulti(catalog,owner.Table,table,page,separateExactScope:exactMulti):
                     AccountScopedCrossCache.Compile(catalog,owner.Table,table,page,owner.GlobalTreeSource,
-                        globalSingleSource:owner.GlobalSingleSource,separateExactScope:exactMulti,allowStoredPageCaches:storedMultiConditions);
+                        globalSingleSource:owner.GlobalSingleSource,separateExactScope:exactMulti,allowStoredPageCaches:storedConditions);
                 cascadeCacheOwnerFields.UnionWith(proof.Ownership.Select(binding=>binding.Source.ColumnName));
                 var owned=AccountCacheScope(proof,table,alias,owner.Alias,render:true,owner.Table,"mt_global_scope_"+parameterKey);
                 return scope.Length==0?owned:scope+" AND "+owned;

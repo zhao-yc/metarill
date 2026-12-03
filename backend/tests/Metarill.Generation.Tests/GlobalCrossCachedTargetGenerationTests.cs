@@ -412,13 +412,14 @@ public sealed class GlobalCrossCachedTargetGenerationTests
             var service=assembly.GetType(application+".Generated.Services.CrossConsumerService",true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+            var projectPredicate=projectType=="string"?".`yz_project_id`=@project_scope_text":".`yz_project_id`=@project_scope_number";
             if(mode==0)
             {
                 var read=Assert.IsType<NonRedundantReadPlan>(service.GetField("ReadPlan30",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
                 var mysql=Assert.IsType<MySqlNonRedundantReadPlan>(typeof(NonRedundantReadPlan).GetProperty("MySql",hidden)!.GetValue(read));
                 var sql=Assert.IsType<string>(mysql.GetType().GetProperty("From",hidden)!.GetValue(mysql));
                 Assert.Contains(".`lookup_name` LIKE",sql);
-                if(projectType is not null)Assert.Contains(".`yz_project_id`=@project_scope_number",CrossJoin(sql));
+                if(projectType is not null)Assert.Contains(projectPredicate,CrossJoin(sql));
             }
             else
             {
@@ -434,11 +435,18 @@ public sealed class GlobalCrossCachedTargetGenerationTests
                     var from=Assert.IsType<string>(read.GetType().GetProperty("From",hidden)!.GetValue(read));
                     Assert.Contains(".`lookup_name` LIKE",from);
                     Assert.Contains("b.`store_id`",from);
-                    if(projectType is not null)Assert.Contains(".`yz_project_id`=@project_scope_number",CrossJoin(from));
+                    if(projectType is not null)Assert.Contains(projectPredicate,CrossJoin(from));
                     Assert.Contains(cache,maintenance.MixedSourceColumns["cross_consumer"]);
                 }
                 else
                 {
+                    var plans=Assert.IsAssignableFrom<System.Collections.IDictionary>(maintenance.GetType().GetProperty("Plans",hidden)!.GetValue(maintenance));
+                    var plan=plans["3"]!;
+                    Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                    var read=plan.GetType().GetProperty("Read")!.GetValue(plan)!;
+                    var from=Assert.IsType<string>(read.GetType().GetProperty("From",hidden)!.GetValue(read));
+                    Assert.Contains(".`lookup_name` LIKE",CrossJoin(from));
+                    if(projectType is not null)Assert.Contains(projectPredicate,CrossJoin(from));
                     var propagation=maintenance.GetType().GetProperty("Propagation",hidden)!.GetValue(maintenance)!;
                     var values=Assert.IsAssignableFrom<System.Collections.IEnumerable>(propagation.GetType().GetProperty("Bindings",hidden)!.GetValue(propagation));
                     var binding=Assert.Single(values.Cast<object>(),item=>item.GetType().GetProperty("Cache")!.GetValue(item) as string==cache);
