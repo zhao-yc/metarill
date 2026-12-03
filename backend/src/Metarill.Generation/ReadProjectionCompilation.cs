@@ -354,16 +354,18 @@ internal static class ReadProjectionCompilation
         }
 
         /// <summary>原详情按表控件分支，列表才取页级非空覆盖；两种用途不能互相推断。</summary>
-        private string Kind(ColumnModel column) => purpose == ReadProjectionPurpose.Detail ? column.Source.ControlKind : Setting(column, "controlKind", column.Source.ControlKind);
-        /// <summary>控件明细沿用原页级非空覆盖，既不改原字段也不合成未知定义。</summary>
-        private string Detail(ColumnModel column) => Setting(column, "controlDetail", column.Source.ControlDetail);
-        /// <summary>仅在当前页精确字段设置中读取固定键。</summary>
-        private string Setting(ColumnModel column, string key, string fallback)
-        {
-            var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigPageId == page.Source.Id && field.ConfigColumnId == column.Source.Id);
-            var value = settings is null ? "" : OriginalDetailContext.Text(settings.Extra, key);
-            return value.Length == 0 ? fallback : value;
-        }
+        private string Kind(ColumnModel column) =>
+            purpose != ReadProjectionPurpose.Detail && Settings(column) is { } settings &&
+            OriginalDetailContext.Text(settings.Extra, "controlKind") is { Length: > 0 } kind
+                ? kind
+                : column.Source.ControlKind;
+
+        /// <summary>投影记录与原控件共用页级明细，空白覆盖沿用表字段。</summary>
+        private string Detail(ColumnModel column) => OriginalDetailContext.ControlDetail(column, Settings(column), Kind(column));
+
+        /// <summary>仅取当前页的精确字段映射，避免读取其他页面的明细。</summary>
+        private PageColumnMetadata? Settings(ColumnModel column) =>
+            model.Catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigPageId == page.Source.Id && field.ConfigColumnId == column.Source.Id);
 
         /// <summary>原复选只读名称沿用发布列；详情联动的实体依赖逐项接受本页可读校验。</summary>
         private void Checkbox(ColumnModel source, DatabaseCheckboxModel checkbox)

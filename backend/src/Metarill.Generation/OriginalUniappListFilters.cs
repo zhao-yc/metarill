@@ -29,7 +29,7 @@ internal static partial class OriginalUniappListRenderer
         {
             var field = Field(model, page, column); var key = column.JsonName;
             var kind = SelectionNameFilterCompilation.EffectiveFilterKind(column, field);
-            var detail = Effective(column.Source, field, "controlDetail", column.Source.ControlDetail);
+            var detail = OriginalDetailContext.ControlDetail(column, field, kind);
             var focus = Flag(field.Extra, "isAutoFocus") ? "focus" : "";
             var value = Text(field.Extra, "queryDefaultValue");
             markup.Append("<uni-forms-item label='").Append(Html(column.Source.Name)).AppendLine("'>");

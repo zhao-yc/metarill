@@ -79,6 +79,51 @@ public sealed class OriginalUniappListTests
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
     }
 
+    /// <summary>空白控件明细沿用表字段选项，非空覆盖的标签原样进入列表与详情。</summary>
+    [Theory]
+    [InlineData(" \t\u3000", "Default", 42)]
+    [InlineData(" Override|7", " Override", 7)]
+    public async Task Constant_controls_inherit_only_when_page_detail_is_blank(string pageDetail, string label, int value)
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-list");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var catalog = Catalog(1);
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = "90", ConfigTableId = "1", ColumnName = "priority", Name = "优先级", LogicalType = "int",
+                ControlKind = "ConstDownList", ControlDetail = "Default|42"
+            });
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = "190", ConfigPageId = "101", ConfigColumnId = "90", IsShow = 1, IsEdit = 1,
+                Extra = new()
+                {
+                    ["isInFilter"] = JsonSerializer.SerializeToElement(1),
+                    ["controlDetail"] = JsonSerializer.SerializeToElement(pageDetail),
+                    ["queryDefaultValue"] = JsonSerializer.SerializeToElement(value)
+                }
+            });
+            const string targetNamespace = "Example.OriginalConstantDetail";
+            new CSharpGenerator().Generate(catalog, output, targetNamespace);
+
+            var folder = Path.Combine(output, "frontend/pages/yzp");
+            var range = "priorityRange:" + JsonSerializer.Serialize(new[] { new { text = label, value } });
+            Assert.Contains(range, await File.ReadAllTextAsync(Path.Combine(folder, "customer-list-101.vue")));
+            Assert.Contains(range, await File.ReadAllTextAsync(Path.Combine(folder, "customer-detail-101.vue")));
+
+            var model = GenerationModel.Create(catalog, targetNamespace);
+            var table = Assert.Single(model.Tables);
+            var page = table.Pages.Single(item => item.Source.Id == "101");
+            var projections = ReadProjectionCompilation.ForPage(model, table, page);
+            foreach (var projection in new[] { projections.List, projections.Detail })
+                Assert.Equal($"{label}|{value}", projection.OutputFields.Single(field => field.JsonName == "priorityShow").ControlDetail);
+            await Probe(output, JsonSerializer.Serialize(new { priority = value }));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
+    }
+
     /// <summary>不能生成首次请求就会失败的整数筛选配置，也不能留下部分文件。</summary>
     [Theory]
     [InlineData("1.5", "Text")]

@@ -90,7 +90,7 @@ FixedCustomControlReadCompilation 仅接入 IR 的原详情 CustomControl 分支
 
 缺失、不可读、虚拟/联接、数组或不符合固定类型的必需字段仍 Gap；未知标签、属性、宿主和动态分支仍 Gap。列表页级 CustomControl 没有此详情合同，仍明确拒绝。Join/MultiCheckBoxDatabase 原缺口及 FullApplication 自定义组件门禁没有放宽。
 
-controlKind/controlDetail 页级覆盖精确保持原长度规则：长度为零才继承，空格不回落。列表空格 kind 按原普通显示，详情仍按表级 kind；空格自定义标签明确 Gap，空格常量明细原样进入派生计划。
+列表沿既有 `controlKind` 覆盖规则处理空格，详情按表字段类型选择控件。空格自定义标签仍由能力检查拒绝。B1083 回查原 Java `b6d64fb2` 的 `PageColumnSettingsResolver` 后，修正常量的 `controlDetail` 继承。页面只填空白时，列表、详情和用途投影均读取表字段选项。非空选项保留原文。
 
 
 Vue3 内部适配仅将 yzp-control-detail-editor 的 emitEntity 中旧 this.$set 替换为响应式对象直接赋值。保留原实体引用、DOM、props、receive 事件及“值未变则不回传”的行为；真实完整组件探针使用标准 Vue3，不提供虚假的 $set 宿主兼容层。is_rongyu 固定为 int32 的 0/1；is_view/is_function_table 经原 Number 消费允许 int32/bool，四种 bool 组合以真实组件证明。

@@ -170,7 +170,7 @@ public sealed class FixedCustomControlReadTests
         Assert.DoesNotContain("<yzp-button-visible-rule-editor", OriginalUniappDetailRenderer.Render(model, table, page, []));
     }
 
-    /// <summary>空格是原有效覆盖而不是空值：列表不回落常量，详情仍按表kind，明细字节不回落。</summary>
+    /// <summary>列表仍接受原控件类型覆盖，常量明细空白时列表和详情才沿用表字段选项。</summary>
     [Fact]
     public void Whitespace_kind_and_detail_follow_actual_original_branches()
     {
@@ -185,10 +185,11 @@ public sealed class FixedCustomControlReadTests
         Assert.Contains(plan.Detail.OutputFields, output => output.JsonName == "nameShow");
         field.Extra.Remove("controlKind"); field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(" ");
         model = GenerationModel.Create(catalog, "Example.CustomRead"); table = model.Tables.Single(); page = table.Pages.Single(); plan = ReadProjectionCompilation.ForPage(model, table, page);
-        Assert.Equal(" ", Assert.Single(plan.List.OutputFields, output => output.JsonName == "nameShow").ControlDetail);
-        Assert.Equal(" ", Assert.Single(plan.Detail.OutputFields, output => output.JsonName == "nameShow").ControlDetail);
-        Assert.DoesNotContain("原值", OriginalUniappListRenderer.Render(model, table, page));
-        Assert.DoesNotContain("原值", OriginalUniappDetailRenderer.Render(model, table, page, []));
+        Assert.Equal("原值|old", Assert.Single(plan.List.OutputFields, output => output.JsonName == "nameShow").ControlDetail);
+        Assert.Equal("原值|old", Assert.Single(plan.Detail.OutputFields, output => output.JsonName == "nameShow").ControlDetail);
+        var range = "nameRange:" + JsonSerializer.Serialize(new[] { new { text = "原值", value = "old" } });
+        Assert.Contains(range, OriginalUniappListRenderer.Render(model, table, page));
+        Assert.Contains(range, OriginalUniappDetailRenderer.Render(model, table, page, []));
     }
 
     /// <summary>原数据库复选和联接缺口不因新增平台Custom合同而放行。</summary>

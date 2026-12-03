@@ -38,7 +38,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     internal List<string> Mixins { get; } = [];
     internal List<string> RemoteOptions { get; } = [];
 
-    /// <summary>页面控件明细为空才继承字段明细，与原PageColumnSettingsResolver一致。</summary>
+    /// <summary>解析原详情页字段配置，保留页面独立的默认值与只读规则。</summary>
     internal OriginalDetailField Field(ColumnModel column)
     {
         var settings = Model.Catalog.ConfigPageColumns.Single(item => item.ConfigPageId == Page.Source.Id && item.ConfigColumnId == column.Source.Id);
@@ -78,10 +78,15 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
         if (ImportedComponents.TryGetValue(component, out var old) && old != path) throw new InvalidOperationException("原详情组件名称冲突。");
         if (ImportedComponents.TryAdd(component, path)) { Imports.AppendLine($"import {component} from {Js(path)};"); Components.Append(component).Append(','); }
     }
-    /// <summary>详情、能力检查和打包按同一规则解析页级组件标签。</summary>
-    internal static string ControlDetail(ColumnModel column, PageColumnMetadata? settings) =>
-        settings is not null && Text(settings.Extra, "controlDetail") is { Length: > 0 } detail
-            ? detail : column.Source.ControlDetail;
+    /// <summary>原常量控件将空白覆盖视为空，有效选项和其它控件明细保留原文。</summary>
+    internal static string ControlDetail(ColumnModel column, PageColumnMetadata? settings, string? effectiveKind = null)
+    {
+        var detail = settings is null ? "" : Text(settings.Extra, "controlDetail");
+        var kind = effectiveKind ?? column.Source.ControlKind;
+        return detail.Length == 0 || ((kind is "ConstList" or "ConstDownList") && JavaWhitespace.IsBlank(detail))
+            ? column.Source.ControlDetail
+            : detail;
+    }
 
     internal static bool IsCustomTag(string value) => Regex.IsMatch(value, @"\Ayzp-[a-z0-9]+(?:-[a-z0-9]+)*\z");
 
