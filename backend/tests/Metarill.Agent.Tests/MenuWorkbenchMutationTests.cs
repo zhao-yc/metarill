@@ -14,6 +14,49 @@ public sealed class MenuWorkbenchMutationTests
     private const long Root = 4810, Menu = 4811, CurrentPage = 4812, NextPage = 4813, Table = 4814;
     private const long OtherRoot = 4816, NestedDirectory = 4817;
 
+    /// <summary>正常认证后，导航保留授权页面的上级目录，隐藏空分组及只有不可见页面的分组。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Navigation_prunes_groups_using_visible_children_and_real_role(bool super)
+    {
+        using var f = new PrincipalRealmFixture(super: super);
+        const long emptyRoot = 4830, hiddenRoot = 4831, emptyNested = 4832, hiddenPage = 4833;
+        var project = long.Parse(f.PlatformProject);
+        var admin = long.Parse(f.PlatformAdmin);
+        var published = f.Registry.Platform.ConfigMenus.Where(menu => menu.Kind == "GENERATED_PAGE" &&
+            menu.YzAdminTypeId == f.PlatformAdmin).Select(menu => long.Parse(menu.Id)).Take(3).ToArray();
+        f.Add("config_table", ("id", Table), ("yz_project_id", project), ("table_name", "menu_navigation_record"));
+        foreach (var pageId in new[] { CurrentPage, NextPage, hiddenPage })
+            f.Add("config_page", ("id", pageId), ("yz_project_id", project), ("yz_admin_type_id", admin),
+                ("name", "页面"), ("config_table_id", Table));
+        foreach (var id in new[] { Root, OtherRoot, emptyRoot, hiddenRoot })
+            f.Add("config_menu", ("id", id), ("yz_project_id", project), ("yz_admin_type_id", admin), ("name", "分组"), ("kind", "DIRECTORY"));
+        foreach (var id in new[] { NestedDirectory, emptyNested })
+            f.Add("config_menu", ("id", id), ("yz_project_id", project), ("yz_admin_type_id", admin),
+                ("name", "子目录"), ("kind", "DIRECTORY"), ("parent_menu_id", Root));
+        foreach (var (id, pageId, parent, hidden) in new[]
+        {
+            (published[0], CurrentPage, NestedDirectory, 0), (published[1], NextPage, OtherRoot, 0), (published[2], hiddenPage, hiddenRoot, 1)
+        })
+            f.Add("config_menu", ("id", id), ("yz_project_id", project), ("yz_admin_type_id", admin), ("name", "入口"),
+                ("kind", "GENERATED_PAGE"), ("parent_menu_id", parent), ("config_page_id", pageId), ("is_hidden", hidden));
+        f.Add("yz_role_permission", ("id", 4834L), ("yz_role_id", 10L), ("yz_project_id", project), ("config_menu_id", published[0]));
+        var business = new MenuWorkbenchBusiness(f.Store, new MetadataRepository(f.Store, f.Registry), await Authorize(f), f.Ids);
+
+        var navigation = JsonSerializer.SerializeToElement(await business.NavigationAsync(), JsonDefaults.Options);
+        var roots = navigation.EnumerateArray().ToArray();
+        Assert.Equal(super ? new[] { Root.ToString(), OtherRoot.ToString() } : [Root.ToString()],
+            roots.Select(node => node.GetProperty("menu_id").GetString()));
+        var folders = roots[0].GetProperty("children").EnumerateArray().ToArray();
+        Assert.Equal(super ? new[] { NestedDirectory.ToString(), emptyNested.ToString() } : [NestedDirectory.ToString()],
+            folders.Select(node => node.GetProperty("menu_id").GetString()));
+        var entry = Assert.Single(folders[0].GetProperty("children").EnumerateArray());
+        Assert.Equal(published[0].ToString(), entry.GetProperty("menu_id").GetString());
+        Assert.Equal(CurrentPage.ToString(), entry.GetProperty("target").GetProperty("pageId").GetString());
+        Assert.Equal(9, f.Provider.Rows["config_menu"].Count);
+    }
+
     /// <summary>原 Web 保存入口必须保留一级分组身份，含子项的目录不能整体跨组。</summary>
     [Theory]
     [InlineData("branch", "含子菜单的目录不能跨分组移动")]

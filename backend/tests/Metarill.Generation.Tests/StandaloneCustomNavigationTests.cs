@@ -11,6 +11,30 @@ namespace Metarill.Generation.Tests;
 /// <summary>实际独立宿主模板的菜单协议；固定身份不冒充真实登录或数据库验收。</summary>
 public sealed partial class StandaloneWebAuthenticationTests
 {
+    /// <summary>已发布菜单树按真实可见子项收起空分组，显式授权的子目录与独立页面可继续显示。</summary>
+    [Theory]
+    [InlineData("", false, "")]
+    [InlineData("901", false, "")]
+    [InlineData("901", true, "900,903,901")]
+    [InlineData("902", false, "900,902")]
+    [InlineData("904", false, "900,904")]
+    [InlineData("905", true, "905")]
+    public void Published_navigation_prunes_empty_or_unauthorized_groups(string grant, bool query, string expected)
+    {
+        var model = NavigationCatalog();
+        model.ConfigMenus.Single(menu => menu.Id == "901").ParentMenuId = "903";
+        model.ConfigMenus.AddRange([
+            new() { Id = "903", Name = "记录目录", ParentMenuId = "900", YzProjectId = "100", YzAdminTypeId = "5" },
+            new() { Id = "904", Name = "显式子目录", ParentMenuId = "900", YzProjectId = "100", YzAdminTypeId = "5" },
+            new() { Id = "905", Name = "独立页面", Kind = "GENERATED_PAGE", ConfigPageId = "101", YzProjectId = "100", YzAdminTypeId = "5" },
+            new() { Id = "906", Name = "没有子项的分组", YzProjectId = "100", YzAdminTypeId = "5" }
+        ]);
+
+        var result = NavigationMenu(model, grant.Length == 0 ? [] : [grant], query);
+        Assert.Equal(expected, string.Join(",", NavigationFlatten(result.GetProperty("menu")).Select(node => node.GetProperty("menu_id").GetString())));
+        Assert.Equal(7, model.ConfigMenus.Count);
+    }
+
     /// <summary>自定义菜单沿原菜单授权展示，不要求生成页查询权，也不制造CRUD或计数入口。</summary>
     [Fact]
     public async Task Published_custom_menu_keeps_original_route_protocol_and_action_boundary()

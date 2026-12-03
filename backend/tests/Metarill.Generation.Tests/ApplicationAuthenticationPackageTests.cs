@@ -20,7 +20,10 @@ public sealed partial class ApplicationAuthenticationPackageTests:IAsyncLifetime
         var full=Path.Combine(root,"full");var backend=Path.Combine(root,"backend");var catalog=Catalog();var generator=new ApplicationPackager();
         generator.Create(catalog,full,"Example.ProfileContract",SourceRoot());generator.Create(catalog,backend,"Example.ProfileContract",SourceRoot(),ApplicationPackageMode.BackendOnly);
         var security=Read(full,"security");SecurityMetadataCompositionTests.AssertPublishedTables(security);
-        var fullPhysical=MetadataCatalogComposition.MergePhysical(MetadataCatalogComposition.MergePhysical(Read(full,"project"),Read(full,"files")),security);Assert.Equal(11,fullPhysical.ConfigTables.Count);Assert.Equal(153,security.ConfigColumns.Count);Assert.Equal(6,security.ConfigIndexes.Count);Assert.Empty(security.ConfigPages);
+        var fullPhysical=MetadataCatalogComposition.MergePhysical(MetadataCatalogComposition.MergePhysical(Read(full,"project"),Read(full,"files")),security);Assert.Equal(11,fullPhysical.ConfigTables.Count);Assert.Equal(6,security.ConfigIndexes.Count);Assert.Empty(security.ConfigPages);
+        // 按安全目录逐列核对独立包，避免固定字段数落后于已发布配置。
+        var sourceSecurity = JsonSerializer.Deserialize<MetadataCatalog>(File.ReadAllText(Path.Combine(SourceRoot(), "backend/metadata/security.json")), Json)!;
+        Assert.Equal(JsonSerializer.Serialize(sourceSecurity.ConfigColumns, Json), JsonSerializer.Serialize(security.ConfigColumns, Json));
         Assert.Equal(4,MetadataCatalogComposition.MergePhysical(Read(backend,"project"),Read(backend,"files")).ConfigTables.Count);Assert.False(File.Exists(Path.Combine(backend,"backend/metadata/security.json")));Assert.False(Directory.Exists(Path.Combine(backend,"src/Metarill.Security")));
         Assert.Equal("web-database-v1",Marker(full)["authenticationProfile"]!.GetValue<string>());Assert.Equal("development-only",Marker(backend)["authenticationProfile"]!.GetValue<string>());
         Assert.Contains("Metarill.Security",File.ReadAllText(Path.Combine(full,"backend/Application.Host/Application.Host.csproj")));Assert.DoesNotContain("Metarill.Runtime",File.ReadAllText(Path.Combine(full,"backend/Application.Host/Application.Host.csproj")));

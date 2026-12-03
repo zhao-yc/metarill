@@ -48,9 +48,12 @@ internal sealed class DevelopmentNavigation(MetadataCatalog metadata,IHttpContex
                     if(!System.Text.RegularExpressions.Regex.IsMatch(path,"^pages/[a-zA-Z0-9_/-]+$")||path.Contains(".."))throw new InvalidOperationException("自定义页面路由无效。");
                     target=new {route="/"+path,pageId=custom.Id};
                 }
+                var children = menus.Where(candidate => candidate.ParentMenuId == menu.Id).OrderBy(candidate => candidate.SortNo)
+                    .ThenBy(candidate => candidate.Id, StringComparer.Ordinal).Select(candidate => Page(candidate, ancestors)).Where(node => node is not null).ToArray();
+                if (menu.Kind == "DIRECTORY" && !menu.ShowsNavigationDirectory(children.Length > 0,
+                        identity is null || identity.MenuIds.Contains(menu.Id))) return null;
                 return new { menu_id = menu.Id, text = menu.Name, icon = menu.IconName ?? "", projectId = metadata.YzProjectId, adminTypeId = menu.YzAdminTypeId, nodeType = menu.Kind, isShowCount = menu.IsShowCount == 1,
-                    target,
-                    children = menus.Where(candidate => candidate.ParentMenuId == menu.Id).OrderBy(candidate => candidate.SortNo).ThenBy(candidate => candidate.Id, StringComparer.Ordinal).Select(candidate => Page(candidate, ancestors)).Where(node => node is not null).ToArray() };
+                    target, children };
             }
             finally { ancestors.Remove(menu.Id); }
         }

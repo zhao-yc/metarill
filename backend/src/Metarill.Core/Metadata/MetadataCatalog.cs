@@ -133,6 +133,10 @@ public sealed class MenuMetadata : MetadataRecord
     public int IsHidden { get; set; }
     public string? VisibleScheme { get; set; }
     public int IsShowCount { get; set; }
+
+    /// <summary>导航只显示有可见子项的一级分组，子目录也可凭自身的导航授权显示。</summary>
+    public bool ShowsNavigationDirectory(bool hasVisibleChildren, bool menuAuthorized) =>
+        hasVisibleChildren || (menuAuthorized && !string.IsNullOrEmpty(ParentMenuId));
 }
 
 /// <summary>集中验证元数据引用，不把项目选择当成权限。</summary>

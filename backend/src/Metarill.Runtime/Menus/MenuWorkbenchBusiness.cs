@@ -223,10 +223,33 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
         Validate(catalog);
         var menus = catalog.ConfigMenus
             .Where(menu => menu.YzAdminTypeId == identity.PrincipalAdminTypeId && menu.IsHidden != 1)
-            .ToArray();
-        object[] Build(string? parent)=>menus.Where(m=>string.IsNullOrEmpty(m.ParentMenuId)?parent is null:m.ParentMenuId==parent).OrderBy(m=>m.SortNo).ThenBy(m=>m.Id,StringComparer.Ordinal).Where(m=>identity.Actor.IsAdministrator||m.Kind=="DIRECTORY"||identity.MenuIds.Contains(m.Id)).Select(m=>(object)new
-        {id=m.Id,menu_id=m.Id,m.Name,text=m.Name,icon=m.IconName,projectId=m.YzProjectId,adminTypeId=m.YzAdminTypeId,nodeType=m.Kind,isShowCount=m.IsShowCount==1&&SupportsCount(catalog,m)?1:0,target=Target(catalog,m),children=Build(m.Id)}).ToArray();
-        return Build(null);
+            .ToLookup(menu => menu.ParentMenuId ?? "", StringComparer.Ordinal);
+        return Build("");
+
+        object[] Build(string parent)
+        {
+            var visible = new List<object>();
+            foreach (var menu in menus[parent].OrderBy(item => item.SortNo).ThenBy(item => item.Id, StringComparer.Ordinal))
+            {
+                var granted = identity.Actor.IsAdministrator || identity.MenuIds.Contains(menu.Id);
+                object[] children = [];
+                if (menu.Kind == "DIRECTORY")
+                {
+                    children = Build(menu.Id);
+                    if (!menu.ShowsNavigationDirectory(children.Length > 0, granted)) continue;
+                }
+                else if (!granted) continue;
+
+                visible.Add(new
+                {
+                    id = menu.Id, menu_id = menu.Id, menu.Name, text = menu.Name, icon = menu.IconName,
+                    projectId = menu.YzProjectId, adminTypeId = menu.YzAdminTypeId, nodeType = menu.Kind,
+                    isShowCount = menu.IsShowCount == 1 && SupportsCount(catalog, menu) ? 1 : 0,
+                    target = Target(catalog, menu), children
+                });
+            }
+            return visible.ToArray();
+        }
     }
 
     /// <summary>独立导航没有父记录可传递，因此只允许不依赖父范围的标准页成为新入口。</summary>
