@@ -277,7 +277,7 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
         var extensions = d.TryGetProperty("extensions", out var exts) && exts.ValueKind != JsonValueKind.Null ? exts.GetRawText() : "[]";
         return $"<yzp-file-library v-model='entity.{f.Column.JsonName}' config-column-id='{f.Column.Source.Id}' page-id='{c.Page.Source.Id}' table-id='{c.Table.Source.Id}' :record-id='id' :parent-id='parent_id' :parent-page-sn='parent_page_sn' access-mode='{access}' accept='{Html(accept)}' :max-count='{maximum}' :max-size-mb='{Math.Min(size,100)}' :extensions='{Html(extensions)}' :allow-library='{(!d.TryGetProperty("allowLibrary", out var allow) || allow.ValueKind != JsonValueKind.False).ToString().ToLowerInvariant()}' :crop-images='{(d.TryGetProperty("cropImages", out var crop) && crop.ValueKind == JsonValueKind.True).ToString().ToLowerInvariant()}' :readonly='{ro}' primary-color=\"{c.PrimaryColor}\" />";
     }
-    /// <summary>原文件选择仍顺序上传并可显式裁切；旧回调不能写入已离开的详情。</summary>
+    /// <summary>原文件选择、裁切和顺序上传共享详情范围，失效的选择和回执不能写入当前详情。</summary>
     private static string Upload(OriginalDetailContext c, OriginalDetailField f, string ro, string description)
     {
         var name=f.Column.JsonName; var kind=f.Column.Source.ControlKind; var limit=9; var crop=false;
@@ -302,6 +302,7 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
         var assign = single ? $"that.entity.{name}=[uploadedResults[0]];"
             : $"const old=Array.isArray(that.entity.{name})?that.entity.{name}.slice():[];that.entity.{name}=old.concat(uploadedResults);";
         c.Methods.AppendLine($$$"""
+{{{name}}}CaptureFileSelection() { const current=this.originalContext();return ()=>current()&&!this.{{{ro}}}; },
 {{{name}}}FileSelect(e) { if(this.{{{ro}}})return; const that=this,current=this.originalContext();{{{capture}}}
  const active=()=>current()&&!that.{{{ro}}}{{{sameSelection}}};
  yzp.uploadSelectedFiles(e,{cropImages:{{{crop.ToString().ToLowerInvariant()}}},isCurrent:active},function(uploadedResults){that.permissionVersion++;if(!active() || !uploadedResults?.length)return; {{{assign}}}}); },
@@ -313,7 +314,8 @@ this.$watch(()=>this.entity.{{{targetField}}},()=>{this.{{{list}}}=[];this._orig
         var picker = single
             ? $"return-type='object' :model-value='Array.isArray(entity.{name}) ? entity.{name}[0] || null : null' @update:modelValue='{name}PickerChange'"
             : $"limit='{limit}' v-model='entity.{name}'";
-        return $"<uni-file-picker {media} :disabled='{ro}' {picker} :readonly='{ro}' title='{Html(description)}' @select='{name}FileSelect'></uni-file-picker>" + Hidden(f);
+        // 原选择器仅返回本地文件，后续统一由 Metarill 上传和回写。
+        return $"<uni-file-picker {media} :disabled='{ro}' {picker} :readonly='{ro}' :auto-upload='false' :capture-selection='{name}CaptureFileSelection' title='{Html(description)}' @select='{name}FileSelect'></uni-file-picker>" + Hidden(f);
     }
     /// <summary>级联原定义和事件直接移植，依赖原固定级联/路径端点，未知定义不生成空壳。</summary>
     private static string Cascade(OriginalDetailContext c, OriginalDetailField f, string ro)

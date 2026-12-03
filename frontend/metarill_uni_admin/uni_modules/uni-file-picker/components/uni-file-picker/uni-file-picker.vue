@@ -112,6 +112,8 @@
 				type: Boolean,
 				default: true
 			},
+			// Metarill 详情在原选择框打开时提供记录和会话校验。
+			captureSelection: Function,
 			// 最大选择个数 ，h5只能限制单选或是多选
 			limit: {
 				type: [Number, String],
@@ -347,6 +349,7 @@
 			 */
 			chooseFiles() {
 				const _extname = get_extname(this.fileExtname)
+				const isCurrent = this.captureSelection?.()
 				// 获取后缀
 				uniCloud
 					.chooseAndUploadFile({
@@ -357,13 +360,13 @@
 						// TODO 如果为空，video 有问题
 						extension: _extname.length > 0 ? _extname : undefined,
 						count: this.limitLength - this.files.length, //默认上限15
-						onChooseFile: this.chooseFileCallback,
+						onChooseFile: res => this.chooseFileCallback(res, isCurrent),
 						onUploadProgress: progressEvent => {
 							this.setProgress(progressEvent, progressEvent.index)
 						}
 					})
 					.then(result => {
-						this.setSuccessAndError(result.tempFiles)
+						if (!isCurrent || isCurrent()) this.setSuccessAndError(result.tempFiles)
 					})
 					.catch(err => {
 						console.log('选择失败', err)
@@ -374,7 +377,9 @@
 			 * 选择文件回调
 			 * @param {Object} res
 			 */
-			async chooseFileCallback(res) {
+			async chooseFileCallback(res, isCurrent = () => true) {
+				const discard = () => Object.assign(res, { tempFiles: [], tempFilePaths: [] })
+				if (!isCurrent()) return discard()
 
 				const _extname = get_extname(this.fileExtname)
 
@@ -382,10 +387,7 @@
 						this.disablePreview &&
 						!this.disabled) ||
 					this.returnType === 'object'
-				// 如果这有一个文件 ，需要清空本地缓存数据
-				if (is_one) {
-					this.files = []
-				}
+				const available = () => Math.max(0, this.limitLength - (is_one ? 0 : this.files.length))
 
 				let {
 					filePaths,
@@ -398,9 +400,10 @@
 
 				let currentData = []
 				for (let i = 0; i < files.length; i++) {
-					if (this.limitLength - this.files.length <= 0) break
+					if (currentData.length >= available()) break
 					files[i].uuid = Date.now()
 					let filedata = await get_file_data(files[i], this.fileMediatype)
+					if (!isCurrent()) return discard()
 					filedata.progress = 0
 					filedata.status = 'ready'
 					// fix by mehaotian ,统一返回，删除也包含file对象
@@ -408,9 +411,12 @@
 						...filedata,
 						file: files[i]
 					}
-					this.files.push(fileTempData)
 					currentData.push(fileTempData)
 				}
+				// 整批准备完成才更改预览，避免切换详情时留下已处理的部分文件。
+				currentData.splice(available())
+				if (is_one) this.files = []
+				this.files.push(...currentData)
 				this.$emit('select', {
 					tempFiles: currentData,
 					tempFilePaths: filePaths
