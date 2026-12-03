@@ -35,7 +35,8 @@ public static class GenerationMetadataPublisher
     internal static MetadataCatalog ForRelations(MetadataCatalog catalog,IReadOnlySet<string>? cascadePages=null,
         IEnumerable<string>? selfTreeNamePages=null,IReadOnlySet<string>? nestedTables=null,
         IReadOnlySet<(string Page,string Column)>? cacheProofFields=null,IReadOnlySet<string>? staticMultiPages=null,
-        IReadOnlySet<string>? rootListPages=null,IReadOnlyDictionary<string,string>? exactListParents=null)
+        IReadOnlySet<string>? rootListPages=null,IReadOnlyDictionary<string,string>? exactListParents=null,
+        IReadOnlySet<string>? businessFilterPages=null)
     {
         // 关系编译维持生成器的定义错误合同；直接发布保留原ArgumentException及原门禁边界。
         MetadataCatalog published;
@@ -76,7 +77,9 @@ public static class GenerationMetadataPublisher
         // 业务键传播需要在宿主重启后重新证明实际名称页与固定范围。
         // 名称缓存保留证明所需的来源覆盖及目标字段。
         bool KeepsCacheProof(PageColumnMetadata field)=>cacheProofFields?.Contains((field.ConfigPageId,field.ConfigColumnId))==true;
-        bool KeepsVisibility(PageColumnMetadata field)=>labelPages.Contains(field.ConfigPageId)||nestedPages.Contains(field.ConfigPageId)||businessPages.Contains(field.ConfigPageId)||exactListPages.Contains(field.ConfigPageId)||KeepsCacheProof(field);
+        // 精确业务的宿主查询重新证明筛选字段，保留该页原开关及独立的列表、详情可见性。
+        bool KeepsFilterProof(PageColumnMetadata field)=>businessFilterPages?.Contains(field.ConfigPageId)==true&&field.IsListFilterEnabled();
+        bool KeepsVisibility(PageColumnMetadata field)=>labelPages.Contains(field.ConfigPageId)||nestedPages.Contains(field.ConfigPageId)||businessPages.Contains(field.ConfigPageId)||exactListPages.Contains(field.ConfigPageId)||KeepsCacheProof(field)||KeepsFilterProof(field);
         published.ConfigMenus=[];published.ConfigCustomPages=[];
         published.ConfigPageColumns=published.ConfigPageColumns.Where(f=>KeepsVisibility(f)||
             multiProof.TryGetValue(f.ConfigPageId,out var names)&&names.Contains(f.ConfigColumnId)).Select(f=>new PageColumnMetadata
@@ -85,6 +88,7 @@ public static class GenerationMetadataPublisher
                 IsShow=KeepsVisibility(f)?f.IsShow:1,
                 IsEdit=KeepsVisibility(f)?f.IsEdit:1,
                 Extra=KeepsVisibility(f)?f.Extra.Where(pair=>pair.Key is "isInGrid" or "isInEdit"||
+                    (pair.Key is "isInFilter" or "isSearch")&&KeepsFilterProof(f)||
                     (pair.Key is "controlDetail" or "controlKind")&&(nestedPages.Contains(f.ConfigPageId)||labelPages.Contains(f.ConfigPageId)||exactListPages.Contains(f.ConfigPageId)||KeepsCacheProof(f))).ToDictionary():new()
             }).OrderBy(f=>f.Id,StringComparer.Ordinal).ToList();
         var treeIndexes=CascadeTreeStorageColumns.RequiredNodeIndexes(published).Union(businessKeys.Select(entry=>entry.IndexId)).ToHashSet(StringComparer.Ordinal);

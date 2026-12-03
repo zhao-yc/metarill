@@ -257,8 +257,11 @@ internal static partial class BackendRenderer
         var exactListParents=model.Tables.SelectMany(table=>table.Pages.Select(page=>(Source:page.Source.Id,
             Plan:Metarill.Data.Queries.NonRedundantReads.CompileExactGlobalListParent(model.Catalog,table.Source.Id,page.Source.Id))))
             .Where(entry=>entry.Plan is not null).ToDictionary(entry=>entry.Source,entry=>entry.Plan!.PageId,StringComparer.Ordinal);
+        var businessFilterPages=globalExactPages.Where(entry=>NonRedundantReadCompilation.GlobalExactProjectBusinessPage(entry.table,entry.page))
+            .Select(entry=>entry.page.Source.Id).ToHashSet(StringComparer.Ordinal);
         var metadata=JsonSerializer.Serialize(GenerationMetadataPublisher.ForRelations(model.Catalog,accountPages,cascadeNamePages,nestedTables,
-            cacheProofFields:functionCheckboxProofFields,staticMultiPages:staticMultiPages,exactListParents:exactListParents),new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            cacheProofFields:functionCheckboxProofFields,staticMultiPages:staticMultiPages,exactListParents:exactListParents,
+            businessFilterPages:businessFilterPages),new JsonSerializerOptions(JsonSerializerDefaults.Web));
         var cross=model.Tables.Any(table=>table.Source.IsRongyu==0&&table.Pages.Any(page=>CrossTableWriteCompilation.ForService(model,table,page).Count>0));
         var helpers=cross?"    /// <summary>目标条件与页面一起冻结，静态初始化不读取后声明字段。</summary>\n    internal static Metarill.Data.Queries.NonRedundantReadPlan CompileCross(string tableId,string[] outputs,string[] dependencies,Metarill.Data.Queries.NonRedundantCrossTableScope[] bindings)=>Metarill.Data.Queries.NonRedundantReads.CompileWithCrossTables(Snapshot,tableId,outputs,bindings,dependencies,deferCascadeNames:true);\n    /// <summary>与统一物理结构共用稀疏选择编码器。</summary>\n    internal static Metarill.Core.Metadata.CrossTableSparseSelection CompileSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.CrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n":"";
         if(model.Tables.Any(table=>table.Source.IsRongyu==0&&table.Pages.Any(page=>SharedCrossTableCompilation.ForPage(model,table,page).Groups.Count>0)))helpers+="    /// <summary>共享R0由整组编译，成员不能分别打包覆盖。</summary>\n    internal static Metarill.Core.Metadata.SharedCrossTableSparseSelection CompileSharedSelection(string tableId,string sourceId)=>Metarill.Core.Metadata.SharedCrossTableSparseSelection.Compile(Snapshot.ConfigTables.Single(table=>table.Id==tableId),sourceId,Snapshot.ConfigColumns.Where(column=>column.ConfigTableId==tableId));\n";
@@ -543,7 +546,7 @@ internal static class GeneratedNonRedundantReadCatalog
                     .AppendLine($"                    if (selectedIds.Length > 0) result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.JsonArrayHasAnyId,selectedIds));")
                     .AppendLine("                    break;");
             else if(DatabaseCheckboxCompilation.Generic(table,column)&&!multiIdCheckbox)result.AppendLine($"                    result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.JsonArrayHasId,Metarill.Core.Contracts.DatabaseCheckboxValue.ReadId(filter.Value)));break;");
-            else if(column.IsManagedMultiNames&&DatabaseCheckboxCompilation.ForService(model,table,page).Any(def=>def.Names?.Source.Id==column.Source.Id))result.AppendLine("                    if(filter.Value.ValueKind!=JsonValueKind.String)throw new ArgumentException(\"复选名称筛选只接受文本。\");").AppendLine($"                    result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.JsonArrayAnyContains,filter.Value.GetString()!));break;");
+            else if(UsesMultiValueNameTextFilter(model,table,page,column,fixedRead:true))result.AppendLine("                    if(filter.Value.ValueKind!=JsonValueKind.String)throw new ArgumentException(\"多值名称筛选只接受文本。\");").AppendLine($"                    result.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.JsonArrayAnyContains,filter.Value.GetString()!));break;");
             else if(column.Source.ControlKind=="CascadeTree")result.AppendLine("                    break;");
             else if(column.IsPoint)
             {

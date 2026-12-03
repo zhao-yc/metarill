@@ -65,7 +65,7 @@ internal static partial class BackendRenderer
                 new { type = "string", description = "兼容原 JSON 编码的 ID 数组文本。" }, Type("null"));
         if (checkbox is not null && !multiId)
             return Alternatives(PositiveId(), Type("null"));
-        if (column.IsManagedMultiNames && DatabaseCheckboxCompilation.ForService(model, table, page).Any(item => item.Names?.Source.Id == column.Source.Id))
+        if (UsesMultiValueNameTextFilter(model, table, page, column, fixedRead))
             return Alternatives(Type("string"), Type("null"));
 
         if (column.Type == "DateTime?" && !ControlRenderer.UsesScalarCheckboxFilter(column))
@@ -88,6 +88,12 @@ internal static partial class BackendRenderer
         var variants = scalar is FilterVariants many ? many.anyOf : [scalar];
         return Alternatives([..variants, Sequence(scalar), Type("null")]);
     }
+
+    /// <summary>原文本筛选逐个匹配名称数组的成员，显式等值及原复选名称合同沿用既有分支。</summary>
+    private static bool UsesMultiValueNameTextFilter(GenerationModel model, TableModel table, PageModel page,
+        ColumnModel column, bool fixedRead) =>
+        column.IsManagedMultiNames && (fixedRead && TextPatternColumn(model, page, column) ||
+            DatabaseCheckboxCompilation.ForService(model, table, page).Any(item => item.Names?.Source.Id == column.Source.Id));
 
     private sealed record FilterVariants(object[] anyOf);
     private static FilterVariants Alternatives(params object[] variants) => new(variants);

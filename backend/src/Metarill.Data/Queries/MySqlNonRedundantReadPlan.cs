@@ -694,7 +694,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 var controls=columns[root.Id].Values.Where(column=>crossTables.ContainsKey(column.Id)).ToArray();
                 foreach(var field in outputs.Concat(dependencies).Append("id").Distinct(StringComparer.OrdinalIgnoreCase))
                 {
-                    if(PublishedGlobalBusinessMultiField(field))continue;
+                    if(PublishedGlobalBusinessMultiField(field,outputs.Contains(field,StringComparer.OrdinalIgnoreCase)))continue;
                     if(!columns[root.Id].ContainsKey(field))
                     {
                         RequireGlobalSingleDisplay(root,field);

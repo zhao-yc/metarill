@@ -446,6 +446,14 @@ public sealed class CrossTableDisplayTests
     public Task Global_exact_business_shows_only_published_multivalue_names(string kind) =>
         CheckOriginalSelection(kind, 0, 0, false, globalDictionary: true, exactBusiness: true, displayOnly: true);
 
+    /// <summary>独立名称列用于原筛选框时使用实际字典的简称，且筛选依赖不对外投影。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage")]
+    [InlineData("MultiCheckBoxDatabase")]
+    public Task Global_exact_business_searches_hidden_multivalue_names(string kind) =>
+        CheckOriginalSelection(kind, 0, 0, true, globalDictionary: true, exactBusiness: true,
+            displayOnly: true, filterOnly: true);
+
     /// <summary>另一字典页开放同名字段时，当前多值字典页仍须独立证明可见性。</summary>
     [Theory]
     [InlineData("MultiSelectPage")]
@@ -474,7 +482,7 @@ public sealed class CrossTableDisplayTests
 
     private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName,
         bool globalDictionary = false, bool dictionaryProject = true, string? exactMatch = null,
-        bool checkboxSelectionPage = false, bool exactBusiness = false, bool displayOnly = false)
+        bool checkboxSelectionPage = false, bool exactBusiness = false, bool displayOnly = false, bool filterOnly = false)
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
         var checkbox = kind == "MultiCheckBoxDatabase";
@@ -543,13 +551,16 @@ public sealed class CrossTableDisplayTests
         }
         if (displayOnly)
         {
-            catalog.ConfigPageColumns.RemoveAll(item => item.Id == "90193");
+            var sourceField = catalog.ConfigPageColumns.Single(item => item.Id == "90193");
+            sourceField.IsShow = sourceField.IsEdit = 0;
+            sourceField.Extra.Remove("isSearch");
             catalog.ConfigColumns.Add(new() { Id = "94", ConfigTableId = "9", YzProjectId = catalog.YzProjectId,
-                ColumnName = "target_country_names", Name = "已选国家", LogicalType = "string",
+                ColumnName = overrideName ? "target_names" : "target_country_names", Name = "已选国家", LogicalType = "string",
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement("target.country_name") } });
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(overrideName ? "target.name" : "target.country_name") } });
             catalog.ConfigPageColumns.Add(new() { Id = "90194", ConfigPageId = "901", ConfigColumnId = "94",
-                YzProjectId = catalog.YzProjectId, IsShow = 1 });
+                YzProjectId = catalog.YzProjectId, IsShow = filterOnly ? 0 : 1, IsEdit = filterOnly ? 0 : 1,
+                Extra = filterOnly ? new() { ["isInFilter"] = JsonSerializer.SerializeToElement(1) } : new() });
         }
         if (exactMatch is not null)
         {
@@ -653,6 +664,12 @@ public sealed class CrossTableDisplayTests
             var output = Path.Combine(directory, "generated");
             if (exactMatch is not null || exactBusiness) new FrontendPackager().Validate(catalog);
             new CSharpGenerator().Generate(catalog, output, projectNamespace);
+            if (filterOnly)
+            {
+                var vue = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp", owner.Source.TableName + "-list-901.vue"));
+                Assert.Contains("v-model='filters.targetNames'", vue);
+                Assert.DoesNotContain("v-model='filters.targetIds'", vue);
+            }
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var dictionaryVo = assembly.GetType(projectNamespace + ".Generated.VOs." + published.Name + "Vo", throwOnError: true)!;
             Assert.NotNull(dictionaryVo.GetProperty("CountryName"));
@@ -667,7 +684,7 @@ public sealed class CrossTableDisplayTests
             var service = assembly.GetType(projectNamespace + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             if (exactBusiness)
-                await CheckExactBusinessRead(catalog, assembly, service, projectNamespace, page, output, owner.Name, displayOnly);
+                await CheckExactBusinessRead(catalog, assembly, service, projectNamespace, page, output, owner.Name, displayOnly, filterOnly);
             if (globalDictionary && !displayOnly)
             {
                 var importMethod = checkbox ? "ImportCheckbox901_93Async" :
@@ -689,7 +706,7 @@ public sealed class CrossTableDisplayTests
                     Assert.Equal("string", plan.OutputTypes["country_name"]);
                 }
             }
-            if (checkbox && overrideName && sourceStorage == 0)
+            if (checkbox && overrideName && sourceStorage == 0 && !displayOnly)
             {
                 Assert.NotNull(service.GetMethod("ImportCheckbox901_93Async", BindingFlags.Instance | BindingFlags.NonPublic));
                 Assert.NotNull(service.GetMethod("Export901Async"));
@@ -723,15 +740,17 @@ public sealed class CrossTableDisplayTests
 
     /// <summary>实际生成的列表、详情和导出计划共享来源行范围，并沿本页发布的字典读取名称。</summary>
     private static async Task CheckExactBusinessRead(MetadataCatalog catalog, Assembly assembly, Type service,
-        string projectNamespace, PageModel page, string output, string ownerName, bool displayOnly)
+        string projectNamespace, PageModel page, string output, string ownerName, bool displayOnly, bool filterOnly)
     {
         var businessVo = assembly.GetType(projectNamespace + ".Generated.VOs." + page.Name + "Vo", throwOnError: true)!;
         Assert.Equal(!displayOnly, businessVo.GetProperty("TargetIds") is not null);
-        Assert.NotNull(businessVo.GetProperty("TargetCountryNames") ?? businessVo.GetProperty("TargetNames"));
+        Assert.Equal(!filterOnly, (businessVo.GetProperty("TargetCountryNames") ?? businessVo.GetProperty("TargetNames")) is not null);
         Assert.Null(businessVo.GetProperty("BusinessAccess"));
         var code = await File.ReadAllTextAsync(Path.Combine(output, "Services", ownerName + "Service.g.cs"));
         Assert.Contains("ResolveExactDataManage(\"901\", authorizationOperation, \"real_name\")", code);
         Assert.Contains("new(\"business_access\", FixedReadComparison.In", code);
+        if (filterOnly)
+            Assert.Contains("new(\"target_names\",FixedReadComparison.JsonArrayAnyContains,", code);
 
         var checkbox = catalog.ConfigColumns.Single(item => item.Id == "93").ControlKind == "MultiCheckBoxDatabase";
         const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -742,7 +761,8 @@ public sealed class CrossTableDisplayTests
             Assert.Contains("id", plan.OutputTypes.Keys);
             if (displayOnly)
             {
-                Assert.Contains("target_country_names", plan.OutputTypes.Keys);
+                if (filterOnly) Assert.DoesNotContain("target_names", plan.OutputTypes.Keys);
+                else Assert.Contains("target_country_names", plan.OutputTypes.Keys);
                 Assert.DoesNotContain("target_ids", plan.OutputTypes.Keys);
             }
             return plan.GetType().GetProperty("MySql", hidden)!.GetValue(plan)!;
@@ -775,8 +795,11 @@ public sealed class CrossTableDisplayTests
             Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
                 catalog, "9", "901", ["id", "target_ids"], [], null, null, null, projectBusinessRows: true));
             Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
-                catalog, "9", "901", ["id", "target_country_names"], []));
+                catalog, "9", "901", ["id", catalog.ConfigColumns.Single(item => item.Id == "94").ColumnName], []));
         }
+        if (filterOnly)
+            Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
+                catalog, "9", "901", ["id", "target_names"], [], null, null, null, projectBusinessRows: true));
         Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
             catalog, "9", "901", ["id", "target_ids"], [], null, null, null, projectBusinessRows: true,
             multiTargets: [new("93", "902", "201", true)]));

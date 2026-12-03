@@ -61,7 +61,7 @@ public static partial class MySqlNonRedundantReadCompiler
             HasGlobalRowProject(root)&&candidatePage is null&&SelectedMultiPage is null&&!GlobalCrossCandidate&&!matching;
 
         /// <summary>全局业务只读取本项目行的原多值 ID 及名称，字典候选与精确匹配仍只返回标量。</summary>
-        private bool PublishedGlobalBusinessMultiField(string field)
+        private bool PublishedGlobalBusinessMultiField(string field,bool projected)
         {
             var exactBusinessPage=ExactProjectBusinessRows&&!matching?MultiCandidatePage:null;
             if(!IsGlobalOwnedBusinessRead()&&exactBusinessPage is null)return false;
@@ -73,13 +73,13 @@ public static partial class MySqlNonRedundantReadCompiler
                 var display=relation.ColumnName[..^4]+"_"+(name.EndsWith('s')?name:name+"s");
                 var readsIds=field.Equals(relation.ColumnName,StringComparison.OrdinalIgnoreCase);
                 if(!readsIds&&(name=="id"||!field.Equals(display,StringComparison.OrdinalIgnoreCase)))continue;
-                // 原页面可以独立展示名称联接列，查询内部取 ID，但名称的可见性不能反向开放 ID 投影。
+                // 名称可单独用于展示或筛选。筛选列仅可用于查询依赖，名称映射也不能开放 ID 投影。
                 var label=!readsIds?columns[root.Id].GetValueOrDefault(display):null;
                 if(exactBusinessPage is not null&&!catalog.ConfigPageColumns.Any(mapping=>
                     mapping.ConfigPageId==exactBusinessPage.Id&&
-                    (mapping.IsVisibleInGrid()||mapping.IsVisibleInEdit()||
-                        mapping.ConfigColumnId==relation.Id&&mapping.IsListFilterEnabled())&&
-                    (mapping.ConfigColumnId==relation.Id||label is not null&&mapping.ConfigColumnId==label.Id)))continue;
+                    (mapping.ConfigColumnId==relation.Id&&(mapping.IsVisibleInGrid()||mapping.IsVisibleInEdit()||mapping.IsListFilterEnabled())||
+                     label is not null&&mapping.ConfigColumnId==label.Id&&
+                        (mapping.IsVisibleInGrid()||mapping.IsVisibleInEdit()||!projected&&mapping.IsListFilterEnabled()))))continue;
                 var target=MultiTarget(relation);
                 _=GlobalMultipleRelationTarget.Require(catalog,root,relation,target);
                 return true;

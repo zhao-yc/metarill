@@ -1036,13 +1036,15 @@ public sealed class SelectionNameFilterCompilationTests
 
         if(storage==1&&!multiple)
         {
-            // 同名普通列不具备已发布关系的维护证明，不能作为隐藏名称开放。
+            // B821 允许同项目普通物理名称列独立筛选，列本身仍按页面的可见性发布。
             catalog.ConfigColumns.Single(column=>column.Id=="27").Extra.Clear();
-            var unmanagedModel=GenerationModel.Create(catalog,ns);
-            var unmanagedTable=unmanagedModel.Tables.Single(item=>item.Source.Id=="2");
-            var unmanaged=SelectionNameFilterCompilation.ForPage(unmanagedModel,unmanagedTable,Assert.Single(unmanagedTable.Pages));
-            Assert.Empty(unmanaged.Bindings);
-            Assert.Single(unmanaged.Gaps);
+            var ordinaryModel=GenerationModel.Create(catalog,ns);
+            var ordinaryTable=ordinaryModel.Tables.Single(item=>item.Source.Id=="2");
+            var ordinaryPage=Assert.Single(ordinaryTable.Pages);
+            var ordinary=SelectionNameFilterCompilation.ForPage(ordinaryModel,ordinaryTable,ordinaryPage);
+            Assert.Equal("targetName",Assert.Single(ordinary.Bindings).FilterKey);
+            Assert.Empty(ordinary.Gaps);
+            Assert.DoesNotContain(ordinaryPage.Readable,column=>column.JsonName=="targetName");
         }
 
         // 去掉显式筛选授权后，辅助名称不能单独进入查询。
