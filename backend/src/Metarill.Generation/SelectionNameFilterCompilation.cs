@@ -26,10 +26,26 @@ internal static class SelectionNameFilterCompilation
         {
             var storage=SelectionDisplayFieldCompilation.Resolve(table,source);var key=storage.JsonName;
             void Gap(string reason)=>gaps.Add(new(source,key,"选择页名称筛选尚未支持："+reason));
-            if(EffectiveFilterKind(model,page,source)!=source.Source.ControlKind){Gap("页级controlKind改变了名称筛选的存储种类，尚未建立完整证明。");continue;}
+            void AddBinding(SelectionNameFilterKind bindingKind)
+            {
+                if(ambiguous.Contains(key)){Gap("多个来源控件声明了同一个名称筛选键。");return;}
+                if(bindings.Remove(key,out var previous)){gaps.Add(new(previous.Source,key,"选择页名称筛选尚未支持：多个来源控件声明了同一个名称筛选键。"));Gap("多个来源控件声明了同一个名称筛选键。");ambiguous.Add(key);return;}
+                bindings.Add(key,new(source,storage,key,bindingKind));
+            }
+            var effectiveKind=EffectiveFilterKind(model,page,source);
+            var listNameInput=source.Source.ControlKind=="List"&&effectiveKind=="SelectPage"&&!page.DetailColumns.Contains(source);
+            if(effectiveKind!=source.Source.ControlKind&&!listNameInput){Gap("页级controlKind改变了名称筛选的存储种类，尚未建立完整证明。");continue;}
             if(table.Source.IsRongyu is not(0 or 1)){Gap("未识别的存储模式不能建立名称谓词。");continue;}
             try
             {
+                if(listNameInput)
+                {
+                    var list=ListNameBinding(model,table,page,source,storage);
+                    storage=list.StorageColumn;
+                    key=list.FilterKey;
+                    AddBinding(list.Kind);
+                    continue;
+                }
                 var settings=model.Catalog.ConfigPageColumns.Single(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==source.Source.Id);
                 var definition=SelectionControlDefinition.Resolve(source,settings);var baseline=SelectionControlDefinition.Resolve(source,null);
                 var changedName=definition.NameField!=baseline.NameField;
@@ -139,10 +155,7 @@ internal static class SelectionNameFilterCompilation
                     }
                     kind=SelectionNameFilterKind.ScalarLike;
                 }
-                var binding=new SelectionNameFilterBinding(source,storage,key,kind);
-                if(ambiguous.Contains(key)){Gap("多个来源控件声明了同一个名称筛选键。");continue;}
-                if(bindings.Remove(key,out var previous)){gaps.Add(new(previous.Source,key,"选择页名称筛选尚未支持：多个来源控件声明了同一个名称筛选键。"));Gap("多个来源控件声明了同一个名称筛选键。");ambiguous.Add(key);continue;}
-                bindings.Add(key,binding);
+                AddBinding(kind);
             }
             catch(Exception error)when(error is JsonException or InvalidOperationException or ArgumentException or NotSupportedException){Gap("配置无法安全编译："+error.Message);}
         }
@@ -156,6 +169,56 @@ internal static class SelectionNameFilterCompilation
             bindings.Remove(binding.FilterKey);gaps.Add(new(binding.Source,binding.FilterKey,"选择页名称筛选尚未支持："+reason));
         }
         return new(bindings.Values.ToArray(),gaps.ToArray());
+    }
+
+    /// <summary>原表字段为 List 时，列表的名称文本框沿用真正下拉关系的目标、显示值和固定条件。</summary>
+    private static SelectionNameFilterBinding ListNameBinding(GenerationModel model,TableModel table,PageModel page,
+        ColumnModel source,ColumnModel storage)
+    {
+        var relation=RelationCompilation.ForPage(model,page,scopeSourceId:source.Source.Id).SingleOrDefault();
+        if(relation is null||relation.ParentBinding is {Declared:true,Binding:null}||
+            ForeignValidationRenderer.Target(model,source)!=relation.Target||
+            !NonRedundantReadCompilation.Physical(model,table,source))
+            throw new InvalidOperationException("原下拉缺少已绑定的外键和目标页。");
+
+        var target=relation.Target;
+        var name=relation.NameColumn;
+        if(name.Source.ColumnName!=SelectionDisplayFieldCompilation.NameField(table,source)||name.IsId||
+            name.IsJsonArray||!relation.TargetPage.Readable.Contains(name)||
+            name.Type!="string?"&&!DerivedRelationNamesCompilation.IsTypedName(model,table,target,name)||
+            ExactDataManageValues.IsSensitiveField(name.Source.ColumnName)||ManagerCredentialCompilation.IsCredential(target,name))
+            throw new InvalidOperationException("原下拉名称须来自目标页开放的同一表级显示字段。");
+
+        storage=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,name)??storage;
+        if(storage.Source.Id==source.Source.Id||ExactDataManageValues.IsSensitiveField(storage.Source.ColumnName)||
+            ManagerCredentialCompilation.IsCredential(table,storage))
+            throw new InvalidOperationException("原下拉缺少独立的安全名称列。");
+
+        if(table.Source.IsRongyu==1)
+        {
+            var ordinary=table.Source.YzProjectId==model.Catalog.YzProjectId&&
+                NonRedundantSelectionCompilation.UsesOrdinaryStoredName(model,table,source,storage,target,name);
+            if(!ordinary&&!NonRedundantSelectionCompilation.UsesManagedStoredName(model,table,source,storage,target,name,relation.TargetPage))
+                throw new InvalidOperationException("原下拉名称缺少同一关系的物理存储证明。");
+            return new(source,storage,storage.JsonName,SelectionNameFilterKind.ScalarLike);
+        }
+
+        if(!NonRedundantSelectionCompilation.IsDisplay(source,storage,name))
+            throw new InvalidOperationException("原下拉名称列没有绑定同一外键和目标名称。");
+        var field=storage.Source.ColumnName;
+        var targets=NonRedundantReadCompilation.ProjectSingleTargets(model,table,page,[field]);
+        if((NonRedundantReadCompilation.UsesProjectSingleRead(relation)||
+            NonRedundantReadCompilation.UsesPageBoundGlobalSingle(relation)||relation.FixedParent is not null)&&
+            !targets.Any(scope=>scope.ColumnId==source.Source.Id&&scope.PageId==relation.TargetPage.Source.Id))
+            throw new InvalidOperationException("原下拉名称联接缺少实际字典页的固定范围。");
+        var read=NonRedundantReadCompilation.CompilePage(model,table,[field],[],[],targets,[]);
+        read.RequireScalarLabelOrigin(field);
+        if(read.OutputTypes[field]!=DerivedRelationNamesCompilation.NameType(name))
+            throw new InvalidOperationException("原下拉名称联接的类型与辅助列不一致。");
+        var kind=name.Type=="string?"?SelectionNameFilterKind.JoinedScalarLike:
+            name.Source.LogicalType is "int32" or "int64"?SelectionNameFilterKind.JoinedIntegerLike:
+            SelectionNameFilterKind.JoinedTypedLike;
+        return new(source,storage,storage.JsonName,kind);
     }
 
     /// <summary>名称筛选复用副本传播的固定目标证明，不能从同表其它页面借用名称。</summary>

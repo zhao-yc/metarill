@@ -149,7 +149,7 @@ internal static class NonRedundantSelectionCompilation
     }
 
     /// <summary>固定副本继续读取表级名称，且实际选择页必须与原维护计划相同。</summary>
-    private static bool UsesManagedStoredName(GenerationModel model,TableModel table,ColumnModel source,ColumnModel storage,
+    internal static bool UsesManagedStoredName(GenerationModel model,TableModel table,ColumnModel source,ColumnModel storage,
         TableModel target,ColumnModel original,PageModel targetPage) =>
         storage.Type=="string?" && !storage.IsJsonArray &&
         GenerationModel.Enabled(storage.Source.Extra,"isJoinColumn") &&

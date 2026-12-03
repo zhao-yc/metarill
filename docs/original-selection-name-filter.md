@@ -2,11 +2,11 @@
 
 ## 固定合同
 
-原列表SelectPage/MultiSelectPage仍提交表级辅助名称键，原页面与控件不改。生成器复用SelectionNameFilterCompilation的固定来源/存储列计划：当前只支持本页可读物理字符串、已证明冗余名称，以及既有安全Multi子集；非冗余、名称投影缺失、任意附加SQL、页级nameField改变稳定存储语义等继续明确为缺口。
+原列表 SelectPage／MultiSelectPage 仍提交表级辅助名称键。生成器通过 `SelectionNameFilterCompilation` 将键绑定到来源字段、物理名称列或固定联接。不同来源争用同一个键、名称路径无法证明或配置条件不受支持时，完整包给出明确诊断。页级 List 名称输入的补充见 [B1113](#b1113-原下拉字段的列表名称筛选)。
 
 标量名称通过StringNameQuery使用列LIKE，保留原物理列比较规则；JSON名称数组通过Metarill.Data.Queries.JsonArrayNameQuery按解码后的字符串成员做字面子串匹配，不把序列化JSON当普通文本。所有值作为参数，目标列来自已编译实体属性；请求不含可选择的表/列/SQL。JSON方言当前仅MySQL。沿Data已经验收的损坏历史值策略：非法JSON、非数组或包含非空嵌套结构的文档整行不匹配；平坦数组内数值/布尔/null不当作名称；空嵌套容器不引入递归字符串。
 
-Query是唯一接线处，page、count、export共用：先应用原项目/父/软删除范围及名称条件，再排序/SQL分页或导出上限。已有独立来源ID筛选保留。只搜索本页已可读的本地冗余名称，不新增实时跨表读取或目标名称回填传播能力。
+分页、计数和导出共用固定查询条件。查询先应用原项目、父级、软删除范围和名称条件，再排序、分页或应用导出上限。页面已开放的独立来源 ID 条件继续按自身契约执行。名称筛选使用已有冗余副本或本页固定联接。
 
 ## 缺口与冲突
 
@@ -32,7 +32,7 @@ Server-200 MySQL8.4.11同四行Cafe/cafe/Café/CAFÉ的参数化列LIKE基线与
 
 ## 页级控件覆盖
 
-名称compiler与原ListFilters按同一有效controlKind及filterControlKind优先级判断实际请求键。页级将Text/List改为SelectPage/MultiSelectPage，或改变选择控件种类时，当前缺少完整存储证明，明确写filter Gap并拒绝非空名称键；Full应用包拒绝，BackendOnly仍可生成普通ID分支。基础Select/Multi改为Text/TextArea/RTF时，原UI提交源ID/存储键，后端不额外开放名称入口；int64只接收合法字符串ID，非法文本拒绝。筛选控件设为复选框时优先使用源字段，单选关系的标量源 ID 已支持精确集合查询。多值关系的显式复选按实际存储方式执行。非冗余匹配任一 ID，冗余按原整列匹配。见 [B315 原多值关系复选筛选](standalone-application.md#b315-原多值关系复选筛选)。[B314 原标量复选筛选](standalone-application.md#b314-原标量复选筛选)。
+生成器与原 `ListFilters` 按同一 `controlKind` 和 `filterControlKind` 优先级判断实际请求键。页面仅在筛选区使用 SelectPage 的名称输入时，表级 List 可沿已绑定关系编译，详见 [B1113](#b1113-原下拉字段的列表名称筛选)。Text 改为 SelectPage、改用另一种选择存储，或同一字段的详情编辑控件也从 List 改为 SelectPage 时，完整应用包继续报告存储证明缺口。基础 SelectPage／MultiSelectPage 改为 Text／TextArea／RTF 时，原页面提交源字段键。`int64` 接收合法字符串 ID。筛选控件设为复选框时优先使用源字段，单选关系按 ID 集合匹配。多值关系的显式复选按实际存储方式执行，非冗余匹配任一 ID，冗余按原整列匹配。见 [B315 原多值关系复选筛选](standalone-application.md#b315-原多值关系复选筛选) 和 [B314 原标量复选筛选](standalone-application.md#b314-原标量复选筛选)。
 
 ## 验证边界
 
@@ -42,3 +42,11 @@ Server-200 MySQL8.4.11同四行Cafe/cafe/Café/CAFÉ的参数化列LIKE基线与
 - 接线初版曾扩大7类56/56通过；该回归早于Latin比较修正，不代替当前修订的完整Generation最终验收。
 
 IPageExportService接收器只核真实生成Service投影，不称Excel字节或下载验收。Data原23行fixture按结构指纹/完整行/FK/trigger核验后清理，本片18行fixture仅三张随机独占表并反查已清；私有日志位于本克隆`.local/selection-name-query/`，不提交环境、连接串、日志、产物。最新33项包含前述17项中的16编译用例，不能相加；当前组合有39个唯一通过用例（33离线生成/原列表、真实HTTP/MySQL1、Data5）。初期v2矩阵唯一失败为负证明误把现有FormatException断成JsonException，实际非法文本已拒；更正异常断言及组合优先级后v3全过。此片不包含浏览器或全部数据库支持验收。
+
+## B1113 原下拉字段的列表名称筛选
+
+表字段为 List，且页级 SelectPage 配置只影响列表筛选时，C# 后端消费原 Vue 名称文本框提交的辅助键，例如 `groupName`。冗余表查询已有的物理名称。非冗余表使用显式或自动单值联接，沿原 List 绑定的实际字典页及固定条件取值。隐藏的外键和名称仅用于生成查询。分页、计数和 Excel 导出复用同一文本条件，名称联接保留在独立包的运行目录中。
+
+支持表级原名称和已发布字典名一致的配置。页级改用另一名称字段、目标页与声明外键不一致、名称列联接另一字段时，完整包给出明确诊断。详情里的控件类型变更继续使用原有生成校验。
+
+定向回归覆盖 24 项。三个完整 Web 包离线构建并运行生成 Vue 的筛选请求，两种非冗余包另从实际程序集初始化列表和导出的读取计划。最终六项名称用例复验通过，包含三个无效配置，已计在 24 项内。API、CLI 严格构建通过。专项 MySQL、浏览器和性能验收留到后续阶段。

@@ -1083,7 +1083,139 @@ public sealed class SelectionNameFilterCompilationTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
-    /// <summary>真实原Vue的页级控件覆盖必须与固定Query键一致；正向未知种类显式缺口，反向只保留源ID。</summary>
+    /// <summary>原下拉仅用于筛选时，原文本框和生成查询使用同一个已证明的名称键。</summary>
+    [Theory]
+    [InlineData("stored")]
+    [InlineData("joined")]
+    [InlineData("automatic")]
+    public async Task List_name_overlay_uses_existing_storage_or_a_fixed_read_dependency(string storage)
+    {
+        var catalog = ListNameOverlayCatalog(storage);
+        const string ns = "Example.ListNameOverlay";
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(item => item.Source.Id == "1");
+        var page = Assert.Single(table.Pages);
+        var plan = SelectionNameFilterCompilation.ForPage(model, table, page);
+        Assert.Empty(plan.Gaps);
+        var binding = Assert.Single(plan.Bindings);
+        Assert.Equal("groupName", binding.FilterKey);
+        Assert.Equal(storage == "stored" ? SelectionNameFilterKind.ScalarLike : SelectionNameFilterKind.JoinedScalarLike,
+            binding.Kind);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-list-name-overlay");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var package = new ApplicationPackager().Create(catalog, directory, ns, NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            var list = await File.ReadAllTextAsync(Path.Combine(directory, "frontend/pages/yzp/customer-list-101.vue"));
+            Assert.Contains("v-model='filters.groupName'", list);
+            Assert.DoesNotContain("v-model='filters.groupId'", list);
+            var backend = Path.Combine(directory, "backend/generated");
+            var service = await File.ReadAllTextAsync(Path.Combine(backend, "Services/CustomerService.g.cs"));
+            Assert.Contains("Count101Async", service);
+            Assert.Contains("Export101Async", service);
+            if (storage == "stored")
+            {
+                Assert.Contains("StringNameQuery.ApplyLike(session, query, entity => entity.GroupName, value)", service);
+                Assert.Contains("Query101(request, actor).CountAsync", service);
+                Assert.Contains("Order101(Query101(request, actor), request)", service.Split("Export101Async")[^1]);
+            }
+            else
+            {
+                Assert.Contains("new(\"group_name\",FixedReadComparison.Contains,filter.Value.GetString()!)", service);
+                Assert.Contains("StatisticsAsync(ReadPlan101.BindAccount(actor),ReadFilters101(request,actor)", service);
+                Assert.Contains("ReadFilters101(request,actor)", service.Split("Export101Async")[^1]);
+                var read = NonRedundantReadCompilation.ForPage(model, table, page);
+                Assert.Contains("group_name", read.Dependencies);
+                Assert.DoesNotContain("group_name", read.ReadOutputs);
+                var scope = Assert.Single(read.SingleTargets);
+                Assert.Equal("201", scope.PageId);
+                Assert.Equal("101", scope.ControlSourcePageId);
+                Assert.True(scope.ApplyPageCondition);
+            }
+            var vo = await File.ReadAllTextAsync(Path.Combine(backend, "VOs/CustomerPage101Vo.g.cs"));
+            Assert.DoesNotContain("GroupName", vo);
+            Assert.DoesNotContain("GroupId", vo);
+            await RunProbe(directory, "scalar");
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(directory, operation);
+            if (storage != "stored")
+            {
+                // 使用实际编译的完整包，确认精简发布快照能重建同一隐藏联接。
+                var assembly = Assembly.Load(await File.ReadAllBytesAsync(Path.Combine(directory,
+                    "backend/Application.Host/bin/Debug/net10.0/Application.Host.dll")));
+                var type = assembly.GetType(ns + ".Generated.Services.CustomerService", throwOnError: true)!;
+                foreach (var field in new[] { "ReadPlan101", "ExportReadPlan101" })
+                {
+                    var read = Assert.IsType<NonRedundantReadPlan>(type.GetField(field, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
+                    read.RequireScalarLabelOrigin("group_name");
+                    Assert.DoesNotContain("group_name", read.OutputTypes.Keys);
+                }
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>原下拉名称筛选必须沿同一外键、固定目标页和表级显示名。</summary>
+    [Theory]
+    [InlineData("renamed")]
+    [InlineData("foreign-page")]
+    [InlineData("unbound-storage")]
+    public void List_name_overlay_rejects_unproved_paths(string scenario)
+    {
+        var catalog = ListNameOverlayCatalog("joined");
+        var field = catalog.ConfigPageColumns.Single(item => item.ConfigColumnId == "21");
+        if (scenario == "renamed")
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"id"}""");
+        if (scenario == "foreign-page")
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"101"}""");
+        if (scenario == "unbound-storage")
+            catalog.ConfigColumns.Single(item => item.Id == "22").Extra["columnFullName"] =
+                JsonSerializer.SerializeToElement("group.id");
+        var model = GenerationModel.Create(catalog, "Example.InvalidListNameOverlay");
+        var table = model.Tables.Single(item => item.Source.Id == "1");
+        var plan = SelectionNameFilterCompilation.ForPage(model, table, Assert.Single(table.Pages));
+        Assert.Empty(plan.Bindings);
+        Assert.Contains("名称筛选尚未支持", Assert.Single(plan.Gaps).Reason);
+    }
+
+    /// <summary>原 List 的字典页可为普通列表。筛选配置不把隐藏的外键和名称加入返回值。</summary>
+    private static MetadataCatalog ListNameOverlayCatalog(string storage)
+    {
+        var catalog = PublishedScalarCatalog();
+        var foreign = catalog.ConfigColumns.Single(item => item.Id == "21");
+        foreign.ControlKind = "List";
+        foreign.ControlDetail = storage == "stored"
+            ? """{"tableId":"2","nameField":"name"}"""
+            : """{"tableId":"2","nameField":"name","whereSql":"status = 1"}""";
+        foreign.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("201");
+        var source = catalog.ConfigPageColumns.Single(item => item.ConfigColumnId == "21");
+        source.IsShow = source.IsEdit = 0;
+        source.Extra["controlKind"] = JsonSerializer.SerializeToElement("SelectPage");
+        catalog.ConfigPages.Single(item => item.Id == "101").IsExport = 1;
+        var target = catalog.ConfigPages.Single(item => item.Id == "201");
+        target.Extra["type"] = JsonSerializer.SerializeToElement(0);
+        catalog.ConfigPageColumns.RemoveAll(item => item.ConfigColumnId == "22");
+        if (storage != "stored")
+        {
+            foreach (var table in catalog.ConfigTables) table.IsRongyu = 0;
+            catalog.ConfigColumns.Single(item => item.Id == "201").IsDbNotNull = 1;
+            catalog.ConfigColumns.Add(new() { Id = "204", ConfigTableId = "2", ColumnName = "status",
+                LogicalType = "int32", YzProjectId = catalog.YzProjectId });
+            if (storage == "automatic") catalog.ConfigColumns.RemoveAll(item => item.Id == "22");
+            else
+            {
+                var name = catalog.ConfigColumns.Single(item => item.Id == "22");
+                name.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+                name.Extra["columnFullName"] = JsonSerializer.SerializeToElement("group.name");
+            }
+        }
+        return catalog;
+    }
+
+    /// <summary>原Vue的编辑控件覆盖不能借用另一种存储合同，反向文本覆盖保留源ID。</summary>
     [Theory]
     [InlineData("", "SelectPage")][InlineData("", "MultiSelectPage")]
     [InlineData("List", "SelectPage")][InlineData("List", "MultiSelectPage")]
