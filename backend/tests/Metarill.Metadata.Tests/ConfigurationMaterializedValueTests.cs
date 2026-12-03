@@ -4481,16 +4481,81 @@ public sealed partial class ConfigurationMaterializedValueTests
     public async Task Real_sort_workbench_and_copy_page_use_current_target_values()
     {
         using var f=new Fixture();var workbench=new MetadataWorkbenchBusiness(f.Store,f.Authorization,f.Registry,f.Ids,f.Observer);
+        f.Get("config_column",20)["sort_no"]=15;
         var snapshot=await workbench.ColumnOrderAsync("10");
         await workbench.SaveColumnOrderAsync(JsonSerializer.SerializeToElement(new[]{new{id="20",sortNo=77}}),snapshot.Revision);
-        Assert.Equal(77,Convert.ToInt32(f.Get("config_page_column",40)["config_column_sort_no"],CultureInfo.InvariantCulture));
+        Assert.Equal(10,Convert.ToInt32(f.Get("config_page_column",40)["config_column_sort_no"],CultureInfo.InvariantCulture));
         // 排序只传播排序，不替用户执行历史名称回填。
         Assert.Equal("stale_name",f.Get("config_page_column",40)["config_column_column_name"]);
         var business=new ConfigurationActionsBusiness(f.Store,f.Registry,new MetadataRepository(f.Store,f.Registry),f.Authorization,f.Ids,f.Observer);
         var result=await business.CopyPageAsync("30");var pageId=long.Parse(result.PageId!,CultureInfo.InvariantCulture);
         Assert.Equal("actual_table",f.Get("config_page",pageId)["config_table_table_name"]);
         var field=f.Provider.Rows["config_page_column"].Single(row=>Convert.ToInt64(row["config_page_id"],CultureInfo.InvariantCulture)==pageId);
-        Assert.Equal("source_column",field["config_column_column_name"]);Assert.Equal(77,Convert.ToInt32(field["config_column_sort_no"],CultureInfo.InvariantCulture));
+        Assert.Equal("source_column",field["config_column_column_name"]);Assert.Equal(10,Convert.ToInt32(field["config_column_sort_no"],CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>原排序以输入值升序排列，同号沿用提交顺序，规范序号同步到页面字段。</summary>
+    [Fact]
+    public async Task Column_sort_workbench_normalizes_in_stable_request_order()
+    {
+        using var f = new Fixture();
+        AddColumn(f, 22, 42);
+        AddColumn(f, 23, 43);
+        AddColumn(f, 24, 44);
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var initial = await workbench.ColumnOrderAsync("10");
+        var saved = await workbench.SaveColumnOrderAsync(JsonSerializer.SerializeToElement(new[]
+        {
+            new { id = "23", sortNo = "99" },
+            new { id = "20", sortNo = "99" },
+            new { id = "22", sortNo = "-8" }
+        }), initial.Revision);
+
+        Assert.Equal(new[] { "22", "23", "20", "24" }, saved.Rows.Select(row => (string)row["id"]!));
+        Assert.Equal(new[] { 10, 20, 30, 50 }, saved.Rows.Select(row => (int)row["sortNo"]!));
+        Assert.Equal(10, f.Get("config_page_column", 42)["config_column_sort_no"]);
+        Assert.Equal(20, f.Get("config_page_column", 43)["config_column_sort_no"]);
+        Assert.Equal(30, f.Get("config_page_column", 40)["config_column_sort_no"]);
+        Assert.Equal(50, f.Get("config_page_column", 44)["config_column_sort_no"]);
+    }
+
+    /// <summary>后项无法写入时，已写的原字段排序和页面字段缓存一并回滚。</summary>
+    [Fact]
+    public async Task Column_sort_workbench_rolls_back_when_later_update_affects_no_rows()
+    {
+        using var f = new Fixture();
+        f.Get("config_column", 20)["sort_no"] = 80;
+        AddColumn(f, 22, 42);
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var initial = await workbench.ColumnOrderAsync("10");
+        var before = f.Snapshot();
+        object? firstWrittenSort = null, firstWrittenCache = null;
+        f.Provider.SkipWrite = (sql, parameters) =>
+        {
+            if (!sql.StartsWith("UPDATE `config_column` ", StringComparison.Ordinal) ||
+                !Equals(parameters["record_id"].Value, 22L)) return false;
+            firstWrittenSort = f.Get("config_column", 20)["sort_no"];
+            firstWrittenCache = f.Get("config_page_column", 40)["config_column_sort_no"];
+            return true;
+        };
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => workbench.SaveColumnOrderAsync(
+            JsonSerializer.SerializeToElement(new[] { new { id = "20", sortNo = 1 }, new { id = "22", sortNo = 2 } }),
+            initial.Revision));
+
+        Assert.Contains("字段排序保存失败", error.Message);
+        Assert.Equal(10, firstWrittenSort);
+        Assert.Equal(10, firstWrittenCache);
+        Assert.Equal(before, f.Snapshot());
+    }
+
+    /// <summary>同表字段和页面映射使用独立历史排序，为原工作台保存提供读写夹具。</summary>
+    private static void AddColumn(Fixture fixture, long columnId, long pageColumnId)
+    {
+        fixture.Add("config_column", Row(("id", columnId), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", $"field_{columnId}"), ("name", $"字段 {columnId}"), ("sort_no", 50)));
+        fixture.Add("config_page_column", Row(("id", pageColumnId), ("yz_project_id", 1L), ("config_column_id", columnId),
+            ("config_page_id", 30L), ("config_column_sort_no", 50)));
     }
 
     /// <summary>原批量预检及事务保存都保留完整类型，回读后可直接交给结构编译器。</summary>

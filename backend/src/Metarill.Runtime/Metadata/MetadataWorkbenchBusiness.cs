@@ -143,7 +143,7 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
         return new MetadataRowsSnapshot(ColumnRows(scope), TableRevision(scope));
     }, cancellationToken);
 
-    /// <summary>顺序批量写入使用同一表版本和数据库行锁，不接受系统字段或其他表的字段。</summary>
+    /// <summary>按原列排序协议生成规范序号，在当前表版本与事务内同步页面字段缓存。</summary>
     public Task<MetadataRowsSnapshot> SaveColumnOrderAsync(JsonElement request, string? revision, CancellationToken cancellationToken = default)
     {
         var patches = MetadataWorkbenchRules.ColumnOrderPatches(request);
@@ -158,10 +158,16 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
             var ids = scope.Columns.Select(row => SqlRowStore.Id(row)).ToHashSet();
             if (patches.Any(patch => !ids.Contains(patch.Id))) throw new InvalidOperationException("不能跨表或项目批量修改字段顺序。");
             var actor = authorization.RequireAdministrator();
-            foreach (var patch in patches)
+            var projectId = SqlRowStore.Id(scope.Project);
+            // OrderBy 是稳定排序，同号保持工作台提交顺序。数据库只保存规范序号。
+            var ordered = patches.OrderBy(patch => (int)patch.Values["sort_no"]!).ToArray();
+            for (var index = 0; index < ordered.Length; index++)
             {
-                await store.UpdateAsync("config_column", patch.Id, Audit(patch.Values.ToDictionary(pair => pair.Key, pair => pair.Value), actor), cancellationToken);
-                await configurationMutations.SynchronizeColumnOrderDerivedAsync(patch.Id,MetadataWorkbenchRules.ParseId(actor.ProjectId),cancellationToken);
+                var id = ordered[index].Id;
+                var values = Audit(new() { ["sort_no"] = checked((index + 1) * 10) }, actor);
+                if (await store.UpdateAsync("config_column", id, values, cancellationToken) != 1)
+                    throw new InvalidOperationException($"字段排序保存失败：{id}");
+                await configurationMutations.SynchronizeColumnOrderDerivedAsync(id, projectId, cancellationToken);
             }
             var next = await ReadTableScopeAsync(tableId, cancellationToken);
             return new MetadataRowsSnapshot(ColumnRows(next), TableRevision(next));

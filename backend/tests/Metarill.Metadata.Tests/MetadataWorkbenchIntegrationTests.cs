@@ -61,6 +61,8 @@ public sealed class MetadataWorkbenchIntegrationTests
         Assert.Equal(10,(await business.ColumnOrderAsync(f.TableId.ToString())).Rows[0]["sortNo"]);
         var after=await business.SaveColumnOrderAsync(Json(new[]{new{id=f.FirstColumnId.ToString(),sortNo="99"},new{id=f.SecondColumnId.ToString(),sortNo="1"}}),before.Revision);
         Assert.Equal(f.SecondColumnId.ToString(),after.Rows[0]["id"]);
+        Assert.Equal(10, after.Rows[0]["sortNo"]);
+        Assert.Equal(20, after.Rows.Single(row => (string)row["id"]! == f.FirstColumnId.ToString())["sortNo"]);
         await Assert.ThrowsAsync<MetadataRevisionConflictException>(()=>business.SaveColumnOrderAsync(Json(new[]{new{id=f.FirstColumnId.ToString(),sortNo="0"}}),before.Revision));
     }
     /// <summary>不同连接代表不同进程，数据库行锁确保同一旧版本最多一个写入获胜。</summary>
