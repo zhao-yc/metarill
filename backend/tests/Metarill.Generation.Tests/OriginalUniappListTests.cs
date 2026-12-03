@@ -137,14 +137,28 @@ public sealed class OriginalUniappListTests
     [InlineData("[42,2147483648]", "ConstDownList", true)]
     [InlineData("[true]", "ConstDownList", true)]
     [InlineData("[42,]", "ConstList", true)]
-    public async Task Invalid_integer_filter_default_is_rejected_before_generation(string value, string control, bool checkboxArray)
+    public Task Invalid_integer_filter_default_is_rejected_before_generation(string value, string control, bool checkboxArray) =>
+        VerifyInvalidNumericFilterDefault(value, control, checkboxArray, "int");
+
+    /// <summary>已有或直接导入的配置不能在首次请求中静默舍入小数，复选数组逐项校验。</summary>
+    [Theory]
+    [InlineData("1e-40", "Text", false)]
+    [InlineData("12345678901234567890123456789.01", "ConstDownList", false)]
+    [InlineData("[9007199254740993.51,1e-40]", "ConstList", true)]
+    [InlineData("[42,12345678901234567890123456789.01]", "ConstDownList", true)]
+    [InlineData("[42,null]", "ConstList", true)]
+    [InlineData("[42,]", "ConstList", true)]
+    public Task Invalid_decimal_filter_default_is_rejected_before_generation(string value, string control, bool checkboxArray) =>
+        VerifyInvalidNumericFilterDefault(value, control, checkboxArray, "decimal");
+
+    private static async Task VerifyInvalidNumericFilterDefault(string value, string control, bool checkboxArray, string logicalType)
     {
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-list");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         var catalog = Catalog(1);
         var column = new ColumnMetadata
         {
-            Id = "quantity", ConfigTableId = "1", ColumnName = "quantity", LogicalType = "int",
+            Id = "quantity", ConfigTableId = "1", ColumnName = "quantity", LogicalType = logicalType,
             ControlKind = control, ControlDetail = control.StartsWith("Const", StringComparison.Ordinal) ? "默认|42" : ""
         };
         if (checkboxArray) column.Extra["filterControlKind"] = JsonSerializer.SerializeToElement("CheckBox");
@@ -162,7 +176,7 @@ public sealed class OriginalUniappListTests
         try
         {
             var failure = Assert.ThrowsAny<InvalidOperationException>(() =>
-                new CSharpGenerator().Generate(catalog, output, "Example.InvalidIntegerFilter"));
+                new CSharpGenerator().Generate(catalog, output, "Example.InvalidNumericFilter"));
             Assert.Contains("quantity", failure.Message);
             Assert.Contains("筛选默认值", failure.Message);
             Assert.False(Directory.Exists(output));

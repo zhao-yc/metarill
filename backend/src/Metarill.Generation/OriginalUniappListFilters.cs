@@ -43,6 +43,7 @@ internal static partial class OriginalUniappListRenderer
                 requests.Append($"that.originalOptionRequest({{url:{J(route)},data:{{parentId:that.parent_id}},method:'POST',sendSessionId:true,success(res){{if(res.code===200)that.{name}=res.data||[];}}}});");
                 continue;
             }
+            var numericDefault = MetadataNumericFilterDefault.Read(column.Source, field);
             if (ControlRenderer.HasCheckboxArrayFilter(column))
             {
                 markup.AppendLine($"<uni-data-checkbox multiple v-model='filters.{key}' :localdata='{key}Range' /></uni-forms-item>");
@@ -72,10 +73,9 @@ internal static partial class OriginalUniappListRenderer
                     optionFields.Add(key + "Range");
                     checkboxOptions.Add(scope);
                 }
-                var integerDefaults = MetadataIntegerFilterDefault.ReadCheckbox(column.Source, field);
-                defaults.Append(integerDefaults is null
+                defaults.Append(numericDefault is null
                     ? CheckboxDefault(table, column, kind, value, standardBoolean, kind == "MultiCheckBoxDatabase" && scope is not null)
-                    : $"this.filters.{key}={J(integerDefaults)};");
+                    : $"this.filters.{key}={J(numericDefault)};");
                 continue;
             }
             var inputKey = key;
@@ -140,8 +140,7 @@ internal static partial class OriginalUniappListRenderer
             else
             {
                 // 默认值与实际候选使用同一编码。单值控件的 v-model 接受字符串或数字。
-                var integer = MetadataIntegerFilterDefault.Read(column.Source, field);
-                var literal = integer.HasValue ? J(integer.Value) : kind switch
+                var literal = numericDefault is not null ? J(numericDefault) : kind switch
                 {
                     "ConstList" or "ConstDownList" => J(ConstantValue(column, value, scalar: true)),
                     "CheckBox" when column.Type == "bool?" => J(StandardCheckboxValue(ConstantValue(column, value))),

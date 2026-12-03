@@ -28,7 +28,7 @@ public sealed partial class ConfigurationMutationObserver
         if (!ConfigurationPageDefaults.IsFunctionTable(owner) &&
             (context.IsCreate || context.SubmittedFields.Keys.Any(key =>
                 key is "query_default_value" or "is_in_filter" or "is_search" or "config_column_id" or "config_page_id" or "control_kind")))
-            MetadataIntegerFilterDefault.Validate(MetadataRepository.DecodeRow<ColumnMetadata>(column),
+            MetadataNumericFilterDefault.Validate(MetadataRepository.DecodeRow<ColumnMetadata>(column),
                 MetadataRepository.DecodeRow<PageColumnMetadata>(row));
         // 只验证实际编辑的覆盖，未触及明细继续沿用原保存值。
         if (!context.IsCreate && !context.SubmittedFields.ContainsKey("config_column_id") &&

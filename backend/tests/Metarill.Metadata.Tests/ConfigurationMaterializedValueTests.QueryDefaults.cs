@@ -15,12 +15,28 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(true, "ConstDownList", false)]
     [InlineData(false, "ConstList", true)]
     [InlineData(true, "ConstDownList", true)]
-    public async Task Integer_query_default_rejects_invalid_page_field_save(bool mcp, string? pageControl, bool checkboxArray)
+    public Task Integer_query_default_rejects_invalid_page_field_save(bool mcp, string? pageControl, bool checkboxArray) =>
+        VerifyNumericDefaultSave(mcp, pageControl, checkboxArray, "int32", "int",
+            checkboxArray ? "[42,1.5]" : "1.5", checkboxArray ? """["1,200",42.0]""" : "1,200");
+
+    /// <summary>同一配置入口拒绝无法精确表示的小数，合法小数文本保持原保存值。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task Decimal_query_default_rejects_inexact_page_field_save(bool mcp, bool checkboxArray) =>
+        VerifyNumericDefaultSave(mcp, "ConstList", checkboxArray, "decimal", "decimal",
+            checkboxArray ? "[42,1e-40]" : "12345678901234567890123456789.01",
+            checkboxArray ? """[9007199254740993.50,"9007199254740993.51"]""" : "9007199254740993.50");
+
+    private static async Task VerifyNumericDefaultSave(bool mcp, string? pageControl, bool checkboxArray, string logicalType,
+        string physicalType, string invalidDefault, string validDefault)
     {
         using var f = new Fixture();
         var column = f.Get("config_column", 20);
-        column["logical_type"] = "int32";
-        column["column_type"] = "int";
+        column["logical_type"] = logicalType;
+        column["column_type"] = physicalType;
         column["control_kind"] = "Text";
         if (checkboxArray) column["filter_control_kind"] = "CheckBox";
         var field = f.Get("config_page_column", 40);
@@ -31,10 +47,9 @@ public sealed partial class ConfigurationMaterializedValueTests
             field["control_detail"] = "常用|1200,其他|42";
         }
         var before = f.Snapshot();
-        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(checkboxArray ? "[42,1.5]" : "1.5"));
+        var failure = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(invalidDefault));
         Assert.Contains("source_column", failure.Message);
         Assert.Equal(before, f.Snapshot());
-        var validDefault = checkboxArray ? """["1,200",42.0]""" : "1,200";
         await Save(validDefault);
         Assert.Equal(validDefault, f.Get("config_page_column", 40)["query_default_value"]);
         await Save("");
@@ -58,18 +73,21 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
-    /// <summary>批量启用历史筛选和把文本列改成整数，均不能留下首次查询无法解析的默认值。</summary>
+    /// <summary>批量启用历史筛选和把文本列改成数值列，均不能留下首次查询无法解析的默认值。</summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Integer_query_default_protects_filter_activation_and_type_change(bool changeType, bool checkboxArray)
+    [InlineData(false, false, "int32", "int")]
+    [InlineData(true, false, "int32", "int")]
+    [InlineData(false, true, "int32", "int")]
+    [InlineData(true, true, "int32", "int")]
+    [InlineData(false, true, "decimal", "decimal")]
+    [InlineData(true, false, "decimal", "decimal")]
+    public async Task Numeric_query_default_protects_filter_activation_and_type_change(bool changeType, bool checkboxArray,
+        string logicalType, string physicalType)
     {
         using var f = new Fixture();
         var column = f.Get("config_column", 20);
-        column["logical_type"] = changeType ? "string" : "int32";
-        column["column_type"] = changeType ? "varchar" : "int";
+        column["logical_type"] = changeType ? "string" : logicalType;
+        column["column_type"] = changeType ? "varchar" : physicalType;
         column["control_kind"] = checkboxArray ? "ConstList" : "Text";
         if (checkboxArray)
         {
@@ -77,7 +95,8 @@ public sealed partial class ConfigurationMaterializedValueTests
             column["control_detail"] = "常用|42,其他|1200";
         }
         var field = f.Get("config_page_column", 40);
-        field["query_default_value"] = checkboxArray ? "[42,2147483648]" : "2147483648";
+        var invalidValue = logicalType == "decimal" ? "1e-40" : "2147483648";
+        field["query_default_value"] = checkboxArray ? $"[42,{invalidValue}]" : invalidValue;
         field["is_in_filter"] = changeType ? 1 : 0;
         var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
         var snapshot = await workbench.PageFieldsAsync("30");
@@ -90,7 +109,7 @@ public sealed partial class ConfigurationMaterializedValueTests
                     JsonSerializer.SerializeToElement(new[] { new { id = "40", isInFilter = 1 } }), snapshot.Revision);
                 return;
             }
-            var patch = Row(("logical_type", "int32"), ("column_type", "int"));
+            var patch = Row(("logical_type", logicalType), ("column_type", physicalType));
             await f.Session.InTransactionAsync(async () =>
             {
                 await f.Store.UpdateAsync("config_column", 20, patch);
