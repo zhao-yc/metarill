@@ -78,8 +78,10 @@ public sealed class CrossTableCachePlanTests
     [InlineData("string",false,true)]
     [InlineData("string",true,true)]
     [InlineData("int64",true,true,0)]
+    [InlineData("string",false,false,1,true)]
+    [InlineData("int64",true,true,0,true)]
     public void Account_backfill_binds_row_ownership_and_preserves_other_caches(string ownerType,bool global,
-        bool globalSource=false,int targetStorage=1)
+        bool globalSource=false,int targetStorage=1,bool scalarProjection=false)
     {
         var catalog=Catalog("string","caption");
         catalog.ConfigColumns.Add(new(){Id="source_owner",ConfigTableId="source",ColumnName="record_owner_id",LogicalType=ownerType});
@@ -107,8 +109,18 @@ public sealed class CrossTableCachePlanTests
                 CrossTablePageId=item.TargetTableId=="country"?"country_list":null}).ToArray();
         }
         var account=definitions[0] with{CrossTableAccountPageId="country_list"};
-        var result=RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog,definitions[1..],[account]);
-        Assert.Equal(new[]{"country_name"},result.MixedSourceColumns["cross_cache_source"]);
+        var derived=new List<RelationCacheDefinition>{account};
+        if(scalarProjection)
+        {
+            catalog.ConfigColumns.Add(new(){Id="country_rank",ConfigTableId="country",ColumnName="rank_no",LogicalType="int32"});
+            catalog.ConfigColumns.Add(new(){Id="source_rank",ConfigTableId="source",ColumnName="country_rank_no",LogicalType="int32",
+                Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
+                    ["columnFullName"]=JsonSerializer.SerializeToElement("country.rank_no")}});
+            derived.Add(account with{ValueColumnId="country_rank",CacheColumnId="source_rank",CrossTableScalarProjection=true});
+        }
+        var result=RelationMaintenanceCatalog.CompileWithDerivedCrossTables(catalog,definitions[1..],derived);
+        Assert.Equal(scalarProjection?new[]{"country_name","country_rank_no"}:new[]{"country_name"},
+            result.MixedSourceColumns["cross_cache_source"]);
         Assert.Contains("cross_cache_country",result.MixedTargets);
         var adapter=typeof(RelationMaintenanceCatalog).GetProperty("Mixed",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(result)!;
         var consumers=(System.Collections.IEnumerable)adapter.GetType().GetProperty("Consumers",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(adapter)!;
@@ -119,6 +131,14 @@ public sealed class CrossTableCachePlanTests
         Assert.Contains(".`owner_id` AS CHAR)=BINARY",sql);
         Assert.Contains(".`enabled`=@mt_cross_cache_",sql);
         Assert.DoesNotContain("current_yz_manager_id",sql);
+        if(scalarProjection)
+        {
+            var read=Assert.Single(result.Mixed.Consumers).Read;
+            Assert.Equal("int32",read.Types["country_rank_no"]);
+            Assert.Contains(".`rank_no`",read.Expression("country_rank_no"));
+            Assert.Contains(read.Reverse,entry=>entry.TargetTable=="cross_cache_country"&&
+                entry.Outputs.TryGetValue("country_rank_no",out var fields)&&fields.Contains("owner_id")&&fields.Contains("rank_no"));
+        }
 
         if(globalSource)
         {

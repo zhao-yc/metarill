@@ -2047,7 +2047,9 @@ public static partial class MySqlNonRedundantReadCompiler
             var visible=NestedCrossCondition(level,alias,row,selfTreeFields:treeNames,joinedFields:joined,publishedProjectScope:project);
             var nameOwner=joinedName?row:null;
             var name=Resolve(target,alias,value.ColumnName,nameOwner);
-            return ("CASE WHEN "+alias+".`id` IS NOT NULL AND "+visible+" THEN "+MySqlMultiValueLabel.Text(name.Sql,name.Type)+" END","string");
+            var result=definition.CrossTableScalarProjection?name.Sql:MySqlMultiValueLabel.Text(name.Sql,name.Type);
+            return ("CASE WHEN "+alias+".`id` IS NOT NULL AND "+visible+" THEN "+result+" END",
+                definition.CrossTableScalarProjection?name.Type:"string");
         }
 
         /// <summary>同一条查询展开所需祖先，写入沿同一事务锁定全部联接。候选内部的存储校验不进入外层 VO。</summary>

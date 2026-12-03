@@ -783,7 +783,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     var joinedTree=joinedName&&refresh.SelfTreePageId is not null&&!GlobalCrossTableTarget.Declared(target);
                     var crossRootList=refresh.CrossTableColumnId is not null&&foreign.ControlKind=="List";
                     var projectBoundSource=CrossTableCacheProof.UsesProjectBoundSource(catalog,table,refresh);
-                    if(crossGlobal||joinedCross||crossRootList||projectBoundSource)
+                    if(crossGlobal||joinedCross||crossRootList||projectBoundSource||refresh.CrossTableScalarProjection)
                         _=CrossTableCacheProof.Require(catalog,table,foreign,target,value,column!,refresh,refreshMultiples);
                     var pageId=refresh.SelfTreePageId??(crossGlobal&&(projectBoundSource||target.IsRongyu==0||MultiValueLabel.IsTyped(value.LogicalType))&&
                         refresh.CrossTableAccountPageId is null?refresh.CrossTablePageId:null);
@@ -824,7 +824,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     }
                     var projected=Resolve(target,targetAlias,value.ColumnName,nameOwner);
                     // 自树和跨表的受管标量名称共用文本格式，便于候选与回填结果一致。
-                    var textLabel=(refresh.CrossTableColumnId is not null||foreign.ControlKind=="CascadeTree")&&MultiValueLabel.IsTyped(projected.Type);
+                    var textLabel=!refresh.CrossTableScalarProjection&&(refresh.CrossTableColumnId is not null||foreign.ControlKind=="CascadeTree")&&MultiValueLabel.IsTyped(projected.Type);
                     return textLabel?(MySqlMultiValueLabel.Text(projected.Sql,projected.Type),"string"):projected;
                 }
                 foreach(var tree in columns[table.Id].Values.Where(item=>item.ControlKind=="CascadeTree"&&item.ColumnName.EndsWith("_id",StringComparison.Ordinal)))

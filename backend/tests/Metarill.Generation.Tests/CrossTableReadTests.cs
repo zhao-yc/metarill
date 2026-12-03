@@ -108,6 +108,51 @@ public sealed class CrossTableReadTests
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class CrossTablePackageTests
 {
+    /// <summary>显式级联标量副本经过原页面发布，并登记同一来源和目标的写后刷新与维护。</summary>
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(true,false)]
+    [InlineData(true,true)]
+    [InlineData(true,true,true,0)]
+    public async Task Redundant_cross_scalar_reloads_propagation_and_maintenance(bool global,bool shared,
+        bool globalSource=false,int targetStorage=1)
+    {
+        const string prefix="cross_scalar_copy";
+        const string projectNamespace="Example.CrossScalarCopy";
+        var catalog=shared?SharedCrossTableGenerationTests.Catalog(prefix,"string","string"):
+            RedundantMultiNameCacheTests.Published(CrossTableNameCacheGenerationTests.Catalog(prefix,"string","string",false));
+        var dictionary=catalog.ConfigTables.Single(table=>table.Id=="3");
+        dictionary.IsRongyu=targetStorage;
+        if(global)dictionary.Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        if(globalSource)catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
+        new FrontendPackager().Validate(catalog);
+
+        catalog.ConfigColumns.Add(new(){Id="9301",ConfigTableId="3",ColumnName="rank_no",LogicalType="int32"});
+        catalog.ConfigColumns.Add(new(){Id="9302",ConfigTableId="2",ColumnName="country_rank_no",Name="国家排序",
+            LogicalType="int32",Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
+                ["columnFullName"]=JsonSerializer.SerializeToElement("country.rank_no")}});
+        catalog.ConfigPageColumns.Add(new(){Id="2019302",ConfigPageId="201",ConfigColumnId="9302",IsShow=1,IsEdit=0});
+        new FrontendPackager().Validate(catalog);
+
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-scalar-copy");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),projectNamespace);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var maintenance=(RelationMaintenanceCatalog)assembly.GetType(projectNamespace+".Generated.GeneratedRelationMaintenance",true)!
+                .GetProperty("Catalog")!.GetValue(null)!;
+            Assert.Contains("country_rank_no",maintenance.MixedSourceColumns.GetValueOrDefault(prefix+"_source",[]));
+            Assert.Contains(prefix+"_country",maintenance.MixedTargets);
+            var generatorFiles=Path.Combine(directory,"generated/Services");
+            var source=await File.ReadAllTextAsync(Path.Combine(generatorFiles,"CrossScalarCopySourceService.g.cs"));
+            var target=await File.ReadAllTextAsync(Path.Combine(generatorFiles,"CrossScalarCopyCountryService.g.cs"));
+            Assert.Contains("relationPatch.ContainsKey(\"country_rank_no\")",source);
+            Assert.Contains("AfterMutationAsync",target);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
     /// <summary>用同一页的实际级联继续联接普通字段，生成列表、详情及 Excel 计划均能加载。</summary>
     [Theory]
     [InlineData("local",false)]

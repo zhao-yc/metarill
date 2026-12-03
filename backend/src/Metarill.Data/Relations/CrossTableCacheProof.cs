@@ -45,7 +45,21 @@ internal static class CrossTableCacheProof
     /// <summary>按固定控制列、目标层位和公开名称重新找到实际候选页，不读取调用方传入的页。</summary>
     internal static (PageMetadata Page,FixedConditionSqlPlan? Condition) NamePage(MetadataCatalog catalog,
         TableMetadata target,ColumnMetadata name,RelationCacheDefinition definition)
-        =>MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,name.ColumnName,ParentField(catalog,definition),allowSelfTree:true);
+        =>MySqlNonRedundantReadCompiler.CascadeLabelPage(catalog,target,ScopeName(catalog,target,name,definition).ColumnName,
+            ParentField(catalog,definition),allowSelfTree:true);
+
+    /// <summary>普通标量复用层级的显示名来证明实际页，不能借标量另选同表页面。</summary>
+    private static ColumnMetadata ScopeName(MetadataCatalog catalog,TableMetadata target,ColumnMetadata value,RelationCacheDefinition definition)
+    {
+        if(!definition.CrossTableScalarProjection)return value;
+        var control=catalog.ConfigColumns.Single(column=>column.Id==definition.CrossTableColumnId&&column.ConfigTableId==definition.SourceTableId);
+        using var document=JsonDocument.Parse(control.ControlDetail);
+        var level=document.RootElement.GetProperty("levels").EnumerateArray().Single(item=>
+            Text(item,"key",Text(item,"table",""))==definition.CrossTableLevelKey&&Text(item,"table","")==target.TableName);
+        var name=Text(level,"nameField","name");
+        return RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
+            .Single(column=>column.ColumnName==name);
+    }
 
     /// <summary>用同一已发布层声明确定实际字典页所需的父字段。</summary>
     private static string ParentField(MetadataCatalog catalog, RelationCacheDefinition definition)
@@ -72,7 +86,7 @@ internal static class CrossTableCacheProof
         var pageId = definition.CrossTablePageId ?? definition.CrossTableGlobalPages?.GetValueOrDefault(definition.CrossTableLevelKey!);
         var published = GlobalCrossTableTarget.Declared(target)
             ? catalog.ConfigPages.SingleOrDefault(page => page.Id == pageId && page.ConfigTableId == target.Id)
-            : CrossTableStorageColumns.DictionaryListPage(catalog, target, value, ParentField(catalog, definition));
+            : CrossTableStorageColumns.DictionaryListPage(catalog,target,ScopeName(catalog,target,value,definition),ParentField(catalog,definition));
         if (published is null || string.IsNullOrWhiteSpace(published.WhereSql) ||
             GlobalPhysicalRelationValue.StoredPageConditionFields(catalog, target, published).Count > 0) return null;
         return published;
@@ -92,7 +106,7 @@ internal static class CrossTableCacheProof
                 throw new InvalidOperationException("全局冗余筛选必须绑定该层实际候选页。");
             return page;
         }
-        var storedLabel=ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,value);
+        var storedLabel=ProjectScopedSingleRelationTarget.IsStoredProjectLabel(catalog,target,ScopeName(catalog,target,value,definition));
         if(!storedLabel&&!catalog.ConfigPages.Any(page=>page.ConfigTableId==target.Id&&
             GlobalPhysicalRelationValue.StoredPageConditionFields(catalog,target,page).Count>0))return null;
         var published=NamePage(catalog,target,value,definition).Page;
@@ -102,7 +116,7 @@ internal static class CrossTableCacheProof
     /// <summary>完整检查固定链，返回所选层是否为物理字符串名称缓存；不读取业务库或接受SQL。</summary>
     internal static bool Require(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign,TableMetadata target,ColumnMetadata value,ColumnMetadata cache,RelationCacheDefinition definition,IReadOnlyList<RelationCacheDefinition> definitions)
     {
-        if(definition.CrossTableColumnId is null&&definition.CrossTableLevelKey is null){if(definition.CrossTablePageId is not null||definition.CrossTableGlobalPages is not null||definition.CrossTableAccountPageId is not null||definition.CrossTableRecursivePageId is not null)throw new InvalidOperationException("目标页不能脱离完整跨表控制列及层位。");return false;}
+        if(definition.CrossTableColumnId is null&&definition.CrossTableLevelKey is null){if(definition.CrossTableScalarProjection||definition.CrossTablePageId is not null||definition.CrossTableGlobalPages is not null||definition.CrossTableAccountPageId is not null||definition.CrossTableRecursivePageId is not null)throw new InvalidOperationException("目标页不能脱离完整跨表控制列及层位。");return false;}
         if(definition.Multiple||string.IsNullOrWhiteSpace(definition.CrossTableColumnId)||string.IsNullOrWhiteSpace(definition.CrossTableLevelKey))throw new InvalidOperationException("跨表名称缓存缺少完整控制列及层标识。");
         var control=catalog.ConfigColumns.SingleOrDefault(x=>x.ConfigTableId==source.Id&&x.Id==definition.CrossTableColumnId);if(control is null||control.ControlKind!="CascadeTree"||control.IsVirtualColumn!=0||control.LogicalType is not("string" or "int64")||Enabled(control)||!MetadataStoragePolicy.ForTable(catalog,source).IsPhysical(control))throw new InvalidOperationException("跨表名称缓存控制列不是来源的真实级联ID。");
         using var json=JsonDocument.Parse(control.ControlDetail);var root=json.RootElement;Object(root);if(Text(root,"sourceMode","crossTable")!="crossTable"||Extra(root)||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)throw new InvalidOperationException("跨表名称缓存必须使用完整固定层级。");
@@ -181,9 +195,12 @@ internal static class CrossTableCacheProof
             {
                 var sharedList=alternate is null&&foreign.ControlKind=="List"&&
                     NonRedundantReads.MatchesCrossTableDictionaryList(catalog,source,foreign,node,NamePage(catalog,node,name,definition).Page,name);
+                var cacheMatches=definition.CrossTableScalarProjection
+                    ?MatchesScalarProjection(cache,value,node,storage,prefix)
+                    :cache.ColumnName==prefix+"_name"&&value.Id==name.Id;
                 if(alternate?.LogicalType=="string"&&foreign.LogicalType!="string"||
                     foreign.Id!=control.Id&&!CrossTableStorageColumns.IsPlainAuxiliary(foreign)&&!sharedList||
-                    foreign.ColumnName!=prefix+"_id"||cache.ColumnName!=prefix+"_name"||target.Id!=node.Id||value.Id!=name.Id)
+                    foreign.ColumnName!=prefix+"_id"||target.Id!=node.Id||!cacheMatches)
                     throw new InvalidOperationException("跨表名称缓存字段与固定层声明不一致。");
                 found=true;
             }
@@ -191,6 +208,17 @@ internal static class CrossTableCacheProof
         }
         if(definition.CrossTableGlobalPages is{} complete&&!globalKeys.SetEquals(complete.Keys))throw new InvalidOperationException("共享全局层页映射必须完整且仅含当前控制列的全局层。");
         if(!found||control.ColumnName!=last+"_id")throw new InvalidOperationException("跨表名称缓存层位或末级列不匹配。");return true;
+    }
+
+    /// <summary>物理副本的显式路径须和当前层位、字段类型一致，可以按范围变化清空。</summary>
+    private static bool MatchesScalarProjection(ColumnMetadata cache,ColumnMetadata value,TableMetadata target,
+        MetadataStoragePlan storage,string prefix)
+    {
+        var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();
+        return Enabled(cache)&&cache.ColumnName!=prefix+"_name"&&cache.IsDbNotNull==0&&cache.LogicalType==value.LogicalType&&
+            (value.LogicalType=="string"||MultiValueLabel.IsTyped(value.LogicalType))&&
+            (path==prefix+"."+value.ColumnName||path==prefix+"_id."+value.ColumnName)&&
+            !(target.TableName=="yz_manager"&&value.ColumnName=="salt")&&GlobalPhysicalRelationValue.IsScalar(storage,target,value);
     }
 
     /// <summary>传播键取自已发布控制列和指定层位，目标表、字段和唯一约束均来自元数据。</summary>

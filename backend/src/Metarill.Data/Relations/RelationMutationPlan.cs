@@ -16,6 +16,9 @@ public sealed record RelationCacheDefinition(string SourceTableId,string Foreign
     /// <summary>重复表按稳定层标识区分角色，不按表名合并。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? CrossTableLevelKey{get;init;}
+    /// <summary>显式联接的级联普通字段保留原标量类型，通过统一维护计划刷新。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CrossTableScalarProjection{get;init;}
     /// <summary>只为全局跨表层固定已发布目标页，普通关系JSON形状保持。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? CrossTablePageId{get;init;}
@@ -102,7 +105,7 @@ public sealed class RelationMutationPlan
         }
         foreach(var definition in definitions.Distinct())
         {
-            if(definition.CrossTableAccountPageId is not null||definition.CrossTableRecursivePageId is not null||definition.ScopedSinglePageId is not null||
+            if(definition.CrossTableScalarProjection||definition.CrossTableAccountPageId is not null||definition.CrossTableRecursivePageId is not null||definition.ScopedSinglePageId is not null||
                 definition.CheckboxSourceParentId is not null||
                 SelfTreeCache.UsesWholePath(catalog,catalog.ConfigTables.Single(table=>table.Id==definition.SourceTableId),definition.SelfTreePageId,definition.ValueColumnId))
                 throw new InvalidOperationException("账号或递归条件的跨表缓存必须使用统一维护计划。");

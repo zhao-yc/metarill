@@ -14,6 +14,7 @@ internal sealed record RelationPropagationBinding(TableModel Source,ColumnModel 
     internal string? CheckboxTargetPageId { get; init; }
     internal string? CheckboxSourceParentId { get; init; }
     internal string? TargetKey { get; init; }
+    internal bool CrossTableScalarProjection { get; init; }
 }
 /// <summary>下发已证明的普通多值及跨表级联物理名称依赖，平台固定配置仍由其专用协调器维护。</summary>
 internal static class RelationPropagationCompilation
@@ -51,22 +52,41 @@ internal static class RelationPropagationCompilation
                 {
                     if(level.Id.Source.ControlKind=="List")crossLists.Add(level.Id.Source.Id);
                     var recursive=FixedPageConditionCompilation.HasLogicalFields(level.Read.Page);
-                    result.Add(new(table,level.Id,level.Read.Target,level.Read.Name,level.Name,false,plan.Read.Source.Source.Id,level.Read.Key,level.Read.Target.IsGlobal?level.Read.Page.Source.Id:null)
+                    var nameBinding=new RelationPropagationBinding(table,level.Id,level.Read.Target,level.Read.Name,level.Name,false,plan.Read.Source.Source.Id,level.Read.Key,level.Read.Target.IsGlobal?level.Read.Page.Source.Id:null)
                     {
                         CrossTableGlobalPages=globalPages,
                         TargetKey=level.Read.AlternateKey?.Source.ColumnName,
                         CrossTableAccountPageId=!recursive&&FixedPageConditionCompilation.HasAccountVariables(level.Read.Page)?level.Read.Page.Source.Id:null,
                         CrossTableRecursivePageId=recursive?level.Read.Page.Source.Id:null
-                    });
+                    };
+                    result.Add(nameBinding);
+                    result.AddRange(CrossTableScalarBindings(model,plan,nameBinding));
                 }
             }
             // 同一上级下拉已由固定级联计划维护，避免为同一物理名称副本登记第二份关系。
             if(!table.IsGlobal)result.AddRange(ScopedSingleBindings(model,table,crossLists));
         }
         foreach(var group in result.GroupBy(binding=>(binding.Source.Source.Id,binding.Cache.Source.Id)))
-            if(group.Select(binding=>(binding.Foreign.Source.Id,binding.Target.Source.Id,binding.Value.Source.Id,binding.Multiple,binding.CrossTableColumnId,binding.CrossTableLevelKey,binding.CrossTablePageId,binding.SelfTreePageId,binding.CrossTableAccountPageId,binding.CrossTableRecursivePageId,binding.ScopedSinglePageId,binding.CheckboxTargetPageId,binding.CheckboxSourceParentId,binding.TargetKey,PagesIdentity(binding.CrossTableGlobalPages))).Distinct().Count()!=1&&!group.All(binding=>SharedCrossTableCompilation.Equivalent(model,group.First(),binding)))throw new InvalidOperationException("同一名称缓存存在相互冲突的页面关系定义，未发布传播计划。");
+            if(group.Select(binding=>(binding.Foreign.Source.Id,binding.Target.Source.Id,binding.Value.Source.Id,binding.Multiple,binding.CrossTableColumnId,binding.CrossTableLevelKey,binding.CrossTablePageId,binding.SelfTreePageId,binding.CrossTableAccountPageId,binding.CrossTableRecursivePageId,binding.ScopedSinglePageId,binding.CheckboxTargetPageId,binding.CheckboxSourceParentId,binding.TargetKey,binding.CrossTableScalarProjection,PagesIdentity(binding.CrossTableGlobalPages))).Distinct().Count()!=1&&!group.All(binding=>SharedCrossTableCompilation.Equivalent(model,group.First(),binding)))throw new InvalidOperationException("同一名称缓存存在相互冲突的页面关系定义，未发布传播计划。");
         var bindings=result.GroupBy(binding=>(binding.Source.Source.Id,binding.Cache.Source.Id)).Select(group=>group.OrderByDescending(binding=>binding.CrossTableColumnId==binding.Foreign.Source.Id).ThenBy(binding=>binding.CrossTableColumnId,StringComparer.Ordinal).First()).OrderBy(binding=>binding.Source.Source.TableName,StringComparer.Ordinal).ThenBy(binding=>binding.Cache.Source.ColumnName,StringComparer.Ordinal).ToArray();
         var physical=bindings.Where(binding=>!Derived(model,binding)).ToArray();var derived=bindings.Where(binding=>Derived(model,binding)).ToArray();if(physical.Length>0)_=RelationMutationPlan.Compile(model.Catalog,Definitions(physical));if(derived.Length>0)DerivedCrossTableCaches.Validate(model.Catalog,Definitions(derived),Definitions(physical));return bindings;
+    }
+
+    /// <summary>已声明的普通联接副本复用该级联层的实际候选和来源归属。</summary>
+    private static IEnumerable<RelationPropagationBinding> CrossTableScalarBindings(GenerationModel model,CrossTableWriteModel plan,
+        RelationPropagationBinding layer)
+    {
+        var slot=layer.Foreign.Source.ColumnName;
+        var storage=MetadataStoragePolicy.ForTable(model.Catalog,layer.Target.Source);
+        foreach(var cache in layer.Source.Columns.Where(column=>column!=layer.Cache&&GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")))
+        {
+            var path=cache.Source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
+            if(path.Length!=2||path[0]!=slot[..^3]&&path[0]!=slot)continue;
+            var scalar=layer.Target.Columns.SingleOrDefault(column=>column.Source.ColumnName==path[1]);
+            if(scalar is not null&&GlobalPhysicalRelationValue.IsScalar(storage,layer.Target.Source,scalar.Source))
+                yield return layer with {Value=scalar,Cache=cache,CrossTableScalarProjection=true,
+                    CrossTableGlobalPages=layer.CrossTableGlobalPages??GlobalPages(plan)};
+        }
     }
     /// <summary>从原单值外键登记名称副本，由实际固定目标页决定逻辑路径和账号归属。</summary>
     private static IEnumerable<RelationPropagationBinding> ScopedSingleBindings(GenerationModel model,TableModel table,IReadOnlySet<string> crossLists)
@@ -100,7 +120,7 @@ internal static class RelationPropagationCompilation
     internal static IReadOnlyList<RelationPropagationBinding> DerivedBindings(GenerationModel model)=>AllBindings(model).Where(binding=>Derived(model,binding)).ToArray();
     /// <summary>以逻辑存储计划判断，不把R0表的真实物理名称误作派生。</summary>
     private static bool Derived(GenerationModel model,RelationPropagationBinding binding)=>
-        binding.CrossTableAccountPageId is not null||binding.CrossTableRecursivePageId is not null||binding.ScopedSinglePageId is not null||binding.CheckboxSourceParentId is not null||
+        binding.CrossTableScalarProjection||binding.CrossTableAccountPageId is not null||binding.CrossTableRecursivePageId is not null||binding.ScopedSinglePageId is not null||binding.CheckboxSourceParentId is not null||
         SelfTreeCache.UsesWholePath(model.Catalog,binding.Source.Source,binding.SelfTreePageId,binding.Value.Source.Id)||
         binding.CheckboxTargetPageId is {} checkboxPage&&model.Catalog.ConfigPages.SingleOrDefault(page=>page.Id==checkboxPage) is {} published&&
             DatabaseCheckboxDefinition.Parse(binding.Foreign.Source.ControlDetail)
@@ -110,7 +130,7 @@ internal static class RelationPropagationCompilation
     /// <summary>只有静态绑定的精确来源才发布传播能力，不按后缀扩大范围。</summary>
     internal static bool Supports(GenerationModel model,TableModel table,ColumnModel source)=>Bindings(model).Concat(DerivedBindings(model)).Any(binding=>binding.Source.Source.Id==table.Source.Id&&binding.Foreign.Source.Id==source.Source.Id);
     /// <summary>稳定ID是编译器与数据层之间唯一的关系输入，不传SQL或客户端路径。</summary>
-    internal static RelationCacheDefinition[] Definitions(IReadOnlyList<RelationPropagationBinding> bindings)=>bindings.Select(binding=>new RelationCacheDefinition(binding.Source.Source.Id,binding.Foreign.Source.Id,binding.Target.Source.Id,binding.Value.Source.Id,binding.Cache.Source.Id,binding.Multiple){CrossTableColumnId=binding.CrossTableColumnId,CrossTableLevelKey=binding.CrossTableLevelKey,CrossTablePageId=binding.CrossTablePageId,CrossTableGlobalPages=binding.CrossTableGlobalPages,SelfTreePageId=binding.SelfTreePageId,CrossTableAccountPageId=binding.CrossTableAccountPageId,CrossTableRecursivePageId=binding.CrossTableRecursivePageId,ScopedSinglePageId=binding.ScopedSinglePageId,CheckboxTargetPageId=binding.CheckboxTargetPageId,CheckboxSourceParentId=binding.CheckboxSourceParentId}).ToArray();
+    internal static RelationCacheDefinition[] Definitions(IReadOnlyList<RelationPropagationBinding> bindings)=>bindings.Select(binding=>new RelationCacheDefinition(binding.Source.Source.Id,binding.Foreign.Source.Id,binding.Target.Source.Id,binding.Value.Source.Id,binding.Cache.Source.Id,binding.Multiple){CrossTableColumnId=binding.CrossTableColumnId,CrossTableLevelKey=binding.CrossTableLevelKey,CrossTableScalarProjection=binding.CrossTableScalarProjection,CrossTablePageId=binding.CrossTablePageId,CrossTableGlobalPages=binding.CrossTableGlobalPages,SelfTreePageId=binding.SelfTreePageId,CrossTableAccountPageId=binding.CrossTableAccountPageId,CrossTableRecursivePageId=binding.CrossTableRecursivePageId,ScopedSinglePageId=binding.ScopedSinglePageId,CheckboxTargetPageId=binding.CheckboxTargetPageId,CheckboxSourceParentId=binding.CheckboxSourceParentId}).ToArray();
     /// <summary>派生级联或共享控制列携带完整全局页映射，供独立维护编译验证同一层链。</summary>
     internal static IReadOnlyDictionary<string,string>? GlobalPages(CrossTableWriteModel plan)
     {

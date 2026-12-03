@@ -11,6 +11,10 @@ public static class DerivedCrossTableCaches
         MetadataValidation.Validate(catalog);if(catalog.DatabaseProvider!="mysql")throw new NotSupportedException("派生跨表缓存尚未完成此方言验收。");var all=physical.Concat(derived).ToArray();
         foreach(var d in derived)
         {
+            var scalarProjection=d.CrossTableScalarProjection;
+            if(scalarProjection&&(d.CrossTableColumnId is null||d.CrossTableLevelKey is null||d.Multiple||
+                d.SelfTreePageId is not null||d.ScopedSinglePageId is not null||d.CheckboxTargetPageId is not null||d.CheckboxSourceParentId is not null))
+                throw new InvalidOperationException("级联普通字段副本须绑定单一实际跨表层位。");
             var source=catalog.ConfigTables.SingleOrDefault(t=>t.Id==d.SourceTableId)??throw new InvalidOperationException("跨表来源未发布。");var target=catalog.ConfigTables.SingleOrDefault(t=>t.Id==d.TargetTableId)??throw new InvalidOperationException("派生目标未发布。");
             var checkboxPage=d.CheckboxTargetPageId is {} formPageId
                 ?catalog.ConfigPages.SingleOrDefault(page=>page.Id==formPageId&&page.ConfigTableId==target.Id):null;
@@ -56,10 +60,10 @@ public static class DerivedCrossTableCaches
             var multiPage=d.Multiple&&foreign is not null
                 ?Metarill.Data.Queries.MySqlNonRedundantReadCompiler.MultiTargetLogicalPage(catalog,target,foreign):null;
             var scopedMultiple=projectForm||multiPage is not null;
-            if(target.IsRongyu!=0&&d.CrossTableAccountPageId is null&&!globalTree&&!scopedMultiple&&!scopedTree)
+            if(target.IsRongyu!=0&&!scalarProjection&&d.CrossTableAccountPageId is null&&!globalTree&&!scopedMultiple&&!scopedTree)
                 throw new InvalidOperationException("派生级联缓存要求已发布的R1来源和固定单值目标。");
-            if(foreign is null||cache is null||value is null||foreign.Id==cache.Id||!sourceStorage.IsPhysical(foreign)||Enabled(foreign)||!sourceStorage.IsPhysical(cache)||cache.IsVirtualColumn!=0||cache.LogicalType!="string"||foreign.LogicalType is not("string" or "int64")||value.IsVirtualColumn!=0||
-                (targetStorage.IsPhysical(value)?d.CrossTableAccountPageId is null&&d.CrossTableRecursivePageId is null&&!scopedMultiple&&!scopedTree:targetStorage.Kind(value)!=MetadataFieldStorage.Join&&!(d.Multiple&&targetStorage.Kind(value)==MetadataFieldStorage.RelationDisplay)))throw new InvalidOperationException("派生跨表关系ID、缓存或逻辑名称不明确。");
+            if(foreign is null||cache is null||value is null||foreign.Id==cache.Id||!sourceStorage.IsPhysical(foreign)||Enabled(foreign)||!sourceStorage.IsPhysical(cache)||cache.IsVirtualColumn!=0||cache.LogicalType!=(scalarProjection?value.LogicalType:"string")||foreign.LogicalType is not("string" or "int64")||value.IsVirtualColumn!=0||
+                (targetStorage.IsPhysical(value)?!scalarProjection&&d.CrossTableAccountPageId is null&&d.CrossTableRecursivePageId is null&&!scopedMultiple&&!scopedTree:targetStorage.Kind(value)!=MetadataFieldStorage.Join&&!(d.Multiple&&targetStorage.Kind(value)==MetadataFieldStorage.RelationDisplay)))throw new InvalidOperationException("派生跨表关系ID、缓存或逻辑名称不明确。");
             if(cache.ControlKind is not("" or "TextArea")||cache.LinkConfigTableId.Length>0||cache.Extra.GetValueOrDefault("joinTable").ToString().Length>0||cache.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0||ExactDataManageValues.IsSensitiveField(cache.ColumnName)||foreign.LinkConfigTableId.Length>0&&foreign.LinkConfigTableId!=target.Id)throw new InvalidOperationException("派生跨表缓存不属于同一固定关系。");
             foreach(var table in new[]{source,target})
             {
