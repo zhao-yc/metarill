@@ -67,7 +67,7 @@ internal static class DerivedMultipleCacheProof
             Text("tableId") is {Length:>0} tableId&&tableId!=target.Id||
             Text("table") is {Length:>0} tableName&&tableName!=target.TableName)throw Invalid();
         var published=catalog.ConfigPageColumns.Any(f=>f.ConfigPageId==page.Id&&f.ConfigColumnId==value.Id)||
-            !global&&CrossTableStorageColumns.PublishesPageField(catalog,target,page,value.ColumnName);
+            CrossTableStorageColumns.PublishesPageField(catalog,target,page,value.ColumnName);
         if(!published||page.YzProjectId.Length>0&&page.YzProjectId!=catalog.YzProjectId||foreign.Extra.GetValueOrDefault("linkConfigPageId").ToString() is{Length:>0} link&&link!=page.Id)throw Invalid();
         var stem=foreign.ColumnName[..^4];if(cache.ColumnName!=stem+"_"+(value.ColumnName.EndsWith('s')?value.ColumnName:value.ColumnName+"s"))throw Invalid();
         // 控件条件属于 Excel 名称反查。重算按已存 ID 和实际发布页读取，不绑定导入本行或操作人。

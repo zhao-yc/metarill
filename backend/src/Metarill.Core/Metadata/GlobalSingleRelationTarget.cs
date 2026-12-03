@@ -237,7 +237,7 @@ public static class GlobalSingleRelationTarget
     private static ColumnMetadata? PublishedPageLabel(MetadataCatalog catalog,TableMetadata target,PageMetadata page,
         string field,ISet<string>? resolving,bool allowCross)
     {
-        if(allowCross&&PublishedLogicalCrossName(catalog,target,page,field) is {} cross)
+        if(allowCross&&GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,field) is {} cross)
             return cross;
         var display=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
@@ -247,21 +247,6 @@ public static class GlobalSingleRelationTarget
             return null;
         return GlobalPhysicalRelationValue.IsPublishedScalar(catalog,storage,target,display,
             resolving??new HashSet<string>(StringComparer.Ordinal),page,out _)?display:null;
-    }
-
-    /// <summary>级联层名由实际发布页的控件投影证明，自动名称也使用同一存储定义。</summary>
-    private static ColumnMetadata? PublishedLogicalCrossName(MetadataCatalog catalog,TableMetadata target,PageMetadata page,string field)
-    {
-        if(!field.EndsWith("_name",StringComparison.Ordinal)||page.YzProjectId!=catalog.YzProjectId||
-            !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
-            ExactDataManageValues.IsSensitiveField(field))
-            return null;
-        var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
-        if(!CrossTableStorageColumns.IsLogicalPathField(target,columns,field)||
-            !CrossTableStorageColumns.PublishesPageField(catalog,target,page,field))
-            return null;
-        return RelationStorageColumns.Expand(target,columns)
-            .SingleOrDefault(column=>column.ColumnName==field&&column.LogicalType=="string"&&column.IsVirtualColumn==0);
     }
 
     /// <summary>带行项目列的自树可以绑定独立项目内父页，关联名称只读取真实父记录。</summary>
@@ -517,7 +502,7 @@ public static class GlobalSingleRelationTarget
         var nameField=Value("nameField");
         if(nameField.Length==0)nameField="name";
         // 原字典页独立证明表级名称，业务覆盖页不能替原定义开放隐藏的级联层。
-        var crossName=fixedList&&baselinePage is not null?PublishedLogicalCrossName(catalog,target,baselinePage,nameField):null;
+        var crossName=fixedList&&baselinePage is not null?GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,baselinePage,nameField):null;
         var name=crossName??targetColumns.SingleOrDefault(column=>column.ColumnName==nameField);
         bool Scalar(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(targetStorage,target,column);
         var key=targetColumns.SingleOrDefault(column=>column.ColumnName=="id");

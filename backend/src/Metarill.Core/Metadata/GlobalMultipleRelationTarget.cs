@@ -69,6 +69,7 @@ public static class GlobalMultipleRelationTarget
             page is not null&&(page.ConfigTableId!=target.Id||!catalog.ConfigPages.Contains(page)))return false;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         return GlobalPhysicalRelationValue.IsScalar(storage,target,value)||
+            page is not null&&GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,value.ColumnName)?.Id==value.Id||
             (text?MultiNameStorageColumns.IsDerivedCheckboxText(target,storage,value):
                 MultiNameStorageColumns.IsDerivedScalarLabel(target,value,storage))&&
             GlobalPhysicalRelationValue.IsPublishedScalar(catalog,storage,target,value,page);
@@ -376,7 +377,8 @@ public static class GlobalMultipleRelationTarget
         bool Scalar(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(physical,target,column);
         // 实时复选沿来源页同时选定发布页和显示字段，持久副本仍使用表级字段。
         var nameField=pageName??Value("nameField");if(nameField.Length==0)nameField="name";
-        var name=columns.SingleOrDefault(column=>column.ColumnName==nameField);
+        var crossName=GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,nameField);
+        var name=crossName??columns.SingleOrDefault(column=>column.ColumnName==nameField);
         var idLabel=name is not null&&name.ColumnName=="id"&&name.LogicalType=="int64"&&name.IsDbNotNull==1&&Scalar(name);
         // 冗余字典的物理标量沿已证明的固定页，账号、项目和父范围继续使用原条件。
         var storedScalarNames=checkbox&&target.IsRongyu==1&&
@@ -389,14 +391,14 @@ public static class GlobalMultipleRelationTarget
             MultiNameStorageColumns.IsDerivedScalarLabel(target,name,physical)||
             GlobalPhysicalRelationValue.IsPublishedTypedCache(catalog,physical,target,name));
         // 逻辑层名必须来自该全局候选自身的固定级联，实际路径和可见性由数据层完成证明。
-        var pathLabel=scoped&&name is {LogicalType:"string",IsVirtualColumn:0}&&
+        var pathLabel=crossName is not null||scoped&&name is {LogicalType:"string",IsVirtualColumn:0}&&
             !ExactDataManageValues.IsSensitiveField(name.ColumnName)&&
             (CrossTableStorageColumns.IsLogicalPathField(target,columns,name.ColumnName)||
                 CascadeTreeStorageColumns.IsLogicalNameField(target,expanded,name.ColumnName));
         if(name is null||!idLabel&&name.LogicalType!="string"&&!scalarLabel||!idLabel&&!pathLabel&&!GlobalPhysicalRelationValue.IsPublishedScalar(catalog,physical,target,name,page))
             throw new NotSupportedException("全局多值名称必须为已证明的非凭据标量。");
         // 多选按实际字典页开放的字段投影，另一字典页的字段可见性不能替代本页证明。
-        if(!checkbox&&pageName is not null&&!idLabel&&!catalog.ConfigPageColumns.Any(field=>
+        if(!checkbox&&pageName is not null&&!idLabel&&crossName is null&&!catalog.ConfigPageColumns.Any(field=>
             field.ConfigPageId==page.Id&&field.ConfigColumnId==name.Id&&
             (Published(field,"isInGrid",field.IsShow)||Published(field,"isInEdit",field.IsEdit))))
             throw new NotSupportedException("全局多选页级名称未在实际字典页发布。");

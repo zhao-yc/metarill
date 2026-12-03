@@ -381,6 +381,9 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         // 纯常量字典可能无需独立范围计划，其内层联接仍须按实际字典页证明来源项目。
         var namePage=selectedPage??MultiTargetNamePage(catalog,target,relation);
+        if(selectedPage is null&&namePage is not null&&
+            GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,namePage,field) is not null)
+            selectedPage=namePage;
         var globalDictionarySource=namePage is not null&&
             GlobalCrossTableTarget.Declared(source)&&GlobalCrossTableTarget.Declared(target)&&
             GlobalMultipleRelationTarget.RequireCached(catalog,source,relation,target) is {Page.Id:var publishedId} proof&&
@@ -429,6 +432,7 @@ public static partial class MySqlNonRedundantReadCompiler
             AllowsExactMultiSelection=relation?.ControlKind=="MultiSelectPage",
             AllowsStoredExactCheckbox=relation?.ControlKind=="MultiCheckBoxDatabase",
             AllowLiteralMultiScope=sharedCheckbox||projectFixedScope||physicalGlobalCheckbox||
+                selectedPage is not null&&GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,selectedPage,field) is not null||
                 selectedPage is not null&&(checkbox
                     ?target.IsRongyu==0&&cacheOwner is not null&&GlobalCrossTableTarget.DeclaresExactPage(target,selectedPage)
                     :GlobalCrossTableTarget.DeclaresExactMulti(target,selectedPage)),
@@ -699,7 +703,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     var column=Column(root,field);
                     var logical=column.IsVirtualColumn==0&&!Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(field)&&
                         (controls.Any(control=>CrossTableStorageColumns.ContainsPathField(control,field))||
-                         SelectedMultiPage is not null&&(field==cascadeLabelField||
+                         SelectedMultiPage is not null&&(field==cascadeLabelField||AdditionalCheckboxLabels.Contains(field)||
                          IsSelectedLogicalParent(field))&&
                          CrossTableStorageColumns.IsLogicalPathField(root,columns[root.Id].Values.ToArray(),field));
                     if(!logical&&!PublishedGlobalSelfTreeField(column)&&!PublishedGlobalValue(column))
@@ -1107,7 +1111,10 @@ public static partial class MySqlNonRedundantReadCompiler
             if(!global&&checkboxPageId is {} scopedCheckboxPage&&(selectedScope is not null||derivedLabel))
                 sharedCheckboxPage=MySqlPublishedRelationCondition.RequireSharedCheckboxCachePage(catalog,table,relation,target,value,scopedCheckboxPage);
             // 物理副本仍走原固定范围，派生副本须在它自己的目标联接内执行同一发布条件。
-            if(derivedLabel&&sharedCheckboxPage is not null)selectedScope=sharedCheckboxPage;
+            var derivedPage=sharedCheckboxPage??selectedScope??publishedPage??namePage;
+            if(derivedLabel&&derivedPage is not null&&
+                (sharedCheckboxPage is not null||GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,derivedPage,display) is not null))
+                selectedScope=derivedPage;
             if(control is not null||selectedScope is not null||!storage[target.Id].IsPhysical(value))
                 return DerivedMultiDisplay(table,owner,relation,target,value,publishedPage,selectedScope,namePage,sourcePage,control,
                     sharedCheckbox:checkboxPageId is not null);

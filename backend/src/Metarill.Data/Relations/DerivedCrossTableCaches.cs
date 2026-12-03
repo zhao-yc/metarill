@@ -1,5 +1,6 @@
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
+using Metarill.Data.Queries;
 namespace Metarill.Data.Relations;
 
 /// <summary>已证明的跨表、自树及多选派生缓存进入完整维护／混合队列，物理传播器不处理逻辑字段。</summary>
@@ -59,6 +60,11 @@ public static class DerivedCrossTableCaches
             var scopedTree=SelfTreeCache.UsesWholePath(catalog,source,d.SelfTreePageId,d.ValueColumnId);
             var multiPage=d.Multiple&&foreign is not null
                 ?Metarill.Data.Queries.MySqlNonRedundantReadCompiler.MultiTargetLogicalPage(catalog,target,foreign):null;
+            // 复选默认物理名与派生简称共用显式固定页，物理列也须按同一发布范围刷新。
+            if(multiPage is null&&d.Multiple&&global&&target.IsRongyu==0&&checkboxPage is not null&&
+                checkboxRelation is {ControlKind:"MultiCheckBoxDatabase"}&&value is not null&&targetStorage.IsPhysical(value))
+                multiPage=MySqlPublishedRelationCondition.RequireSharedCheckboxCachePage(
+                    catalog,source,checkboxRelation,target,value,checkboxPage.Id,d.CheckboxSourceParentId);
             var scopedMultiple=projectForm||multiPage is not null;
             if(target.IsRongyu!=0&&!scalarProjection&&d.CrossTableAccountPageId is null&&!globalTree&&!scopedMultiple&&!scopedTree)
                 throw new InvalidOperationException("派生级联缓存要求已发布的R1来源和固定单值目标。");

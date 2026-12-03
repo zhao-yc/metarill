@@ -58,9 +58,10 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             (MultiNameStorageColumns.IsPhysicalScalarLabel(source,relation,target,label,storage)||
                 MultiNameStorageColumns.IsDerivedScalarLabel(target,label,storage));
         // 普通项目的字典页可以通过可见级联控件发布没有独立映射的名称。
-        bool PublishedCrossName(ColumnMetadata label)=>global is null&&label.LogicalType=="string"&&
-            label.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
-            CrossTableStorageColumns.PublishesPageField(catalog,target,page,label.ColumnName);
+        bool PublishedCrossName(ColumnMetadata label)=>global is null
+            ?label.LogicalType=="string"&&label.ColumnName.EndsWith("_name",StringComparison.Ordinal)&&
+                CrossTableStorageColumns.PublishesPageField(catalog,target,page,label.ColumnName)
+            :GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,label.ColumnName)?.Id==label.Id;
         bool PublishedLabel(ColumnMetadata label)=>exactNonRedundant||nonRedundantPublishedScope
             ?GlobalMultipleRelationTarget.IsPublishedCheckboxLabel(catalog,target,label,page,allowTyped:globalScalarNames)
             :ProjectScalarLabel(label)||globalScalarNames&&GlobalMultipleRelationTarget.IsPublishedStoredCheckboxScalar(catalog,target,label,page)||

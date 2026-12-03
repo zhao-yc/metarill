@@ -75,7 +75,7 @@ public sealed class CrossTableDisplayTests
     public void Global_list_rejects_a_cross_name_hidden_in_its_own_dictionary(bool hideOriginal)
     {
         var catalog = ListOverlayCatalog(0, 0, "country_name", "area_name", baselinePublished: !hideOriginal);
-        PublishGlobalListDictionary(catalog, dictionaryProject: true);
+        PublishGlobalCrossDictionary(catalog, dictionaryProject: true);
         if (!hideOriginal) catalog.ConfigPageColumns.RemoveAll(field => field.Id == "202name");
         var source = catalog.ConfigTables.Single(table => table.Id == "9");
         var target = catalog.ConfigTables.Single(table => table.Id == "2");
@@ -87,7 +87,7 @@ public sealed class CrossTableDisplayTests
     }
 
     /// <summary>发布全局字典和各级节点，字典可另有真实行项目范围。</summary>
-    private static void PublishGlobalListDictionary(MetadataCatalog catalog, bool dictionaryProject)
+    private static void PublishGlobalCrossDictionary(MetadataCatalog catalog, bool dictionaryProject)
     {
         RedundantMultiNameCacheTests.Published(catalog);
         foreach (var table in catalog.ConfigTables.Where(table => table.Id != "9"))
@@ -97,7 +97,8 @@ public sealed class CrossTableDisplayTests
         if (dictionaryProject) return;
         catalog.ConfigColumns.RemoveAll(column => column.ConfigTableId == "2" && column.ColumnName == "yz_project_id");
         foreach (var page in catalog.ConfigPages.Where(page => page.ConfigTableId == "2"))
-            page.WhereSql = page.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ", "", StringComparison.Ordinal);
+            page.WhereSql = page.WhereSql == "yz_project_id=@current_yz_project_id" ? "" :
+                page.WhereSql.Replace("yz_project_id=@current_yz_project_id AND ", "", StringComparison.Ordinal);
     }
 
     /// <summary>使用实际生成的服务核对读取、原 Excel 以及冗余名称传播的发布范围。</summary>
@@ -105,7 +106,7 @@ public sealed class CrossTableDisplayTests
         string pageName, bool baselinePublished, bool globalDictionary, bool dictionaryProject = true)
     {
         var catalog = ListOverlayCatalog(sourceStorage, targetStorage, baselineName, pageName, baselinePublished);
-        if (globalDictionary) PublishGlobalListDictionary(catalog, dictionaryProject);
+        if (globalDictionary) PublishGlobalCrossDictionary(catalog, dictionaryProject);
         var dictionaryId = sourceStorage == 0 ? "202" : "201";
         var displayField = "target_" + baselineName;
 
@@ -303,7 +304,56 @@ public sealed class CrossTableDisplayTests
     public Task Database_checkbox_page_override_reads_published_implicit_cross_name(int sourceStorage, int targetStorage) =>
         CheckOriginalSelection("MultiCheckBoxDatabase", sourceStorage, targetStorage, overrideName: true);
 
-    private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName)
+    /// <summary>原多选和数据库复选只能从实际全局字典页取得自动级联名称。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage", 0)]
+    [InlineData("MultiSelectPage", 1)]
+    [InlineData("MultiCheckBoxDatabase", 0)]
+    [InlineData("MultiCheckBoxDatabase", 1)]
+    [InlineData("MultiSelectPage", 0, false)]
+    [InlineData("MultiSelectPage", 1, false)]
+    [InlineData("MultiCheckBoxDatabase", 0, false)]
+    [InlineData("MultiCheckBoxDatabase", 1, false)]
+    [InlineData("MultiSelectPage", 0, true, true)]
+    [InlineData("MultiSelectPage", 1, true, true)]
+    [InlineData("MultiCheckBoxDatabase", 0, true, true)]
+    [InlineData("MultiCheckBoxDatabase", 1, true, true)]
+    [InlineData("MultiSelectPage", 0, false, true)]
+    [InlineData("MultiSelectPage", 1, false, true)]
+    [InlineData("MultiCheckBoxDatabase", 0, false, true)]
+    [InlineData("MultiCheckBoxDatabase", 1, false, true)]
+    public Task Global_multiple_reads_published_implicit_cross_name(string kind, int sourceStorage,
+        bool dictionaryProject = true, bool overrideName = false) =>
+        CheckOriginalSelection(kind, sourceStorage, 0, overrideName, globalDictionary: true, dictionaryProject);
+
+    /// <summary>另一字典页开放同名字段时，当前多值字典页仍须独立证明可见性。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage")]
+    [InlineData("MultiCheckBoxDatabase")]
+    public void Global_multiple_rejects_a_cross_name_hidden_in_its_dictionary(string kind)
+    {
+        var catalog = ListOverlayCatalog(0, 0, "country_name", "country_name");
+        PublishGlobalCrossDictionary(catalog, dictionaryProject: true);
+        var source = catalog.ConfigTables.Single(table => table.Id == "9");
+        var target = catalog.ConfigTables.Single(table => table.Id == "2");
+        var field = catalog.ConfigColumns.Single(column => column.Id == "93");
+        var sourcePage = catalog.ConfigPages.Single(page => page.Id == "901");
+        var current = catalog.ConfigPages.Single(page => page.Id == "202");
+        var original = catalog.ConfigPages.Single(page => page.Id == "201");
+        field.ControlKind = kind;
+        field.ColumnName = "target_ids";
+        field.LogicalType = "string";
+        current.Extra["type"] = original.Extra["type"] = JsonSerializer.SerializeToElement(kind == "MultiSelectPage" ? 2 : 0);
+        Assert.Equal(current.Id, GlobalMultipleRelationTarget.RequirePage(catalog, source, field, target, sourcePage).Page.Id);
+
+        catalog.ConfigPageColumns.RemoveAll(mapping => mapping.Id == "202name");
+        Assert.NotNull(GlobalCrossTableTarget.PublishedLogicalCrossName(catalog, target, original, "country_name"));
+        var error = Assert.Throws<NotSupportedException>(() => GlobalMultipleRelationTarget.RequirePage(catalog, source, field, target, sourcePage));
+        Assert.Contains("全局多值名称", error.Message);
+    }
+
+    private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName,
+        bool globalDictionary = false, bool dictionaryProject = true)
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
         var checkbox = kind == "MultiCheckBoxDatabase";
@@ -313,7 +363,7 @@ public sealed class CrossTableDisplayTests
         catalog.ConfigPages.Single(page => page.Id == "201").Extra["type"] = JsonSerializer.SerializeToElement(checkbox || list ? 0 : multiple ? 2 : 1);
         catalog.ConfigTables.Add(new() { Id = "9", TableName = "cross_pick_consumer", IsRongyu = sourceStorage });
         catalog.ConfigPages.Add(new() { Id = "901", ConfigTableId = "9", WhereSql = "yz_project_id=@current_yz_project_id",
-            IsImport = list ? 1 : 0, IsExport = list ? 1 : 0 });
+            IsImport = list || globalDictionary ? 1 : 0, IsExport = list || globalDictionary ? 1 : 0 });
         catalog.ConfigColumns.AddRange([
             new() { Id = "91", ConfigTableId = "9", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
             new() { Id = "92", ConfigTableId = "9", ColumnName = "yz_project_id", LogicalType = "int64" },
@@ -358,6 +408,7 @@ public sealed class CrossTableDisplayTests
         foreach (var entry in catalog.ConfigTables.Cast<MetadataRecord>().Concat(catalog.ConfigColumns)
                      .Concat(catalog.ConfigPages).Concat(catalog.ConfigPageColumns))
             entry.YzProjectId = catalog.YzProjectId;
+        if (globalDictionary) PublishGlobalCrossDictionary(catalog, dictionaryProject);
         const string projectNamespace = "Example.CrossPick";
         var model = GenerationModel.Create(catalog, projectNamespace);
         var owner = model.Tables.Single(table => table.Source.Id == "9");
@@ -411,10 +462,21 @@ public sealed class CrossTableDisplayTests
             }
             if (overrideName)
             {
-                var original = DatabaseCheckboxCompilation.Resolve(model, owner, owner.Pages.Single(item => item.Source.Id == "902"), source);
-                Assert.True(original.Definition is not null, original.Reason);
-                Assert.Equal("name", original.Definition!.Name.Source.ColumnName);
-                Assert.Equal("target_names", original.Definition.Names!.Source.ColumnName);
+                var defaultPage = owner.Pages.Single(item => item.Source.Id == "902");
+                if (checkbox)
+                {
+                    var original = DatabaseCheckboxCompilation.Resolve(model, owner, defaultPage, source);
+                    Assert.True(original.Definition is not null, original.Reason);
+                    Assert.Equal("name", original.Definition!.Name.Source.ColumnName);
+                    Assert.Equal("target_names", original.Definition.Names!.Source.ColumnName);
+                }
+                else
+                {
+                    var original = MultiSelectCompilation.Resolve(model, owner, defaultPage, source);
+                    Assert.True(original.Definition is not null, original.Reason);
+                    Assert.Equal("name", original.Definition!.Name.Source.ColumnName);
+                    Assert.Equal("target_names", original.Definition.Names!.Source.ColumnName);
+                }
                 var bindings = RelationPropagationCompilation.Bindings(model).Concat(RelationPropagationCompilation.DerivedBindings(model)).ToArray();
                 Assert.Contains(bindings, item => item.Source.Source.Id == "9" && item.Cache.Source.ColumnName == "target_names" &&
                     item.Value.Source.ColumnName == "name");
@@ -432,6 +494,12 @@ public sealed class CrossTableDisplayTests
             Assert.NotNull(assembly.GetType(projectNamespace + ".Generated.VOs." + published.Name + "Vo")?.GetProperty("CountryName"));
             var service = assembly.GetType(projectNamespace + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            if (globalDictionary)
+            {
+                var importMethod = checkbox ? "ImportCheckbox901_93Async" : "ImportMulti901_93Async";
+                Assert.NotNull(service.GetMethod(importMethod, BindingFlags.Instance | BindingFlags.NonPublic));
+                Assert.NotNull(service.GetMethod("Export901Async"));
+            }
             if (list)
             {
                 Assert.NotNull(service.GetMethod("OptionsPage901_93Async"));
@@ -446,7 +514,7 @@ public sealed class CrossTableDisplayTests
                     Assert.Equal("string", plan.OutputTypes["country_name"]);
                 }
             }
-            if (overrideName && sourceStorage == 0)
+            if (checkbox && overrideName && sourceStorage == 0)
             {
                 Assert.NotNull(service.GetMethod("ImportCheckbox901_93Async", BindingFlags.Instance | BindingFlags.NonPublic));
                 Assert.NotNull(service.GetMethod("Export901Async"));
@@ -466,7 +534,10 @@ public sealed class CrossTableDisplayTests
                         sql.GetType().GetProperty("ArrayNamePredicates", hidden)!.GetValue(sql));
                     Assert.Contains("`cross_pick_country`", expressions[names]);
                     Assert.Contains("`cross_pick_country`", predicates[names]);
-                    Assert.Contains("multi_value.`yz_project_id`", predicates[names]);
+                    if (globalDictionary && !dictionaryProject)
+                        Assert.DoesNotContain("multi_value.`yz_project_id`", predicates[names]);
+                    else
+                        Assert.Contains("multi_value.`yz_project_id`", predicates[names]);
                 }
             }
             var maintenance = assembly.GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", throwOnError: true)!;

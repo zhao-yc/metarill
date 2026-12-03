@@ -77,12 +77,23 @@ internal static partial class NonRedundantReadCompilation
     {
         static string Fields(IEnumerable<string> values)=>"new string[]{"+string.Join(",",values.Select(value=>JsonSerializer.Serialize(value)))+"}";
         var field=name.Source.ColumnName;
-        var start=scopePage is not null&&FixedPageConditionCompilation.HasMultiTargetScope(model,table,scopePage)
-            ?"CompileScopedMultiLabel("+JsonSerializer.Serialize(table.Source.Id)+","+JsonSerializer.Serialize(scopePage.Source.Id)+","+JsonSerializer.Serialize(field)
+        var scoped=MultiLabelScope(model,table,scopePage,namePage,field);
+        var start=scoped is not null
+            ?"CompileScopedMultiLabel("+JsonSerializer.Serialize(table.Source.Id)+","+JsonSerializer.Serialize(scoped.Source.Id)+","+JsonSerializer.Serialize(field)
             :table.IsGlobal?RelationPlanStart(table,scopePage):"CompileMultiLabel("+JsonSerializer.Serialize(table.Source.Id)+","+JsonSerializer.Serialize(field);
         return start+","+Fields(outputs)+","+Fields(dependencies)+
             SingleTargetArgument(MultiLabelTargets(model,table,namePage,field))+")";
     }
+
+    /// <summary>已发布的全局级联名在仅有常量条件时也必须使用实际字典页。</summary>
+    private static PageModel? MultiLabelScope(GenerationModel model,TableModel table,PageModel? scopePage,
+        PageModel? namePage,string field) =>
+        scopePage is not null&&FixedPageConditionCompilation.HasMultiTargetScope(model,table,scopePage)?scopePage:
+        (scopePage??namePage) is {} published&&PublishedGlobalMultiCrossName(model,table,published,field)?published:null;
+
+    /// <summary>缓存、生成及候选共同识别实际字典页公开的自动层名。</summary>
+    internal static bool PublishedGlobalMultiCrossName(GenerationModel model,TableModel table,PageModel page,string field) =>
+        table.IsGlobal&&GlobalCrossTableTarget.PublishedLogicalCrossName(model.Catalog,table.Source,page.Source,field) is not null;
 
     /// <summary>验证使用与下发代码相同的目标页、显示名称和依赖。</summary>
     internal static NonRedundantReadPlan CompileMultiLabelPlan(GenerationModel model,TableModel table,PageModel? scopePage,
@@ -90,8 +101,8 @@ internal static partial class NonRedundantReadCompilation
     {
         var id=table.Source.Id;
         var targets=MultiLabelTargets(model,table,namePage,field);
-        if(scopePage is not null&&FixedPageConditionCompilation.HasMultiTargetScope(model,table,scopePage))
-            return NonRedundantReads.CompileScopedMultiLabel(model.Catalog,id,scopePage.Source.Id,field,outputs,dependencies,targets);
+        if(MultiLabelScope(model,table,scopePage,namePage,field) is {} scoped)
+            return NonRedundantReads.CompileScopedMultiLabel(model.Catalog,id,scoped.Source.Id,field,outputs,dependencies,targets);
         if(!table.IsGlobal)
             return NonRedundantReads.CompileMultiLabel(model.Catalog,id,field,outputs,dependencies,targets);
         if(scopePage is not null&&HasGlobalRowProject(table))

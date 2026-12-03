@@ -152,7 +152,10 @@ internal static class DerivedCheckboxNamesCompilation
     /// <summary>文本父键与精确权限共用目标候选计划，由同一查询核对父键与当前角色匹配值。</summary>
     internal static bool UsesScopedCheckboxLabel(GenerationModel model,DatabaseCheckboxModel def)=>
         def.HasStoredGlobalParentScope||def.HasProjectJoinedScope||
-        !UsesGlobalExactPage(def)&&(UsesPublishedGlobalScope(def)||def.HasJoinedLabelScope||def.GlobalRealtimeNameOverride||def.SharedDerivedPageScope||def.SharedLogicalParentScope||def.ProjectFormScope||
+        !UsesGlobalExactPage(def)&&(UsesPublishedGlobalScope(def)||
+            def.NameTargetPage is {} published&&NonRedundantReadCompilation.PublishedGlobalMultiCrossName(
+                model,def.Target,published,def.Name.Source.ColumnName)||
+            def.HasJoinedLabelScope||def.GlobalRealtimeNameOverride||def.SharedDerivedPageScope||def.SharedLogicalParentScope||def.ProjectFormScope||
             def.RealtimeLogicalParentScope||def.CompoundTargetParents||
             def is {SharedTextParent:not null,LogicalTargetPage:not null,ExactTarget:not null}||
             def.LogicalTargetPage?.Scopes.Any(scope=>scope.Source=="parent"&&

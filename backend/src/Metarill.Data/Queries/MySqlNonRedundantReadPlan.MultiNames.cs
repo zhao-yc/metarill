@@ -229,7 +229,8 @@ public static partial class MySqlNonRedundantReadCompiler
                 definition.TableId.Length>0&&definition.TableId!=target.Id||
                 definition.Table.Length>0&&definition.Table!=target.TableName||
                 !PublishedLabel(original,defaultGlobalPage??selected)||!PublishedLabel(label,selected)||
-                !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,label.Id))
+                !MySqlPublishedRelationCondition.CheckboxLabelPublished(catalog,selected.Id,label.Id)&&
+                GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,selected,label.ColumnName)?.Id!=label.Id)
                 throw new InvalidOperationException("复选页级名称必须沿用实际固定目标页和已发布的单值名称。");
             return label.ColumnName;
         }
@@ -380,6 +381,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 CrossAliasPrefix=logicalSource?prefixForNames+"cross":"cross",
                 MultiNamePathPage=namePage,
                 AllowLiteralMultiScope=sourcePage is not null||fixedParent is not null||sharedCheckbox||projectFixedScope||globalCheckboxParent||
+                    selectedPage is not null&&GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,selectedPage,value.ColumnName) is not null||
                     selectedPage is not null&&(checkbox
                         ?target.IsRongyu==0&&table.IsRongyu==1&&GlobalCrossTableTarget.DeclaresExactPage(target,selectedPage)
                         :GlobalCrossTableTarget.DeclaresExactMulti(target,selectedPage)),

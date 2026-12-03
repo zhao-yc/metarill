@@ -142,6 +142,7 @@ internal static class DatabaseCheckboxCompilation
             var storedAccountPage=false;
             var storedProjectPage=false;
             var storedStaticPage=false;
+            var publishedStaticPage=false;
             var scopedGlobalAccountPage=false;
             var scopedGlobalParentPage=false;
             var scopedGlobalExactPage=false;
@@ -175,8 +176,9 @@ internal static class DatabaseCheckboxCompilation
                 scopedGlobalAccountPage=(table.IsGlobal||scopedGlobalExactPage||globalConditions is not null)&&proof.UsesNonRedundantAccountPage;
                 scopedGlobalParentPage=proof.UsesPhysicalParentPage;
                 storedExactPage=proof.UsesStoredExactCheckboxPage;
+                publishedStaticPage=proof.UsesStoredStaticPage;
                 storedStaticPage=(table.IsGlobal||storedExactPage||scopedGlobalExactPage||globalConditions is not null||
-                    target.Source.IsRongyu==1&&publishedGlobalScalarNames)&&proof.UsesStoredStaticPage;
+                    target.Source.IsRongyu==1&&publishedGlobalScalarNames)&&publishedStaticPage;
                 if(globalPageOverride||target.Source.IsRongyu==1&&publishedGlobalScalarNames||storedAccountPage||storedProjectPage||storedStaticPage||scopedGlobalAccountPage||scopedGlobalParentPage||scopedGlobalExactPage||NonRedundantReadCompilation.HasGlobalRowProject(target)||FixedPageConditionCompilation.HasMultiTargetScope(model,target,publishedGlobalPage,includeProjectFixedScope:false)||
                     GlobalPhysicalRelationValue.IsPublishedTypedCache(model.Catalog,MetadataStoragePolicy.ForTable(model.Catalog,target.Source),target.Source,proof.Name)||
                     table.Source.IsRongyu==1&&publishedGlobalPage.Condition is not null)
@@ -231,6 +233,13 @@ internal static class DatabaseCheckboxCompilation
                     .Select(setting=>baseline.WithPageOverride(setting.Extra.GetValueOrDefault("controlDetail").ToString()).NameField)
                     .ToHashSet(StringComparer.Ordinal):[];
             var sharedNamesPage=pageNames.Any(field=>field!=baseline.NameField);
+            // 全称和自动简称共存时，写入和维护必须使用同一个已证明的常量字典页。
+            if(sharedNamesPage&&publishedStaticPage&&namePage is not null&&pageNames.Append(baseline.NameField).Any(field=>
+                GlobalCrossTableTarget.PublishedLogicalCrossName(model.Catalog,target.Source,namePage.Source,field) is not null))
+            {
+                storedStaticPage=true;
+                globalPage=publishedGlobalPage;
+            }
             // 普通物理父范围由实际两端页面证明，逻辑来源继续使用已有的级联路径。
             var sourceScopeColumns=page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column).ToArray();
             var sharedTextParent=namePage is null?null:SharedRedundantParentCompilation.CommonTextParent(model,table,page,target,namePage,

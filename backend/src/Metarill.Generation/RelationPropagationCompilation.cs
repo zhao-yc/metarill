@@ -382,12 +382,15 @@ internal static class RelationPropagationCompilation
         foreach(var binding in definitions.Where(item=>item.Multiple))
         {
             var target=model.Tables.Single(table=>table.Source.Id==binding.TargetTableId);
-            if(binding.CheckboxTargetPageId is {} checkboxPage&&!target.IsGlobal&&target.Source.IsRongyu==0)
+            if(binding.CheckboxTargetPageId is {} checkboxPage&&target.Source.IsRongyu==0)
             {
                 var dictionary=target.Pages.Single(page=>page.Source.Id==checkboxPage).Source;
                 var name=target.Columns.Single(column=>column.Source.Id==binding.ValueColumnId).Source.ColumnName;
-                if(name.EndsWith("_name",StringComparison.Ordinal)&&
-                    CrossTableStorageColumns.PublishesPageField(model.Catalog,target.Source,dictionary,name))
+                var publishedName=target.IsGlobal
+                    ?GlobalCrossTableTarget.PublishedLogicalCrossName(model.Catalog,target.Source,dictionary,name) is not null
+                    :name.EndsWith("_name",StringComparison.Ordinal)&&
+                        CrossTableStorageColumns.PublishesPageField(model.Catalog,target.Source,dictionary,name);
+                if(publishedName)
                 {
                     checkboxNamePages.Add(dictionary.Id);
                     checkboxNamePages.UnionWith(NonRedundantReads.PublishedCheckboxNamePages(model.Catalog,target.Source.Id,dictionary.Id,name));

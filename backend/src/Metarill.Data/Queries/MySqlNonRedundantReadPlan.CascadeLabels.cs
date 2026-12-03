@@ -423,6 +423,9 @@ public static partial class MySqlNonRedundantReadCompiler
         // 精确多选即使没有附加字面条件，也按实际发布页重证已存名称的读取。
         if(!checkbox&&GlobalCrossTableTarget.DeclaresExactMulti(table,page))return page;
         if(cachedCheckbox&&table.IsRongyu==0&&GlobalCrossTableTarget.DeclaresExactPage(table,page))return page;
+        // 即使字典只有常量条件，自动层名仍需携带实际发布页及完整联接路径。
+        var label=Value(Definition(relation),"nameField");
+        if(GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,table,page,label) is not null)return page;
         if(page.WhereSql.Length==0)return null;
         var members=catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id).ToArray();
         var declared=RelationStorageColumns.Expand(table,members);
@@ -479,6 +482,7 @@ public static partial class MySqlNonRedundantReadCompiler
         if(page.YzProjectId.Length>0&&page.YzProjectId!=catalog.YzProjectId)
             throw new UnauthorizedAccessException("多值目标页不属于已发布项目。");
         var table=catalog.ConfigTables.Single(item=>item.Id==tableId);
+        allowLiteralMultiScope|=GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,table,page,field) is not null;
         // 原单选和多选的字典页联接条件共用候选计划，导入单独扩充反查所需字段。
         if(page.Extra.GetValueOrDefault("type").ToString()==importPageType&&
             !GlobalCrossTableTarget.DeclaresExactPage(table,page)&&
@@ -538,10 +542,11 @@ public static partial class MySqlNonRedundantReadCompiler
 
         var pageJoins=ProjectScopedSingleRelationTarget.JoinedPageFields(catalog,table,page);
         // 普通固定复选写入同时取全称和同一字典实际开放的自动级联简称。
-        var additionalCheckboxLabels=storedExactCheckbox&&allowLiteralMultiScope&&!exactMultiSelection&&
-            table.IsRongyu==0&&!GlobalCrossTableTarget.Declared(table)
+        var globalDictionary=GlobalCrossTableTarget.Declared(table);
+        var additionalCheckboxLabels=storedExactCheckbox&&allowLiteralMultiScope&&!exactMultiSelection&&table.IsRongyu==0
             ?outputs.Where(output=>output!=field&&output.EndsWith("_name",StringComparison.Ordinal)&&
-                CrossTableStorageColumns.PublishesPageField(catalog,table,page,output)).ToFrozenSet(StringComparer.Ordinal)
+                (globalDictionary?GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,table,page,output) is not null:
+                    CrossTableStorageColumns.PublishesPageField(catalog,table,page,output))).ToFrozenSet(StringComparer.Ordinal)
             :FrozenSet<string>.Empty;
         var plan=new Builder(catalog,tableId,matching:true,multiLabel:true,cascadeLabelField:field,crossTables:crossBindings,
             scopedPhysicalCandidate:table.IsRongyu==1&&projectFixedScope,storedMultiParent:storedParent)
@@ -559,7 +564,7 @@ public static partial class MySqlNonRedundantReadCompiler
             AdditionalCheckboxLabels=additionalCheckboxLabels,
             ScopedRootControls=crossBindings.Select(binding=>binding.SourceColumnId).ToHashSet(StringComparer.Ordinal),
             ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
-            GlobalCrossCandidate=GlobalCrossTableTarget.Declared(table)
+            GlobalCrossCandidate=globalDictionary
         }.Compile(outputs,dependencies.Concat(extraFields).Concat(pageJoins).Concat(parent is null?[]:
                 parent.AdditionalTargets.Select(item=>item.Target.ColumnName).Prepend(parent.Target.ColumnName))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
@@ -726,13 +731,15 @@ public static partial class MySqlNonRedundantReadCompiler
             var global=GlobalCrossTableTarget.Declared(table);
             var globalSelection=global&&table.IsRongyu is 0 or 1;
             var functionCheckbox=column.ControlKind=="MultiCheckBoxDatabase"&&owner is {IsFunctionTable:1}&&!global;
-            if(!functionCheckbox&&(owner is not {IsRongyu:0}||
+            var cachedGlobalSelection=owner.IsRongyu==1&&global&&table.IsRongyu==0&&
+                column.ControlKind=="MultiSelectPage";
+            if(!functionCheckbox&&!cachedGlobalSelection&&(owner is not {IsRongyu:0}||
                 !globalSelection&&(GlobalCrossTableTarget.Declared(owner)||global)))
                 continue;
             foreach(var sourcePage in catalog.ConfigPages.Where(page=>page.ConfigTableId==owner.Id&&
                 (page.YzProjectId.Length==0||page.YzProjectId==catalog.YzProjectId)))
             {
-                var actual=DeclaredMultiPageOverride(catalog,table,name,column,sourcePage);
+                var actual=DeclaredMultiPageOverride(catalog,table,name,column,sourcePage,cachedGlobalSelection);
                 var selected=actual?.Page??defaultPage;
                 if(functionCheckbox&&table.IsRongyu==1&&defaultPage is null&&
                     (selected is null||!IsProjectExactCheckboxGlobalParent(catalog,table,selected)))continue;
@@ -761,7 +768,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>冻结实际候选页和该页选择的多值关系名称。</summary>
     private static (PageMetadata Page,string Name)? DeclaredMultiPageOverride(MetadataCatalog catalog,TableMetadata target,string name,
-        ColumnMetadata relation,PageMetadata sourcePage)
+        ColumnMetadata relation,PageMetadata sourcePage,bool cachedGlobalSelection=false)
     {
         try
         {
@@ -774,6 +781,17 @@ public static partial class MySqlNonRedundantReadCompiler
             if(GlobalCrossTableTarget.Declared(target))
             {
                 var source=catalog.ConfigTables.Single(table=>table.Id==sourcePage.ConfigTableId);
+                if(cachedGlobalSelection)
+                {
+                    // 物理多选副本只冻结与表级字典同页、并由当前来源页声明的级联简称。
+                    var linked=Text(relation,"linkConfigPageId");
+                    var effective=SelectionControlDetail.Resolve(relation.ControlDetail,overlay,linked);
+                    var dictionary=catalog.ConfigPages.SingleOrDefault(page=>page.Id==effective.PageId&&page.ConfigTableId==target.Id);
+                    if(dictionary is null||GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,dictionary,effective.NameField) is not {} label)
+                        return null;
+                    var proof=GlobalMultipleRelationTarget.RequireCachedName(catalog,source,relation,target,label,sourcePage);
+                    return(proof.Page,proof.Name.ColumnName);
+                }
                 var actual=GlobalMultipleRelationTarget.RequirePage(catalog,source,relation,target,sourcePage);
                 return (actual.Page,actual.Name.ColumnName);
             }

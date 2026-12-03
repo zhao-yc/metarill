@@ -17,6 +17,21 @@ public static class GlobalCrossTableTarget
         Declared(table)&&page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1"&&
         HasExactMatch(page);
 
+    /// <summary>级联层名由实际发布页的控件投影证明，自动名称也使用同一存储定义。</summary>
+    public static ColumnMetadata? PublishedLogicalCrossName(MetadataCatalog catalog,TableMetadata target,PageMetadata page,string field)
+    {
+        if(!field.EndsWith("_name",StringComparison.Ordinal)||!Declared(target)||page.YzProjectId!=catalog.YzProjectId||
+            !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
+            ExactDataManageValues.IsSensitiveField(field))
+            return null;
+        var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
+        if(!CrossTableStorageColumns.IsLogicalPathField(target,columns,field)||
+            !CrossTableStorageColumns.PublishesPageField(catalog,target,page,field))
+            return null;
+        return RelationStorageColumns.Expand(target,columns)
+            .SingleOrDefault(column=>column.ColumnName==field&&column.LogicalType=="string"&&column.IsVirtualColumn==0);
+    }
+
     /// <summary>精确字典须显式按认证项目过滤真实归属列，精确字段和其余条件仍由目标发布证明核对。</summary>
     public static bool HasExactSingleProjectScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page)=>
         DeclaresExactSingle(table,page)&&HasExactPageProjectScope(catalog,table,page);

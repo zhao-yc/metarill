@@ -115,6 +115,9 @@ public static partial class MySqlNonRedundantReadCompiler
         // 控件联接只能增加过滤。字典显式声明项目列时，仍由实际发布页固定项目范围。
         var projectListScope=global&&(projectSingle||listJoins.Count>0||pageJoins.Count>0)&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
+        // type=2 的原多选字典也可在发布页明确限定项目，并返回已绑定的跨表层名。
+        var projectMultiScope=global&&pageType=="2"&&displayBindings is {Count:>0}&&physicalParent is null&&
+            logical.Count==0&&treeNames.Count==0&&GlobalMultipleRelationTarget.IsProjectPage(table,page,syntax);
         var projectCascadeScope=global&&(treeNames.Count>0||selfTreeCandidate&&logical.Count>0||
             crossLevelCandidate&&(logical.Count>0||pageJoins.Count>0||displayBindings is {Count:>0}))&&physicalParent is null&&
             GlobalCrossTableTarget.IsProjectSinglePage(table,page,syntax,allowListPage:true);
@@ -125,6 +128,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 GlobalCrossTableTarget.RequireCrossTableCandidate(catalog,table,page,projectBoundLevel:true);
             else if(projectCascadeScope)GlobalCrossTableTarget.RequireSelfTreeConditionCandidate(catalog,table,page);
             else if(projectListScope)GlobalCrossTableTarget.RequireProjectSingleCandidate(catalog,table,page,allowListPage:true);
+            else if(projectMultiScope)GlobalCrossTableTarget.RequireProjectMultiCandidate(catalog,table,page);
             else if(joinedMultiPage)
             {
                 if(treeNames.Count>0)
@@ -201,7 +205,8 @@ public static partial class MySqlNonRedundantReadCompiler
             MultiCandidateParent=projectSingle&&parent?.AdditionalTargets.Count is not >0?null:parent,
             MultiCandidatePage=page,
             PublishedSelfTreeProjectScope=projectCascadeScope&&treeNames.Count>0,
-            MultiCandidateProjectScoped=projectBusinessRows||projectSelectionRows||projectListScope||projectCascadeScope||multiProject||parent is {Logical:false}&&
+            MultiCandidateProjectScoped=projectBusinessRows||projectSelectionRows||projectListScope||projectMultiScope||
+                projectCascadeScope||multiProject||parent is {Logical:false}&&
                 (accountParentPageType=="2"&&GlobalMultipleRelationTarget.IsProjectParentPage(table,page,syntax)||
                  physicalParent is not null&&(GlobalCrossTableTarget.IsSingleProjectParentPage(page,syntax)||
                     GlobalCrossTableTarget.IsProjectListParentPage(table,page,syntax))),
