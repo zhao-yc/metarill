@@ -105,7 +105,7 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
     {
         var scope=await LockPageAsync(pageId,actor,cancellationToken);
         var admin=await RequireAdminType(scope.Page,actor,cancellationToken);var adminId=SqlRowStore.Text(admin,"id");
-        if(SqlRowStore.Text(scope.Page,"where_sql").Contains("@parent_id",StringComparison.OrdinalIgnoreCase)||SqlRowStore.Id(scope.Page,"parent_config_page_id")!=0)
+        if (!MenuWorkbenchBusiness.CanOpenAsIndependentMenu(MetadataRepository.DecodeRow<PageMetadata>(scope.Page)))
             throw new InvalidOperationException("子表页面不能创建独立菜单入口。");
         var catalog=await metadata.LoadProjectAsync(actor.ProjectId,cancellationToken);
         MenuWorkbenchBusiness.Validate(catalog);var before=MenuWorkbenchBusiness.Revision(catalog);

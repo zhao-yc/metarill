@@ -1,4 +1,5 @@
 using Metarill.Core.Contracts;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Metarill.Core.Metadata;
@@ -39,7 +40,11 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
         var menus=catalog.ConfigMenus.Where(m=>m.YzAdminTypeId==admin).ToArray();
         object[] Build(string? parent,string? root)=>(menus.Where(m=>string.IsNullOrEmpty(m.ParentMenuId)?parent is null:m.ParentMenuId==parent).OrderBy(m=>m.SortNo).ThenBy(m=>m.Id,StringComparer.Ordinal).Select(m=>(object)new
         {m.Id,parentId=m.ParentMenuId,firstMenuId=root??m.Id,m.Kind,m.Name,m.SortNo,icon=m.IconName,hidden=m.IsHidden==1,targetPageId=m.ConfigPageId??m.ConfigCustomPageId??"",showCount=m.IsShowCount==1&&SupportsCount(catalog,m),m.VisibleScheme,children=Build(m.Id,root??m.Id)})).ToArray();
-        var targets = catalog.ConfigPages.Where(page=>page.YzAdminTypeId==admin).Select(page=>GeneratedTarget(catalog,page))
+        // 历史子页入口继续回显，前端已有的占用过滤只允许其原菜单保留该目标。
+        var boundPages = menus.Where(menu => menu.Kind == "GENERATED_PAGE").Select(menu => menu.ConfigPageId).ToHashSet();
+        var targets = catalog.ConfigPages.Where(page => page.YzAdminTypeId == admin &&
+                (boundPages.Contains(page.Id) || CanOpenAsIndependentMenu(page)))
+            .Select(page => GeneratedTarget(catalog, page))
             .Concat(catalog.ConfigCustomPages.Where(page=>page.YzAdminTypeId==admin)
                 .Select(page=>(object)new{id=page.Id,kind="CUSTOM_PAGE",name=page.Name,route=CustomRoute(page),showCountSupported=false}));
         return new {projectId,adminTypeId=admin,adminTypes=catalog.YzAdminTypes,revision=Revision(catalog),isV8=true,canWrite=true,capabilities=new{first=new{create=true,update=true,delete=true},second=new{create=true,update=true,delete=true}},tree=Build(null,null),targets};
@@ -122,6 +127,10 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
             || (!string.IsNullOrEmpty(node.ConfigCustomPageId) && node.ConfigCustomPageId != current?.ConfigCustomPageId
                 && catalog.ConfigMenus.Any(menu => menu.ConfigCustomPageId == node.ConfigCustomPageId)))
             throw MenuRule("该页面已有菜单入口，请编辑现有菜单", changedOnly);
+        if (node.ConfigPageId is { } pageId && pageId != current?.ConfigPageId &&
+            catalog.ConfigPages.FirstOrDefault(page => page.Id == pageId && page.YzAdminTypeId == node.YzAdminTypeId) is { } target &&
+            !CanOpenAsIndependentMenu(target))
+            throw MenuRule("子表页面不能创建独立菜单入口。", changedOnly);
         // 历史标志仅在有效目标时进入快照。新入口、改绑或新开启角标须有实际计数端点。
         if (node.IsShowCount == 1 && (current is not { IsShowCount: 1 } || current.ConfigPageId != node.ConfigPageId || current.Kind != node.Kind)
             && !SupportsCount(catalog, node))
@@ -187,6 +196,25 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
         object[] Build(string? parent)=>menus.Where(m=>string.IsNullOrEmpty(m.ParentMenuId)?parent is null:m.ParentMenuId==parent).OrderBy(m=>m.SortNo).ThenBy(m=>m.Id,StringComparer.Ordinal).Where(m=>identity.Actor.IsAdministrator||m.Kind=="DIRECTORY"||identity.MenuIds.Contains(m.Id)).Select(m=>(object)new
         {id=m.Id,menu_id=m.Id,m.Name,text=m.Name,icon=m.IconName,projectId=m.YzProjectId,adminTypeId=m.YzAdminTypeId,nodeType=m.Kind,isShowCount=m.IsShowCount==1&&SupportsCount(catalog,m)?1:0,target=Target(catalog,m),children=Build(m.Id)}).ToArray();
         return Build(null);
+    }
+
+    /// <summary>独立导航没有父记录可传递，因此只允许不依赖父范围的标准页成为新入口。</summary>
+    internal static bool CanOpenAsIndependentMenu(PageMetadata page)
+    {
+        if (page.Extra.TryGetValue("parentConfigPageId", out var parent) &&
+            long.TryParse(parent.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parentId) && parentId != 0)
+            return false;
+        try
+        {
+            return !FixedConditionPlan.ReadVariableReferences(page.WhereSql).Any(variable =>
+                variable.Equals("parent_id", StringComparison.OrdinalIgnoreCase) ||
+                variable.Equals("parentId", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (ArgumentException)
+        {
+            // 未支持的旧条件沿用旧入口判断，条件语法由配置保存及生成流程报告。
+            return !page.WhereSql.Contains("@parent_id", StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     /// <summary>候选能力和路由与实际导航一致，功能页只有详情入口。</summary>

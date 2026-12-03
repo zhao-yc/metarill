@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Runtime;
+using Metarill.Runtime.Compatibility;
 using Metarill.Runtime.Menus;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Security;
@@ -11,6 +12,79 @@ namespace Metarill.Agent.Tests;
 public sealed class MenuWorkbenchMutationTests
 {
     private const long Root = 4810, Menu = 4811, CurrentPage = 4812, NextPage = 4813, Table = 4814;
+
+    /// <summary>候选和三个写入入口都按真实父参数判断，拒绝后保留原树和授权。</summary>
+    [Theory]
+    [InlineData("web", "where_sql", "parent_ref=@parent_id")]
+    [InlineData("web", "where_sql", "parent_ref=@ParentId")]
+    [InlineData("web", "parent_config_page_id", "4812")]
+    [InlineData("mcp", "where_sql", "parent_ref=@parent_id")]
+    [InlineData("mcp", "where_sql", "parent_ref=@ParentId")]
+    [InlineData("mcp", "parent_config_page_id", "4812")]
+    [InlineData("shortcut", "where_sql", "parent_ref=@ParentId")]
+    public async Task Independent_menu_rejects_pages_requiring_parent(string entry, string field, string value)
+    {
+        using var f = new PrincipalRealmFixture();
+        var (business, request) = await Setup(f);
+        f.Row("config_page", NextPage)[field] = value;
+        var snapshot = JsonSerializer.SerializeToElement(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin), JsonDefaults.Options);
+        request.Revision = snapshot.GetProperty("revision").GetString()!;
+        request.TargetPageId = NextPage.ToString();
+        var originalMenu = JsonSerializer.Serialize(f.Provider.Rows["config_menu"]);
+        f.Provider.Commands.Clear();
+
+        async Task Save(string? menuId)
+        {
+            if (entry == "shortcut") await (await Shortcut(f)).CreateMenuAsync(request.TargetPageId);
+            else if (entry == "mcp") await business.SaveForMcpAsync(menuId, first: false,
+                new(FirstMenuId: Root.ToString(), ConfigPageId: request.TargetPageId, Name: request.Name), CancellationToken.None);
+            else
+            {
+                request.Id = menuId ?? "";
+                await business.SaveAsync(request);
+            }
+        }
+
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Save(null));
+        Assert.Contains("子表页面不能创建独立菜单入口", error.Message);
+        if (entry != "shortcut")
+        {
+            error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => Save(Menu.ToString()));
+            Assert.Contains("子表页面不能创建独立菜单入口", error.Message);
+        }
+        Assert.DoesNotContain(snapshot.GetProperty("targets").EnumerateArray(), target => target.GetProperty("id").GetString() == request.TargetPageId);
+        Assert.Equal(originalMenu, JsonSerializer.Serialize(f.Provider.Rows["config_menu"]));
+        Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("UPDATE `config_menu`", StringComparison.Ordinal) ||
+            sql.StartsWith("INSERT INTO `config_menu`", StringComparison.Ordinal));
+    }
+
+    /// <summary>固定文字中的变量拼写仍可创建菜单，已绑定子页能回显并继续按原菜单 ID 编辑。</summary>
+    [Fact]
+    public async Task Independent_menu_keeps_literal_conditions_and_existing_child_binding()
+    {
+        using var f = new PrincipalRealmFixture();
+        var (business, request) = await Setup(f);
+        f.Row("config_page", CurrentPage)["where_sql"] = "parent_ref=@parent_id";
+        f.Row("config_page", NextPage)["where_sql"] = "note='含有 @parent_id 的文字'";
+        f.Row("config_page", NextPage)["parent_config_page_id"] = "0";
+        var snapshot = JsonSerializer.SerializeToElement(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin), JsonDefaults.Options);
+        var targetIds = snapshot.GetProperty("targets").EnumerateArray().Select(target => target.GetProperty("id").GetString());
+        Assert.Equal(new[] { CurrentPage.ToString(), NextPage.ToString() }, targetIds.Order(StringComparer.Ordinal));
+
+        request.Revision = snapshot.GetProperty("revision").GetString()!;
+        request.Name = "已有子页仍可改名";
+        await business.SaveAsync(request);
+        await business.SaveForMcpAsync(request.Id, first: false, new(Name: "原 MCP 可继续改名"), CancellationToken.None);
+        Assert.Equal(CurrentPage, f.Row("config_menu", Menu)["config_page_id"]);
+        Assert.Equal("原 MCP 可继续改名", f.Row("config_menu", Menu)["name"]);
+
+        var shortcut = await Shortcut(f);
+        var opened = await shortcut.CreateMenuAsync(NextPage.ToString());
+        Assert.True(opened.Created);
+        var again = await shortcut.CreateMenuAsync(NextPage.ToString());
+        Assert.False(again.Created);
+        Assert.Equal(opened.MenuId, again.MenuId);
+    }
 
     /// <summary>用户按实际目标选菜单，页面路由和能力改变时须重读快照后保存。</summary>
     [Theory]
@@ -167,16 +241,24 @@ public sealed class MenuWorkbenchMutationTests
         f.Add("config_menu", ("id", Root), ("yz_project_id", project), ("yz_admin_type_id", admin), ("name", "菜单组"), ("kind", "DIRECTORY"));
         f.Add("config_menu", ("id", Menu), ("yz_project_id", project), ("yz_admin_type_id", admin), ("name", "原菜单"),
             ("kind", "GENERATED_PAGE"), ("parent_menu_id", Root), ("config_page_id", CurrentPage));
-        var context = new DefaultHttpContext();
-        context.Items[typeof(AuthenticatedIdentity)] = await f.Identity();
-        var authorization = new HttpRuntimeAuthorization(new RequestContext(context), f.Registry);
-        var business = new MenuWorkbenchBusiness(f.Store, new MetadataRepository(f.Store, f.Registry), authorization, f.Ids);
+        var business = new MenuWorkbenchBusiness(f.Store, new MetadataRepository(f.Store, f.Registry), await Authorize(f), f.Ids);
         var snapshot = await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin);
         return (business, new()
         {
             Id = Menu.ToString(), ProjectId = f.PlatformProject, AdminTypeId = f.PlatformAdmin, Revision = Revision(snapshot),
             Name = "原菜单", Kind = "GENERATED_PAGE", ParentId = Root.ToString(), TargetPageId = CurrentPage.ToString()
         });
+    }
+
+    private static async Task<ConfigurationActionsBusiness> Shortcut(PrincipalRealmFixture fixture) => new(fixture.Store,
+        fixture.Registry, new MetadataRepository(fixture.Store, fixture.Registry), await Authorize(fixture), fixture.Ids,
+        new ConfigurationMutationObserver(fixture.Store, fixture.Registry, fixture.Ids));
+
+    private static async Task<HttpRuntimeAuthorization> Authorize(PrincipalRealmFixture fixture)
+    {
+        var context = new DefaultHttpContext();
+        context.Items[typeof(AuthenticatedIdentity)] = await fixture.Identity();
+        return new(new RequestContext(context), fixture.Registry);
     }
 
     private static string Revision(object result) => JsonSerializer.SerializeToElement(result, JsonDefaults.Options)
