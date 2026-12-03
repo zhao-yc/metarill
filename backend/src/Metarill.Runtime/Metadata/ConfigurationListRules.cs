@@ -29,7 +29,11 @@ internal static class ConfigurationListRules
         var joined = join.ValueKind == JsonValueKind.True || join.ToString() == "1";
         if (display.IsVirtualColumn != 0 || MetadataStoragePolicy.IsLayoutField(target, display.ControlKind, joined))
             throw new BusinessRuleException("下拉列表显示字段必须可读取：" + definition.NameField);
-        if (definition.PageId.Length > 0 && !MayHaveGeneratedDisplayProjection(target, display, columns, joined))
+        if (GlobalCrossTableTarget.IsLogicalCrossName(target, columns, display.ColumnName))
+            await ConfigurationCascadeRules.RequirePublishedGlobalCrossNameAsync(store, project,
+                definition.PageId.Length == 0 ? null : Id(definition.PageId, "目标页面"), target, columns, display.ColumnName,
+                "下拉目标页面未开放读取显示字段：" + display.ColumnName, token);
+        else if (definition.PageId.Length > 0 && !MayHaveGeneratedDisplayProjection(target, display, columns, joined))
             await ConfigurationSelectionRules.RequirePageDisplayProjectionAsync(store, project, Id(definition.PageId, "目标页面"),
                 display, "下拉目标页面未开放读取显示字段：" + display.ColumnName, token);
         RequireOrderFields(target, columns, definition.Order);
@@ -121,13 +125,14 @@ internal static class ConfigurationListRules
         RequireAvailablePageDisplayAsync(store, project, pageId, tableId, [columnName], token);
 
     internal static Task RequireAvailablePageDisplayAsync(SqlRowStore store, long project, long pageId, long tableId,
-        IReadOnlyCollection<string> names, CancellationToken token)
+        IReadOnlyCollection<string> names, CancellationToken token, bool implicitPage = false)
     {
         var pageKey = pageId.ToString(CultureInfo.InvariantCulture);
         var tableKey = tableId.ToString(CultureInfo.InvariantCulture);
         return RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
-            if (definition.PageId != pageKey || !names.Contains(definition.NameField)) return null;
+            if ((definition.PageId != pageKey && !(implicitPage && definition.PageId.Length == 0)) ||
+                !names.Contains(definition.NameField)) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
             return target.Id == tableKey ? $"下拉目标页面的显示字段 {definition.NameField}" : null;
         }, token);

@@ -17,15 +17,20 @@ public static class GlobalCrossTableTarget
         Declared(table)&&page.Extra.GetValueOrDefault("type").ToString() is "" or "0" or "1"&&
         HasExactMatch(page);
 
+    /// <summary>只有非冗余全局字典的实际级联层名需要独立的发布证明。</summary>
+    public static bool IsLogicalCrossName(TableMetadata target,IEnumerable<ColumnMetadata> columns,string field) =>
+        target is {IsRongyu:0,IsView:0,IsFunctionTable:0}&&Declared(target)&&
+        field.EndsWith("_name",StringComparison.Ordinal)&&!ExactDataManageValues.IsSensitiveField(field)&&
+        CrossTableStorageColumns.IsLogicalPathField(target,columns,field);
+
     /// <summary>级联层名由实际发布页的控件投影证明，自动名称也使用同一存储定义。</summary>
     public static ColumnMetadata? PublishedLogicalCrossName(MetadataCatalog catalog,TableMetadata target,PageMetadata page,string field)
     {
-        if(!field.EndsWith("_name",StringComparison.Ordinal)||!Declared(target)||page.YzProjectId!=catalog.YzProjectId||
-            !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId)||
-            ExactDataManageValues.IsSensitiveField(field))
+        if(page.YzProjectId!=catalog.YzProjectId||
+            !catalog.YzAdminTypes.Any(admin=>admin.Id==page.YzAdminTypeId&&admin.YzProjectId==catalog.YzProjectId))
             return null;
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
-        if(!CrossTableStorageColumns.IsLogicalPathField(target,columns,field)||
+        if(!IsLogicalCrossName(target,columns,field)||
             !CrossTableStorageColumns.PublishesPageField(catalog,target,page,field))
             return null;
         return RelationStorageColumns.Expand(target,columns)

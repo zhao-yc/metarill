@@ -2342,11 +2342,24 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("batchSwitch", true, true)]
     [InlineData("auxiliary", true, true)]
     [InlineData("wrongPage", true, true)]
-    public async Task Candidate_display_keeps_published_cross_table_mapping(string entry, bool overlay, bool checkbox = false)
+    [InlineData("wrongPage", true, false, true)]
+    [InlineData("wrongPage", true, true, true)]
+    [InlineData("hide", false, true, true)]
+    [InlineData("delete", true, true, true)]
+    [InlineData("move", true, true, true)]
+    [InlineData("batch", true, true, true)]
+    [InlineData("auxiliary", true, true, true)]
+    [InlineData("implicit", false, false, true)]
+    [InlineData("implicit", false, true, true)]
+    [InlineData("directOnly", true, true, true)]
+    [InlineData("foreignAdmin", true, true, true)]
+    public async Task Candidate_display_keeps_published_cross_table_mapping(string entry, bool overlay, bool checkbox = false,
+        bool global = false)
     {
         using var f = new Fixture();
-        var storage = checkbox && entry != "move" ? 0 : overlay ? 1 : 0;
+        var storage = global || checkbox && entry != "move" ? 0 : overlay ? 1 : 0;
         AddCandidateCascadeDictionary(f, pageType: 0, redundant: storage, crossTable: true);
+        if (global) f.Get("config_table", 11)["scope_kind"] = "global";
         f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
             ("type", 0), ("yz_admin_type_id", 90L)));
         var source = f.Get("config_column", 20);
@@ -2355,10 +2368,12 @@ public sealed partial class ConfigurationMaterializedValueTests
         source["logical_type"] = checkbox ? "string" : "int64";
         source["column_type"] = checkbox ? "nvarchar" : "bigint";
         source["control_detail"] = Detail("name");
-        string Detail(string name, string pageId = "32") => JsonSerializer.Serialize(new { tableId = "11", pageId, nameField = name });
+        string Detail(string name, string pageId = "32") => JsonSerializer.Serialize(new
+            { tableId = "11", pageId = entry == "implicit" ? "" : pageId, nameField = name });
         var bindingTable = overlay ? "config_page_column" : "config_column";
         var bindingId = overlay ? 40L : 20L;
         var displayName = entry == "auxiliary" ? "country_name" : "office_name";
+        if (entry == "implicit") f.Get("config_page", 37)["delete_no"] = DateTime.UtcNow;
         if (entry == "auxiliary")
         {
             f.Add("config_column", Row(("id", 83L), ("yz_project_id", 1L), ("config_table_id", 11L),
@@ -2366,12 +2381,26 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("link_config_table_id", 13L), ("control_detail", """{"tableId":"13","pageId":"36"}""")));
             AddSelectionProjection(f, 84, 32, 83);
         }
-        if (entry == "wrongPage")
+        if (entry == "directOnly")
         {
+            // 单独把物理映射放到另一页，仍没有发布能读取自动名称的级联路径。
+            f.Add("config_column", Row(("id", 81L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", "office_name"), ("logical_type", "string"), ("column_type", "nvarchar")));
+            AddSelectionProjection(f, 82, 37, 81);
+        }
+        if (entry is "wrongPage" or "directOnly" or "foreignAdmin")
+        {
+            if (entry == "foreignAdmin")
+            {
+                f.Add("yz_admin_type", Row(("id", 91L), ("yz_project_id", 2L)));
+                f.Get("config_page", 32)["yz_admin_type_id"] = 91L;
+            }
             var beforeWrongPage = f.Snapshot();
-            var wrongPageError = await Assert.ThrowsAsync<BusinessRuleException>(() => SaveDisplay(displayName, "37"));
+            var invalidPage = entry == "foreignAdmin" ? "32" : "37";
+            var wrongPageError = await Assert.ThrowsAsync<BusinessRuleException>(() => SaveDisplay(displayName, invalidPage));
             Assert.Contains("未开放读取显示字段", wrongPageError.Message);
             Assert.Equal(beforeWrongPage, f.Snapshot());
+            if (entry == "foreignAdmin") f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
             await SaveDisplay(displayName);
             Assert.Equal(Detail(displayName), SqlRowStore.Text(f.Get(bindingTable, bindingId), "control_detail"));
             return;
@@ -2430,7 +2459,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var before = f.Snapshot();
         var error = await Assert.ThrowsAsync<BusinessRuleException>(() => ChangeProjection(revision));
         Assert.Contains("显示字段 office_name", error.Message);
-        Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 department_id", error.Message);
+        Assert.Contains(overlay ? "页面 30 的字段覆盖" : checkbox ? "字段 department_ids" : "字段 department_id", error.Message);
         Assert.Equal(before, f.Snapshot());
         await SaveDisplay("name");
         await ChangeProjection(revision);
@@ -2486,10 +2515,15 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(1, 1, "mcp")]
     [InlineData(2, 0, "page")]
     [InlineData(2, 1, "batch")]
-    public async Task Selection_saves_only_published_implicit_cross_name(int pageType, int storage, string entry)
+    [InlineData(2, 0, "table", true)]
+    [InlineData(2, 0, "mcp", true)]
+    [InlineData(2, 0, "page", true)]
+    [InlineData(2, 0, "batch", true)]
+    public async Task Selection_saves_only_published_implicit_cross_name(int pageType, int storage, string entry, bool global = false)
     {
         using var f = new Fixture();
         AddCandidateCascadeDictionary(f, pageType, storage, crossTable: true);
+        if (global) f.Get("config_table", 11)["scope_kind"] = "global";
         f.Add("config_page", Row(("id", 37L), ("yz_project_id", 1L), ("config_table_id", 11L),
             ("type", pageType), ("yz_admin_type_id", 90L)));
         AddSelectionProjection(f, 76, 37, 62);

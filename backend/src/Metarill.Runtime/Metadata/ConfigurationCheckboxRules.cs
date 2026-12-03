@@ -35,7 +35,11 @@ internal static class ConfigurationCheckboxRules
             throw Error("显示字段必须为实际可读取的单值字段：" + effective.NameField);
         // 页级简称在生成时必须从实际字典页读取，保存时先核对直接映射或级联投影。
         var dictionaryId = DictionaryPageId(source, effective);
-        if (effective.NameField != baseline.NameField && dictionaryId.Length > 0 &&
+        if (GlobalCrossTableTarget.IsLogicalCrossName(target, columns, effective.NameField))
+            await ConfigurationCascadeRules.RequirePublishedGlobalCrossNameAsync(store, project,
+                dictionaryId.Length == 0 ? null : Id(dictionaryId, "目标页"), target, columns, effective.NameField,
+                "数据库复选目标页面未开放读取显示字段：" + effective.NameField, token);
+        else if (effective.NameField != baseline.NameField && dictionaryId.Length > 0 &&
             SupportsCrossTableAlias(owner) && SupportsCrossTableAlias(target) &&
             ConfigurationCascadeRules.CrossTableNames(columns).Contains(effective.NameField, StringComparer.Ordinal))
         {
@@ -80,21 +84,23 @@ internal static class ConfigurationCheckboxRules
         }, token, deletedTable: deletingTable ? recordId : null, deletedPages: deletedPages);
     }
 
-    /// <summary>只保护仍在活动业务页使用、且依赖本字典页可见投影的级联简称。</summary>
+    /// <summary>保护活动复选使用的级联简称，以及全局字典页发布的表级层名。</summary>
     internal static Task RequireRetainedCrossTableDisplayAsync(SqlRowStore store, long project, long pageId, TableMetadata dictionary,
-        IReadOnlySet<string> names, CancellationToken token)
+        IReadOnlySet<string> names, CancellationToken token, bool implicitPage = false)
     {
-        if (!SupportsCrossTableAlias(dictionary)) return Task.CompletedTask;
+        var global = dictionary.IsRongyu == 0 && GlobalCrossTableTarget.Declared(dictionary);
+        if (!SupportsCrossTableAlias(dictionary, global)) return Task.CompletedTask;
         var pageKey = pageId.ToString(CultureInfo.InvariantCulture);
         return RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
         {
-            if (effective.NameField == baseline.NameField || !names.Contains(effective.NameField) ||
-                DictionaryPageId(source, effective) != pageKey) return null;
+            var selectedPage = DictionaryPageId(source, effective);
+            if ((!global && effective.NameField == baseline.NameField) || !names.Contains(effective.NameField) ||
+                (selectedPage != pageKey && !(implicitPage && selectedPage.Length == 0))) return null;
             var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
             if (target.Id != dictionary.Id) return null;
             var owner = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
                 { ["id"] = Id(source.ConfigTableId, "来源表"), ["yz_project_id"] = project }, token)).SingleOrDefault();
-            return owner is not null && SupportsCrossTableAlias(MetadataRepository.DecodeRow<TableMetadata>(owner))
+            return owner is not null && SupportsCrossTableAlias(MetadataRepository.DecodeRow<TableMetadata>(owner), global)
                 ? $"数据库复选字典页的显示字段 {effective.NameField}" : null;
         }, token, requireActivePageOwner: true);
     }
@@ -251,8 +257,9 @@ internal static class ConfigurationCheckboxRules
     private static string DictionaryPageId(ColumnMetadata source, DatabaseCheckboxDefinition effective) =>
         effective.PageId.Length > 0 ? effective.PageId : source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
 
-    private static bool SupportsCrossTableAlias(TableMetadata table) =>
-        table is { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 } && !GlobalCrossTableTarget.Declared(table);
+    private static bool SupportsCrossTableAlias(TableMetadata table, bool globalDictionary = false) =>
+        table is { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 } &&
+        (globalDictionary || !GlobalCrossTableTarget.Declared(table));
 
     private static long Id(string value, string label) =>
         long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 &&

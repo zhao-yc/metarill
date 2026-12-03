@@ -265,7 +265,7 @@ internal static class ConfigurationSelectionRules
         if (target.IsFunctionTable == 1)
             throw new BusinessRuleException("功能表没有可选择的记录。");
         var (display, columns) = await ReadDisplayFieldAsync(store, project, target, tableId, detail.NameField, "选择页", token);
-        await RequireProjectedDisplayFieldAsync(store, project, target, pageId, display, columns, token);
+        await RequireProjectedDisplayFieldAsync(store, project, target, pageId, display, columns, token, allowGlobalCrossName: pageType == 2);
         if (detail.WhereSql.Length > 0 || detail.OrderBy.Length > 0)
         {
             var queryable = ConfigurationPageQueryRules.QueryableColumns(target, columns);
@@ -302,12 +302,18 @@ internal static class ConfigurationSelectionRules
 
     /// <summary>主键由目标页隐式返回。其它字段须有同项目活动映射并参与列表或详情投影。</summary>
     private static async Task RequireProjectedDisplayFieldAsync(SqlRowStore store, long project, TableMetadata table,
-        long pageId, ColumnMetadata display, ColumnMetadata[] columns, CancellationToken token)
+        long pageId, ColumnMetadata display, ColumnMetadata[] columns, CancellationToken token, bool allowGlobalCrossName)
     {
         var error = "选择页目标页面未开放读取显示字段：" + display.ColumnName;
         if (display.IsVirtualColumn != 0 || table.IsRongyu == 0 && display.ControlKind is ("Title" or "Tab") &&
             MetadataStoragePolicy.Compile(table, columns).Kind(display) == MetadataFieldStorage.Layout)
             throw new BusinessRuleException(error);
+        if (allowGlobalCrossName && GlobalCrossTableTarget.IsLogicalCrossName(table, columns, display.ColumnName))
+        {
+            await ConfigurationCascadeRules.RequirePublishedGlobalCrossNameAsync(store, project, pageId, table, columns,
+                display.ColumnName, error, token);
+            return;
+        }
         if (display.ColumnName != "id" &&
             await ConfigurationCascadeRules.PublishesCrossTableFieldAsync(store, project, pageId, table, columns, display.ColumnName, token))
             return;
