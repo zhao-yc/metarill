@@ -430,6 +430,15 @@ public sealed class CrossTableDisplayTests
             overrideName, globalDictionary: true, dictionaryProject,
             exactMatch: overrideName ? "area_id" : "level_access", checkboxSelectionPage: checkboxSelectionPage);
 
+    /// <summary>精确业务范围内的来源行保留原多值列及实际字典页对应的名称。</summary>
+    [Theory]
+    [InlineData("MultiSelectPage", false)]
+    [InlineData("MultiSelectPage", true)]
+    [InlineData("MultiCheckBoxDatabase", false)]
+    [InlineData("MultiCheckBoxDatabase", true)]
+    public Task Global_exact_business_keeps_original_multivalue_fields(string kind, bool overrideName) =>
+        CheckOriginalSelection(kind, 0, 0, overrideName, globalDictionary: true, exactBusiness: true);
+
     /// <summary>另一字典页开放同名字段时，当前多值字典页仍须独立证明可见性。</summary>
     [Theory]
     [InlineData("MultiSelectPage")]
@@ -458,7 +467,7 @@ public sealed class CrossTableDisplayTests
 
     private static async Task CheckOriginalSelection(string kind, int sourceStorage, int targetStorage, bool overrideName,
         bool globalDictionary = false, bool dictionaryProject = true, string? exactMatch = null,
-        bool checkboxSelectionPage = false)
+        bool checkboxSelectionPage = false, bool exactBusiness = false)
     {
         var catalog = CrossTableReadTests.Catalog("cross_pick", "int64", "int64");
         var checkbox = kind == "MultiCheckBoxDatabase";
@@ -515,6 +524,16 @@ public sealed class CrossTableDisplayTests
                      .Concat(catalog.ConfigPages).Concat(catalog.ConfigPageColumns))
             entry.YzProjectId = catalog.YzProjectId;
         if (globalDictionary) PublishGlobalCrossDictionary(catalog, dictionaryProject);
+        if (exactBusiness)
+        {
+            catalog.ConfigTables.Single(item => item.Id == "9").Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            catalog.ConfigColumns.Add(new() { Id = "97", ConfigTableId = "9", YzProjectId = catalog.YzProjectId,
+                ColumnName = "business_access", LogicalType = "int64" });
+            var business = catalog.ConfigPages.Single(item => item.Id == "901");
+            business.Extra["exactDataManageMatchField"] = JsonSerializer.SerializeToElement("business_access");
+            catalog.ConfigPageColumns.Single(item => item.Id == "90193").Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+            catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"] = JsonSerializer.SerializeToElement("realName");
+        }
         if (exactMatch is not null)
         {
             if (exactMatch == "level_access")
@@ -615,7 +634,7 @@ public sealed class CrossTableDisplayTests
         try
         {
             var output = Path.Combine(directory, "generated");
-            if (exactMatch is not null) new FrontendPackager().Validate(catalog);
+            if (exactMatch is not null || exactBusiness) new FrontendPackager().Validate(catalog);
             new CSharpGenerator().Generate(catalog, output, projectNamespace);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var dictionaryVo = assembly.GetType(projectNamespace + ".Generated.VOs." + published.Name + "Vo", throwOnError: true)!;
@@ -630,6 +649,8 @@ public sealed class CrossTableDisplayTests
             }
             var service = assembly.GetType(projectNamespace + ".Generated.Services." + owner.Name + "Service", throwOnError: true)!;
             RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            if (exactBusiness)
+                await CheckExactBusinessRead(catalog, assembly, service, projectNamespace, page, output, owner.Name);
             if (globalDictionary)
             {
                 var importMethod = checkbox ? "ImportCheckbox901_93Async" :
@@ -681,6 +702,54 @@ public sealed class CrossTableDisplayTests
             RuntimeHelpers.RunClassConstructor(maintenance.TypeHandle);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>实际生成的列表、详情和导出计划共享来源行范围，并沿本页发布的字典读取名称。</summary>
+    private static async Task CheckExactBusinessRead(MetadataCatalog catalog, Assembly assembly, Type service,
+        string projectNamespace, PageModel page, string output, string ownerName)
+    {
+        var businessVo = assembly.GetType(projectNamespace + ".Generated.VOs." + page.Name + "Vo", throwOnError: true)!;
+        Assert.NotNull(businessVo.GetProperty("TargetIds"));
+        Assert.Null(businessVo.GetProperty("BusinessAccess"));
+        var code = await File.ReadAllTextAsync(Path.Combine(output, "Services", ownerName + "Service.g.cs"));
+        Assert.Contains("ResolveExactDataManage(\"901\", authorizationOperation, \"real_name\")", code);
+        Assert.Contains("new(\"business_access\", FixedReadComparison.In", code);
+
+        var checkbox = catalog.ConfigColumns.Single(item => item.Id == "93").ControlKind == "MultiCheckBoxDatabase";
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        object MySqlPlan(string field)
+        {
+            var plan = Assert.IsType<Metarill.Data.Queries.NonRedundantReadPlan>(
+                service.GetField(field, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+            Assert.Contains("id", plan.OutputTypes.Keys);
+            return plan.GetType().GetProperty("MySql", hidden)!.GetValue(plan)!;
+        }
+
+        // 详情跟随业务读取计划。复选导出在截取来源行后，再走固定字典读取计划。
+        foreach (var field in new[] { "CandidateReadPlan901", "ExportReadPlan901" })
+        {
+            var mysql = MySqlPlan(field);
+            var scope = Assert.IsType<string>(mysql.GetType().GetProperty("Scope", hidden)!.GetValue(mysql));
+            Assert.Contains("b.`yz_project_id`=@project_scope_number", scope);
+            if (checkbox && field == "ExportReadPlan901")
+            {
+                Assert.Contains("await ExportCheckbox901_93Async(entities,actor,", code);
+                var dictionary = MySqlPlan("DerivedCheckboxPlan901_93");
+                var from = Assert.IsType<string>(dictionary.GetType().GetProperty("From", hidden)!.GetValue(dictionary));
+                Assert.Contains("`cross_pick_country`", from);
+                continue;
+            }
+            var predicates = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(
+                mysql.GetType().GetProperty("ArrayNamePredicates", hidden)!.GetValue(mysql));
+            Assert.True(predicates.Any(entry => entry.Key.StartsWith("target_", StringComparison.Ordinal) &&
+                entry.Value.Contains("`cross_pick_country`", StringComparison.Ordinal)), field + " 缺少已发布级联名称。");
+        }
+
+        Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
+            catalog, "9", "901", ["id", "target_ids"], []));
+        Assert.Throws<NotSupportedException>(() => Metarill.Data.Queries.NonRedundantReads.CompileGlobalExactSingleCandidate(
+            catalog, "9", "901", ["id", "target_ids"], [], null, null, null, projectBusinessRows: true,
+            multiTargets: [new("93", "902", "201", true)]));
     }
 
     /// <summary>四种来源/父键真实生成编译，存储名称跳空白而不需要当前目标记录。</summary>

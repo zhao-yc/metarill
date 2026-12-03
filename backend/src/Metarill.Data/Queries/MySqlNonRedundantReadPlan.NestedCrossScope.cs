@@ -36,7 +36,8 @@ public static partial class MySqlNonRedundantReadCompiler
         IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets=null,bool exactSingleParent=false,
         bool exactCheckboxParent=false,string? projectSingleControlKind=null,bool globalExactSingle=false,
         bool lockPublishedJoinScopes=false,HashSet<string>? activeSinglePages=null,bool useStoredGlobalParent=false,
-        bool projectBusinessRows=false,bool selfTreeCandidate=false,bool crossLevelCandidate=false)
+        bool projectBusinessRows=false,bool selfTreeCandidate=false,bool crossLevelCandidate=false,
+        IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets=null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(outputs);
@@ -48,6 +49,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var table=catalog.ConfigTables.Single(item=>item.Id==tableId);
         var page=catalog.ConfigPages.Single(item=>item.Id==pageId&&item.ConfigTableId==tableId);
         var global=GlobalCrossTableTarget.Declared(table);
+        if(multiTargets is {Count:>0}&&(!projectBusinessRows||multiTargets.Any(target=>target.SourcePageId!=page.Id)))
+            throw new NotSupportedException("精确业务读取必须使用当前发布页的多值字典绑定。");
         var exactField=page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString();
         var exactParent=exactSingleParent||exactCheckboxParent;
         var globalExactParent=globalExactSingle?GlobalCrossTableTarget.ExactPageParent(catalog,table,page):null;
@@ -228,6 +231,7 @@ public static partial class MySqlNonRedundantReadCompiler
             // 全局下拉的联接条件也要沿该发布页恢复字典自身的固定范围。
             MultiNamePathPage=globalExactSingle||global&&listJoins.Count>0?page:null,
             ProjectSingleTargets=(singleTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
+            ProjectMultiTargets=(multiTargets??[]).ToDictionary(binding=>binding.ColumnId,StringComparer.Ordinal),
             ScopedRootControls=(pageScopes??scopes).Select(path=>path.SourceColumnId).ToHashSet(StringComparer.Ordinal),
             CrossAliasPrefix=rootAlias=="b"?"cross":aliasPrefix+"c"
         };

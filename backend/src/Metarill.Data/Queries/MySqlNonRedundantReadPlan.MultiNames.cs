@@ -63,7 +63,8 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>全局业务只读取本项目行的原多值 ID 及名称，字典候选与精确匹配仍只返回标量。</summary>
         private bool PublishedGlobalBusinessMultiField(string field)
         {
-            if(!IsGlobalOwnedBusinessRead())return false;
+            var exactBusinessPage=ExactProjectBusinessRows&&!matching?MultiCandidatePage:null;
+            if(!IsGlobalOwnedBusinessRead()&&exactBusinessPage is null)return false;
             foreach(var relation in columns[root.Id].Values.Where(column=>column.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"&&
                 column.ColumnName.EndsWith("_ids",StringComparison.Ordinal)))
             {
@@ -72,6 +73,10 @@ public static partial class MySqlNonRedundantReadCompiler
                 var display=relation.ColumnName[..^4]+"_"+(name.EndsWith('s')?name:name+"s");
                 if(!field.Equals(relation.ColumnName,StringComparison.OrdinalIgnoreCase)&&
                     (name=="id"||!field.Equals(display,StringComparison.OrdinalIgnoreCase)))continue;
+                // 精确业务计划仅可投影本页已开放的来源字段，字典页及精确匹配计划不读取业务数组。
+                if(exactBusinessPage is not null&&!catalog.ConfigPageColumns.Any(mapping=>
+                    mapping.ConfigPageId==exactBusinessPage.Id&&mapping.ConfigColumnId==relation.Id&&
+                    (mapping.IsVisibleInGrid()||mapping.IsVisibleInEdit()||mapping.IsListFilterEnabled())))continue;
                 var target=MultiTarget(relation);
                 _=GlobalMultipleRelationTarget.Require(catalog,root,relation,target);
                 return true;

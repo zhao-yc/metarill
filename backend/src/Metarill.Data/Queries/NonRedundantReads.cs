@@ -679,9 +679,17 @@ public static class NonRedundantReads
     public static NonRedundantReadPlan CompileGlobalExactSingleCandidate(MetadataCatalog metadata,string tableId,string pageId,
         IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets,
         IReadOnlyList<NonRedundantCrossTableScope>? bindings,IReadOnlyList<string>? listFields,bool projectBusinessRows)=>
+        CompileGlobalExactSingleCandidate(metadata,tableId,pageId,outputs,dependencies,singleTargets,bindings,listFields,projectBusinessRows,null);
+
+    /// <summary>业务行的多值投影与固定项目、精确条件及当前页字典绑定一并编译。</summary>
+    public static NonRedundantReadPlan CompileGlobalExactSingleCandidate(MetadataCatalog metadata,string tableId,string pageId,
+        IReadOnlyList<string> outputs,IReadOnlyList<string> dependencies,IReadOnlyList<NonRedundantSingleTargetScope>? singleTargets,
+        IReadOnlyList<NonRedundantCrossTableScope>? bindings,IReadOnlyList<string>? listFields,bool projectBusinessRows,
+        IReadOnlyList<NonRedundantMultiTargetScope>? multiTargets)=>
         projectBusinessRows||metadata.ConfigTables.Single(table=>table.Id==tableId).IsRongyu==0
             ?new(MySqlNonRedundantReadCompiler.CompileCrossPageCandidate(metadata,tableId,pageId,outputs,dependencies,
-                bindings,listFields:listFields,singleTargets:singleTargets,globalExactSingle:true,projectBusinessRows:projectBusinessRows))
+                bindings,listFields:listFields,singleTargets:singleTargets,globalExactSingle:true,projectBusinessRows:projectBusinessRows,
+                multiTargets:multiTargets))
             :new(MySqlNonRedundantReadCompiler.CompileGlobalCandidate(metadata,tableId,pageId,outputs,dependencies,
                 deferCascadeNames:false,singleTargets:singleTargets,exactSingleCandidate:true));
 

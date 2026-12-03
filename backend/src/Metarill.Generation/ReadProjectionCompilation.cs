@@ -708,9 +708,11 @@ internal static class ReadProjectionCompilation
                 try
                 {
                     // 筛选、排序、固定父范围继续沿用原发布依赖，不能把这些依赖公开成响应属性。
+                    var projectBusinessRows=NonRedundantReadCompilation.GlobalExactProjectBusinessPage(table,page);
                     read = GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source)
                         ? NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,table.Source.Id,page.Source.Id,
-                            outputs,published.Dependencies,published.SingleTargets,NonRedundantCrossTableCompilation.Bindings(model,table,page),null)
+                            outputs,published.Dependencies,published.SingleTargets,NonRedundantCrossTableCompilation.Bindings(model,table,page),null,
+                            projectBusinessRows,multiTargets:projectBusinessRows?published.MultiTargets:null)
                         : purpose != ReadProjectionPurpose.Detail && NonRedundantReadCompilation.GlobalSelectionPage(table, page)
                         ? NonRedundantReads.CompileGlobalCandidate(model.Catalog, table.Source.Id, page.Source.Id, outputs, published.Dependencies)
                         : NonRedundantReads.CompileWithCrossTables(model.Catalog, table.Source.Id, outputs,

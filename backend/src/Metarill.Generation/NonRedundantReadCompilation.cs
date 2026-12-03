@@ -301,9 +301,11 @@ internal static partial class NonRedundantReadCompilation
         var account=compiled.RequiresAccount;
         if(GlobalSelectionPage(table,page))
         {
+            var projectBusinessRows=GlobalExactProjectBusinessPage(table,page);
             var candidate=GlobalCrossTableTarget.DeclaresExactPage(table.Source,page.Source)
                 ?NonRedundantReads.CompileGlobalExactSingleCandidate(model.Catalog,table.Source.Id,page.Source.Id,
-                    readOutputs,dependencies,singleTargets,crossBindings,null,projectBusinessRows:GlobalExactProjectBusinessPage(table,page))
+                    readOutputs,dependencies,singleTargets,crossBindings,null,projectBusinessRows,
+                    multiTargets:projectBusinessRows?multiTargets:null)
                 :GlobalAccountMultiPage(table,page)
                 ?NonRedundantReads.CompileGlobalAccountMultiPage(model.Catalog,table.Source.Id,page.Source.Id,readOutputs,dependencies,crossBindings,singleTargets)
                 :GlobalSingleParentPage(table,page)
