@@ -55,7 +55,7 @@ internal static class MultiSelectFieldRenderer
                 .AppendLine("        if (values.RootElement.ValueKind != JsonValueKind.Array || values.RootElement.GetArrayLength() > 200) throw new ArgumentException(\"多选字段最多200个字符串ID。\");")
                 .AppendLine("        var selected = values.RootElement.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.String && long.TryParse(value.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 && value.GetString() == id.ToString(CultureInfo.InvariantCulture) ? id : throw new ArgumentException(\"多选ID必须为不带前导零的正整数字符串。\")).ToArray();")
                 .AppendLine("        if (selected.Distinct().Count() != selected.Length) throw new ArgumentException(\"多选ID不能重复。\");");
-            var parentExpression = def.SameParent ? table.Columns.Single(column => column.Source.Id == page.Scopes.First(scope => scope.Source == "parent").Column.Source.Id) : table.Columns.SingleOrDefault(column => column.JsonName == def.TargetParentField);
+            var parentExpression = def.WriteParentColumn(table, page);
             if(def.SharedTextParent is not null&&def.LogicalSourceParent)
                 result.AppendLine(NonRedundantCrossParentCompilation.ValidateTextParent(model,table,page,"logicalRelationParentId"));
             else if(def.SharedTextParent is not null)

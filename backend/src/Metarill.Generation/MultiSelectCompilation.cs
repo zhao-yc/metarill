@@ -21,6 +21,11 @@ internal sealed record MultiSelectModel(ColumnModel Source, TableModel Target, P
     internal bool UsesGlobalExactRead { get; init; }
     internal bool IntegerLabel => !Name.IsId&&Name.Type is ("int?" or "long?");
     internal bool TypedLabel => !Name.IsId&&Metarill.Core.Contracts.MultiValueLabel.IsTyped(Name.Source.LogicalType);
+
+    /// <summary>候选写校验与旧值检查使用同一个来源父字段。</summary>
+    internal ColumnModel? WriteParentColumn(TableModel table, PageModel page) => SameParent
+        ? page.Scopes.First(scope => scope.Source == "parent").Column
+        : table.Columns.SingleOrDefault(column => column.JsonName == TargetParentField);
 }
 internal sealed record MultiSelectResult(MultiSelectModel? Definition, string? Reason);
 

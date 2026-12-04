@@ -245,8 +245,26 @@ internal static class RelationConditionsCompilation
             var targetParent=ControlRenderer.RelationContext(page,relation,false).TargetParentField;
             if(targetParent is not null)result.Add(table.Columns.Single(column=>column.JsonName==targetParent));
         }
-        foreach(var multi in MultiSelectCompilation.ForService(model,table,page).Where(def=>MultiNameWriteCompilation.ForSource(model,table,def).Count>0))
-        {result.Add(multi.Source);result.AddRange(MultiNameWriteCompilation.ForSource(model,table,multi).Select(binding=>binding.Cache));result.AddRange(page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column));if(multi.TargetParentField is{} field)result.Add(table.Columns.Single(column=>column.JsonName==field));}
+        MetadataStoragePlan? multiStorage = null;
+        foreach (var multi in MultiSelectCompilation.ForService(model, table, page))
+        {
+            var caches = MultiNameWriteCompilation.ForSource(model, table, multi);
+            var parent = multi.WriteParentColumn(table, page);
+            // 实时名称也依赖真正持久化的父键。逻辑父级继续由级联写入规则验证。
+            var dependencies = multi.CompoundSourceDependencies
+                .Concat(!multi.LogicalSourceParent && parent is not null ? [parent] : [])
+                .Where(column => (multiStorage ??= MetadataStoragePolicy.ForTable(model.Catalog, table.Source))
+                    .IsPhysical(column.Source)).ToArray();
+            if (caches.Count == 0 && dependencies.Length == 0) continue;
+
+            result.Add(multi.Source);
+            result.AddRange(dependencies);
+            if (caches.Count == 0) continue;
+
+            result.AddRange(caches.Select(binding => binding.Cache));
+            result.AddRange(page.Scopes.Where(scope => scope.Source == "parent").Select(scope => scope.Column));
+            if (multi.TargetParentField is not null && parent is not null) result.Add(parent);
+        }
         foreach(var checkbox in DatabaseCheckboxCompilation.ForService(model,table,page)){result.Add(checkbox.Source);result.AddRange(checkbox.Dependencies);}
         result.AddRange(DatabaseCheckboxCompilation.Caches(model,table).Select(binding=>binding.Cache));
         return result.DistinctBy(column=>column.Source.Id).ToArray();

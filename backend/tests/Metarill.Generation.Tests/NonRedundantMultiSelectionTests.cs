@@ -165,19 +165,34 @@ public sealed class NonRedundantMultiSelectionTests
     }
     /// <summary>正式FullApplication装配并从包内基础源码构建，不能只让仓库引用构建通过。</summary>
     [Theory]
-    [InlineData(false)][InlineData(true)]
-    public async Task Full_multi_application_builds_with_explicit_or_automatic_names(bool automatic)
+    [InlineData(false,false)][InlineData(true,false)][InlineData(true,true)]
+    public async Task Full_multi_application_builds_with_explicit_or_automatic_names(bool automatic,bool independentParent)
     {
         var catalog=Catalog();if(automatic){catalog.ConfigColumns.RemoveAll(column=>column.Id=="27");catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="27");}
         foreach(var record in catalog.ConfigTables.Cast<MetadataRecord>().Concat(catalog.ConfigColumns).Concat(catalog.ConfigPages).Concat(catalog.ConfigPageColumns))record.YzProjectId=catalog.YzProjectId;
         catalog.YzAdminTypes.Add(new(){Id="5",Name="多选后台",YzProjectId=catalog.YzProjectId});foreach(var page in catalog.ConfigPages)page.YzAdminTypeId="5";
         catalog.ConfigMenus.Add(new(){Id="9001",Name="来源",YzProjectId=catalog.YzProjectId,YzAdminTypeId="5",Kind="GENERATED_PAGE",ConfigPageId="201"});
         var pageSource=catalog.ConfigPages.Single(page=>page.Id=="201");pageSource.IsImport=1;pageSource.IsExport=1;
+        if(independentParent)
+        {
+            pageSource.WhereSql="yz_project_id=@current_yz_project_id";
+            pageSource.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+            catalog.ConfigPageColumns.Add(new(){Id="2004",ConfigPageId="201",ConfigColumnId="26",IsShow=1,IsEdit=1,
+                YzProjectId=catalog.YzProjectId});
+        }
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-nonred-multi-package");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));var output=Path.Combine(directory,"application");
         try
         {
             Assert.Empty(GenerationCapabilityAudit.Collect(GenerationModel.Create(catalog,"Example.MultiApplication")));
             var package=new ApplicationPackager().Create(catalog,output,"Example.MultiApplication",NonRedundantApplicationFixture.Root());Assert.True(package.FrontendIncluded);
+            var service=await File.ReadAllTextAsync(Path.Combine(output,"backend/generated/Services/RelationSourceService.g.cs"));
+            Assert.Contains("originalCandidateValues.TargetIds",service);
+            Assert.Contains("originalCandidateValues.ParentId",service);
+            if(independentParent)
+            {
+                Assert.Contains("if (creating || submitted.Contains(\"target_ids\") || submitted.Contains(\"parent_id\")) await ValidateMulti201_25Async",service);
+                Assert.Matches(@"await Update201(?:Core)?Async\(update,",service);
+            }
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);
             Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(output,"src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.cs")),await File.ReadAllBytesAsync(Path.Combine(NonRedundantApplicationFixture.Root(),"backend/src/Metarill.Data/Queries/MySqlNonRedundantReadPlan.cs")));
             using var capabilities=JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output,"backend/generated/generation-capabilities.json")));var subset=Assert.Single(capabilities.RootElement.GetProperty("supportedControlSubsets").EnumerateArray());Assert.Equal("nonRedundant",subset.GetProperty("storageMode").GetString());Assert.True(subset.GetProperty("nonRedundantSupported").GetBoolean());Assert.False(subset.GetProperty("renamePropagationSupported").GetBoolean());

@@ -137,7 +137,7 @@ public sealed class GeneratedMultiSelectContractTests
 
     [Theory]
     [InlineData("scope", "父键必须沿用目标页已证明的范围", "父键必须沿用目标页已证明的范围")]
-    [InlineData("name", "名称列未开放读取", "名称字段不在目标页可读投影")]
+    [InlineData("name", "选择页目标页面未开放读取显示字段：name", "名称字段不在目标页可读投影")]
     [InlineData("parent", "来源页未开放目标父字段", "来源页未开放目标父字段")]
     [InlineData("names", "冗余名称辅助列尚未明确声明", "冗余名称辅助列尚未明确声明")]
     public async Task Incomplete_field_proofs_stay_explicitly_unsupported(string kind, string generatedReason, string capabilityReason)
