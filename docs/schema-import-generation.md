@@ -1,6 +1,6 @@
 # 反向导入后原配置与完整应用生成
 
-A14当前为部分完成：已实际接通“源表→明确确认导入→原按钮建页→原字段工作台→原菜单→实际元数据回读→Full包→独立构建/原Vue编译”。正式Production/Web登录、CRUD、权限与重启代码已准备，尚待新的精确独占库授权执行；不能把完整包构建记成实际应用验收。
+A14 的 MySQL 首版功能已接通。实体表审核导入后，可以用原建页、字段工作台和菜单入口配置并生成完整应用。有项目列与无项目列的独立 Production 运行及原桌面、移动 Web 均有实测记录。最终发行源码的验收由 V11 跟踪。
 
 ## 两种实际源结构
 
@@ -59,3 +59,17 @@ V294 使用两个固定 Full 包重新构建原 H5，并在 ego lite 通过真�
 ## 2026-11-05 原复制与普通角色复验
 
 V297 用同一 H5 产物及真实 Production 宿主验证有、无项目列两种独立应用的原复制按钮、普通账号只读和会话内撤权。独立 MySQL 核对原行和复制行，正式用例 2 项通过，专用资源已核清。见 [V297 权限与复制](testing/imported-application-browser-permissions-v297.md)。
+
+## 首版反查功能核对
+
+2026-12-05，核对源码 `93b9a289`。按首版确认范围记录以下既有功能的开发完成状态。旧批次的原始结果和适用源码保留在各自记录。
+
+| 条目 | 当前功能范围 | 已有真实验收 |
+| --- | --- | --- |
+| A11 | 支持的 MySQL 实体表经 HTTP、MCP 或 CLI 读取草案、审核及确认，配置事务保存表、字段及索引。管理员身份、实际实例和库、归属、草案指纹、元数据版本及一次性确认均参与核对。 | [A12 配置保存](schema-import-draft.md)、[A13 同库归属及撤权](schema-import-ownership.md)、[V555 分库归属](testing/schema-import-split-target-v555.md)、[V559 名称范围](testing/schema-import-name-boundaries-v559.md) |
+| A14 | 有项目列与无项目列的导入实体均接通原建页、字段工作台、菜单、完整应用生成和独立运行。 | [V1159 原配置及生成](schema-import-draft.md#v1159-当前候选原配置和反查生成)、[V1160 独立 Production](testing/imported-application-production-v293.md#v1160-当前反查完整包独立运行)、[V1161 原桌面和移动 Web](testing/imported-application-mobile-v553.md#v1161-当前两种反查包原桌面与移动-web-复验通过) |
+| A16 | 普通 BTREE 索引保留 ASC／DESC、唯一性和多列顺序。建表、增加索引、反查草案、配置保存及结构漂移检查均已接通。 | [单表实库验收](testing/descending-index-mysql-acceptance.md)、[V659 分库审核和保存](testing/current-descending-index-import-v659.md) |
+
+当前源码定向回归通过 207 项，覆盖了结构草案、视图投影、降序索引、导入计划及授权、CLI 映射和独立包边界。独立结构反查有 1 项因未配置测试库而跳过。API、CLI 严格构建均通过。
+
+反查草案的视图只读和不支持物理结构的拒绝沿用 A11 的建模范围。确认保存只登记元数据。其余归属及身份矩阵、最终包实库、浏览器和性能签收由各专项及 V11 跟踪。
