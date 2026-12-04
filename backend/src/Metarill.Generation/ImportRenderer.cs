@@ -647,7 +647,13 @@ public sealed partial class {{page.Name}}ImportRequest
         if (column.Type == "string?") return "cell.Value.ValueKind == JsonValueKind.Null ? JsonSerializer.SerializeToElement<object?>(null) : JsonSerializer.SerializeToElement(cell.Value.ToString())";
         if (column.Type == "bool?") return "cell.Value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(cell.Value.ToString()) ? JsonSerializer.SerializeToElement<object?>(null) : cell.Value.ToString().ToLowerInvariant() switch { \"1\" or \"true\" or \"是\" or \"男\" => JsonSerializer.SerializeToElement(true), \"0\" or \"false\" or \"否\" or \"女\" => JsonSerializer.SerializeToElement(false), _ => throw PageImportException.Input(PageImportError.Boolean) }";
         if(column.Type=="TimeSpan?")return $"JsonSerializer.SerializeToElement({TimeFieldCompilation.Value(column)}.Parse(cell.Value),JsonOptions)";
-        if (column.Type == "DateTime?") return "cell.Value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(cell.Value.ToString()) ? JsonSerializer.SerializeToElement<object?>(null) : JsonSerializer.SerializeToElement(DateTime.Parse(cell.Value.ToString(), CultureInfo.InvariantCulture))";
+        if (column.Type == "DateTime?")
+        {
+            // 首列匹配早于实体赋值，DATE 单元格必须在生成匹配键时取日期部分。
+            var dateOnly = column.Source.LogicalType.Equals("date", StringComparison.OrdinalIgnoreCase) ? ".Date" : "";
+            return "cell.Value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(cell.Value.ToString()) ? JsonSerializer.SerializeToElement<object?>(null) : " +
+                $"JsonSerializer.SerializeToElement(DateTime.Parse(cell.Value.ToString(), CultureInfo.InvariantCulture){dateOnly})";
+        }
         return "cell.Value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(cell.Value.ToString()) ? JsonSerializer.SerializeToElement<object?>(null) : cell.Value.Clone()";
     }
     /// <summary>类型错误只映射固定公开分类，原异常消息不进入返回值。</summary>

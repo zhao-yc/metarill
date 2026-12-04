@@ -79,8 +79,12 @@ internal static partial class BackendRenderer
             }
             if(column.Type=="TimeSpan?")result.AppendLine($"    [global::System.Text.Json.Serialization.JsonConverterAttribute(typeof({TimeFieldCompilation.Converter(column)}))]");
             if(column.IsPoint)result.AppendLine("    [global::System.Text.Json.Serialization.JsonConverterAttribute(typeof(global::Metarill.Core.Contracts.PointTextJsonConverter))]");
+            // DATE 实体只保留日历日期，手写规则赋值、保存和回应沿用同一值。
+            var accessors = column.Source.LogicalType.Equals("date", StringComparison.OrdinalIgnoreCase)
+                ? "{ get; set => field = value?.Date; }"
+                : "{ get; set; }";
             result.AppendLine($"    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute({Literal(column.JsonName)})]")
-                .AppendLine($"    public {(column.Type is "DateTime?" or "TimeSpan?" ? "global::System."+column.Type : column.Type)} {column.Property} {{ get; set; }}");
+                .AppendLine($"    public {(column.Type is "DateTime?" or "TimeSpan?" ? "global::System."+column.Type : column.Type)} {column.Property} {accessors}");
         }
         if (hasRuleRecord) result.Append(RuleRecordEntityState(model,table));
         if (displays.Length > 0) result.Append(RuleRecordDisplayConversion(displays));

@@ -13,6 +13,83 @@ namespace Metarill.Generation.Tests;
 
 public sealed class CalendarExcelWorkbookTests
 {
+    /// <summary>原 DATE 保存及首列匹配按日，DATETIME 仍保留原时间。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Date_columns_keep_only_the_day_in_writes_and_excel_overwrite(int storageMode)
+    {
+        var catalog = GeneratorTests.Catalog();
+        catalog.ConfigTables.Single().IsRongyu = storageMode;
+        var page = catalog.ConfigPages.Single();
+        page.IsImport = 1;
+        page.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        catalog.ConfigColumns.AddRange(
+        [
+            new() { Id = "90", ConfigTableId = "1", ColumnName = "starts_on", Name = "启用日期", LogicalType = "date", ControlKind = "date", SortNo = -100 },
+            new() { Id = "91", ConfigTableId = "1", ColumnName = "starts_at", Name = "启用时间", LogicalType = "datetime", ControlKind = "date_time" }
+        ]);
+        catalog.ConfigPageColumns.AddRange(
+        [
+            new() { Id = "190", ConfigPageId = "101", ConfigColumnId = "90", IsShow = 1, IsEdit = 1, SortNo = -100 },
+            new() { Id = "191", ConfigPageId = "101", ConfigColumnId = "91", IsShow = 1, IsEdit = 1 }
+        ]);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-date-writes");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(output, "generated"), "Example.GuardContract");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(output);
+            const string stamp = "2024-02-29T18:42:15.123456";
+            const string originalExcelDate = "2024-02-29T12:42:15Z";
+            var storedTime = new DateTime(2024, 2, 29, 18, 42, 15).AddTicks(1_234_560);
+            var matchDay = DateTimeOffset.Parse(originalExcelDate, System.Globalization.CultureInfo.InvariantCulture).LocalDateTime.Date;
+            using var run = new GeneratedMutationGuardRun(assembly)
+            {
+                FilterSeededLists = true,
+                SeedRow = row =>
+                {
+                    row.GetType().GetProperty("Id")!.SetValue(row, 1L);
+                    row.GetType().GetProperty("YzProjectId")!.SetValue(row, 100L);
+                    row.GetType().GetProperty("StartsOn")!.SetValue(row, matchDay);
+                }
+            };
+            var observer = new ImportedCalendarRow();
+            var service = run.Service([], [observer]);
+            var import = run.Request(RecordMutationOperation.Import, JsonSerializer.Serialize(new
+            {
+                requestJson = new[] { new Dictionary<string, string> { ["启用日期"] = originalExcelDate, ["启用时间"] = stamp, ["名称"] = "覆盖样本" } }
+            }));
+            await run.Invoke(service, RecordMutationOperation.Import, import);
+            Assert.DoesNotContain("write:Insert", run.Trace);
+            Assert.Contains("write:Update", run.Trace);
+            var overwritten = Assert.Single(observer.Written);
+            Assert.Equal(matchDay, Assert.IsType<DateTime>(overwritten.SubmittedFields["starts_on"]));
+            Assert.Equal(storedTime, Assert.IsType<DateTime>(overwritten.SubmittedFields["starts_at"]));
+            observer.Written.Clear();
+
+            var create = run.Request(RecordMutationOperation.Create, JsonSerializer.Serialize(new { name = "新增样本", startsOn = stamp, startsAt = stamp }));
+            var receipt = await run.Invoke(service, RecordMutationOperation.Create, create);
+            Assert.Equal(storedTime.Date, (DateTime?)receipt!.GetType().GetProperty("StartsOn")!.GetValue(receipt));
+            var inserted = Assert.Single(observer.Written);
+            Assert.Equal(storedTime.Date, Assert.IsType<DateTime>(inserted.SubmittedFields["starts_on"]));
+            Assert.Equal(storedTime, Assert.IsType<DateTime>(inserted.SubmittedFields["starts_at"]));
+
+            foreach (var (body, specified) in new[] { ("""{"id":"1","name":"省略日期"}""", false), ("""{"id":"1","startsOn":null}""", true) })
+            {
+                observer.Written.Clear();
+                var update = run.Request(RecordMutationOperation.Update, body);
+                await run.Invoke(service, RecordMutationOperation.Update, update);
+                Assert.Equal(specified, Assert.Single(observer.Written).SubmittedFields.TryGetValue("starts_on", out var value));
+                Assert.Null(value);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+    }
+
     /// <summary>真实生成列表或详情导出经生产 XLSX 和原 SheetJS 回调，进入标准追加或首列覆盖。</summary>
     [Theory]
     [InlineData("list", "OnlyNew", 1_234_560, "2026-11-24T12:34:00.123456")]
