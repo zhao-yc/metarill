@@ -2350,8 +2350,10 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>同页两个外键引用同一字典时，真实文件下载与引用写入必须检查两个独立下拉条件。</summary>
-    [Fact]
-    public async Task Mixed_cascade_attachment_requires_every_physical_parent_condition()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Mixed_cascade_attachment_requires_every_physical_parent_condition(bool legacyPages)
     {
         const long id = 9007199254740993L, recordId = 71L, fileId = 81L, storeId = 9007199254740997L;
         var catalog = FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: true);
@@ -2366,6 +2368,19 @@ public sealed class FileCommandFactoryTests
                 LogicalType = "int64", LinkConfigTableId = "2", ControlKind = "List",
                 ControlDetail = """{"tableId":"2","nameField":"name","whereSql":"store_id=@current_store_id"}""",
                 Extra = new() { ["linkConfigPageId"] = System.Text.Json.JsonSerializer.SerializeToElement("201") } }]);
+        if (legacyPages)
+        {
+            // 只声明页面的旧下拉仍须指向实际登记的后台发布页。
+            catalog.YzAdminTypes.Add(new() { Id = "900", YzProjectId = catalog.YzProjectId });
+            foreach (var scopePage in catalog.ConfigPages) scopePage.YzAdminTypeId = "900";
+            foreach (var foreign in catalog.ConfigColumns.Where(column => column.Id is "18" or "292"))
+            {
+                var detail = System.Text.Json.Nodes.JsonNode.Parse(foreign.ControlDetail)!.AsObject();
+                foreign.LinkConfigTableId = "";
+                detail.Remove("tableId");
+                foreign.ControlDetail = detail.ToJsonString();
+            }
+        }
         var registry = new FileMetadataContext([catalog]);
         var frozen = Assert.Single(registry.Catalogs);
         var scope = registry.PageScope(frozen, frozen.ConfigPages.Single(item => item.Id == page.Id));

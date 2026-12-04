@@ -69,8 +69,10 @@ public sealed class GlobalSharedParentGenerationTests
     [InlineData(true, true, false, true)]
     [InlineData(false, true, false, false, true)]
     [InlineData(true, true, true, true, true)]
+    [InlineData(false, true, false, false, true, "linked")]
+    [InlineData(true, true, true, true, false, "control")]
     public async Task Independent_cross_path_and_stored_foreign_key_share_the_published_parent(bool noProject, bool controlCondition,
-        bool sourceForm = false, bool controlUpper = false, bool secondPhysical = false)
+        bool sourceForm = false, bool controlUpper = false, bool secondPhysical = false, string legacyParentPage = "")
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, 1, noProject, files: true);
         UseIndependentCrossPath(catalog);
@@ -95,6 +97,21 @@ public sealed class GlobalSharedParentGenerationTests
         }
         if (controlUpper) AddMixedParentUpper(catalog, noProject ? "int64" : "string");
         if (secondPhysical) AddSecondMixedParent(catalog);
+        if (legacyParentPage.Length > 0)
+        {
+            foreach (var foreign in catalog.ConfigColumns.Where(column => column.Id is "91" or "396"))
+            {
+                var detail = JsonNode.Parse(foreign.ControlDetail)!.AsObject();
+                foreign.LinkConfigTableId = "";
+                detail.Remove("tableId");
+                if (legacyParentPage == "control")
+                {
+                    detail["pageId"] = "301";
+                    foreign.Extra.Remove("linkConfigPageId");
+                }
+                foreign.ControlDetail = detail.ToJsonString();
+            }
+        }
         const string projectNamespace = "Example.IndependentPublishedParent";
         var model = GenerationModel.Create(catalog, projectNamespace);
         var source = model.Tables.Single(table => table.Source.Id == "2");
@@ -135,6 +152,12 @@ public sealed class GlobalSharedParentGenerationTests
                 {
                     Assert.Contains("SharedGlobalParentCondition206_396.BindAccount(actor)", candidateParent);
                     Assert.Contains("SharedGlobalParentCondition206_396.BindAccount(actor)", writeParent);
+                }
+                if (legacyParentPage.Length > 0)
+                {
+                    Assert.Equal("", physical.Source.LinkConfigTableId);
+                    Assert.Contains("mutationScopeValues[\"owner_country_id\"]", code);
+                    Assert.Contains("[\"owner_country_id\"] = entity.OwnerCountryId", code);
                 }
                 if (sourceForm)
                 {
@@ -589,7 +612,7 @@ public sealed class GlobalSharedParentGenerationTests
     }
 
     /// <summary>未通过证明的独立全局父、动态目标、坏同伴、错页、物理父覆盖与未知精确字段继续拒绝。</summary>
-    [Theory][InlineData("independentWrongLevel")][InlineData("globalR0")][InlineData("wrongProjectOwnerVariable")][InlineData("unpublished")][InlineData("badPeer")][InlineData("physicalPage")][InlineData("physicalOverlay")][InlineData("unknownExact")]
+    [Theory][InlineData("independentWrongLevel")][InlineData("globalR0")][InlineData("wrongProjectOwnerVariable")][InlineData("unpublished")][InlineData("badPeer")][InlineData("physicalPage")][InlineData("legacyPhysicalPage")][InlineData("physicalOverlay")][InlineData("unknownExact")]
     public void Unproven_global_parent_never_publishes_complete_package(string kind)
     {
         var c=Catalog("global_parent","string","int64",false,1,true);
@@ -604,6 +627,12 @@ public sealed class GlobalSharedParentGenerationTests
             c.ConfigColumns.Add(new() { Id = "399", ConfigTableId = "3", YzProjectId = c.YzProjectId,
                 ColumnName = "yz_project_id", LogicalType = "int64" });
             c.ConfigPages.Single(page => page.Id == "301").WhereSql = "yz_project_id=@current_store_id";
+        }
+        if (kind == "legacyPhysicalPage")
+        {
+            var foreign = c.ConfigColumns.Single(column => column.Id == "91");
+            foreign.LinkConfigTableId = "";
+            foreign.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("401");
         }
         if(kind=="globalR0"){c.ConfigTables.Single(table=>table.Id=="3").IsRongyu=0;c.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="name").IsVirtualColumn=1;}if(kind=="unpublished")c.ConfigTables.Single(table=>table.Id=="3").YzProjectId="";if(kind=="badPeer")c.ConfigColumns.Single(column=>column.Id=="80").ControlDetail="{}";if(kind=="physicalPage")c.ConfigColumns.Single(column=>column.Id=="91").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("401");if(kind=="physicalOverlay")c.ConfigPageColumns.Single(field=>field.ConfigPageId=="206"&&field.ConfigColumnId=="91").Extra["controlDetail"]=JsonSerializer.SerializeToElement("{}");if(kind=="unknownExact")c.ConfigPages.Single(page=>page.Id=="202").Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("missing_scope");var output=Path.Combine(Path.GetTempPath(),"metarill-global-parent-reject",Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.Reject",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
     }

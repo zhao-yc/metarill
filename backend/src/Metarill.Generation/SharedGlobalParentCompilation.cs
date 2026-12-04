@@ -19,7 +19,10 @@ internal static class SharedGlobalParentCompilation
     {
         if(table.Source.IsRongyu!=0||!page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==column.Source.Id))return [];
         var reads=CrossTableReadCompilation.ForService(model,table,page);var logical=reads.SelectMany(read=>read.Levels.Select((level,index)=>(read,level,index))).Where(item=>item.level.Prefix+"_id"==column.Source.ColumnName).ToArray();
-        var target=logical.Length>0?logical[0].level.Target:model.Tables.SingleOrDefault(candidate=>candidate.Source.Id==column.Source.LinkConfigTableId);if(target is null||!target.IsGlobal)return [];
+        // 旧下拉可只声明实际字典页。物理全局父仍要求明确的发布关系。
+        var declared=logical.Length==0?MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,column.Source):null;
+        var target=logical.Length>0?logical[0].level.Target:model.Tables.SingleOrDefault(candidate=>candidate.Source.Id==declared?.Id);
+        if(target is null||!target.IsGlobal)return [];
         if(table.IsGlobal&&logical.Length==0||table.Source.YzProjectId!=model.Catalog.YzProjectId)
             throw new NotSupportedException("全局父范围要求同一发布项目；只有已证明的逻辑层可用于全局来源。");
         var proven=Cache.GetValue(model,_=>new()).GetOrAdd((table.Source.Id,page.Source.Id),_=>Prove(model,table,page,reads));
@@ -65,8 +68,9 @@ internal static class SharedGlobalParentCompilation
     {
         if (!target.IsGlobal) return [];
         return page.Scopes.Where(scope => scope.Source == "parent" &&
-                scope.Column.Source is { ControlKind: "List" } field && field.LinkConfigTableId == target.Source.Id &&
-                !NonRedundantCrossParentCompilation.Managed(model,table,page,scope.Column))
+                scope.Column.Source is { ControlKind: "List" } field &&
+                !NonRedundantCrossParentCompilation.Managed(model,table,page,scope.Column) &&
+                MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,field)?.Id == target.Source.Id)
             .SelectMany(scope => ForColumn(model,table,page,scope.Column));
     }
     /// <summary>共享同伴和独立全局R0路径均在数据适配器中验证。</summary>

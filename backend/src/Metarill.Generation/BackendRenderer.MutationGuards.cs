@@ -36,8 +36,7 @@ internal static partial class BackendRenderer
             var table=model.Tables.Single(candidate=>candidate.Source.Id==page.Source.ConfigTableId);
             if (NonRedundantCrossParentCompilation.Managed(model,table,page,column)) continue;
             if (scope.Source != "parent" || !column.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal)) continue;
-            var parent = model.Tables.SingleOrDefault(candidate => !string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId)
-                ? candidate.Source.Id == column.Source.LinkConfigTableId : candidate.Source.TableName + "_id" == column.Source.ColumnName);
+            var parent = RelationCompilation.PhysicalParent(model, column);
             if (parent?.Columns.SingleOrDefault(candidate => candidate.IsId)?.Type == "long") yield return scope;
         }
     }
