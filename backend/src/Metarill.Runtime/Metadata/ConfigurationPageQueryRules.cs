@@ -102,7 +102,9 @@ internal static class ConfigurationPageQueryRules
         var declaredIds = declared.Select(column => column.Id).ToHashSet(StringComparer.Ordinal);
         var before = QueryableColumns(table, declared);
         var derived = before.Where(column => !declaredIds.Contains(column.Id)).ToArray();
-        if (derived.Length == 0) return;
+        var source = declared[index];
+        var implicitName = MultiNameStorageColumns.ImplicitReadName(table, source, declared);
+        if (derived.Length == 0 && implicitName is null) return;
 
         var replacement = new Dictionary<string, object?>(rows[index]);
         foreach (var (key, value) in change.ScopeValues) replacement[key] = value;
@@ -118,6 +120,13 @@ internal static class ConfigurationPageQueryRules
                 physicalSubmitted: change.SubmittedFields.Contains("column_type"), allowTextCascadeLeaf: column.ControlKind == "CascadeTree");
             newDeclared[index] = column;
         }
+
+        // 非冗余自动名称只在页面投影中存在，也须检查原显隐和只读规则。
+        if (implicitName is not null && (removesOwner ||
+            MultiNameStorageColumns.ImplicitReadName(table, newDeclared[index], newDeclared) != implicitName))
+            await ConfigurationFieldVisibilityRules.RequireRetainedImplicitNameAfterColumnChangeAsync(store, project,
+                tableId, change.RecordId, new(implicitName, source.ControlKind, "string"), rows, removesOwner, token);
+        if (derived.Length == 0) return;
         var after = QueryableColumns(table, newDeclared).ToDictionary(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
         var affected = derived.Where(column => !after.TryGetValue(column.ColumnName, out var next) || next.ColumnName != column.ColumnName ||
             next.LogicalType != column.LogicalType || next.ControlKind != column.ControlKind || IsJoined(next) != IsJoined(column))

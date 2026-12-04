@@ -137,6 +137,59 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 41), "is_in_edit"));
     }
 
+    /// <summary>表字段变更会收回自动名称，仍在使用的原页面规则须先调整。</summary>
+    [Theory]
+    [InlineData(0, "MultiSelectPage", "column_name", true)]
+    [InlineData(1, "MultiCheckBoxDatabase", "control_detail", false)]
+    [InlineData(0, "MultiCheckBoxDatabase", "control_kind", false)]
+    [InlineData(1, "MultiSelectPage", "delete_no", true)]
+    public async Task Implicit_multivalue_name_survives_incompatible_source_changes(int storage, string control,
+        string changedField, bool readOnlyRule)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = storage;
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = control == "MultiSelectPage" ? 2 : 0;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "caption"), ("logical_type", "string")));
+        AddSelectionProjection(f, 71, 32, 63);
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "target_ids";
+        source["logical_type"] = "string";
+        source["control_kind"] = control;
+        source["control_detail"] = """{"pageId":"32","tableId":"11","nameField":"name"}""";
+        source["is_virtual_column"] = 0;
+        source["is_join_column"] = 0;
+        AddVisibilityConsumer(f, readOnlyRule ? "id" : "targetNames.length");
+        if (readOnlyRule)
+            f.Get("config_page", 30)["read_only_condition"] = "target_names.length > 0";
+
+        var patch = new Dictionary<string, object?>
+        {
+            [changedField] = changedField switch
+            {
+                "column_name" => "replacement_ids",
+                "control_detail" => """{"pageId":"32","tableId":"11","nameField":"caption"}""",
+                "control_kind" => "Input",
+                _ => DateTime.UtcNow
+            }
+        };
+        var operation = changedField == "delete_no" ? RecordMutationOperation.Delete : RecordMutationOperation.Update;
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => SaveAsync());
+        Assert.Contains("target_names", error.Message, StringComparison.Ordinal);
+        Assert.Equal(before, f.Snapshot());
+
+        if (readOnlyRule)
+            f.Get("config_page", 30)["read_only_condition"] = "";
+        else
+            f.Get("config_page_column", 41)["is_in_edit"] = 0;
+        await SaveAsync();
+
+        Task<bool> SaveAsync() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 20,
+            operation, patch);
+    }
+
     /// <summary>只保护实际发布的同页消费方，包括条件中的 JSON 对象属性和常量回显名。</summary>
     [Theory]
     [InlineData("source_column", "", "string", "column_name", "renamed", false)]

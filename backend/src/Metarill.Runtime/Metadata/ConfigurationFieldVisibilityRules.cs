@@ -82,6 +82,32 @@ internal static class ConfigurationFieldVisibilityRules
         RequireUnusedMapping(page, display, editable);
     }
 
+    /// <summary>表级定义移除自动名称时，在原来发布该值的页面核对只读及仍有效的表单规则。</summary>
+    internal static async Task RequireRetainedImplicitNameAfterColumnChangeAsync(SqlRowStore store, long project,
+        long tableId, long sourceId, ConditionField display, IReadOnlyList<Dictionary<string, object?>> columns,
+        bool removesSource, CancellationToken token)
+    {
+        var consumers = columns.Where(row => (!removesSource || SqlRowStore.Id(row) != sourceId) &&
+            LosesField(row, display, null)).ToDictionary(row => SqlRowStore.Id(row));
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var mappings = new List<Dictionary<string, object?>>();
+        foreach (var ids in consumers.Keys.Append(sourceId).Distinct().Chunk(1000))
+            mappings.AddRange(await store.ReadForUpdateByIdsAsync("config_page_column", "config_column_id", ids, scope, token));
+        var readablePages = mappings.Where(row => SqlRowStore.Id(row, "config_column_id") == sourceId &&
+            ConfigurationSelectionRules.PublishesDisplay(row)).Select(row => SqlRowStore.Id(row, "config_page_id")).ToHashSet();
+        if (readablePages.Count == 0) return;
+        var editableConsumers = mappings.Where(row => Edits(row) && consumers.ContainsKey(SqlRowStore.Id(row, "config_column_id")))
+            .ToLookup(row => SqlRowStore.Id(row, "config_page_id"), row => consumers[SqlRowStore.Id(row, "config_column_id")]);
+        scope["config_table_id"] = tableId;
+        var pages = await store.ReadForUpdateAsync("config_page", scope, token);
+        foreach (var page in pages.Where(row => readablePages.Contains(SqlRowStore.Id(row))))
+        {
+            ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, display);
+            var consumer = editableConsumers[SqlRowStore.Id(page)].FirstOrDefault();
+            if (consumer is not null) throw InUse(page, display, consumer);
+        }
+    }
+
     /// <summary>保护同页条件使用的字段名、常量标签及 JSON 路径，软删规则拥有者可以一并移除其规则。</summary>
     internal static async Task RequireRetainedColumnAsync(SqlRowStore store, long project, long tableId, long columnId,
         IReadOnlyDictionary<string, object?> original, IReadOnlyDictionary<string, object?>? replacement, bool removeConsumer,
