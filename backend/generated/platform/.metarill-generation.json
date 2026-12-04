@@ -374,7 +374,7 @@
     },
     {
       "path": "Services/ConfigButtonService.g.cs",
-      "sha256": "73626b404a923458ef1f5d195061b9e9db737f71c757dbbada3cd62e467f317f"
+      "sha256": "35a9a4fe377efe96ba8317e8cc811f4e7c009632b99279b9b1f0657395dab98f"
     },
     {
       "path": "Services/ConfigChildService.g.cs",
@@ -442,7 +442,7 @@
     },
     {
       "path": "Services/YzManagerDevicesProjectService.g.cs",
-      "sha256": "51373a9fc24eb5f1d489dfe9d64313d1bb5593948cdadf556c60a486137b5294"
+      "sha256": "ae15a0d2b650472189b0c9b2f587e0ac0785de4e6663d975126419df31d16c3b"
     },
     {
       "path": "Services/YzManagerDevicesService.g.cs",

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Xunit;
@@ -70,6 +72,85 @@ public sealed class GeneratedMutationGuardScopeTests
             Assert.Equal(100L, preparation.ScopeValues["yz_project_id"]); Assert.Equal(100L, validation.ScopeValues["yz_project_id"]);
             Assert.Contains("pwd", validation.SubmittedFields); // 只传提交键名，不传其值。
             Assert.Contains("write:Insert", run.Trace); Assert.Equal("commit", run.Trace[^1]);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>标准新增、修改、复制和两种导入在手写规则后仍须保留请求指定的物理父级。</summary>
+    [Theory]
+    [InlineData("int64", "OnlyNew")]
+    [InlineData("string", "OverWriteByFirstColumn")]
+    public async Task Ordinary_child_writes_recheck_fixed_parent_after_handwritten_rules(string parentType, string importMode)
+    {
+        const long parentId = 9007199254740993L;
+        const string parent = "9007199254740993";
+        var catalog = Catalog("owner_id", parentType);
+        var page = catalog.ConfigPages.Single();
+        page.IsNew = 1;
+        page.IsSave = 1;
+        page.IsCopy = 1;
+        page.Extra["importMethod"] = JsonSerializer.SerializeToElement(importMode);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-ordinary-parent-write");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.GuardContract");
+            await File.WriteAllTextAsync(Path.Combine(directory, "generated", "Services", "ParentRuleProbe.cs"), $$"""
+                using Metarill.Core.Security;
+                using Example.GuardContract.Generated.Entities;
+                namespace Example.GuardContract.Generated.Services;
+                public partial class CustomerService
+                {
+                    /// <summary>模拟手写规则修改已确定的子页父外键。</summary>
+                    partial void BeforeSave(Customer entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
+                    {
+                        if (entity.Remark != "改父") return;
+                        entity.OwnerId = {{(parentType == "string" ? "\"9007199254740994\"" : "9007199254740994L")}};
+                        submittedFields.Add("owner_id");
+                    }
+                }
+                """);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            foreach (var operation in new [] {
+                RecordMutationOperation.Create, RecordMutationOperation.Update,
+                RecordMutationOperation.Copy, RecordMutationOperation.Import })
+            {
+                using var run = new GeneratedMutationGuardRun(assembly) { ParentId = parent, FilterSeededLists = true };
+                var service = run.Service([]);
+                object owner = parentType == "string" ? parent : parentId;
+                var changeCopy = false;
+                run.SeedRow = row =>
+                {
+                    var type = row.GetType();
+                    if (type.Name != "Customer") return;
+                    type.GetProperty("Id")!.SetValue(row, 1L);
+                    type.GetProperty("YzProjectId")!.SetValue(row, 100L);
+                    type.GetProperty("OwnerId")!.SetValue(row, owner);
+                    type.GetProperty("Name")!.SetValue(row, "原名称");
+                    if (changeCopy) type.GetProperty("Remark")!.SetValue(row, "改父");
+                };
+                var request = Request("正常");
+                await run.Invoke(service, operation, request);
+                var written = run.LastWrittenEntity;
+                Assert.NotNull(written);
+                Assert.Equal(owner, written.GetType().GetProperty("OwnerId")!.GetValue(written));
+                Assert.Equal("commit", run.Trace[^1]);
+                var writes = run.Trace.Count(entry => entry.StartsWith("write:", StringComparison.Ordinal));
+
+                changeCopy = operation == RecordMutationOperation.Copy;
+                var denied = await Record.ExceptionAsync(() => run.Invoke(service, operation, Request("改父")));
+                var failure = operation == RecordMutationOperation.Import
+                    ? Assert.IsType<PageImportException>(denied).InnerException
+                    : denied;
+                Assert.Equal("不能修改页面归属字段。", Assert.IsType<InvalidOperationException>(failure).Message);
+                Assert.Equal(writes, run.Trace.Count(entry => entry.StartsWith("write:", StringComparison.Ordinal)));
+                Assert.Equal("rollback", run.Trace[^1]);
+
+                object? Request(string remark) => run.Request(operation, operation == RecordMutationOperation.Import
+                    ? JsonSerializer.Serialize(new { parentId = parent, requestJson = new[] {
+                        new Dictionary<string, string> { ["名称"] = "原名称", ["备注"] = remark } } })
+                    : JsonSerializer.Serialize(new { id = "1", name = "原名称", remark }));
+            }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }

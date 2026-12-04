@@ -297,6 +297,7 @@ public partial class YzManagerDevicesProjectService
         BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations6220608155484160Async(entity, actor, true, submitted, cancellationToken);
         if (entity.YzManagerId is null) throw BusinessRuleException.RequiredField("\u8D26\u53F7");
+        if(entity.YzManagerDevicesId!=long.Parse(parentId!, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("6220608155484160", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyYzManagerDevicesProjectAsync("6220608155484160", entity, actor, submitted, false, true, cancellationToken);
