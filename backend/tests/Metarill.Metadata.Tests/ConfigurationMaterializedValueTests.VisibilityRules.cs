@@ -312,18 +312,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     public async Task Implicit_cross_table_fields_are_retained_for_active_page_rules(int storage, bool readOnlyRule)
     {
         using var f = new Fixture();
-        AddCandidateCascadeDictionary(f, pageType: 0, redundant: storage, crossTable: true);
+        AddCrossTableFormRule(f, storage, readOnlyRule);
         var ruleField = readOnlyRule ? "country_id" : "country_name";
-        if (readOnlyRule)
-            f.Get("config_page", 32)["read_only_condition"] = "country_id > 0";
-        else
-        {
-            f.Add("config_column", Row(("id", 77L), ("yz_project_id", 1L), ("config_table_id", 11L),
-                ("column_name", "approval_note"), ("logical_type", "string"),
-                ("visible_condition", """{"conditions":[{"field":"countryName","operator":"isNotBlank"}]}""")));
-            f.Add("config_page_column", Row(("id", 78L), ("yz_project_id", 1L), ("config_page_id", 32L),
-                ("config_column_id", 77L), ("is_in_edit", 1), ("is_must", 1)));
-        }
 
         var before = f.Snapshot();
         var hide = new Dictionary<string, object?> { ["is_in_grid"] = 0, ["is_in_edit"] = 0 };
@@ -346,6 +336,77 @@ public sealed partial class ConfigurationMaterializedValueTests
         fields = await workbench.PageFieldsAsync("32");
         await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(changes), fields.Revision);
         Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 75), "is_in_grid"));
+    }
+
+    /// <summary>编辑或软删原级联定义时，按各页实际可读层位保护仍有效的表单规则。</summary>
+    [Theory]
+    [InlineData(0, "control_detail", true)]
+    [InlineData(0, "control_kind", false)]
+    [InlineData(1, "delete_no", true)]
+    [InlineData(1, "control_detail", false)]
+    public async Task Implicit_cross_table_rule_fields_survive_owner_definition_change(int storage, string field, bool readOnlyRule)
+    {
+        using var f = new Fixture();
+        AddCrossTableFormRule(f, storage, readOnlyRule);
+        var patch = new Dictionary<string, object?>
+        {
+            [field] = field switch
+            {
+                "control_detail" => """{"sourceMode":"crossTable","levels":[{"table":"country","columnPrefix":"territory"},{"table":"office","parentField":"parent_id"}]}""",
+                "control_kind" => "Input",
+                _ => DateTime.UtcNow
+            }
+        };
+        var operation = field == "delete_no" ? RecordMutationOperation.Delete : RecordMutationOperation.Update;
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(SaveAsync);
+        Assert.Contains(readOnlyRule ? "country_id" : "country_name", error.Message, StringComparison.Ordinal);
+        Assert.Equal(before, f.Snapshot());
+
+        if (readOnlyRule)
+            f.Get("config_page", 32)["read_only_condition"] = "";
+        else
+            f.Get("config_page_column", 78)["is_in_edit"] = 0;
+        await SaveAsync();
+        Assert.Equal(patch[field], f.Get("config_column", 63)[field]);
+
+        Task<bool> SaveAsync() => WriteRuleConfigurationFixtureAsync(f,
+            "config_column", "6217714881724416", 63, operation, patch);
+    }
+
+    /// <summary>共享根层仍由另一个本页级联发布时，允许更换原控件。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Cross_table_rule_fields_survive_another_visible_branch(int storage)
+    {
+        using var f = new Fixture();
+        AddCrossTableFormRule(f, storage, readOnlyRule: true);
+        f.Add("config_column", Row(("id", 79L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "backup_id"), ("logical_type", "int64"), ("column_type", "bigint"),
+            ("control_kind", "CascadeTree"), ("control_detail",
+                """{"sourceMode":"crossTable","levels":[{"table":"country"},{"table":"office","columnPrefix":"backup","parentField":"parent_id"}]}""")));
+        AddSelectionProjection(f, 80, 32, 79);
+        await WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 63,
+            RecordMutationOperation.Update, new() { ["control_kind"] = "Input" });
+        Assert.Equal("Input", f.Get("config_column", 63)["control_kind"]);
+        Assert.Equal("country_id > 0", f.Get("config_page", 32)["read_only_condition"]);
+    }
+
+    /// <summary>构造仅由原级联投影的层位，并按真实页面字段引用它。</summary>
+    private static void AddCrossTableFormRule(Fixture f, int storage, bool readOnlyRule)
+    {
+        AddCandidateCascadeDictionary(f, pageType: 0, redundant: storage, crossTable: true);
+        if (readOnlyRule)
+        {
+            f.Get("config_page", 32)["read_only_condition"] = "country_id > 0";
+            return;
+        }
+        f.Add("config_column", Row(("id", 77L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "approval_note"), ("logical_type", "string"),
+            ("visible_condition", """{"conditions":[{"field":"countryName","operator":"isNotBlank"}]}""")));
+        f.Add("config_page_column", Row(("id", 78L), ("yz_project_id", 1L), ("config_page_id", 32L),
+            ("config_column_id", 77L), ("is_in_edit", 1), ("is_must", 1)));
     }
 
     /// <summary>级联仍在发布原名称时，允许撤掉同一名称的独立页面映射。</summary>

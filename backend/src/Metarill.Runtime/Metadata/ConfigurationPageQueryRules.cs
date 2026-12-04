@@ -104,7 +104,10 @@ internal static class ConfigurationPageQueryRules
         var derived = before.Where(column => !declaredIds.Contains(column.Id)).ToArray();
         var source = declared[index];
         var implicitField = ConfigurationFieldVisibilityRules.ImplicitRuleField(table, source, declared);
-        if (derived.Length == 0 && implicitField is null) return;
+        var affectsCrossTable = source.ControlKind == "CascadeTree" && CrossTableStorageColumns.DictionaryLevels(source).Count > 0 ||
+            source.ControlKind == "List" && declared.Any(column => column.ControlKind == "CascadeTree" &&
+                CrossTableStorageColumns.ContainsPathField(column, source.ColumnName));
+        if (derived.Length == 0 && implicitField is null && !affectsCrossTable) return;
 
         var replacement = new Dictionary<string, object?>(rows[index]);
         foreach (var (key, value) in change.ScopeValues) replacement[key] = value;
@@ -126,8 +129,18 @@ internal static class ConfigurationPageQueryRules
             ConfigurationFieldVisibilityRules.ImplicitRuleField(table, newDeclared[index], newDeclared)?.Name != display.Name))
             await ConfigurationFieldVisibilityRules.RequireRetainedImplicitNameAfterColumnChangeAsync(store, project,
                 tableId, change.RecordId, source, display, rows, removesOwner, token);
-        if (derived.Length == 0) return;
+        if (derived.Length == 0 && !affectsCrossTable) return;
         var after = QueryableColumns(table, newDeclared).ToDictionary(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
+        if (affectsCrossTable)
+        {
+            var ruleColumns = rows.ToList();
+            if (removesOwner) ruleColumns.RemoveAt(index);
+            else ruleColumns[index] = replacement;
+            await ConfigurationCascadeRules.RequireRetainedCrossTableFormRulesAsync(store, project, table, declared,
+                newDeclared, before.ToDictionary(column => column.ColumnName, StringComparer.Ordinal), after,
+                ruleColumns, removesOwner ? source.Id : null, token);
+        }
+        if (derived.Length == 0) return;
         var affected = derived.Where(column => !after.TryGetValue(column.ColumnName, out var next) || next.ColumnName != column.ColumnName ||
             next.LogicalType != column.LogicalType || next.ControlKind != column.ControlKind || IsJoined(next) != IsJoined(column))
             .Select(column => column.ColumnName).ToHashSet(StringComparer.Ordinal);

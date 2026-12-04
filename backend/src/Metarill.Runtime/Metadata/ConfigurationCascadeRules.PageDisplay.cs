@@ -86,8 +86,7 @@ internal static partial class ConfigurationCascadeRules
             .Select(row => SqlRowStore.Id(row)).ToHashSet();
         // 全局逻辑名的独立字段映射不能替代原级联或辅助下拉。
         bool NeedsCascadeProjection(string field) => GlobalCrossTableTarget.IsLogicalCrossName(table, declared, field);
-        var lost = projectedBefore.Except(projectedAfter, StringComparer.Ordinal)
-            .Where(field => NeedsCascadeProjection(field) || !after.Contains(columns[field].Id)).ToHashSet(StringComparer.Ordinal);
+        var lost = LostCrossTableFields(projectedBefore, projectedAfter, columns, after, NeedsCascadeProjection);
         var implicitPage = lost.Any(NeedsCascadeProjection) && (await store.ReadForUpdateAsync("config_page",
             new Dictionary<string, object?> { ["yz_project_id"] = project, ["config_table_id"] = tableId }, token)).Count == 1;
         if (lost.Count > 0)
@@ -102,13 +101,7 @@ internal static partial class ConfigurationCascadeRules
                 editableAfter = editable;
             }
             var consumers = rows.Where(row => editableAfter.Contains(SqlRowStore.Id(row))).ToArray();
-            foreach (var field in lost)
-            {
-                var column = columns[field];
-                var dependency = new ConfigurationPageReadOnlyRules.ConditionField(field, column.ControlKind, column.LogicalType);
-                ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, dependency);
-                ConfigurationFieldVisibilityRules.RequireUnusedMapping(page, dependency, consumers);
-            }
+            RequireUnusedCrossTableFormFields(page, lost, columns, consumers);
             await ConfigurationListRules.RequireAvailablePageDisplayAsync(store, project, pageId, tableId, lost, token, implicitPage);
             await ConfigurationSelectionRules.RequireUnusedProjectedDisplayAsync(store, project, pageId,
                 MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")), lost, token);
@@ -123,6 +116,63 @@ internal static partial class ConfigurationCascadeRules
         if (lostAliases.Count > 0)
             await ConfigurationCheckboxRules.RequireRetainedCrossTableDisplayAsync(store, project, pageId, table, lostAliases, token, implicitPage);
         return retained;
+    }
+
+    /// <summary>表字段定义更新后，逐页检查原级联层位能否继续由原映射或共享分支发布。</summary>
+    internal static async Task RequireRetainedCrossTableFormRulesAsync(SqlRowStore store, long project, TableMetadata table,
+        IReadOnlyList<ColumnMetadata> original, IReadOnlyList<ColumnMetadata> replacement,
+        IReadOnlyDictionary<string, ColumnMetadata> originalColumns, IReadOnlyDictionary<string, ColumnMetadata> replacementColumns,
+        IReadOnlyList<Dictionary<string, object?>> ruleColumns, string? removedMappingColumn, CancellationToken token)
+    {
+        if (!SupportsCrossTablePageProjection(table)) return;
+        var consumers = ruleColumns.Where(row => !string.IsNullOrWhiteSpace(SqlRowStore.Text(row, "visible_condition")))
+            .ToDictionary(row => SqlRowStore.Id(row));
+        var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
+        var pages = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>(scope)
+            { ["config_table_id"] = MetadataWorkbenchRules.ParseId(table.Id) }, token))
+            .Where(page => consumers.Count > 0 || !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "read_only_condition")))
+            .ToDictionary(page => SqlRowStore.Id(page));
+        foreach (var ids in pages.Keys.Chunk(1000))
+        {
+            var mappings = await store.ReadForUpdateByIdsAsync("config_page_column", "config_page_id", ids, scope, token);
+            foreach (var group in mappings.GroupBy(mapping => SqlRowStore.Id(mapping, "config_page_id")))
+            {
+                var before = VisibleMappingIds(group);
+                var projectedBefore = CrossTableStorageColumns.ProjectedPageFields(original, originalColumns, before);
+                if (projectedBefore.Count == 0) continue;
+                var after = new HashSet<string>(before, StringComparer.Ordinal);
+                if (removedMappingColumn is not null) after.Remove(removedMappingColumn);
+                var projectedAfter = CrossTableStorageColumns.ProjectedPageFields(replacement, replacementColumns, after);
+                var lost = LostCrossTableFields(projectedBefore, projectedAfter, replacementColumns, after,
+                    field => GlobalCrossTableTarget.IsLogicalCrossName(table, original, field));
+                var editable = group.Where(mapping => ConfigurationFieldVisibilityRules.Edits(mapping))
+                    .Select(mapping => consumers.GetValueOrDefault(SqlRowStore.Id(mapping, "config_column_id")))
+                    .OfType<Dictionary<string, object?>>();
+                RequireUnusedCrossTableFormFields(pages[group.Key], lost, originalColumns, editable);
+            }
+        }
+    }
+
+    /// <summary>保留仍可由级联或独立映射读取的层位；全局逻辑名称继续要求原级联投影。</summary>
+    private static HashSet<string> LostCrossTableFields(IReadOnlySet<string> before, IReadOnlySet<string> after,
+        IReadOnlyDictionary<string, ColumnMetadata> columnsAfter, IReadOnlySet<string> visibleAfter,
+        Func<string, bool> needsCascadeProjection) =>
+        before.Except(after, StringComparer.Ordinal)
+            .Where(field => needsCascadeProjection(field) || !columnsAfter.TryGetValue(field, out var column) ||
+                column.ColumnName != field || !visibleAfter.Contains(column.Id)).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>层位丢失时提示原只读条件或仍在详情中的字段规则。</summary>
+    private static void RequireUnusedCrossTableFormFields(IReadOnlyDictionary<string, object?> page,
+        IEnumerable<string> lost, IReadOnlyDictionary<string, ColumnMetadata> columns,
+        IEnumerable<IReadOnlyDictionary<string, object?>> consumers)
+    {
+        foreach (var field in lost)
+        {
+            var column = columns[field];
+            var dependency = new ConfigurationPageReadOnlyRules.ConditionField(field, column.ControlKind, column.LogicalType);
+            ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, dependency);
+            ConfigurationFieldVisibilityRules.RequireUnusedMapping(page, dependency, consumers);
+        }
     }
 
     private static bool SupportsCrossTablePageProjection(TableMetadata table) =>
