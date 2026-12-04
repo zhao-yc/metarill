@@ -206,6 +206,37 @@ if(scenario==='button-dialog'){
   const current=f.buttonReceipts.at(-1)[4]
   assert.equal(current(),true)
 
+  // 同一记录上按钮资格变化，详情实例和父键都没有切换。
+  f.state.customerButtonHandler903();const stalePrepare=f.requests.at(-1)
+  assert.equal(dialog.busy,true)
+  f.setPermission(false);f.state.permissionVersion++;await f.flush()
+  assert.equal(stalePrepare.isCurrent(),false)
+  assert.equal(f.state.$refs.buttonInputDialog,dialog)
+  assert.equal(dialog.request,null,'同一详情中失效的输入弹窗应释放旧请求')
+  assert.equal(dialog.busy,false)
+
+  f.setPermission(true);f.state.permissionVersion++;await f.flush()
+  f.state.customerButtonHandler903();const newPrepare=f.requests.at(-1)
+  assert.notEqual(newPrepare,stalePrepare)
+  assert.deepEqual(plain(newPrepare.data),plain(prepare.data))
+  f.respond(stalePrepare,{...prepared,previewToken:'旧准备'})
+  assert.equal(dialog.field,null)
+  assert.equal(dialog.busy,true)
+  f.respond(newPrepare,{...prepared,previewToken:'v3'});await f.flush()
+  dialog.value='甲';dialog.submit()
+  const staleSubmit=f.requests.at(-1)
+  const receipts=f.buttonReceipts.length
+  f.setPermission(false);f.state.permissionVersion++;await f.flush()
+  assert.equal(staleSubmit.isCurrent(),false)
+  assert.equal(dialog.request,null)
+  f.setPermission(true);f.state.permissionVersion++;await f.flush()
+  f.state.customerButtonHandler903();const reopened=f.requests.at(-1)
+  f.respond(staleSubmit,{})
+  assert.equal(f.buttonReceipts.length,receipts)
+  assert.equal(reopened.isCurrent(),true)
+  f.respond(reopened,{...prepared,previewToken:'v4'});await f.flush()
+  dialog.close()
+
   f.state.customerButtonHandler903();const late=f.requests.at(-1)
   f.state.initPage({id:'9007199254740994',parent_id:'9007199254742001'});await f.flush()
   assert.equal(current(),false,'旧输入按钮的完成回执必须保留原记录范围')

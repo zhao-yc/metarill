@@ -42,11 +42,21 @@ export default {
   computed: {
     length() {
       return Array.from(this.value.trim()).length;
+    },
+    hasCurrentRequest() {
+      return Boolean(this.request && this.isCurrent?.());
+    }
+  },
+  watch: {
+    hasCurrentRequest(current) {
+      // 同一详情的权限或按钮条件也会变化，原请求失效后释放弹窗和等待状态。
+      if (!current && this.request) this.reset();
     }
   },
   methods: {
     /** 绑定点击时的记录 ID，禁止切换记录后把结果交给另一个详情。 */
     open(request, finish, buttonType, isCurrent, send) {
+      if (this.request && !this.isCurrent?.()) this.reset();
       if (this.request || this.busy || !request.entityId || !isCurrent()) return;
       this.request = request;
       this.finish = finish;
@@ -66,6 +76,7 @@ export default {
         isCurrent: active,
         url: gateway + 'prepare_input', method: 'POST', data: this.request, sendSessionId: true,
         success: (res) => {
+          if (!active()) return;
           if (res.code !== 200) {
             this.showPrepareError(res.msg);
             return;
@@ -86,7 +97,7 @@ export default {
           this.needsPreview = false;
           this.$nextTick(() => { if (active()) this.$refs.popup?.open(); });
         },
-        fail: () => this.showPrepareError('加载弹窗失败，请重试'),
+        fail: () => { if (active()) this.showPrepareError('加载弹窗失败，请重试'); },
         complete: () => { if (active()) this.busy = false; }
       });
     },
@@ -122,13 +133,14 @@ export default {
         isCurrent: active,
         url: gateway + 'execute', method: 'POST', data, sendSessionId: true, showLoading: false,
         success: (res) => {
+          if (!active()) return;
           if (res.code === 200) {
             this.finishAction(res);
           } else {
             this.showSubmitError(res.msg);
           }
         },
-        fail: () => this.showSubmitError('请求失败，请重试'),
+        fail: () => { if (active()) this.showSubmitError('请求失败，请重试'); },
         complete: () => { if (active()) this.busy = false; }
       });
     },
