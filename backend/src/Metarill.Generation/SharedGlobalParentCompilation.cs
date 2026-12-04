@@ -59,6 +59,16 @@ internal static class SharedGlobalParentCompilation
     }
     /// <summary>候选来源父表去重后仍收齐原字段的层位证明；目标候选自身的父表不借用本入口。</summary>
     internal static IReadOnlyList<SharedGlobalParentPath> ForTable(GenerationModel model,TableModel table,PageModel page,TableModel target)=>page.Scopes.Where(scope=>scope.Source=="parent").SelectMany(scope=>ForColumn(model,table,page,scope.Column)).Where(path=>path.Level.Target.Source.Id==target.Source.Id).DistinctBy(Identity,StringComparer.Ordinal).ToArray();
+
+    /// <summary>同一父表的物理下拉按各自发布的路径与条件认领。</summary>
+    internal static IEnumerable<SharedGlobalParentPath> PhysicalPaths(GenerationModel model,TableModel table,PageModel page,TableModel target)
+    {
+        if (!target.IsGlobal) return [];
+        return page.Scopes.Where(scope => scope.Source == "parent" &&
+                scope.Column.Source is { ControlKind: "List" } field && field.LinkConfigTableId == target.Source.Id &&
+                !NonRedundantCrossParentCompilation.Managed(model,table,page,scope.Column))
+            .SelectMany(scope => ForColumn(model,table,page,scope.Column));
+    }
     /// <summary>共享同伴和独立全局R0路径均在数据适配器中验证。</summary>
     private static IReadOnlyList<(CrossTableReadModel Read,bool Shared)> Prove(GenerationModel model,TableModel table,PageModel page,IReadOnlyList<CrossTableReadModel> reads)
     {
@@ -106,14 +116,22 @@ internal static class SharedGlobalParentCompilation
         var key = $"SharedGlobalParentKey{page.Source.Id}({parentId})";
         var suffix = $"{page.Source.Id}_{path.Read.Source.Source.Id}";
         var readPath = $"        await CrossReader{suffix}(actor,{locking},false).PathAsync({path.Index},{key},cancellationToken);\n";
-        if (path.ControlCondition is null) return readPath;
+        return readPath + ControlCall(path,page,parentId,locking);
+    }
+
+    /// <summary>在已验证逻辑父层后，用现有条件计划复核物理下拉。调用方沿用当前读或普通读。</summary>
+    internal static string ControlCall(SharedGlobalParentPath path,PageModel page,string parentId,string locking)
+    {
+        if (path.ControlCondition is null) return "";
+        var key = $"SharedGlobalParentKey{page.Source.Id}({parentId})";
+        var suffix = $"{page.Source.Id}_{path.Read.Source.Source.Id}";
         var name = ControlName(path, page);
-        return readPath + $$"""
+        return $$"""
             {
                 var parentKey = {{key}};
-                var query = CrossScope{{suffix}}_{{path.Index}}(actor,false).Where(row=>row.Id==parentKey);
-                query = {{name}}.BindAccount(actor).ApplyConstants(query,session,"{{name}}");
-                if ((await ({{locking}}?query.ForUpdate():query).Limit(1).ToListAsync(row=>row.Id,cancellationToken)).Count != 1)
+                var parentQuery = CrossScope{{suffix}}_{{path.Index}}(actor,false).Where(row=>row.Id==parentKey);
+                parentQuery = {{name}}.BindAccount(actor).ApplyConstants(parentQuery,session,"{{name}}");
+                if ((await ({{locking}}?parentQuery.ForUpdate():parentQuery).Limit(1).ToListAsync(row=>row.Id,cancellationToken)).Count != 1)
                     throw new UnauthorizedAccessException("父记录不在当前下拉条件范围。");
             }
         """ + "\n";

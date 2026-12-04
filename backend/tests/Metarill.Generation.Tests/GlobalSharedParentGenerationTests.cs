@@ -67,8 +67,10 @@ public sealed class GlobalSharedParentGenerationTests
     [InlineData(true, true, true)]
     [InlineData(false, true, true, true)]
     [InlineData(true, true, false, true)]
+    [InlineData(false, true, false, false, true)]
+    [InlineData(true, true, true, true, true)]
     public async Task Independent_cross_path_and_stored_foreign_key_share_the_published_parent(bool noProject, bool controlCondition,
-        bool sourceForm = false, bool controlUpper = false)
+        bool sourceForm = false, bool controlUpper = false, bool secondPhysical = false)
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, 1, noProject, files: true);
         UseIndependentCrossPath(catalog);
@@ -92,6 +94,7 @@ public sealed class GlobalSharedParentGenerationTests
                 """{"tableId":"3","nameField":"name","whereSql":"name<>'隐藏' AND store_id=@current_store_id AND zone_id=@formParameters.entryZone"}""";
         }
         if (controlUpper) AddMixedParentUpper(catalog, noProject ? "int64" : "string");
+        if (secondPhysical) AddSecondMixedParent(catalog);
         const string projectNamespace = "Example.IndependentPublishedParent";
         var model = GenerationModel.Create(catalog, projectNamespace);
         var source = model.Tables.Single(table => table.Source.Id == "2");
@@ -122,6 +125,17 @@ public sealed class GlobalSharedParentGenerationTests
                 Assert.Contains("SharedGlobalParentCondition206_91.BindAccount(actor)", code);
                 Assert.Contains($"CrossScope206_{path.Read.Source.Source.Id}_0(actor,false)", code);
                 Assert.Contains("@current_store_id", code);
+                var candidateParent = GeneratedBody(code, "private async Task ValidateOptionsSourceParents206Async(");
+                Assert.Contains("SharedGlobalParentCondition206_91.BindAccount(actor)", candidateParent);
+                Assert.Contains("false?parentQuery.ForUpdate()", candidateParent);
+                var writeParent = GeneratedBody(code, $"private async Task<ISelect<{path.Level.Target.EntityType}>> OptionsScope206_91Async(");
+                Assert.Contains("SharedGlobalParentCondition206_91.BindAccount(actor)", writeParent);
+                Assert.Contains("locking?parentQuery.ForUpdate()", writeParent);
+                if (secondPhysical)
+                {
+                    Assert.Contains("SharedGlobalParentCondition206_396.BindAccount(actor)", candidateParent);
+                    Assert.Contains("SharedGlobalParentCondition206_396.BindAccount(actor)", writeParent);
+                }
                 if (sourceForm)
                 {
                     Assert.DoesNotContain("formParameters.entryZone", path.ControlCondition!.Definition);
@@ -144,6 +158,29 @@ public sealed class GlobalSharedParentGenerationTests
             Assert.True(package.FrontendIncluded);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>只检查指定生成入口，避免由同文件其它调用点补足断言。</summary>
+    private static string GeneratedBody(string code, string signature)
+    {
+        var start = code.IndexOf(signature, StringComparison.Ordinal);
+        Assert.True(start >= 0, signature);
+        var end = code.IndexOf("\n    ///", start, StringComparison.Ordinal);
+        Assert.True(end > start, signature);
+        return code[start..end];
+    }
+
+    /// <summary>同一发布父页的第二个实际外键有独立下拉条件，不能按字典去重。</summary>
+    private static void AddSecondMixedParent(MetadataCatalog catalog)
+    {
+        var page = catalog.ConfigPages.Single(item => item.Id == "206");
+        page.WhereSql += " AND billing_country_id=@parent_id";
+        catalog.ConfigColumns.Add(new() { Id = "396", ConfigTableId = "2", YzProjectId = catalog.YzProjectId,
+            ColumnName = "billing_country_id", LogicalType = "int64", LinkConfigTableId = "3", ControlKind = "List",
+            ControlDetail = """{"tableId":"3","nameField":"name","whereSql":"name<>'归档'"}""",
+            Extra = new() { ["linkConfigPageId"] = JsonSerializer.SerializeToElement("301") } });
+        catalog.ConfigPageColumns.Add(new() { Id = "206396", ConfigPageId = "206", ConfigColumnId = "396",
+            YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 });
     }
 
     /// <summary>额外上级使用独立字典和来源外键，只有混合父级页叠加该条件。</summary>

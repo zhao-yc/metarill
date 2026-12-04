@@ -1162,7 +1162,20 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 // 同一父 ID 在不同路径上可有不同发布条件，必须全部成立。
                 foreach(var path in paths)
                     result.AppendLine($"        await CrossReader{page.Source.Id}_{path.Read.Source.Source.Id}(actor,{(current?"locking":"false")},false){NonRedundantCrossParentCompilation.PathSuffix(path.Read,path.Index,$"LogicalParentId{page.Source.Id}(parentId)")};");
-                if(paths.Length>0)return;
+                if (paths.Length > 0)
+                {
+                    var readLock = current ? "locking" : "false";
+                    foreach (var physical in SharedGlobalParentCompilation.PhysicalPaths(model, owner, page, parent))
+                    {
+                        // 只有同一条路径的同一层位可以复用前面的校验，独立角色仍检查完整祖先。
+                        var checkedPath = paths.Any(path => path.Read.Source.Source.Id == physical.Read.Source.Source.Id &&
+                            path.Index == physical.Index);
+                        result.Append(checkedPath
+                            ? SharedGlobalParentCompilation.ControlCall(physical, page, "parentId", readLock)
+                            : SharedGlobalParentCompilation.Call(physical, page, "parentId", readLock));
+                    }
+                    return;
+                }
             }
             // 文本级联使用实际发布的业务列，通用全局物理父检查只接受整数主键。
             if(sourceContext&&!textSourceParent&&parent.IsGlobal&&MultiGlobalParentCompilation.PhysicalScopeTarget(model,owner,page) is {} physicalSource)

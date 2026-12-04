@@ -2349,6 +2349,115 @@ public sealed class FileCommandFactoryTests
         else await session.InReadSnapshotAsync(Check);
     }
 
+    /// <summary>同页两个外键引用同一字典时，真实文件下载与引用写入必须检查两个独立下拉条件。</summary>
+    [Fact]
+    public async Task Mixed_cascade_attachment_requires_every_physical_parent_condition()
+    {
+        const long id = 9007199254740993L, recordId = 71L, fileId = 81L, storeId = 9007199254740997L;
+        var catalog = FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: true);
+        var source = catalog.ConfigTables.Single(table => table.Id == "1");
+        var page = catalog.ConfigPages.Single(item => item.Id == "105");
+        page.WhereSql += " AND billing_country_id=@parent_id";
+        catalog.ConfigColumns.Single(column => column.Id == "18").ControlDetail =
+            """{"tableId":"2","nameField":"name","whereSql":"name<>'作废'"}""";
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "291", ConfigTableId = "2", YzProjectId = catalog.YzProjectId, ColumnName = "store_id", LogicalType = "int64" },
+            new() { Id = "292", ConfigTableId = source.Id, YzProjectId = catalog.YzProjectId, ColumnName = "billing_country_id",
+                LogicalType = "int64", LinkConfigTableId = "2", ControlKind = "List",
+                ControlDetail = """{"tableId":"2","nameField":"name","whereSql":"store_id=@current_store_id"}""",
+                Extra = new() { ["linkConfigPageId"] = System.Text.Json.JsonSerializer.SerializeToElement("201") } }]);
+        var registry = new FileMetadataContext([catalog]);
+        var frozen = Assert.Single(registry.Catalogs);
+        var scope = registry.PageScope(frozen, frozen.ConfigPages.Single(item => item.Id == page.Id));
+        Assert.Equal(2, scope.Parents.Count);
+        Assert.Single(scope.Crosses);
+        var infrastructure = System.Text.Json.JsonSerializer.Deserialize<MetadataCatalog>(
+            File.ReadAllText(Path.Combine(Path.GetDirectoryName(SourcePath())!, "../../metadata/files.json")),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        var actor = new RuntimeActor(12, "测试", false, "1", page.YzAdminTypeId) { StoreId = storeId };
+        var authorization = new JoinedFileAuthorization(actor, true, pageId: page.Id);
+        var provider = new Provider();
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var store = new SqlRowStore(session, MetadataCatalogComposition.MergePhysical(frozen, infrastructure));
+        var observer = new FileReferenceMutationObserver(store, registry, authorization, new SnowflakeIdGenerator(29));
+        var syncing = false;
+        var secondMatches = true;
+        var secondId = id;
+        var inserts = 0;
+        var checks = new List<string>();
+        provider.Read = command =>
+        {
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            var sql = command.CommandText;
+            if (sql.Contains("FROM `file_shared_source`", StringComparison.Ordinal))
+                return Row(("id", recordId), ("yz_project_id", 1L), ("attachments", "[\"81\"]"),
+                    ("country_id", id), ("area_id", null), ("place_id", null), ("owner_country_id", id), ("billing_country_id", secondId));
+            if (sql.Contains("FROM `file_shared_country`", StringComparison.Ordinal))
+            {
+                Assert.Equal(id, command.Parameters["node"].Value);
+                return Row(("id", id));
+            }
+            if (sql.Contains("FROM `yz_file_library`", StringComparison.Ordinal))
+                return Row(("id", fileId), ("yz_project_id", 1L), ("status", "ready"), ("name", "sample.txt"),
+                    ("size", 3L), ("access_mode", "PROTECTED"), ("owner_id", actor.AccountId));
+            Assert.Contains("FROM `yz_file_ref`", sql);
+            return syncing ? new DataTable().CreateDataReader() : Row(("record_id", recordId), ("field_name", "attachments"));
+        };
+        provider.Scalar = command =>
+        {
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            if (command.Parameters.Contains("history_file")) return null;
+            Assert.Contains("FROM `file_shared_country`", command.CommandText);
+            Assert.Equal(syncing, command.CommandText.EndsWith(" FOR UPDATE", StringComparison.Ordinal));
+            Assert.Equal(id, command.Parameters["parent_id"].Value);
+            var values = command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value).ToArray();
+            if (values.Contains(storeId))
+            {
+                checks.Add("门店");
+                return secondMatches ? id : null;
+            }
+            Assert.Contains("作废", values);
+            checks.Add("固定值");
+            return id;
+        };
+        provider.Write = command =>
+        {
+            Assert.StartsWith("INSERT INTO `yz_file_ref`", command.CommandText);
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            inserts++;
+            return 1;
+        };
+
+        Task<bool> Read()=>FileReferenceReadAuthorization.CanReadAsync(store, registry, authorization, fileId, actor, default);
+        Task<bool> Sync()=>session.InTransactionAsync(async () =>
+        {
+            var context = new RecordMutationContext(page.Id, source.TableName, recordId, actor.ProjectId,
+                new Dictionary<string, object?> { ["attachments"] = "[\"81\"]" }, false, session.CurrentTransaction!);
+            await observer.BeforeCommitAsync(context);
+            return true;
+        });
+        Assert.True(await Read());
+        Assert.Equal(new[]{"固定值", "门店"}, checks);
+        checks.Clear();
+        secondMatches = false;
+        Assert.False(await Read());
+        Assert.Equal(new[]{"固定值", "门店"}, checks);
+        checks.Clear();
+        secondId = id + 1;
+        Assert.False(await Read());
+        Assert.Empty(checks);
+        secondId = id;
+        syncing = true;
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Sync());
+        Assert.Equal(new[]{"固定值", "门店"}, checks);
+        Assert.Equal(0, inserts);
+        checks.Clear();
+        secondMatches = true;
+        Assert.True(await Sync());
+        Assert.Equal(new[]{"固定值", "门店"}, checks);
+        Assert.Equal(1, inserts);
+    }
+
     /// <summary>同父附件以真实来源行中的独立上级约束下拉，沿原快照或事务校验两层记录。</summary>
     [Theory]
     [InlineData(false, "string", true)]
