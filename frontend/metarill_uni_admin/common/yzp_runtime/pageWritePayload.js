@@ -17,34 +17,74 @@ export function createPageWriteFilter(schema) {
   };
 }
 
-const detailSaves = new WeakMap();
+const detailRequests = new WeakMap();
 
-/** 原详情重新进入或关闭时，释放本实例的保存上下文和待续操作。 */
-export function resetOriginalDetailSave(page) {
-  detailSaves.delete(page);
+/** 同一详情实例的读写和回执共用视图状态，重新进入后重新建立。 */
+function originalDetailState(page) {
+  if (!detailRequests.has(page)) detailRequests.set(page, {});
+  return detailRequests.get(page);
+}
+
+/** 原详情重新进入或关闭时，废弃旧读取、保存回执和待续操作。 */
+export function resetOriginalDetailRequests(page) {
+  detailRequests.delete(page);
+}
+
+/** 保证权限刷新、表单校验和读取回调仍绑定原记录、父级及会话。 */
+export function captureOriginalDetailContext(page, getIdentity) {
+  const state = originalDetailState(page);
+  const { id, parent_id: parent } = page;
+  const identity = getIdentity();
+  return () => detailRequests.get(page) === state && page.id === id && page.parent_id === parent && getIdentity() === identity;
+}
+
+/** 保留原请求配置，只把同一视图的最新详情回执交给表单。 */
+export function requestOriginalDetail(page, options, { request, getIdentity }) {
+  const state = originalDetailState(page);
+  const inContext = captureOriginalDetailContext(page, getIdentity);
+  const id = page.id;
+  const read = Symbol();
+  state.read = read;
+  const current = () => state.read === read && inContext() && !state.save?.pending &&
+    (typeof options.isCurrent !== 'function' || options.isCurrent());
+  return request({
+    ...options,
+    isCurrent: current,
+    success(result) {
+      if (!current()) return;
+      const response = result.code == 200 && (typeof result.data?.id !== 'string' || result.data.id !== id)
+        ? { code: 500, msg: '详情返回记录与当前页面不一致，请刷新后重试' }
+        : result;
+      options.success?.(response, current);
+    },
+    fail(error) { if (current()) options.fail?.(error); },
+    complete(result) { if (current()) options.complete?.(result); }
+  });
 }
 
 /** 保存原整表单，并按实际写入清单保留请求发出后新增的编辑。 */
 export function submitOriginalDetailSave(page, { url, operation, successFunction, close, notifyMenu, markReady },
   { request, filterPageWriteData, getIdentity, showMessage }) {
-  if (page.readOnlyCondition || detailSaves.get(page)?.pending) return;
+  const detail = originalDetailState(page);
+  if (page.readOnlyCondition || detail.save?.pending) return;
   const state = { id: page.id, parent: page.parent_id, identity: getIdentity(), pending: true, resume: false };
-  const belongs = () => detailSaves.get(page) === state && page.id === state.id &&
+  const belongs = () => detailRequests.get(page) === detail && detail.save === state && page.id === state.id &&
     page.parent_id === state.parent && getIdentity() === state.identity;
   const current = () => state.pending && belongs();
   const body = JSON.parse(JSON.stringify(page.entity));
   const submitted = filterPageWriteData(url, 'POST', body);
-  detailSaves.set(page, state);
+  detail.save = state;
+  detail.read = null;
 
   function complete() {
-    if (detailSaves.get(page) !== state) return;
+    if (detailRequests.get(page) !== detail || detail.save !== state) return;
     state.pending = false;
     if (state.resume && belongs() && !page.readOnlyCondition) {
       page.$nextTick(() => {
         if (belongs() && !page.readOnlyCondition) page.saveEntity(successFunction, close);
       });
     } else {
-      detailSaves.delete(page);
+      delete detail.save;
     }
   }
 
@@ -70,6 +110,7 @@ export function submitOriginalDetailSave(page, { url, operation, successFunction
           }
         }
         const hasDraft = Object.keys(draft).length > 0;
+        detail.read = null;
         state.id = id;
         page.id = id;
         page.entity = hasDraft ? { ...saved, ...draft } : saved;

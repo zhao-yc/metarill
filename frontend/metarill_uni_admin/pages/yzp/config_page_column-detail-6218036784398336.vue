@@ -141,8 +141,8 @@ import project from "@/common/project";
 
 
 export default {
-  beforeUnmount() { yzp.resetOriginalDetailSave(this); },
-  onUnload() { yzp.resetOriginalDetailSave(this); },
+  beforeUnmount() { yzp.resetOriginalDetailRequests(this); },
+  onUnload() { yzp.resetOriginalDetailRequests(this); },
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
   mixins:[createOriginalRemoteOptionsMixin([{"id":"1676901024774926338","field":"configColumnId","list":"config_column_list","endpoint":"/admin/auto/config_page_column/6218036784398336/findNameIdConfigColumn1676901024774926338","requireParent":true,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configColumnIdReadOnly"},{"id":"1676901024972058625","field":"configPageId","list":"config_page_list","endpoint":"/admin/auto/config_page_column/6218036784398336/findNameIdConfigPage1676901024972058625","requireParent":true,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configPageIdReadOnly"}],"entity",{originalHost:true})],
 
@@ -198,7 +198,8 @@ export default {
       uni.$emit('yzpMenuChanged', { pageId: '6218036784398336', tableName: 'config_page_column' });
     },
     initPage(e) {
-      yzp.resetOriginalDetailSave(this);
+      yzp.resetOriginalDetailRequests(this);
+      this.loadEntitySuccess = false;
       var that = this;
       // 功能表没有物理业务表，不能把菜单或 URL 参数当作实体 ID 使用。
       this.id = this.page_is_function_table ? '' : e.id;
@@ -218,8 +219,9 @@ export default {
       uni.setStorageSync(this.formParametersName, formParameters);
 
       // 先刷新权限快照，再加载详情和候选项，避免只读判断使用空权限快照。
+      const current = yzp.captureOriginalDetailContext(this);
       this.refreshCurrentPermissions(function() {
-        that.initPageAfterPermissions();
+        if (current()) that.initPageAfterPermissions();
       });
     },
     initPageAfterPermissions: function () {
@@ -339,21 +341,21 @@ export default {
         return;
       }
       var that = this;
-      yzp.request({
+      yzp.requestOriginalDetail(that, {
         url: '/admin/auto/config_page_column/6218036784398336/detail/' + that.id + that.buildParentIdQuery(),
         sendSessionId: true,
-        success: function (res) {
+        success: function (res, current) {
           if (res.code == 200) {
             that.entity = res.data;
 
             that.initLists();
-            setTimeout(() => that.loadEntitySuccess = true, 300);
+            setTimeout(() => { if (current()) that.loadEntitySuccess = true; }, 300);
           } else {
             uni.showModal({
               showCancel: false,
               content: res.msg,
               success(modalRes) {
-                  if (modalRes.confirm) uni.navigateBack();
+                  if (modalRes.confirm && current()) uni.navigateBack();
               }
             })
           }
@@ -362,9 +364,11 @@ export default {
     },
     saveEntity: function (successFunction, close) {
       var that = this;
+      const current = yzp.captureOriginalDetailContext(that);
       if (this.page_is_function_table) {
         // 功能表不走标准 add/update，只校验表单后交给自定义按钮继续执行。
         this.$refs.entityForm.validate().then(valid_res => {
+          if (!current()) return;
           if (successFunction) {
             successFunction({ code: 200, data: that.entity });
           }
@@ -375,6 +379,7 @@ export default {
         return;
       }
       this.$refs.entityForm.validate().then(valid_res => {
+        if (!current()) return;
         //console.log('表单数据信息：', valid_res);
         var method = 'add';
         if (!utils.isBlank(this.id)) {

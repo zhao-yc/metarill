@@ -10,9 +10,10 @@ import { relationArray, relationDisplayText, selectedRelationRows, refreshSelect
 import { spreadsheetDecimalCells, spreadsheetImportBody, spreadsheetJsonNumber, spreadsheetNumericText } from './spreadsheetDecimalImport';
 
 import pageWriteSchema from './page-write-schema.generated.json';
-import { createPageWriteFilter, resetOriginalDetailSave, submitOriginalDetailSave } from './pageWritePayload';
+import { captureOriginalDetailContext, createPageWriteFilter, requestOriginalDetail, resetOriginalDetailRequests, submitOriginalDetailSave } from './pageWritePayload';
 
 const filterPageWriteData = createPageWriteFilter(pageWriteSchema);
+const originalDetailIdentity = () => JSON.stringify([uni.getStorageSync('loginStateId'), uni.getStorageSync('sysParams')]);
 
 const TAB_BAR_PAGES = [
 	"/pages/main/index",
@@ -148,16 +149,20 @@ var yzp = {
 	get readOnlyValues() { return readOnlyValues; },
 	// 保留原平台列表的保存通知入口，复用生成列表的字段合并规则。
 	mergeListRowAfterSave(row, entity) { return mergeSavedRow(row, entity); },
-	/** 原平台详情通过同一写入清单保存，并在切换记录时废弃前一次界面回执。 */
+	/** 原平台详情沿用原请求，回执只作用于当前记录和父级。 */
+	requestOriginalDetail(page, options) {
+		return requestOriginalDetail(page, options, { request: value => this.request(value), getIdentity: originalDetailIdentity });
+	},
+	captureOriginalDetailContext(page) { return captureOriginalDetailContext(page, originalDetailIdentity); },
+	resetOriginalDetailRequests(page) { resetOriginalDetailRequests(page); },
 	saveOriginalDetail(page, options) {
 		return submitOriginalDetailSave(page, options, {
 			request: value => this.request(value),
 			filterPageWriteData,
-			getIdentity: () => JSON.stringify([uni.getStorageSync('loginStateId'), uni.getStorageSync('sysParams')]),
+			getIdentity: originalDetailIdentity,
 			showMessage: content => uni.showModal({ showCancel: false, content })
 		});
 	},
-	resetOriginalDetailSave(page) { resetOriginalDetailSave(page); },
 	/** 登录失效和主动退出复用同一清理入口，宿主可保留纯界面偏好。 */
 	clearLoginStorage() {
 		uni.clearStorageSync();

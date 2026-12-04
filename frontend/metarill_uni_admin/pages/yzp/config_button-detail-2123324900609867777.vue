@@ -104,11 +104,11 @@ export default {
     this.initPage(e);
   },
   onUnload() {
-    yzp.resetOriginalDetailSave(this);
+    yzp.resetOriginalDetailRequests(this);
     this.detailLoadVersion++;
   },
   beforeUnmount() {
-    yzp.resetOriginalDetailSave(this);
+    yzp.resetOriginalDetailRequests(this);
     this.detailLoadVersion++;
   },
   methods: {
@@ -117,7 +117,8 @@ export default {
       uni.$emit('yzpMenuChanged', { pageId: '2123324900609867777', tableName: 'config_button' });
     },
     initPage(e) {
-      yzp.resetOriginalDetailSave(this);
+      yzp.resetOriginalDetailRequests(this);
+      this.loadEntitySuccess = false;
       this.detailLoadOptions = e;
       const version = ++this.detailLoadVersion;
       this.detailLoadState = 'loading';
@@ -142,7 +143,8 @@ export default {
 
       // 权限和主记录共用同一轮次，重试或离开时丢弃迟到的回包。
       let settled = false;
-      const current = () => version === this.detailLoadVersion;
+      const viewCurrent = yzp.captureOriginalDetailContext(this);
+      const current = () => viewCurrent() && version === this.detailLoadVersion;
       const fail = (res) => {
         if (settled || !current()) return;
         settled = true;
@@ -281,13 +283,14 @@ export default {
       }
       var that = this;
       let settled = false;
-      const current = () => version === that.detailLoadVersion;
+      const viewCurrent = yzp.captureOriginalDetailContext(that);
+      const current = () => viewCurrent() && version === that.detailLoadVersion;
       const fail = (res) => {
         if (settled || !current()) return;
         settled = true;
         that.failDetailLoad(res, '无法读取详情数据');
       };
-      const request = yzp.request({
+      const request = yzp.requestOriginalDetail(that, {
         url: '/admin/auto/config_button/2123324900609867777/detail/' + that.id + that.buildParentIdQuery(),
         sendSessionId: true,
         showLoading: false,
@@ -314,9 +317,11 @@ export default {
     },
     saveEntity: function (successFunction, close) {
       var that = this;
+      const current = yzp.captureOriginalDetailContext(that);
       if (this.page_is_function_table) {
         // 功能表不走标准 add/update，只校验表单后交给自定义按钮继续执行。
         this.$refs.entityForm.validate().then(valid_res => {
+          if (!current()) return;
           if (successFunction) {
             successFunction({ code: 200, data: that.entity });
           }
@@ -327,6 +332,7 @@ export default {
         return;
       }
       this.$refs.entityForm.validate().then(valid_res => {
+        if (!current()) return;
         //console.log('表单数据信息：', valid_res);
         var method = 'add';
         if (!utils.isBlank(this.id)) {

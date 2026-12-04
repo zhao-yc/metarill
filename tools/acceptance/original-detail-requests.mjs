@@ -50,18 +50,24 @@ export function blankFunction(frontend, parser) {
 }
 
 /** 驱动原方法的确认/校验边界；request仅捕获，无HTTP、数据库、业务身份或浏览器。 */
-async function execute(script, parser, utils, file, action, parent, blocked = false, runtime, verifyDraft = false) {
-  const requests = [], diagnostics = []
+async function execute(script, parser, utils, file, action, parent, blocked = false, runtime, scenario = '') {
+  const requests = [], diagnostics = [], timers = [], dialogs = [], navigations = []
   const context = {
     utils,
     yzp: { request: options => requests.push(options) },
-    uni: { showModal: options => options.success?.({ confirm: !blocked, cancel: blocked }), $emit() {} },
+    uni: {
+      showModal: options => scenario === 'read-order' ? dialogs.push(options) : options.success?.({ confirm: !blocked, cancel: blocked }),
+      navigateBack: () => navigations.push('back'), $emit() {}
+    },
     console: { log: (...values) => diagnostics.push(values.map(String).join(' ')) },
-    setTimeout: callback => callback()
+    setTimeout: callback => scenario === 'read-order' ? timers.push(callback) : callback()
   }
   const component = definition(script, parser, context, file)
   const saved = [], closed = []
-  const instance = { ...component.data(), ...component.methods, $deviceInfo: { is_pc: true }, $refs: { entityForm: { validate: () => blocked ? Promise.reject(new Error('本轮校验失败')) : Promise.resolve({}) } } }
+  let finishValidation
+  const validate = scenario === 'validation-order' ? () => new Promise(resolve => { finishValidation = resolve }) :
+    () => blocked ? Promise.reject(new Error('本轮校验失败')) : Promise.resolve({})
+  const instance = { ...component.data(), ...component.methods, $deviceInfo: { is_pc: true }, $refs: { entityForm: { validate } } }
   assert.equal(instance.page_is_function_table, false, '功能表不能冒充普通CRUD：' + file)
   instance.parent_id = parent
   instance.id = action === 'add' ? '' : recordId
@@ -70,22 +76,36 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   instance.closeDetail = () => closed.push(true)
   instance.refreshSonsData = () => {}
   instance.$nextTick = callback => callback()
-  if (verifyDraft) {
+  if (scenario === 'save-draft') {
     instance.is_props = true
     instance.entity.name = '提交值'
   }
+  if (scenario === 'read-order') instance.initLists = () => {}
   if (runtime) {
-    context.yzp.resetOriginalDetailSave = runtime.resetOriginalDetailSave
-    context.yzp.saveOriginalDetail = (page, options) => runtime.submitOriginalDetailSave(page, options, {
+    const dependencies = {
       request: options => { requests.push(options); return {} },
       filterPageWriteData: runtime.filterPageWriteData,
       getIdentity: () => '当前会话',
       showMessage: message => context.uni.showModal({ content: message })
-    })
+    }
+    context.yzp.resetOriginalDetailRequests = runtime.resetOriginalDetailRequests
+    context.yzp.captureOriginalDetailContext = page => runtime.captureOriginalDetailContext(page, dependencies.getIdentity)
+    context.yzp.requestOriginalDetail = (page, options) => runtime.requestOriginalDetail(page, options, dependencies)
+    context.yzp.saveOriginalDetail = (page, options) => runtime.submitOriginalDetailSave(page, options, dependencies)
   }
   const methods = { detail: 'getEntity', add: 'saveEntity', update: 'saveEntity', delete: 'deleteEntity', copy: 'copyEntity' }
   assert.equal(typeof instance[methods[action]], 'function', '原方法缺失：' + file + ' ' + action)
   instance[methods[action]]()
+  if (scenario === 'validation-order') {
+    assert.equal(typeof finishValidation, 'function')
+    instance.id = '9007199254740997'
+    instance.entity = { id: instance.id, name: '下一条记录' }
+    finishValidation({})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(diagnostics, [])
+    assert.equal(requests.length, 0, file + '旧表单校验不能触发下一条记录保存')
+    return { requests }
+  }
   await new Promise(resolve => setImmediate(resolve))
   // 原保存方法会把父ID写入实体；允许原规则，只禁止捕获过程改变长主键。
   assert.equal(instance.entity.id, instance.id, '捕获过程不能改变主键')
@@ -97,7 +117,7 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
     assert.equal(requests.length, 1, '原动作必须捕获且仅捕获一笔请求：' + file + ' ' + action)
     const request = requests[0]
     verifyRequest(request, file, action, parent)
-    if (verifyDraft) {
+    if (scenario === 'save-draft') {
       instance.entity.name = '保存期间继续编辑'
       instance.entity.insertTime = '表单里已有的旧审计时间'
       const response = { id: recordId, name: '服务器保存值', insertTime: '服务端新审计时间' }
@@ -108,6 +128,28 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
       assert.equal(requests.length, 1)
       assert.equal(closed.length, 0)
       assert.deepEqual(saved, [['save', response, 'update']])
+    }
+    if (scenario === 'read-order') {
+      const first = requests[0]
+      const nextId = '9007199254740997'
+      instance.id = nextId
+      instance.getEntity()
+      assert.equal(requests.length, 2)
+      assert.ok(requests[1].url.includes('/detail/' + nextId))
+      const next = { id: nextId, name: '当前记录' }
+      requests[1].success({ code: 200, data: next })
+      first.success({ code: 200, data: { id: recordId, name: '上一条记录' } })
+      assert.deepEqual(instance.entity, next, file + '迟到详情不能覆盖当前记录')
+      assert.equal(timers.length, 1)
+      timers[0]()
+      assert.equal(instance.loadEntitySuccess, true)
+      instance.getEntity()
+      requests[2].success({ code: 500, msg: '原详情读取错误' })
+      assert.equal(dialogs.length, 1)
+      instance.id = recordId
+      instance.getEntity()
+      dialogs[0].success({ confirm: true })
+      assert.deepEqual(navigations, [], file + '旧错误确认不能关闭当前详情')
     }
   }
   return { requests, hasCopy: typeof instance.copyEntity === 'function' }
@@ -245,8 +287,14 @@ export async function inventoryDetails(frontend) {
       cases.push({ file, platform, action, blocked: true, requestCount: 0 })
     }
     if (file === 'pages/yzp/config_page-detail-1868973685063311361.vue') {
-      await execute(script, parser, utils, file, 'update', parentId, false, runtime, true)
+      await execute(script, parser, utils, file, 'update', parentId, false, runtime, 'save-draft')
       cases.push({ file, platform, action: 'update-draft', requestCount: 1 })
+    }
+    if (file === 'pages/yzp/config_table-detail-6191083005411328.vue') {
+      const result = await execute(script, parser, utils, file, 'detail', parentId, false, runtime, 'read-order')
+      cases.push({ file, platform, action: 'read-order', requestCount: result.requests.length })
+      const validation = await execute(script, parser, utils, file, 'update', parentId, false, runtime, 'validation-order')
+      cases.push({ file, platform, action: 'validation-order', requestCount: validation.requests.length })
     }
   }
   return { scannedFiles: files.length, fixed, cases, unresolved: [], errors: [] }

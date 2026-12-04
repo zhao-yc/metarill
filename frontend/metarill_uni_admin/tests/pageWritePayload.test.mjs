@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { mergePageWriteSchemas, writeMergedSchema } from '../scripts/merge-page-write-schemas.mjs';
 
 const source = await readFile(new URL('../common/yzp_runtime/pageWritePayload.js', import.meta.url), 'utf8');
-const { createPageWriteFilter, submitOriginalDetailSave, resetOriginalDetailSave } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const { captureOriginalDetailContext, createPageWriteFilter, requestOriginalDetail, resetOriginalDetailRequests, submitOriginalDetailSave } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const page = { route: '/admin/auto/sample/42', createFields: ['name','notes'], updateFields: ['id','name','notes'] };
 const schema = { schemaVersion: 1, pages: { 42: page } };
 
@@ -84,7 +84,7 @@ function detailFixture({ id = '9007199254740993', isProps = false } = {}) {
   return submitOriginalDetailSave(detail, { url: page.route + '/' + operation + '?parentId=' + detail.parent_id,
    operation, successFunction, close }, dependencies);
  };
- return { detail, requests, changes, errors, ticks, closed: () => closed, changeIdentity: () => { identity = '会话乙'; } };
+ return { detail, requests, changes, errors, ticks, dependencies, closed: () => closed, changeIdentity: () => { identity = '会话乙'; } };
 }
 
 test('原详情保存期间只提交一笔，留住后续编辑和服务端只读回显', () => {
@@ -127,7 +127,7 @@ test('重新打开详情或更换会话时，旧保存的回执和续发均失�
  f.detail.entity.name = '排队草稿';
  f.requests[0].success({ code: 200, data: { id: f.detail.id, name: '首笔保存' } });
  f.requests[0].complete();
- resetOriginalDetailSave(f.detail);
+ resetOriginalDetailRequests(f.detail);
  f.ticks[0]();
  assert.equal(f.requests.length, 1);
  f.detail.saveEntity();
@@ -155,4 +155,35 @@ test('保存失败或回错记录时保留草稿并允许原按钮重试', () =>
  assert.equal(f.ticks.length, 0);
  f.detail.saveEntity();
  assert.equal(f.requests[2].data.name, '待重试草稿');
+});
+
+test('详情只接受同一记录最新回执，原定时处理在刷新或换会话后失效', () => {
+ const f = detailFixture(), responses = [];
+ const read = () => requestOriginalDetail(f.detail, { success: (...args) => responses.push(args) }, f.dependencies);
+ read();
+ read();
+ f.requests[0].success({ code: 200, data: { id: f.detail.id, name: '旧回应' } });
+ assert.deepEqual(responses, []);
+ f.requests[1].success({ code: 200, data: { id: Number(f.detail.id), name: '失真长 ID' } });
+ assert.equal(responses[0][0].code, 500);
+ assert.match(responses[0][0].msg, /记录与当前页面不一致/);
+ assert.equal(responses[0][1](), true);
+ f.changeIdentity();
+ assert.equal(responses[0][1](), false);
+});
+
+test('离开同一记录或开始保存时，未完成的初始化及旧读取不能应用', () => {
+ const f = detailFixture(), results = [];
+ const init = () => captureOriginalDetailContext(f.detail, f.dependencies.getIdentity);
+ const prior = init();
+ resetOriginalDetailRequests(f.detail);
+ assert.equal(prior(), false);
+ assert.equal(init()(), true);
+ requestOriginalDetail(f.detail, { success: result => results.push(result) }, f.dependencies);
+ f.detail.saveEntity();
+ f.requests[0].success({ code: 200, data: { id: f.detail.id, name: '保存前的读取' } });
+ assert.deepEqual(results, []);
+ f.requests[1].success({ code: 200, data: { id: f.detail.id, name: '保存完成' } });
+ f.requests[1].complete();
+ assert.equal(f.detail.entity.name, '保存完成');
 });
