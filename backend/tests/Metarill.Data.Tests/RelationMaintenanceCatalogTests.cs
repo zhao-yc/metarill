@@ -24,14 +24,15 @@ public sealed class RelationMaintenanceCatalogTests
 
     /// <summary>联接 ID 两端分别配置显示列。目标的同名旧列不能被误读为当前标签。</summary>
     [Theory]
-    [InlineData(1, "title", "maintenance_target", "company_title", true)]
-    [InlineData(0, "title", "maintenance_company", "title", true)]
-    [InlineData(1, "id", null, null, true)]
-    [InlineData(1, "title", "maintenance_target", "company_title", false)]
-    [InlineData(0, "title", "maintenance_company", "title", false)]
-    [InlineData(1, "id", null, null, false)]
+    [InlineData(1, "title", "maintenance_target", "company_title", true, false)]
+    [InlineData(0, "title", "maintenance_company", "title", true, false)]
+    [InlineData(1, "id", null, null, true, false)]
+    [InlineData(1, "title", "maintenance_target", "company_title", false, false)]
+    [InlineData(0, "title", "maintenance_company", "title", false, false)]
+    [InlineData(1, "id", null, null, false, false)]
+    [InlineData(1, "title", "maintenance_target", "company_title", false, true)]
     public void Joined_id_companion_uses_the_target_columns_own_display(int targetStorage, string display,
-        string? labelTable, string? labelColumn, bool explicitCompanion)
+        string? labelTable, string? labelColumn, bool explicitCompanion, bool nested)
     {
         var model = Catalog();
         model.ConfigTables.Single(table => table.Id == "target").IsRongyu = targetStorage;
@@ -50,6 +51,23 @@ public sealed class RelationMaintenanceCatalogTests
         ]);
         if (targetStorage == 0)
             model.ConfigColumns.RemoveAll(column => column.Id == "target_company_label");
+        if (nested)
+        {
+            model.ConfigColumns.RemoveAll(column => column.Id == "target_company_label");
+            var middle = model.ConfigColumns.Single(column => column.Id == "target_company");
+            middle.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+            middle.Extra["columnFullName"] = JsonSerializer.SerializeToElement("department.company_id");
+            model.ConfigTables.Add(new() { Id = "department", TableName = "maintenance_department", IsRongyu = 1 });
+            AddBasics(model, "department");
+            model.ConfigColumns.AddRange([
+                new() { Id = "target_department", ConfigTableId = "target", ColumnName = "department_id",
+                    LogicalType = "int64", LinkConfigTableId = "department" },
+                new() { Id = "department_company", ConfigTableId = "department", ColumnName = "company_id",
+                    ControlKind = "List", ControlDetail = """{"nameField":"title"}""", LogicalType = "int64", LinkConfigTableId = "company" },
+                new() { Id = "department_title", ConfigTableId = "department", ColumnName = "company_title",
+                    LogicalType = "string", ColumnLength = "100" }
+            ]);
+        }
         if (!explicitCompanion)
         {
             model.ConfigColumns.RemoveAll(column => column.Id == "source_label");
@@ -84,6 +102,25 @@ public sealed class RelationMaintenanceCatalogTests
         Assert.Contains(catalog.Mixed.Consumers.Single(item => item.Table.Option.TableName == "maintenance_source").Read.Reverse,
             dependency => dependency.TargetTable == labelTable &&
                 dependency.Outputs.TryGetValue(companion.Name, out var fields) && fields.Contains(labelColumn!));
+        if (nested)
+        {
+            // 下层实际名称变更先刷新中间表，上层仍按中间表的物理副列反查。
+            Assert.Contains(catalog.Mixed.Consumers.Single(item => item.Table.Option.TableName == "maintenance_target").Read.Reverse,
+                dependency => dependency.TargetTable == "maintenance_department" &&
+                    dependency.Outputs.TryGetValue("company_title", out var fields) && fields.Contains("company_title"));
+
+            var middle = model.ConfigTables.Single(table => table.Id == "target");
+            middle.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+            Assert.DoesNotContain(RelationStorageColumns.ForTable(model, owner), field => field.ColumnName == "target_company_name");
+            middle.Extra.Remove("scopeKind");
+            var department = model.ConfigColumns.Single(column => column.Id == "department_company");
+            department.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
+            department.Extra["columnFullName"] = JsonSerializer.SerializeToElement("middle.company_id");
+            model.ConfigColumns.RemoveAll(column => column.Id == "department_title");
+            model.ConfigColumns.Add(new() { Id = "department_middle", ConfigTableId = "department", ColumnName = "middle_id",
+                LogicalType = "int64", LinkConfigTableId = "target" });
+            Assert.DoesNotContain(RelationStorageColumns.ForTable(model, owner), field => field.ColumnName == "target_company_name");
+        }
     }
     /// <summary>字符串外键先走目标主键，再以原字节条件确认，数字外键保留直接相等。</summary>
     [Theory]

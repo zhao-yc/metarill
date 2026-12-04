@@ -16,7 +16,8 @@ public static class RelationStorageColumns
     public static IReadOnlyList<ColumnMetadata> ForTable(MetadataCatalog catalog, TableMetadata table)
     {
         var columns = Expand(table, catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id));
-        if (table is not { IsRongyu: 1, IsView: 0, IsFunctionTable: 0 }) return columns;
+        // 全局表的缓存还要由发布页证明项目及可见范围，继续使用已有显式定义。
+        if (table is not { IsRongyu: 1, IsView: 0, IsFunctionTable: 0 } || GlobalCrossTableTarget.Declared(table)) return columns;
         var generated = new List<ColumnMetadata>();
         foreach (var source in columns.Where(column => column.IsVirtualColumn == 0 && IsJoin(column) &&
                      column.ColumnName.EndsWith("_id", StringComparison.Ordinal)))
@@ -46,33 +47,44 @@ public static class RelationStorageColumns
     // 结构只识别元数据能证明的标量类型。真正的读取范围和反向依赖仍由回填编译器校验。
     private static ColumnMetadata? JoinDisplay(MetadataCatalog catalog, TableMetadata table, ColumnMetadata source)
     {
-        var path = source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
-        if (path.Length < 2 || !path[^1].EndsWith("_id", StringComparison.Ordinal) ||
-            path.Any(segment => !MetadataValidation.IsIdentifier(segment))) return null;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
         try
         {
-            foreach (var segment in path[..^1])
+            while (visited.Add(source.Id))
             {
-                var fields = Declared(table);
-                var relation = Field(fields, segment + "_id") ?? Field(fields, segment);
-                if (relation is null || Target(relation) is not { } target) return null;
-                table = target;
+                var path = source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
+                if (path.Length < 2 || !path[^1].EndsWith("_id", StringComparison.Ordinal) ||
+                    path.Any(segment => !MetadataValidation.IsIdentifier(segment))) return null;
+                foreach (var segment in path[..^1])
+                {
+                    var fields = Declared(table);
+                    var relation = Field(fields, segment + "_id") ?? Field(fields, segment);
+                    if (relation is null || Target(relation) is not { } target) return null;
+                    table = target;
+                }
+                var targetFields = Declared(table);
+                if (Field(targetFields, path[^1]) is not { IsVirtualColumn: 0 } id) return null;
+                var name = MetadataStoragePolicy.Auxiliary(id);
+                if (name.Length == 0 || ExactDataManageValues.IsSensitiveField(name)) return null;
+                var display = Field(targetFields, name);
+                if (display is null && table.IsRongyu == 1 && !GlobalCrossTableTarget.Declared(table) && IsJoin(id))
+                {
+                    // 中间字段也由联接生成时，沿它自己的显示配置读取副列类型；相互依赖的草稿不产生列。
+                    source = id;
+                    continue;
+                }
+                if (table.IsRongyu == 0 && display is null && Target(id) is { } dictionary)
+                    display = Field(Declared(dictionary), SelectionControlDetail.DeclaredNameField(id.ControlKind is "List" or "SelectPage" ? id.ControlDetail : ""));
+                return display is { IsVirtualColumn: 0 } && (display.LogicalType == "string" || MultiValueLabel.IsTyped(display.LogicalType)) &&
+                    !ExactDataManageValues.IsSensitiveField(display.ColumnName) && display.ControlKind != "FileLibrary" ? display : null;
             }
-            var targetFields = Declared(table);
-            if (Field(targetFields, path[^1]) is not { IsVirtualColumn: 0 } id) return null;
-            var name = MetadataStoragePolicy.Auxiliary(id);
-            if (name.Length == 0) return null;
-            var display = Field(targetFields, name);
-            if (table.IsRongyu == 0 && display is null && Target(id) is { } dictionary)
-                display = Field(Declared(dictionary), SelectionControlDetail.DeclaredNameField(id.ControlKind is "List" or "SelectPage" ? id.ControlDetail : ""));
-            return display is { IsVirtualColumn: 0 } && (display.LogicalType == "string" || MultiValueLabel.IsTyped(display.LogicalType)) &&
-                !ExactDataManageValues.IsSensitiveField(display.ColumnName) && display.ControlKind != "FileLibrary" ? display : null;
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
             // 历史无效草稿不声明额外物理结构，保留原配置进行修复。
             return null;
         }
+        return null;
 
         IReadOnlyList<ColumnMetadata> Declared(TableMetadata owner) =>
             Expand(owner, catalog.ConfigColumns.Where(column => column.ConfigTableId == owner.Id));
