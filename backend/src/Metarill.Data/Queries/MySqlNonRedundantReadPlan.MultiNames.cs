@@ -151,29 +151,23 @@ public static partial class MySqlNonRedundantReadCompiler
             }
             else
             {
+                var linkedPage=Text(relation,"linkConfigPageId");
+                var baseline=SelectionControlDetail.Resolve(relation.ControlDetail,null,linkedPage);
                 if(relation.ControlKind=="MultiSelectPage"&&GlobalCrossTableTarget.Declared(target))
                 {
                     // 固定绑定只提供位置，重新从当前发布页证明实际目标及原名称合同。
                     var proof=GlobalMultipleRelationTarget.RequirePage(catalog,table,relation,target,source);
                     if(!binding.ApplyPageScope||binding.ApplyControlScope||selected?.Id!=proof.Page.Id)
                         throw new InvalidOperationException("全局多选名称与当前页的实际候选配置不一致。");
-                    var baseline=Value(Definition(relation),"nameField");
-                    if(baseline.Length==0)baseline="name";
-                    return(source,selected,true,null,proof.Name.ColumnName==baseline?null:proof.Name.ColumnName);
+                    return(source,selected,true,null,proof.Name.ColumnName==baseline.NameField?null:proof.Name.ColumnName);
                 }
-                pageId="";
-                if(!string.IsNullOrWhiteSpace(overlay))
-                {
-                    using var definition=System.Text.Json.JsonDocument.Parse(overlay);
-                    pageId=MultiPageId(definition.RootElement);
-                    var label=Value(definition.RootElement,"nameField");
-                    var baseline=Value(Definition(relation),"nameField");
-                    if(baseline.Length==0)baseline="name";
-                    if(relation.ControlKind=="MultiSelectPage")
-                        name=PageMultiNameOverride(table,relation,target,selected,baseline,label);
-                }
-                if(pageId.Length==0)pageId=MultiPageId(Definition(relation));
-                if(pageId.Length==0)pageId=Text(relation,"linkConfigPageId");
+                // 名称回显与原弹层使用同一份继承定义，避免空白覆盖切换已发布的字典页。
+                var effective=SelectionControlDetail.Resolve(relation.ControlDetail,overlay,linkedPage);
+                if(!baseline.MatchesTarget(relation,effective,target))
+                    throw new InvalidOperationException("多选名称的配置与已发布目标表不一致。");
+                pageId=effective.PageId;
+                if(relation.ControlKind=="MultiSelectPage")
+                    name=PageMultiNameOverride(table,relation,target,selected,baseline.NameField,effective.NameField);
             }
             // 冗余目标的多选页面必须按精简目录重新证明物理范围，不能仅信任生成标志。
             var checkbox=relation.ControlKind=="MultiCheckBoxDatabase";
@@ -247,7 +241,7 @@ public static partial class MySqlNonRedundantReadCompiler
         private string? PageMultiNameOverride(TableMetadata table,ColumnMetadata relation,TableMetadata target,PageMetadata? selected,
             string baseline,string label)
         {
-            if(string.IsNullOrWhiteSpace(label)||label==baseline)return null;
+            if(label==baseline)return null;
             var targetStorage=storage[target.Id];
             var display=Column(target,label);
             // 新增标量和联接字段必须在本次字典页明示开放，联接的终点由同一名称读取计划复核。

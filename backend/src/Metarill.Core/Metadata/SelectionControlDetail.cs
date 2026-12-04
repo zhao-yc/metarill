@@ -19,13 +19,13 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
     /// <summary>自动显示属性沿用表级名称。页面简称覆盖取值，同一属性仍使用原名称。</summary>
     public static string DeclaredNameField(string detail)
     {
-        if (string.IsNullOrWhiteSpace(detail)) return "name";
+        if (JavaWhitespace.IsBlank(detail)) return "name";
         try
         {
             using var document = JsonDocument.Parse(detail);
             if (document.RootElement.ValueKind == JsonValueKind.Object &&
                 document.RootElement.TryGetProperty("nameField", out var field) &&
-                field.ValueKind == JsonValueKind.String && field.GetString() is { Length: > 0 } name)
+                field.ValueKind == JsonValueKind.String && field.GetString() is { } name && !JavaWhitespace.IsBlank(name))
                 return name;
         }
         catch (JsonException) { /* 实际控件验证负责提示不合法的定义。 */ }
@@ -49,8 +49,8 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
         string Value(string key, string fallback = "")
         {
             var value = Scalar(overlay.RootElement, key);
-            if (string.IsNullOrWhiteSpace(value)) value = Scalar(source.RootElement, key);
-            return string.IsNullOrWhiteSpace(value) ? fallback : value;
+            if (JavaWhitespace.IsBlank(value)) value = Scalar(source.RootElement, key);
+            return JavaWhitespace.IsBlank(value) ? fallback : value;
         }
 
         return new(Value("pageId", linkedPageId), Value("nameField", "name"), Value("buttonText", "选择"),
@@ -60,7 +60,7 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
     /// <summary>只接收无重复键的对象。未知键保留给原声明，解析时不改变其中的内容。</summary>
     private static JsonDocument Read(string? text)
     {
-        var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(text) ? "{}" : text);
+        var document = JsonDocument.Parse(JavaWhitespace.IsBlank(text) ? "{}" : text!);
         var value = document.RootElement;
         if (value.ValueKind == JsonValueKind.Object &&
             value.EnumerateObject().DistinctBy(property => property.Name, StringComparer.Ordinal).Count() == value.EnumerateObject().Count())

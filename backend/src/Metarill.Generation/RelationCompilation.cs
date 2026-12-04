@@ -185,7 +185,7 @@ internal static class RelationCompilation
                 ? ProjectScopedSingleRelationTarget.ListWhereSql(model.Catalog,page.Source,source.Source)
                 : selection is not null && (excelOnly || selection.ImportCondition is not null ||
                     fixedParent is { Logical:true } or { AdditionalTargets.Count:>0 } ||
-                    FixedPageConditionCompilation.HasLogicalFields(targetPage)) ? "" : Mapped("whereSql");
+                    FixedPageConditionCompilation.HasLogicalFields(targetPage)) ? "" : selection?.Definition.WhereSql ?? Mapped("whereSql");
             // 共用下拉的重复条款已由字典页执行，候选、保存和 Excel 只应用一次同一范围。
             if(!string.IsNullOrWhiteSpace(where)&&SelectionDisplayFieldCompilation.UsesSharedCascadeDictionary(
                 model,owner,source,target,targetPage,name))where="";
@@ -284,7 +284,8 @@ internal static class RelationCompilation
             ColumnModel[] independentOrder = [];
             var usesFixedListOrder = fixedCandidateQuery && source.Source.ControlKind == "List";
             // 固定计划逐键合并。页面显式留空时回到目标页，不重新采用表级字段排序。
-            var orderBy = usesFixedListOrder ? Text(overlay.ContainsKey("orderBy") ? overlay : root, "orderBy") : Mapped("orderBy");
+            var orderBy = usesFixedListOrder ? Text(overlay.ContainsKey("orderBy") ? overlay : root, "orderBy") :
+                selection?.Definition.OrderBy ?? Mapped("orderBy");
             if (usesFixedListOrder && string.IsNullOrWhiteSpace(orderBy))
             {
                 var linkedPage = Text(overlay.ContainsKey("pageId") ? overlay : root, "pageId");

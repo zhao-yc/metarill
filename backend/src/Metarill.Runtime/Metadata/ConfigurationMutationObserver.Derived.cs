@@ -38,7 +38,7 @@ public sealed partial class ConfigurationMutationObserver
         var detail = SqlRowStore.Text(row, "control_detail");
         if (kind == "CascadeTree")
             ConfigurationCascadeRules.ValidatePageOverride(detail, SqlRowStore.Text(column, "column_name"), SqlRowStore.Text(column, "logical_type"));
-        else if (!string.IsNullOrWhiteSpace(detail) && ConfigurationSelectionRules.Applies(kind))
+        else if (ConfigurationSelectionRules.Applies(kind) && !JavaWhitespace.IsBlank(detail))
             await ConfigurationSelectionRules.ValidateAsync(store, project, MetadataRepository.DecodeRow<ColumnMetadata>(column), detail, token);
         else if (kind == "List")
         {

@@ -79,13 +79,13 @@ public static class MultiNameStorageColumns
         try
         {
             if(source.ControlKind=="MultiCheckBoxDatabase")return DatabaseCheckboxDefinition.Parse(source.ControlDetail).NameField;
-            if(string.IsNullOrWhiteSpace(source.ControlDetail))return "name";
+            if(JavaWhitespace.IsBlank(source.ControlDetail))return "name";
             using var document=JsonDocument.Parse(source.ControlDetail);var root=document.RootElement;
             if(root.ValueKind!=JsonValueKind.Object||root.EnumerateObject().Select(field=>field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=root.EnumerateObject().Count())return null;
             if(root.EnumerateObject().Any(field=>field.Name.Equals("nameField",StringComparison.OrdinalIgnoreCase)&&field.Name!="nameField"))return null;
             if(!root.TryGetProperty("nameField",out var value)||value.ValueKind==JsonValueKind.Null)return "name";
             if(value.ValueKind!=JsonValueKind.String)return null;
-            var label=string.IsNullOrWhiteSpace(value.GetString())?"name":value.GetString()!;MetadataValidation.RequireIdentifier(label);return label;
+            var label=JavaWhitespace.IsBlank(value.GetString())?"name":value.GetString()!;MetadataValidation.RequireIdentifier(label);return label;
         }
         catch(Exception error)when(error is JsonException or InvalidOperationException or ArgumentException or NotSupportedException){return null;}
     }

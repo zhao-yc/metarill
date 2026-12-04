@@ -127,7 +127,7 @@ internal static class ConfigurationSelectionRules
             {
                 var linked = source.Extra.GetValueOrDefault("linkConfigPageId").ToString();
                 baseline = SelectionControlDetail.Resolve(source.ControlDetail, null, linked);
-                effective = string.IsNullOrWhiteSpace(overlay) ? baseline : SelectionControlDetail.Resolve(source.ControlDetail, overlay, linked);
+                effective = JavaWhitespace.IsBlank(overlay) ? baseline : SelectionControlDetail.Resolve(source.ControlDetail, overlay, linked);
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
             var unavailable = change.FindUnavailableProjection(effective.NameField, effective.OrderBy, "该选择页的");
@@ -199,7 +199,7 @@ internal static class ConfigurationSelectionRules
                     var fromPage = SqlRowStore.Text(field, "config_page_id");
                     if (deleting && targets.Contains(fromPage)) continue;
                     var overlay = SqlRowStore.Text(field, "control_detail");
-                    if (!string.IsNullOrWhiteSpace(overlay) &&
+                    if (!JavaWhitespace.IsBlank(overlay) &&
                         Subject(controls[SqlRowStore.Id(field, "config_column_id")], overlay) is { } subject)
                         throw new BusinessRuleException($"页面 {fromPage} 的字段覆盖正在使用{subject}，请先调整引用。");
                 }
@@ -231,7 +231,7 @@ internal static class ConfigurationSelectionRules
         try
         {
             original = SelectionControlDetail.Resolve(source.ControlDetail, null, linkedPage);
-            detail = string.IsNullOrWhiteSpace(overlay) ? original : SelectionControlDetail.Resolve(source.ControlDetail, overlay, linkedPage);
+            detail = JavaWhitespace.IsBlank(overlay) ? original : SelectionControlDetail.Resolve(source.ControlDetail, overlay, linkedPage);
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException)
         {

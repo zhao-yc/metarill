@@ -455,9 +455,10 @@ internal static partial class NonRedundantReadCompilation
     /// <summary>原响应属性从表级名称推导，页面覆盖不能改变 JSON 协议。</summary>
     private static string BaselineSingleName(ColumnModel relation)
     {
-        if(string.IsNullOrWhiteSpace(relation.Source.ControlDetail))return "name";
+        if(JavaWhitespace.IsBlank(relation.Source.ControlDetail))return "name";
         using var definition=JsonDocument.Parse(relation.Source.ControlDetail);
-        return definition.RootElement.TryGetProperty("nameField",out var name)?name.GetString()??"name":"name";
+        var name=definition.RootElement.TryGetProperty("nameField",out var field)?field.GetString():null;
+        return JavaWhitespace.IsBlank(name)?"name":name!;
     }
 
     /// <summary>固定父键从所在页面的同父或独立表单字段证明。</summary>

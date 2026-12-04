@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -10,6 +11,50 @@ namespace Metarill.Generation.Tests;
 /// <summary>页级只覆盖nameField仍继承稳定目标，不修改合法历史配置来掩盖生成缺口。</summary>
 public sealed class SelectionControlOverlayTests
 {
+    private const string BlankFields = """{"pageId":"\u001c","nameField":"\u001c","buttonText":"\u001c","whereSql":"\u001c","orderBy":"\u001c"}""";
+
+    /// <summary>页级整段或单个值留空时，生成的原弹层和非冗余回显沿用表级实际选择页。</summary>
+    [Theory]
+    [InlineData(false, "\u001c\u3000")]
+    [InlineData(true, "\u001c\u3000")]
+    [InlineData(false, BlankFields)]
+    [InlineData(true, BlankFields)]
+    public void Blank_selection_page_override_preserves_original_generation(bool multi, string overlay)
+    {
+        const string rootNamespace = "Example.InheritSelection";
+        var catalog = multi ? NonRedundantMultiSelectionTests.Catalog("inherit_choice") :
+            DerivedSingleSelectionTests.Catalog("inherit_choice", parent: true);
+        var id = multi ? "25" : "15";
+        var pageId = multi ? "201" : "101";
+        var field = catalog.ConfigPageColumns.Single(item => item.ConfigColumnId == id && item.ConfigPageId == pageId);
+        var original = GenerationModel.Create(catalog, rootNamespace);
+        var existing = UniappRenderer.Render(original).Where(file => file.Path.EndsWith("-detail-" + pageId + ".vue", StringComparison.Ordinal)).Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(overlay);
+        var model = GenerationModel.Create(catalog, rootNamespace);
+        var table = model.Tables.Single(item => item.Pages.Any(page => page.Source.Id == pageId));
+        var current = UniappRenderer.Render(model).Single(file => file.Path == existing.Path);
+        Assert.Equal(existing.Content, current.Content);
+        if (multi)
+        {
+            NonRedundantReadPlan ReadNames() => NonRedundantReads.CompileProjectPage(catalog, table.Source.Id, ["target_names"], [], [], [],
+                [new(id, pageId, "301", true)]);
+            Assert.Contains("target_names", ReadNames().OutputTypes.Keys);
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"tableId":"1"}""");
+            Assert.Throws<InvalidOperationException>(() => ReadNames());
+        }
+    }
+
+    /// <summary>原Java将不换行空格保留为非空按钮文字，字段名只在原空白时采用默认 name。</summary>
+    [Fact]
+    public void Selection_labels_preserve_original_java_whitespace_distinction()
+    {
+        const string source = """{"pageId":"301","nameField":"\u001c","buttonText":"选择客户"}""";
+        var definition = SelectionControlDetail.Resolve(source, """{"buttonText":"\u00a0"}""");
+        Assert.Equal("name", definition.NameField);
+        Assert.Equal("name", SelectionControlDetail.DeclaredNameField(source));
+        Assert.Equal("\u00a0", definition.ButtonText);
+    }
+
     /// <summary>复现真实203页的最小覆盖，实际生成全批Vue并编译挂载已选ID/回执。</summary>
     [Fact]
     public async Task Name_only_overlay_inherits_source_page_id_and_generates_original_selection()

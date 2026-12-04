@@ -733,6 +733,46 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(detail,f.Get("config_page_column",40)["control_detail"]);
     }
 
+    /// <summary>原配置保存识别整段和字段的空白覆盖，拒绝不能继承的非法配置。</summary>
+    [Theory]
+    [InlineData("SelectPage", 1, "\u001c\u3000", true)]
+    [InlineData("SelectPage", 1, """{"pageId":"\u001c","nameField":"\u001c"}""", true)]
+    [InlineData("SelectPage", 1, "\u00a0", false)]
+    [InlineData("MultiSelectPage", 2, "\u001c\u3000", true)]
+    [InlineData("MultiSelectPage", 2, """{"pageId":"\u001c","nameField":"\u001c"}""", true)]
+    [InlineData("MultiSelectPage", 2, "\u00a0", false)]
+    public async Task Page_selection_override_preserves_java_blank_inheritance(string kind, int pageType, string detail, bool allowed)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = pageType;
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = kind;
+        const string baseline = """{"pageId":"32","nameField":"name"}""";
+        source["control_detail"] = baseline;
+        var patch = Row(("control_detail", detail));
+        var before = f.Snapshot();
+
+        Task<bool> Save() => f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, patch));
+            return true;
+        });
+        if (allowed)
+        {
+            await Save();
+            Assert.Equal(detail, f.Get("config_page_column", 40)["control_detail"]);
+            Assert.Equal(baseline, source["control_detail"]);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(Save);
+            Assert.Contains("合法的 JSON 对象", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+    }
+
     [Fact]
     public async Task Table_selection_edit_and_batch_validate_the_same_target_page()
     {

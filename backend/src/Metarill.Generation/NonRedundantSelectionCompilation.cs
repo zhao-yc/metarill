@@ -184,11 +184,11 @@ internal static class NonRedundantSelectionCompilation
         var settings = model.Catalog.ConfigPageColumns.SingleOrDefault(field => field.ConfigColumnId == source.Source.Id &&
             field.ConfigPageId == page.Source.Id);
         var overlay=settings?.Extra.GetValueOrDefault("controlDetail").ToString();
-        if (string.IsNullOrWhiteSpace(overlay))
+        if (JavaWhitespace.IsBlank(overlay))
             return null;
         if(source.Source.ControlKind=="List")
         {
-            using var detail=JsonDocument.Parse(overlay);
+            using var detail=JsonDocument.Parse(overlay!);
             var listName=detail.RootElement.TryGetProperty("nameField",out var value)?value.ToString():"";
             return listName.Length>0&&listName!="id"&&listName!=SelectionDisplayFieldCompilation.NameField(table,source)&&
                 ForeignValidationRenderer.Target(model,source) is {} listTarget&&

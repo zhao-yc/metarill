@@ -134,9 +134,9 @@ public static class GlobalSingleRelationTarget
         if(foreign.ControlKind is not ("List" or "SelectPage"))return plan;
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==sourcePage.Id&&field.ConfigColumnId==foreign.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
-        if(string.IsNullOrWhiteSpace(overlay))return plan;
+        if(JavaWhitespace.IsBlank(overlay))return plan;
         // 发布证明已核对覆盖对象和目标。这里只读取两个控件共用的名称键。
-        using var detail=JsonDocument.Parse(overlay);
+        using var detail=JsonDocument.Parse(overlay!);
         var selected=ReadValue(detail.RootElement,"nameField");
         if(selected.Length==0||selected==plan.Name.ColumnName||selected=="id")return plan;
         var alternate=RealtimePageLabel(catalog,owner,foreign,target,plan.Page,plan.Name,selected)
@@ -175,11 +175,11 @@ public static class GlobalSingleRelationTarget
             throw new InvalidOperationException("全局单值关系来源页必须属于当前发布目录。");
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==sourcePage.Id&&field.ConfigColumnId==foreign.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
-        if(string.IsNullOrWhiteSpace(overlay))return plan;
+        if(JavaWhitespace.IsBlank(overlay))return plan;
         string field;
         if(foreign.ControlKind=="List")
         {
-            using var document=JsonDocument.Parse(overlay);
+            using var document=JsonDocument.Parse(overlay!);
             if(!MatchesPublishedPage(document.RootElement,target,plan.Page))
                 throw new InvalidOperationException("全局下拉名称覆盖必须使用原发布页和目标表。");
             field=ReadValue(document.RootElement,"nameField");
