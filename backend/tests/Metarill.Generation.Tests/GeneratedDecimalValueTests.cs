@@ -16,6 +16,84 @@ public sealed class GeneratedDecimalValueTests
     private const string Namespace = "Example.GuardContract";
 
     [Fact]
+    public async Task Generated_redundant_mutations_return_and_publish_the_persisted_decimal()
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-persisted-decimal");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var catalog = Catalog();
+        catalog.ConfigTables.Single().IsRongyu = 1;
+        catalog.ConfigPages.Single().IsCopy = 1;
+        catalog.ConfigColumns.Single(column => column.ColumnName == "amount").ColumnType = "decimal(12,2)";
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(output, "generated"), Namespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(output);
+            var amount = assembly.GetType(Namespace + ".Generated.Entities.Customer", true)!.GetProperty("Amount")!;
+            using var run = new GeneratedMutationGuardRun(assembly);
+            run.SeedRow = row => amount.SetValue(row, 4.56m);
+            // 只模拟数据库列返回的物理值。生成事务、投影和观察器保持真实执行。
+            run.SeedMutationResult = row =>
+            {
+                Assert.NotNull(run.Session.CurrentTransaction);
+                amount.SetValue(row, amount.GetValue(row) is decimal number
+                    ? decimal.Round(number, 2, MidpointRounding.AwayFromZero)
+                    : null);
+            };
+            var observer = new DecimalObserver(run.Trace);
+            var service = run.Service([], [observer]);
+            foreach (var (operation, body, persisted) in new[]
+            {
+                (RecordMutationOperation.Create, """{"name":"样本","amount":1.235}""", (decimal?)1.24m),
+                (RecordMutationOperation.Update, """{"id":"1","amount":-2.345}""", -2.35m),
+                (RecordMutationOperation.Update, """{"id":"1","amount":null}""", null),
+                (RecordMutationOperation.Copy, "{}", 4.56m)
+            })
+            {
+                run.Trace.Clear();
+                var receipt = await run.Invoke(service, operation, run.Request(operation, body));
+                Assert.Equal(persisted, (decimal?)receipt!.GetType().GetProperty("Amount")!.GetValue(receipt));
+                Assert.Equal(persisted, Assert.Single(observer.Values));
+                Assert.True(run.Trace.FindIndex(item => item.StartsWith("write:", StringComparison.Ordinal)) <
+                    run.Trace.IndexOf("read:PersistedChange"));
+                Assert.True(run.Trace.IndexOf("read:PersistedChange") < run.Trace.IndexOf("observe:decimal"));
+                Assert.Contains("commit", run.Trace);
+                observer.Values.Clear();
+            }
+
+            run.Trace.Clear();
+            var import = run.Request(RecordMutationOperation.Import, """{"requestJson":[{"名称":"导入样本","金额":"7.895"}]}""");
+            await run.Invoke(service, RecordMutationOperation.Import, import);
+            Assert.Equal(7.90m, Assert.Single(observer.Values));
+            Assert.Contains("commit", run.Trace);
+            observer.Values.Clear();
+
+            run.Trace.Clear();
+            run.SeedMutationResult = _ => throw new IOException("合成的持久值读取失败。");
+            var failed = run.Request(RecordMutationOperation.Update, """{"id":"1","amount":3.995}""");
+            await Assert.ThrowsAsync<IOException>(() => run.Invoke(service, RecordMutationOperation.Update, failed));
+            Assert.Contains("rollback", run.Trace);
+            Assert.DoesNotContain("commit", run.Trace);
+            Assert.Empty(observer.Values);
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+    }
+
+    private sealed class DecimalObserver(List<string> trace) : IRecordMutationObserver
+    {
+        internal List<decimal?> Values { get; } = [];
+
+        public Task BeforeCommitAsync(RecordMutationContext context, CancellationToken cancellationToken = default)
+        {
+            Values.Add((decimal?)context.SubmittedFields["amount"]);
+            trace.Add("observe:decimal");
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
     public async Task Generated_filters_and_excel_reject_inexact_decimal_before_writes()
     {
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-generated-decimal");

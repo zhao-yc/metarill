@@ -329,6 +329,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             if (table.Source.IsView == 0) { result.Append(Mutations(model, table, page)); result.Append(Copy(model, table, page)); }
         }
         result.Append(TimeFieldCompilation.PersistedValues(model,table));
+        result.Append(PersistedDecimals(model, table));
         result.Append(TrustedSecurityProjectOptionsRenderer.Service(model,table));
         result.Append(Preparation(model, table)); result.Append(Observer(model, table)); return result.AppendLine("}").ToString();
     }
@@ -733,6 +734,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             result.Append(batchInsert?$"        var insertedCache = parentRecheck is null ? null : await new Metarill.Data.Relations.ProjectRelationMutationPropagator(session).TryInsertScalarSourceAsync(global::{model.Namespace}.Generated.GeneratedRelationMaintenance.Catalog, {Literal(table.Source.TableName)}, entity.Id, actor.ProjectId, entity, cancellationToken{(deferParent?", deferredParent":"")});\n":"")
                 .Append(deferParent?$"        if (deferredParent is not null && insertedCache is null)\n        {{\n            mergedCandidate = await CheckParentCandidateAsync();\n            {validateRelations});\n        }}\n":"")
                 .AppendLine("        "+(batchInsert?"if (insertedCache is null) ":"")+"RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);").Append(TimeFieldCompilation.AfterWrite(model,table))
+                .Append(PersistedDecimalRefreshCall(model, table))
                 .Append(CrossTableWriteRenderer.After(model,table,page,true,ImportRenderer.RelationOperationAware(model,table,page),WriteOperation("create")))
                 .Append(CascadeTreeWriteRenderer.After(model,table,page,true,ImportRenderer.RelationOperationAware(model,table,page)))
                 .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).Append(RequiredReceiptValidation(model,table,page,"create")).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, true, cancellationToken{(importFiles?", authorizationOperation":"")}{(batchInsert?", insertedCache: insertedCache":"")});").AppendLine($"        return {RoleResult(model,table,page,"create")};");
@@ -782,6 +784,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             foreach (var (column, source) in page.Scopes.Where(x => x.Source == "parent"))
                 result.AppendLine($"        if ({NonRedundantCrossParentCompilation.SubmittedCondition(model,table,page,column)}entity.{column.Property} != {(NonRedundantCrossParentCompilation.IsText(model,table,page,column)||SharedRedundantParentCompilation.IsText(model,table,page,column)?"parentId!":ScopeValue(column, "parentId!"))}) throw new InvalidOperationException(\"不能修改页面归属字段。\");");
             result.Append(CrossTableWriteRenderer.ScopeCheck(model,table,page)).Append(NonRedundantCrossTableCompilation.PackCall(model,table,page)).Append(buttonUpdate?$"        if(businessButtonId is not null)RequireButtonRecordAccess{suffix}(request.Id,businessButtonId,actor);\n":"").Append(AccountScopeCheck(table,page)).Append(KeepPageProject(table,page)).Append(WriteCall(page, "Update", "originalScopeValues",businessButton:buttonUpdate?"businessButtonId":null)).Append(buttonUpdate?$"        if(businessButtonId is not null)await RequireButtonCurrent{suffix}Async(request.Id,businessButtonId,actor,cancellationToken);\n":"").AppendLine("        if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);").Append(TimeFieldCompilation.AfterWrite(model,table,true))
+                .Append(PersistedDecimalRefreshCall(model, table, updating: true))
                 .Append(CrossTableWriteRenderer.After(model,table,page,false,ImportRenderer.RelationOperationAware(model,table,page),WriteOperation("update"),buttonUpdate?"businessButtonId":null))
                 .Append(CascadeTreeWriteRenderer.After(model,table,page,false,ImportRenderer.RelationOperationAware(model,table,page)))
                 .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).Append(RequiredReceiptValidation(model,table,page,"update")).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, false, cancellationToken{(importFiles?", authorizationOperation":"")}{(buttonUpdate?(HasPhysicalFileColumns(model,table)&&!importFiles?", null":"")+", businessButtonId":"")}{PreviousRelationKeysArgument(model,table)}{RequiredPropagationArgument(model,table,page)}, originalEntity: originalEntity, changeBefore: changeBefore);").AppendLine($"        return {RoleResult(model,table,page,"update")};").AppendLine("    }, cancellationToken);");
@@ -855,6 +858,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .Append(RequiredValidation(model, table, page, false))
             .Append(CrossTableWriteRenderer.ScopeCheck(model,table,page)).Append(NonRedundantCrossTableCompilation.PackCall(model,table,page)).Append(AccountScopeCheck(table,page)).Append(KeepPageProject(table,page)).Append(KeepPhysicalPageParents(model,table,page)).Append(WriteCall(page, "Copy", "originalScopeValues"))
             .AppendLine("        RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);").Append(TimeFieldCompilation.AfterWrite(model,table))
+            .Append(PersistedDecimalRefreshCall(model, table))
             .Append(CrossTableWriteRenderer.After(model,table,page,true,writeOperation:Literal("copy")))
             .Append(CascadeTreeWriteRenderer.After(model,table,page,true))
             .Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page)).Append(RequiredReceiptValidation(model,table,page,"copy")).AppendLine($"        await Notify{table.Name}Async({Literal(page.Source.Id)}, entity, actor, submitted, false, true, cancellationToken{(HasPhysicalFileColumns(model,table)?", RecordMutationOperation.Copy":"")});")
@@ -976,6 +980,38 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine("    }");
         return result.ToString();
     }
+    /// <summary>普通冗余页以写入实体生成回执，只定向读回可能经数据库小数位处理的物理字段。</summary>
+    private static IEnumerable<ColumnModel> PersistedDecimalColumns(GenerationModel model, TableModel table) =>
+        table.Source.IsView == 0 && table.Source.IsRongyu == 1
+            ? table.Columns.Where(column => column.Type == "decimal?" && NonRedundantReadCompilation.Physical(model, table, column))
+            : [];
+
+    /// <summary>同一事务定向投影已写记录，避免保存回执和写后钩子继续使用数据库舍入前的值。</summary>
+    private static string PersistedDecimals(GenerationModel model, TableModel table)
+    {
+        var columns = PersistedDecimalColumns(model, table).ToArray();
+        if (columns.Length == 0) return "";
+        var projection = string.Join(", ", columns.Select(column => $"{column.Property} = row.{column.Property}"));
+        var assignments = string.Join("\n", columns.Select(column => $"        entity.{column.Property} = stored.{column.Property};"));
+        return $$"""
+    /// <summary>回读实际列值，确保返回和写后通知遵循数据库列精度。</summary>
+    private async Task RefreshPersistedDecimalsAsync({{table.EntityType}} entity, CancellationToken cancellationToken)
+    {
+        var stored = await mapper.Query().Where(row => row.Id == entity.Id)
+            .FirstAsync(row => new {{table.EntityType}} { {{projection}} }, cancellationToken)
+            ?? throw RecordWriteRejectedException.MissingReadBack();
+{{assignments}}
+    }
+
+""";
+    }
+
+    /// <summary>更新实际发出写入后才回读，保持空请求和字段存在性的原逻辑。</summary>
+    private static string PersistedDecimalRefreshCall(GenerationModel model, TableModel table, bool updating = false) =>
+        PersistedDecimalColumns(model, table).Any()
+            ? "        " + (updating ? "if (submitted.Count > 0) " : "") + "await RefreshPersistedDecimalsAsync(entity, cancellationToken);\n"
+            : "";
+
     /// <summary>读取实体真实项目归属，缺省时使用当前身份。</summary>
     private static string ProjectExpression(TableModel table) => table.Columns.Any(c => c.Source.ColumnName == "yz_project_id") ? "Convert.ToString(entity.YzProjectId, CultureInfo.InvariantCulture) ?? string.Empty" : "actor.ProjectId";
     /// <summary>由真实身份补齐管理员审计字段，旧 App 用户列由其自身的写入链维护。</summary>

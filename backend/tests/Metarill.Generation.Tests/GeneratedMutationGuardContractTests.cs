@@ -480,6 +480,11 @@ public sealed class GeneratedMutationGuardRun : IDisposable
                     foreach (var pair in new Dictionary<string, object?> { ["Id"] = 1L, ["Name"] = "原名称", ["YzProjectId"] = 100L, ["YzAdminTypeId"] = 90L, ["YzRoleIds"] = "[]", ["IsSuper"] = 0, ["Pwd"] = "原密码不得传入" }) type.GetProperty(pair.Key)?.SetValue(row, pair.Value);
                     SeedRow?.Invoke(row);
                 }
+                if (method.IsGenericMethod && args is { Length: > 0 } && args[0] is System.Linq.Expressions.LambdaExpression select)
+                {
+                    var projected = select.Compile().DynamicInvoke(row);
+                    return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(method.GetGenericArguments().Single()).Invoke(null, [projected]);
+                }
                 return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(type).Invoke(null, [row]);
             }
             // 父归属只读取主键，替身执行真实生成选择器，保留其他完整锁读。

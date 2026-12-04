@@ -355,6 +355,7 @@ public partial class DemoCustomerService
         if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
+        await RefreshPersistedDecimalsAsync(entity, cancellationToken);
         await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, true, cancellationToken);
         return DemoCustomerPage2200000000000100020Vo.FromEntity(entity);
     }, cancellationToken);
@@ -388,6 +389,7 @@ public partial class DemoCustomerService
         if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
+        if (submitted.Count > 0) await RefreshPersistedDecimalsAsync(entity, cancellationToken);
         await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity, changeBefore: changeBefore);
         return DemoCustomerPage2200000000000100020Vo.FromEntity(entity);
     }, cancellationToken);
@@ -451,9 +453,18 @@ public partial class DemoCustomerService
         if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("2200000000000100020", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);
+        await RefreshPersistedDecimalsAsync(entity, cancellationToken);
         await NotifyDemoCustomerAsync("2200000000000100020", entity, actor, submitted, false, true, cancellationToken);
         return DemoCustomerPage2200000000000100020Vo.FromEntity(entity);
     }, cancellationToken);
+    /// <summary>回读实际列值，确保返回和写后通知遵循数据库列精度。</summary>
+    private async Task RefreshPersistedDecimalsAsync(global::Metarill.Demo.Generated.Entities.DemoCustomer entity, CancellationToken cancellationToken)
+    {
+        var stored = await mapper.Query().Where(row => row.Id == entity.Id)
+            .FirstAsync(row => new global::Metarill.Demo.Generated.Entities.DemoCustomer { Amount = row.Amount }, cancellationToken)
+            ?? throw RecordWriteRejectedException.MissingReadBack();
+        entity.Amount = stored.Amount;
+    }
     /// <summary>窄字段快照不包含密码；原值在合并请求和手写钩子前读取。</summary>
     private IReadOnlyDictionary<string, object?> MutationScopeValues(global::Metarill.Demo.Generated.Entities.DemoCustomer entity) => guards.Any()
         ? new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(StringComparer.Ordinal)
