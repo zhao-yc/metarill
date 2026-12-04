@@ -456,6 +456,7 @@ public partial class ConfigPageColumnService
         var entity = await Scope6218036784398336(actor, parentId).Where(row => row.Id == id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigPageColumn>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
+        var originalDeleteConfigPageId = entity.ConfigPageId;
         BeforeDelete(entity, actor);
         if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
         if ((true))
@@ -463,6 +464,7 @@ public partial class ConfigPageColumnService
         if ((true) && entity.ConfigColumnId is not null)
             await ValidateBound6218036784398336_1676901024774926338Async(entity, actor, cancellationToken);
         if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
+        if (entity.ConfigPageId != originalDeleteConfigPageId) throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("6218036784398336", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);

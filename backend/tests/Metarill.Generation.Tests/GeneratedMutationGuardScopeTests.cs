@@ -248,6 +248,111 @@ public sealed class GeneratedMutationGuardScopeTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>软删和物理删除都在文件准备及通知前保留锁定记录的父级和账号范围。</summary>
+    [Theory]
+    [InlineData(true, "string")]
+    [InlineData(false, "int64")]
+    public async Task Delete_keeps_the_page_parent_and_account_before_file_notifications(bool softDelete, string parentType)
+    {
+        const long storeId = 9007199254740995L;
+        const string parent = "9007199254740993";
+        var catalog = Catalog("owner_id", parentType);
+        if (!softDelete) catalog.ConfigColumns.RemoveAll(column => column.ColumnName == "delete_no");
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "9001", ConfigTableId = "1", ColumnName = "store_id", LogicalType = "int64" },
+            new() { Id = "9002", ConfigTableId = "1", ColumnName = "attachments", Name = "附件",
+                LogicalType = "string", ColumnLength = "max", ControlKind = "FileLibrary",
+                ControlDetail = """{"accessMode":"PROTECTED","maxCount":3}""" }
+        ]);
+        catalog.ConfigPageColumns.Add(new() { Id = "1019002", ConfigPageId = "101", ConfigColumnId = "9002", IsShow = 1, IsEdit = 1 });
+        var page = catalog.ConfigPages.Single();
+        page.IsDelete = 1;
+        page.WhereSql += " AND store_id=@current_store_id";
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-delete-page-scope");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, generated, "Example.GuardContract");
+            await File.WriteAllTextAsync(Path.Combine(generated, "Services", "DeleteScopeProbe.cs"), $$"""
+                using Metarill.Core.Security;
+                using Example.GuardContract.Generated.Entities;
+                namespace Example.GuardContract.Generated.Services;
+                public partial class CustomerService
+                {
+                    /// <summary>模拟删除规则改写当前行的受管归属。</summary>
+                    partial void BeforeDelete(Customer entity, RuntimeActor actor)
+                    {
+                        if (entity.Remark == "改父")
+                            entity.OwnerId = {{(parentType == "string" ? "\"9007199254740994\"" : "9007199254740994L")}};
+                        if (entity.Remark == "改门店") entity.StoreId = 9007199254740996L;
+                    }
+                }
+                """);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var run = new GeneratedMutationGuardRun(assembly) { ParentId = parent };
+            run.Actor = run.Actor with { StoreId = storeId };
+            var guard = new ScopeGuard();
+            var observer = new DeleteScopeObserver(run);
+            var service = run.Service([guard], [observer]);
+            object owner = parentType == "string" ? parent : 9007199254740993L;
+            var hint = "正常";
+            run.SeedRow = row =>
+            {
+                var type = row.GetType();
+                type.GetProperty("OwnerId")!.SetValue(row, owner);
+                type.GetProperty("StoreId")!.SetValue(row, storeId);
+                type.GetProperty("Remark")!.SetValue(row, hint);
+            };
+            Task<object?> Delete() => run.Invoke(service, RecordMutationOperation.Delete, null);
+
+            Assert.Equal(true, await Delete());
+            var notification = Assert.Single(observer.Committing);
+            Assert.Equal(owner, notification.SubmittedFields["owner_id"]);
+            Assert.Equal(storeId, notification.SubmittedFields["store_id"]);
+            Assert.Equal("commit", run.Trace[^1]);
+            var rejected = new List<Exception?>();
+            foreach (var mutation in new[] { "改父", "改门店" })
+            {
+                hint = mutation;
+                rejected.Add(await Record.ExceptionAsync(Delete));
+            }
+            Assert.Collection(rejected,
+                failure => Assert.Equal("不能修改页面归属字段。", Assert.IsType<InvalidOperationException>(failure).Message),
+                failure => Assert.Equal("记录不属于当前账号的数据范围。", Assert.IsType<UnauthorizedAccessException>(failure).Message));
+            Assert.Single(guard.Validations);
+            Assert.Single(observer.Committing);
+            Assert.Equal(softDelete ? 0 : 1, observer.Preparing.Count);
+            Assert.Equal(softDelete ? "write:Update" : "write:Delete",
+                Assert.Single(run.Trace, entry => entry.StartsWith("write:", StringComparison.Ordinal)));
+            Assert.Equal(2, run.Trace.Count(entry => entry == "rollback"));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>区分物理删除前的文件准备与软删、物理删除共用的事务内通知。</summary>
+    private sealed class DeleteScopeObserver(GeneratedMutationGuardRun run) : IRecordMutationObserver
+    {
+        internal List<RecordMutationContext> Preparing { get; } = [];
+        internal List<RecordMutationContext> Committing { get; } = [];
+
+        public Task BeforePhysicalDeleteAsync(RecordMutationContext context, CancellationToken cancellationToken = default)
+        {
+            Assert.Same(run.Session.CurrentTransaction, context.Transaction);
+            Assert.True(context.IsDelete);
+            Preparing.Add(context);
+            return Task.CompletedTask;
+        }
+
+        public Task BeforeCommitAsync(RecordMutationContext context, CancellationToken cancellationToken = default)
+        {
+            Assert.Same(run.Session.CurrentTransaction, context.Transaction);
+            Assert.True(context.IsDelete);
+            Committing.Add(context);
+            return Task.CompletedTask;
+        }
+    }
+
     /// <summary>只捕获真实生成服务传递的上下文，不替代任何权限决定。</summary>
     private sealed class ScopeGuard : IRecordMutationGuard
     {

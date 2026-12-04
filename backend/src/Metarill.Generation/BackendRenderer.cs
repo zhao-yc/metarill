@@ -788,6 +788,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         }
         if (page.Source.IsDelete == 1)
         {
+            var deleteIdentity = DeletePageIdentity(model, table, page);
             result.AppendLine($$"""
     /// <summary>在事务处理零行失败后返回原删除结果。</summary>
     public async Task<bool> Delete{{suffix}}Async(long id, string? parentId, RuntimeActor actor, CancellationToken cancellationToken)
@@ -811,11 +812,12 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine("        var originalScopeValues = MutationScopeValues(entity);")
                 .AppendLine($"        var changeBefore = RecordChanges?.HasSubscribers<{table.EntityType}>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;")
                 .Append(CapturePreviousRelationKeys(model,table))
+                .Append(deleteIdentity.Capture)
                 .Append(TrustedSecurityServiceCompilation.RequirePrepared(model,table,"false","true")).AppendLine("        BeforeDelete(entity, actor);")
                 .AppendLine("        if (entity.Id != id) throw new InvalidOperationException(\"删除钩子不能修改当前记录的主键。\");")
                 .Append(BoundRelationValidationRenderer.Call(model, table, page, true, true))
                 .Append(BoundRelationValidationRenderer.Call(model, table, page, true, false))
-                .Append(KeepPageProject(table,page)).Append(WriteCall(page, "Delete", "originalScopeValues", "new HashSet<string>(StringComparer.Ordinal)" )).Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page,afterWrite:false));
+                .Append(KeepPageProject(table,page)).Append(deleteIdentity.Verify).Append(WriteCall(page, "Delete", "originalScopeValues", "new HashSet<string>(StringComparer.Ordinal)" )).Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page,afterWrite:false));
             if (table.Columns.Any(x => x.Source.ColumnName == "delete_no"))
                 result.AppendLine("        entity.DeleteNo = BusinessCalendar.Now;")
                     .AppendLine("        RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, [\"delete_no\"], cancellationToken), RecordMutationOperation.Delete);");
@@ -877,6 +879,26 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             result.AppendLine($"        if(entity.{column.Property}!={parent})throw new InvalidOperationException(\"不能修改页面归属字段。\");");
         }
         return result.ToString();
+    }
+
+    /// <summary>删除以已锁定的归属值为准，避免手写规则把不同父级或账号传给守卫和观察者。</summary>
+    private static (string Capture, string Verify) DeletePageIdentity(GenerationModel model, TableModel table, PageModel page)
+    {
+        var parents = page.Scopes.Where(scope => scope.Source == "parent" &&
+            !NonRedundantCrossParentCompilation.Managed(model, table, page, scope.Column));
+        var checks = parents.Select(scope => (scope.Column, Error: "InvalidOperationException(\"不能修改页面归属字段。\")"))
+            .Concat(AccountScopeFields(table, page).Select(scope =>
+                (scope.Column, Error: "UnauthorizedAccessException(\"记录不属于当前账号的数据范围。\")")))
+            .DistinctBy(scope => scope.Column.Source.Id);
+        var capture = new StringBuilder();
+        var verify = new StringBuilder();
+        foreach (var (column, error) in checks)
+        {
+            var original = "originalDelete" + column.Property;
+            capture.AppendLine($"        var {original} = entity.{column.Property};");
+            verify.AppendLine($"        if (entity.{column.Property} != {original}) throw new {error};");
+        }
+        return (capture.ToString(), verify.ToString());
     }
 
     /// <summary>只有真实物理文件列需要保留导入/复制的原授权动作。</summary>

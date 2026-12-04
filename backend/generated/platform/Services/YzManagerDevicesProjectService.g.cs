@@ -361,9 +361,11 @@ public partial class YzManagerDevicesProjectService
         var entity = await Scope6220608155484160(actor, parentId).Where(row => row.Id == id).ForUpdate().FirstAsync(cancellationToken) ?? throw new BusinessRuleException("数据不存在或无权限");
         var originalScopeValues = MutationScopeValues(entity);
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.YzManagerDevicesProject>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
+        var originalDeleteYzManagerDevicesId = entity.YzManagerDevicesId;
         BeforeDelete(entity, actor);
         if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
         if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
+        if (entity.YzManagerDevicesId != originalDeleteYzManagerDevicesId) throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("6220608155484160", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
