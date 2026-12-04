@@ -34,7 +34,7 @@ internal static partial class BackendRenderer
         AccountScopeFields(table, page).Where(scope => !scope.Column.IsId);
 
     /// <summary>页面条件在生成时已经验证物理列和变量；这里沿用字符串或整数的固定转换。</summary>
-    private static IEnumerable<(ColumnModel Column,string Value)> AccountScopeFields(TableModel table,PageModel page)
+    internal static IEnumerable<(ColumnModel Column,string Value)> AccountScopeFields(TableModel table,PageModel page)
     {
         if(!FixedPageConditionCompilation.HasAccountVariables(page))yield break;
         foreach(var term in page.Condition!.Syntax.Terms.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable)))

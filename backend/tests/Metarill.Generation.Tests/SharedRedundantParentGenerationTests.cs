@@ -262,6 +262,70 @@ public sealed class SharedRedundantParentGenerationTests
     }
 
 
+    /// <summary>冗余子页写后按实际归属核验，列表及写前定位保留页面筛选。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Redundant_parent_post_write_verifies_identity_without_the_list_filter(bool selectionPage)
+    {
+        const string ns="Example.R1ParentWriteReceipt";
+        var catalog=Catalog("shared_parent","int64","int64",false,selectionPage?1:0,selectionPage,files:true);
+        var page=catalog.ConfigPages.Single(item=>item.Id=="206");
+        page.IsSave=page.IsDelete=1;
+        if(selectionPage)page.Extra["type"]=JsonSerializer.SerializeToElement(2);
+        page.WhereSql+=" AND receipt_ready=1 AND store_id=@current_store_id";
+        catalog.ConfigColumns.AddRange([
+            new(){Id="9911",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="receipt_ready",LogicalType="bool"},
+            new(){Id="9912",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="store_id",LogicalType="int64"}]);
+        if(!catalog.ConfigColumns.Any(column=>column.ConfigTableId=="2"&&column.ColumnName=="delete_no"))
+            catalog.ConfigColumns.Add(new(){Id="9913",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+                ColumnName="delete_no",LogicalType="datetime"});
+        catalog.ConfigPageColumns.Add(new(){Id="2069911",ConfigPageId=page.Id,ConfigColumnId="9911",
+            YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-r1-parent-write-receipt");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output=Path.Combine(directory,"generated");
+            new CSharpGenerator().Generate(catalog,output,ns);
+            var code=await File.ReadAllTextAsync(Path.Combine(output,"Services/SharedParentSourceService.g.cs"));
+            Assert.Contains("VerifySharedR1Parent206Async(entity,actor,parentId,cancellationToken,afterWrite:true)",code);
+            Assert.Contains("VerifySharedR1Parent206Async(entity,actor,parentId,cancellationToken);",code);
+            Assert.Contains("afterWrite ? SharedR1PostWriteScope206(actor,parentId) : Scope206",code);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var session=new DatabaseSession(new(){ExpectedDatabase="offline",
+                ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused"});
+            var type=assembly.GetType(ns+".Generated.Services.SharedParentSourceService",true)!;
+            var mapper=Activator.CreateInstance(assembly.GetType(ns+".Generated.Mappers.SharedParentSourceMapper",true)!,[session]);
+            var constructorArgs=new object?[type.GetConstructors().Single().GetParameters().Length];
+            constructorArgs[0]=session;
+            constructorArgs[1]=mapper;
+            constructorArgs[2]=new SnowflakeIdGenerator(864);
+            constructorArgs[3]=Array.Empty<IRecordMutationObserver>();
+            var service=Activator.CreateInstance(type,constructorArgs)!;
+            var entity=assembly.GetType(ns+".Generated.Entities.SharedParentSource",true)!;
+            var sql=GetType().GetMethod(nameof(Sql),BindingFlags.Static|BindingFlags.NonPublic)!.MakeGenericMethod(entity);
+            var actor=new RuntimeActor(1,"测试账号",false,"12","5"){StoreId=9007199254740993L};
+            const string parentId="9007199254742000";
+            var normal=type.GetMethod("Scope206",BindingFlags.Instance|BindingFlags.NonPublic)!;
+            var receipt=type.GetMethod("SharedR1PostWriteScope206",BindingFlags.Instance|BindingFlags.NonPublic)!;
+            string Conditions(object query)
+            {
+                var statement=(string)sql.Invoke(null,[query])!;
+                return statement[statement.IndexOf("WHERE",StringComparison.OrdinalIgnoreCase)..];
+            }
+            var before=Conditions(normal.Invoke(service,[actor,parentId])!);
+            var after=Conditions(receipt.Invoke(service,[actor,parentId])!);
+            Assert.Contains("receipt_ready",before);
+            Assert.DoesNotContain("receipt_ready",after);
+            foreach(var field in new[]{"yz_project_id","owner_country_id","country_id","store_id","delete_no"})
+                Assert.Contains(field,after);
+            Assert.IsType<UnauthorizedAccessException>(Assert.Throws<TargetInvocationException>(()=>
+                receipt.Invoke(service,[actor with{StoreId=null},parentId])).InnerException);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
     /// <summary>整数候选、原 Excel 查找和回读从同一固定目标页取得冗余父范围。</summary>
     [Theory]
     [InlineData(false,false,"int32","List",false)]

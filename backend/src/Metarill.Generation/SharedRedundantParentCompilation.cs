@@ -212,26 +212,54 @@ internal static class SharedRedundantParentCompilation
         return $"        var targetParentId=SharedR1ParentKey{page.Source.Id}({argument});\n"+
             string.Join("\n",paths.Select(path=>$"        await {ReadPath(path,page,"true","targetParentId")};"));
     }
-    /// <summary>实际存储复核不把R1缓存父键改为R0推导值，钩子或DML逃逸必须回滚。</summary>
-    internal static string VerifyCall(GenerationModel model,TableModel table,PageModel page)=>Enabled(model,table,page)?$"        await VerifySharedR1Parent{page.Source.Id}Async(entity,actor,parentId,cancellationToken);\n":"";
+    /// <summary>实际存储复核沿用原父键，只有已写入的记录可以离开固定筛选。</summary>
+    internal static string VerifyCall(GenerationModel model,TableModel table,PageModel page,bool afterWrite=true)=>
+        Enabled(model,table,page)?$"        await VerifySharedR1Parent{page.Source.Id}Async(entity,actor,parentId,cancellationToken{(afterWrite&&HasLiteralFilters(page)?",afterWrite:true":"")});\n":"";
+
+    /// <summary>将可变化的筛选常量与真实账号归属区分开，只有前者可以在写后省略。</summary>
+    private static bool HasLiteralFilters(PageModel page)=>page.Condition?.Syntax.Terms.Any(term=>
+        term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable))==true;
     /// <summary>为已证明的R1跨表父页生成私有键解析及写后／删除前实际行复核。</summary>
     internal static string Service(GenerationModel model,TableModel table,PageModel page)
     {
         if(!Enabled(model,table,page))return "";Require(model,table,page);
         // 写前已按真实动作授权。写后以该事务的主键和项目／父键重新核验，避免要求额外详情权限。
         var exact=ExactDataManageCompilation.Declared(page);
-        var fields=FixedPageQueryCompilation.For(table,page).IdentityScopes.Where(scope=>exact||scope.Source=="parent").Select(scope=>scope.Column).DistinctBy(column=>column.Source.Id).ToArray();
+        var identity=FixedPageQueryCompilation.For(table,page);
+        var fields=identity.IdentityScopes.Where(scope=>exact||scope.Source=="parent").Select(scope=>scope.Column).DistinctBy(column=>column.Source.Id).ToArray();
         var storedQuery=exact?"query":$"Scope{page.Source.Id}(actor,parentId{(HasAccountPath(model,table,page)?",locking:true":"")})";
+        var postWriteScope=HasLiteralFilters(page);
+        if(postWriteScope)storedQuery=$"(afterWrite ? SharedR1PostWriteScope{page.Source.Id}(actor,parentId) : {storedQuery})";
         var result=new StringBuilder();
         var textParent=page.Scopes.Any(scope=>scope.Source=="parent"&&IsText(model,table,page,scope.Column));
         if(textParent)
             result.AppendLine("    /// <summary>保留当前页明确发布的文本业务父键。</summary>")
                 .AppendLine($"    private static string SharedR1ParentKey{page.Source.Id}(string? value)=>!string.IsNullOrWhiteSpace(value)?value:throw new ArgumentException(\"当前页面要求非空文本parentId。\");");
         else result.AppendLine("    /// <summary>父ID不接受前导零、符号或空白。</summary>").AppendLine($"    private static long SharedR1ParentKey{page.Source.Id}(string? value){{if(!long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||value!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return id;}}");
-        result.AppendLine("    /// <summary>按实际物理父及来源项目复核，目标父保持固定范围和当前锁读。</summary>").AppendLine($"    private async Task VerifySharedR1Parent{page.Source.Id}Async({table.EntityType} entity,RuntimeActor actor,string? parentId,CancellationToken cancellationToken)").AppendLine("    {").AppendLine($"        _=SharedR1ParentKey{page.Source.Id}(parentId);")
+        result.AppendLine("    /// <summary>按实际物理父及来源项目复核，目标父保持固定范围和当前锁读。</summary>").AppendLine($"    private async Task VerifySharedR1Parent{page.Source.Id}Async({table.EntityType} entity,RuntimeActor actor,string? parentId,CancellationToken cancellationToken{(postWriteScope?",bool afterWrite=false":"")})").AppendLine("    {").AppendLine($"        _=SharedR1ParentKey{page.Source.Id}(parentId);")
             .Append(exact?"        var query=mapper.Query();\n"+FixedPageConditionCompilation.Apply(page,"PageCondition"+page.Source.Id,"verify_parent"):"")
             .AppendLine($"        var stored=await {storedQuery}.Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(row=>new {table.EntityType}{{Id=row.Id,{string.Join(",",fields.Select(column=>column.Property+"=row."+column.Property))}}},cancellationToken);")
             .AppendLine($"        if(stored is null||{string.Join("||",fields.Select(column=>"stored."+column.Property+"!=entity."+column.Property))})throw new InvalidOperationException(\"共享R1实际父归属发生变化，未提交。\");")
-            .AppendLine($"        await ValidateParents{page.Source.Id}Async(parentId,actor,cancellationToken);").AppendLine("    }");return result.ToString();
+            .AppendLine($"        await ValidateParents{page.Source.Id}Async(parentId,actor,cancellationToken);").AppendLine("    }");
+        if(postWriteScope)
+        {
+            result.AppendLine("    /// <summary>写前已授权，当前读按真实账号、项目及原父键核验已保存记录。</summary>")
+                .AppendLine($"    private ISelect<{table.EntityType}> SharedR1PostWriteScope{page.Source.Id}(RuntimeActor actor,string? parentId)")
+                .AppendLine("    {")
+                .AppendLine("        ValidateActor(actor);")
+                .AppendLine("        var query = mapper.Query();")
+                .Append(BackendRenderer.PhysicalPageIdentity(model,table,page,identity));
+            // 构建表达式前先绑定真实账号，权限异常由原请求入口处理。
+            var accountIndex=0;
+            foreach(var (column,value) in BackendRenderer.AccountScopeFields(table,page))
+            {
+                var variable="accountScope"+accountIndex++;
+                result.AppendLine($"        var {variable} = {value};")
+                    .AppendLine($"        query = query.Where(entity => entity.{column.Property} == {variable});");
+            }
+            result.Append(ApplyAccountScope(model,table,page,"AccountParentScope"+page.Source.Id,"r1_write","true"))
+                .AppendLine("        return query;").AppendLine("    }");
+        }
+        return result.ToString();
     }
 }

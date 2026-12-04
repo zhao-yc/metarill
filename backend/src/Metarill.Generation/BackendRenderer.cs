@@ -489,6 +489,25 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             :physicalParent?$"await ValidateParents{suffix}Async({key}, actor, cancellationToken, locking:false);":"";
     }
 
+    /// <summary>标准查询与写后归属核验共用实际项目及父键约束。</summary>
+    internal static string PhysicalPageIdentity(GenerationModel model,TableModel table,PageModel page,
+        FixedPageQueryPlan fixedQuery,bool selectionRows=false)
+    {
+        var result=new StringBuilder();
+        var fixedTextParent=UsesFixedTextParent(model,table,page);
+        foreach(var (column,source) in fixedQuery.IdentityScopes)
+        {
+            if(source=="project")result.AppendLine($"        {(selectionRows?"if (!candidateRows) ":"")}query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "actor.ProjectId")});");
+            else if(SharedRedundantParentCompilation.IsText(model,table,page,column))
+                result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!,businessKey:true);");
+            else if(fixedTextParent&&column.Type=="string?")
+                result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!);");
+            else result.AppendLine("        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException(\"当前页面要求 parentId。\");")
+                .AppendLine($"        query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "parentId")});");
+        }
+        return result.ToString();
+    }
+
     private static string Query(GenerationModel model, TableModel table, PageModel page)
     {
         if(NonRedundantReadCompilation.Requires(model,table))return NonRedundantQuery(model,table,page);
@@ -508,18 +527,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             .AppendLine($"    /// <summary>固定页面范围先进入 SQL，再执行明细、数量或分页查询。</summary>")
             .AppendLine($"    private ISelect<{table.EntityType}> Scope{suffix}(RuntimeActor actor, string? parentId{ExactDataManageCompilation.Parameter(page,"detail")}{(accountParent?", bool locking=false":"")}{(selectionRows?", bool candidateRows=false":"")})").AppendLine("    {")
             .AppendLine("        ValidateActor(actor);").AppendLine("        var query = mapper.Query();");
-        var fixedTextParent=UsesFixedTextParent(model,table,page);
-        foreach (var (column, source) in fixedQuery.IdentityScopes)
-        {
-            if (source == "project") result.AppendLine($"        {(selectionRows?"if (!candidateRows) ":"")}query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "actor.ProjectId")});");
-            else if(SharedRedundantParentCompilation.IsText(model,table,page,column))
-                result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!,businessKey:true);");
-            else if(fixedTextParent&&column.Type=="string?")
-                result.AppendLine($"        query = global::Metarill.Data.Queries.NonRedundantReads.ApplyTextParent(query,session,{Literal(column.Source.ColumnName)},parentId!);");
-            else result.AppendLine("        if (string.IsNullOrWhiteSpace(parentId)) throw new ArgumentException(\"当前页面要求 parentId。\");")
-                .AppendLine($"        query = query.Where(entity => entity.{column.Property} == {ScopeValue(column, "parentId")});");
-        }
-        result.Append(FixedPageConditionCompilation.Apply(page,"PageCondition"+suffix,"page_"+suffix))
+        result.Append(PhysicalPageIdentity(model,table,page,fixedQuery,selectionRows))
+            .Append(FixedPageConditionCompilation.Apply(page,"PageCondition"+suffix,"page_"+suffix))
             .Append(SharedRedundantParentCompilation.ApplyAccountScope(model,table,page,"AccountParentScope"+suffix,"r1_page","locking"))
             .Append(ExactDataManageCompilation.Query(model,table,page));
         if (ManagerCredentialCompilation.Unsupported(table,page)) result.AppendLine("        ManagerCredentialValue.RequirePublishedPage(false);");
@@ -799,7 +808,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine("        if (entity.Id != id) throw new InvalidOperationException(\"删除钩子不能修改当前记录的主键。\");")
                 .Append(BoundRelationValidationRenderer.Call(model, table, page, true, true))
                 .Append(BoundRelationValidationRenderer.Call(model, table, page, true, false))
-                .Append(KeepManagedGlobalProject(table)).Append(WriteCall(page, "Delete", "originalScopeValues", "new HashSet<string>(StringComparer.Ordinal)" )).Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page));
+                .Append(KeepManagedGlobalProject(table)).Append(WriteCall(page, "Delete", "originalScopeValues", "new HashSet<string>(StringComparer.Ordinal)" )).Append(NonRedundantCrossParentCompilation.VerifyCall(model,table,page)).Append(SharedRedundantParentCompilation.VerifyCall(model,table,page,afterWrite:false));
             if (table.Columns.Any(x => x.Source.ColumnName == "delete_no"))
                 result.AppendLine("        entity.DeleteNo = BusinessCalendar.Now;")
                     .AppendLine("        RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, [\"delete_no\"], cancellationToken), RecordMutationOperation.Delete);");
