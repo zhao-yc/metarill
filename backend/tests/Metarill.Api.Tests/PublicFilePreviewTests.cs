@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using Metarill.Api.Controllers;
 using Metarill.Runtime.Files;
 using Microsoft.AspNetCore.Builder;
@@ -13,6 +14,7 @@ namespace Metarill.Api.Tests;
 public sealed class PublicFilePreviewTests
 {
     private static readonly byte[] Content = "文件预览测试"u8.ToArray();
+    private static readonly string Digest = Convert.ToHexStringLower(SHA256.HashData(Content));
     private const string Url = "/api/admin/sys/file-library/public-content/17?projectId=19";
 
     /// <summary>执行原公开内容动作和实际 MVC 文件结果，核对浏览器预览、原文件名及字节范围。</summary>
@@ -36,6 +38,7 @@ public sealed class PublicFilePreviewTests
         app.MapControllers();
         await app.StartAsync();
         using var client = app.GetTestClient();
+        var tag = new EntityTagHeaderValue($"\"{Digest}\"");
 
         foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
         {
@@ -47,17 +50,29 @@ public sealed class PublicFilePreviewTests
             Assert.Equal("原附件名称", response.Content.Headers.ContentDisposition?.FileNameStar);
             Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
             Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Equal(tag, response.Headers.ETag);
             Assert.Equal(Content.Length, response.Content.Headers.ContentLength);
             Assert.Equal(method == HttpMethod.Head ? [] : Content, await response.Content.ReadAsByteArrayAsync());
         }
 
         using var range = new HttpRequestMessage(HttpMethod.Get, Url);
         range.Headers.Range = new RangeHeaderValue(1, 3);
+        range.Headers.IfRange = new RangeConditionHeaderValue(tag);
         using var partial = await client.SendAsync(range);
         Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
         Assert.Equal(new ContentRangeHeaderValue(1, 3, Content.Length), partial.Content.Headers.ContentRange);
         Assert.Equal(inline ? "inline" : "attachment", partial.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Equal(tag, partial.Headers.ETag);
         Assert.Equal(Content[1..4], await partial.Content.ReadAsByteArrayAsync());
+
+        using var stale = new HttpRequestMessage(HttpMethod.Get, Url);
+        stale.Headers.Range = new RangeHeaderValue(1, 3);
+        stale.Headers.IfRange = new RangeConditionHeaderValue(new EntityTagHeaderValue("\"previous-file\""));
+        using var whole = await client.SendAsync(stale);
+        Assert.Equal(HttpStatusCode.OK, whole.StatusCode);
+        Assert.Null(whole.Content.Headers.ContentRange);
+        Assert.Equal(tag, whole.Headers.ETag);
+        Assert.Equal(Content, await whole.Content.ReadAsByteArrayAsync());
     }
 
     /// <summary>仅替代存储读取，公开动作仍须把实际文件和项目交给解析器。</summary>
@@ -69,7 +84,7 @@ public sealed class PublicFilePreviewTests
         {
             Assert.Equal(17, id);
             Assert.Equal("19", projectId);
-            return Task.FromResult(new FileContentHandle(new MemoryStream(Content), contentType, "原附件名称", Content.Length, ""));
+            return Task.FromResult(new FileContentHandle(new MemoryStream(Content), contentType, "原附件名称", Content.Length, Digest.ToUpperInvariant()));
         }
     }
 }

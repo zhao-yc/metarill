@@ -119,7 +119,8 @@ public static partial class FileValidation
     internal static string? RequestDigest(string? digest) =>
         TryNormalizeDigest(digest, out var normalized) ? normalized : throw new BusinessRuleException("SHA-256 摘要格式无效。");
 
-    private static bool TryNormalizeDigest(string? digest, out string? normalized)
+    /// <summary>上传摘要与 HTTP 内容标识共用 SHA-256 格式，空值表示没有已登记的摘要。</summary>
+    internal static bool TryNormalizeDigest(string? digest, out string? normalized)
     {
         normalized = null;
         if (string.IsNullOrWhiteSpace(digest)) return true;

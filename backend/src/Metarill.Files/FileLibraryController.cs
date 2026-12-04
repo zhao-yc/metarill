@@ -61,7 +61,7 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
         await Files.SynchronizeReferencesAsync(request, token);
         return R<string>.Success("引用同步成功");
     }
-    /// <summary>公开和私有流分开核验，Range/HEAD 由框架处理，响应禁止 MIME 嗅探与共享缓存。</summary>
+    /// <summary>公开和私有流分开核验，范围和条件请求交给框架，响应禁止 MIME 嗅探与共享缓存。</summary>
     [HttpGet("protected-content/{id:long}"),HttpHead("protected-content/{id:long}")]
     public Task<IActionResult> ProtectedContent(long id,CancellationToken token)=>Content(id,false,token);
     [HttpGet("public-content/{id:long}"),HttpHead("public-content/{id:long}")]
@@ -73,15 +73,19 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
             :await Files.OpenContentAsync(id,cancellationToken:token);
         Response.Headers["X-Content-Type-Options"]="nosniff";
         Response.Headers.CacheControl="private, no-store";
-        if (isPublic && CanPreviewInline(handle.ContentType))
+        var inline = isPublic && CanPreviewInline(handle.ContentType);
+        if (inline)
         {
             // 原文件控件直接打开公开媒体地址，保留文件名并允许浏览器预览。
             var disposition = new ContentDispositionHeaderValue("inline");
             disposition.SetHttpFileName(handle.Name);
             Response.Headers.ContentDisposition = disposition.ToString();
-            return File(handle.Stream,handle.ContentType,enableRangeProcessing:true);
         }
-        return File(handle.Stream,handle.ContentType,handle.Name,enableRangeProcessing:true);
+        var response = File(handle.Stream, handle.ContentType, inline ? null : handle.Name, enableRangeProcessing: true);
+        // 同一个不可变对象改名或移动后仍可续传。历史记录缺少有效摘要时不生成内容标识。
+        if (FileValidation.TryNormalizeDigest(handle.Sha256, out var digest) && digest is not null)
+            response.EntityTag = new EntityTagHeaderValue($"\"{digest}\"");
+        return response;
     }
 
     /// <summary>仅允许已知的浏览器预览类型内联，HTML、SVG 和其余对象继续下载。</summary>
