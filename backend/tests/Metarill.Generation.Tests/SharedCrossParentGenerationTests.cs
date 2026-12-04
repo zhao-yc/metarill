@@ -68,6 +68,28 @@ public sealed class SharedCrossParentGenerationTests
         Assert.Contains(":parent_page_sn='page_sn'", parent.Content);
     }
 
+    /// <summary>旧关联页明确指向其它表时，父列沿用旧命名也不能通过验证。</summary>
+    [Fact]
+    public void Embedded_child_cannot_use_the_column_name_over_a_published_parent()
+    {
+        var catalog = Catalog("shared_parent", "int64", "int64");
+        var foreign = catalog.ConfigColumns.Single(column => column.Id == "91");
+        foreign.ColumnName = "shared_parent_country_id";
+        foreign.LinkConfigTableId = "";
+        foreign.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("401");
+        foreign.ControlDetail = """{"nameField":"name"}""";
+        var page = catalog.ConfigPages.Single(item => item.Id == "206");
+        page.WhereSql = page.WhereSql.Replace("owner_country_id", foreign.ColumnName, StringComparison.Ordinal);
+        catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "9011", parentConfigPageId = "301", childConfigPageId = page.Id, yzProjectId = catalog.YzProjectId
+        }));
+
+        var model = GenerationModel.Create(catalog, "Example.SharedParentEmbeddedConflict");
+        var error = Assert.Throws<InvalidOperationException>(() => ChildrenCompilation.Compile(model));
+        Assert.Contains("父范围与父表不匹配", error.Message);
+    }
+
     /// <summary>原页面元数据只增加父条件，普通物理外键可与共享逻辑祖先共同约束。</summary>
     internal static MetadataCatalog Catalog(string prefix,string type,string parent,bool shorter=false,bool derived=false)
     {

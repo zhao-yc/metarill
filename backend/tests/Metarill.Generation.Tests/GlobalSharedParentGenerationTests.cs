@@ -122,6 +122,19 @@ public sealed class GlobalSharedParentGenerationTests
             recordPage.Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement("countryId > 0");
             recordPage.Extra["isUpdate"] = JsonSerializer.SerializeToElement(1);
         }
+        var embeddedChild = legacyParentPage.Length > 0 && !selectionPage;
+        var childOpenType = legacyParentPage == "linked" ? 1 : 2;
+        if (embeddedChild)
+        {
+            // 两种旧关联声明都通过同一个父详情传递实际父主键。
+            var parent = catalog.ConfigPages.Single(item => item.Id == "301");
+            parent.IsSave = 1;
+            catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new
+            {
+                id = "9011", parentConfigPageId = parent.Id, childConfigPageId = "206",
+                childPageOpenType = childOpenType, yzProjectId = catalog.YzProjectId
+            }));
+        }
         if (selectionPage)
         {
             var selection = catalog.ConfigPages.Single(item => item.Id == "206");
@@ -278,6 +291,16 @@ public sealed class GlobalSharedParentGenerationTests
             var package = new ApplicationPackager().Create(catalog, Path.Combine(directory, "app"), projectNamespace,
                 NonRedundantApplicationFixture.Root());
             Assert.True(package.FrontendIncluded);
+            if (embeddedChild)
+            {
+                var detail = await File.ReadAllTextAsync(Path.Combine(directory, "app/frontend/pages/yzp/shared_parent_country-detail-301.vue"));
+                Assert.Contains("shared_parent_source-list-206.vue", detail);
+                Assert.Contains("ref='ChildList9011'", detail);
+                Assert.Contains(":parent_id='id'", detail);
+                Assert.Contains(":parentReadOnlyCondition='readOnlyCondition'", detail);
+                Assert.Contains(":parent_page_sn='page_sn'", detail);
+                Assert.Contains($":child_page_open_type='{childOpenType}'", detail);
+            }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
