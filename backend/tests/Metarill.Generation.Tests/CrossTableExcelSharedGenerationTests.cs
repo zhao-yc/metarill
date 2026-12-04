@@ -2102,7 +2102,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
         else if(matches.Length!=1)
         {
             Assert.True(sourceCondition&&type.Name==sourceEntity,"来源复合条件只在明确模型生效。");
-            Assert.Equal(new[]{"amount","code","status"},fields);
+            Assert.Contains(new[]{new[]{"amount","code","status"},new[]{"status","store_id"}},allowed=>fields.SequenceEqual(allowed));
         }
         else Assert.Equal("status",fields[0]);
         var tests=new List<Func<object,bool>>();

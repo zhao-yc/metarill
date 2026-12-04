@@ -33,6 +33,20 @@ internal static partial class BackendRenderer
     internal static IEnumerable<(ColumnModel Column, string Value)> CreateAccountScopeFields(TableModel table, PageModel page) =>
         AccountScopeFields(table, page).Where(scope => !scope.Column.IsId);
 
+    /// <summary>写后重新读取实际行时，继续使用认证账号限定物理归属。</summary>
+    internal static string ApplyAccountIdentity(TableModel table, PageModel page, string indent = "        ")
+    {
+        var result = new StringBuilder();
+        var accountIndex = 0;
+        foreach (var (column, value) in AccountScopeFields(table, page))
+        {
+            var variable = "accountScope" + accountIndex++;
+            result.AppendLine($"{indent}var {variable} = {value};");
+            result.AppendLine($"{indent}query = query.Where(entity => entity.{column.Property} == {variable});");
+        }
+        return result.ToString();
+    }
+
     /// <summary>页面条件在生成时已经验证物理列和变量；这里沿用字符串或整数的固定转换。</summary>
     internal static IEnumerable<(ColumnModel Column,string Value)> AccountScopeFields(TableModel table,PageModel page)
     {

@@ -189,6 +189,9 @@ internal static class FixedPageConditionCompilation
     /// <summary>只有声明账号变量的页面生成请求绑定，普通静态计划维持原调用。</summary>
     internal static string Bound(PageModel page,string name)=>page.Condition is null?"null":HasAccountVariables(page)?name+".BindAccount(actor)":name;
     internal static bool HasAccountVariables(PageModel page)=>page.Condition?.Syntax.Variables.Count>0;
+    /// <summary>无变量的固定筛选可以在写后核验时省略，账号变量单独绑定。</summary>
+    internal static bool HasLiteralFilters(PageModel page)=>page.Condition?.Syntax.Terms.Any(term=>
+        term.Values.All(value=>value.Kind!=FixedConditionValueKind.Variable))==true;
     /// <summary>统一拒绝未接线定义，不回退为忽略条件的宽查询。</summary>
     private static InvalidOperationException Rejected()=>new("页面条件包含未接线字段、变量或操作。");
 }

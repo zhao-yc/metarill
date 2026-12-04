@@ -1,5 +1,7 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Metarill.Core.Cascades;
 using Metarill.Core.Contracts;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
@@ -23,6 +25,87 @@ public sealed class SharedCrossTableSparseGenerationTests
     {
         var c=Catalog("string","int64",shorter,derived);var root=NonRedundantApplicationFixture.Root();var boundary=Path.Combine(Path.GetTempPath(),"metarill-shared-sparse-full");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));var output=Path.Combine(directory,"app");
         try{new ApplicationPackager().Create(c,output,"Example.SharedSparseFull",root);var hand=Path.Combine(output,"backend/generated/Services/SharedCrossSourceService.cs");await File.AppendAllTextAsync(hand,"\n// 共享R0完整包手写扩展。\n");var saved=await File.ReadAllBytesAsync(hand);var candidate=Path.Combine(directory,"candidate");new ApplicationPackager().Create(c,candidate,"Example.SharedSparseFull",root);var updater=new LocalGenerationUpdater();var actions=new[]{"generate-project-config","sync-runtime","generate-all-page"};var plan=updater.Preview(output,candidate,actions);Assert.True(plan.CanApply);updater.Apply(plan,plan.PlanSha256);Assert.Equal(saved,await File.ReadAllBytesAsync(hand));Assert.Equal("unchanged",updater.Apply(updater.Preview(output,candidate,actions),updater.Preview(output,candidate,actions).PlanSha256).Status);foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(output,operation);Assert.Equal(File.ReadAllBytes(Path.Combine(root,"frontend/metarill_uni_admin/components/yzp-cascade-tree/yzp-cascade-tree.vue")),File.ReadAllBytes(Path.Combine(output,"frontend/components/yzp-cascade-tree/yzp-cascade-tree.vue")));var probe=NonRedundantApplicationFixture.Start("node",output);probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"SharedCrossTableVueProbe.mjs"));probe.ArgumentList.Add(Path.Combine(output,"frontend"));probe.ArgumentList.Add(shorter.ToString().ToLowerInvariant());await NonRedundantApplicationFixture.RunAsync(probe);}finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>实际锁读已离开固定筛选的写入行，项目、账号、物理父级和软删除仍须匹配。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Shared_sparse_post_write_allows_leaving_a_literal_filter(bool selectionPage)
+    {
+        const string ns = "Example.SharedSparseReceipt";
+        var catalog = Catalog("int64", "int64", prefix: "shared_receipt");
+        var page = catalog.ConfigPages.Single(item => item.Id == "201");
+        if (selectionPage) page.Extra["type"] = JsonSerializer.SerializeToElement(2);
+        page.WhereSql += " AND office_id=@parentId AND status=1 AND store_id=@current_store_id";
+        catalog.ConfigColumns.AddRange([
+            new(){Id="9001",ConfigTableId="2",ColumnName="office_id",LogicalType="int64",LinkConfigTableId="3",YzProjectId=catalog.YzProjectId},
+            new(){Id="9002",ConfigTableId="2",ColumnName="status",LogicalType="int32",YzProjectId=catalog.YzProjectId},
+            new(){Id="9003",ConfigTableId="2",ColumnName="store_id",LogicalType="int64",YzProjectId=catalog.YzProjectId}
+        ]);
+        catalog.ConfigPageColumns.Add(new(){Id="2019002",ConfigPageId=page.Id,ConfigColumnId="9002",
+            YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-shared-sparse-receipt");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, generated, ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var actor = new RuntimeActor(901, "共享级联保存", false, catalog.YzProjectId, "5") { StoreId = 27L };
+            var row = new Dictionary<string,object?> {
+                ["Id"]=51L,["YzProjectId"]=long.Parse(catalog.YzProjectId),["OfficeId"]=17L,["StoreId"]=27L,["Status"]=2
+            };
+            await Verify(new(row),checkWriteEntry:true);
+
+            foreach (var (field, wrongValue) in new (string,object)[] {
+                ("Id", 52L), ("YzProjectId", 15L), ("OfficeId", 18L), ("StoreId", 28L),
+                ("DeleteNo", new DateTime(2026,12,4))
+            })
+            {
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Verify(new(row) { [field] = wrongValue }));
+                Assert.Contains("共享R0存储后的真实作用域不一致", error.Message);
+            }
+            var storageError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Verify(new(row) { ["WarehouseId"] = 42L }));
+            Assert.Contains("共享稀疏ID在存储后发生变化",storageError.Message);
+
+            async Task Verify(Dictionary<string,object?> stored,bool checkWriteEntry=false)
+            {
+                using var transport = new SharedExcelReadTransport(assembly, ns, "SharedReceiptSource",
+                    sourceCondition:true,actor:actor,authorization:new ReplacementAuthorization(actor),mysqlDialect:true);
+                transport.Add("SharedReceiptSource", stored);
+                if(checkWriteEntry)
+                {
+                    transport.Add("SharedReceiptCountry",new Dictionary<string,object?> {
+                        ["Id"]=17L,["Name"]="父记录",["YzProjectId"]=row["YzProjectId"],["Status"]=1
+                    });
+                    var denied=await Assert.ThrowsAsync<BusinessRuleException>(() =>
+                        transport.Update("""{"id":"51","status":3}""","17"));
+                    Assert.Equal("数据不存在或无权限",denied.Message);
+                }
+                var type = assembly.GetType(ns + ".Generated.Entities.SharedReceiptSource", true)!;
+                var entity = Activator.CreateInstance(type)!;
+                foreach (var (field, value) in row) type.GetProperty(field)!.SetValue(entity, value);
+                var service = transport.GeneratedService;
+                var serviceType = service.GetType();
+                const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+                var states = (IReadOnlyDictionary<string,SharedCrossTableSparseMutation>)serviceType
+                    .GetMethod("CreateSharedCrossMutations201",BindingFlags.Static | BindingFlags.NonPublic)!
+                    .Invoke(null,[entity])!;
+                var state = states["25"];
+                await transport.Session.InTransactionAsync(async () =>
+                {
+                    await (Task)serviceType.GetMethod("NormalizeSharedCross201_25Async",privateInstance)!
+                        .Invoke(service,[entity,actor,new HashSet<string>{"status"},false,state,CancellationToken.None,false])!;
+                    await (Task)serviceType.GetMethod("VerifySharedCross201_25Async",privateInstance)!
+                        .Invoke(service,[entity,actor,"17",state,CancellationToken.None])!;
+                    return true;
+                });
+                Assert.Contains("lock:SharedReceiptSource",transport.Reads);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
     }
     /// <summary>原更新入口整组换掉已失效的旧末端，仍核对本次新路径、权限和实际打包值。</summary>
     [Theory]
