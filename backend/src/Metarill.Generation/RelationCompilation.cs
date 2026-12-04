@@ -134,7 +134,8 @@ internal static class RelationCompilation
                 throw new InvalidOperationException("功能表没有可读取的候选记录：" + target.Source.TableName);
             if (!target.IsGlobal && !target.Columns.Any(column => column.Source.ColumnName == "yz_project_id"))
                 throw new InvalidOperationException("关联目标未声明项目归属或明确的全局范围：" + target.Source.TableName);
-            var name = selection?.Name ?? target.Columns.SingleOrDefault(c => c.Source.ColumnName == Mapped("nameField", "name"));
+            var displayField = SelectionControlDetail.NormalizeNameField(Mapped("nameField", "name"));
+            var name = selection?.Name ?? target.Columns.SingleOrDefault(c => c.Source.ColumnName == displayField);
             if (name is null) continue;
             var typedName = DerivedRelationNamesCompilation.IsTypedName(model, owner, target, name);
             // 原整数下拉可展示真实主键。显示、候选和写入都沿外键已声明的实体及实际发布页。
@@ -446,7 +447,7 @@ internal static class RelationCompilation
             item.ConfigColumnId == source.Source.Id);
         var selected = Text(Definition(field?.Extra.GetValueOrDefault("controlDetail").ToString() ?? ""), "nameField");
         if (string.IsNullOrWhiteSpace(selected)) selected = Text(Definition(source.Source.ControlDetail), "nameField");
-        return selected == "id";
+        return SelectionControlDetail.NormalizeNameField(selected) == "id";
     }
 
     /// <summary>同一业务父表允许中间页从级联取得父键，目标页使用该表的真实物理外键。</summary>

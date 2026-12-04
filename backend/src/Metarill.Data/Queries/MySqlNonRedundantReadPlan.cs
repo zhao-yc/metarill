@@ -942,7 +942,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 // 多值显示先识别明确的_ids关系，聚合留在相关子查询内，不扩张根结果的基数。
                 foreach(var multi in columns[table.Id].Values.Where(item=>item.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"&&item.ColumnName.EndsWith("_ids",StringComparison.Ordinal)))
                 {
-                    var display=Value(Definition(multi),"nameField");if(display.Length==0)display="name";
+                    var display=SelectionControlDetail.NormalizeNameField(Value(Definition(multi),"nameField"));if(display.Length==0)display="name";
                     var auxiliary=multi.ColumnName[..^4]+"_"+(display.EndsWith('s')?display:display+"s");
                     if(display=="id"||!name.Equals(auxiliary,StringComparison.OrdinalIgnoreCase))continue;
                     if(matching)throw new NotSupportedException("精确管理匹配不能使用多值派生名称。");
@@ -1222,7 +1222,7 @@ public static partial class MySqlNonRedundantReadCompiler
             {
                 var stem = foreign.ColumnName[..^3];
                 if (foreign.Id != pathForeign?.Id && !column.ColumnName.StartsWith(stem + "_", StringComparison.Ordinal)) continue;
-                var display = Value(Definition(foreign), "nameField");
+                var display = SelectionControlDetail.NormalizeNameField(Value(Definition(foreign), "nameField"));
                 if (display.Length == 0) display = "name";
                 if (display == "id" || !columns[root.Id].TryGetValue(stem + "_" + display, out var cache) ||
                     foreign.Id != pathForeign?.Id && cache.Id != column.Id) continue;

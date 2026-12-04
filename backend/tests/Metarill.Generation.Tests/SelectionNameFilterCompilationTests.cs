@@ -1459,16 +1459,18 @@ public sealed class SelectionNameFilterCompilationTests
 
     /// <summary>原下拉显示 ID 时文本框使用物理源键，保留超过 JS 精确范围的主键。</summary>
     [Theory]
-    [InlineData("stored", false)]
-    [InlineData("automatic", true)]
-    public async Task List_id_overlay_keeps_exact_source_filter_and_original_text_input(string storage, bool pageOverride)
+    [InlineData("stored", false, "id")]
+    [InlineData("automatic", true, "id")]
+    [InlineData("stored", false, "ID")]
+    [InlineData("automatic", true, " Id ")]
+    public async Task List_id_overlay_keeps_exact_source_filter_and_original_text_input(string storage, bool pageOverride, string display)
     {
         var catalog = ListNameOverlayCatalog(storage);
         if (pageOverride)
             catalog.ConfigPageColumns.Single(item => item.ConfigColumnId == "21").Extra["controlDetail"] =
-                JsonSerializer.SerializeToElement("""{"nameField":"id"}""");
+                JsonSerializer.SerializeToElement(new { nameField = display });
         else
-            catalog.ConfigColumns.Single(item => item.Id == "21").ControlDetail = """{"tableId":"2","nameField":"id"}""";
+            catalog.ConfigColumns.Single(item => item.Id == "21").ControlDetail = JsonSerializer.Serialize(new { tableId = "2", nameField = display });
         const string ns = "Example.ListIdOverlay";
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(item => item.Source.Id == "1");

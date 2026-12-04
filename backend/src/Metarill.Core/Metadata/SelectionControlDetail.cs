@@ -16,6 +16,10 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
         _ => null
     };
 
+    /// <summary>沿用原 Java 的仅主键显示判定，普通字段名仍按原值解析。</summary>
+    public static string NormalizeNameField(string name) =>
+        JavaWhitespace.TrimToEmpty(name).Equals("id", StringComparison.OrdinalIgnoreCase) ? "id" : name;
+
     /// <summary>自动显示属性沿用表级名称。页面简称覆盖取值，同一属性仍使用原名称。</summary>
     public static string DeclaredNameField(string detail)
     {
@@ -26,7 +30,7 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
             if (document.RootElement.ValueKind == JsonValueKind.Object &&
                 document.RootElement.TryGetProperty("nameField", out var field) &&
                 field.ValueKind == JsonValueKind.String && field.GetString() is { } name && !JavaWhitespace.IsBlank(name))
-                return name;
+                return NormalizeNameField(name);
         }
         catch (JsonException) { /* 实际控件验证负责提示不合法的定义。 */ }
         return "name";
@@ -53,7 +57,7 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
             return JavaWhitespace.IsBlank(value) ? fallback : value;
         }
 
-        return new(Value("pageId", linkedPageId), Value("nameField", "name"), Value("buttonText", "选择"),
+        return new(Value("pageId", linkedPageId), NormalizeNameField(Value("nameField", "name")), Value("buttonText", "选择"),
             Value("whereSql"), Value("orderBy")) { TableId = Value("tableId"), Table = Value("table") };
     }
 

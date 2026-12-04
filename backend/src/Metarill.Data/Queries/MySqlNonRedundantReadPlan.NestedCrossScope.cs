@@ -1607,7 +1607,7 @@ public static partial class MySqlNonRedundantReadCompiler
             foreach(var foreign in columns[table.Id].Values.Where(MetadataStoragePolicy.IsRelationColumn))
             {
                 if(!foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal))continue;
-                var display=Value(Definition(foreign),"nameField");
+                var display=SelectionControlDetail.NormalizeNameField(Value(Definition(foreign),"nameField"));
                 if(display.Length==0)display="name";
                 if(display=="id"||!name.Equals(foreign.ColumnName[..^3]+"_"+display,StringComparison.OrdinalIgnoreCase))
                     continue;

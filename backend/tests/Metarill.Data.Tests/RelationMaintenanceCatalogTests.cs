@@ -30,6 +30,10 @@ public sealed class RelationMaintenanceCatalogTests
     [InlineData(1, "title", "maintenance_target", "company_title", false, false)]
     [InlineData(0, "title", "maintenance_company", "title", false, false)]
     [InlineData(1, "id", null, null, false, false)]
+    [InlineData(1, "ID", null, null, true, false)]
+    [InlineData(1, " Id ", null, null, true, false)]
+    [InlineData(1, "ID", null, null, false, false)]
+    [InlineData(0, " Id ", null, null, false, false)]
     [InlineData(1, "title", "maintenance_target", "company_title", false, true)]
     public void Joined_id_companion_uses_the_target_columns_own_display(int targetStorage, string display,
         string? labelTable, string? labelColumn, bool explicitCompanion, bool nested)

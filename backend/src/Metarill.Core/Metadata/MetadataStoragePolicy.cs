@@ -117,7 +117,7 @@ public static class MetadataStoragePolicy
         var name=column.ControlKind=="MultiCheckBoxDatabase"&&column.ColumnName.EndsWith("_ids",StringComparison.Ordinal)
             ?DatabaseCheckboxDefinition.Parse(column.ControlDetail).NameField:"name";
         if(column.ControlKind is "List" or "SelectPage" or "MultiSelectPage"){var declared=Value(Definition(column),"nameField");if(!JavaWhitespace.IsBlank(declared))name=declared;}
-        if(name=="id")return "";MetadataValidation.RequireIdentifier(name);
+        if(SelectionControlDetail.NormalizeNameField(name)=="id")return "";MetadataValidation.RequireIdentifier(name);
         if(column.ColumnName.EndsWith("_id",StringComparison.Ordinal))return column.ColumnName[..^3]+"_"+name;
         if(column.ColumnName.EndsWith("_ids",StringComparison.Ordinal))return column.ColumnName[..^4]+"_"+(name.EndsWith('s')?name:name+"s");return "";
     }

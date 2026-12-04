@@ -85,7 +85,8 @@ public static class MultiNameStorageColumns
             if(root.EnumerateObject().Any(field=>field.Name.Equals("nameField",StringComparison.OrdinalIgnoreCase)&&field.Name!="nameField"))return null;
             if(!root.TryGetProperty("nameField",out var value)||value.ValueKind==JsonValueKind.Null)return "name";
             if(value.ValueKind!=JsonValueKind.String)return null;
-            var label=JavaWhitespace.IsBlank(value.GetString())?"name":value.GetString()!;MetadataValidation.RequireIdentifier(label);return label;
+            var label=JavaWhitespace.IsBlank(value.GetString())?"name":SelectionControlDetail.NormalizeNameField(value.GetString()!);
+            MetadataValidation.RequireIdentifier(label);return label;
         }
         catch(Exception error)when(error is JsonException or InvalidOperationException or ArgumentException or NotSupportedException){return null;}
     }
