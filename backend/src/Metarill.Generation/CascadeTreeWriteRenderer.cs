@@ -82,7 +82,9 @@ internal static class CascadeTreeWriteRenderer
         return $$"""
         if ({{(creating ? "true" : Changed(plan))}})
         {
-            var storedTree = await session.Select<{{table.EntityType}}>().Where(row => row.Id == entity.Id).ForUpdate()
+            // 来源锁读保留账号归属和软删除约束，允许新值退出列表筛选。
+            var query = mapper.Query();
+{{BackendRenderer.ApplyAccountIdentity(table, page, "            ")}}            var storedTree = await query.Where(row => row.Id == entity.Id).ForUpdate()
                 .FirstAsync(row => new {{table.EntityType}} { {{projection}} }, cancellationToken);
             if (storedTree is null{{scopeMismatch}})throw new InvalidOperationException("自树来源记录在存储后不存在或归属已变化，未提交。");
             if (storedTree.{{leaf.Property}} != entity.{{leaf.Property}})throw new InvalidOperationException("自树关联节点在存储后发生变化，未提交。");

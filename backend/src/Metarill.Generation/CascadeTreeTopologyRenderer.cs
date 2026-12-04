@@ -58,7 +58,9 @@ internal static class CascadeTreeTopologyRenderer
                 return $$"""
         if({{trigger}})
         {
-            var directTree=await CascadeScope{{suffix}}(actor,false,false,true).Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(row=>new {{table.EntityType}}{{{projection}}},cancellationToken);
+            // 仅本次写入行绑定来源账号，后代拓扑仍按项目完整检查。
+            var query = CascadeScope{{suffix}}(actor,false,false,true);
+{{BackendRenderer.ApplyAccountIdentity(table, page, "            ")}}            var directTree=await query.Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(row=>new {{table.EntityType}}{{{projection}}},cancellationToken);
             if(directTree is null)throw new InvalidOperationException("自树节点在存储后不存在或归属已变化，未提交。");
             if(({{verifyParent}})&&directTree.{{parent}}!=entity.{{parent}})throw new InvalidOperationException("自树父节点在存储后发生变化，未提交。");
 {{verifyName}}{{verifyKey}}            _ = await CascadeTopology{{suffix}}(actor).FilterIdsAsync({{topologyKey}},false,cancellationToken);

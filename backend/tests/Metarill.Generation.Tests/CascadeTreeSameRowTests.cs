@@ -316,6 +316,88 @@ public sealed class CascadeTreeSameRowTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>直接父与书签核对来源账号和有效状态，整棵物理树继续检查其他账号的后代。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Same_tree_source_keeps_account_scope_without_filtering_topology(int storage)
+    {
+        const string ns = "Example.SameTreeStoredScope";
+        const string entity = "SameTreeScopeNode";
+        const string direct = "VerifyDirectTreeForTestAsync";
+        const string bookmark = "ValidateStoredCascade201_6Async";
+        const long storeId = 9007199254740995L;
+        var catalog = RedundantMultiNameCacheTests.Published(Catalog("same_tree_scope", "int64", "int64"));
+        catalog.ConfigTables.Single().IsRongyu = storage;
+        var parent = catalog.ConfigColumns.Single(column => column.Id == "5");
+        parent.ControlKind = "CascadeTree";
+        parent.ControlDetail = catalog.ConfigColumns.Single(column => column.Id == "6").ControlDetail;
+        catalog.ConfigColumns.Add(new() { Id = "9201", ConfigTableId = "1", ColumnName = "store_id",
+            LogicalType = "int64", YzProjectId = catalog.YzProjectId });
+        catalog.ConfigPages.Single(page => page.Id == "201").WhereSql += " AND status=1 AND store_id=@current_store_id";
+        var parentPage = catalog.ConfigPages.Single(page => page.Id == "202");
+        parentPage.WhereSql += " AND store_id=@current_store_id";
+        var model = GenerationModel.Create(catalog, ns);
+        var table = Assert.Single(model.Tables);
+        var sourcePage = table.Pages.Single(candidate => candidate.Source.Id == parentPage.Id);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-same-tree-stored-scope");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, generated, ns);
+            // 执行直接父控件的实际生成片段，书签另调用生成服务已有的私有写后方法。
+            await File.WriteAllTextAsync(Path.Combine(generated, "Services/DirectTreeScopeProbe.cs"), $$"""
+                using System.Globalization;
+                using Metarill.Core.Security;
+                using {{ns}}.Generated.Entities;
+                namespace {{ns}}.Generated.Services;
+                public partial class {{entity}}Service
+                {
+                    private async Task {{direct}}({{entity}} entity,RuntimeActor actor,ISet<string> submitted,
+                        bool creating,CancellationToken cancellationToken,bool requireTargetList)
+                    {
+                {{CascadeTreeTopologyRenderer.After(model, table, sourcePage, false)}}
+                    }
+                }
+                """);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var actor = new Metarill.Core.Security.RuntimeActor(8, "同树写后范围", false, catalog.YzProjectId, parentPage.YzAdminTypeId)
+                { StoreId = storeId };
+            using var runtime = new SharedExcelReadTransport(assembly, ns, entity, actor: actor, mysqlDialect: true);
+            Add(51, storeId);
+            Add(52, storeId + 1);
+            Add(53, storeId, deleted: new DateTime(2026, 12, 4));
+            Add(54, storeId + 1, parentId: 51L);
+            await Verify(runtime, direct, 51, "parent_id");
+            Assert.Contains(runtime.ReadCalls, read => read == (entity, "ToListAsync", 1));
+            await Verify(runtime, bookmark, 51, "bookmark_id");
+
+            var invalid = new List<Exception?>();
+            foreach (var (method, field) in new[] { (direct, "parent_id"), (bookmark, "bookmark_id") })
+            foreach (var id in new[] { 52L, 53L })
+                invalid.Add(await Record.ExceptionAsync(() => Verify(runtime, method, id, field)));
+            Assert.Equal(new[] { true, true, true, true }, invalid.Select(error => error is InvalidOperationException));
+            Assert.Equal(2, runtime.Transport.Commits);
+            Assert.Equal(4, runtime.Transport.Rollbacks);
+
+            using var withoutStore = new SharedExcelReadTransport(assembly, ns, entity, actor: actor with { StoreId = null }, mysqlDialect: true);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Verify(withoutStore, direct, 51, "parent_id"));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Verify(withoutStore, bookmark, 51, "bookmark_id"));
+            Assert.Empty(withoutStore.Reads);
+
+            void Add(long id, long store, long? parentId = null, DateTime? deleted = null) =>
+                runtime.Add(entity, new Dictionary<string, object?>
+                {
+                    ["Id"] = id, ["YzProjectId"] = actor.ProjectId, ["Name"] = "可节点",
+                    ["ParentId"] = parentId, ["StoreId"] = store, ["Status"] = 2, ["DeleteNo"] = deleted
+                });
+            Task Verify(SharedExcelReadTransport transport, string method, long id, string field) =>
+                transport.VerifyStoredRelation(method, id, new Dictionary<string, object?> { ["StoreId"] = storeId }, [field]);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>来源201/203不含父字段，202为唯一树读取页；作用域使用真实数据库字符比较及金额舍入。</summary>
     internal static MetadataCatalog Catalog(string prefix="same",string sourceType="string",string parentType="int64")
     {

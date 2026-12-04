@@ -300,7 +300,7 @@ public sealed class CascadeTreeWriteTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
-    /// <summary>独立自树保存后的实际叶键和物理缓存必须与本次校验值一致。</summary>
+    /// <summary>独立自树写后核对实际来源归属、有效状态及本次校验的叶键和缓存。</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -309,7 +309,13 @@ public sealed class CascadeTreeWriteTests
         const string ns = "Example.CascadeReadback";
         const string entity = "ReadbackSource";
         const string method = "VerifyIndependentTreeAsync";
+        const long storeId = 9007199254740995L;
         var catalog = redundant ? Catalog("readback") : NonRedundantSelfTreeTests.Catalog("readback", "int64");
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "9201", ConfigTableId = "2", ColumnName = "store_id", LogicalType = "int64" },
+            new() { Id = "9202", ConfigTableId = "2", ColumnName = "status", LogicalType = "int32" }
+        ]);
+        catalog.ConfigPages.Single(candidate => candidate.Id == "201").WhereSql += " AND store_id=@current_store_id AND status=1";
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(table => table.Source.Id == "2");
         var page = Assert.Single(table.Pages);
@@ -325,6 +331,7 @@ public sealed class CascadeTreeWriteTests
             Assert.Equal(3, service.Split("自树关联节点在存储后发生变化", StringSplitOptions.None).Length - 1);
             // 执行实际写后生成片段，只用替身提供数据库中的最终行。
             await File.WriteAllTextAsync(Path.Combine(generated, "Services/TreeReadbackProbe.cs"), $$"""
+                using System.Globalization;
                 using Metarill.Core.Security;
                 using {{ns}}.Generated.Entities;
                 namespace {{ns}}.Generated.Services;
@@ -345,16 +352,19 @@ public sealed class CascadeTreeWriteTests
                 }
                 """);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            var actor = new Metarill.Core.Security.RuntimeActor(8, "自树保存校验", false, catalog.YzProjectId, page.Source.YzAdminTypeId);
+            var actor = new Metarill.Core.Security.RuntimeActor(8, "自树保存校验", false, catalog.YzProjectId, page.Source.YzAdminTypeId)
+                { StoreId = storeId };
             using var runtime = new SharedExcelReadTransport(assembly, ns, entity, actor: actor, mysqlDialect: true);
             object expectedKey = redundant ? "11" : 11L;
             object storedKey = redundant ? "12" : 12L;
             var fields = new Dictionary<string, object?>
             {
-                ["Id"] = 21L, ["YzProjectId"] = actor.ProjectId, ["TreeId"] = storedKey
+                ["Id"] = 21L, ["YzProjectId"] = actor.ProjectId, ["TreeId"] = storedKey, ["StoreId"] = storeId, ["Status"] = 2
             };
             if (redundant) fields["TreeName"] = "真实名称";
             runtime.Add(entity, fields);
+            runtime.Add(entity, new Dictionary<string, object?>(fields) { ["Id"] = 22L, ["StoreId"] = storeId + 1 });
+            runtime.Add(entity, new Dictionary<string, object?>(fields) { ["Id"] = 23L, ["DeleteNo"] = new DateTime(2026, 12, 4) });
             var mismatch = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 runtime.VerifyStoredRelation(method, 21, Expected(expectedKey, "真实名称"), ["tree_id"]));
             Assert.Contains("自树关联节点在存储后发生变化", mismatch.Message);
@@ -368,10 +378,16 @@ public sealed class CascadeTreeWriteTests
                 Assert.Contains("自树关联节点名称在存储后发生变化", cache.Message);
             }
             await runtime.VerifyStoredRelation(method, 21, Expected(storedKey, "真实名称"), ["tree_id"]);
+            foreach (var id in new[] { 22L, 23L })
+            {
+                var outOfScope = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    runtime.VerifyStoredRelation(method, id, Expected(storedKey, "真实名称"), ["tree_id"]));
+                Assert.Contains("自树来源记录在存储后不存在或归属已变化", outOfScope.Message);
+            }
             var reads = runtime.ReadCalls.Count;
             await runtime.VerifyStoredRelation(method, 21, Expected(expectedKey, "旧名称"), ["name"]);
             Assert.Equal(reads, runtime.ReadCalls.Count);
-            Assert.Equal(redundant ? 3 : 2, runtime.Transport.Rollbacks);
+            Assert.Equal(redundant ? 5 : 4, runtime.Transport.Rollbacks);
             Assert.Equal(2, runtime.Transport.Commits);
 
             static Dictionary<string, object?> Expected(object key, string name) =>

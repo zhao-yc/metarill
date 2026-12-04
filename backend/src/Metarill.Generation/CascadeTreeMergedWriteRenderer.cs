@@ -66,7 +66,9 @@ internal static class CascadeTreeMergedWriteRenderer
         if(session.CurrentTransaction is null)throw new InvalidOperationException("级联最终校验要求来源事务。");ValidateActor(actor);
         if(relationAuthorization is null||relationAuthorization.RequireActor()!=actor)throw new UnauthorizedAccessException("级联写入要求真实当前身份。");
         var refresh=creating||submitted.Contains({{Literal(source.Source.ColumnName)}})||submitted.Contains({{Literal(name.Source.ColumnName)}});
-        var stored=await session.Select<{{table.EntityType}}>().Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(cancellationToken);
+        // 来源归属与候选路径分别校验，写后来源读取保留账号及有效记录范围。
+        var query = mapper.Query();
+{{BackendRenderer.ApplyAccountIdentity(table, page)}}        var stored=await query.Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(cancellationToken);
         if(stored is null||stored.{{source.Property}}!=entity.{{source.Property}}{{identity}}||(creating||submitted.Contains({{Literal(parent.Source.ColumnName)}}))&&stored.{{parent.Property}}!=entity.{{parent.Property}})throw new InvalidOperationException("级联关联ID或归属在存储后发生变化，未提交。");
 {{verifyNameFields}}        // 改父必须验证完整分支，不能把后代推过64层，也不能因书签为空漏掉约束。
         if(creating||{{CascadeTreeTopologyRenderer.ParentOrKeyChanged(plan.Read)}})_ = await CascadeTopology{{suffix}}(actor).FilterIdsAsync({{storedNodeKey}},false,cancellationToken);
