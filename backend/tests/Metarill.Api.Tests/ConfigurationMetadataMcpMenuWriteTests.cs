@@ -6,6 +6,20 @@ namespace Metarill.Api.Tests;
 
 public sealed partial class ConfigurationMetadataMcpTests
 {
+    /// <summary>菜单详情和列表都返回当前登记路径，兼容数据库里保存过旧路由的入口。</summary>
+    [Fact]
+    public async Task Legacy_menu_reads_current_custom_page_route_in_both_projections()
+    {
+        using var fixture = new ReadFixture();
+        var token = CancellationToken.None;
+        var (menus, auth) = (fixture.Menus, fixture.Authorization);
+        var detail = Success(await ConfigurationMetadataMcpTools.GetSecondMenu(Id(Menu + 3), menus, auth, Logger, token));
+        var list = await menus.ListForMcpAsync(Id(Menu), first: false, token);
+        Assert.Equal("/pages/custom/demo", detail.GetProperty("navigateUrl").GetString());
+        Assert.Equal("/pages/custom/demo", Assert.Single(list, row => Equals(row["id"], Id(Menu + 3)))["navigateUrl"]);
+        Assert.Empty(fixture.Provider.MenuWrites);
+    }
+
     /// <summary>六个原工具操作实际单表树，原地改名、移动、重绑和逻辑删除可经原只读工具回读。</summary>
     [Fact]
     public async Task Legacy_menu_tools_save_move_rebind_and_delete_the_same_node()

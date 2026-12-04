@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Generation;
 using Metarill.Runtime;
 using Metarill.Runtime.Metadata;
 using Metarill.Runtime.Persistence;
@@ -90,6 +91,43 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(id, await writer.DeleteAsync(textId, default));
         Assert.IsType<DateTime>(f.Get("config_custom_page", id)["delete_no"]);
         Assert.Equal(tombstone, f.Get("config_menu", 92)["delete_no"]);
+    }
+
+    /// <summary>由原配置入口更新路径后，整项目生成请求必须使用同一页面的新路径。</summary>
+    [Fact]
+    public async Task Published_generation_request_uses_the_current_registered_custom_page_path()
+    {
+        using var f = new Fixture();
+        const long rootId = 92L, menuId = 93L;
+        const string oldPath = "/pages/custom/stock_old", newPath = "/pages/custom/stock_new";
+        f.Add("config_column", Row(("id", 21L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "id"), ("name", "标识"), ("logical_type", "int64"), ("is_db_not_null", 1)));
+        var writer = McpCustomPageWriter(f);
+        var registered = await writer.CreateAsync("1", "90", new("库存", oldPath, null, null, null, null, null), default);
+        var id = SqlRowStore.Id(registered);
+        f.Add("config_menu", Row(("id", rootId), ("kind", "DIRECTORY"), ("yz_project_id", 1L), ("yz_admin_type_id", 90L)));
+        f.Add("config_menu", Row(("id", menuId), ("kind", "CUSTOM_PAGE"), ("yz_project_id", 1L), ("yz_admin_type_id", 90L),
+            ("parent_menu_id", rootId), ("config_custom_page_id", id), ("navigate_url", oldPath)));
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var before = LocalGenerationUpdater.CreateRequest(await metadata.LoadProjectAsync("1"), "generate-project-config");
+
+        await writer.UpdateAsync(id.ToString(CultureInfo.InvariantCulture), new(null, newPath, null, null, null, null, null), default);
+        var snapshot = await metadata.LoadProjectAsync("1");
+        var request = LocalGenerationUpdater.CreateRequest(snapshot, "generate-project-config");
+        LocalGenerationUpdater.ValidateRequest(request);
+        Assert.NotEqual(before.RequestSha256, request.RequestSha256);
+        Assert.Equal(newPath, Assert.Single(request.Metadata.ConfigCustomPages).PagePath);
+        var menu = Assert.Single(request.Metadata.ConfigMenus, item => item.Id == "93");
+        Assert.Equal(newPath, menu.NavigateUrl);
+        Assert.Equal(id.ToString(CultureInfo.InvariantCulture), menu.ConfigCustomPageId);
+        Assert.Equal("92", menu.ParentMenuId);
+        Assert.Equal("90", menu.YzAdminTypeId);
+        Assert.Equal(oldPath, f.Get("config_menu", menuId)["navigate_url"]);
+
+        // 手工拼接的离线元数据仍须通过路由一致性检查。
+        Assert.Single(snapshot.ConfigMenus, item => item.Id == "93").NavigateUrl = oldPath;
+        var error = Assert.Throws<InvalidOperationException>(() => LocalGenerationUpdater.CreateRequest(snapshot, "generate-project-config"));
+        Assert.Contains("路由不一致", error.Message);
     }
 
     private static McpCustomPageConfigurationBusiness McpCustomPageWriter(Fixture f)

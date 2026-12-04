@@ -98,6 +98,24 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
         // 旧导航保留无动作页面的显示兜底，明确开放动作的页面必须有一个实际后台。
         if(resolveLegacyCustomPageOwner)
             foreach(var custom in result.ConfigCustomPages)if(string.IsNullOrEmpty(custom.YzAdminTypeId)&&CustomPagePermissionPolicy.Actions(custom).Length==0)custom.YzAdminTypeId=result.YzAdminTypes.FirstOrDefault()?.Id??"";
-        MetadataValidation.Validate(result);return result;
+        MetadataValidation.Validate(result);
+        ResolveCustomMenuRoutes(result);
+        return result;
+    }
+
+    /// <summary>从同项目实际页面登记还原菜单兼容路由，旧数据库缓存不能覆盖当前注册路径。</summary>
+    internal static void ResolveCustomMenuRoutes(MetadataCatalog catalog)
+    {
+        var pages = catalog.ConfigCustomPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
+        foreach (var menu in catalog.ConfigMenus)
+        {
+            if (menu.Kind != "CUSTOM_PAGE" || !string.IsNullOrEmpty(menu.ConfigPageId) ||
+                menu.YzProjectId != catalog.YzProjectId || string.IsNullOrEmpty(menu.YzAdminTypeId) ||
+                menu.ConfigCustomPageId is not { Length: > 0 } pageId || !pages.TryGetValue(pageId, out var page) ||
+                page.YzProjectId != menu.YzProjectId || page.YzAdminTypeId != menu.YzAdminTypeId ||
+                !MetadataValidation.IsCustomPagePath(page.PagePath))
+                continue;
+            menu.NavigateUrl = "/" + page.PagePath.TrimStart('/');
+        }
     }
 }

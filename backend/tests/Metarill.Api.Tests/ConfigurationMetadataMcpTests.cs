@@ -450,7 +450,8 @@ public sealed partial class ConfigurationMetadataMcpTests
                 Row(Menu + 2, Project, ("yz_admin_type_id", Admin), ("name", "标准页"), ("kind", "GENERATED_PAGE"),
                     ("parent_menu_id", Menu + 1), ("config_page_id", Page), ("sort_no", 2)),
                 Row(Menu + 3, Project, ("yz_admin_type_id", Admin), ("name", "自定义页"), ("kind", "CUSTOM_PAGE"),
-                    ("parent_menu_id", Menu), ("config_custom_page_id", Custom), ("sort_no", 3)),
+                    ("parent_menu_id", Menu), ("config_custom_page_id", Custom), ("sort_no", 3),
+                    ("navigate_url", "/pages/custom/old_demo")),
                 Row(Menu + 4, Project + 1, ("yz_admin_type_id", Admin + 1), ("kind", "DIRECTORY"))]
         };
 
