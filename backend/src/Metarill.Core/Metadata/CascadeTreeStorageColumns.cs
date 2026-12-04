@@ -47,7 +47,7 @@ public static class CascadeTreeStorageColumns
     public static IReadOnlyList<ColumnMetadata> Expand(TableMetadata table,IEnumerable<ColumnMetadata> declared)
     {
         var columns=declared.ToArray();
-        if(table.IsRongyu is not(0 or 1)||table.IsFunctionTable!=0||table.IsView!=0)return columns;
+        if(!CanExpandNames(table))return columns;
         var result=columns.ToList();
         foreach(var source in columns.Where(column=>IsPhysicalSelfTreeKey(column,allowAlternate:true)))
         {
@@ -60,6 +60,20 @@ public static class CascadeTreeStorageColumns
         }
         return CrossTableStorageColumns.Expand(table,result.ToArray());
     }
+
+    /// <summary>原自树叶名随来源字段自动发布，显式同名字段由其独立的页面映射管理。</summary>
+    public static string? ImplicitReadName(TableMetadata table, ColumnMetadata source, IReadOnlyList<ColumnMetadata> declared)
+    {
+        if (!CanExpandNames(table) || source.ConfigTableId != table.Id || !IsPhysicalSelfTreeKey(source, allowAlternate: true))
+            return null;
+        var name = source.ColumnName[..^3] + "_name";
+        return declared.Any(column => column.ColumnName.Equals(name, StringComparison.OrdinalIgnoreCase)) ? null : name;
+    }
+
+    /// <summary>只有实体表可以扩展自树名称。</summary>
+    private static bool CanExpandNames(TableMetadata table) =>
+        table.IsRongyu is 0 or 1 && table.IsFunctionTable == 0 && table.IsView == 0;
+
     /// <summary>非冗余实体的自树叶名来自表级外键定义，不能把普通字符串或虚拟列当成逻辑范围。</summary>
     public static bool IsLogicalNameField(TableMetadata table, IEnumerable<ColumnMetadata> declared, string field) =>
         table.IsRongyu == 0 && IsSelfTreeNameField(table, declared, field);

@@ -103,8 +103,8 @@ internal static class ConfigurationPageQueryRules
         var before = QueryableColumns(table, declared);
         var derived = before.Where(column => !declaredIds.Contains(column.Id)).ToArray();
         var source = declared[index];
-        var implicitName = MultiNameStorageColumns.ImplicitReadName(table, source, declared);
-        if (derived.Length == 0 && implicitName is null) return;
+        var implicitField = ConfigurationFieldVisibilityRules.ImplicitRuleField(table, source, declared);
+        if (derived.Length == 0 && implicitField is null) return;
 
         var replacement = new Dictionary<string, object?>(rows[index]);
         foreach (var (key, value) in change.ScopeValues) replacement[key] = value;
@@ -121,11 +121,11 @@ internal static class ConfigurationPageQueryRules
             newDeclared[index] = column;
         }
 
-        // 非冗余自动名称只在页面投影中存在，也须检查原显隐和只读规则。
-        if (implicitName is not null && (removesOwner ||
-            MultiNameStorageColumns.ImplicitReadName(table, newDeclared[index], newDeclared) != implicitName))
+        // 自动名称随关系控件发布，表字段变更也须检查使用该投影的原显隐和只读规则。
+        if (implicitField is { } display && (removesOwner ||
+            ConfigurationFieldVisibilityRules.ImplicitRuleField(table, newDeclared[index], newDeclared)?.Name != display.Name))
             await ConfigurationFieldVisibilityRules.RequireRetainedImplicitNameAfterColumnChangeAsync(store, project,
-                tableId, change.RecordId, new(implicitName, source.ControlKind, "string"), rows, removesOwner, token);
+                tableId, change.RecordId, display, rows, removesOwner, token);
         if (derived.Length == 0) return;
         var after = QueryableColumns(table, newDeclared).ToDictionary(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
         var affected = derived.Where(column => !after.TryGetValue(column.ColumnName, out var next) || next.ColumnName != column.ColumnName ||

@@ -36,7 +36,7 @@ internal static class ConfigurationFieldVisibilityRules
         if (column is null || SqlRowStore.Text(column, "column_name") == "id") return;
         var field = new ConditionField(column);
         var consumers = columns.Where(row => LosesField(row, field, null)).ToArray();
-        var mayPublishImplicitName = SqlRowStore.Text(column, "control_kind") is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        var mayPublishImplicitName = CanPublishImplicitName(column);
         if (consumers.Length == 0 && !mayPublishImplicitName) return;
         var mappings = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>
             { ["config_page_id"] = pageId, ["yz_project_id"] = project }, token);
@@ -67,20 +67,31 @@ internal static class ConfigurationFieldVisibilityRules
         if (consumer is not null) throw InUse(page, field, consumer);
     }
 
-    /// <summary>隐藏原多值控件会撤掉它的自动名称投影，按保存后的详情规则核对依赖。</summary>
+    /// <summary>隐藏原关系控件会撤掉它的自动名称投影，按保存后的详情规则核对依赖。</summary>
     internal static void RequireRetainedImplicitName(IReadOnlyDictionary<string, object?> page,
         Dictionary<string, object?> table, Dictionary<string, object?> column,
         IEnumerable<Dictionary<string, object?>> declared, IEnumerable<IReadOnlyDictionary<string, object?>> editable)
     {
-        if (SqlRowStore.Text(column, "control_kind") is not ("MultiSelectPage" or "MultiCheckBoxDatabase")) return;
+        if (!CanPublishImplicitName(column)) return;
         var source = MetadataRepository.DecodeRow<ColumnMetadata>(column);
         var fields = declared.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
         var owner = MetadataRepository.DecodeRow<TableMetadata>(table);
-        if (MultiNameStorageColumns.ImplicitReadName(owner, source, fields) is not { } name) return;
-        var display = new ConditionField(name, source.ControlKind, "string");
+        if (ImplicitRuleField(owner, source, fields) is not { } display) return;
         ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, display);
         RequireUnusedMapping(page, display, editable);
     }
+
+    /// <summary>自树叶名是文本，原多选和数据库复选名称按各自的数组控件形状解释。</summary>
+    internal static ConditionField? ImplicitRuleField(TableMetadata table, ColumnMetadata source,
+        IReadOnlyList<ColumnMetadata> fields)
+    {
+        var name = source.ControlKind == "CascadeTree" ? CascadeTreeStorageColumns.ImplicitReadName(table, source, fields)
+            : MultiNameStorageColumns.ImplicitReadName(table, source, fields);
+        return name is null ? null : new ConditionField(name, source.ControlKind, "string");
+    }
+
+    private static bool CanPublishImplicitName(IReadOnlyDictionary<string, object?> column) =>
+        SqlRowStore.Text(column, "control_kind") is "CascadeTree" or "MultiSelectPage" or "MultiCheckBoxDatabase";
 
     /// <summary>表级定义移除自动名称时，在原来发布该值的页面核对只读及仍有效的表单规则。</summary>
     internal static async Task RequireRetainedImplicitNameAfterColumnChangeAsync(SqlRowStore store, long project,
