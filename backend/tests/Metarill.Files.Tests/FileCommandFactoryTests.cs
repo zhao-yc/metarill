@@ -736,11 +736,16 @@ public sealed class FileCommandFactoryTests
     [InlineData("allowed", "历史回放.mkv", "application/octet-stream", ".mkv")]
     [InlineData("file-type-denied", "证照.jpeg", "image/jpeg", ".jpg")]
     [InlineData("allowed", "历史.pdf", "", ".pdf")]
+    [InlineData("account-allowed")]
+    [InlineData("account-mismatch")]
+    [InlineData("account-missing")]
     public async Task Original_reference_sync_only_reconciles_the_persisted_authorized_file_field(
         string mode, string displayName = "document.txt", string contentType = "", string? allowedExtension = null)
     {
         const long recordId = 9007199254740993;
         const long fileId = 9007199254740994;
+        const long storeId = 9007199254740995;
+        var account = mode.StartsWith("account-", StringComparison.Ordinal);
         var bulk = mode.StartsWith("bulk-", StringComparison.Ordinal);
         var selected = bulk ? Enumerable.Range(0, 125).Reverse().Select(offset => fileId + offset).ToArray() : [fileId];
         var stringIds = selected.Select(value => value.ToString(CultureInfo.InvariantCulture)).ToArray();
@@ -800,11 +805,17 @@ public sealed class FileCommandFactoryTests
             catalog.ConfigPages[0].Extra["exactDataManageMatchField"] = System.Text.Json.JsonSerializer.SerializeToElement("status");
             catalog.YzAdminTypes[0].Extra["exactDataManageMatchField"] = System.Text.Json.JsonSerializer.SerializeToElement("department_id");
         }
+        if (account)
+        {
+            catalog.ConfigPages[0].WhereSql += " AND store_id=@current_store_id";
+            catalog.ConfigColumns.Add(new() { Id = "15", ConfigTableId = "10", ColumnName = "store_id", LogicalType = "int64" });
+        }
 
         var provider = new Provider();
         var options = new DatabaseOptions { ConnectionString = "Server=127.0.0.1;Port=1;Database=offline;User ID=unused", ExpectedDatabase = "offline" };
         using var session = new DatabaseSession(options, null, provider);
-        var authorization = new ReferenceSyncAuthorization(mode == "exact-allowed");
+        var authorization = new ReferenceSyncAuthorization(mode == "exact-allowed",
+            account && mode != "account-missing" ? storeId : null);
         var store = new SqlRowStore(session, catalog);
         var registry = new FileMetadataContext([catalog]);
         var ids = new SnowflakeIdGenerator(29);
@@ -825,6 +836,18 @@ public sealed class FileCommandFactoryTests
                 var table = new DataTable();
                 table.Columns.Add("id", typeof(long)); table.Columns.Add("yz_project_id", typeof(long));
                 table.Columns.Add("attachments", typeof(string)); table.Columns.Add("status", typeof(int));
+                if (account)
+                {
+                    table.Columns.Add("store_id", typeof(long));
+                    filters.Add(command);
+                    var actualStore = mode == "account-mismatch" ? storeId + 1 : storeId;
+                    var accountParameter = command.Parameters.Cast<DbParameter>()
+                        .SingleOrDefault(parameter => parameter.ParameterName.StartsWith("file_account_", StringComparison.Ordinal));
+                    // 模拟已经离开列表筛选的行，按生成命令的真实账号参数查询。
+                    if (accountParameter is null || Equals(accountParameter.Value, actualStore))
+                        table.Rows.Add(recordId, 1L, stored, 2, actualStore);
+                    return table.CreateDataReader();
+                }
                 if (sql.Contains("file_page", StringComparison.Ordinal)) filters.Add(command);
                 if (mode != "missing-scope" || !sql.Contains("file_page", StringComparison.Ordinal))
                     table.Rows.Add(recordId, 1L, stored, 1);
@@ -855,6 +878,33 @@ public sealed class FileCommandFactoryTests
             return 1;
         };
 
+        if (account)
+        {
+            if (mode == "account-allowed")
+            {
+                await ObserveStandardAsync();
+                Assert.Single(mutations);
+                Assert.Equal(1, provider.Last!.Commits);
+            }
+            else
+            {
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(ObserveStandardAsync);
+                Assert.Empty(mutations);
+                Assert.Empty(locked);
+                Assert.Equal(1, provider.Last!.Rollbacks);
+            }
+            if (mode == "account-missing") Assert.Empty(filters);
+            else
+            {
+                var command = Assert.Single(filters);
+                Assert.Contains("`store_id`=@file_account_",command.CommandText);
+                Assert.DoesNotContain("`status`=",command.CommandText);
+                Assert.Contains("FOR UPDATE",command.CommandText);
+                Assert.Contains(command.Parameters.Cast<DbParameter>(),parameter=>Equals(parameter.Value,storeId));
+            }
+            Assert.Contains("update",authorization.Operations);
+            return;
+        }
         if (mode is "allowed" or "exact-allowed" or "explicit-shown" or "bulk-sync" or "bulk-standard" or "rename-standard")
         {
             if (mode is "bulk-standard" or "rename-standard") await ObserveStandardAsync();
@@ -3870,7 +3920,7 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>只放行测试项目的原修改动作。</summary>
-    private sealed class ReferenceSyncAuthorization(bool match) : IRuntimeAuthorization
+    private sealed class ReferenceSyncAuthorization(bool match, long? storeId = null) : IRuntimeAuthorization
     {
         internal List<string> Operations { get; } = [];
         internal int ExactCalls;
@@ -3880,7 +3930,7 @@ public sealed class FileCommandFactoryTests
             ExactCalls++;
             return new(true, match ? System.Text.Json.JsonSerializer.SerializeToElement(1) : null);
         }
-        public RuntimeActor RequireActor() => new(2, "测试", false, "1", "3");
+        public RuntimeActor RequireActor() => new RuntimeActor(2, "测试", false, "1", "3") { StoreId = storeId };
         public void RequireFileSourcePagePermission(string pageId) => Assert.Equal("20", pageId);
         public void RequirePagePermission(string pageId, string operation)
         {

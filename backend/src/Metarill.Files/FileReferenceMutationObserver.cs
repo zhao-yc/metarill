@@ -40,7 +40,7 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
                 throw new UnauthorizedAccessException("实际文件记录不满足当前页面逻辑范围。");
             condition=null;
         }
-        var record=await LockRecordAsync(context,columns,cancellationToken,condition);
+        var record=await LockRecordAsync(context,columns,cancellationToken,condition,"physical_delete");
         var parents=await LockParentsAsync(context,scope,record,actor,cancellationToken);
         var proofs=deletions.GetValue(context.Transaction,_=>new());if(!proofs.TryAdd((context.PageId,context.TableName,context.RecordId),new(actor,context.ProjectId,new ReadOnlyDictionary<string,object?>(record),Array.AsReadOnly(parents))))throw new InvalidOperationException("同一记录物理删除已经准备，不能覆盖证明。");
     }
@@ -88,10 +88,13 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
             await authorization.WithButtonFileCurrentAsync(context.PageId,buttonId,actor,context.Transaction,
                 ()=>BeforeCommitCoreAsync(context,cancellationToken,true),cancellationToken);return;
         }
-        // 标准Service已按写前范围授权；写后允许离页，仅复用完整计划及真实父锁，不以新值重做页面筛选。
+        // 标准 Service 已按写前范围授权，写后继续验证真实账号归属和父记录。
         var scope = registry.PageScope(catalog,page);
         var proof = context.IsDelete&&!tableColumns.Any(column=>column.ColumnName=="delete_no")?await ConsumePhysicalDeletionAsync(context,actor,cancellationToken):null;
-        var record = proof is null?await LockRecordAsync(context, tableColumns, cancellationToken):proof.Record.ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal);
+        var record = proof is null
+            ? await LockRecordAsync(context,tableColumns,cancellationToken,
+                synchronizeExisting?null:scope.AccountCondition?.BindAccount(actor),"file_account")
+            : proof.Record.ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal);
         var parents=await LockParentsAsync(context, scope, record, actor, cancellationToken);
         if (synchronizeExisting)
         {
@@ -234,7 +237,8 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
     }
 
     /// <summary>实际记录读取使用上下文原事务，表和字段只允许发布元数据中的名称。</summary>
-    private async Task<Dictionary<string, object?>> LockRecordAsync(RecordMutationContext context, IReadOnlyList<ColumnMetadata> columns, CancellationToken token,FixedConditionSqlPlan? deletionCondition=null)
+    private async Task<Dictionary<string, object?>> LockRecordAsync(RecordMutationContext context,
+        IReadOnlyList<ColumnMetadata> columns,CancellationToken token,FixedConditionSqlPlan? condition,string conditionPrefix)
     {
         var provider = store.Session.Provider;
         var names = columns.Select(c => c.ColumnName).ToHashSet(StringComparer.Ordinal);
@@ -242,7 +246,7 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
         await using var command = provider.CreateCommand(context.Transaction.Connection!); command.Transaction = context.Transaction;
         var query = "SELECT " + string.Join(",", names.Select(provider.QuoteIdentifier)) + " FROM " + provider.QuoteIdentifier(context.TableName) + " WHERE " + provider.QuoteIdentifier("id") + "=" + Parameter(command, "record_id", context.RecordId);
         if (names.Contains("yz_project_id")) query += " AND " + provider.QuoteIdentifier("yz_project_id") + "=" + Parameter(command, "project", FileReferenceScope.IdentityValue(columns.Single(column=>column.ColumnName=="yz_project_id"),FileReferenceScope.PositiveId(context.ProjectId)));
-        if(deletionCondition is{} condition)query+=" AND "+condition.BindConstants(command,store.Session,"physical_delete");
+        if(condition is not null)query+=" AND "+condition.BindConstants(command,store.Session,conditionPrefix);
         if (!context.IsDelete && names.Contains("delete_no")) query += " AND " + provider.QuoteIdentifier("delete_no") + " IS NULL";
         command.CommandText = provider.BuildSelectForUpdate(query);
         await using var reader = await command.ExecuteReaderAsync(token);

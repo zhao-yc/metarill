@@ -108,6 +108,8 @@ internal sealed record FilePageScope(IReadOnlyList<FileParentScope> Parents,Fixe
     /// <summary>同页共享路径已经证明的物理全局父，只比较实际锁定源值，不再按不存在的项目列查询。</summary>
     internal IReadOnlyList<ColumnMetadata> GlobalParents{get;init;}=[];
     internal NonRedundantReadPlan? LogicalConditionPlan { get; init; }
+    /// <summary>已授权业务写入后，只保留当前账号的物理归属条件。</summary>
+    internal FixedConditionSqlPlan? AccountCondition { get; init; }
 
     /// <summary>附件来源只投影实际父外键及本页已发布的表单依赖。</summary>
     internal IEnumerable<string> StoredParentFields => Parents.SelectMany(parent => parent.StoredFields)
@@ -243,13 +245,26 @@ internal static class FileReferenceScope
                     globalParents.Add(candidate.Source);
             }
             var fields=constants.Select(term=>term.Field).Distinct(StringComparer.Ordinal).ToArray();
-            var condition=constants.Count==0?null:FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile(string.Join(" AND ",constants.Select(term=>term.ToDefinition())),fields),fields.ToDictionary(field=>field,field=>declared.Single(column=>column.ColumnName==field).LogicalType,StringComparer.Ordinal));
+            var condition=CompileConditions(constants,fields);
+            var accountTerms=constants.Where(term=>term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable)).ToArray();
+            var accountCondition=accountTerms.Length==constants.Count?condition:
+                CompileConditions(accountTerms,accountTerms.Select(term=>term.Field).Distinct(StringComparer.Ordinal).ToArray());
             var membership=crossFields.Count==0&&selfTreeFields.Count==0&&joinedFields.Count==0?null:
                 NonRedundantReads.CompilePageMembership(catalog,table,page,fields,crossFields,selfTreeFields);
             return new(result.AsReadOnly(),condition,Array.AsReadOnly(fields))
             {
-                Crosses=crosses.AsReadOnly(),GlobalParents=globalParents.AsReadOnly(),LogicalConditionPlan=membership
+                Crosses=crosses.AsReadOnly(),GlobalParents=globalParents.AsReadOnly(),LogicalConditionPlan=membership,
+                AccountCondition=accountCondition
             };
+
+            FixedConditionSqlPlan? CompileConditions(IReadOnlyList<FixedConditionTerm> terms,string[] allowedFields)
+            {
+                if(terms.Count==0)return null;
+                var definition=string.Join(" AND ",terms.Select(term=>term.ToDefinition()));
+                var types=allowedFields.ToDictionary(field=>field,
+                    field=>declared.Single(column=>column.ColumnName==field).LogicalType,StringComparer.Ordinal);
+                return FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile(definition,allowedFields),types);
+            }
         }
         catch(Exception invalid)when(invalid is ArgumentException or InvalidOperationException or JsonException){throw Unsupported();}
     }
