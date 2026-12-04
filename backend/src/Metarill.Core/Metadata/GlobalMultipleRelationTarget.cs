@@ -211,12 +211,20 @@ public static class GlobalMultipleRelationTarget
         if(foreign.ConfigTableId!=owner.Id||foreign.ControlKind is not("MultiSelectPage" or "MultiCheckBoxDatabase")||!foreign.ColumnName.EndsWith("_ids",StringComparison.Ordinal)||foreign.LogicalType!="string"||foreign.IsVirtualColumn!=0||!storage.IsPhysical(foreign))throw new NotSupportedException("全局多值关系必须使用本表物理JSON文本ID数组。");
         var checkbox=foreign.ControlKind=="MultiCheckBoxDatabase";
         var checkboxDefinition=checkbox?DatabaseCheckboxDefinition.Parse(foreign.ControlDetail):null;
-        using var document=checkbox?null:JsonDocument.Parse(foreign.ControlDetail);
+        using var document=checkbox?null:JsonDocument.Parse(JavaWhitespace.IsBlank(foreign.ControlDetail)?"{}":foreign.ControlDetail);
         var definition=checkboxDefinition?.ReadDefinition(foreign)??document!.RootElement;
         if(definition.ValueKind!=JsonValueKind.Object||definition.EnumerateObject().Select(x=>x.Name).Distinct(StringComparer.Ordinal).Count()!=definition.EnumerateObject().Count())throw new InvalidOperationException("全局多值定义必须为无重复键对象。");
-        string Value(string key)=>!definition.TryGetProperty(key,out var value)||value.ValueKind==JsonValueKind.Null?"":value.ValueKind is JsonValueKind.String or JsonValueKind.Number?value.ToString():throw new InvalidOperationException("全局多值映射必须是标量。");
+        // 表级与页级的标量都按原 Java 的空白规则继承，非空声明保留给发布核验。
+        string Value(JsonElement scope,string key)
+        {
+            if(!scope.TryGetProperty(key,out var value)||value.ValueKind==JsonValueKind.Null)return "";
+            if(value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
+                throw new InvalidOperationException("全局多值映射必须是标量。");
+            var text=value.ToString();
+            return JavaWhitespace.IsBlank(text)?"":text;
+        }
         string Extra(string key)=>foreign.Extra.TryGetValue(key,out var value)&&value.ValueKind!=JsonValueKind.Null?value.ToString():"";
-        var tableId=Value("tableId");var tableName=Value("table");var pageId=Value("pageId");var linkedPage=Extra("linkConfigPageId");
+        var tableId=Value(definition,"tableId");var tableName=Value(definition,"table");var pageId=Value(definition,"pageId");var linkedPage=Extra("linkConfigPageId");
         if(tableId.Length>0&&tableId!=target.Id||tableName.Length>0&&tableName!=target.TableName||foreign.LinkConfigTableId.Length>0&&foreign.LinkConfigTableId!=target.Id||Extra("joinTable") is {Length:>0} joined&&joined!=target.TableName||pageId.Length>0&&linkedPage.Length>0&&pageId!=linkedPage)throw new InvalidOperationException("全局多值的表、页面或显示来源声明冲突。");
         if(pageId.Length==0)pageId=linkedPage;
         string? pageName=null;
@@ -238,26 +246,19 @@ public static class GlobalMultipleRelationTarget
                     pageId=actual.PageId;
                 }
             }
-            else if(!string.IsNullOrWhiteSpace(overlay))
+            else if(!JavaWhitespace.IsBlank(overlay))
             {
-                using var documentOverlay=JsonDocument.Parse(overlay);
+                using var documentOverlay=JsonDocument.Parse(overlay!);
                 var declared=documentOverlay.RootElement;
                 if(declared.ValueKind!=JsonValueKind.Object||
                     declared.EnumerateObject().Select(item=>item.Name).Distinct(StringComparer.Ordinal).Count()!=declared.EnumerateObject().Count())
                     throw new InvalidOperationException("全局多选页面覆盖必须为无重复键对象。");
-                string Pick(string key)
-                {
-                    if(!declared.TryGetProperty(key,out var value)||value.ValueKind==JsonValueKind.Null)return "";
-                    if(value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
-                        throw new InvalidOperationException("全局多选页面映射必须为固定标量。");
-                    var text=value.ToString();
-                    return string.IsNullOrWhiteSpace(text)?"":text;
-                }
+                string Pick(string key)=>Value(declared,key);
                 if(Pick("tableId") is {Length:>0} overrideId&&overrideId!=target.Id||
                     Pick("table") is {Length:>0} overrideTable&&overrideTable!=target.TableName||
                     field!.Extra.GetValueOrDefault("controlKind").ToString() is {Length:>0} kind&&kind!=foreign.ControlKind)
                     throw new InvalidOperationException("全局多选页面覆盖必须沿用表级目标和控件。");
-                var label=Value("nameField");
+                var label=Value(definition,"nameField");
                 if(Pick("nameField") is {Length:>0} overrideName&&overrideName!=(label.Length==0?"name":label))
                     pageName=overrideName;
                 if(Pick("pageId") is {Length:>0} overridePage)
@@ -376,7 +377,7 @@ public static class GlobalMultipleRelationTarget
         var physical=MetadataStoragePolicy.ForTable(catalog,target);
         bool Scalar(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(physical,target,column);
         // 实时复选沿来源页同时选定发布页和显示字段，持久副本仍使用表级字段。
-        var nameField=pageName??Value("nameField");if(nameField.Length==0)nameField="name";
+        var nameField=pageName??Value(definition,"nameField");if(nameField.Length==0)nameField="name";
         var crossName=GlobalCrossTableTarget.PublishedLogicalCrossName(catalog,target,page,nameField);
         var name=crossName??columns.SingleOrDefault(column=>column.ColumnName==nameField);
         var idLabel=name is not null&&name.ColumnName=="id"&&name.LogicalType=="int64"&&name.IsDbNotNull==1&&Scalar(name);

@@ -26,6 +26,44 @@ public sealed class GlobalMultipleDerivedTargetGenerationTests
         Assert.Equal(before,JsonSerializer.Serialize(c));
     }
 
+    /// <summary>全局多选的实际回执和冗余名称缓存共用原关联页。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Global_multi_legacy_page_keeps_the_derived_name(bool pageOverlay)
+    {
+        var catalog = Catalog(pageOverlay ? 0 : 1, automatic: false, "int64");
+        var source = catalog.ConfigTables.Single(item => item.Id == "3");
+        var target = catalog.ConfigTables.Single(item => item.Id == "1");
+        var column = catalog.ConfigColumns.Single(item => item.Id == "34");
+        var page = catalog.ConfigPages.Single(item => item.Id == "30");
+        var baseline = Resolve();
+        column.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement(baseline.Page.Id);
+        if (pageOverlay)
+        {
+            var field = catalog.ConfigPageColumns.Single(item => item.ConfigPageId == page.Id && item.ConfigColumnId == column.Id);
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("\u001c\u3000");
+        }
+        else
+        {
+            var detail = System.Text.Json.Nodes.JsonNode.Parse(column.ControlDetail)!.AsObject();
+            detail["pageId"] = " ";
+            column.ControlDetail = detail.ToJsonString();
+        }
+        var current = Resolve();
+        Assert.Equal(baseline.Page.Id, current.Page.Id);
+        Assert.Equal(baseline.Name.Id, current.Name.Id);
+        var model = GenerationModel.Create(catalog, "Example.LegacyGlobalLinkedMulti");
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        if (!pageOverlay)
+            Assert.Contains("global_source_global_target_names",
+                MixedRelationPropagationCompilation.ForModel(model).MixedSourceColumns[source.TableName]);
+
+        GlobalMultipleRelationPlan Resolve() => pageOverlay
+            ? GlobalMultipleRelationTarget.RequirePage(catalog, source, column, target, page)
+            : GlobalMultipleRelationTarget.RequireCached(catalog, source, column, target);
+    }
+
     /// <summary>全局多选和数据库复选可以按同一发布页的真实 int64 主键显示，保留数组、回显和导入导出合同。</summary>
     [Theory]
     [InlineData(0, false)]

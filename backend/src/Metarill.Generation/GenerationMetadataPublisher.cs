@@ -47,18 +47,15 @@ public static class GenerationMetadataPublisher
         var multiProof=new Dictionary<string,HashSet<string>>(StringComparer.Ordinal);
         foreach(var field in published.ConfigColumns.Where(c=>c.ControlKind=="MultiSelectPage"&&published.ConfigTables.Any(t=>t.Id==c.ConfigTableId&&t.IsRongyu==1)))
         {
-            using var detail=JsonDocument.Parse(string.IsNullOrWhiteSpace(field.ControlDetail)?"{}":field.ControlDetail);
-            var definition=detail.RootElement;
-            if(definition.ValueKind!=JsonValueKind.Object)continue;
-            var pageId=definition.TryGetProperty("pageId",out var id)?id.ToString():field.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+            var linkedPage=field.Extra.GetValueOrDefault("linkConfigPageId").ToString();
+            var definition=SelectionControlDetail.Resolve(field.ControlDetail,null,linkedPage);
+            var pageId=definition.PageId;
             var targetPage=published.ConfigPages.SingleOrDefault(page=>page.Id==pageId);
             if(targetPage is null)continue;
             var target=published.ConfigTables.Single(table=>table.Id==targetPage.ConfigTableId);
             var scoped=Metarill.Data.Queries.NonRedundantReads.HasScopedMultiPage(published,target,field);
             if(target.IsRongyu!=0&&(GlobalCrossTableTarget.Declared(target)||!scoped))continue;
-            var name=definition.TryGetProperty("nameField",out var label)&&label.ValueKind==JsonValueKind.String&&
-                !string.IsNullOrWhiteSpace(label.GetString())?label.GetString()!:"name";
-            var value=published.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==name);
+            var value=published.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==target.Id&&column.ColumnName==definition.NameField);
             if(value is null||MetadataStoragePolicy.ForTable(published,target).IsPhysical(value)&&!scoped)continue;
             if(!multiProof.TryGetValue(pageId,out var names))multiProof[pageId]=names=new(StringComparer.Ordinal);
             names.Add(value.Id);

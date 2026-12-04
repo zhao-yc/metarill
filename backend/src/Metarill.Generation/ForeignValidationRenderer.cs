@@ -14,13 +14,13 @@ internal static class ForeignValidationRenderer
         if (!string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId)) return model.Tables.SingleOrDefault(table => table.Source.Id == column.Source.LinkConfigTableId);
         if (column.Source.ControlKind == "MultiCheckBoxDatabase") return model.Tables.SingleOrDefault(table => table.Source.TableName == column.Source.ControlDetail);
         var list = column.Source.ControlKind == "List";
-        var single = list || column.Source.ControlKind == "SelectPage";
-        if (column.Source.ControlKind is "List" or "SelectPage" or "MultiSelectPage" && !string.IsNullOrWhiteSpace(column.Source.ControlDetail))
+
+        if (column.Source.ControlKind is "List" or "SelectPage" or "MultiSelectPage" && !JavaWhitespace.IsBlank(column.Source.ControlDetail))
         {
             using var detail = JsonDocument.Parse(column.Source.ControlDetail);
             // 原下拉和单选的空标量不能遮住已发布的旧关联页。
             bool Declared(string key, out JsonElement value) =>
-                detail.RootElement.TryGetProperty(key, out value) && (!single || !string.IsNullOrWhiteSpace(value.ToString()));
+                detail.RootElement.TryGetProperty(key, out value) && !JavaWhitespace.IsBlank(value.ToString());
             if (Declared("tableId", out var tableId)) return model.Tables.SingleOrDefault(table => table.Source.Id == tableId.ToString());
             if (Declared("table", out var tableName)) return model.Tables.SingleOrDefault(table => table.Source.TableName == tableName.ToString());
             if (Declared("pageId", out var pageId)) return model.Tables.SingleOrDefault(table => table.Pages.Any(page => page.Source.Id == pageId.ToString()));

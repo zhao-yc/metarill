@@ -54,7 +54,11 @@ internal static class DerivedMultipleCacheProof
                 RequireValue(catalog,source,foreign,target,value,sharedPage);
             return;
         }
-        if(foreign.ControlKind!="MultiSelectPage")throw Invalid();using var doc=JsonDocument.Parse(foreign.ControlDetail);var root=doc.RootElement;if(root.ValueKind!=JsonValueKind.Object||root.EnumerateObject().Select(p=>p.Name).Distinct(StringComparer.Ordinal).Count()!=root.EnumerateObject().Count())throw Invalid();
+        if(foreign.ControlKind!="MultiSelectPage")throw Invalid();
+        // 旧关联页和默认名称可组成完整定义，仍须校验实际目标和所有非空声明。
+        using var doc=JsonDocument.Parse(JavaWhitespace.IsBlank(foreign.ControlDetail)?"{}":foreign.ControlDetail);
+        var root=doc.RootElement;
+        if(root.ValueKind!=JsonValueKind.Object||root.EnumerateObject().Select(p=>p.Name).Distinct(StringComparer.Ordinal).Count()!=root.EnumerateObject().Count())throw Invalid();
         string Text(string key,string fallback="")=>!root.TryGetProperty(key,out var v)||v.ValueKind==JsonValueKind.Null?fallback:v.ValueKind==JsonValueKind.String?JavaWhitespace.IsBlank(v.GetString())?fallback:v.GetString()!:
             v.ValueKind==JsonValueKind.Number&&key is "pageId" or "tableId"&&v.TryGetInt64(out var id)
                 ?id.ToString(System.Globalization.CultureInfo.InvariantCulture):throw Invalid();

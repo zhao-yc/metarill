@@ -1504,7 +1504,7 @@ public static partial class MySqlNonRedundantReadCompiler
     private static JsonElement Definition(ColumnMetadata column)
     {
         if(column.ControlKind=="MultiCheckBoxDatabase")return DatabaseCheckboxDefinition.Parse(column.ControlDetail).ReadDefinition(column);
-        if(string.IsNullOrWhiteSpace(column.ControlDetail))return JsonSerializer.SerializeToElement(new{});
+        if(JavaWhitespace.IsBlank(column.ControlDetail))return JsonSerializer.SerializeToElement(new{});
         using var document=JsonDocument.Parse(column.ControlDetail);var root=document.RootElement;
         if(root.ValueKind!=JsonValueKind.Object||root.EnumerateObject().Select(property=>property.Name).Distinct(StringComparer.Ordinal).Count()!=root.EnumerateObject().Count())throw new InvalidOperationException("控件定义必须是无重复键JSON对象。");
         return root.Clone();

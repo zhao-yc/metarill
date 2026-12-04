@@ -1168,13 +1168,40 @@ public sealed class DerivedMultiNamesTests
     }
 
     /// <summary>没有自树同伴的R1多选也必须独立生成编译，并发布完整物理缓存传播计划。</summary>
-    [Theory][InlineData(false)][InlineData(true)]
-    public async Task Redundant_multi_alone_compiles_and_publishes_derived_cache(bool automatic)
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Redundant_multi_alone_compiles_and_publishes_derived_cache(bool automatic, bool linkedPage)
     {
-        var c=Catalog("r1_multi",automatic);c.ConfigTables.Single(t=>t.Id=="2").IsRongyu=1;var before=JsonSerializer.Serialize(c);var model=GenerationModel.Create(c,"Example.R1Multi");var source=model.Tables.Single(t=>t.Source.Id=="2");Assert.Empty(GenerationCapabilityAudit.Collect(model));Assert.Contains("target_names",MixedRelationPropagationCompilation.ForModel(model).MixedSourceColumns[source.Source.TableName]);Assert.Contains("target_names",MetadataStoragePolicy.ForTable(c,c.ConfigTables.Single(t=>t.Id=="2")).PhysicalColumns.Select(x=>x.ColumnName));
-        var boundary=Path.Combine(Path.GetTempPath(),"metarill-r1-derived-multi-alone");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
-        try{new CSharpGenerator().Generate(c,Path.Combine(directory,"generated"),model.Namespace);var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);Assert.NotNull(assembly.GetType(model.Namespace+".Generated.Services.R1MultiSourceService"));Assert.Equal(before,JsonSerializer.Serialize(c));}
-        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+        var catalog = Catalog("r1_multi", automatic);
+        var sourceTable = catalog.ConfigTables.Single(table => table.Id == "2");
+        sourceTable.IsRongyu = 1;
+        if (linkedPage)
+        {
+            var field = catalog.ConfigColumns.Single(column => column.Id == "25");
+            field.LinkConfigTableId = "";
+            field.ControlDetail = """{"pageId":null,"nameField":"name"}""";
+        }
+        var before = JsonSerializer.Serialize(catalog);
+        var model = GenerationModel.Create(catalog, "Example.R1Multi");
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        Assert.Contains("target_names", MixedRelationPropagationCompilation.ForModel(model).MixedSourceColumns[sourceTable.TableName]);
+        Assert.Contains("target_names", MetadataStoragePolicy.ForTable(catalog, sourceTable).PhysicalColumns.Select(column => column.ColumnName));
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-r1-derived-multi-alone");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), model.Namespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var service = assembly.GetType(model.Namespace + ".Generated.Services.R1MultiSourceService", throwOnError: true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            var maintenance = Assert.IsType<Metarill.Data.Relations.RelationMaintenanceCatalog>(assembly.GetType(
+                model.Namespace + ".Generated.GeneratedRelationMaintenance", throwOnError: true)!.GetProperty("Catalog")!.GetValue(null));
+            Assert.Contains("target_names", maintenance.MixedSourceColumns[sourceTable.TableName]);
+            Assert.Equal(before, JsonSerializer.Serialize(catalog));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
     /// <summary>同一字典的全称和页级简称各自维护，重新装载精简目录时仍有可核对的来源配置。</summary>
@@ -1309,6 +1336,47 @@ public sealed class DerivedMultiNamesTests
         try{Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(catalog,output,"Example.UnprovedRedundantTarget",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));}
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
+    /// <summary>冗余多选的独立维护目录保留旧关联页和实际联接名称。</summary>
+    [Theory]
+    [InlineData("null", false)]
+    [InlineData("\"   \"", false)]
+    [InlineData("\"\\u001c\"", false)]
+    [InlineData("\u001c\u3000", true)]
+    public void Legacy_linked_multi_page_survives_publication(string pageSetting, bool entireDetail)
+    {
+        const string ns = "Example.LegacyLinkedMulti";
+        var catalog = Catalog("legacy_linked_multi", automatic: false);
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = 1;
+        var field = catalog.ConfigColumns.Single(column => column.Id == "25");
+        Assert.Equal("301", field.Extra["linkConfigPageId"].ToString());
+        var baseline = Compile();
+        field.LinkConfigTableId = "";
+        field.ControlDetail = entireDetail ? pageSetting : "{\"pageId\":" + pageSetting + ",\"nameField\":\"name\"}";
+
+        var model = GenerationModel.Create(catalog, ns);
+        var source = model.Tables.Single(table => table.Source.Id == "2");
+        var page = source.Pages.Single(item => item.Source.Id == "201");
+        var relation = Assert.Single(MultiSelectCompilation.ForPage(model, source, page));
+        Assert.Equal("301", relation.TargetPage.Source.Id);
+        Assert.Equal("32", relation.Name.Source.Id);
+        Assert.Equal(baseline, Compile());
+
+        string[] Compile()
+        {
+            var current = GenerationModel.Create(catalog, ns);
+            var definitions = RelationPropagationCompilation.Definitions(RelationPropagationCompilation.DerivedBindings(current));
+            Assert.Contains(definitions, item => item.ForeignColumnId == field.Id && item.ValueColumnId == "32");
+            var published = GenerationMetadataPublisher.ForRelations(catalog);
+            var dictionary = published.ConfigPages.Single(item => item.Id == "301");
+            Assert.Equal("2", dictionary.Extra.GetValueOrDefault("type").ToString());
+            var mappings = published.ConfigPageColumns.Where(item => item.ConfigPageId == "301").ToArray();
+            Assert.Contains(mappings, mapping => mapping.ConfigColumnId == "32" && mapping.IsVisibleInGrid());
+            var maintenance = MixedRelationPropagationCompilation.ForModel(current);
+            Assert.Contains("legacy_linked_multi_company", maintenance.MixedTargets);
+            return maintenance.MixedSourceColumns["legacy_linked_multi_source"].ToArray();
+        }
+    }
+
     /// <summary>目标name由company.name派生，其他页面和多选根定义沿原元数据。</summary>
     internal static MetadataCatalog Catalog(string prefix,bool automatic)
     {

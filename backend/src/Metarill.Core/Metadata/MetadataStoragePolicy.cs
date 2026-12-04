@@ -110,7 +110,7 @@ public static class MetadataStoragePolicy
         // 数据库复选的辅助列和查询、导入及传播使用同一个表级名称定义。
         var name=column.ControlKind=="MultiCheckBoxDatabase"&&column.ColumnName.EndsWith("_ids",StringComparison.Ordinal)
             ?DatabaseCheckboxDefinition.Parse(column.ControlDetail).NameField:"name";
-        if(column.ControlKind is "List" or "SelectPage" or "MultiSelectPage"){var declared=Value(Definition(column),"nameField");if(declared.Length>0)name=declared;}
+        if(column.ControlKind is "List" or "SelectPage" or "MultiSelectPage"){var declared=Value(Definition(column),"nameField");if(!JavaWhitespace.IsBlank(declared))name=declared;}
         if(name=="id")return "";MetadataValidation.RequireIdentifier(name);
         if(column.ColumnName.EndsWith("_id",StringComparison.Ordinal))return column.ColumnName[..^3]+"_"+name;
         if(column.ColumnName.EndsWith("_ids",StringComparison.Ordinal))return column.ColumnName[..^4]+"_"+(name.EndsWith('s')?name:name+"s");return "";
@@ -137,7 +137,7 @@ public static class MetadataStoragePolicy
     /// <summary>仅解析结构声明，不读取/执行SQL；损坏或重复键不能退化成持久化普通字段。</summary>
     private static JsonElement Definition(ColumnMetadata column)
     {
-        if(string.IsNullOrWhiteSpace(column.ControlDetail))return JsonSerializer.SerializeToElement(new{});
+        if(JavaWhitespace.IsBlank(column.ControlDetail))return JsonSerializer.SerializeToElement(new{});
         try{using var document=JsonDocument.Parse(column.ControlDetail);var keys=new HashSet<string>(StringComparer.Ordinal);if(document.RootElement.ValueKind!=JsonValueKind.Object||document.RootElement.EnumerateObject().Any(property=>!keys.Add(property.Name)))throw new JsonException();return document.RootElement.Clone();}catch(JsonException){throw new InvalidOperationException("关系存储声明必须为无重复键的JSON对象。");}
     }
     /// <summary>结构键只接受原字符串值，不能解释为任意表达式。</summary>

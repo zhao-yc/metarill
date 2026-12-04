@@ -466,9 +466,14 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>原发布元数据的页面 ID 可为精确整数或字符串。</summary>
     private static string MultiPageId(System.Text.Json.JsonElement definition)=>MultiDefinitionId(definition,"pageId");
 
-    private static string MultiDefinitionId(System.Text.Json.JsonElement definition,string field)=>
-        definition.TryGetProperty(field,out var value)&&value.ValueKind==System.Text.Json.JsonValueKind.Number&&value.TryGetInt64(out var id)
-            ?id.ToString(System.Globalization.CultureInfo.InvariantCulture):Value(definition,field);
+    /// <summary>空白标识继承旧关联页，保留非空标识供实际绑定检查。</summary>
+    private static string MultiDefinitionId(JsonElement definition,string field)
+    {
+        if(definition.TryGetProperty(field,out var value)&&value.ValueKind==JsonValueKind.Number&&value.TryGetInt64(out var id))
+            return id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var text=Value(definition,field);
+        return JavaWhitespace.IsBlank(text)?"":text;
+    }
 
     /// <summary>发布已绑定目标页及名称，原候选、导入、回读共用固定条件。</summary>
     internal static MySqlNonRedundantReadPlan CompileScopedMultiLabel(MetadataCatalog catalog,string tableId,string pageId,
