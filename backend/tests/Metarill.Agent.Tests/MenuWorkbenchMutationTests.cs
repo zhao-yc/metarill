@@ -131,6 +131,56 @@ public sealed class MenuWorkbenchMutationTests
         fixture.Row("config_menu", Menu)["parent_menu_id"] = NestedDirectory;
     }
 
+    /// <summary>旧短路径的参数随当前目标回读，旧表名或旧页面类型上的参数不会带到新地址。</summary>
+    [Theory]
+    [InlineData("sample_menu_record-list-4812?status=active#list", false, "/pages/yzp/sample_menu_record-list-4812?status=active#list")]
+    [InlineData("/pages/yzp/previous_table-list-4812?status=active", false, "/pages/yzp/sample_menu_record-list-4812")]
+    [InlineData("/pages/yzp/sample_menu_record-list-4812?status=active", true, "/pages/yzp/sample_menu_record-detail-4812")]
+    public async Task Menu_effective_route_and_count_follow_current_target(string stored, bool function, string expected)
+    {
+        using var f = new PrincipalRealmFixture();
+        var (business, _) = await Setup(f);
+        f.Row("config_table", Table)["is_function_table"] = function ? 1 : 0;
+        f.Row("config_menu", Menu)["navigate_url"] = stored;
+        f.Row("config_menu", Menu)["is_show_count"] = 1;
+
+        var tree = JsonSerializer.SerializeToElement(await business.NavigationAsync(), JsonDefaults.Options);
+        var node = Assert.Single(tree[0].GetProperty("children").EnumerateArray());
+        Assert.Equal(expected, node.GetProperty("target").GetProperty("route").GetString());
+        Assert.Equal(function ? 0 : 1, node.GetProperty("isShowCount").GetInt32());
+
+        var detail = await business.GetForMcpAsync(Menu.ToString(), first: false, CancellationToken.None);
+        Assert.Equal(expected, detail["navigateUrl"]);
+        Assert.Equal(function ? 0 : 1, detail["isShowCount"]);
+        Assert.Equal(stored, f.Row("config_menu", Menu)["navigate_url"]);
+        Assert.Equal(1, f.Row("config_menu", Menu)["is_show_count"]);
+    }
+
+    /// <summary>同目标编辑保留原参数，改绑才更新持久路径。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Menu_edit_preserves_route_parameters_until_rebound(bool mcp)
+    {
+        using var f = new PrincipalRealmFixture();
+        var (business, request) = await Setup(f);
+        const string initial = "sample_menu_record-list-4812?status=active";
+        f.Row("config_menu", Menu)["navigate_url"] = initial;
+        request.Revision = Revision(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin));
+        request.Name = "原入口改名";
+
+        if (mcp) await business.SaveForMcpAsync(request.Id, first: false,
+            new(Name: request.Name, ConfigPageId: request.TargetPageId), CancellationToken.None);
+        else await business.SaveAsync(request);
+        Assert.Equal(initial, f.Row("config_menu", Menu)["navigate_url"]);
+
+        request.Revision = Revision(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin));
+        request.TargetPageId = NextPage.ToString();
+        if (mcp) await business.SaveForMcpAsync(request.Id, first: false, new(ConfigPageId: request.TargetPageId), CancellationToken.None);
+        else await business.SaveAsync(request);
+        Assert.Equal("/pages/yzp/sample_menu_record-list-4813", f.Row("config_menu", Menu)["navigate_url"]);
+    }
+
     /// <summary>页面已选用一级菜单但尚无导航入口时，原入口仍需保护已保存的目录引用。</summary>
     [Theory]
     [InlineData("web-delete")]

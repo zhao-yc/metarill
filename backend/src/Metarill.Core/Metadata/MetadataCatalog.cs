@@ -134,6 +134,23 @@ public sealed class MenuMetadata : MetadataRecord
     public string? VisibleScheme { get; set; }
     public int IsShowCount { get; set; }
 
+    /// <summary>兼容原短路由，仅当旧地址与当前绑定路径一致时保留查询和片段。</summary>
+    public string? MatchTargetRoute(string targetPath)
+    {
+        var route = NavigateUrl?.Trim();
+        if (string.IsNullOrEmpty(route)) return targetPath;
+        if (route.Any(char.IsControl)) return null;
+        var suffix = route.AsSpan().IndexOfAny('?', '#');
+        var path = suffix < 0 ? route : route[..suffix];
+        if (path.StartsWith("pages/", StringComparison.Ordinal)) path = "/" + path;
+        else if (Kind == "GENERATED_PAGE" && !path.StartsWith('/')) path = "/pages/yzp/" + path;
+        if (path != targetPath) return null;
+        return suffix < 0 ? targetPath : targetPath + route[suffix..];
+    }
+
+    /// <summary>实际导航以当前绑定为准，已有失效地址不再传递参数。</summary>
+    public string ResolveTargetRoute(string targetPath) => MatchTargetRoute(targetPath) ?? targetPath;
+
     /// <summary>导航只显示有可见子项的一级分组，子目录也可凭自身的导航授权显示。</summary>
     public bool ShowsNavigationDirectory(bool hasVisibleChildren, bool menuAuthorized) =>
         hasVisibleChildren || (menuAuthorized && !string.IsNullOrEmpty(ParentMenuId));

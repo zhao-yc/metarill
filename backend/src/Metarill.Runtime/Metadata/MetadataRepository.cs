@@ -63,9 +63,9 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
         values["is_must"] = field.HasRequiredFlag() ? 1 : 0;
     }
     public Task<MetadataCatalog> LoadProjectAsync(string projectId,CancellationToken cancellationToken=default) => LoadProjectCoreAsync(projectId,false,cancellationToken);
-    /// <summary>角色目录以直接后台归属为准，历史导航的显示兜底不能授予权限。</summary>
+    /// <summary>角色目录与事务内锁读使用同一原始配置，显示用的后台和路由兼容值不参与授权版本。</summary>
     internal Task<MetadataCatalog> LoadProjectForRolePermissionsAsync(string projectId,CancellationToken token) =>
-        LoadProjectCoreAsync(projectId,false,token,resolveLegacyCustomPageOwner:false);
+        LoadProjectCoreAsync(projectId,false,token,applyNavigationCompatibility:false);
     /// <summary>导入的版本复核使用锁后当前读，不继承安全锁发现阶段可能已建立的旧RR快照。</summary>
     internal Task<MetadataCatalog> LoadProjectForImportAsync(string projectId,CancellationToken cancellationToken=default)
     {
@@ -73,7 +73,7 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
         return LoadProjectCoreAsync(projectId,true,cancellationToken);
     }
     /// <summary>普通读取保持原行为，配置导入按相同目录投影使用当前锁读。</summary>
-    private async Task<MetadataCatalog> LoadProjectCoreAsync(string projectId,bool current,CancellationToken cancellationToken,bool resolveLegacyCustomPageOwner=true)
+    private async Task<MetadataCatalog> LoadProjectCoreAsync(string projectId,bool current,CancellationToken cancellationToken,bool applyNavigationCompatibility=true)
     {
         if(!long.TryParse(projectId,out var project))throw new InvalidOperationException("项目标识无效。");
         var filters=new Dictionary<string,object?>{{"yz_project_id",project}};
@@ -96,10 +96,12 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
             ConfigIndexes=await Read<JsonElement>("config_index"),ConfigIndexColumns=await Read<JsonElement>("config_index_column")
         };
         // 旧导航保留无动作页面的显示兜底，明确开放动作的页面必须有一个实际后台。
-        if(resolveLegacyCustomPageOwner)
+        if(applyNavigationCompatibility)
+        {
             foreach(var custom in result.ConfigCustomPages)if(string.IsNullOrEmpty(custom.YzAdminTypeId)&&CustomPagePermissionPolicy.Actions(custom).Length==0)custom.YzAdminTypeId=result.YzAdminTypes.FirstOrDefault()?.Id??"";
+            ResolveCustomMenuRoutes(result);
+        }
         MetadataValidation.Validate(result);
-        ResolveCustomMenuRoutes(result);
         return result;
     }
 
@@ -115,7 +117,7 @@ public sealed partial class MetadataRepository(SqlRowStore store, MetadataRegist
                 page.YzProjectId != menu.YzProjectId || page.YzAdminTypeId != menu.YzAdminTypeId ||
                 !MetadataValidation.IsCustomPagePath(page.PagePath))
                 continue;
-            menu.NavigateUrl = "/" + page.PagePath.TrimStart('/');
+            menu.NavigateUrl = menu.ResolveTargetRoute("/" + page.PagePath.TrimStart('/'));
         }
     }
 }

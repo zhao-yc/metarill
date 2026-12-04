@@ -262,7 +262,7 @@ public sealed partial class FrontendPackager
             if (menu.Kind == "GENERATED_PAGE" && !catalog.ConfigPages.Any(page => page.Id == menu.ConfigPageId && page.YzAdminTypeId == menu.YzAdminTypeId)) throw new InvalidOperationException("独立前端菜单目标页面不存在或跨后台：" + menu.Name);
             if (menu.Kind == "CUSTOM_PAGE" && (!custom.TryGetValue(menu.ConfigCustomPageId ?? "", out var route) ||
                 route.Page.YzAdminTypeId != menu.YzAdminTypeId || !string.IsNullOrEmpty(menu.ConfigPageId) ||
-                !string.IsNullOrEmpty(menu.NavigateUrl) && menu.NavigateUrl.TrimStart('/') != route.Path))
+                menu.MatchTargetRoute("/" + route.Path) is null))
                 throw new InvalidOperationException("独立前端自定义菜单目标缺失、跨后台或路由不一致：" + menu.Id);
             var ancestors = new HashSet<string>(StringComparer.Ordinal) { menu.Id }; var parent = menu.ParentMenuId;
             while (!string.IsNullOrEmpty(parent))

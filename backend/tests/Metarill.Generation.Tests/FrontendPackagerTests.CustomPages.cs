@@ -19,6 +19,7 @@ public sealed partial class FrontendPackagerTests
     {
         var app=Demo();
         AddStockPages(app);
+        app.ConfigMenus.Single(menu => menu.ConfigCustomPageId == CustomPageId).NavigateUrl = "pages/custom/stock?mode=summary#result";
         var source=Path.Combine(root,"business");
         WriteStockSource(source);
         var output=Path.Combine(root,"package");
@@ -99,6 +100,7 @@ public sealed partial class FrontendPackagerTests
     [Theory]
     [InlineData("no-root","缺少手写前端源码")]
     [InlineData("cross-admin","自定义菜单目标")]
+    [InlineData("other-route","自定义菜单目标")]
     [InlineData("missing-import","缺少前端依赖")]
     [InlineData("fixed-resource","不能覆盖固定")]
     [InlineData("traversal","依赖路径无效")]
@@ -113,6 +115,8 @@ public sealed partial class FrontendPackagerTests
             catalog.YzAdminTypes.Add(new(){Id="42",YzProjectId=catalog.YzProjectId,Name="另一个后台"});
             catalog.ConfigCustomPages[0].YzAdminTypeId="42";
         }
+        if (change == "other-route")
+            catalog.ConfigMenus.Single(menu => menu.ConfigCustomPageId == CustomPageId).NavigateUrl = "pages/custom/other?mode=summary";
         var declares=Path.Combine(source,"metarill-custom-frontend.json");
         if(change=="missing-import") File.WriteAllText(declares,"[]");
         if(change=="fixed-resource") File.WriteAllText(declares,"[\"common/utils.js\"]");

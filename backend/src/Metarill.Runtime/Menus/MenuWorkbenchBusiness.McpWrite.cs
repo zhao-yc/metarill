@@ -47,7 +47,7 @@ public sealed partial class MenuWorkbenchBusiness
                 IsHidden = options.Hidden is { } hidden ? (hidden ? 1 : 0) : current?.IsHidden ?? 0,
                 Kind = current?.Kind ?? "DIRECTORY", ParentMenuId = current?.ParentMenuId,
                 YzAdminTypeId = current?.YzAdminTypeId ?? "", ConfigPageId = current?.ConfigPageId,
-                ConfigCustomPageId = current?.ConfigCustomPageId, NavigateUrl = current?.NavigateUrl,
+                ConfigCustomPageId = current?.ConfigCustomPageId,
                 IsShowCount = current?.IsShowCount ?? 0, VisibleScheme = current?.VisibleScheme
             };
             if (first)
@@ -130,7 +130,6 @@ public sealed partial class MenuWorkbenchBusiness
             node.Kind = "GENERATED_PAGE";
             node.ConfigPageId = page.Id;
             node.ConfigCustomPageId = null;
-            node.NavigateUrl = Route(catalog, page);
         }
         else if (customId is not null)
         {
@@ -139,7 +138,6 @@ public sealed partial class MenuWorkbenchBusiness
             node.Kind = "CUSTOM_PAGE";
             node.ConfigPageId = null;
             node.ConfigCustomPageId = page.Id;
-            node.NavigateUrl = CustomRoute(page);
             node.IsShowCount = 0;
         }
         if (options.ShowCount is { } show) node.IsShowCount = show ? 1 : 0;

@@ -23,7 +23,7 @@ public sealed partial class MenuWorkbenchBusiness
         {
             await LockMenuProjectAsync(project, token);
             var row = (await store.ReadProjectedForUpdateAsync("config_custom_page",
-                ["name", "page_path", "yz_admin_type_id", "config_first_menu_id"],
+                ["name", "yz_admin_type_id", "config_first_menu_id"],
                 new Dictionary<string, object?> { ["id"] = id, ["yz_project_id"] = project }, token)).SingleOrDefault()
                 ?? throw new BusinessRuleException("请先保存自定义页面");
             if (SqlRowStore.Id(row, "config_first_menu_id") != directory)
@@ -49,7 +49,6 @@ public sealed partial class MenuWorkbenchBusiness
                 ParentMenuId = directoryId,
                 ConfigCustomPageId = pageId,
                 Name = SqlRowStore.Text(row, "name"),
-                NavigateUrl = CustomRoute(new CustomPageMetadata { PagePath = SqlRowStore.Text(row, "page_path") }),
                 SortNo = checked(catalog.ConfigMenus.Where(menu => menu.ParentMenuId == directoryId)
                     .Select(menu => menu.SortNo).DefaultIfEmpty(0).Max() + 10),
                 VisibleScheme = "Normal"

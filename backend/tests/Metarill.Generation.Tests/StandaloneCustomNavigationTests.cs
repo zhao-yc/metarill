@@ -63,6 +63,23 @@ public sealed partial class StandaloneWebAuthenticationTests
     [Fact]
     public void Generated_menu_preserves_the_original_table_and_count_endpoint()
     {var result=NavigationMenu(NavigationCatalog(),["901"],true);var page=Assert.Single(NavigationFlatten(result.GetProperty("menu")),n=>n.GetProperty("nodeType").GetString()=="GENERATED_PAGE");var target=page.GetProperty("target");Assert.Equal("101",target.GetProperty("pageId").GetString());Assert.Equal("1",target.GetProperty("tableId").GetString());Assert.Equal("records",target.GetProperty("tableName").GetString());Assert.Equal("/admin/auto/records/101/count",target.GetProperty("countEndpoint").GetString());}
+    /// <summary>实际打包宿主仅保留当前已发布页的路径参数，并按真实计数端点回显。</summary>
+    [Theory]
+    [InlineData("901", "records-list-101?status=active#results", false, "/pages/yzp/records-list-101?status=active#results", true)]
+    [InlineData("901", "/pages/yzp/records-list-101?status=active", true, "/pages/yzp/records-detail-101", false)]
+    [InlineData("902", "pages/main/set_role_permission?section=roles#permissions", false, "/pages/main/set_role_permission?section=roles#permissions", false)]
+    [InlineData("902", "/pages/custom/previous?section=roles", false, "/pages/main/set_role_permission", false)]
+    public void Published_menu_effective_route_keeps_only_parameters_for_current_target(string id, string stored, bool function, string expected, bool showCount)
+    {
+        var model = NavigationCatalog();
+        model.ConfigMenus.Single(menu => menu.Id == id).NavigateUrl = stored;
+        model.ConfigTables[0].IsFunctionTable = function ? 1 : 0;
+        var result = NavigationMenu(model, [id], query: true);
+        var node = Assert.Single(NavigationFlatten(result.GetProperty("menu")), item => item.GetProperty("menu_id").GetString() == id);
+        Assert.Equal(expected, node.GetProperty("target").GetProperty("route").GetString());
+        Assert.Equal(showCount, node.GetProperty("isShowCount").GetBoolean());
+    }
+
     /// <summary>以真实编译模板执行菜单，仅用窄测试授权器指定动作；原身份对象在当前请求中传入。</summary>
     private JsonElement NavigationMenu(MetadataCatalog model,string[] menus,bool query)
     {

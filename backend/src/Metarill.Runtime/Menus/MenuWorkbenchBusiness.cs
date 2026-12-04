@@ -145,16 +145,25 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
             RequireValidMenuGroup(catalog, current, node);
         }
         catch (InvalidOperationException error) when (changedOnly) { throw new BusinessRuleException(error.Message); }
+        var bindingChanged = current is null || current.Kind != node.Kind ||
+            current.ConfigPageId != node.ConfigPageId || current.ConfigCustomPageId != node.ConfigCustomPageId;
+        // 只有新建和改绑才写入新路由。同一目标的改名、排序和移动继续保留原入口参数。
+        node.NavigateUrl = bindingChanged ? node.Kind switch
+        {
+            "GENERATED_PAGE" => Route(catalog, catalog.ConfigPages.Single(page => page.Id == node.ConfigPageId)),
+            "CUSTOM_PAGE" => CustomRoute(catalog.ConfigCustomPages.Single(page => page.Id == node.ConfigCustomPageId)),
+            _ => null
+        } : current!.NavigateUrl;
         var values = MenuValues(node);
-        if (changedOnly) values["navigate_url"] = node.NavigateUrl;
+        if (bindingChanged) values["navigate_url"] = node.NavigateUrl;
         if (current is not null)
         {
             var previous = MenuValues(current);
-            if (changedOnly) previous["navigate_url"] = current.NavigateUrl;
+            if (bindingChanged) previous["navigate_url"] = current.NavigateUrl;
             var changes = values.Where(pair => !Equals(pair.Value, previous[pair.Key])).ToDictionary();
             if (changes.Count == 0) return;
             // 只有实际入口目标变化才复核授权，移动、改名和排序仍保留原菜单 ID 与授权关系。
-            if (changes.ContainsKey("kind") || changes.ContainsKey("config_page_id") || changes.ContainsKey("config_custom_page_id"))
+            if (bindingChanged)
                 await RequireUnreferencedAsync(current, changedOnly, token);
             if (changedOnly) values = changes;
         }
@@ -298,9 +307,9 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
         if(menu.ConfigPageId is{} id&&catalog.ConfigPages.FirstOrDefault(p=>p.Id==id)is{} page)
         {
             var table=catalog.ConfigTables.Single(t=>t.Id==page.ConfigTableId);
-            return new{route=Route(table,page.Id),tableName=table.TableName,pageId=page.Id,tableId=page.ConfigTableId,countEndpoint=SupportsCount(table)?"/admin/auto/"+table.TableName+"/"+page.Id+"/count":null};
+            return new{route=menu.ResolveTargetRoute(Route(table,page.Id)),tableName=table.TableName,pageId=page.Id,tableId=page.ConfigTableId,countEndpoint=SupportsCount(table)?"/admin/auto/"+table.TableName+"/"+page.Id+"/count":null};
         }
-        if(menu.ConfigCustomPageId is{} custom&&catalog.ConfigCustomPages.FirstOrDefault(p=>p.Id==custom)is{} target)return new{route=CustomRoute(target),pageId=target.Id};
+        if(menu.ConfigCustomPageId is{} custom&&catalog.ConfigCustomPages.FirstOrDefault(p=>p.Id==custom)is{} target)return new{route=menu.ResolveTargetRoute(CustomRoute(target)),pageId=target.Id};
         return null;
     }
     private static string CustomRoute(CustomPageMetadata page)

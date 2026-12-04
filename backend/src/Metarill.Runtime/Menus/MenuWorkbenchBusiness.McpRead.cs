@@ -115,8 +115,9 @@ public sealed partial class MenuWorkbenchBusiness
         result["configTableName"] = page is null ? null : catalog.ConfigTables.Single(table => table.Id == page.ConfigTableId).Name;
         result["configCustomPageId"] = custom?.Id;
         result["configCustomPageName"] = custom?.Name;
-        result["navigateUrl"] = menu.NavigateUrl;
-        result["isShowCount"] = menu.IsShowCount;
+        result["navigateUrl"] = page is not null && menu.Kind == "GENERATED_PAGE"
+            ? menu.ResolveTargetRoute(Route(catalog, page)) : menu.NavigateUrl;
+        result["isShowCount"] = menu.IsShowCount == 1 && SupportsCount(catalog, menu) ? 1 : 0;
         return result;
     }
 }
