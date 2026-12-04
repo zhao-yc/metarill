@@ -16,6 +16,22 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
         _ => null
     };
 
+    /// <summary>自动显示属性沿用表级名称。页面简称覆盖取值，同一属性仍使用原名称。</summary>
+    public static string DeclaredNameField(string detail)
+    {
+        if (string.IsNullOrWhiteSpace(detail)) return "name";
+        try
+        {
+            using var document = JsonDocument.Parse(detail);
+            if (document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("nameField", out var field) &&
+                field.ValueKind == JsonValueKind.String && field.GetString() is { Length: > 0 } name)
+                return name;
+        }
+        catch (JsonException) { /* 实际控件验证负责提示不合法的定义。 */ }
+        return "name";
+    }
+
     /// <summary>核对所有已声明的表标识，页面覆盖不能掩盖原表级声明。</summary>
     public bool MatchesTarget(ColumnMetadata source, SelectionControlDetail effective, TableMetadata target)
     {

@@ -125,7 +125,7 @@ internal static class ConfigurationPageQueryRules
         if (implicitField is { } display && (removesOwner ||
             ConfigurationFieldVisibilityRules.ImplicitRuleField(table, newDeclared[index], newDeclared)?.Name != display.Name))
             await ConfigurationFieldVisibilityRules.RequireRetainedImplicitNameAfterColumnChangeAsync(store, project,
-                tableId, change.RecordId, display, rows, removesOwner, token);
+                tableId, change.RecordId, source, display, rows, removesOwner, token);
         if (derived.Length == 0) return;
         var after = QueryableColumns(table, newDeclared).ToDictionary(column => column.ColumnName, StringComparer.OrdinalIgnoreCase);
         var affected = derived.Where(column => !after.TryGetValue(column.ColumnName, out var next) || next.ColumnName != column.ColumnName ||

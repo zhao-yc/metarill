@@ -246,6 +246,63 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>非冗余下拉及单选的原名称依赖与实际配置保存一起校验。</summary>
+    [Theory]
+    [InlineData("List", false)]
+    [InlineData("List", true)]
+    [InlineData("SelectPage", false)]
+    [InlineData("SelectPage", true)]
+    public async Task Implicit_single_selection_name_is_retained_for_active_page_rules(string control, bool readOnlyRule)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = 0;
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = control == "SelectPage" ? 1 : 0;
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "department_id";
+        source["logical_type"] = "int64";
+        source["column_type"] = "bigint";
+        source["control_kind"] = control;
+        source["control_detail"] = """{"pageId":"32","tableId":"11","nameField":"name"}""";
+        source["is_virtual_column"] = 0;
+        source["is_join_column"] = 0;
+        AddVisibilityConsumer(f, readOnlyRule ? "id" : "departmentName");
+        if (readOnlyRule)
+            f.Get("config_page", 30)["read_only_condition"] = "department_name == '直属部门'";
+
+        var before = f.Snapshot();
+        var hide = new Dictionary<string, object?> { ["is_in_grid"] = 0, ["is_in_edit"] = 0 };
+        await RequireRejectedAsync(() => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", 40, RecordMutationOperation.Update, hide));
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("30");
+        var patch = JsonSerializer.SerializeToElement(new[] { new { id = "40", isInGrid = 0, isInEdit = 0 } });
+        await RequireRejectedAsync(() => workbench.SavePageFieldsAsync(patch, fields.Revision));
+
+        var displayId = new Dictionary<string, object?>
+        {
+            ["control_detail"] = """{"pageId":"32","tableId":"11","nameField":"id"}"""
+        };
+        await RequireRejectedAsync(SaveColumnAsync);
+        if (readOnlyRule)
+            f.Get("config_page", 30)["read_only_condition"] = "";
+        else
+            f.Get("config_page_column", 41)["is_in_edit"] = 0;
+        await SaveColumnAsync();
+        Assert.Equal(displayId["control_detail"], f.Get("config_column", 20)["control_detail"]);
+
+        Task<bool> SaveColumnAsync() => WriteRuleConfigurationFixtureAsync(f,
+            "config_column", "6217714881724416", 20, RecordMutationOperation.Update, displayId);
+
+        async Task RequireRejectedAsync(Func<Task> action)
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(action);
+            Assert.Contains("department_name", error.Message, StringComparison.Ordinal);
+            Assert.Equal(before, f.Snapshot());
+        }
+    }
+
     /// <summary>只保护实际发布的同页消费方，包括条件中的 JSON 对象属性和常量回显名。</summary>
     [Theory]
     [InlineData("source_column", "", "string", "column_name", "renamed", false)]

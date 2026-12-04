@@ -1,5 +1,6 @@
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
 using Metarill.Runtime.Persistence;
 using ConditionField = Metarill.Runtime.Metadata.ConfigurationPageReadOnlyRules.ConditionField;
 
@@ -50,7 +51,8 @@ internal static class ConfigurationFieldVisibilityRules
             var table = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
                 { ["id"] = SqlRowStore.Id(page, "config_table_id"), ["yz_project_id"] = project }, token)).SingleOrDefault();
             if (table is not null)
-                RequireRetainedImplicitName(page, table, column, columns, columns.Where(row => retained.Contains(SqlRowStore.Id(row))));
+                await RequireRetainedImplicitNameAsync(store, project, page, table, column, columns,
+                    columns.Where(row => retained.Contains(SqlRowStore.Id(row))), token);
         }
     }
 
@@ -68,34 +70,86 @@ internal static class ConfigurationFieldVisibilityRules
     }
 
     /// <summary>隐藏原关系控件会撤掉它的自动名称投影，按保存后的详情规则核对依赖。</summary>
-    internal static void RequireRetainedImplicitName(IReadOnlyDictionary<string, object?> page,
+    internal static async Task RequireRetainedImplicitNameAsync(SqlRowStore store, long project, IReadOnlyDictionary<string, object?> page,
         Dictionary<string, object?> table, Dictionary<string, object?> column,
-        IEnumerable<Dictionary<string, object?>> declared, IEnumerable<IReadOnlyDictionary<string, object?>> editable)
+        IEnumerable<Dictionary<string, object?>> declared, IEnumerable<IReadOnlyDictionary<string, object?>> editable,
+        CancellationToken token)
     {
         if (!CanPublishImplicitName(column)) return;
         var source = MetadataRepository.DecodeRow<ColumnMetadata>(column);
         var fields = declared.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
         var owner = MetadataRepository.DecodeRow<TableMetadata>(table);
         if (ImplicitRuleField(owner, source, fields) is not { } display) return;
-        ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, display);
-        RequireUnusedMapping(page, display, editable);
+        var consumer = editable.FirstOrDefault(row => LosesField(row, display, null));
+        await RequireUnusedImplicitNameAsync(store, project, source, display, page, consumer, token);
     }
 
-    /// <summary>自树叶名是文本，原多选和数据库复选名称按各自的数组控件形状解释。</summary>
+    /// <summary>单值关系先核对原配置确实有稳定可读取的目标名称，历史未接通的规则仍可清理。</summary>
+    private static async Task RequireUnusedImplicitNameAsync(SqlRowStore store, long project, ColumnMetadata source,
+        ConditionField display, IReadOnlyDictionary<string, object?> page, IReadOnlyDictionary<string, object?>? consumer,
+        CancellationToken token)
+    {
+        if (consumer is null && !ConfigurationPageReadOnlyRules.UsesField(page, display)) return;
+        if (source.ControlKind is "List" or "SelectPage" && !await HasOriginalSingleNameAsync(store, project, source, token)) return;
+        ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, display);
+        if (consumer is not null) throw InUse(page, display, consumer);
+    }
+
+    /// <summary>按控件归属识别可能由来源发布的自动名称。</summary>
     internal static ConditionField? ImplicitRuleField(TableMetadata table, ColumnMetadata source,
         IReadOnlyList<ColumnMetadata> fields)
     {
-        var name = source.ControlKind == "CascadeTree" ? CascadeTreeStorageColumns.ImplicitReadName(table, source, fields)
-            : MultiNameStorageColumns.ImplicitReadName(table, source, fields);
+        var name = source.ControlKind switch
+        {
+            "CascadeTree" => CascadeTreeStorageColumns.ImplicitReadName(table, source, fields),
+            "List" or "SelectPage" => ImplicitSingleName(table, source, fields),
+            _ => MultiNameStorageColumns.ImplicitReadName(table, source, fields)
+        };
         return name is null ? null : new ConditionField(name, source.ControlKind, "string");
     }
 
+    /// <summary>只有实体表的非冗余单值关系可自动发布原名称，显式同名字段沿独立映射管理。</summary>
+    private static string? ImplicitSingleName(TableMetadata table, ColumnMetadata source, IReadOnlyList<ColumnMetadata> fields)
+    {
+        if (table is not { IsRongyu: 0, IsView: 0, IsFunctionTable: 0 } || source.ConfigTableId != table.Id ||
+            source.IsVirtualColumn != 0 || source.Extra.GetValueOrDefault("isJoinColumn").ToString() is "1" or "True" ||
+            source.ColumnName.Length <= 3 || !source.ColumnName.EndsWith("_id", StringComparison.Ordinal))
+            return null;
+        var label = SelectionControlDetail.DeclaredNameField(source.ControlDetail);
+        if (label.Equals("id", StringComparison.OrdinalIgnoreCase) || !MetadataValidation.IsIdentifier(label)) return null;
+        var alias = source.ColumnName[..^3] + "_" + label;
+        return fields.Any(column => column.ColumnName.Equals(alias, StringComparison.OrdinalIgnoreCase)) ? null : alias;
+    }
+
+    /// <summary>复用原配置的目标页、范围和显示字段校验。只接受生成器支持的文本或有类型标量。</summary>
+    private static async Task<bool> HasOriginalSingleNameAsync(SqlRowStore store, long project, ColumnMetadata source,
+        CancellationToken token)
+    {
+        try
+        {
+            ColumnMetadata? label;
+            if (source.ControlKind == "List")
+                label = (await ConfigurationListRules.ValidateAsync(store, project, source, null, token))?.Display;
+            else
+            {
+                var target = await ConfigurationSelectionRules.ValidateAsync(store, project, source, null, token);
+                (label, _) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
+                    MetadataWorkbenchRules.ParseId(target.Id), SelectionControlDetail.DeclaredNameField(source.ControlDetail),
+                    "选择页", token);
+            }
+            return label is not null && !ExactDataManageValues.IsSensitiveField(label.ColumnName) &&
+                !ArrayFieldControl.UsesJsonArray(label.LogicalType, label.ControlKind) &&
+                (label.LogicalType is "string" or "text" or "json" or "varchar" || MultiValueLabel.IsTyped(label.LogicalType));
+        }
+        catch (BusinessRuleException) { return false; }
+    }
+
     private static bool CanPublishImplicitName(IReadOnlyDictionary<string, object?> column) =>
-        SqlRowStore.Text(column, "control_kind") is "CascadeTree" or "MultiSelectPage" or "MultiCheckBoxDatabase";
+        SqlRowStore.Text(column, "control_kind") is "CascadeTree" or "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase";
 
     /// <summary>表级定义移除自动名称时，在原来发布该值的页面核对只读及仍有效的表单规则。</summary>
     internal static async Task RequireRetainedImplicitNameAfterColumnChangeAsync(SqlRowStore store, long project,
-        long tableId, long sourceId, ConditionField display, IReadOnlyList<Dictionary<string, object?>> columns,
+        long tableId, long sourceId, ColumnMetadata source, ConditionField display, IReadOnlyList<Dictionary<string, object?>> columns,
         bool removesSource, CancellationToken token)
     {
         var consumers = columns.Where(row => (!removesSource || SqlRowStore.Id(row) != sourceId) &&
@@ -113,9 +167,8 @@ internal static class ConfigurationFieldVisibilityRules
         var pages = await store.ReadForUpdateAsync("config_page", scope, token);
         foreach (var page in pages.Where(row => readablePages.Contains(SqlRowStore.Id(row))))
         {
-            ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, display);
             var consumer = editableConsumers[SqlRowStore.Id(page)].FirstOrDefault();
-            if (consumer is not null) throw InUse(page, display, consumer);
+            await RequireUnusedImplicitNameAsync(store, project, source, display, page, consumer, token);
         }
     }
 

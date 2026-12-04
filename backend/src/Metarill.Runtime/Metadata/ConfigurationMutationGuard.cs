@@ -337,7 +337,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             await ValidateInitializersAsync(validation, project, tableId, token);
             await ValidateJoinPlanChangeAsync(validation, project, token);
         }
-        if (SqlRowStore.Text(original, "control_kind") is "CascadeTree" or "MultiSelectPage" or "MultiCheckBoxDatabase" &&
+        if (SqlRowStore.Text(original, "control_kind") is "CascadeTree" or "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" &&
             (deleting || validation.SubmittedFields.Any(key => key is "control_kind" or "control_detail" or
                 "column_name" or "config_table_id" or "logical_type" or "column_type" or "is_virtual_column" or "is_join_column")))
             await ConfigurationPageQueryRules.RequireRetainedDerivedColumnsAsync(store, project, tableId, validation, token);

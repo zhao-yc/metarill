@@ -123,8 +123,8 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                     var dependency = scope.Columns.Single(row => SqlRowStore.Id(row) == column);
                     ConfigurationPageReadOnlyRules.RequireUnusedMapping(scope.Page, dependency);
                     ConfigurationFieldVisibilityRules.RequireUnusedMapping(scope.Page, dependency, activeConditions);
-                    ConfigurationFieldVisibilityRules.RequireRetainedImplicitName(scope.Page, scope.Table, dependency,
-                        scope.Columns, activeConditions);
+                    await ConfigurationFieldVisibilityRules.RequireRetainedImplicitNameAsync(store,
+                        SqlRowStore.Id(scope.Project), scope.Page, scope.Table, dependency, scope.Columns, activeConditions, cancellationToken);
                     await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, SqlRowStore.Id(scope.Project), pageId,
                         column, cancellationToken);
                 }

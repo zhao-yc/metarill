@@ -44,6 +44,39 @@ public sealed class NonRedundantSingleSelectionTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+    /// <summary>没有显式名称列时，原下拉及单选仍为实际详情规则发布表级别名。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Automatic_single_name_is_available_to_original_detail_rules(bool selectPage)
+    {
+        var catalog = NonRedundantGeneratedFixture.Catalog("mt_nrs_rule");
+        if (selectPage) NonRedundantGeneratedFixture.EnableSingleSelection(catalog, false);
+        catalog.ConfigColumns.RemoveAll(column => column.Id == "111");
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "111");
+        var source = catalog.ConfigPages.Single(page => page.Id == "101");
+        source.Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement("customerName == '锁定'");
+        source.Extra["isUpdate"] = JsonSerializer.SerializeToElement(1);
+        const string name = "Example.OriginalSingleRule";
+        var model = GenerationModel.Create(catalog, name);
+        var table = model.Tables.Single(item => item.Source.Id == "1");
+        var page = table.Pages.Single(item => item.Source.Id == "101");
+        var field = Assert.IsType<ColumnModel>(OriginalVisibilityCompilation.ImplicitDetailName(model, table, page, "customerName"));
+        Assert.Equal("customer_name", field.Source.ColumnName);
+        Assert.DoesNotContain(page.Writable, column => column.Source.ColumnName == "customer_name");
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-single-rule");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), name);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            Assert.Contains(assembly.GetCustomAttributes<GeneratedRuleAliasAttribute>(), alias =>
+                alias.Alias == "customerName");
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>错误目标、辅助名、覆盖或未知父不能生成半可用单选应用。</summary>
     [Theory]
     [InlineData("pageType")][InlineData("path")][InlineData("nameType")][InlineData("targetHidden")][InlineData("scope")][InlineData("nameOverride")][InlineData("foreignTarget")][InlineData("arrayName")]

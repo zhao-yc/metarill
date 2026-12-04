@@ -12,16 +12,8 @@ internal static class SelectionDisplayFieldCompilation
     internal static string NameField(TableModel table,ColumnModel source)
     {
         if(DatabaseCheckboxCompilation.Generic(table,source))return DatabaseCheckboxDefinition.Parse(source.Source.ControlDetail).NameField;
-        if(source.Source.ControlKind is "List" or "SelectPage" or "MultiSelectPage")
-        {
-            try
-            {
-                using var definition=JsonDocument.Parse(source.Source.ControlDetail);
-                if(definition.RootElement.TryGetProperty("nameField",out var field)&&field.ValueKind==JsonValueKind.String&&field.GetString() is {Length:>0} configured)return configured;
-            }
-            catch(JsonException){/* 能力编译器另行报告非法配置。 */}
-        }
-        return "name";
+        return source.Source.ControlKind is "List" or "SelectPage" or "MultiSelectPage"
+            ? SelectionControlDetail.DeclaredNameField(source.Source.ControlDetail) : "name";
     }
 
     /// <summary>沿用原辅助名规则，显式字段优先。非冗余数组可合成原只读名称。</summary>

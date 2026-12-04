@@ -37,8 +37,11 @@ internal static class ConfigurationPageReadOnlyRules
 
     internal static void RequireUnusedMapping(IReadOnlyDictionary<string, object?> page, ConditionField field)
     {
-        if (field.Name != "id" && Fields(page).Any(field.Matches)) throw InUse(page, field);
+        if (UsesField(page, field)) throw InUse(page, field);
     }
+
+    internal static bool UsesField(IReadOnlyDictionary<string, object?> page, ConditionField field) =>
+        field.Name != "id" && Fields(page).Any(field.Matches);
 
     /// <summary>比较原字段和修改后的实际形状，只有活动页面原本发布的依赖才阻止失效变更。</summary>
     internal static async Task RequireRetainedColumnAsync(SqlRowStore store, long project, long tableId, long columnId,
