@@ -213,7 +213,9 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
             var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
             using var runtime=new SharedExcelReadTransport(assembly,Namespace,Entity,sourceCondition:true,actor:exact?.Actor,authorization:exact,guard:guard);
             var physicalParents=Metarill.Data.Queries.RedundantSharedParents.Compile(catalog,"2","201");
-            Assert.Equal(depth+1,Assert.Single(physicalParents).Value.Levels.Count);
+            var parentLevels=Assert.Single(physicalParents).Value.Levels;
+            Assert.Equal(path.Levels.Take(depth+1).Select(level=>level.Read.Page.Source.Id),
+                parentLevels.Select(level=>level.PageId));
             Seed(11,"甲");
             Seed(12,"乙");
             var first=Base(103,"同名");var other=Base(104,"同名");

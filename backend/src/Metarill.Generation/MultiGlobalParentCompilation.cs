@@ -130,8 +130,9 @@ internal static class MultiGlobalParentCompilation
             !GlobalCrossTableTarget.Declared(parentTable)||
             CrossTableStorageColumns.IsLogicalPathField(table.Source,model.Catalog.ConfigColumns,key.Source.ColumnName))
             return null;
-        // 已由共享级联冻结的 R1 父键沿完整祖先路径校验，不能再作为独立多选父键编译。
-        if(!SelectionPageRenderer.Enabled(page)&&SharedRedundantParentCompilation.ForColumn(model,table,page,key).Count>0)
+        // 多选页的普通物理父仍按独立范围校验。实际级联控件托管的末级父键也须沿固定祖先路径。
+        if((!SelectionPageRenderer.Enabled(page)||key.Source.ControlKind=="CascadeTree")&&
+            SharedRedundantParentCompilation.ForColumn(model,table,page,key).Count>0)
             return null;
 
         var condition=FixedConditionPlan.Compile(page.Source.WhereSql,table.Columns.Select(column=>column.Source.ColumnName));

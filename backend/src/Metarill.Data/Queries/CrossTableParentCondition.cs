@@ -91,11 +91,14 @@ public static class CrossTableParentCondition
         PageMetadata page,MetadataStoragePlan storage,bool allowLogical,ColumnMetadata? multiParent=null)=>
         Compile(catalog,table,page,storage,allowLogical,multiParent,null);
 
-    /// <summary>非冗余父级沿同一发布页编译逻辑叶名和跨表层位，避免附件范围与业务候选不一致。</summary>
+    /// <summary>沿用生成器的固定候选页资格，业务和附件据此编译同一目标范围。</summary>
     public static (bool Allowed,FixedConditionSqlPlan? Plan,bool HasLogical,bool HasSelfTree) CompileNestedCandidate(
         MetadataCatalog catalog,TableMetadata table,PageMetadata page,MetadataStoragePlan storage)
     {
         if(page.Extra.TryGetValue("exactDataManageMatchField",out var exact)&&exact.ValueKind!=JsonValueKind.Null&&!string.IsNullOrWhiteSpace(exact.ToString()))
+            return(false,null,false,false);
+        // 先排除依赖请求父键的业务页。来源表兼任字典时，业务页可使用字典条件不开放的级联槽。
+        if(FixedConditionPlan.ReadVariableReferences(page.WhereSql).Any(MultiTargetParentScope.IsParameter))
             return(false,null,false,false);
         var declared=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
         var fields=MySqlNonRedundantReadCompiler.PublishedSelfTreeConditionFields(catalog,table,page,declared);
