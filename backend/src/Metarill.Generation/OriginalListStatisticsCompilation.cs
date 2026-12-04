@@ -28,10 +28,11 @@ internal static class OriginalListStatisticsCompilation
         return result;
     }
 
-    /// <summary>原图读取页面或带已发布物理父范围的统计，在一个快照内生成整个分页响应。</summary>
+    /// <summary>MySQL 列表记录、总数和实际配置的统计共用同一视图；已有级联或父范围继续使用原快照。</summary>
     internal static bool Snapshot(GenerationModel model,TableModel table,PageModel page)=>
         CascadeTreeQueryCompilation.Snapshot(model,table,page)||
-        Enabled(page)&&BackendRenderer.HasPublishedPhysicalReadParent(model,table,page);
+        Enabled(page)&&(BackendRenderer.HasPublishedPhysicalReadParent(model,table,page)||
+            model.Catalog.DatabaseProvider=="mysql"&&ForPage(model,table,page) is {Count:>0});
 
     /// <summary>控制器经生成服务使用业务库会话，分页和聚合的内层读取加入同一快照。</summary>
     internal static string SnapshotService(GenerationModel model,TableModel table,PageModel page)=>Snapshot(model,table,page)?$$"""
@@ -96,15 +97,16 @@ internal static class OriginalListStatisticsCompilation
         var suffix=page.Source.Id;
         var prepare=BackendRenderer.UsesBeforePageQuery(page)?$"        request=service.PreparePageQuery{suffix}(request,actor);\n":"";
         var pageMethod=BackendRenderer.PageQueryMethod(page);
-        var statistics=Enabled(page)?$"        response.Map[\"statistics\"]=await service.Statistics{suffix}Async(request,actor,page,cancellationToken);":"";
+        var hasStatistics=Enabled(page);
+        var statistics=hasStatistics?$"        response.Map[\"statistics\"]=await service.Statistics{suffix}Async(request,actor,page,cancellationToken);":"";
         var labels=selectionLabels is {Count:>0}?"        response.Map[\"selectionLabels\"]=SelectionLabels(page.Records);":"";
         var labelMethod=selectionLabels is {Count:>0}?SelectionLabels(page,selectionLabels):"";
         if(snapshot)return $$"""
     /// <summary>原分页与统计共享生成项目业务库的读取快照，授权先于读取。</summary>
-    public Task<R<PageResult<{{page.Name}}Vo>>> Page([FromBody] PageRequest request,CancellationToken cancellationToken)
+    public {{(hasStatistics?"async ":"")}}Task<R<PageResult<{{page.Name}}Vo>>> Page([FromBody] PageRequest request,CancellationToken cancellationToken)
     {
         var actor=Actor("list");
-{{prepare}}        return service.InPageReadSnapshot{{suffix}}Async(actor,async()=>
+{{prepare}}        return {{(hasStatistics?"await ":"")}}service.InPageReadSnapshot{{suffix}}Async(actor,async()=>
         {
             var page=await service.{{pageMethod}}(request,actor,cancellationToken);var response=R<PageResult<{{page.Name}}Vo>>.Success(page);
 {{(statistics.Length>0?"    "+statistics:"")}}

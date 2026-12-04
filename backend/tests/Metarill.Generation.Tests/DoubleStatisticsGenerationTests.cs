@@ -33,6 +33,12 @@ public sealed partial class DoubleStatisticsGenerationTests
             var source=File.ReadAllText(Path.Combine(output,"Services",table.Name+"Service.g.cs"));
             Assert.Contains("LegacyStatisticsMath.SumDouble",source);
             Assert.Contains(nonredundant?"DoubleSums":"FloatingStatistics.SumAsync",source);
+            var controllerPath=Path.Combine(output,"Controllers",page.Name+"Controller.g.cs");
+            var controllerSource=await File.ReadAllTextAsync(controllerPath);
+            var readSnapshot=controllerSource.IndexOf($"service.InPageReadSnapshot{page.Source.Id}Async(actor",StringComparison.Ordinal);
+            var pageRead=controllerSource.IndexOf($"service.Page{page.Source.Id}Async(request,actor",StringComparison.Ordinal);
+            var statisticsRead=controllerSource.IndexOf($"service.Statistics{page.Source.Id}Async(request,actor,page",StringComparison.Ordinal);
+            Assert.True(readSnapshot>=0&&pageRead>readSnapshot&&statisticsRead>pageRead);
             if (nonredundant)
             {
                 var start=source.IndexOf(" Statistics101Async(",StringComparison.Ordinal);

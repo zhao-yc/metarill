@@ -34,6 +34,28 @@ public sealed class OriginalListStatisticsTests(OriginalStatisticsFixture fixtur
         Assert.Equal(new[]{"301:list"},run.Authorization.Checks);Assert.Equal(1,run.Authorization.ActorCalls);
     }
 
+    /// <summary>首次数量查询后另一个请求删除记录，本次分页和页脚仍按同一个已建立的快照读取。</summary>
+    [Fact]
+    public async Task Page_and_statistics_share_the_rows_visible_before_a_concurrent_change()
+    {
+        using var run = new StatisticsRun(fixture);
+        var request = new PageRequest { PageSize = 2, Filters = new() { ["name"] = JsonSerializer.SerializeToElement("目标") } };
+        run.Provider.AfterCount = () => run.Provider.Rows = run.Provider.Rows[1..];
+        var first = await run.Page(request);
+        var page = first.GetProperty("data");
+        var statistics = first.GetProperty("map").GetProperty("statistics");
+        Assert.Equal(2, page.GetProperty("total").GetInt64());
+        Assert.Equal(2, page.GetProperty("records").GetArrayLength());
+        Assert.Equal(10m, statistics.GetProperty("amount").GetProperty("total").GetDecimal());
+        Assert.Equal(50m, statistics.GetProperty("status").GetProperty("total").GetDecimal());
+        var snapshot = Assert.Single(run.Provider.SnapshotRows).Key;
+        Assert.All(run.Provider.ReadTransactions, transaction => Assert.Same(snapshot, transaction));
+
+        var next = await run.Page(request);
+        Assert.Equal(1, next.GetProperty("data").GetProperty("total").GetInt64());
+        Assert.Equal(0m, next.GetProperty("map").GetProperty("statistics").GetProperty("amount").GetProperty("total").GetDecimal());
+    }
+
     /// <summary>分母为零时沿原Java省略百分比键，合计仍为零，不能返回NaN或虚构100%。</summary>
     [Fact]
     public async Task Empty_results_keep_original_empty_ratio_objects_and_zero_sums()
@@ -65,6 +87,7 @@ public sealed class OriginalListStatisticsTests(OriginalStatisticsFixture fixtur
         Assert.Null(OriginalListStatisticsCompilation.ForPage(model,table,page));Assert.Empty(OriginalListStatisticsCompilation.Service(model,table,page));
         Assert.DoesNotContain("statistics",OriginalListStatisticsCompilation.Controller(page),StringComparison.OrdinalIgnoreCase);
         using var run=new StatisticsRun(fixture,false);var response=await run.Page(new());Assert.False(response.GetProperty("map").TryGetProperty("statistics",out _));Assert.Equal(2,run.Provider.Calls.Count);
+        Assert.Empty(run.Provider.SnapshotRows);
     }
 
     /// <summary>统计字段必须已进入列表可读集合，隐藏字段和不支持的字符串求和不能旁路泄露。</summary>
@@ -112,6 +135,7 @@ public sealed class OriginalListStatisticsTests(OriginalStatisticsFixture fixtur
     {
         using var run=new StatisticsRun(fixture);run.Authorization.Deny=true;
         await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>run.Page(new()));Assert.Empty(run.Provider.Calls);
+        Assert.Empty(run.Provider.SnapshotRows);
     }
 
     /// <summary>页脚结构与文案保持，只保护等待/重置时空statistics对象的属性访问。</summary>
@@ -210,9 +234,16 @@ internal sealed class StatisticsAuthorization:IRuntimeAuthorization
 internal sealed class StatisticsMemoryProvider:IDatabaseProvider,IDisposable
 {
     internal object[] Rows=[];internal double? DoubleAggregateOverride;internal List<(string Method,int Page)> Calls {get;}=[];
+    private readonly TrustedSecurityMemoryProvider snapshotTransport = new()
+    {
+        QueryRows = (_, _) => throw new InvalidOperationException("统计离线传输禁止直接执行 ADO 查询。")
+    };
+    internal Dictionary<DbTransaction, object[]> SnapshotRows { get; } = new();
+    internal List<DbTransaction?> ReadTransactions { get; } = [];
+    internal Action? AfterCount { get; set; }
     internal IFreeSql Orm {get;}
     internal IFreeSql MetadataOrm {get;}
-    /// <summary>使用真实 MySQL ORM 元数据核对生成列，所有连接及写入继续禁止。</summary>
+    /// <summary>使用真实 MySQL ORM 元数据核对生成列，业务读取使用内存数据及事务。</summary>
     internal StatisticsMemoryProvider()
     {
         MetadataOrm=new FreeSqlBuilder().UseConnectionFactory(DataType.MySql,()=>throw new InvalidOperationException("统计离线元数据禁止连接数据库。")).UseAutoSyncStructure(false).Build();
@@ -225,8 +256,14 @@ internal sealed class StatisticsMemoryProvider:IDatabaseProvider,IDisposable
     public void Validate(DatabaseOptions options){}
     /// <summary>所有读取统一回到本实例代理。</summary>
     public IFreeSql CreateOrm(DatabaseOptions options)=>Orm;
-    /// <summary>若测试意外进入ADO立即失败。</summary>
-    public DbConnection CreateConnection(DatabaseOptions options)=>throw new InvalidOperationException("统计离线传输禁止连接数据库。");
+    /// <summary>只为离线 ORM 查询提供内存事务，所有业务读取仍由强类型表达式执行。</summary>
+    public DbConnection CreateConnection(DatabaseOptions options) => snapshotTransport.CreateConnection(options);
+    public async ValueTask<DbTransaction> BeginReadSnapshotAsync(DbConnection connection, CancellationToken token = default)
+    {
+        var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, token);
+        SnapshotRows.Add(transaction, Rows.ToArray());
+        return transaction;
+    }
     /// <summary>仅复用现有MySQL标识符格式，不执行SQL。</summary>
     public string QuoteIdentifier(string value)=>new MySqlDatabaseProvider().QuoteIdentifier(value);
     /// <summary>保留固定参数占位风格。</summary>
@@ -261,12 +298,13 @@ public class StatisticsSelectProxy<T>:DispatchProxy where T:class
     internal StatisticsMemoryProvider Provider=null!;
     private readonly List<Func<T,bool>> predicates=[];private readonly List<(Delegate Key,bool Descending)> orders=[];
     private int page,size,limit;private bool floating;
+    private DbTransaction? transaction;
     /// <summary>真实生成谓词在强类型实体上执行，分页和聚合调用各自记录，禁止未知API静默成功。</summary>
     protected override object? Invoke(MethodInfo? method,object?[]? args)
     {
         var name=method!.Name;args??=[];
         var lambda=args.OfType<LambdaExpression>().FirstOrDefault();
-        if(name=="WithTransaction")return this;
+        if(name=="WithTransaction"){transaction=(DbTransaction?)args[0];return this;}
         if(name=="Where"){predicates.Add(CompilePredicate(Assert.IsAssignableFrom<Expression<Func<T,bool>>>(lambda)));return this;}
         if(name=="OrderBy"&&lambda is null){Assert.Null(args[0]);orders.Clear();return this;}
         if(name is "OrderBy" or "OrderByDescending"){orders.Add((lambda!.Compile(),name=="OrderByDescending"));return this;}
@@ -274,8 +312,18 @@ public class StatisticsSelectProxy<T>:DispatchProxy where T:class
         if(name=="Limit"){limit=(int)args[0]!;return this;}
         if(name=="GroupBy"){Assert.Contains("LOG2",Assert.IsType<string>(args[0]));floating=true;return this;}
         if(name=="Page"){page=(int)args[0]!;size=(int)args[1]!;return this;}
-        var rows=Provider.Rows.Cast<T>().Where(row=>predicates.All(predicate=>predicate(row)));
-        if(name=="CountAsync"){Provider.Calls.Add((name,page));return Task.FromResult(rows.LongCount());}
+        Provider.ReadTransactions.Add(transaction);
+        var rows=(transaction is null ? Provider.Rows : Provider.SnapshotRows[transaction]).Cast<T>()
+            .Where(row=>predicates.All(predicate=>predicate(row)));
+        if(name=="CountAsync")
+        {
+            Provider.Calls.Add((name,page));
+            var count=rows.LongCount();
+            var afterCount=Provider.AfterCount;
+            Provider.AfterCount=null;
+            afterCount?.Invoke();
+            return Task.FromResult(count);
+        }
         if(name=="ToListAsync"&&floating)
         {
             // 仅替代终端桶传输，系数从独立IEEE位型构造；实际SQL另交真实ORM和MySQL验证。
