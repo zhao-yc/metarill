@@ -33,6 +33,7 @@ internal static class ConfigurationReferenceRules
         var coverage = new List<string>
         {
             "检查当前项目的页面字段、索引字段、下拉、单选、多选、普通数据库复选和级联的结构化映射及已保存的多级联接。",
+            "已支持的候选条件按变量语法定位当前表单字段，并识别实际页面覆盖。",
             "SQL、排序表达式、自定义控件脚本、动态规则和手写代码不做全文推断；无命中不代表不存在这些依赖。",
             "下拉、单选、多选和复选沿各自的有效页面明细，级联页面明细整体覆盖。",
             "显式目标标识越界时不按同名表回退。未知目标和无效配置需打开原配置核对。"
@@ -44,6 +45,7 @@ internal static class ConfigurationReferenceRules
                 overridden ? "含页面覆盖明细，按控件规则生效" : "继承表字段控件明细");
         }).ToArray();
         var controls = new List<ConfigurationControlReference>();
+        var formProperty = ConfigurationRelationConditions.FormPropertyName(target.ColumnName);
         var joinConsumers = FindRelationConsumers(columns, tables, pages, new(ConfigurationRelationReferenceKind.Column, target.Id),
             source => coverage.Add("未能解析字段 " + source.Id + " 的关联列映射，需打开原配置核对。"));
         foreach (var source in columns)
@@ -70,6 +72,13 @@ internal static class ConfigurationReferenceRules
             var sourceTable = tables[source.ConfigTableId]; var page = field is null ? null : pages[field.ConfigPageId];
             controls.Add(new(field is null ? "column" : "pageColumn", source.Id, source.ColumnName, source.Name, sourceTable.Id, sourceTable.TableName,
                 page?.Id, page?.Name, field?.Id, source.ControlKind, path, property, "结构化映射 " + path + " 引用该字段"));
+        }
+        // 表单变量只绑定候选控件所在表。返回固定参数路径及字段位置，无需回显查询文本。
+        void AddForm(ColumnMetadata source, PageColumnMetadata? field, string where)
+        {
+            if (source.ConfigTableId != owner.Id || formProperty.Length == 0) return;
+            if (ConfigurationRelationFormReferences.ReadInputProperties(owner.TableName, where).Contains(formProperty, StringComparer.Ordinal))
+                Add(source, field, owner, "whereSql.formParameters", target.ColumnName);
         }
         // 表名仅在项目内唯一匹配；显式标识不存在时绝不按名称寻找替代对象。
         TableMetadata? Table(string? id, string? name)
@@ -100,12 +109,15 @@ internal static class ConfigurationReferenceRules
                 if (source.ControlKind == "List")
                 {
                     if (ConfigurationListRules.ReadDefinition(source, overrideText) is not { } definition) return;
+                    if (definition.Where == definition.FixedWhere) AddForm(source, field, definition.Where);
                     var pageTable = PageTable(definition.PageId);
                     if (definition.PageId.Length > 0 && pageTable is null) return;
                     var (tableId, tableName) = definition.TargetLookup(source, pageTable?.Id);
                     var referenced = Table(tableId, tableName);
                     if (referenced is null || !definition.MatchesTable(source, referenced) ||
                         pageTable is not null && pageTable.Id != referenced.Id) return;
+                    if (definition.Where != definition.FixedWhere)
+                        AddForm(source, field, ConfigurationListRules.EffectiveWhere(catalog, referenced, definition));
                     Add(source, field, referenced, "nameField", definition.NameField);
                     Add(source, field, referenced, "idField", "id");
                     return;
@@ -115,6 +127,7 @@ internal static class ConfigurationReferenceRules
                     var linkedPage = Extra(source, "linkConfigPageId");
                     var baseline = SelectionControlDetail.Resolve(source.ControlDetail, null, linkedPage);
                     var effective = field is null ? baseline : SelectionControlDetail.Resolve(source.ControlDetail, overrideText, linkedPage);
+                    AddForm(source, field, effective.WhereSql);
                     var referenced = PageTable(effective.PageId);
                     if (referenced is not { IsFunctionTable: 0 } || !baseline.MatchesTarget(source, effective, referenced) ||
                         baseline.PageId.Length > 0 && PageTable(baseline.PageId)?.Id != referenced.Id) return;
@@ -126,9 +139,10 @@ internal static class ConfigurationReferenceRules
                 {
                     if (PlatformRoleCheckboxBinding.IsProtectedTable(tables[source.ConfigTableId])) return;
                     var baseline = DatabaseCheckboxDefinition.Parse(source.ControlDetail);
+                    var effective = baseline.WithPageOverride(overrideText);
+                    AddForm(source, field, effective.WhereSql);
                     var referenced = CheckboxTarget(source, baseline);
                     if (referenced is null) return;
-                    var effective = baseline.WithPageOverride(overrideText);
                     if (effective != baseline && CheckboxTarget(source, effective)?.Id != referenced.Id) return;
                     Add(source, field, referenced, "nameField", effective.NameField);
                     Add(source, field, referenced, "idField", "id");

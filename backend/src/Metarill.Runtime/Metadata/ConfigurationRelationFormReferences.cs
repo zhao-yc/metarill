@@ -88,16 +88,29 @@ internal static class ConfigurationRelationFormReferences
                     DatabaseCheckboxDefinition.Parse(control.ControlDetail).WithPageOverride(overlay).WhereSql,
                 _ => ""
             };
-            if (!where.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal)) return [];
+            return ReadInputProperties(tableName, where);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
+        {
+            // 历史无效声明仍由原保存和生成入口报告，允许移除无效配置。
+            return [];
+        }
+    }
+
+    /// <summary>保存保护与只读定位使用同一语法变量及原表名槽。字面量和不支持的语句不构成引用。</summary>
+    internal static IReadOnlyList<string> ReadInputProperties(string tableName, string where)
+    {
+        if (!where.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal)) return [];
+        try
+        {
             return FixedConditionPlan.ReadVariableReferences(where)
                 .Where(variable => variable.StartsWith(RelationConditionForm.Prefix, StringComparison.Ordinal))
                 .Select(variable => variable[RelationConditionForm.Prefix.Length..].Split('.'))
                 .Where(path => RelationConditionForm.MatchesOwner(path, tableName))
                 .Select(path => path[^1]).ToArray();
         }
-        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
         {
-            // 历史无效声明仍由原保存和生成入口报告，允许移除无效配置。
             return [];
         }
     }

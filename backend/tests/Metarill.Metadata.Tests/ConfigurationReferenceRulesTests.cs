@@ -158,6 +158,56 @@ public sealed class ConfigurationReferenceRulesTests
         Assert.All(name, item => Assert.Equal("levels[0].nameField", item.ReferencePath));
     }
 
+    /// <summary>原候选引用表单值时，定位表级条件和有效页面覆盖，忽略字面文本及其它表名槽。</summary>
+    [Theory]
+    [InlineData("List")]
+    [InlineData("SelectPage")]
+    [InlineData("MultiSelectPage")]
+    [InlineData("MultiCheckBoxDatabase")]
+    public void Candidate_form_inputs_report_the_actual_column_and_page_condition(string kind)
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = kind;
+        if (kind == "MultiCheckBoxDatabase") source.ColumnName = "target_table_ids";
+        source.ControlDetail = """{"pageId":"100","nameField":"title","whereSql":"title=@formParameters.sourceTable.formChoice AND title<>'PRIVATE_SENTINEL @formParameters.literalKey'"}""";
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "22", ConfigTableId = "2", ColumnName = "form_choice", YzProjectId = "1" },
+            new() { Id = "23", ConfigTableId = "2", ColumnName = "alternate_key", YzProjectId = "1" },
+            new() { Id = "24", ConfigTableId = "2", ColumnName = "literal_key", YzProjectId = "1" }
+        ]);
+
+        var original = ConfigurationReferenceRules.Build(catalog, "22");
+        Assert.Equal(new[] { "column", "pageColumn" }, original.Controls.Select(item => item.SourceType));
+        Assert.All(original.Controls, item => Assert.Equal("whereSql.formParameters", item.ReferencePath));
+        Assert.DoesNotContain("PRIVATE_SENTINEL", JsonSerializer.Serialize(original));
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "24").Controls);
+
+        var field = catalog.ConfigPageColumns.Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"whereSql":"title=@formParameters.alternateKey"}""");
+        Assert.Equal("column", Assert.Single(ConfigurationReferenceRules.Build(catalog, "22").Controls).SourceType);
+        Assert.Equal("31", Assert.Single(ConfigurationReferenceRules.Build(catalog, "23").Controls).PageColumnId);
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"whereSql":"title=@formParameters.otherTable.alternateKey"}""");
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "23").Controls);
+    }
+
+    /// <summary>固定下拉页显式留空清除本页条件，原普通下拉继续继承表级条件。</summary>
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    public void List_form_references_follow_explicit_empty_candidate_conditions(bool fixedQuery, int expectedReferences)
+    {
+        var catalog = Catalog();
+        if (fixedQuery) catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = 0;
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = "List";
+        source.ControlDetail = """{"pageId":"100","nameField":"title","whereSql":"title=@formParameters.formChoice"}""";
+        catalog.ConfigColumns.Add(new() { Id = "22", ConfigTableId = "2", ColumnName = "form_choice", YzProjectId = "1" });
+        catalog.ConfigPageColumns.Single().Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"whereSql":null}""");
+
+        Assert.Equal(expectedReferences, ConfigurationReferenceRules.Build(catalog, "22").Controls.Count);
+    }
+
     /// <summary>旧声明同时参与List名称和单层联接引用。显式失效页继续保持不可推断。</summary>
     [Theory]
     [InlineData("joinTable")]

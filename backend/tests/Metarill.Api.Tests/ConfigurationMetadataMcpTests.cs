@@ -108,6 +108,14 @@ public sealed partial class ConfigurationMetadataMcpTests
         });
         Assert.Equal(Id(Field), controls[1].GetProperty("pageColumnId").GetString());
         Assert.DoesNotContain("PRIVATE_FIXTURE_CONDITION", data.GetRawText());
+
+        var formInput = Success(await ConfigurationMetadataMcpTools.GetColumnReferences(Id(Column + 2), fixture.Candidates,
+            fixture.Authorization, Logger, CancellationToken.None));
+        var inputControls = formInput.GetProperty("controls").EnumerateArray().ToArray();
+        Assert.Equal(2, inputControls.Length);
+        Assert.All(inputControls, control => Assert.Equal("whereSql.formParameters", control.GetProperty("referencePath").GetString()));
+        Assert.Equal(Id(Field), inputControls[1].GetProperty("pageColumnId").GetString());
+        Assert.DoesNotContain("PRIVATE_FIXTURE_CONDITION", formInput.GetRawText());
     }
 
     /// <summary>结构工具识别网页登录会话和完整确认参数，非法请求不读取元数据或建立目标连接。</summary>
@@ -462,7 +470,8 @@ public sealed partial class ConfigurationMetadataMcpTests
             rows["config_table"] = [Row(Table, Project, ("table_name", "reference_target")), Row(Table + 1, Project, ("table_name", "reference_source"))];
             rows["config_column"] = [Row(Column, Project, ("config_table_id", Table), ("column_name", "name"), ("logical_type", "string")),
                 Row(Column + 1, Project, ("config_table_id", Table + 1), ("column_name", "reference_target_ids"), ("logical_type", "string"),
-                    ("control_kind", "MultiCheckBoxDatabase"), ("control_detail", """{"table":"reference_target","whereSql":"PRIVATE_FIXTURE_CONDITION"}"""))];
+                    ("control_kind", "MultiCheckBoxDatabase"), ("control_detail", """{"table":"reference_target","whereSql":"name=@formParameters.referenceFilter AND name<>'PRIVATE_FIXTURE_CONDITION'"}""")),
+                Row(Column + 2, Project, ("config_table_id", Table + 1), ("column_name", "reference_filter"), ("logical_type", "string"))];
             rows["config_page"] = [Row(Page, Project, ("config_table_id", Table + 1), ("yz_admin_type_id", Admin))];
             rows["config_page_column"] = [Row(Field, Project, ("config_page_id", Page), ("config_column_id", Column + 1), ("control_detail", """{"nameField":"name"}"""))];
             foreach (var table in new[] { "config_menu", "config_custom_page", "config_button", "config_child", "config_index", "config_index_column" })

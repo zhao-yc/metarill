@@ -222,13 +222,19 @@ internal static class ConfigurationListRules
     private static async Task<string> EffectiveWhereAsync(SqlRowStore store, long project, TableMetadata target,
         Definition definition, CancellationToken token)
     {
-        if (definition.Where == definition.FixedWhere) return definition.Where;
-        if (target is { IsRongyu: 0, IsView: 0, IsFunctionTable: 0 }) return definition.FixedWhere;
+        if (definition.Where == definition.FixedWhere || UsesFixedTarget(target)) return definition.FixedWhere;
         var tables = await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
             { ["yz_project_id"] = project }, token);
         var catalog = new MetadataCatalog { ConfigTables = tables.Select(MetadataRepository.DecodeRow<TableMetadata>).ToList() };
-        return ProjectScopedSingleRelationTarget.UsesFixedListCandidates(catalog) ? definition.FixedWhere : definition.Where;
+        return EffectiveWhere(catalog, target, definition);
     }
+
+    /// <summary>配置引用查询使用同一项目快照，沿用保存时按目标及项目选择的清空规则。</summary>
+    internal static string EffectiveWhere(MetadataCatalog catalog, TableMetadata target, Definition definition) =>
+        UsesFixedTarget(target) || ProjectScopedSingleRelationTarget.UsesFixedListCandidates(catalog)
+            ? definition.FixedWhere : definition.Where;
+
+    private static bool UsesFixedTarget(TableMetadata target) => target is { IsRongyu: 0, IsView: 0, IsFunctionTable: 0 };
 
     /// <summary>依据原表、页面或旧外键前缀确定实际目标，不能借用同名字段的其它表。</summary>
     private static async Task<TableMetadata> ResolveTargetAsync(SqlRowStore store, long project,
