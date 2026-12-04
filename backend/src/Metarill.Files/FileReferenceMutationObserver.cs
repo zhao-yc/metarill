@@ -209,7 +209,9 @@ public sealed class FileReferenceMutationObserver(SqlRowStore store, FileMetadat
             .Concat(logical).ToArray();
         // 同一页面的@parentId只有一个实际值，多条等值条件不得被解释为互不相干的父身份。
         if (ids.Distinct(StringComparer.Ordinal).Skip(1).Any()) throw new UnauthorizedAccessException("实际记录不满足同一父记录范围。");
-        foreach(var parent in parents.DistinctBy(parent=>(parent.Scope.Parent.Id,parent.Id,parent.Scope.PublishedPageId))
+        // 同一字典页上的不同下拉可以有各自的附加条件，写入时每个条件都要执行。
+        foreach(var parent in parents.DistinctBy(parent=>(parent.Scope.Parent.Id,parent.Id,parent.Scope.PublishedPageId,
+            ControlSource:parent.Scope.PublishedForms is null?null:parent.Scope.Source.Id))
             .OrderBy(parent=>parent.Scope.Parent.TableName,StringComparer.Ordinal).ThenBy(parent=>parent.Id))
         {
             if(!await parent.Scope.ExistsAsync(store.Session,parent.Id,actor,true,token,record,authorization))

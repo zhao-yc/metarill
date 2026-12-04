@@ -63,7 +63,10 @@ public sealed class GlobalSharedParentGenerationTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task Independent_cross_path_and_stored_foreign_key_share_the_published_parent(bool noProject, bool controlCondition)
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task Independent_cross_path_and_stored_foreign_key_share_the_published_parent(bool noProject, bool controlCondition,
+        bool sourceForm = false)
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, 1, noProject, files: true);
         UseIndependentCrossPath(catalog);
@@ -73,6 +76,18 @@ public sealed class GlobalSharedParentGenerationTests
                 ColumnName = "store_id", LogicalType = "int64" });
             catalog.ConfigColumns.Single(column => column.Id == "91").ControlDetail =
                 """{"tableId":"3","nameField":"name","whereSql":"name<>'隐藏' AND store_id=@current_store_id"}""";
+        }
+        if (sourceForm)
+        {
+            catalog.ConfigColumns.AddRange([
+                new() { Id = "391", ConfigTableId = "2", YzProjectId = catalog.YzProjectId, ColumnName = "entry_zone", LogicalType = "int64" },
+                new() { Id = "392", ConfigTableId = "3", YzProjectId = catalog.YzProjectId, ColumnName = "zone_id", LogicalType = "int64" }]);
+            // 表级下拉配置也用于同表其他页面，在各实际使用页开放同一来源字段。
+            foreach (var sourcePage in catalog.ConfigPages.Where(page => page.ConfigTableId == "2"))
+                catalog.ConfigPageColumns.Add(new() { Id = sourcePage.Id + "391", ConfigPageId = sourcePage.Id, ConfigColumnId = "391",
+                    YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 });
+            catalog.ConfigColumns.Single(column => column.Id == "91").ControlDetail =
+                """{"tableId":"3","nameField":"name","whereSql":"name<>'隐藏' AND store_id=@current_store_id AND zone_id=@formParameters.entryZone"}""";
         }
         const string projectNamespace = "Example.IndependentPublishedParent";
         var model = GenerationModel.Create(catalog, projectNamespace);
@@ -96,6 +111,13 @@ public sealed class GlobalSharedParentGenerationTests
                 Assert.Contains("SharedGlobalParentCondition206_91.BindAccount(actor)", code);
                 Assert.Contains($"CrossScope206_{path.Read.Source.Source.Id}_0(actor,false)", code);
                 Assert.Contains("@current_store_id", code);
+                if (sourceForm)
+                {
+                    Assert.DoesNotContain("formParameters.entryZone", path.ControlCondition!.Definition);
+                    Assert.Contains("submitted.Contains(\"entry_zone\")", code);
+                    Assert.Contains("[\"formParameters.entryZone\"] = entity.EntryZone", code);
+                    Assert.Contains("ReadOptionsForm206_91", code);
+                }
             }
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var service = assembly.GetType(projectNamespace + ".Generated.Services.SharedParentSourceService", true)!;

@@ -22,13 +22,16 @@ public sealed class FileGlobalSharedMixedParentScopeTests
     [InlineData(false, "fixed")]
     [InlineData(true, "account")]
     [InlineData(true, "sourceForm")]
+    [InlineData(false, "sourceForm")]
+    [InlineData(true, "unknownForm")]
+    [InlineData(true, "wrongFormType")]
     public void Independent_global_parent_reuses_the_same_published_level(bool noProject, string condition)
     {
         var catalog = IndependentCatalog(noProject);
         var page = catalog.ConfigPages.Single(page => page.Id == "105");
         if (condition == "differentLevel")
             page.WhereSql = page.WhereSql.Replace(" AND country_id=@parentId", " AND area_id=@parentId", StringComparison.Ordinal);
-        if (condition is "fixed" or "account" or "sourceForm")
+        if (condition is "fixed" or "account" or "sourceForm" or "unknownForm" or "wrongFormType")
         {
             catalog.ConfigColumns.Add(new() { Id = "290", ConfigTableId = "2", YzProjectId = catalog.YzProjectId,
                 ColumnName = "store_id", LogicalType = "int64" });
@@ -36,7 +39,9 @@ public sealed class FileGlobalSharedMixedParentScopeTests
             {
                 "fixed" => "name='单独限制'",
                 "account" => "name='单独限制' AND store_id=@current_store_id",
-                _ => "name=@formParameters.name"
+                "sourceForm" => "name=@formParameters.name",
+                "wrongFormType" => "store_id=@formParameters.name",
+                _ => "name=@formParameters.unpublished"
             };
             catalog.ConfigColumns.Single(column => column.Id == "18").ControlDetail =
                 JsonSerializer.Serialize(new { tableId = "2", nameField = "name", whereSql = filter });
@@ -44,19 +49,21 @@ public sealed class FileGlobalSharedMixedParentScopeTests
         var context = new FileMetadataContext([catalog]);
         var frozen = Assert.Single(context.Catalogs);
         var published = frozen.ConfigPages.Single(page => page.Id == "105");
-        if (condition is "differentLevel" or "sourceForm")
+        if (condition is "differentLevel" or "unknownForm" or "wrongFormType")
         {
             Assert.Throws<NotSupportedException>(() => context.PageScope(frozen, published));
             return;
         }
         var scope = context.PageScope(frozen, published);
-        if (condition is "fixed" or "account")
+        if (condition is "fixed" or "account" or "sourceForm")
         {
             Assert.Empty(scope.GlobalParents);
             var physical = Assert.Single(scope.Parents);
             Assert.Equal("18", physical.Source.Id);
             Assert.Equal("201", physical.PublishedPageId);
             var filter = Assert.IsType<Metarill.Data.Queries.FixedConditionSqlPlan>(physical.PublishedCondition);
+            if (condition == "sourceForm")
+                Assert.Equal("name", Assert.Single(physical.PublishedForms!).Value.ColumnName);
             if (condition == "account")
             {
                 var actor = new Metarill.Core.Security.RuntimeActor(9, "测试", false, "1", "2");

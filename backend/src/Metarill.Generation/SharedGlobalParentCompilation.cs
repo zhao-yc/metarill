@@ -37,9 +37,15 @@ internal static class SharedGlobalParentCompilation
                     page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.ColumnName==path.Level.Prefix+"_id")));
             if (control is { } filter)
             {
-                var definition = string.Join(" AND ", filter.Syntax.Terms.Select(FixedPageConditionCompilation.Term));
-                var condition = new FixedPageCondition(definition, filter.Syntax, filter.Types);
-                paths = paths.Select(path => path with { ControlSource = column, ControlCondition = condition });
+                // 父级预检只有父键。来源依赖由原下拉候选、写入及附件各自按实际来源值执行。
+                var terms = filter.Syntax.Terms.Where(term => !term.Values.Any(value =>
+                    value.Kind == FixedConditionValueKind.Variable && filter.Forms.ContainsKey(value.Text))).ToArray();
+                if (terms.Length > 0)
+                {
+                    var definition = string.Join(" AND ", terms.Select(FixedPageConditionCompilation.Term));
+                    var condition = new FixedPageCondition(definition, FixedConditionPlan.Compile(definition, filter.Types.Keys), filter.Types);
+                    paths = paths.Select(path => path with { ControlSource = column, ControlCondition = condition });
+                }
             }
         }
         var result=paths.DistinctBy(Identity,StringComparer.Ordinal).ToArray();

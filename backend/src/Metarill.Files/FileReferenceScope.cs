@@ -9,8 +9,14 @@ namespace Metarill.Runtime.Files;
 
 internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Parent, ColumnMetadata? Project, bool HasSoftDelete,
     string? PublishedPageId = null, FixedConditionSqlPlan? PublishedCondition = null, NonRedundantReadPlan? PublishedRead = null,
-    GlobalListParentRecordPlan? PublishedRecord = null, GlobalExactListParentPlan? PublishedExact = null)
+    GlobalListParentRecordPlan? PublishedRecord = null, GlobalExactListParentPlan? PublishedExact = null,
+    IReadOnlyDictionary<string,ColumnMetadata>? PublishedForms = null)
 {
+    /// <summary>来源快照同时投影真实父键和已发布的条件依赖。</summary>
+    internal IEnumerable<string> StoredFields =>
+        (PublishedExact?.SourceFields ?? PublishedRecord?.SourceFields ??
+            PublishedForms?.Values.Select(column => column.ColumnName) ?? []).Prepend(Source.ColumnName);
+
     /// <summary>文本外键必须保留父主键的唯一拼写，下载和写事务都核对实际存储值。</summary>
     internal long ReadStoredId(IReadOnlyDictionary<string, object?> record)
     {
@@ -37,7 +43,7 @@ internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Pare
                 token, actor.ProjectId, currentRead: locking);
             return rows.Count == 1;
         }
-        var condition = PublishedCondition?.BindAccount(actor);
+        var condition = BindCondition(actor, record);
         var provider = session.Provider;
         var transaction = session.CurrentTransaction;
         await using var owned = transaction is null ? provider.CreateConnection(session.Options) : null;
@@ -66,6 +72,26 @@ internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Pare
         command.CommandText = locking ? provider.BuildSelectForUpdate(query) : query;
         return await command.ExecuteScalarAsync(token) is not null;
     }
+
+    /// <summary>附件从实际持久行取得下拉依赖，区分投影漏列与真实空值。</summary>
+    private FixedConditionSqlPlan? BindCondition(RuntimeActor actor, IReadOnlyDictionary<string,object?>? record)
+    {
+        if (PublishedCondition is not { } condition) return null;
+        if (PublishedForms is not { Count: > 0 } forms) return condition.BindAccount(actor);
+        var variables = new Dictionary<string,object?>(StringComparer.Ordinal);
+        foreach (var variable in condition.Variables)
+        {
+            if (!forms.TryGetValue(variable, out var field))
+            {
+                variables.Add(variable, AccountConditionVariables.Require(actor, variable));
+                continue;
+            }
+            if (record is null || !record.TryGetValue(field.ColumnName, out var value))
+                throw new UnauthorizedAccessException("实际来源记录缺少已发布的下拉依赖字段。");
+            variables.Add(variable, FixedConditionSqlPlan.BindScalar(value, field.LogicalType));
+        }
+        return condition.BindVariables(variables);
+    }
 }
 
 internal sealed record FilePageScope(IReadOnlyList<FileParentScope> Parents,FixedConditionSqlPlan? Condition,IReadOnlyList<string> ConditionFields)
@@ -77,8 +103,7 @@ internal sealed record FilePageScope(IReadOnlyList<FileParentScope> Parents,Fixe
     internal NonRedundantReadPlan? LogicalConditionPlan { get; init; }
 
     /// <summary>附件来源只投影实际父外键及本页已发布的表单依赖。</summary>
-    internal IEnumerable<string> StoredParentFields=>Parents.SelectMany(parent=>
-        (parent.PublishedExact?.SourceFields??parent.PublishedRecord?.SourceFields??[]).Prepend(parent.Source.ColumnName));
+    internal IEnumerable<string> StoredParentFields => Parents.SelectMany(parent => parent.StoredFields);
 
     /// <summary>同一固定条件只验证真实来源主键；调用方沿文件读取快照或业务写事务执行。</summary>
     internal static async Task<bool> MatchesAsync(Metarill.Data.DatabaseSession session,NonRedundantReadPlan plan,
@@ -202,7 +227,8 @@ internal static class FileReferenceScope
                     throw Unsupported();
                 var control = CrossTableParentCondition.CompileListControl(catalog, table, page, candidate.Source, candidate.Parent);
                 if (control is { } filter)
-                    result.Add(new(candidate.Source, candidate.Parent, null, candidate.Deleted, proof.Page.Id, filter.Sql));
+                    result.Add(new(candidate.Source, candidate.Parent, null, candidate.Deleted, proof.Page.Id, filter.Sql,
+                        PublishedForms:filter.Forms));
                 else
                     globalParents.Add(candidate.Source);
             }

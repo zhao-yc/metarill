@@ -2267,26 +2267,43 @@ public sealed class FileCommandFactoryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Mixed_cascade_parent_applies_list_condition_to_actual_attachment_parent(bool locking)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Mixed_cascade_parent_applies_list_condition_to_actual_attachment_parent(bool locking, bool sourceForm = false)
     {
         const long rowId = 9007199254740993L;
         const long storeId = 9007199254740997L;
+        const long zone = 9007199254740999L;
         var catalog = FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: true);
         catalog.ConfigColumns.Add(new() { Id = "299", ConfigTableId = "2", YzProjectId = catalog.YzProjectId,
             ColumnName = "store_id", LogicalType = "int64" });
         catalog.ConfigColumns.Single(column => column.Id == "18").ControlDetail =
             """{"tableId":"2","nameField":"name","whereSql":"name<>'隐藏' AND store_id=@current_store_id"}""";
+        IReadOnlyDictionary<string, object?>? record = null;
+        if (sourceForm)
+        {
+            catalog.ConfigColumns.AddRange([
+                new() { Id = "297", ConfigTableId = "1", YzProjectId = catalog.YzProjectId, ColumnName = "entry_zone", LogicalType = "int64" },
+                new() { Id = "298", ConfigTableId = "2", YzProjectId = catalog.YzProjectId, ColumnName = "zone_id", LogicalType = "int64" }]);
+            catalog.ConfigPageColumns.Add(new() { Id = "105297", ConfigPageId = "105", ConfigColumnId = "297",
+                YzProjectId = catalog.YzProjectId, IsShow = 1, IsEdit = 1 });
+            catalog.ConfigColumns.Single(column => column.Id == "18").ControlDetail =
+                """{"tableId":"2","nameField":"name","whereSql":"name<>'隐藏' AND store_id=@current_store_id AND zone_id=@formParameters.entryZone"}""";
+            record = new Dictionary<string, object?> { ["entry_zone"] = zone };
+        }
         var registry = new FileMetadataContext([catalog]);
         var snapshot = Assert.Single(registry.Catalogs);
         var scope = registry.PageScope(snapshot, snapshot.ConfigPages.Single(page => page.Id == "105"));
         var parent = Assert.Single(scope.Parents);
         Assert.Equal("201", parent.PublishedPageId);
         Assert.Single(scope.Crosses);
+        if (sourceForm) Assert.Contains("entry_zone", scope.StoredParentFields);
 
         var provider = new Provider();
         using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
         var actor = new RuntimeActor(12, "测试", false, "1", "900") { StoreId = storeId };
         var matches = true;
+        var emptyZone = false;
         provider.Scalar = command =>
         {
             Assert.Same(session.CurrentTransaction, command.Transaction);
@@ -2298,13 +2315,34 @@ public sealed class FileCommandFactoryTests
             var values = command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value).ToArray();
             Assert.Contains("隐藏", values);
             Assert.Contains(storeId, values);
+            if (sourceForm)
+            {
+                if (emptyZone)
+                {
+                    Assert.Contains("`zone_id`=NULL", command.CommandText.Replace(" ", "", StringComparison.Ordinal));
+                    Assert.DoesNotContain(zone, values);
+                }
+                else
+                {
+                    Assert.Contains("`zone_id`=", command.CommandText.Replace(" ", "", StringComparison.Ordinal));
+                    Assert.Contains(zone, values);
+                }
+            }
             return matches ? rowId : null;
         };
         async Task<bool> Check()
         {
-            Assert.True(await parent.ExistsAsync(session, rowId, actor, locking, default));
+            if (sourceForm)
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(() => parent.ExistsAsync(session, rowId, actor, locking, default));
+            Assert.True(await parent.ExistsAsync(session, rowId, actor, locking, default, record));
             matches = false;
-            Assert.False(await parent.ExistsAsync(session, rowId, actor, locking, default));
+            Assert.False(await parent.ExistsAsync(session, rowId, actor, locking, default, record));
+            if (sourceForm)
+            {
+                emptyZone = true;
+                var empty = new Dictionary<string, object?> { ["entry_zone"] = null };
+                Assert.False(await parent.ExistsAsync(session, rowId, actor, locking, default, empty));
+            }
             return true;
         }
         if (locking) await session.InTransactionAsync(Check);

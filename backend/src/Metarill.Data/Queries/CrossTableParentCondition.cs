@@ -7,8 +7,9 @@ namespace Metarill.Data.Queries;
 /// <summary>业务和附件跨表父级使用同一份目标页条件证明。</summary>
 public static class CrossTableParentCondition
 {
-    /// <summary>物理下拉的附加条件由业务预检和附件共用。只接受已声明的物理列及认证账号值。</summary>
-    public static (FixedConditionPlan Syntax,IReadOnlyDictionary<string,string> Types,FixedConditionSqlPlan Sql)? CompileListControl(
+    /// <summary>同父下拉只接受已发布的物理标量，表单依赖必须能从实际业务行读取。</summary>
+    public static (FixedConditionPlan Syntax,IReadOnlyDictionary<string,string> Types,FixedConditionSqlPlan Sql,
+        IReadOnlyDictionary<string,ColumnMetadata> Forms)? CompileListControl(
         MetadataCatalog catalog,TableMetadata source,PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target)
     {
         var syntax = ProjectScopedSingleRelationTarget.ControlScope(catalog, source, foreign, target, sourcePage);
@@ -16,19 +17,28 @@ public static class CrossTableParentCondition
         var storage = MetadataStoragePolicy.ForTable(catalog, target);
         var columns = storage.PhysicalColumns.Where(column => GlobalPhysicalRelationValue.IsScalar(storage, target, column))
             .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
+        var forms = MySqlNonRedundantReadCompiler.RecordGlobalListForms(catalog, source, sourcePage, syntax, requireForm:false);
         var types = new Dictionary<string,string>(StringComparer.Ordinal);
         foreach (var term in syntax.Terms)
         {
             if (!columns.TryGetValue(term.Field, out var column))
                 throw new NotSupportedException("同父下拉条件须使用实际字典的物理标量。");
-            var variables = term.Values.Where(value => value.Kind == FixedConditionValueKind.Variable).ToArray();
-            if (variables.Length > 0 && (term.Comparison != FixedConditionComparison.Equal || term.Values.Count != 1 ||
-                term.Field == "yz_project_id" || column.LogicalType is not ("string" or "int32" or "int64") ||
-                !AccountConditionVariables.IsPageField(variables[0].Text, term.Field)))
-                throw new NotSupportedException("同父下拉条件须使用固定值或真实账号等值。");
+            foreach (var variable in term.Values.Where(value => value.Kind == FixedConditionValueKind.Variable))
+            {
+                if (forms.TryGetValue(variable.Text, out var form))
+                {
+                    if (!RelationConditionForm.TypesMatch(form.LogicalType, column.LogicalType))
+                        throw new NotSupportedException("来源表单条件与父页字段逻辑类型不一致。");
+                    continue;
+                }
+                if (term.Comparison != FixedConditionComparison.Equal || term.Values.Count != 1 ||
+                    term.Field == "yz_project_id" || column.LogicalType is not ("string" or "int32" or "int64") ||
+                    !AccountConditionVariables.IsPageField(variable.Text, term.Field))
+                    throw new NotSupportedException("同父下拉条件须使用固定值、来源表单值或真实账号等值。");
+            }
             types.TryAdd(term.Field, column.LogicalType);
         }
-        return (syntax, types, FixedConditionSqlPlan.Compile(syntax, types));
+        return (syntax, types, FixedConditionSqlPlan.Compile(syntax, types), forms);
     }
 
     /// <summary>目标页的原账号条件只绑定真实物理归属列；父参数与精确页继续不作为固定目标。</summary>

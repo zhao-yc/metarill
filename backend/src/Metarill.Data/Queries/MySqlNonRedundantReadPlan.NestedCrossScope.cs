@@ -518,16 +518,16 @@ public static partial class MySqlNonRedundantReadCompiler
         field.Extra.TryGetValue(flag,out var value)?value.ValueKind==System.Text.Json.JsonValueKind.True||value.ToString()=="1":fallback==1;
 
     /// <summary>支持原表单叶值和来源表命名槽，字段必须在本页开放且实际持久化。</summary>
-    private static IReadOnlyDictionary<string,ColumnMetadata> RecordGlobalListForms(MetadataCatalog catalog,TableMetadata source,
+    internal static IReadOnlyDictionary<string,ColumnMetadata> RecordGlobalListForms(MetadataCatalog catalog,TableMetadata source,
         PageMetadata page,FixedConditionPlan list,bool requireForm)
     {
-        const string prefix="formParameters.";
+        const string prefix=RelationConditionForm.Prefix;
         var storage=MetadataStoragePolicy.ForTable(catalog,source);
         var forms=new Dictionary<string,ColumnMetadata>(StringComparer.Ordinal);
         foreach(var variable in list.Variables.Where(variable=>!AccountConditionVariables.IsSupported(variable)))
         {
             var path=variable.StartsWith(prefix,StringComparison.Ordinal)?variable[prefix.Length..].Split('.'):[];
-            if(path.Length!=1&&(path.Length!=2||path[0]!=MetadataNames.Camel(source.TableName)))
+            if(!RelationConditionForm.MatchesOwner(path,source.TableName))
                 throw new NotSupportedException("文件父范围的表单值必须来自当前业务记录。");
             var field=storage.PhysicalColumns.SingleOrDefault(column=>MetadataNames.Camel(column.ColumnName)==path[^1]);
             if(field is null||!GlobalPhysicalRelationValue.IsScalar(storage,source,field)||
