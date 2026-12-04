@@ -44,13 +44,15 @@ public sealed class GlobalListParentRecordPlan
     private readonly FixedConditionSqlPlan condition;
     private readonly IReadOnlyDictionary<string,(string ColumnName,string LogicalType)> forms;
     private readonly GlobalListUpperScope? upper;
+    private readonly bool lockRoot;
 
     internal GlobalListParentRecordPlan(NonRedundantReadPlan read,FixedConditionSqlPlan condition,
-        IReadOnlyDictionary<string,ColumnMetadata> forms,GlobalListUpperScope? upper=null)
+        IReadOnlyDictionary<string,ColumnMetadata> forms,GlobalListUpperScope? upper=null,bool lockRoot=false)
     {
         this.read=read;
         this.condition=condition;
         this.upper=upper;
+        this.lockRoot=lockRoot;
         this.forms=forms.ToDictionary(pair=>pair.Key,pair=>(pair.Value.ColumnName,pair.Value.LogicalType),StringComparer.Ordinal);
         var fields=this.forms.Values.Select(field=>field.ColumnName);
         SourceFields=Array.AsReadOnly((upper is null?fields:fields.Prepend(upper.SourceField)).Distinct(StringComparer.Ordinal).ToArray());
@@ -80,7 +82,7 @@ public sealed class GlobalListParentRecordPlan
                 throw new UnauthorizedAccessException("实际来源记录缺少已发布的下拉依赖字段。");
             variables.Add(variable,FixedConditionSqlPlan.BindScalar(value,field.LogicalType));
         }
-        var reader=new NonRedundantReader(session);
+        var reader=new MySqlNonRedundantReader(session);
         if(upper is not null)
         {
             // 上级只取实际来源列。规范文本逐字节比较，拒绝空值和数字的非规范别名。
@@ -88,14 +90,14 @@ public sealed class GlobalListParentRecordPlan
             if(!long.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out var key)||key<=0||
                 text!=key.ToString(CultureInfo.InvariantCulture))
                 throw new UnauthorizedAccessException("实际来源记录的下拉上级外键无效。");
-            if((await reader.KeyRowsAsync(upper.Read.BindAccount(actor),[],[key],
+            if((await reader.ReadKeyRowsAsync(upper.Read.BindAccount(actor).MySql,[],[key],
                 token,actor.ProjectId,currentRead:currentRead)).Count!=1)
                 return false;
             filters=[..filters,..upper.Targets.Select(field=>field.Text?FixedReadFilter.ForTextParent(field.Name,text):
                 new FixedReadFilter(field.Name,FixedReadComparison.Equal,key))];
         }
-        var rows=await reader.KeyRowsAsync(read.BindAccount(actor),filters,[id],
-            token,actor.ProjectId,condition.BindVariables(variables),currentRead);
+        var rows=await reader.ReadKeyRowsAsync(read.BindAccount(actor).MySql,filters,[id],
+            token,actor.ProjectId,condition.BindVariables(variables),currentRead,lockRoot);
         return rows.Count==1;
     }
 }

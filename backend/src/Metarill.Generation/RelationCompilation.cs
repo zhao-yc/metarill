@@ -199,6 +199,9 @@ internal static class RelationCompilation
             var (scopes, conditions) = RelationConditionsCompilation.Compile(model,owner,page,target,where,
                 allowLogicalList:selection is null,allowLogicalListJoin:textParent is not null||
                     projectListPage&&target.Source.IsRongyu==0||globalList);
+            var redundantControlUpper=!functionForm&&source.Source.ControlKind=="List"&&fixedParent is null&&
+                scopes.Any(scope=>scope.Source=="parent")&&
+                SharedRedundantParentCompilation.HasListUpper(model,owner,page,source,targetPage);
             string? controlParentPageId=null;
             if(functionForm&&source.Source.ControlKind=="List")
             {
@@ -216,7 +219,7 @@ internal static class RelationCompilation
                     scopes.Any(scope=>scope.Source=="parent"))
                     fixedParent=FunctionTableSelectionCompilation.ProjectListParent(model,target,targetPage,scopes);
             }
-            else if(source.Source.ControlKind=="List"&&fixedParent is null&&target.IsGlobal&&
+            else if(redundantControlUpper||source.Source.ControlKind=="List"&&fixedParent is null&&target.IsGlobal&&
                 (!owner.IsGlobal||NonRedundantReadCompilation.GlobalExactProjectBusinessPage(owner,page))&&
                 owner.Source.IsRongyu==0&&
                 scopes.Any(scope=>scope.Source=="parent"&&ForeignValidationRenderer.Target(model,scope.Column)?.IsGlobal==true)&&
@@ -371,6 +374,7 @@ internal static class RelationCompilation
             // 同父下拉条件允许由当前页配置，只从该页认领实际开放的上级来源键。
             var mixedControlUpper=controlParentPageId is not null&&page.Scopes.Count(scope=>scope.Source=="parent")>1;
             var sourceBinding=compoundProjectSource??(parentProof is null||functionForm?null:
+                redundantControlUpper?parentProof.IndependentStoredListUpper(model.Catalog,owner.Source,source.Source,page.Source):
                 owner.Source.IsRongyu==0&&(mixedControlUpper||globalListPageScope||!owner.IsGlobal&&!target.IsGlobal)
                     ?parentProof.SingleSource(model.Catalog,owner.Source,source.Source,page.Source)
                     :parentProof.SingleSource(model.Catalog,owner.Source,source.Source));

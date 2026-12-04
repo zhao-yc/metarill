@@ -1527,7 +1527,10 @@ public partial class {{table.Name}}Service
                 table.Source.IsFunctionTable==1&&DatabaseCheckboxCompilation.ForPage(model,table,page).Any(checkbox=>checkbox.GlobalParent)||
                 DatabaseCheckboxCompilation.ForService(model,table,page).Any(checkbox=>checkbox.DerivedName&&
                     DerivedCheckboxNamesCompilation.UsesScopedCheckboxLabel(model,checkbox))||
-                RelationCompilation.ForPage(model, page, true,forExcel:true).Any(relation => DerivedRelationNamesCompilation.UsesFixedRead(model, relation))))
+                // 可见下拉和隐藏的服务关系都可能从独立上级页读取。
+                RelationCompilation.ForPage(model,page).Any(relation=>relation.ControlParentPageId is not null)||
+                RelationCompilation.ForPage(model,page,true,forExcel:true).Any(relation=>
+                    relation.ControlParentPageId is not null||DerivedRelationNamesCompilation.UsesFixedRead(model,relation))))
             ? NonRedundantCatalog(model) : "").Append(RelationPropagationRenderer.Catalog(model)).Append(RelationMaintenanceRenderer.Catalog(model)).ToString();
     }
 }

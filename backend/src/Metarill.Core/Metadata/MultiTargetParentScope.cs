@@ -304,6 +304,24 @@ public sealed record MultiTargetParentScope(TableMetadata Parent,ColumnMetadata 
         ResolveSource(catalog,source,relation,single:true,allowLogical:source.IsRongyu==0,sourcePageId:sourcePage.Id,
             allowLogicalListForm:allowLogicalListForm);
 
+    /// <summary>已证明同父的冗余下拉，独立上级只取本页开放且不使用页面父参数的实际物理外键。</summary>
+    public MultiSourceParent IndependentStoredListUpper(MetadataCatalog catalog,TableMetadata source,
+        ColumnMetadata relation,PageMetadata sourcePage)
+    {
+        if(!Global||Logical||source.IsRongyu!=1||relation.ControlKind!="List"||
+            relation.ConfigTableId!=source.Id||sourcePage.ConfigTableId!=source.Id)throw Invalid();
+        var columns=RelationStorageColumns.Expand(source,catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id));
+        var pageKeys=FixedConditionPlan.Compile(sourcePage.WhereSql,columns.Select(column=>column.ColumnName))
+            .Terms.Where(ParentTerm).Select(term=>term.Field).ToHashSet(StringComparer.Ordinal);
+        var displayed=catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==sourcePage.Id&&
+            (Published(field,"isInGrid",field.IsShow)||Published(field,"isInEdit",field.IsEdit)))
+            .Select(field=>field.ConfigColumnId).ToHashSet(StringComparer.Ordinal);
+        var candidates=columns.Where(column=>column.Id!=relation.Id&&column.LinkConfigTableId==Parent.Id&&
+            !pageKeys.Contains(column.ColumnName)&&displayed.Contains(column.Id)&&PhysicalKey(catalog,source,column)).Take(2).ToArray();
+        if(candidates is not [var upper])throw Invalid();
+        return new(upper,[]){SourcePages=[sourcePage]};
+    }
+
     private MultiSourceParent ResolveSource(MetadataCatalog catalog,TableMetadata source,ColumnMetadata relation,
         bool single,bool allowLogical,string? sourcePageId=null,bool checkbox=false,bool allowFormParent=false,
         bool allowProjectPhysicalCheckbox=false,bool allowLogicalListForm=false)

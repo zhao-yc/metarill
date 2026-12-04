@@ -26,7 +26,14 @@ public static class CrossTableParentCondition
     /// <summary>同父下拉只接受已发布的物理标量，表单依赖必须能从实际业务行读取。</summary>
     public static (FixedConditionPlan Syntax,IReadOnlyDictionary<string,string> Types,FixedConditionSqlPlan Sql,
         IReadOnlyDictionary<string,ColumnMetadata> Forms,GlobalListParentRecordPlan? UpperRecord)? CompileListControl(
-        MetadataCatalog catalog,TableMetadata source,PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,PageMetadata published)
+        MetadataCatalog catalog,TableMetadata source,PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,
+        PageMetadata published)=>CompileListControl(catalog,source,sourcePage,foreign,target,published,redundantSharedParent:false);
+
+    /// <summary>冗余同父链已单独证明来源页父键，只取下拉自己发布的独立上级范围。</summary>
+    internal static (FixedConditionPlan Syntax,IReadOnlyDictionary<string,string> Types,FixedConditionSqlPlan Sql,
+        IReadOnlyDictionary<string,ColumnMetadata> Forms,GlobalListParentRecordPlan? UpperRecord)? CompileListControl(
+        MetadataCatalog catalog,TableMetadata source,PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,
+        PageMetadata published,bool redundantSharedParent)
     {
         var list = ProjectScopedSingleRelationTarget.ControlScope(catalog, source, foreign, target, sourcePage);
         if (list.Terms.Count == 0) return null;
@@ -36,7 +43,7 @@ public static class CrossTableParentCondition
             .Select(term => term.ToDefinition())), list.Fields) : list;
         var (types, sql, forms) = CompileListTerms(catalog, source, sourcePage, target, syntax);
         var record = hasUpper ? MySqlNonRedundantReadCompiler.CompileMixedListUpper(catalog, source,
-            sourcePage, foreign, target, published, list, syntax, forms) : null;
+            sourcePage, foreign, target, published, list, syntax, forms, redundantSharedParent) : null;
         return (syntax, types, sql, forms, record);
     }
 

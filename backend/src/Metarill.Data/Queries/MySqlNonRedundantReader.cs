@@ -60,9 +60,15 @@ public sealed class MySqlNonRedundantReader(DatabaseSession session)
         IReadOnlyList<FixedReadOrder> order,int page,int pageSize,CancellationToken cancellationToken=default,bool unpaged=false,string? projectId=null,FixedConditionSqlPlan? condition=null,bool currentRead=false)
         => await ReadAsync(plan,filters,order,page,pageSize,cancellationToken,unpaged,projectId,true,condition,currentRead);
     /// <summary>详情及已选回读由主键集合限定，逐行保留原分页的全部跨表存储校验。</summary>
-    public async Task<IReadOnlyList<IReadOnlyDictionary<string,object?>>> ReadKeyRowsAsync(
+    public Task<IReadOnlyList<IReadOnlyDictionary<string,object?>>> ReadKeyRowsAsync(
         MySqlNonRedundantReadPlan plan, IReadOnlyList<FixedReadFilter> filters, IReadOnlyList<long> keys,
         CancellationToken cancellationToken=default, string? projectId=null, FixedConditionSqlPlan? condition=null, bool currentRead=false)
+        =>ReadKeyRowsAsync(plan,filters,keys,cancellationToken,projectId,condition,currentRead,lockRoot:false);
+
+    /// <summary>随后会排他读取同一父记录的入口首次读取即锁定根行，避免在同一事务内升级共享锁。</summary>
+    internal async Task<IReadOnlyList<IReadOnlyDictionary<string,object?>>> ReadKeyRowsAsync(
+        MySqlNonRedundantReadPlan plan,IReadOnlyList<FixedReadFilter> filters,IReadOnlyList<long> keys,
+        CancellationToken cancellationToken,string? projectId,FixedConditionSqlPlan? condition,bool currentRead,bool lockRoot)
     {
         ArgumentNullException.ThrowIfNull(filters);
         ArgumentNullException.ThrowIfNull(keys);
@@ -70,8 +76,9 @@ public sealed class MySqlNonRedundantReader(DatabaseSession session)
         var keyFilter = keys.Count == 1
             ? new FixedReadFilter("id", FixedReadComparison.Equal, keys[0])
             : new FixedReadFilter("id", FixedReadComparison.In, keys.Cast<object?>().ToArray());
+        var rowLock=currentRead&&lockRoot?plan.ImportMatchLock??throw new InvalidOperationException("父范围缺少根行排他锁计划。"):null;
         var rows = await ReadAsync(plan, filters.Append(keyFilter).ToArray(), [], 1, keys.Count, cancellationToken,
-            false, projectId, false, condition, currentRead, validateAllCrosses: true);
+            false, projectId, false, condition, currentRead, rowLock:rowLock, validateAllCrosses: true);
         return rows.Records;
     }
 

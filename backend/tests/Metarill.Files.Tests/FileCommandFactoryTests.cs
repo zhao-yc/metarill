@@ -2418,6 +2418,93 @@ public sealed class FileCommandFactoryTests
         else await session.InReadSnapshotAsync(Check);
     }
 
+    /// <summary>冗余附件同时核对实际持久化上级、下拉字典和原级联父路径。</summary>
+    [Theory]
+    [InlineData(false,"string",false)]
+    [InlineData(true,"int64",true)]
+    public async Task Redundant_attachment_parent_uses_the_persisted_upper(bool locking,string type,bool global)
+    {
+        const long id=9007199254740993L, upperId=9007199254740995L;
+        var catalog=FileRedundantSharedParentScopeTests.Catalog("int64","int64");
+        if(global)
+        {
+            catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
+            catalog.ConfigPages.Single(page=>page.Id=="201").WhereSql="enabled=1";
+        }
+        AddPublishedUpperDivision(catalog,type,"2","1","201","105",type);
+        catalog.ConfigPages.Single(page=>page.Id=="701").YzAdminTypeId="9";
+        var foreign=catalog.ConfigColumns.Single(column=>column.Id=="18");
+        catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="105"&&field.ConfigColumnId==foreign.Id)
+            .Extra["controlDetail"]=System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                whereSql=global?"name<>'隐藏' AND division_id=@parent_id":"division_id=@parent_id"
+            });
+        var metadata=new FileMetadataContext([catalog]);
+        var frozen=Assert.Single(metadata.Catalogs);
+        var scope=metadata.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="105"));
+        Assert.Contains("division_id",scope.StoredParentFields);
+        var path=Assert.Single(scope.Crosses,parent=>parent.StorageNames.SequenceEqual([foreign.ColumnName]));
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var store=new SqlRowStore(session,frozen);
+        var actor=new RuntimeActor(12,"测试",false,"1","9"){StoreId=29};
+        var upperVisible=true;
+        var dictionaryMatches=true;
+        var calls=new List<string>();
+        object upperValue=type=="string"?upperId.ToString(System.Globalization.CultureInfo.InvariantCulture):upperId;
+        provider.Read=command=>
+        {
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            var sql=command.CommandText;
+            var values=command.Parameters.Cast<DbParameter>().Select(item=>item.Value).ToArray();
+            if(sql.Contains("FROM `file_derived_parent_division`",StringComparison.Ordinal))
+            {
+                calls.Add("上级");
+                Assert.Equal(locking,sql.EndsWith(" FOR SHARE",StringComparison.Ordinal));
+                Assert.Contains(29L,values);
+                Assert.Contains(upperId,values);
+                return upperVisible?Row(("id",upperId)):new DataTable().CreateDataReader();
+            }
+            Assert.Contains("FROM `file_shared_country`",sql);
+            Assert.Contains(id,values);
+            if(sql.Contains("`division_id`",StringComparison.Ordinal))
+            {
+                calls.Add("下拉");
+                Assert.Equal(locking,sql.Contains(" FOR UPDATE OF ",StringComparison.Ordinal));
+                if(!global)Assert.Contains("`yz_project_id`",sql);
+                Assert.Contains(upperValue,values);
+                if(global)Assert.Contains("隐藏",values);
+                return dictionaryMatches?PublishedParentRow(sql,id):new DataTable().CreateDataReader();
+            }
+            calls.Add("父路径");
+            Assert.Equal(locking,sql.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
+            return Row(("id",id));
+        };
+
+        async Task<bool> Check()
+        {
+            var record=new Dictionary<string,object?>{{foreign.ColumnName,id}};
+            Task<string[]> Read()=>path.PathKeysAsync(store,record,actor,locking,default);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(Read);
+            Assert.Empty(calls);
+            record["division_id"]=upperValue;
+            Assert.Equal(id.ToString(System.Globalization.CultureInfo.InvariantCulture),Assert.Single(await Read()));
+            Assert.Equal(new[]{"上级","下拉","父路径"},calls);
+            calls.Clear();
+            dictionaryMatches=false;
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(Read);
+            Assert.Equal(new[]{"上级","下拉"},calls);
+            calls.Clear();
+            upperVisible=false;
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(Read);
+            Assert.Equal(new[]{"上级"},calls);
+            return true;
+        }
+
+        if(locking)await session.InTransactionAsync(Check);
+        else await session.InReadSnapshotAsync(Check);
+    }
+
     /// <summary>同页两个外键引用同一字典时，真实文件下载与引用写入必须检查两个独立下拉条件。</summary>
     [Theory]
     [InlineData(false)]

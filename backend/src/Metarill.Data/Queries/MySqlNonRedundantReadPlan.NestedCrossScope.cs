@@ -484,13 +484,15 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>同父级联已核对字典页；用同一记录计划复核物理下拉单独声明的上级与表单条件。</summary>
     internal static GlobalListParentRecordPlan CompileMixedListUpper(MetadataCatalog catalog,TableMetadata source,PageMetadata page,
         ColumnMetadata foreign,TableMetadata target,PageMetadata published,FixedConditionPlan list,FixedConditionPlan local,
-        IReadOnlyDictionary<string,ColumnMetadata> forms)
+        IReadOnlyDictionary<string,ColumnMetadata> forms,bool redundantSharedParent)
     {
-        var upper=RecordGlobalListUpper(catalog,source,page,foreign,target,published,list,pageUpper:null)
+        var upper=RecordGlobalListUpper(catalog,source,page,foreign,target,published,list,pageUpper:null,
+            independentStoredSource:redundantSharedParent)
             ??throw new InvalidOperationException("同父下拉缺少实际发布的上级。");
         var (read,condition)=CompileListScopedGlobalParent(catalog,target,published,local,forms,
-            upper.Targets.Select(field=>field.Name));
-        return new(new NonRedundantReadPlan(read),condition,forms,upper);
+            upper.Targets.Select(field=>field.Name),
+            physicalProjectCandidate:redundantSharedParent&&!GlobalCrossTableTarget.Declared(target));
+        return new(new NonRedundantReadPlan(read),condition,forms,upper,lockRoot:redundantSharedParent);
     }
 
     /// <summary>上级参数由实际来源外键单独绑定，其余控件条件保留原值类型。</summary>
@@ -501,7 +503,7 @@ public static partial class MySqlNonRedundantReadCompiler
     /// <summary>额外父参数必须从来源唯一公开的物理外键取得，并复核实际发布的全局上级页。</summary>
     private static GlobalListUpperScope? RecordGlobalListUpper(MetadataCatalog catalog,TableMetadata source,
         PageMetadata page,ColumnMetadata foreign,TableMetadata target,PageMetadata published,FixedConditionPlan list,MultiTargetParentScope? pageUpper,
-        string rootAlias="b",string aliasPrefix="r")
+        string rootAlias="b",string aliasPrefix="r",bool independentStoredSource=false)
     {
         var terms=list.Terms.Where(UsesListParentParameter).ToArray();
         if(terms.Length==0&&pageUpper is null)return null;
@@ -512,7 +514,8 @@ public static partial class MySqlNonRedundantReadCompiler
             .Concat(pageUpper is null?[]:pageUpper.AdditionalTargets.Prepend(pageUpper).Select(scope=>scope.Target.Id))
             .Distinct(StringComparer.Ordinal).ToArray();
         var (upper,upperPage)=ResolveControlGlobalParent(catalog,target.Id,published.Id,fields);
-        var binding=upper.SingleSource(catalog,source,foreign,page);
+        var binding=independentStoredSource?upper.IndependentStoredListUpper(catalog,source,foreign,page):
+            upper.SingleSource(catalog,source,foreign,page);
         if(binding.Column.Id==foreign.Id||binding.LogicalPages.Count!=0||binding.AdditionalColumns.Count!=0||
             !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==binding.Column.Id&&PublishedRecordField(field)))
             throw new NotSupportedException("下拉的上级必须来自当前页已开放的独立业务外键。");
@@ -558,7 +561,8 @@ public static partial class MySqlNonRedundantReadCompiler
     private static (MySqlNonRedundantReadPlan Read,FixedConditionSqlPlan Condition) CompileListScopedGlobalParent(
         MetadataCatalog catalog,TableMetadata parent,PageMetadata published,FixedConditionPlan list,
         IReadOnlyDictionary<string,ColumnMetadata>? forms=null,IEnumerable<string>? additionalFields=null,
-        MultiTargetParentScope? pageUpper=null,string? exactField=null,string rootAlias="b",string aliasPrefix="r")
+        MultiTargetParentScope? pageUpper=null,string? exactField=null,string rootAlias="b",string aliasPrefix="r",
+        bool physicalProjectCandidate=false)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,parent);
         var columns=RelationStorageColumns.Expand(parent,catalog.ConfigColumns.Where(column=>column.ConfigTableId==parent.Id));
@@ -589,7 +593,9 @@ public static partial class MySqlNonRedundantReadCompiler
         // 只有实际精确业务页明确绑定当前项目，才可用同项目的树叶计算父字典权限。
         var projectBusinessRows=exactField is not null&&HasExactProjectBusinessIdentity(parent,published,columns)&&
             GlobalCrossTableTarget.HasExactSingleProjectScope(catalog,parent,published);
-        var plan=exactField is not null
+        // 项目内同父下拉补查真实上级和控件条件，发布字典页自身范围由原父路径执行。
+        var plan=physicalProjectCandidate?CompilePhysicalRelation(catalog,parent.Id,["id"],usedFields):
+            exactField is not null
             ?parent.IsRongyu==0
                 ?CompileCrossPageCandidate(catalog,parent.Id,published.Id,["id"],usedFields.Append(exactField).Distinct(StringComparer.Ordinal).ToArray(),
                     rootAlias:rootAlias,aliasPrefix:aliasPrefix,listFields:derived?list.Fields:null,globalExactSingle:true,

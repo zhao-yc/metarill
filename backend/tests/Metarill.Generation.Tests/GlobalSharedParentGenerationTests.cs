@@ -329,7 +329,7 @@ public sealed class GlobalSharedParentGenerationTests
     }
 
     /// <summary>额外上级使用独立字典和来源外键，只有混合父级页叠加该条件。</summary>
-    private static void AddMixedParentUpper(MetadataCatalog catalog, string type)
+    internal static void AddMixedParentUpper(MetadataCatalog catalog, string type)
     {
         var project = catalog.YzProjectId;
         const string definition = """{"tableId":"397","pageId":"3971","nameField":"name"}""";
@@ -349,9 +349,12 @@ public sealed class GlobalSharedParentGenerationTests
         catalog.ConfigPageColumns.AddRange([
             new() { Id = "39713972", ConfigPageId = "3971", ConfigColumnId = "3972", YzProjectId = project, IsShow = 1 },
             new() { Id = "206398", ConfigPageId = "206", ConfigColumnId = "398", YzProjectId = project, IsShow = 1, IsEdit = 1 }]);
-        var filter = JsonNode.Parse(catalog.ConfigColumns.Single(column => column.Id == "91").ControlDetail)!["whereSql"]!.GetValue<string>();
+        var filter = JsonNode.Parse(catalog.ConfigColumns.Single(column => column.Id == "91").ControlDetail)!["whereSql"]?.GetValue<string>();
         catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "206" && field.ConfigColumnId == "91")
-            .Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { whereSql = filter + " AND division_id=@parentId" });
+            .Extra["controlDetail"] = JsonSerializer.SerializeToElement(new
+            {
+                whereSql = string.IsNullOrWhiteSpace(filter) ? "division_id=@parentId" : filter + " AND division_id=@parentId"
+            });
     }
 
     /// <summary>同一已发布的全局R0名称层可作业务及附件的独立或共享逻辑父，实际父键仍由稀疏路径取得。</summary>

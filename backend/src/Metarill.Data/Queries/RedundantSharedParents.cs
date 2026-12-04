@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Metarill.Core.Cascades;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
@@ -42,6 +41,9 @@ public sealed record RedundantSharedParentLevel(string Key,string Prefix,string 
     /// <summary>来源表单条件沿真实来源行执行，单独提供父键的预检只使用静态范围。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public RedundantListParentFormScope? FormScope{get;init;}
+    /// <summary>下拉的独立上级及其他附加条件沿同一实际来源记录复核。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public GlobalListParentRecordPlan? ListRecord{get;init;}
     /// <summary>动态页面范围、文本业务键和物理下拉条件均需在实际读取中复核。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool RequiresCurrentScope=>TextKey||Condition?.Variables.Count>0||RecursiveCandidate is not null||ListScope is not null;
@@ -93,20 +95,21 @@ public static class RedundantSharedParents
                 var overlay=catalog.ConfigPageColumns.SingleOrDefault(f=>f.ConfigPageId==pageId&&f.ConfigColumnId==column.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
                 var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,column,target,page);
                 var listScope=ListParentScope(catalog,target,control);
+                var hasUpper=control.Terms.Any(MySqlNonRedundantReadCompiler.UsesListParentParameter);
                 var formTerms=control.Terms.Where(term=>term.Values.Any(value=>
                     value.Kind==FixedConditionValueKind.Variable&&value.Text.StartsWith(RelationConditionForm.Prefix,StringComparison.Ordinal))).ToArray();
                 string dictionaryPage;
                 string nameId;
                 if(global)
                 {
-                    if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.ControlDetail)))throw Unsupported();
+                    CrossTableParentCondition.RequireListControlOverlay(catalog,page,column);
                     var single=GlobalSingleRelationTarget.RequireCached(catalog,table,column,target);
                     dictionaryPage=single.Page.Id;
                     nameId=single.Name.Id;
                 }
                 else
                 {
-                    if((listScope is null&&formTerms.Length==0)||ProjectScopedSingleRelationTarget.ListPageId(catalog,page,column) is not {Length:>0} boundPage||
+                    if((listScope is null&&formTerms.Length==0&&!hasUpper)||ProjectScopedSingleRelationTarget.ListPageId(catalog,page,column) is not {Length:>0} boundPage||
                         ProjectScopedSingleRelationTarget.TreeIntermediatePage(catalog,table,page,column,target) is not {} published||
                         published.Id!=boundPage)continue;
                     var baseline=SelectionControlDetail.Resolve(column.ControlDetail,null);
@@ -122,14 +125,25 @@ public static class RedundantSharedParents
                     .ToArray();
                 if(!global&&paths.Length==0)continue;
                 RedundantListParentFormScope? formScope=null;
-                if(paths.Length>0&&formTerms.Length>0)
+                GlobalListParentRecordPlan? listRecord=null;
+                if(paths.Length>0&&hasUpper)
+                {
+                    var published=catalog.ConfigPages.Single(item=>item.Id==dictionaryPage&&item.ConfigTableId==target.Id);
+                    listRecord=CrossTableParentCondition.CompileListControl(catalog,table,page,column,target,published,
+                        redundantSharedParent:true)?.UpperRecord
+                        ??throw Unsupported();
+                }
+                else if(paths.Length>0&&formTerms.Length>0)
                 {
                     var syntaxForForm=FixedConditionPlan.Compile(string.Join(" AND ",formTerms.Select(item=>item.ToDefinition())),control.Fields);
                     var (_,condition,forms)=CrossTableParentCondition.CompileListTerms(catalog,table,page,target,syntaxForForm);
                     formScope=new(condition,forms);
                 }
                 matches=paths.Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.b.Control.Id,
-                    Array.AsReadOnly(x.b.Levels.Take(x.index).Append(x.level with {ListScope=listScope,FormScope=formScope}).ToArray()))).ToArray();
+                    Array.AsReadOnly(x.b.Levels.Take(x.index).Append(x.level with
+                    {
+                        ListScope=listScope,FormScope=formScope,ListRecord=listRecord
+                    }).ToArray()))).ToArray();
             }
             var unique=matches.DistinctBy(Identity,StringComparer.Ordinal).ToArray();if(unique.Length!=1)throw Unsupported();result.Add(column.Id,unique[0]);
         }

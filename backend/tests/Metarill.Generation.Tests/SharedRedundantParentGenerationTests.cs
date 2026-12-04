@@ -42,8 +42,10 @@ public sealed class SharedRedundantParentGenerationTests
     [InlineData(true, true, false, true, true)]
     [InlineData(false, false, false, false, false, true)]
     [InlineData(true, false, true, true, false, true)]
+    [InlineData(false, false, false, false, false, false, true)]
+    [InlineData(true, false, true, true, false, true, true)]
     public async Task Shared_redundant_parent_keeps_legacy_list_page_in_full_package(bool global, bool pageInControl, bool noProject,
-        bool controlCondition = false, bool selectionPage = false, bool sourceForm = false)
+        bool controlCondition = false, bool selectionPage = false, bool sourceForm = false, bool controlUpper = false)
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, global ? 1 : 0, noProject, files: true);
         var foreign = catalog.ConfigColumns.Single(column => column.Id == "91");
@@ -68,6 +70,7 @@ public sealed class SharedRedundantParentGenerationTests
             detail["whereSql"] = string.Join(" AND ",terms);
             foreign.ControlDetail = detail.ToJsonString();
         }
+        if(controlUpper)GlobalSharedParentGenerationTests.AddMixedParentUpper(catalog,global?"int64":"string");
         var parentPage = catalog.ConfigPages.Single(page => page.Id == "301");
         parentPage.IsSave = 1;
         if(selectionPage)
@@ -98,11 +101,20 @@ public sealed class SharedRedundantParentGenerationTests
                 Assert.Contains("submitted.Contains(\"entry_zone\")",service);
                 Assert.Contains("[\"formParameters.entryZone\"] = entity.EntryZone",service);
             }
+            if(controlUpper)
+            {
+                var service=await File.ReadAllTextAsync(Path.Combine(output,"backend/generated/Services/SharedParentSourceService.g.cs"));
+                Assert.Contains("OptionsGlobalParent206_91",service);
+                Assert.Contains("submitted.Contains(\"entry_division_id\")",service);
+                Assert.Contains("entity.EntryDivisionId",service);
+                var registration=await File.ReadAllTextAsync(Path.Combine(output,"backend/generated/GeneratedRegistration.g.cs"));
+                Assert.Contains("CompileControlGlobalParent(Snapshot",registration);
+            }
             var published = JsonSerializer.Deserialize<Metarill.Core.Metadata.MetadataCatalog>(
                 await File.ReadAllTextAsync(Path.Combine(output, "backend/metadata/project.json")),
                 new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
             var parents = Metarill.Data.Queries.RedundantSharedParents.Compile(published, "2", "206");
-            if (global || controlCondition || sourceForm)
+            if (global || controlCondition || sourceForm || controlUpper)
             {
                 var physical = Assert.Single(parents.Values, item => item.ColumnId == "91");
                 var level = Assert.Single(physical.Levels);
@@ -110,7 +122,13 @@ public sealed class SharedRedundantParentGenerationTests
                 Assert.Equal(parentPage.WhereSql, level.ConditionDefinition);
                 if(!global)Assert.NotNull(level.ProjectType);
                 Assert.Equal(controlCondition, level.RequiresCurrentScope);
-                if(sourceForm)
+                if(controlUpper)
+                {
+                    var record=Assert.IsType<Metarill.Data.Queries.GlobalListParentRecordPlan>(level.ListRecord);
+                    Assert.Contains("entry_division_id",record.SourceFields);
+                    if(sourceForm)Assert.Contains("entry_zone",record.SourceFields);
+                }
+                else if(sourceForm)
                 {
                     var form=Assert.IsType<Metarill.Data.Queries.RedundantListParentFormScope>(level.FormScope);
                     Assert.Equal("entry_zone",form.Forms["formParameters.entryZone"].ColumnName);

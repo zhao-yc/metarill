@@ -111,7 +111,7 @@ internal sealed record FilePageScope(IReadOnlyList<FileParentScope> Parents,Fixe
 
     /// <summary>附件来源只投影实际父外键及本页已发布的表单依赖。</summary>
     internal IEnumerable<string> StoredParentFields => Parents.SelectMany(parent => parent.StoredFields)
-        .Concat(Crosses.SelectMany(cross => cross.FormFields));
+        .Concat(Crosses.SelectMany(cross => cross.ListSourceFields));
 
     /// <summary>同一固定条件只验证真实来源主键；调用方沿文件读取快照或业务写事务执行。</summary>
     internal static async Task<bool> MatchesAsync(Metarill.Data.DatabaseSession session,NonRedundantReadPlan plan,

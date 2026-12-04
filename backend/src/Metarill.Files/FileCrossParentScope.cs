@@ -11,7 +11,7 @@ internal sealed class FileCrossParentScope
 {
     private sealed record Target(string Table,string PageId,string NameId,string? ProjectType,bool SoftDelete,string? Parent,FixedConditionSqlPlan? Condition,
         NonRedundantReadPlan? LogicalPlan=null,string KeyColumn="id",bool TextKey=false,RedundantListParentScope? ListScope=null,
-        RedundantListParentFormScope? FormScope=null);
+        RedundantListParentFormScope? FormScope=null,GlobalListParentRecordPlan? ListRecord=null);
     private readonly CrossTableSparseSelection? selection;
     private readonly FileSharedCrossParentScope? shared;
     private readonly RedundantSharedParentPlan? redundant;
@@ -27,8 +27,8 @@ internal sealed class FileCrossParentScope
     internal IReadOnlyList<NonRedundantCrossTableScope> ReadBindings{get;}=[];
     internal IReadOnlyList<string> StorageNames=>redundant is not null?new[]{redundant.ColumnName}:shared?.StorageNames??selection!.Slots.Select(slot=>slot.ColumnName).ToArray();
     /// <summary>来源表单依赖随实际记录读取，路径身份仍由原物理父键决定。</summary>
-    internal IEnumerable<string> FormFields=>targets.SelectMany(target=>
-        target.FormScope?.Forms.Values.Select(column=>column.ColumnName)??[]);
+    internal IEnumerable<string> ListSourceFields=>targets.SelectMany(target=>
+        target.ListRecord?.SourceFields??target.FormScope?.Forms.Values.Select(column=>column.ColumnName)??[]);
     /// <summary>只有当前父层可提供等值证明，目标页、名称和物理主键须一致。</summary>
     internal bool CoversGlobalParent(string table,string page,string name)=>shared is not null
         ?shared.CoversTarget(StorageNames[Level],table,page,name)
@@ -55,7 +55,7 @@ internal sealed class FileCrossParentScope
         Level=plan.Levels.Count-1;
         targets=plan.Levels.Select(level=>new Target(level.TableName,level.PageId,level.NameId,level.ProjectType,
             level.SoftDelete,level.Parent,level.Condition,level.RecursiveCandidate,level.KeyColumn,level.TextKey,
-            level.ListScope,level.FormScope)).ToArray();
+            level.ListScope,level.FormScope,level.ListRecord)).ToArray();
     }
     /// <summary>只有普通R0固定跨表的ID位可取得逻辑父证明，selfTree及普通外键继续原边界。</summary>
     internal static FileCrossParentScope? Compile(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata column)
@@ -144,8 +144,11 @@ internal sealed class FileCrossParentScope
         var listConditions=redundant is null?[]:targets.Select(target=>BindListCondition(target,actor,record)).ToArray();
         var session=store.Session;var transaction=session.CurrentTransaction;
         if(locking&&transaction is null)throw new InvalidOperationException("文件逻辑父锁必须加入原事务。");
-        if(transaction is null&&logical.Any(plan=>plan is not null))
+        var listRecord=targets[selected.Level].ListRecord;
+        if(transaction is null&&(listRecord is not null||logical.Any(plan=>plan is not null)))
             return await session.InReadSnapshotAsync(()=>PathKeysAsync(store,record,actor,false,token),token);
+        if(listRecord is not null&&!await listRecord.ExistsAsync(session,FileReferenceScope.CanonicalId(selected.Id),actor,record,locking,token))
+            throw new UnauthorizedAccessException("实际下拉父级不在已发布的上级范围。");
         await using var owned=transaction is null?session.Provider.CreateConnection(session.Options):null;var connection=transaction?.Connection??owned??throw new InvalidOperationException("文件父路径连接不可用。");if(owned is not null)await owned.OpenAsync(token);
         var result=new string[selected.Level+1];var current=selected.Id;
         for(var index=selected.Level;index>=0;index--)
@@ -181,6 +184,7 @@ internal sealed class FileCrossParentScope
     /// <summary>从读取快照或写事务中的实际来源行绑定下拉条件。</summary>
     private static FixedConditionSqlPlan? BindListCondition(Target target,RuntimeActor actor,IReadOnlyDictionary<string,object?> record)
     {
+        if(target.ListRecord is not null)return null;
         var fixedScope=target.ListScope?.BindAccount(actor);
         if(target.FormScope is not { } form)return fixedScope;
         var formScope=FileParentScope.BindRecordCondition(form.Condition,form.Forms,actor,record);

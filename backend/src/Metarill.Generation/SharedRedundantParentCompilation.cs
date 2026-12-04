@@ -114,6 +114,12 @@ internal static class SharedRedundantParentCompilation
     private static IReadOnlyDictionary<string,RedundantSharedParentPlan> CompiledParents(GenerationModel model,TableModel table,PageModel page)=>
         ParentPlans.GetValue(model,_=>new()).GetOrAdd((table.Source.Id,page.Source.Id),_=>CompileParents(model,table,page));
 
+    /// <summary>只在业务与附件已证明使用同一实际字典页时接通下拉的独立上级。</summary>
+    internal static bool HasListUpper(GenerationModel model,TableModel table,PageModel page,ColumnModel column,PageModel targetPage)=>
+        table.Source.IsRongyu==1&&page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==column.Source.Id)&&
+        CompiledParents(model,table,page).TryGetValue(column.Source.Id,out var parent)&&
+        parent.Levels[^1] is {ListRecord:not null} level&&level.PageId==targetPage.Source.Id;
+
     /// <summary>保持原生成器的不支持异常合同，公共编译器仍保留首因供诊断。</summary>
     private static IReadOnlyDictionary<string,RedundantSharedParentPlan> CompileParents(GenerationModel model,TableModel table,PageModel page)
     {
