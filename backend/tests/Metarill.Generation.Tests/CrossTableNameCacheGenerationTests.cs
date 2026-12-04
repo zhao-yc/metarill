@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -30,6 +31,64 @@ public sealed class CrossTableNameCacheGenerationTests
     {
         var c=Catalog("global_cross","string","int64",false);c.ConfigTables.Single(x=>x.Id=="3").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");var m=GenerationModel.Create(c,"Example.GlobalCrossGap");var t=m.Tables.Single(x=>x.Source.Id=="2");Assert.Null(CrossTableWriteCompilation.Resolve(m,t,Assert.Single(t.Pages),t.Columns.Single(x=>x.Source.Id=="25")).Definition);Assert.Empty(RelationPropagationCompilation.Bindings(m));
     }
+
+    /// <summary>实际生成的写后锁读保留账号及有效记录范围，允许保存结果离开页面状态筛选。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Stored_cross_source_preserves_account_and_soft_delete_scope(int storage)
+    {
+        const string ns = "Example.CrossStoredScope";
+        const string entity = "CrossStoredScopeSource";
+        const string verifier = "VerifyStoredCross201_25Async";
+        const long storeId = 9007199254740995L;
+        var catalog = Catalog("cross_stored_scope", "int64", "int64", false);
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = storage;
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "9201", ConfigTableId = "2", ColumnName = "store_id", LogicalType = "int64" },
+            new() { Id = "9202", ConfigTableId = "2", ColumnName = "status", LogicalType = "int32" }
+        ]);
+        catalog.ConfigPages.Single(page => page.Id == "201").WhereSql += " AND store_id=@current_store_id AND status=1";
+        var actor = new RuntimeActor(8, "写后账号范围", false, catalog.YzProjectId, "5") { StoreId = storeId };
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-cross-stored-scope");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var runtime = new SharedExcelReadTransport(assembly, ns, entity, actor: actor);
+
+            void Add(long id, long store, DateTime? deleted = null) => runtime.Add(entity, new Dictionary<string, object?>
+            {
+                ["Id"] = id,
+                ["YzProjectId"] = 9007199254740993L,
+                ["StoreId"] = store,
+                ["Status"] = 2,
+                ["DeleteNo"] = deleted
+            });
+            Task Verify(SharedExcelReadTransport transport, long id) =>
+                transport.VerifyStoredRelation(verifier, id, new Dictionary<string, object?> { ["StoreId"] = storeId }, ["place_id"]);
+
+            Add(51, storeId);
+            Add(52, storeId + 1);
+            Add(53, storeId, new DateTime(2026, 12, 4));
+            await Verify(runtime, 51);
+            var changedOwner = await Record.ExceptionAsync(() => Verify(runtime, 52));
+            var deletedRow = await Record.ExceptionAsync(() => Verify(runtime, 53));
+            Assert.IsType<InvalidOperationException>(changedOwner);
+            Assert.IsType<InvalidOperationException>(deletedRow);
+            Assert.Equal(1, runtime.Transport.Commits);
+            Assert.Equal(2, runtime.Transport.Rollbacks);
+            Assert.Equal(3, runtime.Reads.Count(read => read == "lock:" + entity));
+
+            using var withoutStore = new SharedExcelReadTransport(assembly, ns, entity, actor: actor with { StoreId = null });
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Verify(withoutStore, 51));
+            Assert.Empty(withoutStore.Reads);
+            Assert.Equal(1, withoutStore.Transport.Rollbacks);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>默认列名保持原协议，只改变显式目标nameField，不把caption写成新前端字段。</summary>
     internal static MetadataCatalog Catalog(string prefix,string type,string parentType,bool custom)
     {

@@ -137,7 +137,12 @@ internal static class CrossTableWriteRenderer
             var projection=string.Join(",",check.Concat(structure).DistinctBy(column=>column.Source.Id).Select(column=>column.Property+"=row."+column.Property));
             output.AppendLine("    /// <summary>读取实际存储的受管字段，数据库截断或触发器改写时在观察者前整笔回滚，不补写修复。</summary>")
                 .AppendLine($"    private async Task VerifyStoredCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,ISet<string> submitted,bool creating,CancellationToken cancellationToken,bool requireTargetList=true)")
-                .AppendLine("    {").AppendLine($"        if(!({Trigger(table,plan)}))return;var stored=await session.Select<{table.EntityType}>().Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(row=>new {table.EntityType}{{{projection}}},cancellationToken);")
+                .AppendLine("    {")
+                .AppendLine($"        if(!({Trigger(table,plan)}))return;")
+                .AppendLine("        // 写后锁读复用 Mapper 的软删除范围，再绑定认证账号。页面展示常量仍只用于原读取和写前定位。")
+                .AppendLine("        var query=mapper.Query();")
+                .Append(BackendRenderer.ApplyAccountIdentity(table,page))
+                .AppendLine($"        var stored=await query.Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(row=>new {table.EntityType}{{{projection}}},cancellationToken);")
                 .AppendLine($"        if(stored is null||{string.Join("||",check.Select(column=>"stored."+column.Property+"!=entity."+column.Property))})throw new InvalidOperationException(\"跨表受管ID、名称或归属在存储后发生变化，未提交。\");");
             // 真实父键或名称表单值被数据库改写时，即使重新解析出合法路径也必须回滚本次提交。
             foreach(var column in structure)
