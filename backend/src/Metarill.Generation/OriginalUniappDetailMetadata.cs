@@ -37,6 +37,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
     internal Dictionary<string, string> ImportedComponents { get; } = new(StringComparer.Ordinal);
     internal List<string> Mixins { get; } = [];
     internal List<string> RemoteOptions { get; } = [];
+    internal bool HasConfirmableButton { get; set; }
 
     /// <summary>解析原详情页字段配置，保留页面独立的默认值与只读规则。</summary>
     internal OriginalDetailField Field(ColumnModel column)

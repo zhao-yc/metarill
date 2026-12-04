@@ -47,5 +47,5 @@ runOriginalButton(id) {
   if(button.save==='NotSave')action(current);
   else that.saveEntity((_,savedCurrent)=>{if(available(savedCurrent))action(savedCurrent);});
  };
- if(button.confirm)uni.showModal({content:button.confirmMsg||'您确定'+button.name+'吗？',success(modal){if(modal.confirm)execute();}});else execute();
+##confirm_prepare## if(button.confirm)uni.showModal({content:button.confirmMsg||'您确定'+button.name+'吗？',success(modal){##confirm_claim##if(modal.confirm)execute();}});else execute();
 },

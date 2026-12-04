@@ -289,7 +289,8 @@ runOriginalButton(id) {
   if(button.save==='NotSave')action(current);
   else that.saveEntity((_,savedCurrent)=>{if(available(savedCurrent))action(savedCurrent);});
  };
- if(button.confirm)uni.showModal({content:button.confirmMsg||'您确定'+button.name+'吗？',success(modal){if(modal.confirm)execute();}});else execute();
+ let confirmationPending=true;
+ if(button.confirm)uni.showModal({content:button.confirmMsg||'您确定'+button.name+'吗？',success(modal){if(!confirmationPending)return;confirmationPending=false;if(modal.confirm)execute();}});else execute();
 },
 
     loadOriginalOptions1669606903854936065() {const that=this;that.yz_yzp_version_list=[];(()=>{that._originalOptions=that._originalOptions||{};const optionSequence=(that._originalOptions["1669606903854936065"]||0)+1;that._originalOptions["1669606903854936065"]=optionSequence;const optionParent=null;that.originalRequest({url:"/admin/auto/yz_project/6186303424888832/findNameIdYzYzpVersion1669606903854936065",isCurrent:()=>optionSequence===that._originalOptions["1669606903854936065"]&&true,data:{parentId:that.parent_id,formParameters:uni.getStorageSync(that.formParametersName),...(that.readOnlyCondition?{id:that.entity.yzYzpVersionId}:{})},method:'POST',sendSessionId:true,success(res){if(res.code===200){that.yz_yzp_version_list=res.data||[];}else uni.showModal({showCancel:false,content:res.msg});}});})();},

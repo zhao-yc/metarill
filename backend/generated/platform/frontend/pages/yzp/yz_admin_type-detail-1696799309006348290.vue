@@ -248,7 +248,8 @@ runOriginalButton(id) {
   if(button.save==='NotSave')action(current);
   else that.saveEntity((_,savedCurrent)=>{if(available(savedCurrent))action(savedCurrent);});
  };
- if(button.confirm)uni.showModal({content:button.confirmMsg||'您确定'+button.name+'吗？',success(modal){if(modal.confirm)execute();}});else execute();
+ let confirmationPending=true;
+ if(button.confirm)uni.showModal({content:button.confirmMsg||'您确定'+button.name+'吗？',success(modal){if(!confirmationPending)return;confirmationPending=false;if(modal.confirm)execute();}});else execute();
 },
 
     customerButtonHandler1696805746482847746() { this.runOriginalButton("1696805746482847746"); },

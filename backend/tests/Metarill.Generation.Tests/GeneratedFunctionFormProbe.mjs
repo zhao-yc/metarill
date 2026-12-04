@@ -114,6 +114,7 @@ try {
  }
  app.state.customerButtonHandler63()
  app.dialogs.at(-1).success({ confirm: true })
+ app.dialogs.at(-1).success({ confirm: true })
  await app.flush()
  const request = app.requests.find(entry => entry.options.url === '/admin/sys/config_button/execute')
  assert.ok(request)

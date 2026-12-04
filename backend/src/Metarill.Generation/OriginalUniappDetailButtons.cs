@@ -54,7 +54,9 @@ customerButtonHandler{{id}}() {
 },
 """);
             }
-            descriptors.Add(new {id,name,action,save,confirm=button.TryGetProperty("isNeedConfirm",out var confirm)&&Integer(confirm,0)==1,confirmMsg=Property(button,"confirmMsg","您确定"+name+"吗？"),target=input is null?Property(button,"sql"):"",close=closeAfterAction});
+            var needsConfirmation = button.TryGetProperty("isNeedConfirm", out var confirm) && Integer(confirm, 0) == 1;
+            c.HasConfirmableButton |= needsConfirmation && input is null;
+            descriptors.Add(new {id,name,action,save,confirm=needsConfirmation,confirmMsg=Property(button,"confirmMsg","您确定"+name+"吗？"),target=input is null?Property(button,"sql"):"",close=closeAfterAction});
         }
         if (hasInputDialog)
         {
