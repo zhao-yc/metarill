@@ -483,7 +483,9 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||
         GlobalCachedParentCompilation.HasFixedReadParent(model,table,page)||
         SharedGlobalParentCompilation.HasPhysicalControlConditions(model,table,page)||
-        SharedRedundantParentCompilation.HasListParentScope(model,table,page);
+        SharedRedundantParentCompilation.HasListParentScope(model,table,page)||
+        page.Scopes.Any(scope=>scope.Source=="parent"&&
+            SharedRedundantParentCompilation.ForColumn(model,table,page,scope.Column).Count>0);
 
     /// <summary>冗余页先验证真实父记录，选择页复用自己的已选范围入口。</summary>
     internal static string RedundantReadParentCheck(PageModel page,bool physicalParent,string key)

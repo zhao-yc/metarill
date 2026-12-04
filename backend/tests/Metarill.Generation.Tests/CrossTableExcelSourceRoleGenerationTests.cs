@@ -150,12 +150,14 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
     [InlineData(4,0,2,"edit","OverWriteByFirstColumn",false)]
     [InlineData(1,0,1,"list","OverWriteByFirstColumn",true,"4")]
     [InlineData(3,1,2,"edit","OverWriteByFirstColumn",false,"5")]
+    [InlineData(4,1,2,"edit","OverWriteByFirstColumn",false,null,null,true)]
+    [InlineData(3,1,2,"edit","OverWriteByFirstColumn",false,"5",null,true)]
     [InlineData(1,1,0,"list","OnlyNew",false,null,"scope_key")]
     [InlineData(1,1,1,"edit","OverWriteByFirstColumn",false,"4","scope_key")]
     [InlineData(1,0,0,"list","OnlyNew",false,null,"scope_key")]
     [InlineData(3,0,1,"edit","OverWriteByFirstColumn",true,null,"country_id")]
     [InlineData(4,0,1,"list","OverWriteByFirstColumn",true,null,"area_name")]
-    public Task Scoped_source_role_excel_uses_actual_parent_path(int mask,int redundant,int depth,string exportMode,string importMode,bool leafKey,string? globalId=null,string? exactField=null)
+    public Task Scoped_source_role_excel_uses_actual_parent_path(int mask,int redundant,int depth,string exportMode,string importMode,bool leafKey,string? globalId=null,string? exactField=null,bool ordinary=false)
     {
         var roles=SourceRoles(mask);
         var catalog=(redundant,roles.Length) switch
@@ -178,6 +180,14 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
         var parentColumn=new[]{"country_id","area_id","place_id"}[depth];
         sourcePage.WhereSql+=" AND "+parentColumn+"=@parent_id";
         Enable(catalog,exportMode,importMode,leafKey);
+        if(ordinary)
+        {
+            sourcePage.Extra["type"]=JsonSerializer.SerializeToElement(1);
+            sourcePage.Extra["isSum"]=JsonSerializer.SerializeToElement(1);
+            var amount=catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="201"&&field.ConfigColumnId=="83");
+            amount.IsShow=1;
+            amount.Extra["sumKind"]=JsonSerializer.SerializeToElement(1);
+        }
         var exact=ConfigureExact(catalog,sourcePage,exactField);
         ColumnMetadata? file=null;
         if(redundant==0&&exactField is "country_id" or "area_name")
@@ -211,7 +221,8 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
             }
 
             var guard=new CrossTableExcelSharedGenerationTests.StopBeforeExcelWrite();
-            using var runtime=new SharedExcelReadTransport(assembly,Namespace,Entity,sourceCondition:true,actor:exact?.Actor,authorization:exact,guard:guard);
+            var actor=exact?.Actor??new RuntimeActor(901,"来源父路径",false,"9007199254740993","5");
+            using var runtime=new SharedExcelReadTransport(assembly,Namespace,Entity,sourceCondition:true,actor:actor,authorization:exact,guard:guard);
             var physicalParents=Metarill.Data.Queries.RedundantSharedParents.Compile(catalog,"2","201");
             var parentLevels=Assert.Single(physicalParents).Value.Levels;
             Assert.Equal(path.Levels.Take(depth+1).Select(level=>level.Read.Page.Source.Id),
@@ -246,11 +257,50 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
             Assert.Equal(overwrite?RecordMutationOperation.Update:RecordMutationOperation.Create,guard.Validation!.Operation);
             if(overwrite)Assert.Equal(103L,guard.Validation.RecordId);
             if(exact is not null)Assert.Equal(new[]{"export","import"},exact.Operations.Distinct().ToArray());
+            if(ordinary)await VerifyOrdinaryReads();
             Assert.Empty(runtime.Transport.Commands);
+
+            // 业务行仍存在时，普通页读取同样受实际候选页的父节点状态约束。
+            async Task VerifyOrdinaryReads()
+            {
+                Seed(13,"丙",inactiveLeaf:true);
+                var inactiveParentRow=Base(105,"停用父级下的原记录");
+                foreach(var level in path.Levels)inactiveParentRow[level.Id.Property]=13L;
+                runtime.Add(Entity,inactiveParentRow);
+                var service=runtime.GeneratedService;
+                var serviceType=service.GetType();
+                var detail=serviceType.GetMethod("Detail201Async")!;
+                var token=CancellationToken.None;
+                var snapshots=runtime.Snapshots;
+                var locks=runtime.Reads.Count(read=>read.StartsWith("lock:",StringComparison.Ordinal));
+                var visible=(Task)detail.Invoke(service,[103L,"11",actor,token])!;
+                await visible;
+                Assert.NotNull(visible.GetType().GetProperty("Result")!.GetValue(visible));
+
+                var inactiveParent=new PageRequest{ParentId="13"};
+                var list=serviceType.GetMethod("Page201Async")!;
+                var pageResultType=list.ReturnType.GenericTypeArguments.Single();
+                var empty=Activator.CreateInstance(pageResultType,Array.CreateInstance(pageResultType.GenericTypeArguments.Single(),0),0L,0L,1,20)!;
+                var reads=new[]
+                {
+                    (detail,new object?[]{105L,"13",actor,token}),
+                    (list,new object?[]{inactiveParent,actor,token}),
+                    (serviceType.GetMethod("Count201Async")!,new object?[]{inactiveParent,actor,token}),
+                    (serviceType.GetMethod("Statistics201Async",BindingFlags.Instance|BindingFlags.NonPublic)!,
+                        new object?[]{inactiveParent,actor,empty,token})
+                };
+                foreach(var (method,arguments) in reads)
+                {
+                    var rejection=await Assert.ThrowsAsync<InvalidOperationException>(()=>(Task)method.Invoke(service,arguments)!);
+                    Assert.Contains("不在当前可读范围",rejection.Message);
+                }
+                Assert.Equal(snapshots+reads.Length+1,runtime.Snapshots);
+                Assert.Equal(locks,runtime.Reads.Count(read=>read.StartsWith("lock:",StringComparison.Ordinal)));
+            }
 
             string[] Names(string label)=>path.Levels.Select((level,index)=>
                 level.Read.Target.Source.Id=="2"&&roles.Length==1?"源"+label:new[]{"国","区","城"}[index]+label).ToArray();
-            void Seed(long id,string label)
+            void Seed(long id,string label,bool inactiveLeaf=false)
             {
                 var fields=Base(id,"源"+label);var names=Names(label);
                 foreach(var (level,index) in path.Levels.Select((level,index)=>(level,index)))
@@ -258,6 +308,7 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
                     var target=level.Read.Target.Source.Id=="2"?fields:new Dictionary<string,object?>
                         {{"Id",id},{"Name",names[index]},{"YzProjectId",level.Read.Target.IsGlobal?800L:9007199254740993L},{"Status",1}};
                     target[level.Read.Name.Property]=names[index];
+                    if(inactiveLeaf&&index==path.Levels.Count-1)target["Status"]=0;
                     if(level.Read.Parent is{} parent)target[parent.Property]=id;
                     if(level.Read.Target.Source.Id!="2")runtime.Add(level.Read.Target.Name,target);
                 }

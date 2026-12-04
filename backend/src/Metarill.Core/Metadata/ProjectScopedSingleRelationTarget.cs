@@ -169,6 +169,11 @@ public static class ProjectScopedSingleRelationTarget
             page.Extra.GetValueOrDefault("type").ToString()!="1")return null;
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
         var condition=FixedConditionPlan.Compile(page.WhereSql,columns.Select(column=>column.ColumnName));
+        // 级联控件的冗余末级父键交给完整祖先路径证明，不作为独立物理外键解释。
+        if(target.IsRongyu==1&&condition.Terms.Any(term=>
+            term.Values.Any(value=>value.Kind==FixedConditionValueKind.Variable&&MultiTargetParentScope.IsParameter(value.Text))&&
+            columns.Any(column=>column.ColumnName==term.Field&&column.ControlKind=="CascadeTree"&&
+                CrossTableStorageColumns.ContainsPathField(column,term.Field))))return null;
         if(target.IsRongyu==1&&(PageParent(catalog,target,page) is {Global:true}||
             MultiTargetParentScope.CompileStoredTextGlobalPage(catalog,target,condition) is not null))return null;
         var scope=MultiTargetParentScope.CompileListPage(catalog,target,condition.Terms);
