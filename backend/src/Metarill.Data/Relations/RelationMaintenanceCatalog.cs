@@ -73,7 +73,8 @@ public sealed class RelationMaintenanceCatalog
                 if(globalSource)
                 {
                     GlobalCachedRelationSource.RequireCacheMaintenance(catalog,table);
-                    foreach(var field in fields.Where(field=>!MySqlNonRedundantReadCompiler.IsPublishedGlobalTreeJoin(catalog,table,field)&&
+                    foreach(var field in fields.Where(field=>!MySqlNonRedundantReadCompiler.IsPublishedGlobalTreeJoin(catalog,table,field,
+                        companionPath:companionPaths.GetValueOrDefault(field.ColumnName))&&
                         !bindings.Any(binding=>binding.CacheColumnId==field.Id&&
                         (SelfTreeCache.UsesWholePath(catalog,table,binding.SelfTreePageId,binding.ValueColumnId)||
                             CrossTableCacheProof.UsesProjectBoundSource(catalog,table,binding)||

@@ -183,13 +183,23 @@ public sealed class NonRedundantSelfTreeTests
         string intermediateControl) => VerifyJoinedSelfTree(storage,scope,globalIntermediate:false,scalarOnly,globalSource:true,
             storedIntermediate,intermediateControl,projectRealtimeIntermediate:!storedIntermediate);
 
+    /// <summary>正式生成入口接通全局树联接 ID 的自动副列、回显和传播，不增加提交字段。</summary>
+    [Fact]
+    public Task Global_tree_join_id_companion_is_published_with_generated_web_and_maintenance() =>
+        VerifyJoinedSelfTree(1,"global-project",globalIntermediate:true,scalarOnly:true,globalSource:true,joinedId:true);
+
     private static async Task VerifyJoinedSelfTree(int storage,string scope,bool globalIntermediate,bool scalarOnly,bool globalSource,
-        bool storedIntermediate=false,string intermediateControl="List",bool fixedIntermediate=false,bool projectRealtimeIntermediate=false)
+        bool storedIntermediate=false,string intermediateControl="List",bool fixedIntermediate=false,bool projectRealtimeIntermediate=false,
+        bool joinedId=false)
     {
         const string projectNamespace = "Example.JoinedTree";
-        var output = scalarOnly ? "source_status" : "source_label";
-        var outputType = scalarOnly ? "int32" : "string";
+        var output = joinedId ? "source_branch_id" : scalarOnly ? "source_status" : "source_label";
+        var outputType = joinedId ? "int64" : scalarOnly ? "int32" : "string";
         var catalog = Catalog("joined_tree", "int64");
+        if(joinedId)catalog.ConfigColumns.AddRange([
+            new() { Id = "380", ConfigTableId = "3", ColumnName = "branch_id", LogicalType = "int64" },
+            new() { Id = "381", ConfigTableId = "3", ColumnName = "branch_name", LogicalType = "string", ColumnLength = "80" }
+        ]);
         catalog.ConfigTables.Add(new() { Id = "4", TableName = "joined_tree_consumer", IsRongyu = storage });
         catalog.ConfigColumns.AddRange([
             new() { Id = "41", ConfigTableId = "4", ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
@@ -197,7 +207,8 @@ public sealed class NonRedundantSelfTreeTests
             new() { Id = "43", ConfigTableId = "4", ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "2" },
             new() { Id = "44", ConfigTableId = "4", ColumnName = output, Name = scalarOnly ? "节点状态" : "树叶名称", LogicalType = outputType,
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement(scalarOnly ? "source.tree.status" : "source.tree_name") } },
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(joinedId ? "source.tree.branch_id" :
+                        scalarOnly ? "source.tree.status" : "source.tree_name") } },
             new() { Id = "45", ConfigTableId = "4", ColumnName = "store_id", LogicalType = "int64" },
             new() { Id = "38", ConfigTableId = "3", ColumnName = "store_id", LogicalType = "int64" }
         ]);
@@ -290,6 +301,14 @@ public sealed class NonRedundantSelfTreeTests
                 Assert.Contains(output, fields);
                 Assert.Contains("joined_tree_source", maintenance.MixedTargets);
                 Assert.Contains("joined_tree_tree", maintenance.MixedTargets);
+                if(joinedId)
+                {
+                    Assert.Contains("source_branch_name",fields);
+                    var vo=assembly.GetType(projectNamespace+".Generated.VOs.JoinedTreeConsumerPage401Vo",true)!;
+                    var dto=assembly.GetType(projectNamespace+".Generated.DTOs.JoinedTreeConsumerPage401CreateRequest",true)!;
+                    Assert.Equal(typeof(string),vo.GetProperty("SourceBranchName")!.PropertyType);
+                    Assert.Null(dto.GetProperty("SourceBranchName"));
+                }
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }

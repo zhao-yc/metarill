@@ -24,11 +24,13 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>全局业务表只沿明确声明的树控件和已发布中间页联接，按真实行归属证明项目范围。</summary>
     internal static bool IsPublishedGlobalTreeJoin(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value,
-        bool includeDisplay=true)
+        bool includeDisplay=true,string? companionPath=null)
     {
+        // 自动显示副列没有独立配置行，公开读取仍只使用真实声明，只有回填可以提供已解析的对应路径。
+        var generated=companionPath is not null&&value.Id.StartsWith(RelationStorageColumns.JoinDisplayIdPrefix,StringComparison.Ordinal);
         if(!GlobalCrossTableTarget.Declared(source)||value.ConfigTableId!=source.Id||value.IsVirtualColumn!=0||
-            !CrossFlag(value,"isJoinColumn")||ExactDataManageValues.IsSensitiveField(value.ColumnName))return false;
-        var path=Text(value,"columnFullName").Split('.');
+            !generated&&!CrossFlag(value,"isJoinColumn")||ExactDataManageValues.IsSensitiveField(value.ColumnName))return false;
+        var path=(generated?companionPath!:Text(value,"columnFullName")).Split('.');
         if(path.Length is not(2 or 3)||path.Any(segment=>!MetadataValidation.IsIdentifier(segment)))return false;
         var sourceColumns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
         var foreign=sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]+"_id")??

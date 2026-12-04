@@ -41,6 +41,42 @@ public sealed class GlobalCachedTargetTests
         var c=Catalog(1,type,"int64");var plan=RelationMutationPlan.Compile(c,[new("3","34","1","14","35",false)]);var binding=Assert.Single(((IEnumerable)Property(plan,"Bindings")).Cast<object>());
         Assert.Equal("int64",Property(Property(binding,"Source"),"ProjectType"));Assert.Equal("",Property(Property(binding,"Target"),"ProjectType"));Assert.Equal("global_target_name",Property(binding,"Value"));Assert.Equal("global_source_global_target_name",Property(binding,"Cache"));
     }
+
+    /// <summary>项目内联接 ID 自动接续全局名称缓存，保留各自项目和软删除条件。</summary>
+    [Theory]
+    [InlineData("int64", "int64", false)]
+    [InlineData("string", "int64", false)]
+    [InlineData("int64", "string", false)]
+    [InlineData("string", "string", false)]
+    [InlineData("int64", "int64", true)]
+    [InlineData("string", "int64", true)]
+    [InlineData("int64", "string", true)]
+    [InlineData("string", "string", true)]
+    public void Joined_id_uses_published_global_display_companion(string sourceKey, string targetKey, bool derived)
+    {
+        var catalog = derived ? GlobalDerivedTargetTests.Catalog(1, sourceKey, targetKey) : Catalog(1, sourceKey, targetKey);
+        catalog.ConfigColumns.RemoveAll(column => column.Id == "35");
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "36", YzProjectId = catalog.YzProjectId, ConfigTableId = "3", ColumnName = "global_source_global_target_id",
+            LogicalType = targetKey, ControlKind = "List", LinkConfigTableId = "2",
+            ControlDetail = """{"tableId":"2","table":"global_target","pageId":"20","nameField":"name"}""",
+            Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
+                ["columnFullName"] = JsonSerializer.SerializeToElement("global_source.global_target_id") }
+        });
+        var maintenance = RelationMaintenanceCatalog.Compile(catalog);
+        var plan = maintenance.Plans["3"];
+        Assert.Null(plan.Error);
+        var source = Assert.Single(plan.Fields, field => field.DisplayOf == "global_source_global_target_id");
+        Assert.Equal("global_source_global_target_name", source.Name);
+        Assert.Equal(derived ? "global_target" : "global_source", source.TargetTable);
+        Assert.Equal(derived ? "name" : "global_target_name", source.TargetColumn);
+        Assert.Contains("b.`yz_project_id`=@project_scope_number", plan.Read!.Scope);
+        Assert.Contains("r0.`delete_no` IS NULL", plan.Read.From);
+        Assert.DoesNotContain("r0.`yz_project_id`", plan.Read.From);
+        if (sourceKey == "string")
+            Assert.Contains("BINARY CAST(r0.`id` AS CHAR)=BINARY b.`global_source_id`", plan.Read.From);
+    }
     /// <summary>非法的缓存中间节点、普通私有终点、凭据或动态全局范围仍在连接之前拒绝。</summary>
     [Theory][InlineData("sourceProject")][InlineData("ordinaryTerminal")][InlineData("terminalVariable")][InlineData("middleVariable")][InlineData("unpublishedTerminal")][InlineData("wrongTarget")][InlineData("wrongPath")][InlineData("credentialTerminal")][InlineData("jsonTerminal")][InlineData("fileTerminal")][InlineData("virtualTerminal")][InlineData("virtualCache")][InlineData("wrongType")][InlineData("multiForeign")][InlineData("selectForeign")][InlineData("cacheCondition")][InlineData("cycle")]
     public void Invalid_global_cache_chain_never_becomes_a_published_read(string kind)

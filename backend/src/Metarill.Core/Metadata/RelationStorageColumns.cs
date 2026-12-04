@@ -16,8 +16,7 @@ public static class RelationStorageColumns
     public static IReadOnlyList<ColumnMetadata> ForTable(MetadataCatalog catalog, TableMetadata table)
     {
         var columns = Expand(table, catalog.ConfigColumns.Where(column => column.ConfigTableId == table.Id));
-        // 全局表的缓存还要由发布页证明项目及可见范围，继续使用已有显式定义。
-        if (table is not { IsRongyu: 1, IsView: 0, IsFunctionTable: 0 } || GlobalCrossTableTarget.Declared(table)) return columns;
+        if (table is not { IsRongyu: 1, IsView: 0, IsFunctionTable: 0 }) return columns;
         var generated = new List<ColumnMetadata>();
         foreach (var source in columns.Where(column => column.IsVirtualColumn == 0 && IsJoin(column) &&
                      column.ColumnName.EndsWith("_id", StringComparison.Ordinal)))
@@ -52,22 +51,27 @@ public static class RelationStorageColumns
         {
             while (visited.Add(source.Id))
             {
+                var global = GlobalCrossTableTarget.Declared(table);
                 var path = source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
                 if (path.Length < 2 || !path[^1].EndsWith("_id", StringComparison.Ordinal) ||
-                    path.Any(segment => !MetadataValidation.IsIdentifier(segment))) return null;
+                    path.Any(segment => !MetadataValidation.IsIdentifier(segment)) || global && path.Length > 3) return null;
+                var throughTree = false;
                 foreach (var segment in path[..^1])
                 {
                     var fields = Declared(table);
                     var relation = Field(fields, segment + "_id") ?? Field(fields, segment);
                     if (relation is null || Target(relation) is not { } target) return null;
+                    throughTree |= relation.ControlKind == "CascadeTree";
                     table = target;
                 }
+                // 全局来源只生成已接入自树联接发布校验的形状，普通全局缓存继续使用显式定义。
+                if (global && !throughTree) return null;
                 var targetFields = Declared(table);
                 if (Field(targetFields, path[^1]) is not { IsVirtualColumn: 0 } id) return null;
                 var name = MetadataStoragePolicy.Auxiliary(id);
                 if (name.Length == 0 || ExactDataManageValues.IsSensitiveField(name)) return null;
                 var display = Field(targetFields, name);
-                if (display is null && table.IsRongyu == 1 && !GlobalCrossTableTarget.Declared(table) && IsJoin(id))
+                if (display is null && table.IsRongyu == 1 && IsJoin(id))
                 {
                     // 中间字段也由联接生成时，沿它自己的显示配置读取副列类型；相互依赖的草稿不产生列。
                     source = id;

@@ -673,7 +673,8 @@ public static partial class MySqlNonRedundantReadCompiler
                         SelfTreeCache.UsesWholePath(catalog,root,binding.SelfTreePageId,binding.ValueColumnId));
                     if(tree is null)
                     {
-                        if(IsPublishedGlobalTreeJoin(catalog,root,field))continue;
+                        if(IsPublishedGlobalTreeJoin(catalog,root,field,
+                            companionPath:refreshPaths.GetValueOrDefault(name)))continue;
                         var proof=GlobalCachedRelationSource.RequireCache(catalog,root,field);
                         if(proof.ScopedSingle&&!refreshMultiples.Any(binding=>binding.CacheColumnId==field.Id&&binding.ScopedSinglePageId==proof.Page.Id))
                             throw new InvalidOperationException("全局固定单值副本缺少实际发布页的维护绑定。");
@@ -998,8 +999,13 @@ public static partial class MySqlNonRedundantReadCompiler
                         var path=resolvedPath.Split('.');if(path.Length<2||path.Any(string.IsNullOrWhiteSpace))throw new InvalidOperationException("联接字段缺少有效来源路径。");
                         var current=table;var currentAlias=alias;
                         var declaredRootPath=alias==rootAlias&&table.Id==root.Id&&resolvedPath==publishedPath;
-                        var globalTreeJoin=declaredRootPath&&
-                            (refreshFields is not null||IsGlobalBusinessJoinRead())&&IsPublishedGlobalTreeJoin(catalog,table,column);
+                        var generatedTreePath=alias==rootAlias&&table.Id==root.Id&&refreshFields is not null&&
+                            GlobalCrossTableTarget.Declared(root)&&column.Id.StartsWith(RelationStorageColumns.JoinDisplayIdPrefix,StringComparison.Ordinal)
+                            ?refreshPaths.GetValueOrDefault(column.ColumnName):null;
+                        var globalTreeJoin=(declaredRootPath||generatedTreePath is not null)&&
+                            (refreshFields is not null||IsGlobalBusinessJoinRead())&&
+                            IsPublishedGlobalTreeJoin(catalog,table,column,companionPath:generatedTreePath);
+                        declaredRootPath|=generatedTreePath is not null&&globalTreeJoin;
                         var projectTreeDisplay=false;
                         List<string>? visibility=null;
                         for(var step=0;step<path.Length-1;step++)

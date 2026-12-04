@@ -435,8 +435,17 @@ public sealed class CascadeMultiLabelReadTests
             scopedIntermediate:true,intermediateControl,scalarOnly,globalSource:true,storedIntermediate,
             projectRealtimeIntermediate:!storedIntermediate);
 
+    /// <summary>全局来源经已发布自树联接读取关系 ID 时，显示副列沿同一条树路径和保存行归属。</summary>
+    [Theory]
+    [InlineData("global", false)]
+    [InlineData("global-project", true)]
+    public void Global_joined_id_companion_keeps_published_tree_scope(string scope, bool scopedIntermediate) =>
+        VerifyPublishedSelfTreeJoin(account:true,scope,globalIntermediate:true,scopedIntermediate,"List",
+            scalarOnly:true,globalSource:true,joinedId:true);
+
     private static void VerifyPublishedSelfTreeJoin(bool account,string scope,bool globalIntermediate,bool scopedIntermediate,
-        string intermediateControl,bool scalarOnly,bool globalSource,bool storedIntermediate=false,bool projectRealtimeIntermediate=false)
+        string intermediateControl,bool scalarOnly,bool globalSource,bool storedIntermediate=false,bool projectRealtimeIntermediate=false,
+        bool joinedId=false)
     {
         var catalog = DerivedMultipleCacheTests.Catalog("int64", "int64");
         catalog.ConfigTables.Single(table => table.Id == "source").IsRongyu = 0;
@@ -458,10 +467,12 @@ public sealed class CascadeMultiLabelReadTests
             catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "tree_name").IsShow = 1;
         }
 
-        var output=scalarOnly?"source_status":"source_label";
-        var terminal=scalarOnly?"status":"name";
-        var outputType=scalarOnly?"int32":"string";
+        var output=joinedId?"source_branch_id":scalarOnly?"source_status":"source_label";
+        var terminal=joinedId?"branch_id":scalarOnly?"status":"name";
+        var outputType=joinedId?"int64":scalarOnly?"int32":"string";
         if(scalarOnly)catalog.ConfigColumns.Add(new() { Id="tree_status",ConfigTableId="tree",ColumnName=terminal,LogicalType=outputType });
+        if(joinedId)catalog.ConfigColumns.Add(new() { Id="tree_branch_name",ConfigTableId="tree",ColumnName="branch_name",
+            LogicalType="string",ColumnLength="80" });
         var consumer = new TableMetadata { Id = "consumer", TableName = "ds_join_consumer", IsRongyu = 0 };
         catalog.ConfigTables.Add(consumer);
         catalog.ConfigColumns.AddRange([
@@ -470,7 +481,7 @@ public sealed class CascadeMultiLabelReadTests
             new() { Id = "consumer_fk", ConfigTableId = consumer.Id, ColumnName = "source_id", LogicalType = "int64", LinkConfigTableId = "source" },
             new() { Id = "consumer_label", ConfigTableId = consumer.Id, ColumnName = output, LogicalType = outputType,
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
-                    ["columnFullName"] = JsonSerializer.SerializeToElement(scalarOnly?"source.tree.status":"source.tree_name") } }
+                    ["columnFullName"] = JsonSerializer.SerializeToElement(scalarOnly?"source.tree."+terminal:"source.tree_name") } }
         ]);
         if (account) AddAccountScope(catalog, consumer.Id, "201");
         else if(storedIntermediate&&!globalIntermediate||projectRealtimeIntermediate)
@@ -585,6 +596,18 @@ public sealed class CascadeMultiLabelReadTests
         Assert.Equal(scope != "global", refreshSql.Contains("rtree0_ancestor.`yz_project_id`", StringComparison.Ordinal));
         Assert.Equal(account, refreshSql.Contains("b.`record_owner_id`", StringComparison.Ordinal));
         Assert.Equal(account, refresh.SourceDependencies.Contains("record_owner_id", StringComparer.Ordinal));
+        if(joinedId)
+        {
+            var label=Assert.Single(plan.Fields,field=>field.DisplayOf==output);
+            Assert.Equal("source_branch_name",label.Name);
+            Assert.Equal("ds_tree",label.TargetTable);
+            Assert.Equal("branch_name",label.TargetColumn);
+            Assert.Contains("b.`record_owner_id`",refresh.From+refresh.Expression(label.Name));
+            Assert.Contains(refresh.Reverse,reverse=>reverse.TargetTable=="ds_tree"&&
+                reverse.Outputs.TryGetValue(label.Name,out var fields)&&fields.Contains("branch_name"));
+            Assert.Contains(refresh.Reverse,reverse=>reverse.TargetTable=="ds_tree"&&
+                reverse.Outputs.TryGetValue(label.Name,out var fields)&&fields.Contains("parent_node_id"));
+        }
         Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_tree" &&
             reverse.Affects(output, new HashSet<string> { terminal, "parent_node_id" }, false, false));
         Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_source" &&
