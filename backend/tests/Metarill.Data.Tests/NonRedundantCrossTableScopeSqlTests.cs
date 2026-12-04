@@ -82,13 +82,15 @@ public sealed class NonRedundantCrossTableScopeSqlTests
     }
 
     /// <summary>冗余下拉父键的固定条件和真实门店参数与级联字典页条件共同进入当前读。</summary>
-    [Fact]
-    public void Redundant_list_parent_binds_control_condition_to_the_same_physical_row()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Redundant_list_parent_binds_control_condition_to_the_same_physical_row(bool projectScoped)
     {
         using var session=Session();
         var page=FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile("enabled=1",["enabled"]),
             new Dictionary<string,string>{{"enabled","int32"}});
-        var level=new RedundantSharedParentLevel("root","country","2","country","201","22",null,null,true,"enabled=1",page)
+        var level=new RedundantSharedParentLevel("root","country","2","country","201","22",null,projectScoped?"string":null,true,"enabled=1",page)
         {
             ListScope=new("name<>'隐藏' AND store_id=@current_store_id",new Dictionary<string,string>{{"name","string"},{"store_id","int64"}})
         };
@@ -103,6 +105,11 @@ public sealed class NonRedundantCrossTableScopeSqlTests
         Assert.Contains("rp0.`name`<>@list_parent_0_0_list_",clause.Sql);
         Assert.Contains("rp0.`store_id`=@list_parent_0_0_list_",clause.Sql);
         Assert.Contains("FOR UPDATE",clause.Sql);
+        if(projectScoped)
+        {
+            Assert.Contains("rp0.`yz_project_id`=@list_parent_0_0_project",clause.Sql);
+            Assert.Equal("12",clause.Parameters["list_parent_0_0_project"]);
+        }
         Assert.Contains(9007199254740993L,clause.Parameters.Values);
         Assert.Contains("隐藏",clause.Parameters.Values);
         Assert.DoesNotContain("FOR UPDATE",Render(actor,false).Sql);

@@ -34,6 +34,7 @@ public sealed class SharedRedundantParentGenerationTests
     /// <summary>旧关联页发布的物理下拉与原冗余跨表父级共同生成，用实际字典作用域。</summary>
     [Theory]
     [InlineData(false, false, false)]
+    [InlineData(false, false, false, true)]
     [InlineData(true, false, true)]
     [InlineData(true, true, false)]
     [InlineData(true, false, true, true)]
@@ -80,12 +81,13 @@ public sealed class SharedRedundantParentGenerationTests
                 await File.ReadAllTextAsync(Path.Combine(output, "backend/metadata/project.json")),
                 new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
             var parents = Metarill.Data.Queries.RedundantSharedParents.Compile(published, "2", "206");
-            if (global)
+            if (global || controlCondition)
             {
                 var physical = Assert.Single(parents.Values, item => item.ColumnId == "91");
                 var level = Assert.Single(physical.Levels);
                 Assert.Equal("301", level.PageId);
-                Assert.Equal("status=1", level.ConditionDefinition);
+                Assert.Equal(parentPage.WhereSql, level.ConditionDefinition);
+                if(!global)Assert.NotNull(level.ProjectType);
                 Assert.Equal(controlCondition, level.RequiresCurrentScope);
             }
             else Assert.Single(parents);

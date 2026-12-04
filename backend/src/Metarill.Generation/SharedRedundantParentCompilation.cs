@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using Metarill.Data.Queries;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 namespace Metarill.Generation;
 
@@ -35,13 +34,11 @@ internal static class SharedRedundantParentCompilation
         {
             // 旧下拉可仅声明字典页；该页仍须匹配级联中已发布的同一父角色。
             var target=MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,column.Source);
-            if(target is null||!GlobalCrossTableTarget.Declared(target))return [];
-            var overlay=model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
-            if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.Source.ControlDetail)))
-                throw new NotSupportedException("R1全局物理父不能替换固定关系覆盖。");
-            var single=GlobalSingleRelationTarget.RequireCached(model.Catalog,table.Source,column.Source,target);
-            matches=paths.Where(path=>path.Level.Target.Source.Id==target.Id&&path.Level.AlternateKey is null&&
-                path.Level.Page.Source.Id==single.Page.Id&&path.Level.Name.Source.Id==single.Name.Id).ToArray();
+            if(target is null)return [];
+            // 项目内下拉与附件共用父级证明，实际目标一致才进入同一条级联路径。
+            if(!GlobalCrossTableTarget.Declared(target)&&column.Source.ControlKind!="List")return [];
+            if(!CompiledParents(model,table,page).TryGetValue(column.Source.Id,out var physical))return [];
+            matches=paths.Where(path=>Matches(physical,path)).ToArray();
         }
         var result=matches.DistinctBy(Identity,StringComparer.Ordinal).ToArray();
         if(result.Length!=1)throw new NotSupportedException("R1跨表父字段缺少唯一固定目标角色。");
@@ -97,7 +94,7 @@ internal static class SharedRedundantParentCompilation
         if(ExactDataManageCompilation.Declared(page)&&ExactDataManageCompilation.Resolve(model,table,page) is not {Derived:false})
             throw new NotSupportedException("R1跨表父范围的精确管理要求物理单值范围列。");
         var physical=MetadataStoragePolicy.ForTable(model.Catalog,table.Source).PhysicalColumns;
-        var plans=ParentPlans.GetValue(model,_=>new()).GetOrAdd((table.Source.Id,page.Source.Id),_=>CompileParents(model,table,page));
+        var plans=CompiledParents(model,table,page);
         foreach(var scope in page.Scopes.Where(scope=>scope.Source=="parent"))
         {
             // 范围在准备前建立，数组及缓存身份以准备后的同ID列为准。
@@ -113,6 +110,10 @@ internal static class SharedRedundantParentCompilation
                 throw new NotSupportedException("R1独立物理父缺少原项目身份，不能猜测全局范围。");
         }
     }
+    /// <summary>同一生成快照内缓存业务和附件共用的全量父级证明。</summary>
+    private static IReadOnlyDictionary<string,RedundantSharedParentPlan> CompiledParents(GenerationModel model,TableModel table,PageModel page)=>
+        ParentPlans.GetValue(model,_=>new()).GetOrAdd((table.Source.Id,page.Source.Id),_=>CompileParents(model,table,page));
+
     /// <summary>保持原生成器的不支持异常合同，公共编译器仍保留首因供诊断。</summary>
     private static IReadOnlyDictionary<string,RedundantSharedParentPlan> CompileParents(GenerationModel model,TableModel table,PageModel page)
     {
@@ -129,7 +130,7 @@ internal static class SharedRedundantParentCompilation
             !page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.ControlKind=="List")&&
             !model.Tables.SelectMany(candidate=>candidate.Pages).Any(candidate=>
                 FixedPageConditionCompilation.HasAccountVariables(candidate)||FixedPageConditionCompilation.HasLogicalFields(candidate)))return [];
-        return ParentPlans.GetValue(model,_=>new()).GetOrAdd((table.Source.Id,page.Source.Id),_=>CompileParents(model,table,page))
+        return CompiledParents(model,table,page)
             .Values.Where(path=>path.Levels.Any(level=>level.RequiresCurrentScope))
             .OrderBy(path=>path.ColumnName,StringComparer.Ordinal).ToArray();
     }

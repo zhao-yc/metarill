@@ -49,22 +49,30 @@ public sealed class FileRedundantSharedParentScopeTests
 
     /// <summary>原下拉的固定条件只约束实际物理下拉父字段，共用字典的级联父仍保留原页条件。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Redundant_list_control_conditions_are_kept_on_the_physical_parent(bool account)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, false, true)]
+    public async Task Redundant_list_control_conditions_are_kept_on_the_physical_parent(bool account, bool global, bool pageOverride = false)
     {
         var catalog = Catalog("int64", "int64");
-        ApplyGlobal(catalog, "2", noProject: true);
+        if(global)ApplyGlobal(catalog, "2", noProject: true);
         var foreign = catalog.ConfigColumns.Single(column => column.Id == "18");
-        foreign.ControlDetail = account
-            ? """{"tableId":"2","nameField":"name","whereSql":"name<>'隐藏' AND id=@current_store_id"}"""
-            : """{"tableId":"2","nameField":"name","whereSql":"name<>'隐藏'"}""";
+        var whereSql = account ? "name<>'隐藏' AND id=@current_store_id" : "name<>'隐藏'";
+        if(pageOverride)
+        {
+            var field=catalog.ConfigPageColumns.Single(item=>item.ConfigPageId=="105"&&item.ConfigColumnId==foreign.Id);
+            field.Extra["controlDetail"]=JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new {whereSql}));
+        }
+        else foreign.ControlDetail=JsonSerializer.Serialize(new {tableId="2",nameField="name",whereSql});
 
         var context = new FileMetadataContext([catalog]);
         var frozen = Assert.Single(context.Catalogs);
         var plans = RedundantSharedParents.Compile(frozen, "1", "105");
         var physical = Assert.Single(plans[foreign.Id].Levels);
         Assert.True(physical.RequiresCurrentScope);
+        if(!global)Assert.NotNull(physical.ProjectType);
         var scope = Assert.IsType<RedundantListParentScope>(physical.ListScope);
         var actor = new Metarill.Core.Security.RuntimeActor(12,"测试",false,"1","9");
         Assert.Empty(scope.BindAccount(actor with {StoreId=9007199254740993L}).Variables);

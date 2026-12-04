@@ -79,17 +79,42 @@ public static class RedundantSharedParents
             var matches=groups.SelectMany(g=>g).SelectMany(b=>b.Ids.Select((id,index)=>(Branch:b,Index:index,Column:id))).Where(x=>x.Column.Id==column.Id).Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.Branch.Control.Id,Array.AsReadOnly(x.Branch.Levels.Take(x.Index+1).ToArray()))).ToArray();
             if(matches.Length==0)
             {
-                // 附件与业务生成按同一旧关联页定位全局父字典，再核对固定路径的目标和名称。
+                // 附件与业务生成沿下拉的实际字典页匹配固定路径、物理主键和名称。
                 var target=MultiTargetParentScope.DeclaredPhysicalParent(catalog,column);
-                if(target is null||!GlobalCrossTableTarget.Declared(target))continue;
+                if(target is null)continue;
+                var global=GlobalCrossTableTarget.Declared(target);
+                if(!global&&column.ControlKind!="List")continue;
                 var overlay=catalog.ConfigPageColumns.SingleOrDefault(f=>f.ConfigPageId==pageId&&f.ConfigColumnId==column.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
-                if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.ControlDetail)))throw Unsupported();
-                var single=GlobalSingleRelationTarget.RequireCached(catalog,table,column,target);
-                var listScope=ListParentScope(catalog,table,page,column,target);
+                RedundantListParentScope? listScope;
+                string dictionaryPage;
+                string nameId;
+                if(global)
+                {
+                    if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.ControlDetail)))throw Unsupported();
+                    var single=GlobalSingleRelationTarget.RequireCached(catalog,table,column,target);
+                    dictionaryPage=single.Page.Id;
+                    nameId=single.Name.Id;
+                    listScope=ListParentScope(catalog,table,page,column,target);
+                }
+                else
+                {
+                    listScope=ListParentScope(catalog,table,page,column,target);
+                    if(listScope is null||ProjectScopedSingleRelationTarget.ListPageId(catalog,page,column) is not {Length:>0} boundPage||
+                        ProjectScopedSingleRelationTarget.TreeIntermediatePage(catalog,table,page,column,target) is not {} published||
+                        published.Id!=boundPage)continue;
+                    var baseline=SelectionControlDetail.Resolve(column.ControlDetail,null);
+                    var effective=SelectionControlDetail.Resolve(column.ControlDetail,overlay);
+                    if(!baseline.MatchesTarget(column,effective,target))throw Unsupported();
+                    var name=catalog.ConfigColumns.SingleOrDefault(member=>member.ConfigTableId==target.Id&&member.ColumnName==effective.NameField);
+                    if(name is null)continue;
+                    dictionaryPage=published.Id;
+                    nameId=name.Id;
+                }
                 matches=groups.SelectMany(g=>g).SelectMany(b=>b.Levels.Select((level,index)=>(b,level,index)))
-                    .Where(x=>x.level.TableId==target.Id&&x.level.PageId==single.Page.Id&&x.level.NameId==single.Name.Id&&x.level.AlternateKey is null)
+                    .Where(x=>x.level.TableId==target.Id&&x.level.PageId==dictionaryPage&&x.level.NameId==nameId&&x.level.AlternateKey is null)
                     .Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.b.Control.Id,
                         Array.AsReadOnly(x.b.Levels.Take(x.index).Append(x.level with {ListScope=listScope}).ToArray()))).ToArray();
+                if(!global&&matches.Length==0)continue;
             }
             var unique=matches.DistinctBy(Identity,StringComparer.Ordinal).ToArray();if(unique.Length!=1)throw Unsupported();result.Add(column.Id,unique[0]);
         }
