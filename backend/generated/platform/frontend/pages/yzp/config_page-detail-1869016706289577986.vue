@@ -361,8 +361,14 @@ originalContext(recordId=this.id) {const epoch=this._detailEpoch,parent=this.par
 /** 不裁剪、不补null；原整entity由固定页C#归一器兼容处理。 */
 originalRequest(options) {
  const current=this.originalContext(),epoch=this._detailEpoch,parent=this.parent_id,identity=this.currentIdentity(),method=String(options.method||'GET').toUpperCase(),route=String(options.url||'').split('?')[0];
- const mutation=route==="/admin/auto/config_page/1869016706289577986"&&method==='DELETE'||method==='POST'&&["/admin/auto/config_page/1869016706289577986"+'/add',"/admin/auto/config_page/1869016706289577986"+'/update'].includes(route)||method==='POST'&&route.startsWith("/admin/auto/config_page/1869016706289577986"+'/copy/');
- if(mutation)this.permissionVersion++;if(mutation&&(this.saving||this.readOnlyCondition))return null;if(mutation)this.saving=true;
+ const copying=method==='POST'&&route.startsWith("/admin/auto/config_page/1869016706289577986"+'/copy/');
+ const mutation=copying||route==="/admin/auto/config_page/1869016706289577986"&&method==='DELETE'||method==='POST'&&["/admin/auto/config_page/1869016706289577986"+'/add',"/admin/auto/config_page/1869016706289577986"+'/update'].includes(route);
+ if(mutation){
+  this.permissionVersion++;
+  // 复制使用独立权限，并且只能复制当前详情已加载的记录。
+  if(this.saving||(copying ? route!=="/admin/auto/config_page/1869016706289577986"+'/copy/'+this.id||!this.canCopyOriginalRecord : this.readOnlyCondition))return null;
+  this.saving=true;
+ }
  const read=route.startsWith("/admin/auto/config_page/1869016706289577986"+'/detail/'),sequence=read?++this._detailRead:0,active=()=>current()&&(!read||sequence===this._detailRead)&&(typeof options.isCurrent!=='function'||options.isCurrent());
  const complete=options.complete,success=options.success,fail=options.fail;
  const task=yzp.request({...options,isCurrent:active,success:res=>{if(active())success?.call(options,res);},fail:error=>{if(active())fail?.call(options,error);},complete:value=>{if(this._alive&&epoch===this._detailEpoch&&parent===this.parent_id&&identity===this.currentIdentity()){if(mutation)this.saving=false;complete?.call(options,value);}}});
@@ -381,8 +387,44 @@ markOriginalRecordReady() {this.recordReady=Boolean(this.id&&originalRecordId(th
 change(field,value) {if(this.readOnlyCondition||!["name","orderBy","whereSql","exactDataManageMatchField","pageSize","isEdit","isNew","isUpdate","isDelete","isSearch","isSum","isBatchDelete","isImport","isExport","isMultiSelect","isExportEdit","exportMethod","isCopy","readOnlyCondition","importMethod","buttonVisible","isAfterAdd","isAfterSave","isBeforeSave","childPlace","isAfterDelete","isRepeatPwd","saveAutoClose","childStyle","isBeforeDelete","configTableName","isAutoHide","isListEdit","parentConfigTableId","parentConfigTableName","type","parentConfigPageId","parentConfigPageName","importNo","yzAdminTypeId"].includes(field))return;this.entity[field]=value;this.changes[field]=value;},
 /** 原权限刷新始终完成回调；子页复用快照仍由readOnlyCondition核对自身操作。 */
 refreshCurrentPermissions(done) {const epoch=this._detailEpoch,identity=this.currentIdentity();const finish=()=>{if(this._alive&&epoch===this._detailEpoch&&identity===this.currentIdentity()){this.permissionVersion++;done?.();}};yzp.refreshCurrentPermissions(finish,finish);},
-/** 复制沿用POST和原onChange/关闭行为，确认窗口的迟到回调不会写其他记录。 */
-copyEntity() {if(this.readOnlyCondition||!this.page_is_copy||!this.id||!yzp.hasPagePermission(this.page_sn,'is_all'))return;const that=this,current=this.originalContext();uni.showModal({title:'确定要复制吗？',success(modal){if(!modal.confirm||!current()||that.readOnlyCondition)return;that.originalRequest({url:"/admin/auto/config_page/1869016706289577986"+'/copy/'+that.id+that.buildParentIdQuery(),method:'POST',sendSessionId:true,success(res){if(res.code===200){that.notifyMenuMutation();that.emitDetailChange('copy');that.closeDetail();}else uni.showModal({showCancel:false,content:res.msg});}});}});},
+copyEntity() { this.confirmOriginalRecordAction('copy'); },
+deleteEntity() { this.confirmOriginalRecordAction('delete'); },
+/** 删除和复制的确认、权限复核及回执都归属打开弹窗时的详情。 */
+confirmOriginalRecordAction(operation) {
+ const current=this.originalContext(),id=this.id,deleting=operation==='delete';
+ const available=()=>{
+  this.permissionVersion++;
+  return current()&&Boolean(id)&&originalRecordId(this.entity?.id)===id&&
+   this.recordReady&&this.permissionsReady&&!this.saving&&
+   (deleting ? !this.readOnlyCondition&&this.page_is_delete&&yzp.hasPagePermission(this.page_sn,'is_delete') : this.canCopyOriginalRecord);
+ };
+ if(!available())return;
+ const confirmation=Symbol();
+ this._originalRecordConfirmation=confirmation;
+ uni.showModal({
+  title:deleting?'确定要删除吗？':'确定要复制吗？',
+  ...(deleting?{confirmColor:'#0ab3ad'}:{}),
+  success:modal=>{
+   if(this._originalRecordConfirmation!==confirmation)return;
+   this._originalRecordConfirmation=null;
+   if(!modal.confirm||!available())return;
+   this._detailRead++;
+   this.originalRequest({
+    url:"/admin/auto/config_page/1869016706289577986"+(deleting?'':'/copy/'+id)+this.buildParentIdQuery(),
+    method:deleting?'DELETE':'POST',
+    ...(deleting?{data:{...this.entity,id}}:{}),
+    sendSessionId:true,
+    success:res=>{
+     if(res.code!=200){uni.showModal({showCancel:false,content:res.msg});return;}
+     this.notifyMenuMutation();
+     if(!current())return;
+     this.emitDetailChange(operation);
+     if(current())this.closeDetail();
+    }
+   });
+  }
+ });
+},
 /** 按原Save/NotSave、确认、固定接口或页面动作执行，不接受调用方改写动作。 */
 runOriginalButton(id) {
  const button=this.originalButtons.find(item=>item.id===id);if(!button||!this['customerButtonShow'+id])return;const current=this.originalContext(),that=this;
@@ -597,37 +639,6 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
           },
         })
       });
-    },
-    deleteEntity: function () {
-      if (!this._alive || this.saving || this.readOnlyCondition || !this.page_is_delete || !yzp.hasPagePermission(this.page_sn, 'is_delete')) return;
-      const current = this.originalContext();
-      var that = this;
-      uni.showModal({
-        title: '确定要删除吗？',
-        confirmColor: '#0ab3ad',
-        success(modal) {
-          if (modal.confirm && current() && !that.readOnlyCondition) {
-            that.originalRequest({
-              url: '/admin/auto/config_page/1869016706289577986' + that.buildParentIdQuery(),
-              method: 'DELETE',
-              data: that.entity,
-              sendSessionId: true,
-              success: function (res) {
-                if (res.code == 200) {
-                  that.notifyMenuMutation();
-                  that.emitDetailChange('delete');
-                  that.closeDetail();
-                } else {
-                  uni.showModal({
-                    showCancel: false,
-                    content: res.msg
-                  })
-                }
-              },
-            })
-          }
-        }
-      })
     }
   }
 }

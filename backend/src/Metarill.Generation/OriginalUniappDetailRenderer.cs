@@ -280,12 +280,9 @@ activeSonItem() {
             column => column.JsonName, column => column.Source.ControlKind is "ConstList" or "ConstDownList", StringComparer.Ordinal);
         var decimalResponse = decimalFields.Count == 0 ? "" :
             $"...(read||method==='POST'&&[{Js(c.Api + "/add")},{Js(c.Api + "/update")}].includes(route)?{{decimalResponseFields:{Js(decimalFields)}}}:{{}}),";
-        var canCopy = c.Table.Source.IsFunctionTable == 0 && c.Page.Source.IsCopy == 1;
         return Template("original-detail.methods.js.tpl")
             .Replace("##defaults##",c.Defaults.ToString(),StringComparison.Ordinal)
             .Replace("##api##",Js(c.Api),StringComparison.Ordinal)
-            .Replace("##copy_blocked##", canCopy ? "!this.canCopyOriginalRecord" : "this.readOnlyCondition||!this.page_is_copy||!this.id||!yzp.hasPagePermission(this.page_sn,'is_all')", StringComparison.Ordinal)
-            .Replace("##copy_confirm_blocked##", canCopy ? "!that.canCopyOriginalRecord" : "that.readOnlyCondition", StringComparison.Ordinal)
             .Replace("##confirm_prepare##", c.HasConfirmableButton ? " let confirmationPending=true;\n" : "", StringComparison.Ordinal)
             .Replace("##confirm_claim##", c.HasConfirmableButton ? "if(!confirmationPending)return;confirmationPending=false;" : "", StringComparison.Ordinal)
             .Replace("##decimal_response_fields##",decimalResponse,StringComparison.Ordinal)

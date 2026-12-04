@@ -30,8 +30,9 @@ public sealed class CustomPageImportTests
             Assert.Equal(1, detail.Split("copyEntity() {", StringSplitOptions.None).Length - 1);
             Assert.Contains("确定要复制吗？", detail);
             Assert.Contains("/admin/auto/customer/101", detail);
-            Assert.Contains("'/copy/'+that.id+that.buildParentIdQuery(),method:'POST'", detail);
-            Assert.Contains("that.emitDetailChange('copy')", detail);
+            Assert.Contains("+'/copy/'+", detail);
+            Assert.Contains("method:deleting?'DELETE':'POST'", detail);
+            Assert.Contains("this.emitDetailChange(operation)", detail);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }

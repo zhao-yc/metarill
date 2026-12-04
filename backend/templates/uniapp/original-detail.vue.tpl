@@ -343,37 +343,6 @@ export default {
           },
         })
       });
-    },
-    deleteEntity: function () {
-      if (!this._alive || this.saving || this.readOnlyCondition || !this.page_is_delete || !yzp.hasPagePermission(this.page_sn, 'is_delete')) return;
-      const current = this.originalContext();
-      var that = this;
-      uni.showModal({
-        title: '确定要删除吗？',
-        confirmColor: '##$uni-primary##',
-        success(modal) {
-          if (modal.confirm && current() && !that.readOnlyCondition) {
-            that.originalRequest({
-              url: '/admin/auto/##table_name##/##page_sn##' + that.buildParentIdQuery(),
-              method: 'DELETE',
-              data: that.entity,
-              sendSessionId: true,
-              success: function (res) {
-                if (res.code == 200) {
-                  that.notifyMenuMutation();
-                  that.emitDetailChange('delete');
-                  that.closeDetail();
-                } else {
-                  uni.showModal({
-                    showCancel: false,
-                    content: res.msg
-                  })
-                }
-              },
-            })
-          }
-        }
-      })
     }
   }
 }

@@ -101,6 +101,80 @@ const childList=(parent,extra={})=>mountGenerated(listSource,{parent_id:parent.s
  }finally{detail.app.unmount()}
  console.log('通过：原只读子页允许预览，保存和删除受限，复制独立鉴权')
 }
+{
+ // 用实际生成子页确认授权复制和删除，核对父级、字符串 ID 及一次性回执。
+ const openChild=async (readOnly=false)=>{
+  const detail=mountGenerated(detailSource,{is_props:true,props_id:childId,props_parent_id:parentId,props_parent_page_sn:'101',parentReadOnlyCondition:readOnly})
+  detail.respond(detail.requests.at(-1),{id:childId,name:'当前子记录',customerId:parentId})
+  await detail.flush()
+  return detail
+ }
+ const copies=detail=>detail.requests.filter(item=>item.options.method==='POST'&&item.options.url.includes('/copy/'))
+ const deletions=detail=>detail.requests.filter(item=>item.options.method==='DELETE')
+ const copy=await openChild(true)
+ try {
+  assert.equal(copy.state.readOnlyCondition,true)
+  assert.equal(copy.state.canCopyOriginalRecord,true)
+  let canCopy=true
+  copy.yzp.hasPagePermission=(_,permission)=>permission!=='is_copy'||canCopy
+  copy.state.copyEntity()
+  canCopy=false
+  copy.dialogs.at(-1).success({confirm:true})
+  assert.equal(copies(copy).length,0,'确认时须复核独立复制权')
+  canCopy=true
+  copy.state.copyEntity()
+  const confirmation=copy.dialogs.at(-1)
+  confirmation.success({confirm:true})
+  assert.equal(copies(copy).length,1,'已有独立复制权的只读子页应发出复制请求')
+  const request=copies(copy)[0]
+  assert.equal(request.options.url,'/admin/auto/customer_note/201/copy/'+childId+'?parentId='+parentId)
+  assert.equal(request.options.data,undefined)
+  copy.respond(request,{id:'9007199254741002'})
+  confirmation.success({confirm:true})
+  assert.equal(copies(copy).length,1,'首笔完成后同一确认仍只能使用一次')
+  assert.deepEqual(copy.events.filter(event=>['onChange','onPopClose'].includes(event[0])),[['onChange','copy'],['onPopClose']])
+ } finally { copy.app.unmount() }
+
+ const removing=await openChild()
+ try {
+  let canDelete=true
+  removing.yzp.hasPagePermission=(_,permission)=>permission!=='is_delete'||canDelete
+  removing.state.deleteEntity()
+  canDelete=false
+  removing.dialogs.at(-1).success({confirm:true})
+  assert.equal(deletions(removing).length,0,'确认时须复核独立删除权')
+  canDelete=true
+  removing.state.deleteEntity()
+  const stale=removing.dialogs.at(-1)
+  removing.state.deleteEntity()
+  const current=removing.dialogs.at(-1)
+  stale.success({confirm:true})
+  assert.equal(deletions(removing).length,0,'已替换的旧确认不能先执行')
+  current.success({confirm:true})
+  const request=deletions(removing)[0]
+  assert.equal(request.options.url,'/admin/auto/customer_note/201?parentId='+parentId)
+  assert.equal(request.options.data.id,childId)
+  removing.respond(request,'删除成功')
+  current.success({confirm:true})
+  assert.equal(deletions(removing).length,1)
+  assert.deepEqual(removing.events.filter(event=>['onChange','onPopClose'].includes(event[0])),[['onChange','delete'],['onPopClose']])
+ } finally { removing.app.unmount() }
+
+ for(const confirmed of [false,true]){
+  const changing=await openChild()
+  try {
+   changing.state.copyEntity()
+   const confirmation=changing.dialogs.at(-1)
+   if(confirmed)confirmation.success({confirm:true})
+   changing.setProps({props_id:'9007199254741002',props_parent_id:'9007199254740998'})
+   await changing.flush()
+   if(confirmed)changing.respond(copies(changing)[0],{id:'9007199254741009'})
+   else confirmation.success({confirm:true})
+   assert.equal(copies(changing).length,confirmed?1:0,'切换记录和父级使旧确认失效')
+   assert.equal(changing.events.some(event=>['onChange','onPopClose'].includes(event[0])),false,'旧复制回执不能刷新或关闭新详情')
+  } finally { changing.app.unmount() }
+ }
+}
 if(detailSource.includes("@blur='saveOriginalListEdit()'")){
  // 原行内详情的失焦保存仍必须带当前父记录，并禁止继承只读时发写入请求。
  const detail=mountGenerated(detailSource,{is_props:true,props_id:childId,props_parent_id:parentId,props_parent_page_sn:'101',parentReadOnlyCondition:false})
