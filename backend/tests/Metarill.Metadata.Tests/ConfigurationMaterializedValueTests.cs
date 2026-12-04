@@ -5494,6 +5494,86 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(before, JsonSerializer.Serialize(f.Get("config_page", 30)));
     }
 
+    /// <summary>只读视图的建页默认值按原页面保存入口继续生效。</summary>
+    [Theory]
+    [InlineData("is_new", 1)]
+    [InlineData("is_update", 1)]
+    [InlineData("is_save", 1)]
+    [InlineData("is_delete", 1)]
+    [InlineData("is_copy", 1)]
+    [InlineData("is_import", 1)]
+    [InlineData("import_method", "OverWriteByFirstColumn")]
+    public async Task View_page_rejects_enabled_write_action_before_saving(string field, object value)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_view"] = 1;
+        AddCreationColumns(f);
+        var created = await Actions(f).CreatePageAsync("10");
+        var pageId = long.Parse(created.PageId, CultureInfo.InvariantCulture);
+        if (field == "is_save")
+            f.Get("config_page", pageId)["is_update"] = null;
+        var before = JsonSerializer.Serialize(f.Get("config_page", pageId));
+        var patch = new Dictionary<string, object?> { [field] = value };
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(async () =>
+            await f.Session.InTransactionAsync(async () =>
+            {
+                Assert.Equal(1, await f.Store.UpdateAsync("config_page", pageId, patch));
+                await f.Observer.BeforeCommitAsync(f.Context("config_page", pageId, patch));
+                return true;
+            }));
+        Assert.Contains("只读数据库视图", error.Message, StringComparison.Ordinal);
+        Assert.Equal(before, JsonSerializer.Serialize(f.Get("config_page", pageId)));
+    }
+
+    /// <summary>可逐步关闭历史配置里的写操作，详情和导出仍按原开关保存。</summary>
+    [Fact]
+    public async Task View_page_can_close_old_write_actions_and_enable_export()
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_view"] = 1;
+        AddCreationColumns(f);
+        var created = await Actions(f).CreatePageAsync("10");
+        var pageId = long.Parse(created.PageId, CultureInfo.InvariantCulture);
+        f.Get("config_page", pageId)["is_new"] = 1;
+        f.Get("config_page", pageId)["is_delete"] = 1;
+        var patch = new Dictionary<string, object?> { ["name"] = "只读查询", ["is_new"] = 0, ["is_export"] = 1 };
+        await f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page", pageId, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page", pageId, patch));
+            return true;
+        });
+        var page = f.Get("config_page", pageId);
+        Assert.Equal(0L, SqlRowStore.Id(page, "is_new"));
+        Assert.Equal(1L, SqlRowStore.Id(page, "is_delete"));
+        Assert.Equal(1L, SqlRowStore.Id(page, "is_export"));
+    }
+
+    /// <summary>原 MCP 新增和修改使用同一个只读动作合同，失败与页面元数据一起回滚。</summary>
+    [Fact]
+    public async Task View_page_mcp_uses_readonly_defaults_and_rejects_writes()
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_view"] = 1;
+        var mcp = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [], [f.Observer]);
+        var beforeCreate = f.Snapshot();
+        var creation = await Assert.ThrowsAsync<BusinessRuleException>(() => mcp.CreateAsync("10", null, null,
+            JsonSerializer.SerializeToElement(new { name = "聚合视图", isNew = 1 }), default));
+        Assert.Contains("只读数据库视图", creation.Message, StringComparison.Ordinal);
+        Assert.Equal(beforeCreate, f.Snapshot());
+
+        var created = await mcp.CreateAsync("10", null, null,
+            JsonSerializer.SerializeToElement(new { name = "聚合视图", isExport = 1 }), default);
+        var pageId = SqlRowStore.Id(created);
+        AssertReadOnlyViewPage(f.Get("config_page", pageId), projectScope: false);
+        Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page", pageId), "is_export"));
+        var beforeUpdate = f.Snapshot();
+        var update = await Assert.ThrowsAsync<BusinessRuleException>(() => mcp.UpdateAsync(
+            pageId.ToString(CultureInfo.InvariantCulture), JsonSerializer.SerializeToElement(new { isImport = 1 }), default));
+        Assert.Contains("只读数据库视图", update.Message, StringComparison.Ordinal);
+        Assert.Equal(beforeUpdate, f.Snapshot());
+    }
+
     private static void AssertReadOnlyViewPage(IReadOnlyDictionary<string, object?> page, bool projectScope)
     {
         foreach (var flag in new[] { "is_new", "is_save", "is_update", "is_delete", "is_copy", "is_import" })

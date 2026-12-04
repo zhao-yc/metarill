@@ -270,8 +270,7 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
                     GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,table,page) is not null)
                     compiledPage=compiledPage with{PublishedListDictionary=true};
                 // 视图的原只读页面可生成。显式写入配置须保留并告知配置者，不能悄悄裁掉已开的操作。
-                if (table.IsView == 1 && (page.IsNew != 0 || PageUpdatePolicy.CanUpdate(page) ||
-                    page.IsDelete != 0 || page.IsCopy != 0 || ImportRenderer.Enabled(compiledPage)))
+                if (table.IsView == 1 && ReadOnlyViewPagePolicy.HasWriteActions(page))
                     throw new InvalidOperationException($"只读数据库视图的页面须关闭新增、修改、删除、复制和导入：{table.TableName}/{page.Id}");
                 pageModels.Add(compiledPage);
             }

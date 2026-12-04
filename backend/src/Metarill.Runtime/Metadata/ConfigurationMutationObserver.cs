@@ -117,6 +117,10 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             await ValidateAdminTypeAsync(row,project,true,token);
             var table = MetadataRepository.DecodeRow<TableMetadata>(tables[0]);
             var changedTable = context.IsCreate || context.SubmittedFields.ContainsKey("config_table_id");
+            // 浏览和导出沿原入口；视图页保存的标准写入开关使用生成时的同一规则。
+            if (table.IsView == 1 && ReadOnlyViewPagePolicy.HasWriteActions(MetadataRepository.DecodeRow<PageMetadata>(row),
+                    changedTable ? null : context.SubmittedFields.Keys.ToHashSet(StringComparer.Ordinal)))
+                throw new BusinessRuleException("只读数据库视图的页面须关闭新增、修改、删除、复制和导入。");
             if (changedTable || context.SubmittedFields.ContainsKey("read_only_condition"))
                 ConfigurationPageReadOnlyRules.RequireDefinition(SqlRowStore.Text(row, "read_only_condition"));
             var changedOrder = changedTable || context.SubmittedFields.ContainsKey("order_by");
