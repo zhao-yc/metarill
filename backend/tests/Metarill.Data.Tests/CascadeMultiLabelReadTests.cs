@@ -437,15 +437,17 @@ public sealed class CascadeMultiLabelReadTests
 
     /// <summary>全局来源经已发布自树联接读取关系 ID 时，显示副列沿同一条树路径和保存行归属。</summary>
     [Theory]
-    [InlineData("global", false)]
-    [InlineData("global-project", true)]
-    public void Global_joined_id_companion_keeps_published_tree_scope(string scope, bool scopedIntermediate) =>
+    [InlineData("global", false, false)]
+    [InlineData("global-project", true, false)]
+    [InlineData("global", false, true)]
+    [InlineData("global-project", true, true)]
+    public void Global_joined_id_companion_keeps_published_tree_scope(string scope, bool scopedIntermediate, bool explicitCompanion) =>
         VerifyPublishedSelfTreeJoin(account:true,scope,globalIntermediate:true,scopedIntermediate,"List",
-            scalarOnly:true,globalSource:true,joinedId:true);
+            scalarOnly:true,globalSource:true,joinedId:true,explicitCompanion:explicitCompanion);
 
     private static void VerifyPublishedSelfTreeJoin(bool account,string scope,bool globalIntermediate,bool scopedIntermediate,
         string intermediateControl,bool scalarOnly,bool globalSource,bool storedIntermediate=false,bool projectRealtimeIntermediate=false,
-        bool joinedId=false)
+        bool joinedId=false,bool explicitCompanion=false)
     {
         var catalog = DerivedMultipleCacheTests.Catalog("int64", "int64");
         catalog.ConfigTables.Single(table => table.Id == "source").IsRongyu = 0;
@@ -483,6 +485,11 @@ public sealed class CascadeMultiLabelReadTests
                 Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1),
                     ["columnFullName"] = JsonSerializer.SerializeToElement(scalarOnly?"source.tree."+terminal:"source.tree_name") } }
         ]);
+        if(explicitCompanion)catalog.ConfigColumns.Add(new()
+        {
+            Id="consumer_branch_name",ConfigTableId=consumer.Id,ColumnName="source_branch_name",
+            ControlKind="Text",LogicalType="string",ColumnLength="96"
+        });
         if (account) AddAccountScope(catalog, consumer.Id, "201");
         else if(storedIntermediate&&!globalIntermediate||projectRealtimeIntermediate)
             catalog.ConfigPages.Add(new(){Id="901",ConfigTableId=consumer.Id,YzProjectId=catalog.YzProjectId,YzAdminTypeId="admin"});
@@ -602,11 +609,23 @@ public sealed class CascadeMultiLabelReadTests
             Assert.Equal("source_branch_name",label.Name);
             Assert.Equal("ds_tree",label.TargetTable);
             Assert.Equal("branch_name",label.TargetColumn);
+            var physical=Assert.Single(refresh.PhysicalReferences,reference=>reference.Table==consumer.TableName&&reference.Column.Name==label.Name);
+            Assert.Equal(explicitCompanion?"varchar(96)":"varchar(80)",physical.Column.StoreType);
             Assert.Contains("b.`record_owner_id`",refresh.From+refresh.Expression(label.Name));
             Assert.Contains(refresh.Reverse,reverse=>reverse.TargetTable=="ds_tree"&&
                 reverse.Outputs.TryGetValue(label.Name,out var fields)&&fields.Contains("branch_name"));
             Assert.Contains(refresh.Reverse,reverse=>reverse.TargetTable=="ds_tree"&&
                 reverse.Outputs.TryGetValue(label.Name,out var fields)&&fields.Contains("parent_node_id"));
+            if(explicitCompanion)
+            {
+                var field=catalog.ConfigColumns.Single(column=>column.Id=="consumer_branch_name");
+                field.ControlKind="FileLibrary";
+                Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[consumer.Id].Error);
+                field.ControlKind="Text";
+                field.LogicalType="int64";
+                Assert.NotNull(RelationMaintenanceCatalog.Compile(catalog).Plans[consumer.Id].Error);
+                field.LogicalType="string";
+            }
         }
         Assert.Contains(refresh.Reverse, reverse => reverse.TargetTable == "ds_tree" &&
             reverse.Affects(output, new HashSet<string> { terminal, "parent_node_id" }, false, false));

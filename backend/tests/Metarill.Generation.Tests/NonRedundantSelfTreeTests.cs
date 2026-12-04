@@ -184,13 +184,16 @@ public sealed class NonRedundantSelfTreeTests
             storedIntermediate,intermediateControl,projectRealtimeIntermediate:!storedIntermediate);
 
     /// <summary>正式生成入口接通全局树联接 ID 的自动副列、回显和传播，不增加提交字段。</summary>
-    [Fact]
-    public Task Global_tree_join_id_companion_is_published_with_generated_web_and_maintenance() =>
-        VerifyJoinedSelfTree(1,"global-project",globalIntermediate:true,scalarOnly:true,globalSource:true,joinedId:true);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Global_tree_join_id_companion_is_published_with_generated_web_and_maintenance(bool explicitCompanion) =>
+        VerifyJoinedSelfTree(1,"global-project",globalIntermediate:true,scalarOnly:true,globalSource:true,
+            joinedId:true,explicitCompanion:explicitCompanion);
 
     private static async Task VerifyJoinedSelfTree(int storage,string scope,bool globalIntermediate,bool scalarOnly,bool globalSource,
         bool storedIntermediate=false,string intermediateControl="List",bool fixedIntermediate=false,bool projectRealtimeIntermediate=false,
-        bool joinedId=false)
+        bool joinedId=false,bool explicitCompanion=false)
     {
         const string projectNamespace = "Example.JoinedTree";
         var output = joinedId ? "source_branch_id" : scalarOnly ? "source_status" : "source_label";
@@ -216,6 +219,12 @@ public sealed class NonRedundantSelfTreeTests
         catalog.ConfigPages.Add(new() { Id = "401", ConfigTableId = "4", IsExport = 1, WhereSql = "store_id=@current_store_id" });
         catalog.ConfigPageColumns.Add(new() { Id = "40144", ConfigPageId = "401", ConfigColumnId = "44", IsShow = 1, IsEdit = 0,
             Extra = new() { ["isSearch"] = JsonSerializer.SerializeToElement(1) } });
+        if(explicitCompanion)
+        {
+            catalog.ConfigColumns.Add(new(){Id="47",ConfigTableId="4",ColumnName="source_branch_name",LogicalType="string",
+                ControlKind="Text",ColumnLength="96"});
+            catalog.ConfigPageColumns.Add(new(){Id="40147",ConfigPageId="401",ConfigColumnId="47",IsShow=1,IsEdit=0});
+        }
         PublishJoinedTreeDictionary(catalog, scope);
         if(fixedIntermediate)
         {

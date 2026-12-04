@@ -999,13 +999,13 @@ public static partial class MySqlNonRedundantReadCompiler
                         var path=resolvedPath.Split('.');if(path.Length<2||path.Any(string.IsNullOrWhiteSpace))throw new InvalidOperationException("联接字段缺少有效来源路径。");
                         var current=table;var currentAlias=alias;
                         var declaredRootPath=alias==rootAlias&&table.Id==root.Id&&resolvedPath==publishedPath;
-                        var generatedTreePath=alias==rootAlias&&table.Id==root.Id&&refreshFields is not null&&
-                            GlobalCrossTableTarget.Declared(root)&&column.Id.StartsWith(RelationStorageColumns.JoinDisplayIdPrefix,StringComparison.Ordinal)
+                        var companionTreePath=alias==rootAlias&&table.Id==root.Id&&refreshFields is not null&&
+                            GlobalCrossTableTarget.Declared(root)&&!CrossFlag(column,"isJoinColumn")
                             ?refreshPaths.GetValueOrDefault(column.ColumnName):null;
-                        var globalTreeJoin=(declaredRootPath||generatedTreePath is not null)&&
+                        var globalTreeJoin=(declaredRootPath||companionTreePath is not null)&&
                             (refreshFields is not null||IsGlobalBusinessJoinRead())&&
-                            IsPublishedGlobalTreeJoin(catalog,table,column,companionPath:generatedTreePath);
-                        declaredRootPath|=generatedTreePath is not null&&globalTreeJoin;
+                            IsPublishedGlobalTreeJoin(catalog,table,column,companionPath:companionTreePath);
+                        declaredRootPath|=companionTreePath is not null&&globalTreeJoin;
                         var projectTreeDisplay=false;
                         List<string>? visibility=null;
                         for(var step=0;step<path.Length-1;step++)

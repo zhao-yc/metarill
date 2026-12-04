@@ -26,11 +26,12 @@ public static partial class MySqlNonRedundantReadCompiler
     internal static bool IsPublishedGlobalTreeJoin(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value,
         bool includeDisplay=true,string? companionPath=null)
     {
-        // 自动显示副列没有独立配置行，公开读取仍只使用真实声明，只有回填可以提供已解析的对应路径。
-        var generated=companionPath is not null&&value.Id.StartsWith(RelationStorageColumns.JoinDisplayIdPrefix,StringComparison.Ordinal);
         if(!GlobalCrossTableTarget.Declared(source)||value.ConfigTableId!=source.Id||value.IsVirtualColumn!=0||
-            !generated&&!CrossFlag(value,"isJoinColumn")||ExactDataManageValues.IsSensitiveField(value.ColumnName))return false;
-        var path=(generated?companionPath!:Text(value,"columnFullName")).Split('.');
+            ExactDataManageValues.IsSensitiveField(value.ColumnName))return false;
+        var joined=CrossFlag(value,"isJoinColumn");
+        // 回填可使用实际 ID 联接的名称列。独立联接继续证明自己声明的路径。
+        if(!joined&&(companionPath is null||!IsGlobalTreeDisplayCompanion(catalog,source,value,companionPath)))return false;
+        var path=(joined?Text(value,"columnFullName"):companionPath!).Split('.');
         if(path.Length is not(2 or 3)||path.Any(segment=>!MetadataValidation.IsIdentifier(segment)))return false;
         var sourceColumns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==source.Id).ToArray();
         var foreign=sourceColumns.SingleOrDefault(column=>column.ColumnName==path[0]+"_id")??
@@ -49,6 +50,29 @@ public static partial class MySqlNonRedundantReadCompiler
             throw new NotSupportedException("项目内自树需要节点表保留真实项目归属。");
         var terminal=catalog.ConfigColumns.SingleOrDefault(column=>column.ConfigTableId==proof.Target.Id&&column.ColumnName==path[1]);
         return terminal is not null&&IsOrdinaryJoinedScalar(targetStorage,proof.Target,terminal,value);
+    }
+
+    /// <summary>同名业务控件不能被当成缓存。只有唯一、已发布的主 ID 联接可以声明这条回填路径。</summary>
+    private static bool IsGlobalTreeDisplayCompanion(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value,string path)
+    {
+        if(!CrossTableStorageColumns.IsPlainAuxiliary(value)||MetadataStoragePolicy.IsRelationColumn(value)||
+            !MetadataStoragePolicy.ForTable(catalog,source).IsPhysical(value))return false;
+        var last=path.LastIndexOf('.');
+        if(last<0)return false;
+        var parent=path[..last];
+        var owner=catalog.ConfigColumns.SingleOrDefault(candidate=>candidate.ConfigTableId==source.Id&&
+            candidate.IsVirtualColumn==0&&CrossFlag(candidate,"isJoinColumn")&&
+            candidate.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&
+            value.ColumnName.StartsWith(candidate.ColumnName[..^2],StringComparison.Ordinal)&&
+            IsSameJoinRole(candidate));
+        return owner is not null&&IsPublishedGlobalTreeJoin(catalog,source,owner,includeDisplay:false);
+
+        bool IsSameJoinRole(ColumnMetadata candidate)
+        {
+            var declared=Text(candidate,"columnFullName");
+            var split=declared.LastIndexOf('.');
+            return split==last&&declared[..split]==parent&&MetadataStoragePolicy.Auxiliary(candidate)==value.ColumnName;
+        }
     }
 
     /// <summary>预检联接的字段和行归属。实际来源页绑定及中间字段可见性由联接时再次证明。</summary>
