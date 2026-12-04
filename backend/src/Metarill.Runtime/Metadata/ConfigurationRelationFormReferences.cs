@@ -22,7 +22,8 @@ internal static class ConfigurationRelationFormReferences
         if (controls.Count == 0) return;
         var owner = (await store.ReadForUpdateAsync("config_table",
             new Dictionary<string, object?> { ["id"] = tableId, ["yz_project_id"] = project }, token)).SingleOrDefault();
-        if (owner is null) return;
+        // 功能表映射由详情最终快照校验。表字段本身的改名与删除仍需核对原声明。
+        if (owner is null || pageId is not null && ConfigurationPageDefaults.IsFunctionTable(owner)) return;
         var tableName = SqlRowStore.Text(owner, "table_name");
         if (pageId is null)
             foreach (var control in controls.Values)
@@ -49,33 +50,85 @@ internal static class ConfigurationRelationFormReferences
             }
         }
 
-        // 使用语法变量节点检查原条件，不由字符串字面量或其他表名槽误报引用。
-        async Task<bool> ReferencesAsync(ColumnMetadata control, string? overlay)
+        async Task<bool> ReferencesAsync(ColumnMetadata control, string? overlay) =>
+            (await ReadInputPropertiesAsync(store, project, tableName, control, overlay, token)).Contains(property);
+    }
+
+    /// <summary>逐条修改时锁定原功能页，按此次合并后的详情映射保护候选输入。</summary>
+    internal static async Task RequireRetainedFunctionMappingAsync(SqlRowStore store, long project, long pageId,
+        long mappingId, IReadOnlyDictionary<string, object?>? replacement, CancellationToken token)
+    {
+        var scope = new Dictionary<string, object?> { ["id"] = pageId, ["yz_project_id"] = project };
+        var page = (await store.ReadForUpdateAsync("config_page", scope, token)).SingleOrDefault();
+        if (page is null) return;
+        var tableId = SqlRowStore.Id(page, "config_table_id");
+        scope["id"] = tableId;
+        var table = (await store.ReadForUpdateAsync("config_table", scope, token)).SingleOrDefault();
+        if (table is null || !ConfigurationPageDefaults.IsFunctionTable(table)) return;
+        var columns = await store.ReadForUpdateAsync("config_column",
+            new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
+        var mappings = await store.ReadForUpdateAsync("config_page_column",
+            new Dictionary<string, object?> { ["config_page_id"] = pageId, ["yz_project_id"] = project }, token);
+        var previousEdit = mappings.Where(mapping => ConfigurationFieldVisibilityRules.Edits(mapping)).ToArray();
+        IEnumerable<IReadOnlyDictionary<string, object?>> nextEdit = previousEdit.Where(mapping => SqlRowStore.Id(mapping) != mappingId);
+        if (replacement is not null && ConfigurationFieldVisibilityRules.Edits(replacement)) nextEdit = nextEdit.Append(replacement);
+        await RequireRetainedFunctionInputsAsync(store, project, pageId, table, columns, previousEdit, nextEdit, token);
+    }
+
+    /// <summary>功能表只检查详情仍执行的候选，允许在同一事务同时移出消费者和它的输入字段。</summary>
+    internal static async Task RequireRetainedFunctionInputsAsync(SqlRowStore store, long project, long pageId,
+        IReadOnlyDictionary<string, object?> table, IEnumerable<Dictionary<string, object?>> columns,
+        IEnumerable<IReadOnlyDictionary<string, object?>> previousEdit,
+        IEnumerable<IReadOnlyDictionary<string, object?>> nextEdit, CancellationToken token)
+    {
+        var active = nextEdit.ToArray();
+        var retained = active.Select(mapping => SqlRowStore.Id(mapping, "config_column_id")).ToHashSet();
+        var lost = previousEdit.Select(mapping => SqlRowStore.Id(mapping, "config_column_id")).Where(id => !retained.Contains(id)).ToHashSet();
+        if (lost.Count == 0) return;
+        var fields = columns.Where(row => !MetadataNames.IsSystemColumn(SqlRowStore.Text(row, "column_name")))
+            .ToDictionary(row => SqlRowStore.Id(row));
+        var inputs = lost.Where(fields.ContainsKey).Select(id => SqlRowStore.Text(fields[id], "column_name"))
+            .ToLookup(ConfigurationRelationConditions.FormPropertyName, StringComparer.Ordinal);
+        if (inputs.Count == 0) return;
+        var tableName = SqlRowStore.Text(table, "table_name");
+        foreach (var mapping in active)
         {
-            try
+            if (!fields.TryGetValue(SqlRowStore.Id(mapping, "config_column_id"), out var row) ||
+                !IsCandidate(SqlRowStore.Text(row, "control_kind"))) continue;
+            var control = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+            var properties = await ReadInputPropertiesAsync(store, project, tableName, control, SqlRowStore.Text(mapping, "control_detail"), token);
+            foreach (var property in properties)
+                if (inputs[property].FirstOrDefault() is { } name)
+                    throw new BusinessRuleException($"页面 {pageId} 的字段 {control.ColumnName} 正在使用表单字段 {name}，请先调整引用。");
+        }
+    }
+
+    /// <summary>解析有效候选条件的变量，避免字符串字面量和其他表名槽被误判为引用。</summary>
+    private static async Task<IReadOnlyList<string>> ReadInputPropertiesAsync(SqlRowStore store, long project,
+        string tableName, ColumnMetadata control, string? overlay, CancellationToken token)
+    {
+        try
+        {
+            var where = control.ControlKind switch
             {
-                var where = control.ControlKind switch
-                {
-                    "List" => await ConfigurationListRules.ReadFormConditionAsync(store, project, control, overlay, token),
-                    "SelectPage" or "MultiSelectPage" => SelectionControlDetail.Resolve(control.ControlDetail, overlay,
-                        control.Extra.GetValueOrDefault("linkConfigPageId").ToString()).WhereSql,
-                    "MultiCheckBoxDatabase" when control.Id != PlatformRoleCheckboxBinding.RoleColumn =>
-                        DatabaseCheckboxDefinition.Parse(control.ControlDetail).WithPageOverride(overlay).WhereSql,
-                    _ => ""
-                };
-                if (!where.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal)) return false;
-                foreach (var variable in FixedConditionPlan.ReadVariableReferences(where))
-                {
-                    if (!variable.StartsWith(RelationConditionForm.Prefix, StringComparison.Ordinal)) continue;
-                    var path = variable[RelationConditionForm.Prefix.Length..].Split('.');
-                    if (RelationConditionForm.MatchesOwner(path, tableName) && path[^1] == property) return true;
-                }
-            }
-            catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
-            {
-                // 此处只检查能解析的原配置，历史无效声明仍由保存与生成入口报告。
-            }
-            return false;
+                "List" => await ConfigurationListRules.ReadFormConditionAsync(store, project, control, overlay, token),
+                "SelectPage" or "MultiSelectPage" => SelectionControlDetail.Resolve(control.ControlDetail, overlay,
+                    control.Extra.GetValueOrDefault("linkConfigPageId").ToString()).WhereSql,
+                "MultiCheckBoxDatabase" when control.Id != PlatformRoleCheckboxBinding.RoleColumn =>
+                    DatabaseCheckboxDefinition.Parse(control.ControlDetail).WithPageOverride(overlay).WhereSql,
+                _ => ""
+            };
+            if (!where.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal)) return [];
+            return FixedConditionPlan.ReadVariableReferences(where)
+                .Where(variable => variable.StartsWith(RelationConditionForm.Prefix, StringComparison.Ordinal))
+                .Select(variable => variable[RelationConditionForm.Prefix.Length..].Split('.'))
+                .Where(path => RelationConditionForm.MatchesOwner(path, tableName))
+                .Select(path => path[^1]).ToArray();
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException)
+        {
+            // 历史无效声明仍由原保存和生成入口报告，允许移除无效配置。
+            return [];
         }
     }
 

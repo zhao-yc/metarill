@@ -1618,11 +1618,20 @@ public sealed class FunctionTableGenerationTests : IDisposable
     }
 
     /// <summary>虚拟表单值只能绑定当前来源页开放的确切字段。</summary>
-    [Fact]
-    public void Function_form_checkbox_rejects_an_unpublished_form_slot()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Function_form_checkbox_rejects_an_unpublished_form_slot(bool gridOnly)
     {
         var catalog = Catalog();
-        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "23");
+        if (gridOnly)
+        {
+            var mapping = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "23");
+            mapping.Extra["isInEdit"] = JsonSerializer.SerializeToElement(0);
+            mapping.Extra["isInGrid"] = JsonSerializer.SerializeToElement(1);
+        }
+        else
+            catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "23");
         var error = Assert.Throws<InvalidOperationException>(() =>
             new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot()));
         Assert.Contains("当前页开放的非凭据标量", error.Message);

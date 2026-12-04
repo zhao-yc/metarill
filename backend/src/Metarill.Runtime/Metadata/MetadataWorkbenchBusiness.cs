@@ -89,9 +89,11 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
             RequireRevision(revision, PageRevision(scope));
             var fields = scope.Fields.ToDictionary(row => SqlRowStore.Id(row));
             var changes = patches.ToDictionary(patch => patch.Id, patch => patch.Values);
-            var editColumns = scope.Fields
+            var editMappings = scope.Fields
                 .Where(field => ConfigurationFieldVisibilityRules.Edits(field, changes.GetValueOrDefault(SqlRowStore.Id(field))))
-                .Select(field => SqlRowStore.Id(field, "config_column_id")).ToHashSet();
+                .ToArray();
+            var editColumns = editMappings.Select(field => SqlRowStore.Id(field, "config_column_id")).ToHashSet();
+            var functionForm = ConfigurationPageDefaults.IsFunctionTable(scope.Table);
             var activeConditions = scope.Columns.Where(row => editColumns.Contains(SqlRowStore.Id(row))).ToArray();
             var groups = ReadLayout(scope.Page).Groups.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
             var actor = authorization.RequireAdministrator();
@@ -105,8 +107,7 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                 var willBeVisible = ConfigurationSelectionRules.PublishesDisplay(field, patch.Values);
                 var column = SqlRowStore.Id(field, "config_column_id");
                 // 批量工作台绕过逐行观察器。在写入前验证本次启用的筛选及其历史默认值。
-                if (!ConfigurationPageDefaults.IsFunctionTable(scope.Table) &&
-                    patch.Values.TryGetValue("is_in_filter", out var filter) && Equals(filter, 1))
+                if (!functionForm && patch.Values.TryGetValue("is_in_filter", out var filter) && Equals(filter, 1))
                 {
                     var mapping = MetadataRepository.DecodeRow<PageColumnMetadata>(field);
                     if (!mapping.IsListFilterEnabled())
@@ -121,6 +122,9 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                 if (!wasVisible && willBeVisible) publishing.Add(column);
             }
             var projectId = SqlRowStore.Id(scope.Project);
+            if (functionForm)
+                await ConfigurationRelationFormReferences.RequireRetainedFunctionInputsAsync(store, projectId, pageId, scope.Table,
+                    scope.Columns, scope.Fields.Where(field => ConfigurationFieldVisibilityRules.Edits(field)), editMappings, cancellationToken);
             var buttons = (await ConfigurationButtonVisibilityRules.ReadAsync(store, projectId,
                 hiding.Count == 0 ? [] : [pageId], cancellationToken))[pageId];
             var retained = await ConfigurationCascadeRules.RequireRetainedCrossTablePageDisplayAsync(store, projectId,

@@ -627,6 +627,54 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Contains("sourceColumn", SqlRowStore.Text(f.Get("config_column", 21), "visible_condition"));
     }
 
+    /// <summary>原功能表没有列表，列表开关不能代替详情输入；按保存后的有效条件判断。</summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    public async Task Function_form_candidate_requires_the_final_detail_input(int keepGrid, bool pageOverride)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "";
+        source["is_virtual_column"] = 1;
+        source["is_join_column"] = 0;
+        AddVisibilityConsumer(f, "sourceColumn");
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = 0;
+        var consumer = f.Get("config_column", 21);
+        consumer["column_name"] = "selected_users_ids";
+        consumer["control_kind"] = "MultiCheckBoxDatabase";
+        consumer["visible_condition"] = "";
+        const string baseDetail = """{"tableId":"11","pageId":"32","nameField":"name"}""";
+        const string guardedDetail = """{"tableId":"11","pageId":"32","nameField":"name","whereSql":"name=@formParameters.sourceColumn"}""";
+        consumer["control_detail"] = pageOverride ? baseDetail : guardedDetail;
+        if (pageOverride) f.Get("config_page_column", 41)["control_detail"] = guardedDetail;
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("30");
+        var before = f.Snapshot();
+        var direct = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", 40, RecordMutationOperation.Update,
+            new() { ["is_in_grid"] = keepGrid, ["is_in_edit"] = 0 }));
+        Assert.Contains("正在使用表单字段 source_column", direct.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var input = new { id = "40", isInGrid = keepGrid, isInEdit = 0 };
+        var rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(
+            JsonSerializer.SerializeToElement(new[] { input }), fields.Revision));
+        Assert.Contains("正在使用表单字段 source_column", rejected.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[]
+        {
+            input, new { id = "41", isInGrid = 1, isInEdit = 0 }
+        }), fields.Revision);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 40), "is_in_edit"));
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 41), "is_in_edit"));
+    }
+
     /// <summary>构造真实配置存储的字段和页面挂载，引用列只设为列表可读。</summary>
     private static void AddVisibilityConsumer(Fixture f, string path)
     {

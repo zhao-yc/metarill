@@ -260,11 +260,15 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var nextColumnId = SqlRowStore.Id(current, "config_column_id");
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
         await RequirePreservedPageFieldOverrideAsync(validation, project, token);
+        var replacement = validation.Operation != RecordMutationOperation.Delete && nextPageId == pageId
+            ? current : null;
+        if (updatesOriginal && ConfigurationFieldVisibilityRules.Edits(original) &&
+            (replacement is null || nextColumnId != columnId || !ConfigurationFieldVisibilityRules.Edits(replacement)))
+            await ConfigurationRelationFormReferences.RequireRetainedFunctionMappingAsync(store, project,
+                pageId, validation.RecordId, replacement, token);
         if (wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId) return;
         if (wasVisible)
         {
-            var replacement = validation.Operation != RecordMutationOperation.Delete && nextPageId == pageId
-                ? current : null;
             var buttons = (await ConfigurationButtonVisibilityRules.ReadAsync(store, project, [pageId], token))[pageId];
             var retained = await ConfigurationCascadeRules.RequireRetainedCrossTablePageDisplayAsync(store, project, pageId,
                 new HashSet<long> { columnId },
