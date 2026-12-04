@@ -34,6 +34,17 @@ public static class CrossTableParentCondition
         var syntax = hasUpper ? FixedConditionPlan.Compile(string.Join(" AND ", list.Terms
             .Where(term => !MySqlNonRedundantReadCompiler.UsesListParentParameter(term))
             .Select(term => term.ToDefinition())), list.Fields) : list;
+        var (types, sql, forms) = CompileListTerms(catalog, source, sourcePage, target, syntax);
+        var record = hasUpper ? MySqlNonRedundantReadCompiler.CompileMixedListUpper(catalog, source,
+            sourcePage, foreign, target, published, list, syntax, forms) : null;
+        return (syntax, types, sql, forms, record);
+    }
+
+    /// <summary>同父下拉共用物理标量及来源表单的类型证明，上级参数由调用方单独编译。</summary>
+    internal static (IReadOnlyDictionary<string,string> Types,FixedConditionSqlPlan Sql,
+        IReadOnlyDictionary<string,ColumnMetadata> Forms) CompileListTerms(
+        MetadataCatalog catalog,TableMetadata source,PageMetadata sourcePage,TableMetadata target,FixedConditionPlan syntax)
+    {
         var storage = MetadataStoragePolicy.ForTable(catalog, target);
         var columns = storage.PhysicalColumns.Where(column => GlobalPhysicalRelationValue.IsScalar(storage, target, column))
             .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
@@ -58,9 +69,7 @@ public static class CrossTableParentCondition
             }
             types.TryAdd(term.Field, column.LogicalType);
         }
-        var record = hasUpper ? MySqlNonRedundantReadCompiler.CompileMixedListUpper(catalog, source,
-            sourcePage, foreign, target, published, list, syntax, forms) : null;
-        return (syntax, types, FixedConditionSqlPlan.Compile(syntax, types), forms, record);
+        return (types, FixedConditionSqlPlan.Compile(syntax, types), forms);
     }
 
     /// <summary>目标页的原账号条件只绑定真实物理归属列；父参数与精确页继续不作为固定目标。</summary>

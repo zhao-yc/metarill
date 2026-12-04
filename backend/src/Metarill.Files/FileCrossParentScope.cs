@@ -10,7 +10,8 @@ namespace Metarill.Runtime.Files;
 internal sealed class FileCrossParentScope
 {
     private sealed record Target(string Table,string PageId,string NameId,string? ProjectType,bool SoftDelete,string? Parent,FixedConditionSqlPlan? Condition,
-        NonRedundantReadPlan? LogicalPlan=null,string KeyColumn="id",bool TextKey=false,RedundantListParentScope? ListScope=null);
+        NonRedundantReadPlan? LogicalPlan=null,string KeyColumn="id",bool TextKey=false,RedundantListParentScope? ListScope=null,
+        RedundantListParentFormScope? FormScope=null);
     private readonly CrossTableSparseSelection? selection;
     private readonly FileSharedCrossParentScope? shared;
     private readonly RedundantSharedParentPlan? redundant;
@@ -25,6 +26,9 @@ internal sealed class FileCrossParentScope
     /// <summary>文件精确读取复用当前父级已发布的绑定，R1 只读取物理父键。</summary>
     internal IReadOnlyList<NonRedundantCrossTableScope> ReadBindings{get;}=[];
     internal IReadOnlyList<string> StorageNames=>redundant is not null?new[]{redundant.ColumnName}:shared?.StorageNames??selection!.Slots.Select(slot=>slot.ColumnName).ToArray();
+    /// <summary>来源表单依赖随实际记录读取，路径身份仍由原物理父键决定。</summary>
+    internal IEnumerable<string> FormFields=>targets.SelectMany(target=>
+        target.FormScope?.Forms.Values.Select(column=>column.ColumnName)??[]);
     /// <summary>只有当前父层可提供等值证明，目标页、名称和物理主键须一致。</summary>
     internal bool CoversGlobalParent(string table,string page,string name)=>shared is not null
         ?shared.CoversTarget(StorageNames[Level],table,page,name)
@@ -50,7 +54,8 @@ internal sealed class FileCrossParentScope
         SourceId="r1:"+plan.ColumnId;
         Level=plan.Levels.Count-1;
         targets=plan.Levels.Select(level=>new Target(level.TableName,level.PageId,level.NameId,level.ProjectType,
-            level.SoftDelete,level.Parent,level.Condition,level.RecursiveCandidate,level.KeyColumn,level.TextKey,level.ListScope)).ToArray();
+            level.SoftDelete,level.Parent,level.Condition,level.RecursiveCandidate,level.KeyColumn,level.TextKey,
+            level.ListScope,level.FormScope)).ToArray();
     }
     /// <summary>只有普通R0固定跨表的ID位可取得逻辑父证明，selfTree及普通外键继续原边界。</summary>
     internal static FileCrossParentScope? Compile(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata column)
@@ -136,7 +141,7 @@ internal sealed class FileCrossParentScope
         var project=FileReferenceScope.PositiveId(actor.ProjectId);
         var logical=targets.Take(selected.Level+1).Select(target=>target.LogicalPlan?.BindAccount(actor)).ToArray();
         var conditions=targets.Take(selected.Level+1).Select(target=>target.Condition?.BindAccount(actor)).ToArray();
-        var listConditions=redundant is null?[]:targets.Select(target=>target.ListScope?.BindAccount(actor)).ToArray();
+        var listConditions=redundant is null?[]:targets.Select(target=>BindListCondition(target,actor,record)).ToArray();
         var session=store.Session;var transaction=session.CurrentTransaction;
         if(locking&&transaction is null)throw new InvalidOperationException("文件逻辑父锁必须加入原事务。");
         if(transaction is null&&logical.Any(plan=>plan is not null))
@@ -171,6 +176,15 @@ internal sealed class FileCrossParentScope
             if(index>0)current=KeyText(parent,targets[index-1].TextKey);
         }
         return result;
+    }
+
+    /// <summary>从读取快照或写事务中的实际来源行绑定下拉条件。</summary>
+    private static FixedConditionSqlPlan? BindListCondition(Target target,RuntimeActor actor,IReadOnlyDictionary<string,object?> record)
+    {
+        var fixedScope=target.ListScope?.BindAccount(actor);
+        if(target.FormScope is not { } form)return fixedScope;
+        var formScope=FileParentScope.BindRecordCondition(form.Condition,form.Forms,actor,record);
+        return fixedScope?.And(formScope)??formScope;
     }
 
     /// <summary>纯物理目标继续执行原精确键读取；逻辑目标从固定候选读计划取得同样的父键。</summary>

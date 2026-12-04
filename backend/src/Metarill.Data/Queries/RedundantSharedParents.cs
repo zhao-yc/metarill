@@ -17,7 +17,10 @@ public sealed record RedundantListParentScope(string Definition,IReadOnlyDiction
     public FixedConditionSqlPlan BindAccount(RuntimeActor actor) => Sql.BindAccount(actor);
 }
 
-/// <summary>发布时冻结的R1父路径，只保存标量及固定条件，不保留外部可变元数据。</summary>
+/// <summary>需要真实来源行才能复核的物理下拉条件及已发布的字段绑定。</summary>
+public sealed record RedundantListParentFormScope(FixedConditionSqlPlan Condition,IReadOnlyDictionary<string,ColumnMetadata> Forms);
+
+/// <summary>发布时冻结的R1父路径及目标条件。</summary>
 public sealed record RedundantSharedParentLevel(string Key,string Prefix,string TableId,string TableName,string PageId,string NameId,string? Parent,string? ProjectType,bool SoftDelete,string ConditionDefinition,FixedConditionSqlPlan? Condition)
 {
     /// <summary>原级联 ID 字段默认使用实体主键，业务键参与父路径的身份。</summary>
@@ -36,6 +39,9 @@ public sealed record RedundantSharedParentLevel(string Key,string Prefix,string 
     /// <summary>仅附加到实际物理下拉绑定的终点，级联自己同一层的条件独立。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public RedundantListParentScope? ListScope{get;init;}
+    /// <summary>来源表单条件沿真实来源行执行，单独提供父键的预检只使用静态范围。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public RedundantListParentFormScope? FormScope{get;init;}
     /// <summary>动态页面范围、文本业务键和物理下拉条件均需在实际读取中复核。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool RequiresCurrentScope=>TextKey||Condition?.Variables.Count>0||RecursiveCandidate is not null||ListScope is not null;
@@ -85,7 +91,10 @@ public static class RedundantSharedParents
                 var global=GlobalCrossTableTarget.Declared(target);
                 if(!global&&column.ControlKind!="List")continue;
                 var overlay=catalog.ConfigPageColumns.SingleOrDefault(f=>f.ConfigPageId==pageId&&f.ConfigColumnId==column.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
-                RedundantListParentScope? listScope;
+                var control=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,column,target,page);
+                var listScope=ListParentScope(catalog,target,control);
+                var formTerms=control.Terms.Where(term=>term.Values.Any(value=>
+                    value.Kind==FixedConditionValueKind.Variable&&value.Text.StartsWith(RelationConditionForm.Prefix,StringComparison.Ordinal))).ToArray();
                 string dictionaryPage;
                 string nameId;
                 if(global)
@@ -94,12 +103,10 @@ public static class RedundantSharedParents
                     var single=GlobalSingleRelationTarget.RequireCached(catalog,table,column,target);
                     dictionaryPage=single.Page.Id;
                     nameId=single.Name.Id;
-                    listScope=ListParentScope(catalog,table,page,column,target);
                 }
                 else
                 {
-                    listScope=ListParentScope(catalog,table,page,column,target);
-                    if(listScope is null||ProjectScopedSingleRelationTarget.ListPageId(catalog,page,column) is not {Length:>0} boundPage||
+                    if((listScope is null&&formTerms.Length==0)||ProjectScopedSingleRelationTarget.ListPageId(catalog,page,column) is not {Length:>0} boundPage||
                         ProjectScopedSingleRelationTarget.TreeIntermediatePage(catalog,table,page,column,target) is not {} published||
                         published.Id!=boundPage)continue;
                     var baseline=SelectionControlDetail.Resolve(column.ControlDetail,null);
@@ -110,11 +117,19 @@ public static class RedundantSharedParents
                     dictionaryPage=published.Id;
                     nameId=name.Id;
                 }
-                matches=groups.SelectMany(g=>g).SelectMany(b=>b.Levels.Select((level,index)=>(b,level,index)))
+                var paths=groups.SelectMany(g=>g).SelectMany(b=>b.Levels.Select((level,index)=>(b,level,index)))
                     .Where(x=>x.level.TableId==target.Id&&x.level.PageId==dictionaryPage&&x.level.NameId==nameId&&x.level.AlternateKey is null)
-                    .Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.b.Control.Id,
-                        Array.AsReadOnly(x.b.Levels.Take(x.index).Append(x.level with {ListScope=listScope}).ToArray()))).ToArray();
-                if(!global&&matches.Length==0)continue;
+                    .ToArray();
+                if(!global&&paths.Length==0)continue;
+                RedundantListParentFormScope? formScope=null;
+                if(paths.Length>0&&formTerms.Length>0)
+                {
+                    var syntaxForForm=FixedConditionPlan.Compile(string.Join(" AND ",formTerms.Select(item=>item.ToDefinition())),control.Fields);
+                    var (_,condition,forms)=CrossTableParentCondition.CompileListTerms(catalog,table,page,target,syntaxForForm);
+                    formScope=new(condition,forms);
+                }
+                matches=paths.Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.b.Control.Id,
+                    Array.AsReadOnly(x.b.Levels.Take(x.index).Append(x.level with {ListScope=listScope,FormScope=formScope}).ToArray()))).ToArray();
             }
             var unique=matches.DistinctBy(Identity,StringComparer.Ordinal).ToArray();if(unique.Length!=1)throw Unsupported();result.Add(column.Id,unique[0]);
         }
@@ -122,10 +137,8 @@ public static class RedundantSharedParents
     }
 
     /// <summary>独立父级预检只复核可直接从实际父记录取得的固定条件及账号条件。</summary>
-    private static RedundantListParentScope? ListParentScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
-        ColumnMetadata foreign,TableMetadata target)
+    private static RedundantListParentScope? ListParentScope(MetadataCatalog catalog,TableMetadata target,FixedConditionPlan syntax)
     {
-        var syntax=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,foreign,target,page);
         if(syntax.Terms.Count==0)return null;
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var types=storage.PhysicalColumns.Where(column=>GlobalPhysicalRelationValue.IsScalar(storage,target,column))

@@ -77,7 +77,14 @@ internal sealed record FileParentScope(ColumnMetadata Source, TableMetadata Pare
     private FixedConditionSqlPlan? BindCondition(RuntimeActor actor, IReadOnlyDictionary<string,object?>? record)
     {
         if (PublishedCondition is not { } condition) return null;
-        if (PublishedForms is not { Count: > 0 } forms) return condition.BindAccount(actor);
+        return BindRecordCondition(condition, PublishedForms, actor, record);
+    }
+
+    /// <summary>物理父键和级联父路径共用已发布的表单字段与真实账号绑定。</summary>
+    internal static FixedConditionSqlPlan BindRecordCondition(FixedConditionSqlPlan condition,
+        IReadOnlyDictionary<string,ColumnMetadata>? forms, RuntimeActor actor, IReadOnlyDictionary<string,object?>? record)
+    {
+        if (forms is not { Count: > 0 }) return condition.BindAccount(actor);
         var variables = new Dictionary<string,object?>(StringComparer.Ordinal);
         foreach (var variable in condition.Variables)
         {
@@ -103,7 +110,8 @@ internal sealed record FilePageScope(IReadOnlyList<FileParentScope> Parents,Fixe
     internal NonRedundantReadPlan? LogicalConditionPlan { get; init; }
 
     /// <summary>附件来源只投影实际父外键及本页已发布的表单依赖。</summary>
-    internal IEnumerable<string> StoredParentFields => Parents.SelectMany(parent => parent.StoredFields);
+    internal IEnumerable<string> StoredParentFields => Parents.SelectMany(parent => parent.StoredFields)
+        .Concat(Crosses.SelectMany(cross => cross.FormFields));
 
     /// <summary>同一固定条件只验证真实来源主键；调用方沿文件读取快照或业务写事务执行。</summary>
     internal static async Task<bool> MatchesAsync(Metarill.Data.DatabaseSession session,NonRedundantReadPlan plan,

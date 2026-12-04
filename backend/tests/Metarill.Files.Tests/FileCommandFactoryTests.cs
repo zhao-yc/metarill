@@ -2349,6 +2349,75 @@ public sealed class FileCommandFactoryTests
         else await session.InReadSnapshotAsync(Check);
     }
 
+    /// <summary>冗余下拉父范围以实际来源表单列绑定文件读取和引用写入，空值与漏列分别验证。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Redundant_attachment_parent_binds_the_persisted_form(bool locking)
+    {
+        const long parentId=9007199254740993L, zone=9007199254740999L;
+        var catalog=FileRedundantSharedParentScopeTests.Catalog("int64","int64");
+        var foreign=catalog.ConfigColumns.Single(column=>column.Id=="18");
+        foreign.ControlDetail=locking
+            ? """{"tableId":"2","nameField":"name","whereSql":"name<>'隐藏' AND zone_id=@formParameters.fileSharedSource.entryZone"}"""
+            : """{"tableId":"2","nameField":"name","whereSql":"zone_id=@formParameters.entryZone"}""";
+        catalog.ConfigColumns.AddRange([
+            new() {Id="297",ConfigTableId="1",YzProjectId=catalog.YzProjectId,ColumnName="entry_zone",LogicalType="int64"},
+            new() {Id="298",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="zone_id",LogicalType="int64"}]);
+        catalog.ConfigPageColumns.Add(new() {Id="105297",ConfigPageId="105",ConfigColumnId="297",
+            YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
+        var registry=new FileMetadataContext([catalog]);
+        var frozen=Assert.Single(registry.Catalogs);
+        var scope=registry.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="105"));
+        Assert.Contains("entry_zone",scope.StoredParentFields);
+        var parent=Assert.Single(scope.Crosses,path=>path.StorageNames.SequenceEqual([foreign.ColumnName]));
+        var actor=new RuntimeActor(12,"测试",false,"1","9");
+        var provider=new Provider();
+        using var session=new DatabaseSession(new(){ExpectedDatabase="offline"},null,provider);
+        var store=new SqlRowStore(session,frozen);
+        var seen=0;
+        var empty=false;
+        provider.Read=command=>
+        {
+            seen++;
+            Assert.Same(session.CurrentTransaction,command.Transaction);
+            Assert.Equal(locking,command.CommandText.EndsWith(" FOR UPDATE",StringComparison.Ordinal));
+            Assert.Contains("FROM `file_shared_country`",command.CommandText);
+            Assert.Equal(parentId,command.Parameters["node"].Value);
+            Assert.Equal(1L,command.Parameters["project"].Value);
+            var sql=command.CommandText.Replace(" ","",StringComparison.Ordinal);
+            var values=command.Parameters.Cast<DbParameter>().Select(item=>item.Value).ToArray();
+            Assert.Contains("`zone_id`=",sql);
+            if(locking)Assert.Contains("隐藏",values);
+            if(empty)
+            {
+                Assert.Contains("`zone_id`=NULL",sql);
+                Assert.DoesNotContain(zone,values);
+                return new DataTable().CreateDataReader();
+            }
+            Assert.Contains(zone,values);
+            return Row(("id",parentId));
+        };
+
+        async Task<bool> Check()
+        {
+            var record=new Dictionary<string,object?>{{foreign.ColumnName,parentId}};
+            Task<string[]> Read()=>parent.PathKeysAsync(store,record,actor,locking,default);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(Read);
+            Assert.Equal(0,seen);
+            record["entry_zone"]=zone;
+            Assert.Equal(parentId.ToString(System.Globalization.CultureInfo.InvariantCulture),Assert.Single(await Read()));
+            empty=true;
+            record["entry_zone"]=null;
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(Read);
+            Assert.Equal(2,seen);
+            return true;
+        }
+
+        if(locking)await session.InTransactionAsync(Check);
+        else await session.InReadSnapshotAsync(Check);
+    }
+
     /// <summary>同页两个外键引用同一字典时，真实文件下载与引用写入必须检查两个独立下拉条件。</summary>
     [Theory]
     [InlineData(false)]

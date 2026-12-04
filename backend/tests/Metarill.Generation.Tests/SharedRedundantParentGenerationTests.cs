@@ -40,18 +40,32 @@ public sealed class SharedRedundantParentGenerationTests
     [InlineData(true, false, true, true)]
     [InlineData(true, true, false, true)]
     [InlineData(true, true, false, true, true)]
+    [InlineData(false, false, false, false, false, true)]
+    [InlineData(true, false, true, true, false, true)]
     public async Task Shared_redundant_parent_keeps_legacy_list_page_in_full_package(bool global, bool pageInControl, bool noProject,
-        bool controlCondition = false, bool selectionPage = false)
+        bool controlCondition = false, bool selectionPage = false, bool sourceForm = false)
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, global ? 1 : 0, noProject, files: true);
         var foreign = catalog.ConfigColumns.Single(column => column.Id == "91");
         foreign.LinkConfigTableId = "";
         foreign.ControlDetail = pageInControl ? """{"pageId":"301","nameField":"name"}""" : """{"nameField":"name"}""";
         if (pageInControl) foreign.Extra.Remove("linkConfigPageId");
-        if (controlCondition)
+        if (controlCondition || sourceForm)
         {
             var detail = System.Text.Json.Nodes.JsonNode.Parse(foreign.ControlDetail)!.AsObject();
-            detail["whereSql"] = "name<>'隐藏'";
+            var terms=new List<string>();
+            if(controlCondition)terms.Add("name<>'隐藏'");
+            if(sourceForm)
+            {
+                terms.Add("zone_id=@formParameters.entryZone");
+                catalog.ConfigColumns.AddRange([
+                    new() {Id="391",ConfigTableId="2",YzProjectId=catalog.YzProjectId,ColumnName="entry_zone",LogicalType="int64"},
+                    new() {Id="392",ConfigTableId="3",YzProjectId=catalog.YzProjectId,ColumnName="zone_id",LogicalType="int64"}]);
+                foreach(var sourcePage in catalog.ConfigPages.Where(page=>page.ConfigTableId=="2"))
+                    catalog.ConfigPageColumns.Add(new() {Id=sourcePage.Id+"391",ConfigPageId=sourcePage.Id,
+                        ConfigColumnId="391",YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
+            }
+            detail["whereSql"] = string.Join(" AND ",terms);
             foreign.ControlDetail = detail.ToJsonString();
         }
         var parentPage = catalog.ConfigPages.Single(page => page.Id == "301");
@@ -77,11 +91,18 @@ public sealed class SharedRedundantParentGenerationTests
         {
             var package = new ApplicationPackager().Create(catalog, output, ns, NonRedundantApplicationFixture.Root());
             Assert.True(package.FrontendIncluded);
+            if(sourceForm)
+            {
+                var service=await File.ReadAllTextAsync(Path.Combine(output,"backend/generated/Services/SharedParentSourceService.g.cs"));
+                Assert.Contains("ReadOptionsForm206_91",service);
+                Assert.Contains("submitted.Contains(\"entry_zone\")",service);
+                Assert.Contains("[\"formParameters.entryZone\"] = entity.EntryZone",service);
+            }
             var published = JsonSerializer.Deserialize<Metarill.Core.Metadata.MetadataCatalog>(
                 await File.ReadAllTextAsync(Path.Combine(output, "backend/metadata/project.json")),
                 new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
             var parents = Metarill.Data.Queries.RedundantSharedParents.Compile(published, "2", "206");
-            if (global || controlCondition)
+            if (global || controlCondition || sourceForm)
             {
                 var physical = Assert.Single(parents.Values, item => item.ColumnId == "91");
                 var level = Assert.Single(physical.Levels);
@@ -89,6 +110,11 @@ public sealed class SharedRedundantParentGenerationTests
                 Assert.Equal(parentPage.WhereSql, level.ConditionDefinition);
                 if(!global)Assert.NotNull(level.ProjectType);
                 Assert.Equal(controlCondition, level.RequiresCurrentScope);
+                if(sourceForm)
+                {
+                    var form=Assert.IsType<Metarill.Data.Queries.RedundantListParentFormScope>(level.FormScope);
+                    Assert.Equal("entry_zone",form.Forms["formParameters.entryZone"].ColumnName);
+                }
             }
             else Assert.Single(parents);
             if (controlCondition)
