@@ -161,7 +161,12 @@ internal static class CrossTableWriteRenderer
         }));
     }
     /// <summary>所有正常DML之后、通知之前仅核验存储，不新增一次修复DML。</summary>
-    internal static string After(GenerationModel model,TableModel table,PageModel page,bool creating,bool importContext=false)=>string.Concat(CrossTableWriteCompilation.ForService(model,table,page).Where(plan=>table.Source.IsRongyu!=0||Merged(table,plan.Read)||SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null).Select(plan=>$"        await VerifyStoredCross{page.Source.Id}_{plan.Read.Source.Source.Id}Async(entity,actor,submitted,{creating.ToString().ToLowerInvariant()},cancellationToken{(importContext?",authorizationOperation != RecordMutationOperation.Import":"")});\n"))+SharedCrossTableSparseRenderer.After(model,table,page);
+    internal static string After(GenerationModel model,TableModel table,PageModel page,bool creating,bool importContext=false,
+        string? writeOperation=null,string? businessButtonId=null)=>
+        string.Concat(CrossTableWriteCompilation.ForService(model,table,page)
+            .Where(plan=>table.Source.IsRongyu!=0||Merged(table,plan.Read)||SharedCrossTableCompilation.ForSource(model,table,page,plan.Read.Source.Source.Id) is null)
+            .Select(plan=>$"        await VerifyStoredCross{page.Source.Id}_{plan.Read.Source.Source.Id}Async(entity,actor,submitted,{creating.ToString().ToLowerInvariant()},cancellationToken{(importContext?",authorizationOperation != RecordMutationOperation.Import":"")});\n"))+
+        SharedCrossTableSparseRenderer.After(model,table,page,writeOperation??Literal(creating?"create":"update"),businessButtonId);
     /// <summary>正常DML后重新读取真实SQL路径，不使用写前覆盖实体或补写；刷新时还须逐级名称一致。</summary>
     private static string FinalPath(TableModel table,PageModel page,CrossTableWriteModel plan)
     {

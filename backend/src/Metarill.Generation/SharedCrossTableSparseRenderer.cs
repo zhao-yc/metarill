@@ -54,7 +54,13 @@ internal static class SharedCrossTableSparseRenderer
     /// <summary>复制原始位须为合法的独立末端集合，不能静默丢弃坏历史祖先。</summary>
     internal static string CopyValidation(GenerationModel model,TableModel table,PageModel page)=>!Enabled(model,table,page)?"":string.Concat(SharedCrossTableCompilation.ForPage(model,table,page).Groups.Select(g=>$"        _=SharedCrossStorage{page.Source.Id}_{g.Key}.ReadStored{(g.Plans.Any(plan=>plan.Read.HasTextKeys)?"Keys":"")}({D(g.Columns.Where(c=>c.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)),"source")});\n"));
     /// <summary>DML与通知之间核验真实ID和实际完整路径，不补写修复。</summary>
-    internal static string After(GenerationModel model,TableModel table,PageModel page)=>!Enabled(model,table,page)?"":string.Concat(SharedCrossTableCompilation.ForPage(model,table,page).Groups.Select(g=>$"        await VerifySharedCross{page.Source.Id}_{g.Key}Async(entity,actor,parentId,sharedCrossMutations[{L(g.Key)}],cancellationToken);\n"));
+    internal static string After(GenerationModel model,TableModel table,PageModel page,string operation,string? buttonId)
+    {
+        if(!Enabled(model,table,page))return "";
+        var authorization=ExactDataManageCompilation.Declared(page)?","+operation+(buttonId is null?"":","+buttonId):"";
+        return string.Concat(SharedCrossTableCompilation.ForPage(model,table,page).Groups.Select(group=>
+            $"        await VerifySharedCross{page.Source.Id}_{group.Key}Async(entity,actor,parentId,sharedCrossMutations[{L(group.Key)}],cancellationToken{authorization});\n"));
+    }
     /// <summary>读原值与最终核验复用原当前锁读；只有本次主动路径才检查候选list动作。</summary>
     internal static string GroupService(GenerationModel model,TableModel table,PageModel page,SharedCrossTableGroup group)
     {
@@ -105,8 +111,10 @@ internal static class SharedCrossTableSparseRenderer
         var identity=FixedPageQueryCompilation.For(table,page).IdentityScopes.Select(s=>s.Column).DistinctBy(c=>c.Source.Id).ToArray();var projection=ids.Concat(identity).Concat(lateKeys.Select(level=>level.Read.AlternateKey!)).DistinctBy(c=>c.Source.Id).ToArray();
         var scopeArguments=NonRedundantCrossParentCompilation.LockArgument(model,table,page)
             +(UsesPostWriteScope(model,table,page)?",sharedPostWrite:true":"");
+        var exact=ExactDataManageCompilation.Declared(page);
+        if(exact)scopeArguments+=",authorizationOperation:authorizationOperation,sharedWriteButtonId:businessButtonId";
         b.AppendLine("    /// <summary>真实原始位先核验，随后以当前锁读恢复路径比较写入前预期；作用域不能被数据库改写。</summary>")
-            .AppendLine($"    private async Task VerifySharedCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,string? parentId,Metarill.Core.Cascades.SharedCrossTableSparseMutation state,CancellationToken token)").AppendLine("    {")
+            .AppendLine($"    private async Task VerifySharedCross{suffix}Async({table.EntityType} entity,RuntimeActor actor,string? parentId,Metarill.Core.Cascades.SharedCrossTableSparseMutation state,CancellationToken token{(exact?",string authorizationOperation,string? businessButtonId=null":"")})").AppendLine("    {")
             .AppendLine($"        var stored=await Scope{page.Source.Id}(actor,parentId{scopeArguments}).Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(row=>new {table.EntityType}{{{string.Join(",",projection.Select(c=>c.Property+"=row."+c.Property))}}},token);")
             .AppendLine($"        if(stored is null{string.Concat(identity.Select(c=>"||stored."+c.Property+"!=entity."+c.Property))})throw new InvalidOperationException(\"共享R0存储后的真实作用域不一致，未提交。\");")
             .AppendLine($"        await state.VerifyStoredAsync({D(ids,"stored")},(control,input,ct)=>ReadSharedCross{suffix}PathAsync(control,input,actor,ct,false),token{deferNames});").AppendLine("    }");return b.ToString();

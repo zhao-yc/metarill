@@ -29,9 +29,10 @@ public sealed class SharedCrossTableSparseGenerationTests
 
     /// <summary>实际锁读已离开固定筛选的写入行，项目、账号、物理父级和软删除仍须匹配。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Shared_sparse_post_write_allows_leaving_a_literal_filter(bool selectionPage)
+    [InlineData(false,false)]
+    [InlineData(true,false)]
+    [InlineData(false,true)]
+    public async Task Shared_sparse_post_write_allows_leaving_a_literal_filter(bool selectionPage,bool exact)
     {
         const string ns = "Example.SharedSparseReceipt";
         var catalog = Catalog("int64", "int64", prefix: "shared_receipt");
@@ -45,6 +46,20 @@ public sealed class SharedCrossTableSparseGenerationTests
         ]);
         catalog.ConfigPageColumns.Add(new(){Id="2019002",ConfigPageId=page.Id,ConfigColumnId="9002",
             YzProjectId=catalog.YzProjectId,IsShow=1,IsEdit=1});
+        if(exact)
+        {
+            page.IsNew=1;
+            page.IsImport=1;
+            page.Extra["importMethod"]=JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+            page.Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("scope_key");
+            catalog.YzAdminTypes.Single().Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("scope_key");
+            catalog.ConfigColumns.Add(new(){Id="9004",ConfigTableId="2",ColumnName="scope_key",LogicalType="string",
+                ColumnLength="32",YzProjectId=catalog.YzProjectId});
+            catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new {
+                id="86001",configPageId=page.Id,yzProjectId=catalog.YzProjectId,actionType=1,
+                name="业务更新",sql="/admin/custom/business/update"
+            }));
+        }
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-shared-sparse-receipt");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
@@ -56,6 +71,28 @@ public sealed class SharedCrossTableSparseGenerationTests
             var row = new Dictionary<string,object?> {
                 ["Id"]=51L,["YzProjectId"]=long.Parse(catalog.YzProjectId),["OfficeId"]=17L,["StoreId"]=27L,["Status"]=2
             };
+            if(exact)
+            {
+                row["ScopeKey"]="准许范围";
+                foreach(var operation in new[]{"create","update","import","copy","button"})
+                {
+                    var authorization = new ExactReceiptAuthorization(actor,operation);
+                    await Verify(new(row), exactAuthorization:authorization);
+                    Assert.Equal(operation,Assert.Single(authorization.ResolvedOperations));
+                    var denied = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        Verify(new(row) { ["ScopeKey"]="越界范围" }, exactAuthorization:authorization));
+                    Assert.Contains("共享R0存储后的真实作用域不一致",denied.Message);
+                }
+                var source=await File.ReadAllTextAsync(Path.Combine(generated,"Services/SharedReceiptSourceService.g.cs"));
+                foreach(var operation in new[]{"create","update","copy"})
+                {
+                    var argument=operation=="copy"?"\"copy\"":
+                        $"authorizationOperation == RecordMutationOperation.Import ? \"import\" : \"{operation}\"";
+                    if(operation=="update")argument+=",businessButtonId";
+                    Assert.Contains($"await VerifySharedCross201_25Async(entity,actor,parentId,sharedCrossMutations[\"25\"],cancellationToken,{argument});",source);
+                }
+                return;
+            }
             await Verify(new(row),checkWriteEntry:true);
 
             foreach (var (field, wrongValue) in new (string,object)[] {
@@ -70,10 +107,12 @@ public sealed class SharedCrossTableSparseGenerationTests
                 Verify(new(row) { ["WarehouseId"] = 42L }));
             Assert.Contains("共享稀疏ID在存储后发生变化",storageError.Message);
 
-            async Task Verify(Dictionary<string,object?> stored,bool checkWriteEntry=false)
+            async Task Verify(Dictionary<string,object?> stored,bool checkWriteEntry=false,
+                ExactReceiptAuthorization? exactAuthorization=null)
             {
                 using var transport = new SharedExcelReadTransport(assembly, ns, "SharedReceiptSource",
-                    sourceCondition:true,actor:actor,authorization:new ReplacementAuthorization(actor),mysqlDialect:true);
+                    sourceCondition:true,actor:actor,authorization:(IRuntimeAuthorization?)exactAuthorization??new ReplacementAuthorization(actor),
+                    mysqlDialect:true);
                 transport.Add("SharedReceiptSource", stored);
                 if(checkWriteEntry)
                 {
@@ -98,14 +137,50 @@ public sealed class SharedCrossTableSparseGenerationTests
                 {
                     await (Task)serviceType.GetMethod("NormalizeSharedCross201_25Async",privateInstance)!
                         .Invoke(service,[entity,actor,new HashSet<string>{"status"},false,state,CancellationToken.None,false])!;
-                    await (Task)serviceType.GetMethod("VerifySharedCross201_25Async",privateInstance)!
-                        .Invoke(service,[entity,actor,"17",state,CancellationToken.None])!;
+                    var verify=serviceType.GetMethod("VerifySharedCross201_25Async",privateInstance)!;
+                    object?[] args=[entity,actor,"17",state,CancellationToken.None];
+                    if(exactAuthorization is not null&&verify.GetParameters().Length>args.Length)
+                        args=[..args,exactAuthorization.Operation=="button"?"update":exactAuthorization.Operation,
+                            exactAuthorization.Operation=="button"?"86001":null];
+                    await (Task)verify.Invoke(service,args)!;
                     return true;
                 });
                 Assert.Contains("lock:SharedReceiptSource",transport.Reads);
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+    }
+
+    /// <summary>测试账号只获本次动作，匹配值来自真实生成查询使用的授权器。</summary>
+    private sealed class ExactReceiptAuthorization(RuntimeActor actor,string operation):IRuntimeAuthorization
+    {
+        public string Operation=>operation;
+        public List<string> ResolvedOperations { get; }=[];
+        public RuntimeActor RequireActor()=>actor;
+
+        public void RequirePagePermission(string pageId,string requested)
+        {
+            Assert.Equal("201",pageId);
+            if(requested!=operation)throw new UnauthorizedAccessException("测试账号无此页面动作权限："+requested);
+        }
+
+        public ExactDataManageValues ResolveExactDataManage(string pageId,string requested,string managerField)
+        {
+            RequirePagePermission(pageId,requested);
+            Assert.Equal("scope_key",managerField);
+            ResolvedOperations.Add(requested);
+            return new(true,JsonSerializer.SerializeToElement("准许范围"));
+        }
+
+        public ExactDataManageValues ResolveButtonExactDataManage(string pageId,string buttonId,string managerField)
+        {
+            Assert.Equal("201",pageId);
+            Assert.Equal("86001",buttonId);
+            Assert.Equal("scope_key",managerField);
+            Assert.Equal("button",operation);
+            ResolvedOperations.Add("button");
+            return new(true,JsonSerializer.SerializeToElement("准许范围"));
+        }
     }
     /// <summary>原更新入口整组换掉已失效的旧末端，仍核对本次新路径、权限和实际打包值。</summary>
     [Theory]

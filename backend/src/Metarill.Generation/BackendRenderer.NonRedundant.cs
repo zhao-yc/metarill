@@ -456,6 +456,7 @@ internal static class GeneratedNonRedundantReadCatalog
         var logicalCondition=FixedPageConditionCompilation.HasLogicalFields(page);
         var lockScope=NonRedundantCrossParentCompilation.Enabled(model,table,page)||logicalCondition;
         var sharedPostWriteScope=SharedCrossTableSparseRenderer.UsesPostWriteScope(model,table,page);
+        var sharedWriteExact=ExactDataManageCompilation.Declared(page)&&SharedCrossTableSparseRenderer.Enabled(model,table,page);
         // 普通写范围默认维持真实事务锁；Agent原记录预检显式选择无锁派生匹配。
         var derivedExact=ExactDataManageCompilation.Resolve(model,table,page) is {Derived:true};
         var names=SelectionNameFilterCompilation.ForPage(model,table,page);
@@ -493,7 +494,7 @@ internal static class GeneratedNonRedundantReadCatalog
         }
         result.AppendLine("    /// <summary>生成校验和宿主静态初始化分别编译；普通请求不解释元数据。</summary>")
             .AppendLine($"    private static readonly NonRedundantReadPlan ReadPlan{suffix}=global::{model.Namespace}.Generated.GeneratedNonRedundantReadCatalog.{NonRedundantReadCompilation.PagePlanCall(model,table,page,plan,outputs,dependencies)};")
-            .AppendLine(NonRedundantCrossParentCompilation.Enabled(model,table,page)?"    /// <summary>更新前按真实项目及物理／逻辑父范围锁定主记录。</summary>":"    /// <summary>更新前仅按真实物理项目/父范围锁定主记录。</summary>").AppendLine($"    private ISelect<{table.EntityType}> Scope{suffix}(RuntimeActor actor,string? parentId{ExactDataManageCompilation.Parameter(page,"detail")}{(lockScope?",bool locking=false":"")}{(derivedExact?",bool exactLocking=true":"")}{(sharedPostWriteScope?",bool sharedPostWrite=false":"")})").AppendLine("    {").AppendLine("        ValidateActor(actor);var query=mapper.Query();");
+            .AppendLine(NonRedundantCrossParentCompilation.Enabled(model,table,page)?"    /// <summary>更新前按真实项目及物理／逻辑父范围锁定主记录。</summary>":"    /// <summary>更新前仅按真实物理项目/父范围锁定主记录。</summary>").AppendLine($"    private ISelect<{table.EntityType}> Scope{suffix}(RuntimeActor actor,string? parentId{ExactDataManageCompilation.Parameter(page,"detail")}{(lockScope?",bool locking=false":"")}{(derivedExact?",bool exactLocking=true":"")}{(sharedPostWriteScope?",bool sharedPostWrite=false":"")}{(sharedWriteExact?",string? sharedWriteButtonId=null":"")})").AppendLine("    {").AppendLine("        ValidateActor(actor);var query=mapper.Query();");
         var fixedTextParent=UsesFixedTextParent(model,table,page);
         foreach(var (column,source) in fixedQuery.IdentityScopes)
         {
@@ -520,7 +521,8 @@ internal static class GeneratedNonRedundantReadCatalog
                     .Append(ApplyAccountIdentity(table,page,"            ")).AppendLine("        }");
         }
         else result.Append(fullCondition);
-        result.Append(ExactDataManageCompilation.Query(model,table,page,locking:derivedExact?"exactLocking":null)).AppendLine("        return query;").AppendLine("    }").AppendLine("    /// <summary>身份与父范围是服务附加的AND条件，请求筛选不能覆盖。</summary>").AppendLine($"    private {(ExactDataManageCompilation.Declared(page)?"":"static ")}List<FixedReadFilter> ReadFilters{suffix}(PageRequest request,RuntimeActor actor{ExactDataManageCompilation.Parameter(page,"list")}{(globalCandidate?",bool globalCandidate=false":"")})").AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request);ValidateActor(actor);var result=new List<FixedReadFilter>();");
+        result.Append(ExactDataManageCompilation.Query(model,table,page,locking:derivedExact?"exactLocking":null,
+            writeButtonId:sharedWriteExact?"sharedWriteButtonId":null)).AppendLine("        return query;").AppendLine("    }").AppendLine("    /// <summary>身份与父范围是服务附加的AND条件，请求筛选不能覆盖。</summary>").AppendLine($"    private {(ExactDataManageCompilation.Declared(page)?"":"static ")}List<FixedReadFilter> ReadFilters{suffix}(PageRequest request,RuntimeActor actor{ExactDataManageCompilation.Parameter(page,"list")}{(globalCandidate?",bool globalCandidate=false":"")})").AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request);ValidateActor(actor);var result=new List<FixedReadFilter>();");
         if(NonRedundantCrossParentCompilation.Enabled(model,table,page))result.AppendLine($"        _=LogicalParentId{suffix}(request.ParentId);");
         foreach(var (column,source) in fixedQuery.IdentityScopes)
         {
