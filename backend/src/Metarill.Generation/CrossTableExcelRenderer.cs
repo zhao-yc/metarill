@@ -97,6 +97,8 @@ internal static class CrossTableExcelRenderer
                 var level=plan.Levels[index].Read;var scope=suffix+"_"+index;
                 result.AppendLine($"        case {index}:{{");
                 var lookup="text";
+                var textName=level.Name.Type=="string?";
+                var nameColumn=level.Name.Source.ColumnName;
                 if(level.Name.Type is "int?" or "long?")
                 {
                     // 旧简写会尝试每个层；非整数只表示本层无匹配，仍须检查其它字符串层。
@@ -114,13 +116,19 @@ internal static class CrossTableExcelRenderer
                 }
                 if(level.Target.Source.IsRongyu==0)
                 {
-                    result.AppendLine($"            var filters=new List<FixedReadFilter>{{new({L(level.Name.Source.ColumnName)},FixedReadComparison.Equal,{lookup})}};");
+                    // 路径按原名称校验；有界反查前先排除排序规则视为相等的不同名称。
+                    var filter=textName?$"FixedReadFilter.ForTextTree({L(nameColumn)},[text])":
+                        $"new({L(nameColumn)},FixedReadComparison.Equal,{lookup})";
+                    result.AppendLine($"            var filters=new List<FixedReadFilter>{{{filter}}};");
                     if(level.Parent is not null)result.AppendLine($"            if(bindParent)filters.Add({NonRedundantCrossTargetsRenderer.ParentFilter(plan.Read,index)});");
                     result.AppendLine($"            return await CrossTargetRows{scope}Async(actor,filters,2,currentRead,ct);");
                 }
                 else
                 {
-                    result.AppendLine($"            var query=CrossScope{scope}(actor,false).Where(row=>row.{level.Name.Property}=={lookup});");
+                    var scopeQuery=$"CrossScope{scope}(actor,false)";
+                    var query=textName?CrossTableReadRenderer.TextMatch(scopeQuery,nameColumn,"mt_cross_excel_name_"+scope,"[text]"):
+                        $"{scopeQuery}.Where(row=>row.{level.Name.Property}=={lookup})";
+                    result.AppendLine($"            var query={query};");
                     var parentFilter=CrossTableReadRenderer.ParentFilter(plan.Read,index,"mt_cross_excel_parent_"+scope);
                     if(parentFilter.Length>0)result.AppendLine($"            if(bindParent){{{parentFilter}}}");
                     var projection=CrossTableReadRenderer.Projection(level);

@@ -19,6 +19,40 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class CrossTableExcelLosslessGenerationTests
 {
+    /// <summary>固定路径按名称原文还原，数据库默认排序规则不能把不同大小写的名称当作重名。</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task Excel_paths_use_exact_text_labels_in_both_target_storage_modes(int targetStorage)
+    {
+        var metadata = CrossTableExcelImportColumnsTests.Catalog("pathexcel","string");
+        metadata.ConfigTables.Single(table=>table.Id=="2").IsRongyu=1;
+        metadata.ConfigTables.Single(table=>table.Id=="3").IsRongyu=targetStorage;
+        metadata.ConfigPageColumns.Single(field=>field.ConfigColumnId=="25").IsShow=1;
+        RedundantMultiNameCacheTests.Published(metadata);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-cross-excel-ordinal-name");
+        var root=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            const string ns="Example.PathExcel";
+            var output=Path.Combine(root,"generated");
+            new CSharpGenerator().Generate(metadata,output,ns);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            if(targetStorage==1)
+            {
+                await ExerciseParser(assembly,ordinalNames:true);
+                return;
+            }
+            var service=assembly.GetType(ns+".Generated.Services.PathexcelSourceService",true)!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            var code=await File.ReadAllTextAsync(Path.Combine(output,"Services/PathexcelSourceService.g.cs"));
+            var find=code.Split(" CrossExcelFind201_25Async(int index",2)[1].Split("case 1:",2)[0];
+            Assert.Contains("""FixedReadFilter.ForTextTree("name",[text])""",find);
+            Assert.Contains("CrossTargetRows201_25_0Async(actor,filters,2,currentRead,ct)",find);
+        }
+        finally{await TestDirectoryCleanup.DeleteAsync(root,boundary);}
+    }
+
     /// <summary>八组合实际编译；R1执行解析和导出，R0不假装执行SQL。</summary>
     [Theory]
     [InlineData("string","string",1)][InlineData("string","int64",1)][InlineData("int64","string",1)][InlineData("int64","int64",1)]
@@ -298,7 +332,8 @@ public sealed class CrossTableExcelLosslessGenerationTests
     }
 
     /// <summary>真实私有解析器在原DatabaseSession事务中运行；按父/项目/状态过滤，不返回预设成功ID。</summary>
-    private static async Task ExerciseParser(Assembly assembly,bool businessKeys=false,bool textKeys=false,bool sparse=false,string? parentColumn=null,int globalLevel=-1)
+    private static async Task ExerciseParser(Assembly assembly,bool businessKeys=false,bool textKeys=false,bool sparse=false,
+        string? parentColumn=null,int globalLevel=-1,bool ordinalNames=false)
     {
         DatabaseSession? currentSession=null;var transport=new TrustedSecurityMemoryProvider();var rows=new Dictionary<Type,List<object>>();var reads=new List<string>();
         object Select(Type type)
@@ -309,7 +344,14 @@ public sealed class CrossTableExcelLosslessGenerationTests
                 if(method.Name=="Where")
                 {
                     var expression=args!.OfType<LambdaExpression>().SingleOrDefault();
-                    if(expression is not null){var predicate=expression.Compile();predicates.Add(row=>(bool)predicate.DynamicInvoke(row)!);}
+                    if(ordinalNames&&expression?.Body is BinaryExpression
+                        {NodeType:ExpressionType.Equal,Left:MemberExpression {Member.Name:"Name"},Right:{Type:var labelType} value}&&labelType==typeof(string))
+                    {
+                        // 模拟此处的 MySQL 默认不区分大小写排序规则，固定字节查询仍走下面的同名校验。
+                        var expected=Expression.Lambda<Func<string?>>(value).Compile()();
+                        predicates.Add(row=>StringComparer.OrdinalIgnoreCase.Equals((string?)type.GetProperty("Name")!.GetValue(row),expected));
+                    }
+                    else if(expression is not null){var predicate=expression.Compile();predicates.Add(row=>(bool)predicate.DynamicInvoke(row)!);}
                     else
                     {
                         // 仅解释本夹具实际发布的单一status等式；未知SQL必须失败，不能静默忽略范围。
@@ -323,7 +365,7 @@ public sealed class CrossTableExcelLosslessGenerationTests
                             reads.Add("published-parent");
                             return query;
                         }
-                        if(textKeys&&sql.StartsWith("BINARY ",StringComparison.Ordinal))
+                        if(sql.StartsWith("BINARY ",StringComparison.Ordinal))
                         {
                             var bound=Assert.IsAssignableFrom<IReadOnlyDictionary<string,object?>>(args[1]);
                             var prefix=Regex.Match(sql,@"^BINARY \x60([a-z_]+)\x60 IN \((BINARY @[A-Za-z0-9_]+)(,BINARY @[A-Za-z0-9_]+)*\)$");
@@ -354,11 +396,27 @@ public sealed class CrossTableExcelLosslessGenerationTests
             });return query;
         }
         var orm=(IFreeSql)Proxy(typeof(IFreeSql),(method,args)=>method.Name=="Select"?Select(method.GetGenericArguments()[0]):throw new InvalidOperationException("解析测试禁止写ORM或联网"));
-        var provider=new ExcelSnapshotTransport(transport,orm,textKeys);using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline"},orm,provider);currentSession=session;
+        var provider=new ExcelSnapshotTransport(transport,orm);using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline"},orm,provider);currentSession=session;
         var actor=new RuntimeActor(901,"路径解析",false,"9007199254740993","1");var authorization=new ImportOnly(actor,textKeys);
         var mapper=Activator.CreateInstance(assembly.GetType("Example.PathExcel.Generated.Mappers.PathexcelSourceMapper")!,session)!;
         var type=assembly.GetType("Example.PathExcel.Generated.Services.PathexcelSourceService")!;
         var service=Activator.CreateInstance(type,session,mapper,new SnowflakeIdGenerator(949),Array.Empty<Metarill.Core.Persistence.IRecordMutationObserver>(),Array.Empty<Metarill.Core.Persistence.IRecordMutationGuard>(),authorization)!;
+        if(ordinalNames)
+        {
+            Add("Country",11,"North");
+            Add("Country",12,"north");
+            Assert.Equal("11",Text((await Parse(new Dictionary<string,object?>{{"级联","North//"}}))["countryId"]));
+            Assert.Equal("12",Text((await Parse(new Dictionary<string,object?>{{"级联","north"}}))["countryId"]));
+            AddSource(101,"原大小写",11,null,null);
+            var result=await (Task<PageExportRequest>)type.GetMethod("Export201Async")!.Invoke(service,[new PageRequest(),actor,100,CancellationToken.None])!;
+            Assert.Equal("North//",Assert.Single(result.Rows)[result.Headers.ToList().IndexOf("级联")]);
+            Add("Country",13,"North");
+            await Assert.ThrowsAsync<PageImportException>(()=>Parse(new Dictionary<string,object?>{{"级联","North//"}}));
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>(Task<PageExportRequest>)type.GetMethod("Export201Async")!
+                .Invoke(service,[new PageRequest(),actor,100,CancellationToken.None])!);
+            Assert.Contains("binary:Name",reads);
+            return;
+        }
         if(textKeys){await ExerciseTextPath();return;}
         Add("Country",11,"国甲");Add("Country",12,"国乙");Add("Area",21,"区甲","PathexcelCountryId",11);Add("Area",22,"区乙","PathexcelCountryId",12);Add("Place",31,"城市甲","PathexcelAreaId",21);Add("Place",32,"城市乙","PathexcelAreaId",22);
         Add("Country",14,"国甲",status:0);Add("Country",15,"国甲",project:2);Add("Country",16,"国甲",deleted:true);
@@ -559,10 +617,10 @@ public sealed class CrossTableExcelLosslessGenerationTests
         }
     }
     /// <summary>只记录生成导出是否请求适配器快照，内部ADO仍为离线传输，不证明MySQL隔离或锁。</summary>
-    private sealed class ExcelSnapshotTransport(TrustedSecurityMemoryProvider inner,IFreeSql orm,bool mysql):IDatabaseProvider
+    private sealed class ExcelSnapshotTransport(TrustedSecurityMemoryProvider inner,IFreeSql orm):IDatabaseProvider
     {
         internal int Snapshots;
-        public string Name=>mysql?"mysql":"offline";
+        public string Name=>"mysql";
         public DatabaseCapabilities Capabilities=>inner.Capabilities;
         public void Validate(DatabaseOptions options)=>inner.Validate(options);
         public IFreeSql CreateOrm(DatabaseOptions options)=>orm;

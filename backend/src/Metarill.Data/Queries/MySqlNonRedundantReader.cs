@@ -9,7 +9,7 @@ public sealed record FixedReadFilter(string Field,FixedReadComparison Comparison
     internal bool ExactParentText {get;private init;}
     internal bool ExactTextTree {get;private init;}
 
-    /// <summary>已由文本自树验证的节点集合按原文本精确筛选。</summary>
+    /// <summary>固定级联计划按原文本筛选节点键或 Excel 可还原的名称，数据库排序规则不参与等值比较。</summary>
     public static FixedReadFilter ForTextTree(string field,IReadOnlyList<string> keys)=>
         new(field,FixedReadComparison.In,keys){ExactTextTree=true};
 
