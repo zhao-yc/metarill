@@ -116,7 +116,17 @@ public sealed class GlobalSharedParentGenerationTests
             }
         }
         if (selectionPage)
-            catalog.ConfigPages.Single(item => item.Id == "206").Extra["type"] = JsonSerializer.SerializeToElement(2);
+        {
+            var selection = catalog.ConfigPages.Single(item => item.Id == "206");
+            selection.Extra["type"] = JsonSerializer.SerializeToElement(2);
+            if (sourceForm)
+            {
+                // 固定数据条件启用单独回执，记录允许离开该条件但仍须属于原父级。
+                catalog.ConfigColumns.Add(new() { Id = "395", ConfigTableId = "2", YzProjectId = catalog.YzProjectId,
+                    ColumnName = "receipt_ready", LogicalType = "bool" });
+                selection.WhereSql += " AND receipt_ready=1";
+            }
+        }
         const string projectNamespace = "Example.IndependentPublishedParent";
         var model = GenerationModel.Create(catalog, projectNamespace);
         var source = model.Tables.Single(table => table.Source.Id == "2");
@@ -201,6 +211,24 @@ public sealed class GlobalSharedParentGenerationTests
                     Assert.Contains("await ValidateSelectionParents206Async(request.ParentId", list);
                     var count = GeneratedBody(code, "Task<long> Count206Async(");
                     Assert.Contains("await ValidateSelectionParents206Async(request.ParentId", count);
+                    var detail = GeneratedBody(code, $"private async Task<{page.Name}Vo?> ReadDetail206Async(");
+                    Assert.Contains("if(currentRead) await ValidateParents206Async(parentId,actor,cancellationToken);", detail);
+                    Assert.Contains("else await ValidateSelectionParents206Async(parentId,actor,cancellationToken);", detail);
+                    Assert.Contains("currentRead:currentRead", detail);
+                    var writeParentCheck = GeneratedBody(code, "private async Task ValidateParents206Async(");
+                    Assert.Contains("bool locking=true", writeParentCheck);
+                    Assert.Contains("locking?parentQuery.ForUpdate()", writeParentCheck);
+                    if (sourceForm)
+                    {
+                        var receipt = GeneratedBody(code, $"private async Task<{page.Name}Vo?> MutationResult206Async(");
+                        var parentCheck = receipt.IndexOf("await ValidateParents206Async(parentId,actor,cancellationToken);", StringComparison.Ordinal);
+                        Assert.True(parentCheck >= 0 && parentCheck < receipt.IndexOf(".KeyRowsAsync", StringComparison.Ordinal));
+                        Assert.Contains("currentRead:true", receipt);
+                        Assert.DoesNotContain("receipt_ready", receipt);
+                        Assert.Contains("return await MutationResult206Async(entity.Id,parentId,actor,cancellationToken)", code);
+                    }
+                    else
+                        Assert.Contains("return await ReadDetail206Async(entity.Id,parentId,actor,cancellationToken,true)", code);
                 }
             }
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);

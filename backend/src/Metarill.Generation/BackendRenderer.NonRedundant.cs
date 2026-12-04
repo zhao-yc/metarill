@@ -426,10 +426,17 @@ internal static class GeneratedNonRedundantReadCatalog
     }
 
     /// <summary>分页、计数、详情与汇总使用同一父校验入口，只有私有当前读可请求锁。</summary>
-    private static string NonRedundantReadParentCheck(PageModel page,bool physicalParent,string key,string readLock="false")=>
-        SelectionPageRenderer.Enabled(page)
-            ?$"await ValidateSelectionParents{page.Source.Id}Async({key},actor,cancellationToken);"
-            :physicalParent?$"await ValidateParents{page.Source.Id}Async({key},actor,cancellationToken,locking:{readLock});":"";
+    private static string NonRedundantReadParentCheck(PageModel page,bool physicalParent,string key,string readLock="false")
+    {
+        var suffix=page.Source.Id;
+        if(!SelectionPageRenderer.Enabled(page))
+            return physicalParent?$"await ValidateParents{suffix}Async({key},actor,cancellationToken,locking:{readLock});":"";
+        var snapshot=$"await ValidateSelectionParents{suffix}Async({key},actor,cancellationToken);";
+        if(readLock=="false"||!SelectionPageRenderer.HasParentScope(page))return snapshot;
+        // 写后详情沿用写入入口的父检查，不能在当前读之前用旧快照确认父级。
+        var current=$"await ValidateParents{suffix}Async({key},actor,cancellationToken);";
+        return readLock=="true"?current:$"if({readLock}) {current} else {snapshot}";
+    }
 
     /// <summary>普通父范围沿物理键，稀疏跨表父范围沿固定逻辑链；公开读取与私有当前锁分开。</summary>
     private static string NonRedundantQuery(GenerationModel model,TableModel table,PageModel page)
@@ -618,6 +625,7 @@ internal static class GeneratedNonRedundantReadCatalog
                 .AppendLine($"    private async Task<{page.Name}Vo?> MutationResult{suffix}Async(long id,string? parentId,RuntimeActor actor,CancellationToken cancellationToken)")
                 .AppendLine("    {")
                 .AppendLine("        ValidateActor(actor);if(session.CurrentTransaction is null)throw new InvalidOperationException(\"写后回显必须使用实际写入事务。\");")
+                .Append(SelectionPageRenderer.HasParentScope(page)?$"        {ParentCheck("parentId","true")}\n":"")
                 .AppendLine("        var filters=new List<FixedReadFilter>();");
             foreach(var (column,source) in fixedQuery.IdentityScopes)
             {
