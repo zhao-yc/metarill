@@ -45,7 +45,7 @@ export function requestOriginalDetail(page, options, { request, getIdentity }) {
   const id = page.id;
   const read = Symbol();
   state.read = read;
-  const current = () => state.read === read && inContext() && !state.save?.pending &&
+  const current = () => state.read === read && inContext() && !state.save?.pending && !state.action &&
     (typeof options.isCurrent !== 'function' || options.isCurrent());
   return request({
     ...options,
@@ -62,11 +62,65 @@ export function requestOriginalDetail(page, options, { request, getIdentity }) {
   });
 }
 
+/** 删除和复制确认、发起与回执使用相同的记录、父级及会话。 */
+export function confirmOriginalDetailAction(page, { operation, url, notifyMenu, allowReadOnly = false },
+  { getIdentity, request, showModal, hasPagePermission }) {
+  const state = originalDetailState(page);
+  const context = captureOriginalDetailContext(page, getIdentity);
+  const id = page.id;
+  const deleting = operation === 'delete';
+  const permission = deleting ? 'is_delete' : 'is_copy';
+  const available = () => context() && typeof id === 'string' && id.length > 0 && page.entity?.id === id &&
+    (!page.readOnlyCondition || !deleting && allowReadOnly) && page['page_is_' + operation] &&
+    !state.save?.pending && !state.action;
+  const permitted = () => {
+    if (hasPagePermission(page.page_sn, permission)) return true;
+    showModal({ showCancel: false, content: '无权执行此操作。' });
+    return false;
+  };
+  if (!available() || !permitted()) return;
+
+  const action = Symbol();
+  state.confirmation = action;
+  showModal({
+    title: deleting ? '确定要删除吗？' : '确定要复制吗？',
+    ...(deleting ? { confirmColor: '#007aff' } : {}),
+    success(result) {
+      if (state.confirmation !== action) return;
+      delete state.confirmation;
+      if (!result.confirm || !available() || !permitted()) return;
+      state.action = action;
+      state.read = null;
+      const current = () => context() && state.action === action;
+      const complete = () => { if (state.action === action) delete state.action; };
+      try {
+        const task = request({
+          url, method: deleting ? 'DELETE' : 'POST',
+          ...(deleting ? { data: { ...page.entity, id } } : {}),
+          sendSessionId: true, isCurrent: current, complete,
+          success(response) {
+            if (!current()) return;
+            if (response.code != 200) { showModal({ showCancel: false, content: response.msg }); return; }
+            if (notifyMenu) page.notifyMenuMutation();
+            if (!current()) return;
+            page.emitDetailChange(operation);
+            if (current()) page.closeDetail();
+          }
+        });
+        if (!task) complete();
+      } catch (error) {
+        complete();
+        throw error;
+      }
+    }
+  });
+}
+
 /** 保存原整表单，并按实际写入清单保留请求发出后新增的编辑。 */
 export function submitOriginalDetailSave(page, { url, operation, successFunction, close, notifyMenu, markReady },
   { request, filterPageWriteData, getIdentity, showMessage }) {
   const detail = originalDetailState(page);
-  if (page.readOnlyCondition || detail.save?.pending) return;
+  if (page.readOnlyCondition || detail.save?.pending || detail.action) return;
   const state = { id: page.id, parent: page.parent_id, identity: getIdentity(), pending: true, resume: false };
   const belongs = () => detailRequests.get(page) === detail && detail.save === state && page.id === state.id &&
     page.parent_id === state.parent && getIdentity() === state.identity;

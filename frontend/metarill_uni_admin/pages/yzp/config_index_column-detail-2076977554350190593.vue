@@ -290,33 +290,11 @@ export default {
         console.log('表单错误信息：', err);
       })
     },
-    deleteEntity: function () {
-      var that = this;
-      uni.showModal({
-        title: '确定要删除吗？',
-        confirmColor: '#007aff',
-        success(modal) {
-          if (modal.confirm) {
-            yzp.request({
-              url: '/admin/auto/config_index_column/2076977554350190593' + that.buildParentIdQuery(),
-              method: 'DELETE',
-              data: that.entity,
-              sendSessionId: true,
-              success: function (res) {
-                if (res.code == 200) {
-                  that.emitDetailChange('delete');
-                  that.closeDetail();
-                } else {
-                  uni.showModal({
-                    showCancel: false,
-                    content: res.msg
-                  })
-                }
-              },
-            })
-          }
-        }
-      })
+    deleteEntity() {
+      return yzp.confirmOriginalDetailAction(this, {
+        operation: 'delete',
+        url: '/admin/auto/config_index_column/2076977554350190593' + this.buildParentIdQuery(),
+      });
     }
   }
 }

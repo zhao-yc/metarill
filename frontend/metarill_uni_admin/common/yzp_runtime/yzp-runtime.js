@@ -10,7 +10,7 @@ import { relationArray, relationDisplayText, selectedRelationRows, refreshSelect
 import { spreadsheetDecimalCells, spreadsheetImportBody, spreadsheetJsonNumber, spreadsheetNumericText } from './spreadsheetDecimalImport';
 
 import pageWriteSchema from './page-write-schema.generated.json';
-import { captureOriginalDetailContext, createPageWriteFilter, requestOriginalDetail, resetOriginalDetailRequests, submitOriginalDetailSave } from './pageWritePayload';
+import { captureOriginalDetailContext, confirmOriginalDetailAction, createPageWriteFilter, requestOriginalDetail, resetOriginalDetailRequests, submitOriginalDetailSave } from './pageWritePayload';
 
 const filterPageWriteData = createPageWriteFilter(pageWriteSchema);
 const originalDetailIdentity = () => JSON.stringify([uni.getStorageSync('loginStateId'), uni.getStorageSync('sysParams')]);
@@ -155,6 +155,14 @@ var yzp = {
 	},
 	captureOriginalDetailContext(page) { return captureOriginalDetailContext(page, originalDetailIdentity); },
 	resetOriginalDetailRequests(page) { resetOriginalDetailRequests(page); },
+	confirmOriginalDetailAction(page, options) {
+		return confirmOriginalDetailAction(page, options, {
+			request: value => this.request(value),
+			getIdentity: originalDetailIdentity,
+			showModal: value => uni.showModal(value),
+			hasPagePermission: (pageId, permission) => this.hasPagePermission(pageId, permission)
+		});
+	},
 	saveOriginalDetail(page, options) {
 		return submitOriginalDetailSave(page, options, {
 			request: value => this.request(value),

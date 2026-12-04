@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { mergePageWriteSchemas, writeMergedSchema } from '../scripts/merge-page-write-schemas.mjs';
 
 const source = await readFile(new URL('../common/yzp_runtime/pageWritePayload.js', import.meta.url), 'utf8');
-const { captureOriginalDetailContext, createPageWriteFilter, requestOriginalDetail, resetOriginalDetailRequests, submitOriginalDetailSave } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const { captureOriginalDetailContext, confirmOriginalDetailAction, createPageWriteFilter, requestOriginalDetail, resetOriginalDetailRequests, submitOriginalDetailSave } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const page = { route: '/admin/auto/sample/42', createFields: ['name','notes'], updateFields: ['id','name','notes'] };
 const schema = { schemaVersion: 1, pages: { 42: page } };
 
@@ -68,23 +68,30 @@ test('标准删除只保留自有ID，移除实体、常量展示和系统字段
 
 /** 使用同一写入清单及可控回执，核对端内状态与原保存操作。 */
 function detailFixture({ id = '9007199254740993', isProps = false } = {}) {
- const requests = [], changes = [], errors = [], ticks = [];
- let identity = '会话甲', closed = 0;
+ const requests = [], changes = [], errors = [], ticks = [], dialogs = [];
+ let identity = '会话甲', closed = 0, permission = true;
  const detail = {
   id, parent_id: '9007199254740995', entity: { id, name: '已提交', notes: ['首次'], insertTime: '旧审计' },
+  page_sn: '42', page_is_delete: true, page_is_copy: true,
   is_props: isProps, emitDetailChange: (...args) => changes.push(args), closeDetail: () => closed++,
   refreshSonsData() {}, $nextTick: callback => ticks.push(callback)
  };
  const dependencies = {
   request: value => { requests.push(value); return {} }, filterPageWriteData: createPageWriteFilter(schema),
-  getIdentity: () => identity, showMessage: value => errors.push(value)
+  getIdentity: () => identity, showMessage: value => errors.push(value),
+  showModal: options => dialogs.push(options), hasPagePermission: () => permission
  };
  detail.saveEntity = (successFunction, close) => {
   const operation = detail.id ? 'update' : 'add';
   return submitOriginalDetailSave(detail, { url: page.route + '/' + operation + '?parentId=' + detail.parent_id,
    operation, successFunction, close }, dependencies);
  };
- return { detail, requests, changes, errors, ticks, dependencies, closed: () => closed, changeIdentity: () => { identity = '会话乙'; } };
+ const confirm = (operation, allowReadOnly = false) => {
+  const route = operation === 'delete' ? page.route : page.route + '/copy/' + detail.id;
+  return confirmOriginalDetailAction(detail, { operation, url: route + '?parentId=' + detail.parent_id, allowReadOnly }, dependencies);
+ };
+ return { detail, requests, changes, errors, ticks, dialogs, dependencies, confirm, closed: () => closed,
+  changeIdentity: () => { identity = '会话乙'; }, removePermission: () => { permission = false; } };
 }
 
 test('原详情保存期间只提交一笔，留住后续编辑和服务端只读回显', () => {
@@ -186,4 +193,78 @@ test('离开同一记录或开始保存时，未完成的初始化及旧读取�
  f.requests[1].success({ code: 200, data: { id: f.detail.id, name: '保存完成' } });
  f.requests[1].complete();
  assert.equal(f.detail.entity.name, '保存完成');
+});
+
+test('新确认替代旧提示，原复制只发一次并关闭当前详情', () => {
+ const f = detailFixture({ isProps: true });
+ f.confirm('delete');
+ f.confirm('copy');
+ assert.equal(f.dialogs[0].title, '确定要删除吗？');
+ assert.equal(f.dialogs[0].confirmColor, '#007aff');
+ assert.equal(f.dialogs[1].title, '确定要复制吗？');
+ f.dialogs[0].success({ confirm: true });
+ assert.equal(f.requests.length, 0);
+ f.dialogs[1].success({ confirm: true });
+ f.dialogs[1].success({ confirm: true });
+ assert.equal(f.requests.length, 1);
+ assert.equal(f.requests[0].method, 'POST');
+ assert.equal(f.requests[0].url, page.route + '/copy/9007199254740993?parentId=9007199254740995');
+ assert.equal(Object.hasOwn(f.requests[0], 'data'), false);
+ f.requests[0].success({ code: 200 });
+ f.requests[0].complete();
+ assert.deepEqual(f.changes, [['copy']]);
+ assert.equal(f.closed(), 1);
+});
+
+test('确认后复核权限、记录 ID 和父级，旧弹窗不发出变更请求', () => {
+ const f = detailFixture();
+ f.confirm('delete');
+ f.removePermission();
+ f.dialogs[0].success({ confirm: true });
+ assert.equal(f.dialogs[1].content, '无权执行此操作。');
+ assert.equal(f.requests.length, 0);
+
+ const g = detailFixture();
+ g.confirm('delete');
+ g.detail.entity.id = '9007199254740997';
+ g.dialogs[0].success({ confirm: true });
+ assert.equal(g.requests.length, 0);
+ g.detail.entity.id = g.detail.id;
+ g.confirm('copy');
+ g.detail.parent_id = '9007199254740999';
+ g.dialogs[1].success({ confirm: true });
+ assert.equal(g.requests.length, 0);
+});
+
+test('原页允许只读时复制的独立授权仍有效，删除继续受只读限制', () => {
+ const f = detailFixture();
+ f.detail.readOnlyCondition = true;
+ f.confirm('delete', true);
+ f.confirm('copy');
+ assert.equal(f.dialogs.length, 0);
+ f.confirm('copy', true);
+ f.dialogs[0].success({ confirm: true });
+ assert.equal(f.requests.length, 1);
+ assert.equal(f.requests[0].method, 'POST');
+});
+
+test('原删除使用确认记录的字符串 ID，在途期间隔离其他写入与迟到回执', () => {
+ const f = detailFixture(), reads = [];
+ requestOriginalDetail(f.detail, { success: result => reads.push(result) }, f.dependencies);
+ f.confirm('delete');
+ f.dialogs[0].success({ confirm: true });
+ assert.equal(f.requests[1].method, 'DELETE');
+ assert.equal(f.requests[1].data.id, '9007199254740993');
+ f.detail.saveEntity();
+ f.requests[0].success({ code: 200, data: { id: f.detail.id } });
+ assert.equal(f.requests.length, 2);
+ assert.deepEqual(reads, []);
+ f.changeIdentity();
+ assert.equal(f.requests[1].isCurrent(), false);
+ f.requests[1].success({ code: 200 });
+ f.requests[1].complete();
+ assert.equal(f.closed(), 0);
+ assert.deepEqual(f.changes, []);
+ f.detail.saveEntity();
+ assert.equal(f.requests.length, 3);
 });

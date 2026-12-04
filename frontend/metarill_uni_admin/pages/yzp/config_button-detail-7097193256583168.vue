@@ -229,7 +229,13 @@ export default {
       }
       return String(normalizedValue);
     },
-    receive1774021578269784000(newEntity) {    this.entity = newEntity;},copyEntity: function() {var that = this;uni.showModal({title: '确定要复制吗？',success(modal) {	if (modal.confirm) {		yzp.request({url: '/admin/auto/config_button/7097193256583168/copy/'+that.id + that.buildParentIdQuery(),method: 'POST',			sendSessionId:true,			success: function(res) {				if (res.code == 200) {					that.getOpenerEventChannel().emit('onChange', 'copy');					uni.navigateBack();				} else {					uni.showModal({						showCancel: false,						content: res.msg					})				}			},		})	}}})},showCustomerButtons: function() {var that = this;var actions = [];if (actions.length == 0) {uni.showToast({title: '暂无可用操作', icon: 'none'});return;}uni.showActionSheet({itemList: actions.map(function(item) { return item.name; }),success: function(res) {actions[res.tapIndex].handler();}});},/* 刷新权限快照后递增版本，触发按钮显示重新计算。 */refreshCurrentPermissions: function(done) {var that = this;var finish = function() {that.permissionVersion++;if (typeof done === 'function') { done(); }};yzp.refreshCurrentPermissions(finish, finish);},
+    receive1774021578269784000(newEntity) {    this.entity = newEntity;},copyEntity() {
+      return yzp.confirmOriginalDetailAction(this, {
+        operation: 'copy',
+        allowReadOnly: true,
+        url: '/admin/auto/config_button/7097193256583168/copy/'+this.id + this.buildParentIdQuery(),
+      });
+    },showCustomerButtons: function() {var that = this;var actions = [];if (actions.length == 0) {uni.showToast({title: '暂无可用操作', icon: 'none'});return;}uni.showActionSheet({itemList: actions.map(function(item) { return item.name; }),success: function(res) {actions[res.tapIndex].handler();}});},/* 刷新权限快照后递增版本，触发按钮显示重新计算。 */refreshCurrentPermissions: function(done) {var that = this;var finish = function() {that.permissionVersion++;if (typeof done === 'function') { done(); }};yzp.refreshCurrentPermissions(finish, finish);},
 
 
 
@@ -346,33 +352,11 @@ export default {
         console.log('表单错误信息：', err);
       })
     },
-    deleteEntity: function () {
-      var that = this;
-      uni.showModal({
-        title: '确定要删除吗？',
-        confirmColor: '#007aff',
-        success(modal) {
-          if (modal.confirm) {
-            yzp.request({
-              url: '/admin/auto/config_button/7097193256583168' + that.buildParentIdQuery(),
-              method: 'DELETE',
-              data: that.entity,
-              sendSessionId: true,
-              success: function (res) {
-                if (res.code == 200) {
-                  that.emitDetailChange('delete');
-                  that.closeDetail();
-                } else {
-                  uni.showModal({
-                    showCancel: false,
-                    content: res.msg
-                  })
-                }
-              },
-            })
-          }
-        }
-      })
+    deleteEntity() {
+      return yzp.confirmOriginalDetailAction(this, {
+        operation: 'delete',
+        url: '/admin/auto/config_button/7097193256583168' + this.buildParentIdQuery(),
+      });
     }
   }
 }

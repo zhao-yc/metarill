@@ -56,7 +56,7 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
     utils,
     yzp: { request: options => requests.push(options) },
     uni: {
-      showModal: options => scenario === 'read-order' ? dialogs.push(options) : options.success?.({ confirm: !blocked, cancel: blocked }),
+      showModal: options => ['read-order', 'mutation-confirm'].includes(scenario) ? dialogs.push(options) : options.success?.({ confirm: !blocked, cancel: blocked }),
       navigateBack: () => navigations.push('back'), $emit() {}
     },
     console: { log: (...values) => diagnostics.push(values.map(String).join(' ')) },
@@ -81,21 +81,35 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
     instance.entity.name = '提交值'
   }
   if (scenario === 'read-order') instance.initLists = () => {}
+  if (scenario === 'readonly-copy') instance.readOnlyCondition = true
   if (runtime) {
     const dependencies = {
       request: options => { requests.push(options); return {} },
       filterPageWriteData: runtime.filterPageWriteData,
       getIdentity: () => '当前会话',
-      showMessage: message => context.uni.showModal({ content: message })
+      showMessage: message => context.uni.showModal({ content: message }),
+      showModal: options => context.uni.showModal(options),
+      hasPagePermission: () => true
     }
     context.yzp.resetOriginalDetailRequests = runtime.resetOriginalDetailRequests
     context.yzp.captureOriginalDetailContext = page => runtime.captureOriginalDetailContext(page, dependencies.getIdentity)
     context.yzp.requestOriginalDetail = (page, options) => runtime.requestOriginalDetail(page, options, dependencies)
+    context.yzp.confirmOriginalDetailAction = (page, options) => runtime.confirmOriginalDetailAction(page, options, dependencies)
     context.yzp.saveOriginalDetail = (page, options) => runtime.submitOriginalDetailSave(page, options, dependencies)
   }
   const methods = { detail: 'getEntity', add: 'saveEntity', update: 'saveEntity', delete: 'deleteEntity', copy: 'copyEntity' }
   assert.equal(typeof instance[methods[action]], 'function', '原方法缺失：' + file + ' ' + action)
   instance[methods[action]]()
+  if (scenario === 'mutation-confirm') {
+    assert.equal(requests.length, 0)
+    assert.equal(dialogs.length, 1)
+    instance.id = '9007199254740997'
+    instance.parent_id = '9007199254740999'
+    instance.entity = { id: instance.id, name: '下一条记录' }
+    dialogs[0].success({ confirm: true })
+    assert.equal(requests.length, 0, file + '旧确认不能改变下一条记录')
+    return { requests }
+  }
   if (scenario === 'validation-order') {
     assert.equal(typeof finishValidation, 'function')
     instance.id = '9007199254740997'
@@ -285,6 +299,18 @@ export async function inventoryDetails(frontend) {
     for (const action of ['add', 'delete', ...(hasCopy ? ['copy'] : [])]) {
       await execute(script, parser, utils, file, action, parentId, true, runtime)
       cases.push({ file, platform, action, blocked: true, requestCount: 0 })
+    }
+    for (const action of ['delete', ...(hasCopy ? ['copy'] : [])]) {
+      const result = await execute(script, parser, utils, file, action, parentId, false, runtime, 'mutation-confirm')
+      cases.push({ file, platform, action: action + '-stale-confirm', requestCount: result.requests.length })
+    }
+    if (hasCopy && [
+      'pages/yzp/config_button-detail-1870796062470516738.vue',
+      'pages/yzp/config_button-detail-7097193256583168.vue',
+      'pages/yzp/yz_project-detail-6186303424888832.vue'
+    ].includes(file)) {
+      const result = await execute(script, parser, utils, file, 'copy', parentId, false, runtime, 'readonly-copy')
+      cases.push({ file, platform, action: 'copy-readonly', requestCount: result.requests.length })
     }
     if (file === 'pages/yzp/config_page-detail-1868973685063311361.vue') {
       await execute(script, parser, utils, file, 'update', parentId, false, runtime, 'save-draft')
