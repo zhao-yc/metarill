@@ -14,8 +14,22 @@ internal sealed record ListConfigurationTarget(TableMetadata Table, ColumnMetada
 /// <summary>原下拉配置保存时核对目标字段与附加条件，复杂逻辑路径由生成器按实际发布页校验。</summary>
 internal static class ConfigurationListRules
 {
-    private sealed record Definition(string TableId, string TableName, string PageId, string NameField, string Order,
-        string Where, string FixedWhere);
+    internal sealed record Definition(string TableId, string TableName, string PageId, string NameField, string Order,
+        string Where, string FixedWhere)
+    {
+        /// <summary>表的显式标识优先，其次是目标页所属表，旧关联表名只在没有明确目标时使用。</summary>
+        internal (string Id, string Name) TargetLookup(ColumnMetadata source, string? pageTableId)
+        {
+            if (TableId.Length > 0) return (TableId, "");
+            if (TableName.Length > 0) return ("", TableName);
+            return pageTableId is not null ? (pageTableId, "") : ("", MetadataNames.LegacySingleTargetName(source));
+        }
+
+        /// <summary>查表后仍要核对显式表名及源字段的关联声明。</summary>
+        internal bool MatchesTable(ColumnMetadata source, TableMetadata target) =>
+            (TableName.Length == 0 || TableName == target.TableName) &&
+            (source.LinkConfigTableId.Length == 0 || source.LinkConfigTableId == target.Id);
+    }
 
     /// <summary>解析表级及页面覆盖。仅受信任的模板版本目录无需业务目标表。</summary>
     internal static async Task<ListConfigurationTarget?> ValidateAsync(SqlRowStore store, long project,
@@ -166,7 +180,7 @@ internal static class ConfigurationListRules
             token, deletedColumn, deletedTable, deletedPages);
 
     /// <summary>保存和引用保护共用控件及覆盖的实际合并规则。</summary>
-    private static Definition? ReadDefinition(ColumnMetadata source, string? pageDetail)
+    internal static Definition? ReadDefinition(ColumnMetadata source, string? pageDetail)
     {
         JsonElement original;
         JsonElement overlay;
@@ -220,27 +234,25 @@ internal static class ConfigurationListRules
     private static async Task<TableMetadata> ResolveTargetAsync(SqlRowStore store, long project,
         ColumnMetadata source, Definition definition, CancellationToken token)
     {
-        var (tableId, tableName, pageId, _, _, _, _) = definition;
-        long? pageTable = null;
-        if (pageId.Length > 0)
+        string? pageTableId = null;
+        if (definition.PageId.Length > 0)
         {
             var page = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
             {
-                ["id"] = Id(pageId, "目标页面"), ["yz_project_id"] = project
+                ["id"] = Id(definition.PageId, "目标页面"), ["yz_project_id"] = project
             }, token)).SingleOrDefault();
             if (page is null) throw new BusinessRuleException("下拉列表目标页面不存在或不属于当前项目。");
-            pageTable = SqlRowStore.Id(page, "config_table_id");
+            pageTableId = SqlRowStore.Id(page, "config_table_id").ToString(CultureInfo.InvariantCulture);
         }
 
+        var (tableId, tableName) = definition.TargetLookup(source, pageTableId);
         var filters = new Dictionary<string, object?> { ["yz_project_id"] = project };
         if (tableId.Length > 0) filters["id"] = Id(tableId, "目标数据表");
-        else if (tableName.Length == 0 && pageTable is long id) filters["id"] = id;
         else
         {
-            var targetName = First(tableName, MetadataNames.LegacySingleTargetName(source));
-            if (!MetadataValidation.IsIdentifier(targetName))
+            if (!MetadataValidation.IsIdentifier(tableName))
                 throw new BusinessRuleException("下拉列表配置缺少有效目标数据表。");
-            filters["table_name"] = targetName;
+            filters["table_name"] = tableName;
         }
 
         var targets = await store.ReadForUpdateAsync("config_table", filters, token);
@@ -248,11 +260,9 @@ internal static class ConfigurationListRules
             throw new BusinessRuleException("下拉列表目标数据表不存在、不属于当前项目或无法唯一确定。");
 
         var target = MetadataRepository.DecodeRow<TableMetadata>(targets[0]);
-        var targetId = SqlRowStore.Id(targets[0]);
-        if ((tableName.Length > 0 && tableName != target.TableName) ||
-            (source.LinkConfigTableId.Length > 0 && source.LinkConfigTableId != target.Id))
+        if (!definition.MatchesTable(source, target))
             throw new BusinessRuleException("下拉列表目标数据表与关联声明不一致。");
-        if (pageTable is not null && pageTable != targetId)
+        if (pageTableId is not null && pageTableId != target.Id)
             throw new BusinessRuleException("下拉列表目标页面不属于已声明的目标数据表。");
 
         return target;

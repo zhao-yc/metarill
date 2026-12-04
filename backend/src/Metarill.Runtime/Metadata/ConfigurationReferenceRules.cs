@@ -80,14 +80,6 @@ internal static class ConfigurationReferenceRules
         // 页面只能解析到快照内真实所属表，既有失效标识不能被同名表替代。
         TableMetadata? PageTable(string pageId) => pages.TryGetValue(pageId, out var page)
             ? tables.GetValueOrDefault(page.ConfigTableId) : null;
-        // 旧List省略控件映射时仍承认已声明的关联页、joinTable及原列名前缀。
-        TableMetadata? ListReference(ColumnMetadata source, string id, string name, string pageId)
-        {
-            if (!string.IsNullOrWhiteSpace(id) || !string.IsNullOrWhiteSpace(name)) return Table(id, name);
-            if (!string.IsNullOrWhiteSpace(pageId))
-                return PageTable(pageId);
-            return Table(null, MetadataNames.LegacySingleTargetName(source));
-        }
         // 普通复选的表级和页级绑定都必须指向同一张活动业务表。
         TableMetadata? CheckboxTarget(ColumnMetadata source, DatabaseCheckboxDefinition definition)
         {
@@ -105,6 +97,19 @@ internal static class ConfigurationReferenceRules
             try
             {
                 var overrideText = field is null ? "" : Extra(field, "controlDetail");
+                if (source.ControlKind == "List")
+                {
+                    if (ConfigurationListRules.ReadDefinition(source, overrideText) is not { } definition) return;
+                    var pageTable = PageTable(definition.PageId);
+                    if (definition.PageId.Length > 0 && pageTable is null) return;
+                    var (tableId, tableName) = definition.TargetLookup(source, pageTable?.Id);
+                    var referenced = Table(tableId, tableName);
+                    if (referenced is null || !definition.MatchesTable(source, referenced) ||
+                        pageTable is not null && pageTable.Id != referenced.Id) return;
+                    Add(source, field, referenced, "nameField", definition.NameField);
+                    Add(source, field, referenced, "idField", "id");
+                    return;
+                }
                 if (source.ControlKind is "SelectPage" or "MultiSelectPage")
                 {
                     var linkedPage = Extra(source, "linkConfigPageId");
@@ -129,27 +134,13 @@ internal static class ConfigurationReferenceRules
                     Add(source, field, referenced, "idField", "id");
                     return;
                 }
-                var original = source.ControlKind == "CascadeTree" && !string.IsNullOrWhiteSpace(overrideText) ? new JsonObject() : Definition(source.ControlDetail);
-                var detail = string.IsNullOrWhiteSpace(overrideText) ? original : Definition(overrideText);
-                string Mapped(string name, string fallback = "")
-                {
-                    var value = Value(detail, name); if (string.IsNullOrWhiteSpace(value)) value = Value(original, name); return string.IsNullOrWhiteSpace(value) ? fallback : value;
-                }
-                if (source.ControlKind == "List")
-                {
-                    var referenced = ListReference(source, Mapped("tableId", source.LinkConfigTableId), Mapped("table"),
-                        Mapped("pageId", Extra(source, "linkConfigPageId")));
-                    Add(source, field, referenced, "nameField", Mapped("nameField", "name")); Add(source, field, referenced, "idField", "id");
-                }
-                else
-                {
-                    var mode = detail.ContainsKey("sourceMode") ? Value(detail, "sourceMode") : "crossTable";
-                    if (mode is not ("selfTree" or "crossTable")) mode = detail["selfTree"] is JsonObject selectedTree && !string.IsNullOrWhiteSpace(Value(selectedTree, "table")) && (detail["levels"] is not JsonArray selectedLevels || selectedLevels.Count == 0) ? "selfTree" : "crossTable";
-                    if (mode == "selfTree" && detail["selfTree"] is JsonObject tree)
-                        Tree(source, field, tree, "selfTree.");
-                    else if (mode == "crossTable" && detail["levels"] is JsonArray levels)
-                        for (var index = 0; index < levels.Count; index++) if (levels[index] is JsonObject level) Tree(source, field, level, "levels[" + index + "].");
-                }
+                var detail = Definition(string.IsNullOrWhiteSpace(overrideText) ? source.ControlDetail : overrideText);
+                var mode = detail.ContainsKey("sourceMode") ? Value(detail, "sourceMode") : "crossTable";
+                if (mode is not ("selfTree" or "crossTable")) mode = detail["selfTree"] is JsonObject selectedTree && !string.IsNullOrWhiteSpace(Value(selectedTree, "table")) && (detail["levels"] is not JsonArray selectedLevels || selectedLevels.Count == 0) ? "selfTree" : "crossTable";
+                if (mode == "selfTree" && detail["selfTree"] is JsonObject tree)
+                    Tree(source, field, tree, "selfTree.");
+                else if (mode == "crossTable" && detail["levels"] is JsonArray levels)
+                    for (var index = 0; index < levels.Count; index++) if (levels[index] is JsonObject level) Tree(source, field, level, "levels[" + index + "].");
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or ArgumentException or NotSupportedException)
             { coverage.Add("未能解析" + (field is null ? "字段 " + source.Id : "页面字段 " + field.Id) + " 的控件明细，需打开原配置核对。"); }

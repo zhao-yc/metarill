@@ -36,6 +36,48 @@ public sealed class ConfigurationReferenceRulesTests
         Assert.Throws<UnauthorizedAccessException>(() => ConfigurationReferenceRules.Build(catalog, "999"));
     }
 
+    /// <summary>明确的下拉表名、表标识和页面都应指向同一活动表。</summary>
+    [Theory]
+    [InlineData("""{"tableId":"1","pageId":"200","nameField":"title"}""")]
+    [InlineData("""{"tableId":"1","pageId":"999","nameField":"title"}""")]
+    [InlineData("""{"tableId":"1","table":"source_table","nameField":"title"}""")]
+    public void List_references_require_consistent_table_and_page_declarations(string detail)
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = "List";
+        source.ControlDetail = detail;
+
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
+
+        source.ControlDetail = """{"tableId":"1","table":"target_table","pageId":"100","nameField":"title"}""";
+        var field = catalog.ConfigPageColumns.Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"200"}""");
+        Assert.Equal("column", Assert.Single(ConfigurationReferenceRules.Build(catalog, "11").Controls).SourceType);
+    }
+
+    /// <summary>页面显式清空与缺省覆盖不同，清空后按实际保留的原绑定定位。</summary>
+    [Theory]
+    [InlineData("""{"pageId":null}""")]
+    [InlineData("""{"pageId":""}""")]
+    public void List_references_apply_explicit_page_clear_before_legacy_target(string overlay)
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = "List";
+        source.ControlDetail = """{"pageId":"999","nameField":"title"}""";
+        source.Extra["joinTable"] = JsonSerializer.SerializeToElement("target_table");
+        var field = catalog.ConfigPageColumns.Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("{}");
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
+
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(overlay);
+        Assert.Equal("31", Assert.Single(ConfigurationReferenceRules.Build(catalog, "11").Controls).PageColumnId);
+
+        source.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("200");
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
+    }
+
     /// <summary>选择候选使用旧关联页时，同一有效名称也必须出现在引用查询中。</summary>
     [Theory]
     [InlineData("SelectPage")]
