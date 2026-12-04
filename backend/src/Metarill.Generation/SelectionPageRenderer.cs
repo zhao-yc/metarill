@@ -22,8 +22,9 @@ internal static class SelectionPageRenderer
         if (!table.IsGlobal && !table.Columns.Any(column => column.Source.ColumnName == "yz_project_id")) throw new InvalidOperationException("多选页目标未声明项目归属或明确全局范围。");
         var globalParent=MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null;
         var hasLogicalParent=NonRedundantCrossParentCompilation.Enabled(model,table,page);
-        var combinedParent=globalParent&&hasLogicalParent;
-        var snapshot=globalParent||CascadeTreeQueryCompilation.Snapshot(model,table,page);
+        var redundantListParent=SharedRedundantParentCompilation.HasListParentScope(model,table,page);
+        var combinedParent=globalParent&&hasLogicalParent||redundantListParent;
+        var snapshot=globalParent||redundantListParent||CascadeTreeQueryCompilation.Snapshot(model,table,page);
         var result = new StringBuilder()
             .AppendLine("    /// <summary>多选页各读取入口共享真实父记录校验，读取不申请记录写锁。</summary>")
             .AppendLine($"    private async Task ValidateSelectionParents{suffix}Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken)")

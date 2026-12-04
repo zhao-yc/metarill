@@ -378,6 +378,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         if(projectSelectionParent is not null)
             result.AppendLine("        ValidateActor(actor);")
                 .AppendLine("        if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var selectionParentKey)||selectionParentKey<=0||parentId!=selectionParentKey.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前单选页要求规范正整数parentId。\");");
+        result.Append(SharedRedundantParentCompilation.RequireListParent(model,table,page,locking));
         var checkedGlobalParent=false;
         var number = 0;
         foreach (var (column, source) in page.Scopes.Where(scope => scope.Source == "parent"))
@@ -476,7 +477,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
         GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||
         GlobalCachedParentCompilation.HasFixedReadParent(model,table,page)||
-        SharedGlobalParentCompilation.HasPhysicalControlConditions(model,table,page);
+        SharedGlobalParentCompilation.HasPhysicalControlConditions(model,table,page)||
+        SharedRedundantParentCompilation.HasListParentScope(model,table,page);
 
     /// <summary>冗余页先验证真实父记录，选择页复用自己的已选范围入口。</summary>
     internal static string RedundantReadParentCheck(PageModel page,bool physicalParent,string key)
@@ -658,7 +660,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var mergeParent=GlobalCachedParentCompilation.ForAppendRecheck(model,table,page);
         var checkedParent=MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null||
             GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||
-            SharedGlobalParentCompilation.HasPhysicalControlConditions(model,table,page);
+            SharedGlobalParentCompilation.HasPhysicalControlConditions(model,table,page)||
+            SharedRedundantParentCompilation.HasListParentScope(model,table,page);
         var batchInsert=mergeParent is not null&&GlobalCachedParentCompilation.CanBatchAppendInsert(model,table,page);
         var deferParent=batchInsert&&GlobalCachedParentCompilation.CanDeferAppendCandidate(model,table,page);
         if (page.Source.IsNew == 1 || ImportRenderer.IsStandard(page))
@@ -1183,6 +1186,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             var owner=model.Tables.Single(table=>table.Source.Id==page.Source.ConfigTableId);
             if(sourceContext)
             {
+                result.Append(SharedRedundantParentCompilation.RequireListParent(model,owner,page,current?"locking":"false",parent));
                 var paths=page.Scopes.Where(scope=>scope.Source=="parent")
                     .Select(scope=>NonRedundantCrossParentCompilation.Find(model,owner,page,scope.Column))
                     .Where(path=>path is {} bound&&bound.Read.Levels[bound.Index].Target.Source.Id==parent.Source.Id)

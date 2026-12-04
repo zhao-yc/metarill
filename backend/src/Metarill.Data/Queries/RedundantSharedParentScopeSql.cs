@@ -116,14 +116,18 @@ public static class RedundantSharedParentScopeSql
                 }
                 if(level.SoftDelete)correlated.Add(Field(index,"delete_no")+" IS NULL");
                 if(level.RecursiveCandidate is { } recursive)
-                {
                     correlated.Add(RecursiveScope(provider,recursive,Field(index,"id"),actor,project,key,locking,parameters));
-                    continue;
+                else if(level.Condition is { } condition)
+                    AddCondition(condition.BindAccount(actor),key+"_scope");
+                if(level.ListScope is { } list)
+                    AddCondition(list.BindAccount(actor),key+"_list");
+
+                void AddCondition(FixedConditionSqlPlan condition,string prefix)
+                {
+                    var clause=condition.RenderConstants(provider,prefix,column=>Field(index,column));
+                    correlated.Add(clause.Sql);
+                    foreach(var parameter in clause.Parameters)parameters.Add(parameter.Key,parameter.Value);
                 }
-                if(level.Condition is not { } condition)continue;
-                var clause=condition.BindAccount(actor).RenderConstants(provider,key+"_scope",column=>Field(index,column));
-                correlated.Add(clause.Sql);
-                foreach(var parameter in clause.Parameters)parameters.Add(parameter.Key,parameter.Value);
             }
             var sql=from.Append(" WHERE ").AppendJoin(" AND ",correlated).ToString();
             predicates.Add("EXISTS ("+(locking?provider.BuildSelectForUpdate(sql):sql)+")");

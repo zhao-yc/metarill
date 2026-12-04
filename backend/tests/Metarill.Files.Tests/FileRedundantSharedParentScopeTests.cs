@@ -47,6 +47,40 @@ public sealed class FileRedundantSharedParentScopeTests
         Assert.Contains(scope.Crosses, path => path.StorageNames.SequenceEqual([foreign.ColumnName]));
     }
 
+    /// <summary>原下拉的固定条件只约束实际物理下拉父字段，共用字典的级联父仍保留原页条件。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Redundant_list_control_conditions_are_kept_on_the_physical_parent(bool account)
+    {
+        var catalog = Catalog("int64", "int64");
+        ApplyGlobal(catalog, "2", noProject: true);
+        var foreign = catalog.ConfigColumns.Single(column => column.Id == "18");
+        foreign.ControlDetail = account
+            ? """{"tableId":"2","nameField":"name","whereSql":"name<>'隐藏' AND id=@current_store_id"}"""
+            : """{"tableId":"2","nameField":"name","whereSql":"name<>'隐藏'"}""";
+
+        var context = new FileMetadataContext([catalog]);
+        var frozen = Assert.Single(context.Catalogs);
+        var plans = RedundantSharedParents.Compile(frozen, "1", "105");
+        var physical = Assert.Single(plans[foreign.Id].Levels);
+        Assert.True(physical.RequiresCurrentScope);
+        var scope = Assert.IsType<RedundantListParentScope>(physical.ListScope);
+        var actor = new Metarill.Core.Security.RuntimeActor(12,"测试",false,"1","9");
+        Assert.Empty(scope.BindAccount(actor with {StoreId=9007199254740993L}).Variables);
+        Assert.False(Assert.Single(plans.Values, path => path.ColumnId != foreign.Id).Levels.Single().RequiresCurrentScope);
+        var compiled = context.PageScope(frozen, frozen.ConfigPages.Single(page => page.Id == "105"));
+        Assert.Equal(2, compiled.Crosses.Count);
+        if(account)
+        {
+            var fileParent=Assert.Single(compiled.Crosses,path=>path.StorageNames.SequenceEqual([foreign.ColumnName]));
+            using var session=new DatabaseSession(new(){ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"});
+            var record=new Dictionary<string,object?>{{foreign.ColumnName,9007199254740993L}};
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>fileParent.PathKeysAsync(
+                new SqlRowStore(session,frozen),record,actor,false,default));
+        }
+    }
+
     /// <summary>共用分支的全局中层同时保留发布页身份与真实文本项目列。</summary>
     [Fact]
     public void Shared_redundant_file_parent_preserves_the_global_dictionary_project()

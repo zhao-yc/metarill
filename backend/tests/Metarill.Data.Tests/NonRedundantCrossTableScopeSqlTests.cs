@@ -81,6 +81,34 @@ public sealed class NonRedundantCrossTableScopeSqlTests
         Assert.DoesNotContain("'001'",sql);
     }
 
+    /// <summary>冗余下拉父键的固定条件和真实门店参数与级联字典页条件共同进入当前读。</summary>
+    [Fact]
+    public void Redundant_list_parent_binds_control_condition_to_the_same_physical_row()
+    {
+        using var session=Session();
+        var page=FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile("enabled=1",["enabled"]),
+            new Dictionary<string,string>{{"enabled","int32"}});
+        var level=new RedundantSharedParentLevel("root","country","2","country","201","22",null,null,true,"enabled=1",page)
+        {
+            ListScope=new("name<>'隐藏' AND store_id=@current_store_id",new Dictionary<string,string>{{"name","string"},{"store_id","int64"}})
+        };
+        var plan=new RedundantSharedParentPlan("15","owner_country_id","int64","24",[level]);
+        var actor=new Metarill.Core.Security.RuntimeActor(2,"测试",false,"12","3"){StoreId=9007199254740993L};
+        FixedConditionSqlPlan.Clause Render(Metarill.Core.Security.RuntimeActor identity,bool locking)=>
+            RedundantSharedParentScopeSql.Render(session.Provider,[plan],identity,"list_parent",column=>"`a`.`"+column+"`",locking);
+
+        var clause=Render(actor,true);
+        Assert.Contains("BINARY CAST(rp0.`id` AS CHAR)=BINARY CAST(`a`.`owner_country_id` AS CHAR)",clause.Sql);
+        Assert.Contains("rp0.`enabled`=@list_parent_0_0_scope_",clause.Sql);
+        Assert.Contains("rp0.`name`<>@list_parent_0_0_list_",clause.Sql);
+        Assert.Contains("rp0.`store_id`=@list_parent_0_0_list_",clause.Sql);
+        Assert.Contains("FOR UPDATE",clause.Sql);
+        Assert.Contains(9007199254740993L,clause.Parameters.Values);
+        Assert.Contains("隐藏",clause.Parameters.Values);
+        Assert.DoesNotContain("FOR UPDATE",Render(actor,false).Sql);
+        Assert.Throws<UnauthorizedAccessException>(()=>Render(actor with {StoreId=null},false));
+    }
+
     /// <summary>R1 使用物理父字段限制来源行，再按精确键验证当前文本节点及其整数祖先。</summary>
     [Theory][InlineData(false)][InlineData(true)]
     public void Redundant_text_parent_validates_physical_key_and_target_visibility(bool account)

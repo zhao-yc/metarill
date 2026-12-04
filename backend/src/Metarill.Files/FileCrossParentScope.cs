@@ -10,7 +10,7 @@ namespace Metarill.Runtime.Files;
 internal sealed class FileCrossParentScope
 {
     private sealed record Target(string Table,string PageId,string NameId,string? ProjectType,bool SoftDelete,string? Parent,FixedConditionSqlPlan? Condition,
-        NonRedundantReadPlan? LogicalPlan=null,string KeyColumn="id",bool TextKey=false);
+        NonRedundantReadPlan? LogicalPlan=null,string KeyColumn="id",bool TextKey=false,RedundantListParentScope? ListScope=null);
     private readonly CrossTableSparseSelection? selection;
     private readonly FileSharedCrossParentScope? shared;
     private readonly RedundantSharedParentPlan? redundant;
@@ -50,7 +50,7 @@ internal sealed class FileCrossParentScope
         SourceId="r1:"+plan.ColumnId;
         Level=plan.Levels.Count-1;
         targets=plan.Levels.Select(level=>new Target(level.TableName,level.PageId,level.NameId,level.ProjectType,
-            level.SoftDelete,level.Parent,level.Condition,level.RecursiveCandidate,level.KeyColumn,level.TextKey)).ToArray();
+            level.SoftDelete,level.Parent,level.Condition,level.RecursiveCandidate,level.KeyColumn,level.TextKey,level.ListScope)).ToArray();
     }
     /// <summary>只有普通R0固定跨表的ID位可取得逻辑父证明，selfTree及普通外键继续原边界。</summary>
     internal static FileCrossParentScope? Compile(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata column)
@@ -136,6 +136,7 @@ internal sealed class FileCrossParentScope
         var project=FileReferenceScope.PositiveId(actor.ProjectId);
         var logical=targets.Take(selected.Level+1).Select(target=>target.LogicalPlan?.BindAccount(actor)).ToArray();
         var conditions=targets.Take(selected.Level+1).Select(target=>target.Condition?.BindAccount(actor)).ToArray();
+        var listConditions=redundant is null?[]:targets.Select(target=>target.ListScope?.BindAccount(actor)).ToArray();
         var session=store.Session;var transaction=session.CurrentTransaction;
         if(locking&&transaction is null)throw new InvalidOperationException("文件逻辑父锁必须加入原事务。");
         if(transaction is null&&logical.Any(plan=>plan is not null))
@@ -145,6 +146,7 @@ internal sealed class FileCrossParentScope
         for(var index=selected.Level;index>=0;index--)
         {
             var target=targets[index];string? parent;
+            var listCondition=redundant is null?null:listConditions[index];
             if(logical[index] is{} plan)
             {
                 var reader=new NonRedundantReader(session);
@@ -156,8 +158,15 @@ internal sealed class FileCrossParentScope
                 if(rows.Count!=1||KeyText(rows[0][target.KeyColumn],target.TextKey)!=current)
                     throw new UnauthorizedAccessException("文件跨表目标缺失、已删除或不在固定范围。");
                 parent=target.Parent is null?null:Convert.ToString(rows[0][target.Parent],CultureInfo.InvariantCulture);
+                if(listCondition is not null)
+                    await ReadPhysicalNode(target,listCondition,current,project,session,connection,locking,token);
             }
-            else parent=await ReadPhysicalNode(target,conditions[index],current,project,session,connection,locking,token);
+            else
+            {
+                var condition=conditions[index];
+                if(listCondition is not null)condition=condition?.And(listCondition)??listCondition;
+                parent=await ReadPhysicalNode(target,condition,current,project,session,connection,locking,token);
+            }
             result[index]=current;
             if(index>0)current=KeyText(parent,targets[index-1].TextKey);
         }

@@ -8,6 +8,15 @@ using Metarill.Core.Security;
 using Metarill.Data.Relations;
 namespace Metarill.Data.Queries;
 
+/// <summary>物理下拉父级的固定条件及认证账号绑定，可按同一类型重新生成。</summary>
+public sealed record RedundantListParentScope(string Definition,IReadOnlyDictionary<string,string> Types)
+{
+    internal FixedConditionSqlPlan Sql { get; } = FixedConditionSqlPlan.Compile(
+        FixedConditionPlan.Compile(Definition,Types.Keys),Types);
+    /// <summary>文件和业务查询都从真实账号绑定已发布变量。</summary>
+    public FixedConditionSqlPlan BindAccount(RuntimeActor actor) => Sql.BindAccount(actor);
+}
+
 /// <summary>发布时冻结的R1父路径，只保存标量及固定条件，不保留外部可变元数据。</summary>
 public sealed record RedundantSharedParentLevel(string Key,string Prefix,string TableId,string TableName,string PageId,string NameId,string? Parent,string? ProjectType,bool SoftDelete,string ConditionDefinition,FixedConditionSqlPlan? Condition)
 {
@@ -24,9 +33,12 @@ public sealed record RedundantSharedParentLevel(string Key,string Prefix,string 
     /// <summary>逻辑条件使用已发布非冗余读计划，物理父列仍来自当前来源记录。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public NonRedundantReadPlan? RecursiveCandidate{get;init;}
-    /// <summary>账号等值、递归条件和文本业务键均需在实际业务读取中复核父记录。</summary>
+    /// <summary>仅附加到实际物理下拉绑定的终点，级联自己同一层的条件独立。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool RequiresCurrentScope=>TextKey||Condition?.Variables.Count>0||RecursiveCandidate is not null;
+    public RedundantListParentScope? ListScope{get;init;}
+    /// <summary>动态页面范围、文本业务键和物理下拉条件均需在实际读取中复核。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool RequiresCurrentScope=>TextKey||Condition?.Variables.Count>0||RecursiveCandidate is not null||ListScope is not null;
 }
 /// <summary>来源实际物理父键及其唯一已证明目标角色。</summary>
 public sealed record RedundantSharedParentPlan(string ColumnId,string ColumnName,string LogicalType,string ControlId,IReadOnlyList<RedundantSharedParentLevel> Levels);
@@ -73,11 +85,34 @@ public static class RedundantSharedParents
                 var overlay=catalog.ConfigPageColumns.SingleOrDefault(f=>f.ConfigPageId==pageId&&f.ConfigColumnId==column.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
                 if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.ControlDetail)))throw Unsupported();
                 var single=GlobalSingleRelationTarget.RequireCached(catalog,table,column,target);
-                matches=groups.SelectMany(g=>g).SelectMany(b=>b.Levels.Select((level,index)=>(b,level,index))).Where(x=>x.level.TableId==target.Id&&x.level.PageId==single.Page.Id&&x.level.NameId==single.Name.Id&&x.level.AlternateKey is null).Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.b.Control.Id,Array.AsReadOnly(x.b.Levels.Take(x.index+1).ToArray()))).ToArray();
+                var listScope=ListParentScope(catalog,table,page,column,target);
+                matches=groups.SelectMany(g=>g).SelectMany(b=>b.Levels.Select((level,index)=>(b,level,index)))
+                    .Where(x=>x.level.TableId==target.Id&&x.level.PageId==single.Page.Id&&x.level.NameId==single.Name.Id&&x.level.AlternateKey is null)
+                    .Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.b.Control.Id,
+                        Array.AsReadOnly(x.b.Levels.Take(x.index).Append(x.level with {ListScope=listScope}).ToArray()))).ToArray();
             }
             var unique=matches.DistinctBy(Identity,StringComparer.Ordinal).ToArray();if(unique.Length!=1)throw Unsupported();result.Add(column.Id,unique[0]);
         }
         return new ReadOnlyDictionary<string,RedundantSharedParentPlan>(result);
+    }
+
+    /// <summary>独立父级预检只复核可直接从实际父记录取得的固定条件及账号条件。</summary>
+    private static RedundantListParentScope? ListParentScope(MetadataCatalog catalog,TableMetadata table,PageMetadata page,
+        ColumnMetadata foreign,TableMetadata target)
+    {
+        var syntax=ProjectScopedSingleRelationTarget.ControlScope(catalog,table,foreign,target,page);
+        if(syntax.Terms.Count==0)return null;
+        var storage=MetadataStoragePolicy.ForTable(catalog,target);
+        var types=storage.PhysicalColumns.Where(column=>GlobalPhysicalRelationValue.IsScalar(storage,target,column))
+            .ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.Ordinal);
+        var terms=syntax.Terms.Where(term=>types.ContainsKey(term.Field)&&term.Values.All(value=>
+            value.Kind!=FixedConditionValueKind.Variable||term is {Comparison:FixedConditionComparison.Equal,Values:[_]}&&
+            term.Field!="yz_project_id"&&types[term.Field] is "string" or "int32" or "int64"&&
+            AccountConditionVariables.IsPageField(value.Text,term.Field))).ToArray();
+        if(terms.Length==0)return null;
+        var definition=string.Join(" AND ",terms.Select(term=>term.ToDefinition()));
+        return new(definition,new ReadOnlyDictionary<string,string>(terms.Select(term=>term.Field).Distinct(StringComparer.Ordinal)
+            .ToDictionary(field=>field,field=>types[field],StringComparer.Ordinal)));
     }
 
     /// <summary>按实际跨表发布层编译名称副本及其递归字典依赖，供配置保存核对旧计划。</summary>

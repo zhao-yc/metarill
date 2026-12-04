@@ -36,19 +36,32 @@ public sealed class SharedRedundantParentGenerationTests
     [InlineData(false, false, false)]
     [InlineData(true, false, true)]
     [InlineData(true, true, false)]
-    public async Task Shared_redundant_parent_keeps_legacy_list_page_in_full_package(bool global, bool pageInControl, bool noProject)
+    [InlineData(true, false, true, true)]
+    [InlineData(true, true, false, true)]
+    [InlineData(true, true, false, true, true)]
+    public async Task Shared_redundant_parent_keeps_legacy_list_page_in_full_package(bool global, bool pageInControl, bool noProject,
+        bool controlCondition = false, bool selectionPage = false)
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, global ? 1 : 0, noProject, files: true);
         var foreign = catalog.ConfigColumns.Single(column => column.Id == "91");
         foreign.LinkConfigTableId = "";
         foreign.ControlDetail = pageInControl ? """{"pageId":"301","nameField":"name"}""" : """{"nameField":"name"}""";
         if (pageInControl) foreign.Extra.Remove("linkConfigPageId");
+        if (controlCondition)
+        {
+            var detail = System.Text.Json.Nodes.JsonNode.Parse(foreign.ControlDetail)!.AsObject();
+            detail["whereSql"] = "name<>'隐藏'";
+            foreign.ControlDetail = detail.ToJsonString();
+        }
         var parentPage = catalog.ConfigPages.Single(page => page.Id == "301");
         parentPage.IsSave = 1;
-        catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new
-        {
-            id = "9011", parentConfigPageId = parentPage.Id, childConfigPageId = "206", yzProjectId = catalog.YzProjectId
-        }));
+        if(selectionPage)
+            catalog.ConfigPages.Single(page=>page.Id=="206").Extra["type"]=JsonSerializer.SerializeToElement(2);
+        else
+            catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new
+            {
+                id = "9011", parentConfigPageId = parentPage.Id, childConfigPageId = "206", yzProjectId = catalog.YzProjectId
+            }));
 
         const string ns = "Example.SharedR1LegacyParent";
         var model = GenerationModel.Create(catalog, ns);
@@ -73,11 +86,28 @@ public sealed class SharedRedundantParentGenerationTests
                 var level = Assert.Single(physical.Levels);
                 Assert.Equal("301", level.PageId);
                 Assert.Equal("status=1", level.ConditionDefinition);
+                Assert.Equal(controlCondition, level.RequiresCurrentScope);
             }
             else Assert.Single(parents);
-            var detail = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/shared_parent_country-detail-301.vue"));
-            Assert.Contains("shared_parent_source-list-206.vue", detail);
-            Assert.Contains(":parent_id='id'", detail);
+            if (controlCondition)
+            {
+                var service = await File.ReadAllTextAsync(Path.Combine(output, "backend/generated/Services/SharedParentSourceService.g.cs"));
+                Assert.Contains("ListScope=new(", service);
+                Assert.Contains("Apply(query,session,AccountParentScope206,actor", service);
+                Assert.Contains("await global::Metarill.Data.Queries.RedundantSharedParentScopeSql.RequireParentAsync(session,", service);
+                Assert.Contains("AccountParentScope206.Where(path=>path.Levels[^1].ListScope is not null)", service);
+                if(selectionPage)
+                    Assert.Contains("await ValidateSelectionParents206Async(request.ParentId, actor, cancellationToken)", service);
+                else
+                    Assert.Contains("await ValidateParents206Async(request.ParentId, actor, cancellationToken, locking:false)", service);
+                Assert.Contains("await ValidateParents206Async(parentId,actor,cancellationToken,locking:false)", service);
+            }
+            if(!selectionPage)
+            {
+                var detail = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/shared_parent_country-detail-301.vue"));
+                Assert.Contains("shared_parent_source-list-206.vue", detail);
+                Assert.Contains(":parent_id='id'", detail);
+            }
             foreach (var operation in new[] { "restore", "build" }) await NonRedundantApplicationFixture.BuildAsync(output, operation);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }

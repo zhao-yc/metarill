@@ -120,12 +120,13 @@ internal static class SharedRedundantParentCompilation
     }
     /// <summary>公共元数据计划与生成器完整读取角色逐层一致，不能单独借用某个有效同伴。</summary>
     private static bool Matches(RedundantSharedParentPlan plan,SharedRedundantParentPath path)=>plan.Levels.Count==path.Index+1&&plan.Levels.Select((level,index)=>level.TableId==path.Read.Levels[index].Target.Source.Id&&level.PageId==path.Read.Levels[index].Page.Source.Id&&level.NameId==path.Read.Levels[index].Name.Source.Id&&level.Parent==path.Read.Levels[index].Parent?.Source.ColumnName&&level.KeyColumn==path.Read.Levels[index].KeyColumn&&level.TextKey==path.Read.Levels[index].TextKey).All(value=>value);
-    /// <summary>账号、递归或文本业务键父链需要相关范围，普通整数父页沿用原查询。</summary>
+    /// <summary>账号、递归、文本业务键和物理下拉条件均进入当前父范围。</summary>
     internal static IReadOnlyList<RedundantSharedParentPlan> AccountPlans(GenerationModel model,TableModel table,PageModel page)
     {
         if(table.Source.IsRongyu!=1||!page.Scopes.Any(scope=>scope.Source=="parent")||
             !Enabled(model,table,page)||
             !CrossTableReadCompilation.ForService(model,table,page).Any(read=>read.HasTextKeys)&&
+            !page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.ControlKind=="List")&&
             !model.Tables.SelectMany(candidate=>candidate.Pages).Any(candidate=>
                 FixedPageConditionCompilation.HasAccountVariables(candidate)||FixedPageConditionCompilation.HasLogicalFields(candidate)))return [];
         return ParentPlans.GetValue(model,_=>new()).GetOrAdd((table.Source.Id,page.Source.Id),_=>CompileParents(model,table,page))
@@ -134,6 +135,10 @@ internal static class SharedRedundantParentCompilation
     }
 
     internal static bool HasAccountPath(GenerationModel model,TableModel table,PageModel page)=>AccountPlans(model,table,page).Count>0;
+
+    /// <summary>按记录入口可用的实际物理下拉范围决定是否先检查父记录。</summary>
+    internal static bool HasListParentScope(GenerationModel model,TableModel table,PageModel page)=>
+        AccountPlans(model,table,page).Any(path=>path.Levels[^1].ListScope is not null);
 
     /// <summary>固定源码只携带物理路径和类型化原条件，运行时不重新解释页面元数据。</summary>
     internal static string AccountDeclaration(GenerationModel model,TableModel table,PageModel page,string name)
@@ -148,6 +153,8 @@ internal static class SharedRedundantParentCompilation
             var members=new List<string>();
             if(level.AlternateKey is not null)members.Add("AlternateKey="+Literal(level.AlternateKey));
             if(level.TextKey)members.Add("TextKey=true");
+            if(level.ListScope is { } list)
+                members.Add($"ListScope=new({Literal(list.Definition)},new Dictionary<string,string>{{{string.Join(",",list.Types.Select(pair=>$"[{Literal(pair.Key)}]={Literal(pair.Value)}"))}}})");
             if(level.RecursiveCandidate is not null)
             {
                 var outputs=string.Join(",",new[]{"id",level.Parent,level.AlternateKey}.OfType<string>().Distinct(StringComparer.Ordinal).Select(Literal));
@@ -160,6 +167,24 @@ internal static class SharedRedundantParentCompilation
     /// <summary>在查询中验证真实物理父键和目标账号范围；当前写入查询明确取锁。</summary>
     internal static string ApplyAccountScope(GenerationModel model,TableModel table,PageModel page,string plan,string prefix,string locking)=>
         HasAccountPath(model,table,page)?$"        query=global::Metarill.Data.Queries.RedundantSharedParentScopeSql.Apply(query,session,{plan},actor,{Literal(prefix)},{locking});\n":"";
+
+    /// <summary>父参数入口复用同一固定 SQL，候选按实际来源父表缩小计划范围。</summary>
+    internal static string RequireListParent(GenerationModel model,TableModel table,PageModel page,string locking,TableModel? target=null)
+    {
+        if(!AccountPlans(model,table,page).Any(path=>path.Levels[^1].ListScope is not null&&
+            (target is null||path.Levels[^1].TableId==target.Source.Id)))return "";
+        var filter=target is null?"":$"&&path.Levels[^1].TableId=={Literal(target.Source.Id)}";
+        return $$"""
+            {
+                if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var listParentKey)||
+                    listParentKey<=0||parentId!=listParentKey.ToString(CultureInfo.InvariantCulture))
+                    throw new ArgumentException("当前下拉父级要求规范正整数parentId。");
+                await global::Metarill.Data.Queries.RedundantSharedParentScopeSql.RequireParentAsync(session,
+                    AccountParentScope{{page.Source.Id}}.Where(path=>path.Levels[^1].ListScope is not null{{filter}}).ToArray(),
+                    listParentKey,actor,{{locking}},cancellationToken);
+            }
+        """+"\n";
+    }
 
     private static string Literal(string? value)=>JsonSerializer.Serialize(value);
 
