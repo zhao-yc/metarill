@@ -36,6 +36,86 @@ public sealed class ConfigurationReferenceRulesTests
         Assert.Throws<UnauthorizedAccessException>(() => ConfigurationReferenceRules.Build(catalog, "999"));
     }
 
+    /// <summary>选择候选使用旧关联页时，同一有效名称也必须出现在引用查询中。</summary>
+    [Theory]
+    [InlineData("SelectPage")]
+    [InlineData("MultiSelectPage")]
+    public void Selection_references_use_legacy_linked_page_and_validate_explicit_targets(string kind)
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = kind;
+        source.ControlDetail = """{"nameField":"title"}""";
+        source.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement("100");
+        var field = catalog.ConfigPageColumns.Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":" "}""");
+
+        Assert.Equal(new[] { "column", "pageColumn" }, ConfigurationReferenceRules.Build(catalog, "11").Controls.Select(item => item.SourceType));
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"999"}""");
+        Assert.Equal("column", Assert.Single(ConfigurationReferenceRules.Build(catalog, "11").Controls).SourceType);
+        source.LinkConfigTableId = "2";
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "11").Controls);
+    }
+
+    /// <summary>原复选名称和主键使用实际有效候选映射，页面可用同一目标的简称。</summary>
+    [Fact]
+    public void Database_checkbox_references_follow_the_effective_name_without_retargeting()
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ColumnName = "target_table_ids";
+        source.ControlKind = "MultiCheckBoxDatabase";
+        source.ControlDetail = """{"pageId":"100","nameField":"title","whereSql":"PRIVATE_FILTER_SENTINEL"}""";
+        catalog.ConfigColumns.Add(new() { Id = "12", ConfigTableId = "1", ColumnName = "short_name", YzProjectId = "1" });
+        var field = catalog.ConfigPageColumns.Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""");
+
+        var original = ConfigurationReferenceRules.Build(catalog, "11");
+        Assert.Equal("column", Assert.Single(original.Controls).SourceType);
+        Assert.DoesNotContain("PRIVATE_FILTER_SENTINEL", JsonSerializer.Serialize(original));
+        Assert.Equal("31", Assert.Single(ConfigurationReferenceRules.Build(catalog, "12").Controls).PageColumnId);
+        Assert.All(ConfigurationReferenceRules.Build(catalog, "10").Controls, item => Assert.Equal("idField", item.ReferencePath));
+        Assert.Equal(2, ConfigurationReferenceRules.Build(catalog, "10").Controls.Count);
+
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"pageId":"200","nameField":"short_name"}""");
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "12").Controls);
+        Assert.Equal("column", Assert.Single(ConfigurationReferenceRules.Build(catalog, "10").Controls).SourceType);
+    }
+
+    /// <summary>复选旧字面值和四段配置沿生成器的同一目标绑定及默认名称。</summary>
+    [Theory]
+    [InlineData("target_table")]
+    [InlineData("原标题;原值;active=1;id DESC")]
+    public void Database_checkbox_legacy_target_references_keep_default_name(string detail)
+    {
+        var catalog = Catalog();
+        catalog.ConfigColumns.Single(column => column.Id == "11").ColumnName = "name";
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = "MultiCheckBoxDatabase";
+        source.ColumnName = "target_table_ids";
+        source.ControlDetail = detail;
+        var references = ConfigurationReferenceRules.Build(catalog, "11").Controls;
+        Assert.Equal(new[] { "column", "pageColumn" }, references.Select(item => item.SourceType));
+        Assert.All(references, item => Assert.Equal("nameField", item.ReferencePath));
+    }
+
+    /// <summary>跨表级联每层省略的 ID 和名称字段沿生成器默认值定位。</summary>
+    [Fact]
+    public void Cross_table_references_include_default_id_and_name_mappings()
+    {
+        var catalog = Catalog();
+        catalog.ConfigColumns.Single(column => column.Id == "11").ColumnName = "name";
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = "CascadeTree";
+        source.ControlDetail = """{"levels":[{"table":"target_table"},{"table":"source_table","columnPrefix":"relation","parentField":"target_id"}]}""";
+        var id = ConfigurationReferenceRules.Build(catalog, "10").Controls;
+        var name = ConfigurationReferenceRules.Build(catalog, "11").Controls;
+        Assert.Equal(2, id.Count);
+        Assert.Equal(2, name.Count);
+        Assert.All(id, item => Assert.Equal("levels[0].idField", item.ReferencePath));
+        Assert.All(name, item => Assert.Equal("levels[0].nameField", item.ReferencePath));
+    }
+
     /// <summary>旧声明同时参与List名称和单层联接引用。显式失效页继续保持不可推断。</summary>
     [Theory]
     [InlineData("joinTable")]

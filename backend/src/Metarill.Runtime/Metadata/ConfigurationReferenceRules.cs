@@ -32,9 +32,9 @@ internal static class ConfigurationReferenceRules
             && pages[field.ConfigPageId].ConfigTableId == byId[field.ConfigColumnId].ConfigTableId).OrderBy(field => Id(field.Id)).ToArray();
         var coverage = new List<string>
         {
-            "检查当前项目的页面字段、索引字段、List/SelectPage/MultiSelectPage/CascadeTree 结构化映射及已保存的多级联接。",
+            "检查当前项目的页面字段、索引字段、下拉、单选、多选、普通数据库复选和级联的结构化映射及已保存的多级联接。",
             "SQL、排序表达式、自定义控件脚本、动态规则和手写代码不做全文推断；无命中不代表不存在这些依赖。",
-            "List/SelectPage 页面明细按已知映射字段合并，CascadeTree 页面明细整体覆盖；此扫描不表示相关运行控件已完成移植。",
+            "下拉、单选、多选和复选沿各自的有效页面明细，级联页面明细整体覆盖。",
             "显式目标标识越界时不按同名表回退。未知目标和无效配置需打开原配置核对。"
         };
         var direct = fields.Where(field => field.ConfigColumnId == target.Id).Select(field =>
@@ -77,21 +77,58 @@ internal static class ConfigurationReferenceRules
             if (!string.IsNullOrWhiteSpace(id)) return tables.GetValueOrDefault(id);
             var matches = tables.Values.Where(table => table.TableName == name).Take(2).ToArray(); return matches.Length == 1 ? matches[0] : null;
         }
+        // 页面只能解析到快照内真实所属表，既有失效标识不能被同名表替代。
+        TableMetadata? PageTable(string pageId) => pages.TryGetValue(pageId, out var page)
+            ? tables.GetValueOrDefault(page.ConfigTableId) : null;
         // 旧List省略控件映射时仍承认已声明的关联页、joinTable及原列名前缀。
         TableMetadata? ListReference(ColumnMetadata source, string id, string name, string pageId)
         {
             if (!string.IsNullOrWhiteSpace(id) || !string.IsNullOrWhiteSpace(name)) return Table(id, name);
             if (!string.IsNullOrWhiteSpace(pageId))
-                return pages.TryGetValue(pageId, out var selected) ? tables.GetValueOrDefault(selected.ConfigTableId) : null;
+                return PageTable(pageId);
             return Table(null, MetadataNames.LegacySingleTargetName(source));
         }
-        // List 与选择页只合并非空映射字段，级联页面覆盖整体替换。
+        // 普通复选的表级和页级绑定都必须指向同一张活动业务表。
+        TableMetadata? CheckboxTarget(ColumnMetadata source, DatabaseCheckboxDefinition definition)
+        {
+            var (ids, names, pageIds) = definition.TargetReferences(source);
+            var declared = ids.Select(id => Table(id, null)).Concat(names.Select(name => Table(null, name)))
+                .Concat(pageIds.Select(PageTable)).ToArray();
+            return declared.FirstOrDefault() is { IsFunctionTable: 0 } candidate &&
+                !PlatformRoleCheckboxBinding.IsProtectedTable(candidate) && declared.All(table => table?.Id == candidate.Id)
+                ? candidate : null;
+        }
+        // 控件复用各自原解析和覆盖语义，只输出定位字段。
         void Scan(ColumnMetadata source, PageColumnMetadata? field)
         {
-            if (source.ControlKind is not ("List" or "SelectPage" or "MultiSelectPage" or "CascadeTree")) return;
+            if (source.ControlKind is not ("List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CascadeTree")) return;
             try
             {
                 var overrideText = field is null ? "" : Extra(field, "controlDetail");
+                if (source.ControlKind is "SelectPage" or "MultiSelectPage")
+                {
+                    var linkedPage = Extra(source, "linkConfigPageId");
+                    var baseline = SelectionControlDetail.Resolve(source.ControlDetail, null, linkedPage);
+                    var effective = field is null ? baseline : SelectionControlDetail.Resolve(source.ControlDetail, overrideText, linkedPage);
+                    var referenced = PageTable(effective.PageId);
+                    if (referenced is not { IsFunctionTable: 0 } || !baseline.MatchesTarget(source, effective, referenced) ||
+                        baseline.PageId.Length > 0 && PageTable(baseline.PageId)?.Id != referenced.Id) return;
+                    Add(source, field, referenced, "nameField", effective.NameField);
+                    Add(source, field, referenced, "idField", "id");
+                    return;
+                }
+                if (source.ControlKind == "MultiCheckBoxDatabase")
+                {
+                    if (PlatformRoleCheckboxBinding.IsProtectedTable(tables[source.ConfigTableId])) return;
+                    var baseline = DatabaseCheckboxDefinition.Parse(source.ControlDetail);
+                    var referenced = CheckboxTarget(source, baseline);
+                    if (referenced is null) return;
+                    var effective = baseline.WithPageOverride(overrideText);
+                    if (effective != baseline && CheckboxTarget(source, effective)?.Id != referenced.Id) return;
+                    Add(source, field, referenced, "nameField", effective.NameField);
+                    Add(source, field, referenced, "idField", "id");
+                    return;
+                }
                 var original = source.ControlKind == "CascadeTree" && !string.IsNullOrWhiteSpace(overrideText) ? new JsonObject() : Definition(source.ControlDetail);
                 var detail = string.IsNullOrWhiteSpace(overrideText) ? original : Definition(overrideText);
                 string Mapped(string name, string fallback = "")
@@ -104,30 +141,25 @@ internal static class ConfigurationReferenceRules
                         Mapped("pageId", Extra(source, "linkConfigPageId")));
                     Add(source, field, referenced, "nameField", Mapped("nameField", "name")); Add(source, field, referenced, "idField", "id");
                 }
-                else if (source.ControlKind is "SelectPage" or "MultiSelectPage")
-                {
-                    var selected = pages.GetValueOrDefault(Mapped("pageId")); var referenced = selected is null ? null : tables.GetValueOrDefault(selected.ConfigTableId);
-                    Add(source, field, referenced, "nameField", Mapped("nameField", "name")); Add(source, field, referenced, "idField", "id");
-                }
                 else
                 {
                     var mode = detail.ContainsKey("sourceMode") ? Value(detail, "sourceMode") : "crossTable";
                     if (mode is not ("selfTree" or "crossTable")) mode = detail["selfTree"] is JsonObject selectedTree && !string.IsNullOrWhiteSpace(Value(selectedTree, "table")) && (detail["levels"] is not JsonArray selectedLevels || selectedLevels.Count == 0) ? "selfTree" : "crossTable";
                     if (mode == "selfTree" && detail["selfTree"] is JsonObject tree)
-                        Tree(source, field, tree, "selfTree.", true);
+                        Tree(source, field, tree, "selfTree.");
                     else if (mode == "crossTable" && detail["levels"] is JsonArray levels)
-                        for (var index = 0; index < levels.Count; index++) if (levels[index] is JsonObject level) Tree(source, field, level, "levels[" + index + "].", false);
+                        for (var index = 0; index < levels.Count; index++) if (levels[index] is JsonObject level) Tree(source, field, level, "levels[" + index + "].");
                 }
             }
-            catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException)
+            catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or ArgumentException or NotSupportedException)
             { coverage.Add("未能解析" + (field is null ? "字段 " + source.Id : "页面字段 " + field.Id) + " 的控件明细，需打开原配置核对。"); }
         }
-        // 自树保留 id/name 默认值，多级关系只使用各层显式字段映射。
-        void Tree(ColumnMetadata source, PageColumnMetadata? field, JsonObject tree, string prefix, bool self)
+        // 和生成器一样，自树与跨表各层都使用 id 和 name 的缺省值。
+        void Tree(ColumnMetadata source, PageColumnMetadata? field, JsonObject tree, string prefix)
         {
             var referenced = Table(null, Value(tree, "table"));
-            Add(source, field, referenced, prefix + "idField", Default(Value(tree, "idField"), self ? "id" : ""));
-            Add(source, field, referenced, prefix + "nameField", Default(Value(tree, "nameField"), self ? "name" : ""));
+            Add(source, field, referenced, prefix + "idField", Default(Value(tree, "idField"), "id"));
+            Add(source, field, referenced, prefix + "nameField", Default(Value(tree, "nameField"), "name"));
             Add(source, field, referenced, prefix + "parentField", Value(tree, "parentField"));
         }
     }

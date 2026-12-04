@@ -89,6 +89,27 @@ public sealed partial class ConfigurationMetadataMcpTests
         Assert.Equal(before, provider.Reads);
     }
 
+    /// <summary>通过原 MCP 回执读取有效候选定位，保留长字符串 ID 及字段路径。</summary>
+    [Fact]
+    public async Task Original_column_reference_tool_reports_checkbox_target_and_page_override()
+    {
+        using var fixture = new ReadFixture();
+        fixture.Provider.UseColumnReferenceRows();
+        var reply = await ConfigurationMetadataMcpTools.GetColumnReferences(Id(Column), fixture.Candidates,
+            fixture.Authorization, Logger, CancellationToken.None);
+        var data = Success(reply);
+        Assert.Equal(Id(Column), data.GetProperty("columnId").GetString());
+        var controls = data.GetProperty("controls").EnumerateArray().ToArray();
+        Assert.Equal(2, controls.Length);
+        Assert.All(controls, control =>
+        {
+            Assert.Equal(Id(Column + 1), control.GetProperty("columnId").GetString());
+            Assert.Equal("nameField", control.GetProperty("referencePath").GetString());
+        });
+        Assert.Equal(Id(Field), controls[1].GetProperty("pageColumnId").GetString());
+        Assert.DoesNotContain("PRIVATE_FIXTURE_CONDITION", data.GetRawText());
+    }
+
     /// <summary>结构工具识别网页登录会话和完整确认参数，非法请求不读取元数据或建立目标连接。</summary>
     [Fact]
     public async Task Scoped_database_tools_reject_invalid_confirmations_and_non_web_identities_before_resolving_database()
@@ -343,6 +364,7 @@ public sealed partial class ConfigurationMetadataMcpTests
         public AuthenticatedIdentity Identity { get; } = new(new(1, "合成管理员", true, Id(Project), "9"), new HashSet<string>(), 2, null);
         public HttpRuntimeAuthorization Authorization { get; }
         public ConfigurationMetadataReader Reader { get; }
+        public ConfigurationCandidatesBusiness Candidates { get; }
         public MenuWorkbenchBusiness Menus { get; }
 
         public ReadFixture()
@@ -353,7 +375,9 @@ public sealed partial class ConfigurationMetadataMcpTests
             Context.Items[typeof(AuthenticatedIdentity)] = Identity;
             Authorization = new(new HttpContextAccessor { HttpContext = Context }, registry);
             Reader = new(store, Authorization);
-            Menus = new(store, new MetadataRepository(store, registry), Authorization, new SnowflakeIdGenerator(1));
+            var metadata = new MetadataRepository(store, registry);
+            Menus = new(store, metadata, Authorization, new SnowflakeIdGenerator(1));
+            Candidates = new(store, metadata, registry, Authorization, null!);
         }
 
         public void Dispose() => session.Dispose();
@@ -380,6 +404,7 @@ public sealed partial class ConfigurationMetadataMcpTests
 
     private sealed class ReadProvider : IDatabaseProvider
     {
+        private bool readsReferenceCatalog;
         private readonly Dictionary<string, Dictionary<string, object?>[]> rows = new()
         {
             ["yz_project"] = [Row(Project, Project, ("name", "合成项目"), ("yz_yzp_version_id", TemplateVersionCatalog.CurrentValue),
@@ -427,6 +452,22 @@ public sealed partial class ConfigurationMetadataMcpTests
         public void AddMenuGrant(long menu) => rows["yz_role_permission"] = [Row(99, Project, ("config_menu_id", menu))];
         public void AddCustomPage(long id, string path) => rows["config_custom_page"] =
             [..rows["config_custom_page"], Row(id, Project, ("name", "未绑定自定义页"), ("page_path", path), ("yz_admin_type_id", Admin))];
+
+        /// <summary>最小同项目快照供真实字段引用回执读取。</summary>
+        public void UseColumnReferenceRows()
+        {
+            readsReferenceCatalog = true;
+            rows["yz_project"] = [Row(Project, Project, ("name", "字段引用项目"))];
+            rows["yz_admin_type"] = [Row(Admin, Project, ("name", "字段引用后台"))];
+            rows["config_table"] = [Row(Table, Project, ("table_name", "reference_target")), Row(Table + 1, Project, ("table_name", "reference_source"))];
+            rows["config_column"] = [Row(Column, Project, ("config_table_id", Table), ("column_name", "name"), ("logical_type", "string")),
+                Row(Column + 1, Project, ("config_table_id", Table + 1), ("column_name", "reference_target_ids"), ("logical_type", "string"),
+                    ("control_kind", "MultiCheckBoxDatabase"), ("control_detail", """{"table":"reference_target","whereSql":"PRIVATE_FIXTURE_CONDITION"}"""))];
+            rows["config_page"] = [Row(Page, Project, ("config_table_id", Table + 1), ("yz_admin_type_id", Admin))];
+            rows["config_page_column"] = [Row(Field, Project, ("config_page_id", Page), ("config_column_id", Column + 1), ("control_detail", """{"nameField":"name"}"""))];
+            foreach (var table in new[] { "config_menu", "config_custom_page", "config_button", "config_child", "config_index", "config_index_column" })
+                rows[table] = [];
+        }
         public string BuildSelectForUpdate(string sql) => sql + " FOR UPDATE";
         public string Name => "mysql";
         public DatabaseCapabilities Capabilities => new("mysql", true, false);
@@ -454,7 +495,9 @@ public sealed partial class ConfigurationMetadataMcpTests
             var shape = Regex.Match(sql, @"\ASELECT (.+) FROM `([a-z_]+)` WHERE (.+)\z");
             Assert.True(shape.Success, sql);
             var fields = shape.Groups[1].Value.Split(',').Select(value => value.Trim('`')).ToArray();
-            Assert.DoesNotContain(fields, field => field is "conn_string" or "mysql_conn_str" or "db_url" or "db_username" or "db_password" or "password");
+            // 字段引用使用项目元数据快照。其余原发现工具继续验证实际 SQL 投影。
+            if (!readsReferenceCatalog)
+                Assert.DoesNotContain(fields, field => field is "conn_string" or "mysql_conn_str" or "db_url" or "db_username" or "db_password" or "password");
             var table = shape.Groups[2].Value;
             if (locking)
             {

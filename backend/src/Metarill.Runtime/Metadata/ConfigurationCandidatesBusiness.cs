@@ -107,7 +107,7 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
     {
         MetadataWorkbenchRules.Object(request, "id"); var id = MetadataWorkbenchRules.Id(request, "id").ToString(CultureInfo.InvariantCulture);
         var actor = RequireAdministrator();
-        return store.Session.InTransactionAsync(async () => ConfigurationReferenceRules.Build(await metadata.LoadProjectAsync(actor.ProjectId, token), id), token);
+        return store.Session.InReadSnapshotAsync(async () => ConfigurationReferenceRules.Build(await metadata.LoadProjectAsync(actor.ProjectId, token), id), token);
     }
 
     /// <summary>清空只改变本字段的页面覆盖；所有归属先校验，任何失败均不提交部分清空。</summary>
