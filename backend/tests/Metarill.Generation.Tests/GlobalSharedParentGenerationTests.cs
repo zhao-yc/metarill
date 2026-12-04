@@ -59,12 +59,21 @@ public sealed class GlobalSharedParentGenerationTests
 
     /// <summary>独立级联和物理下拉使用同一发布父页，附件也沿实际逻辑祖先取父范围。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Independent_cross_path_and_stored_foreign_key_share_the_published_parent(bool noProject)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Independent_cross_path_and_stored_foreign_key_share_the_published_parent(bool noProject, bool controlCondition)
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, 1, noProject, files: true);
         UseIndependentCrossPath(catalog);
+        if (controlCondition)
+        {
+            catalog.ConfigColumns.Add(new() { Id = "390", ConfigTableId = "3", YzProjectId = catalog.YzProjectId,
+                ColumnName = "store_id", LogicalType = "int64" });
+            catalog.ConfigColumns.Single(column => column.Id == "91").ControlDetail =
+                """{"tableId":"3","nameField":"name","whereSql":"name<>'隐藏' AND store_id=@current_store_id"}""";
+        }
         const string projectNamespace = "Example.IndependentPublishedParent";
         var model = GenerationModel.Create(catalog, projectNamespace);
         var source = model.Tables.Single(table => table.Source.Id == "2");
@@ -81,6 +90,13 @@ public sealed class GlobalSharedParentGenerationTests
         try
         {
             new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), projectNamespace);
+            if (controlCondition)
+            {
+                var code = await File.ReadAllTextAsync(Path.Combine(directory, "generated/Services/SharedParentSourceService.g.cs"));
+                Assert.Contains("SharedGlobalParentCondition206_91.BindAccount(actor)", code);
+                Assert.Contains($"CrossScope206_{path.Read.Source.Source.Id}_0(actor,false)", code);
+                Assert.Contains("@current_store_id", code);
+            }
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var service = assembly.GetType(projectNamespace + ".Generated.Services.SharedParentSourceService", true)!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);

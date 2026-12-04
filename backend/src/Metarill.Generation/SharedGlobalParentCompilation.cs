@@ -6,7 +6,8 @@ using Metarill.Core.Metadata;
 using Metarill.Data.Queries;
 namespace Metarill.Generation;
 
-internal sealed record SharedGlobalParentPath(CrossTableReadModel Read,int Index,bool Shared)
+internal sealed record SharedGlobalParentPath(CrossTableReadModel Read,int Index,bool Shared,
+    ColumnModel? ControlSource=null,FixedPageCondition? ControlCondition=null)
 {
     internal CrossTableLevelModel Level=>Read.Levels[Index];
 }
@@ -27,13 +28,19 @@ internal static class SharedGlobalParentCompilation
         if(logical.Length>0)paths=paths.Where(path=>path.Level.Prefix+"_id"==column.Source.ColumnName);
         else
         {
-            // 混合物理父键须与实际逻辑父共用发布页和名称。独立链不能借用未绑定的层或忽略下拉附加条件。
+            // 混合物理父键须与实际逻辑父共用发布页和名称，额外筛选随物理下拉的计划执行。
             var overlay=model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.Source.ControlDetail)))throw new NotSupportedException("全局物理父键的页覆盖不能替换固定关系。");
             var single=RelationCompilation.GlobalTargetForPage(model,table,page,column,target);
+            var control = CrossTableParentCondition.CompileListControl(model.Catalog, table.Source, page.Source, column.Source, target.Source);
             paths=paths.Where(path=>path.Level.AlternateKey is null&&path.Level.Page.Source.Id==single.Page.Id&&
                 path.Level.Name.Source.Id==single.Name.Id&&(path.Shared||
-                    page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.ColumnName==path.Level.Prefix+"_id")&&
-                    ProjectScopedSingleRelationTarget.ControlScope(model.Catalog,table.Source,column.Source,target.Source,page.Source).Terms.Count==0));
+                    page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.ColumnName==path.Level.Prefix+"_id")));
+            if (control is { } filter)
+            {
+                var definition = string.Join(" AND ", filter.Syntax.Terms.Select(FixedPageConditionCompilation.Term));
+                var condition = new FixedPageCondition(definition, filter.Syntax, filter.Types);
+                paths = paths.Select(path => path with { ControlSource = column, ControlCondition = condition });
+            }
         }
         var result=paths.DistinctBy(Identity,StringComparer.Ordinal).ToArray();
         if(result.Length!=1)throw new NotSupportedException("全局共享父字段缺少唯一已证明层位，不能猜测重复目标角色。");
@@ -69,9 +76,41 @@ internal static class SharedGlobalParentCompilation
         return result;
     }
     /// <summary>比较完整实际祖先范围，不把同一目标表的不同角色合成一个父身份。</summary>
-    private static string Identity(SharedGlobalParentPath path)=>JsonSerializer.Serialize(path.Read.Levels.Take(path.Index+1).Select(level=>new{target=level.Target.Source.Id,page=level.Page.Source.Id,name=level.Name.Source.Id,parent=level.Parent?.Source.Id,condition=level.Page.Source.WhereSql,key=level.AlternateKey?.Source.Id}));
+    private static string Identity(SharedGlobalParentPath path)=>JsonSerializer.Serialize(new
+    {
+        control = path.ControlSource?.Source.Id,
+        levels = path.Read.Levels.Take(path.Index+1).Select(level=>new{target=level.Target.Source.Id,page=level.Page.Source.Id,name=level.Name.Source.Id,parent=level.Parent?.Source.Id,condition=level.Page.Source.WhereSql,key=level.AlternateKey?.Source.Id})
+    });
     /// <summary>新全局父入口按原字符串ID规范解析，普通页面不增加此方法。</summary>
-    internal static string KeyService(GenerationModel model,TableModel table,PageModel page)=>page.Scopes.Where(scope=>scope.Source=="parent").Any(scope=>ForColumn(model,table,page,scope.Column).Count>0)?$"    /// <summary>父ID不接受前导零、符号或空白，不把客户端上下文当授权。</summary>\n    private static long SharedGlobalParentKey{page.Source.Id}(string? value){{if(!long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||value!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return id;}}\n":"";
+    internal static string KeyService(GenerationModel model,TableModel table,PageModel page)
+    {
+        var paths = page.Scopes.Where(scope=>scope.Source=="parent")
+            .SelectMany(scope=>ForColumn(model,table,page,scope.Column)).ToArray();
+        if (paths.Length == 0) return "";
+        var declarations = paths.Where(path => path.ControlCondition is not null).DistinctBy(path => path.ControlSource!.Source.Id)
+            .Select(path => $"    private static readonly FixedConditionSqlPlan {ControlName(path, page)}={FixedPageConditionCompilation.ConditionExpression(path.ControlCondition)};\n");
+        return $"    /// <summary>父ID不接受前导零、符号或空白，不把客户端上下文当授权。</summary>\n    private static long SharedGlobalParentKey{page.Source.Id}(string? value){{if(!long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||value!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return id;}}\n"+
+            string.Concat(declarations);
+    }
     /// <summary>写操作加入原事务当前读；候选来源父只读，不获取写锁或借用目标候选权限。</summary>
-    internal static string Call(SharedGlobalParentPath path,PageModel page,string parentId,string locking)=>$"        await CrossReader{page.Source.Id}_{path.Read.Source.Source.Id}(actor,{locking},false).PathAsync({path.Index},SharedGlobalParentKey{page.Source.Id}({parentId}),cancellationToken);\n";
+    internal static string Call(SharedGlobalParentPath path,PageModel page,string parentId,string locking)
+    {
+        var key = $"SharedGlobalParentKey{page.Source.Id}({parentId})";
+        var suffix = $"{page.Source.Id}_{path.Read.Source.Source.Id}";
+        var readPath = $"        await CrossReader{suffix}(actor,{locking},false).PathAsync({path.Index},{key},cancellationToken);\n";
+        if (path.ControlCondition is null) return readPath;
+        var name = ControlName(path, page);
+        return readPath + $$"""
+            {
+                var parentKey = {{key}};
+                var query = CrossScope{{suffix}}_{{path.Index}}(actor,false).Where(row=>row.Id==parentKey);
+                query = {{name}}.BindAccount(actor).ApplyConstants(query,session,"{{name}}");
+                if ((await ({{locking}}?query.ForUpdate():query).Limit(1).ToListAsync(row=>row.Id,cancellationToken)).Count != 1)
+                    throw new UnauthorizedAccessException("父记录不在当前下拉条件范围。");
+            }
+        """ + "\n";
+    }
+
+    private static string ControlName(SharedGlobalParentPath path,PageModel page) =>
+        $"SharedGlobalParentCondition{page.Source.Id}_{path.ControlSource!.Source.Id}";
 }

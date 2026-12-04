@@ -196,13 +196,15 @@ internal static class FileReferenceScope
                 var paths = crosses.Where(cross => cross.IsShared || canUseIndependent).ToArray();
                 if(table.IsRongyu!=0||paths.Length==0){if(candidate.Project is null)throw Unsupported();result.Add(new(candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted));continue;}
                 var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==candidate.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(overlay),System.Text.Json.Nodes.JsonNode.Parse(candidate.Source.ControlDetail)))throw Unsupported();
-                // 共享和独立路径都核对当前来源页，独立等值不替代下拉独有的筛选。
+                // 实际逻辑父负责发布页范围，物理外键另行执行该下拉自己的附加条件。
                 var proof=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,table,candidate.Source,candidate.Parent,page);
-                var matched=paths.Where(cross=>cross.CoversGlobalParent(candidate.Parent.TableName,proof.Page.Id,proof.Name.Id)).ToArray();
-                if(matched.Length==0||matched.All(cross=>!cross.IsShared)&&ProjectScopedSingleRelationTarget.ControlScope(catalog,table,
-                    candidate.Source,candidate.Parent,page).Terms.Count>0)
+                if(!paths.Any(cross=>cross.CoversGlobalParent(candidate.Parent.TableName,proof.Page.Id,proof.Name.Id)))
                     throw Unsupported();
-                globalParents.Add(candidate.Source);
+                var control = CrossTableParentCondition.CompileListControl(catalog, table, page, candidate.Source, candidate.Parent);
+                if (control is { } filter)
+                    result.Add(new(candidate.Source, candidate.Parent, null, candidate.Deleted, proof.Page.Id, filter.Sql));
+                else
+                    globalParents.Add(candidate.Source);
             }
             var fields=constants.Select(term=>term.Field).Distinct(StringComparer.Ordinal).ToArray();
             var condition=constants.Count==0?null:FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile(string.Join(" AND ",constants.Select(term=>term.ToDefinition())),fields),fields.ToDictionary(field=>field,field=>declared.Single(column=>column.ColumnName==field).LogicalType,StringComparer.Ordinal));

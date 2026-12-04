@@ -2263,6 +2263,54 @@ public sealed class FileCommandFactoryTests
         else await session.InReadSnapshotAsync(Check);
     }
 
+    /// <summary>附件快照及写入当前读都按实际父键绑定下拉的固定值和认证门店。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Mixed_cascade_parent_applies_list_condition_to_actual_attachment_parent(bool locking)
+    {
+        const long rowId = 9007199254740993L;
+        const long storeId = 9007199254740997L;
+        var catalog = FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: true);
+        catalog.ConfigColumns.Add(new() { Id = "299", ConfigTableId = "2", YzProjectId = catalog.YzProjectId,
+            ColumnName = "store_id", LogicalType = "int64" });
+        catalog.ConfigColumns.Single(column => column.Id == "18").ControlDetail =
+            """{"tableId":"2","nameField":"name","whereSql":"name<>'隐藏' AND store_id=@current_store_id"}""";
+        var registry = new FileMetadataContext([catalog]);
+        var snapshot = Assert.Single(registry.Catalogs);
+        var scope = registry.PageScope(snapshot, snapshot.ConfigPages.Single(page => page.Id == "105"));
+        var parent = Assert.Single(scope.Parents);
+        Assert.Equal("201", parent.PublishedPageId);
+        Assert.Single(scope.Crosses);
+
+        var provider = new Provider();
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var actor = new RuntimeActor(12, "测试", false, "1", "900") { StoreId = storeId };
+        var matches = true;
+        provider.Scalar = command =>
+        {
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            Assert.Contains("`delete_no` IS NULL", command.CommandText);
+            Assert.Contains("`name`<>", command.CommandText.Replace(" ", "", StringComparison.Ordinal));
+            Assert.Contains("`store_id`=", command.CommandText.Replace(" ", "", StringComparison.Ordinal));
+            Assert.Equal(locking, command.CommandText.EndsWith(" FOR UPDATE", StringComparison.Ordinal));
+            Assert.Equal(rowId, command.Parameters["parent_id"].Value);
+            var values = command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value).ToArray();
+            Assert.Contains("隐藏", values);
+            Assert.Contains(storeId, values);
+            return matches ? rowId : null;
+        };
+        async Task<bool> Check()
+        {
+            Assert.True(await parent.ExistsAsync(session, rowId, actor, locking, default));
+            matches = false;
+            Assert.False(await parent.ExistsAsync(session, rowId, actor, locking, default));
+            return true;
+        }
+        if (locking) await session.InTransactionAsync(Check);
+        else await session.InReadSnapshotAsync(Check);
+    }
+
     /// <summary>有项目列的精确字典省略发布项目条件时，附件范围不能退回只检查行项目。</summary>
     [Fact]
     public void Published_global_physical_file_parent_requires_explicit_exact_project_scope()

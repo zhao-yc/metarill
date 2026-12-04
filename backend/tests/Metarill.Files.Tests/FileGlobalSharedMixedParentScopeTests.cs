@@ -19,33 +19,69 @@ public sealed class FileGlobalSharedMixedParentScopeTests
     [InlineData(false, "")]
     [InlineData(true, "")]
     [InlineData(true, "differentLevel")]
-    [InlineData(true, "additionalCondition")]
-    public void Independent_global_parent_reuses_the_same_published_level(bool noProject, string conflict)
+    [InlineData(false, "fixed")]
+    [InlineData(true, "account")]
+    [InlineData(true, "sourceForm")]
+    public void Independent_global_parent_reuses_the_same_published_level(bool noProject, string condition)
     {
-        var catalog = Catalog("int64", "int64", false, noProject);
-        catalog.ConfigColumns.RemoveAll(column => column.Id == "16");
-        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "16" || field.ConfigPageId == "104");
-        catalog.ConfigPages.RemoveAll(page => page.Id == "104");
+        var catalog = IndependentCatalog(noProject);
         var page = catalog.ConfigPages.Single(page => page.Id == "105");
-        if (conflict == "differentLevel")
+        if (condition == "differentLevel")
             page.WhereSql = page.WhereSql.Replace(" AND country_id=@parentId", " AND area_id=@parentId", StringComparison.Ordinal);
-        if (conflict == "additionalCondition")
+        if (condition is "fixed" or "account" or "sourceForm")
+        {
+            catalog.ConfigColumns.Add(new() { Id = "290", ConfigTableId = "2", YzProjectId = catalog.YzProjectId,
+                ColumnName = "store_id", LogicalType = "int64" });
+            var filter = condition switch
+            {
+                "fixed" => "name='单独限制'",
+                "account" => "name='单独限制' AND store_id=@current_store_id",
+                _ => "name=@formParameters.name"
+            };
             catalog.ConfigColumns.Single(column => column.Id == "18").ControlDetail =
-                """{"tableId":"2","nameField":"name","whereSql":"name='单独限制'"}""";
+                JsonSerializer.Serialize(new { tableId = "2", nameField = "name", whereSql = filter });
+        }
         var context = new FileMetadataContext([catalog]);
         var frozen = Assert.Single(context.Catalogs);
         var published = frozen.ConfigPages.Single(page => page.Id == "105");
-        if (conflict.Length > 0)
+        if (condition is "differentLevel" or "sourceForm")
         {
             Assert.Throws<NotSupportedException>(() => context.PageScope(frozen, published));
             return;
         }
         var scope = context.PageScope(frozen, published);
-        Assert.Empty(scope.Parents);
-        Assert.Equal("18", Assert.Single(scope.GlobalParents).Id);
+        if (condition is "fixed" or "account")
+        {
+            Assert.Empty(scope.GlobalParents);
+            var physical = Assert.Single(scope.Parents);
+            Assert.Equal("18", physical.Source.Id);
+            Assert.Equal("201", physical.PublishedPageId);
+            var filter = Assert.IsType<Metarill.Data.Queries.FixedConditionSqlPlan>(physical.PublishedCondition);
+            if (condition == "account")
+            {
+                var actor = new Metarill.Core.Security.RuntimeActor(9, "测试", false, "1", "2");
+                Assert.Throws<UnauthorizedAccessException>(() => filter.BindAccount(actor));
+                Assert.Empty(filter.BindAccount(actor with { StoreId = 9007199254740997L }).Variables);
+            }
+        }
+        else
+        {
+            Assert.Empty(scope.Parents);
+            Assert.Equal("18", Assert.Single(scope.GlobalParents).Id);
+        }
         var cross = Assert.Single(scope.Crosses);
         Assert.False(cross.IsShared);
         Assert.Equal(0, cross.Level);
+    }
+
+    /// <summary>独立模型保留实际逻辑父页和物理下拉，移除仓库同伴及其页面。</summary>
+    internal static MetadataCatalog IndependentCatalog(bool noProject)
+    {
+        var catalog = Catalog("int64", "int64", false, noProject);
+        catalog.ConfigColumns.RemoveAll(column => column.Id == "16");
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "16" || field.ConfigPageId == "104");
+        catalog.ConfigPages.RemoveAll(page => page.Id == "104");
+        return catalog;
     }
     /// <summary>错页、不同名称、物理父覆盖、独立父键错页、未声明物理List及未发布目标均在查询前拒绝。</summary>
     [Theory][InlineData("page")][InlineData("name")][InlineData("overlay")][InlineData("independentWrongPage")][InlineData("notList")][InlineData("unpublished")]
