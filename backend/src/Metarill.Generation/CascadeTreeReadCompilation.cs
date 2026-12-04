@@ -118,9 +118,10 @@ internal static class CascadeTreeReadCompilation
                     targetPage.Condition?.JoinedFields.Contains(column.Source.ColumnName)!=true)))
                 return Gap("目标范围必须由已证明的物理列、级联路径或固定单值联接执行。");
             var ordering=GenerationModel.ValidateOrderBy(Text(tree,"orderBy",name.Source.ColumnName+" asc"),target.Columns).ToList();
-            // 独立联接排序只使用目标页已开放的单值列。排序依赖留在固定读取计划内。
+            // 已落库的单值副本直接排序，只有非物理联接需要额外的固定读取计划。
             var joinedOrder = ordering.Select(item => item.Column).Where(column => !Physical(column) &&
-                !((derived || storedName) && column.Source.Id == name.Source.Id)).ToArray();
+                !((derived || storedName) && column.Source.Id == name.Source.Id) &&
+                !SelfTreeCache.IsPublishedStoredName(model.Catalog, target.Source, column.Source)).ToArray();
             if (joinedOrder.Any(column => !CascadeTargetOrderCompilation.CanUseJoin(model, target, targetPage, column)))
                 return Gap("排序字段须为物理标量或目标页已开放的固定单值联接。");
             if(!ordering.Any(item=>item.Column.IsId))ordering.Add((target.Columns.Single(column=>column.IsId),false));

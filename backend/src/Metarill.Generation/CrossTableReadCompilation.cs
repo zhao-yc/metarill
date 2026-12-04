@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Data.Relations;
 namespace Metarill.Generation;
 
 internal sealed record CrossTableLevelModel(string Key,string Prefix,TableModel Target,PageModel Page,ColumnModel Name,ColumnModel? Parent,IReadOnlyList<(ColumnModel Column,bool Descending)> Order,bool DerivedName=false,IReadOnlyList<string>? NameDependencies=null,bool DerivedOrder=false,ColumnModel? AlternateKey=null)
@@ -80,9 +81,10 @@ internal static class CrossTableReadCompilation
                 if(target.IsGlobal)
                     NonRedundantCrossTargetsCompilation.RequireGlobal(model,target,pages[0],name);
                 var order = GenerationModel.ValidateOrderBy(Text(entry,"orderBy",name.Source.ColumnName+" asc"),target.Columns).ToList();
-                // 只允许本级目标已开放的固定单值联接，不能把任意派生字段当作物理排序。
+                // 本级已落库的单值副本按物理列排序，实时联接仍须由当前候选页开放。
                 var joinedOrder = order.Select(item => item.Column).Where(column => !Physical(column) &&
-                    !((derived || storedName) && column.Source.Id == name.Source.Id)).ToArray();
+                    !((derived || storedName) && column.Source.Id == name.Source.Id) &&
+                    !SelfTreeCache.IsPublishedStoredName(model.Catalog, target.Source, column.Source)).ToArray();
                 if (joinedOrder.Any(column => !CascadeTargetOrderCompilation.CanUseJoin(model, target, pages[0], column)))
                     return Gap("排序须为物理标量或本级开放的固定单值联接。");
                 if (!order.Any(item => item.Column.IsId)) order.Add((target.Columns.Single(column => column.IsId), false));
