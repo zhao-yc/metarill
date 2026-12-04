@@ -1,4 +1,5 @@
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 
 namespace Metarill.Generation;
 
@@ -142,7 +143,8 @@ internal static class FixedPageQueryCompilation
             var allowed = target.IdentityScopes.Where(scope=>!globalCandidate||scope.Source!="project"||explicitProject)
                 .Select(scope => (scope.Column.Source.Id, scope.Source)).ToHashSet();
             // 附加项必须逐项已被目标页实际执行；不把来源控件的更窄条件偷换成宽目标页。
-            var constants=target.Page.Condition?.Syntax.Terms.Select(FixedPageConditionCompilation.Term).ToHashSet(StringComparer.Ordinal)??new HashSet<string>(StringComparer.Ordinal);
+            var published=target.Page.Condition;
+            var conditions=published is null?null:FixedConditionSqlPlan.Compile(published.Syntax,published.Types);
             foreach(var term in requested.Terms)
             {
                 if(term.Values.Any(value=>value.Kind==Metarill.Core.Metadata.FixedConditionValueKind.Variable))
@@ -150,10 +152,10 @@ internal static class FixedPageQueryCompilation
                     if(term.Comparison!=Metarill.Core.Metadata.FixedConditionComparison.Equal||term.Values.Count!=1)throw new InvalidOperationException("未证明的附加变量。");
                     var source=term.Values[0].Text.Equals("current_yz_project_id",StringComparison.OrdinalIgnoreCase)?"project":term.Values[0].Text.Equals("parent_id",StringComparison.OrdinalIgnoreCase)||term.Values[0].Text.Equals("parentId",StringComparison.OrdinalIgnoreCase)?"parent":"";
                     var field=target.Table.Columns.Single(column=>column.Source.ColumnName==term.Field);
-                    if(Metarill.Core.Security.AccountConditionVariables.IsSupported(term.Values[0].Text)&&constants.Contains(FixedPageConditionCompilation.Term(term)))continue;
+                    if(Metarill.Core.Security.AccountConditionVariables.IsSupported(term.Values[0].Text)&&IsCovered(term))continue;
                     if(!allowed.Contains((field.Source.Id,source))){reason="选择控件附加范围未被目标固定查询约束。";return false;}
                 }
-                else if(!constants.Contains(FixedPageConditionCompilation.Term(term)))
+                else if(!IsCovered(term))
                 {reason="选择控件附加范围未被目标固定查询约束。";return false;}
             }
             if (!MatchesDefaultOrder(target, definition.OrderBy))
@@ -161,6 +163,9 @@ internal static class FixedPageQueryCompilation
                 reason = "选择控件排序与目标页有效默认排序不一致。"; return false;
             }
             reason = null; return true;
+
+            bool IsCovered(FixedConditionTerm term)=>published is not null&&published.Types.TryGetValue(term.Field,out var type)&&
+                conditions?.ContainsEquivalentTerm(term,type)==true;
         }
         catch (Exception error) when(error is InvalidOperationException or ArgumentException or NotSupportedException)
         {

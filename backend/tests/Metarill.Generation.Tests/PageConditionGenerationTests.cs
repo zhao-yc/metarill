@@ -97,6 +97,28 @@ public sealed class PageConditionGenerationTests
         var catalog=Catalog();catalog.ConfigPages[0].WhereSql=targetCondition;var model=GenerationModel.Create(catalog,"Example.Proof");var table=Assert.Single(model.Tables);var page=Assert.Single(table.Pages);
         Assert.Equal(expected,FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(table,page),new("101","name","选择",extra,""),out _));
     }
+    /// <summary>候选可重复实际绑定值相同的条件，比较符、字面量及空值语义仍须一致。</summary>
+    [Theory]
+    [InlineData("bool", "=true", "=1", true)]
+    [InlineData("bool", "='0'", "=false", true)]
+    [InlineData("bool", "=false", "=1", false)]
+    [InlineData("int64", "='9007199254740993'", "=9007199254740993", true)]
+    [InlineData("decimal", "=12.5000", "=12.5", true)]
+    [InlineData("double", "=1.0000000000000002", "=1.0000000000000004", false)]
+    [InlineData("string", "='East'", "='east'", false)]
+    [InlineData("string", "=NULL", " IS NULL", false)]
+    public void Selection_proof_compares_constants_in_the_published_field_type(
+        string logicalType, string controlTerm, string pageTerm, bool accepted)
+    {
+        var catalog=Catalog();
+        catalog.ConfigColumns.Add(new(){Id="99",ConfigTableId="1",ColumnName="published_value",LogicalType=logicalType});
+        catalog.ConfigPages[0].WhereSql="published_value"+pageTerm;
+        var model=GenerationModel.Create(catalog,"Example.TypedPageProof");
+        var table=Assert.Single(model.Tables);
+        var page=Assert.Single(table.Pages);
+        Assert.Equal(accepted,FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(table,page),
+            new("101","name","选择","published_value"+controlTerm,""),out _));
+    }
     /// <summary>非冗余子页写后核对父级与认证账号，允许离开状态筛选并隐藏用于限定范围的字段。</summary>
     [Fact]
     public async Task Nonredundant_hidden_conditions_compile_and_keep_mutation_echo_separate()
@@ -190,10 +212,16 @@ public sealed class PageConditionGenerationTests
     [InlineData("name LIKE '可用%'", false)]
     [InlineData("name LIKE '其它%'", true)]
     [InlineData("id=@current_yz_admin_type_id", true, true)]
+    [InlineData("release_enabled=true", false, false, true)]
     public async Task Multi_selection_keeps_extra_conditions_in_excel_only(string extra, bool hasImportCondition,
-        bool accountCondition = false)
+        bool accountCondition = false, bool typedCondition = false)
     {
         var catalog=GeneratedMultiSelectContractTests.Catalog();catalog.ConfigPages.Single(p=>p.Id=="301").WhereSql+=" AND name LIKE '可用%'";
+        if(typedCondition)
+        {
+            catalog.ConfigColumns.Add(new(){Id="398",ConfigTableId="3",ColumnName="release_enabled",LogicalType="bool"});
+            catalog.ConfigPages.Single(p=>p.Id=="301").WhereSql+=" AND release_enabled=1";
+        }
         catalog.ConfigPages.Single(p=>p.Id=="201").IsImport=1;
         var source=catalog.ConfigColumns.Single(c=>c.Id=="25");var definition=System.Text.Json.Nodes.JsonNode.Parse(source.ControlDetail)!;definition["whereSql"]=extra;source.ControlDetail=definition.ToJsonString();
         var model=GenerationModel.Create(catalog,"Example.MultiPageCondition");var table=model.Tables.Single(t=>t.Source.Id=="2");var page=table.Pages.Single(p=>p.Source.Id=="201");
@@ -224,6 +252,11 @@ public sealed class PageConditionGenerationTests
                 Assert.Contains("LIKE @"+pattern.Key.TrimStart('@'),scope,StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain("可用%",scope);
                 Assert.DoesNotContain("其它%", constants.Values);
+                if(typedCondition)
+                {
+                    var enabled=Assert.Single(constants,entry=>Equals(entry.Value,true));
+                    Assert.Contains("`release_enabled`=@"+enabled.Key.TrimStart('@'),scope,StringComparison.OrdinalIgnoreCase);
+                }
             }
             CheckTargetScope(currentRead.Groups[1].Value);
 

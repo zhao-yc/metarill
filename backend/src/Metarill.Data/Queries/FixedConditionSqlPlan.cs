@@ -30,15 +30,42 @@ public sealed class FixedConditionSqlPlan
         foreach(var term in syntax.Terms)
         {
             if(!fields.TryGetValue(term.Field,out var declared))throw Invalid();
-            var empty=term.Comparison is FixedConditionComparison.IsNull or FixedConditionComparison.IsNotNull;
-            var type=empty?"":Type(declared);
-            if(term.Comparison is FixedConditionComparison.Like or FixedConditionComparison.NotLike&&type!="string")throw Invalid();
-            var values=term.Values.Select(value=>value.Kind==FixedConditionValueKind.Variable?new Value(value.Text,null):new Value(null,Scalar(value.Kind switch
-            {FixedConditionValueKind.String=>value.Text,FixedConditionValueKind.Number=>new NumberText(value.Text),FixedConditionValueKind.Boolean=>value.Text=="true",FixedConditionValueKind.Null=>null,_=>throw Invalid()},type))).ToArray();
-            result.Add(new(term.Field,type,term.Comparison,Array.AsReadOnly(values)));
+            result.Add(CompileTerm(term,declared));
         }
         return new(result.AsReadOnly(),Array.AsReadOnly(syntax.Variables.ToArray()));
     }
+
+    /// <summary>按已发布字段类型编译比较值，供参数绑定与候选条件比较共用。</summary>
+    private static Term CompileTerm(FixedConditionTerm term,string logicalType)
+    {
+        var empty=term.Comparison is FixedConditionComparison.IsNull or FixedConditionComparison.IsNotNull;
+        var type=empty?"":Type(logicalType);
+        if(term.Comparison is FixedConditionComparison.Like or FixedConditionComparison.NotLike&&type!="string")throw Invalid();
+        var values=term.Values.Select(value=>value.Kind==FixedConditionValueKind.Variable?new Value(value.Text,null):new Value(null,Scalar(value.Kind switch
+        {FixedConditionValueKind.String=>value.Text,FixedConditionValueKind.Number=>new NumberText(value.Text),FixedConditionValueKind.Boolean=>value.Text=="true",FixedConditionValueKind.Null=>null,_=>throw Invalid()},type))).ToArray();
+        return new(term.Field,type,term.Comparison,Array.AsReadOnly(values));
+    }
+
+    /// <summary>只比较同一已发布字段的同一项谓词。比较值沿真实参数类型，保留操作符、顺序及空值语义。</summary>
+    public bool ContainsEquivalentTerm(FixedConditionTerm requested,string logicalType)
+    {
+        var candidate=CompileTerm(requested,logicalType);
+        return terms.Any(term=>term.Field==candidate.Field&&term.Type==candidate.Type&&term.Comparison==candidate.Comparison&&
+            term.Values.Count==candidate.Values.Count&&term.Values.Zip(candidate.Values,SameValue).All(equal=>equal));
+
+        static bool SameValue(Value left,Value right)
+        {
+            if(left.Variable!=right.Variable)return false;
+            // 双精度保留位型，时间保留时区类型，不能把不同的驱动参数证明为同一条件。
+            return (left.Literal,right.Literal) switch
+            {
+                (double a,double b)=>BitConverter.DoubleToInt64Bits(a)==BitConverter.DoubleToInt64Bits(b),
+                (DateTime a,DateTime b)=>a.ToBinary()==b.ToBinary(),
+                _=>object.Equals(left.Literal,right.Literal)
+            };
+        }
+    }
+
     /// <summary>请求只绑定已编译窄变量，生成不可变常量计划；不重新解析元数据或接受外部字段。</summary>
     public FixedConditionSqlPlan BindVariables(IReadOnlyDictionary<string,object?> variables)
     {

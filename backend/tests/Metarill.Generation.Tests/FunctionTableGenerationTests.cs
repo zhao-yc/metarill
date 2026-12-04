@@ -909,7 +909,8 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData(null)]
     [InlineData("current_store_id")]
     [InlineData("CURRENT_STORE_ID")]
-    public void Function_single_selection_keeps_valid_same_table_override(string? storeVariable)
+    [InlineData(null,true)]
+    public void Function_single_selection_keeps_valid_same_table_override(string? storeVariable, bool typedCondition=false)
     {
         var catalog=WithSingleSelection(Catalog(),"physical");
         var defaultPage=new PageMetadata {Id="104",ConfigTableId="1",YzProjectId="100",YzAdminTypeId="70",Name="默认单选"};
@@ -924,6 +925,12 @@ public sealed class FunctionTableGenerationTests : IDisposable
             catalog.ConfigPages.Single(page=>page.Id=="103").WhereSql += " AND store_id=@current_store_id";
             overlay["whereSql"]="store_id=@"+storeVariable;
         }
+        if(typedCondition)
+        {
+            catalog.ConfigColumns.Add(new(){Id="198",ConfigTableId="1",ColumnName="release_enabled",LogicalType="bool"});
+            catalog.ConfigPages.Single(page=>page.Id=="103").WhereSql+=" AND release_enabled=1";
+            overlay["whereSql"]="release_enabled=true";
+        }
         catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId==column.Id).Extra["controlDetail"]=
             JsonSerializer.SerializeToElement(JsonSerializer.Serialize(overlay));
 
@@ -937,6 +944,11 @@ public sealed class FunctionTableGenerationTests : IDisposable
             var service = File.ReadAllText(Path.Combine(output,"backend/generated/Services/CustomerService.g.cs"));
             Assert.Contains("store_id=@current_store_id",service);
             Assert.Contains(".BindAccount(actor)",service);
+        }
+        if(typedCondition)
+        {
+            var service=File.ReadAllText(Path.Combine(output,"backend/generated/Services/CustomerService.g.cs"));
+            Assert.Contains("release_enabled=1",service);
         }
     }
 
