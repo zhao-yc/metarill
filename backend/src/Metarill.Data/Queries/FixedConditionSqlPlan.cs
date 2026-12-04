@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FreeSql;
@@ -12,7 +11,6 @@ namespace Metarill.Data.Queries;
 /// <summary>字段类型及字面量在生成/发布时固定；宿主仅提供明确的身份/表单窄变量，不授予任何页面权限。</summary>
 public sealed class FixedConditionSqlPlan
 {
-    private sealed record NumberText(string Text);
     private sealed record Value(string? Variable,object? Literal);
     private sealed record Term(string Field,string Type,FixedConditionComparison Comparison,IReadOnlyList<Value> Values);
     private readonly IReadOnlyList<Term> terms;
@@ -41,8 +39,8 @@ public sealed class FixedConditionSqlPlan
         var empty=term.Comparison is FixedConditionComparison.IsNull or FixedConditionComparison.IsNotNull;
         var type=empty?"":Type(logicalType);
         if(term.Comparison is FixedConditionComparison.Like or FixedConditionComparison.NotLike&&type!="string")throw Invalid();
-        var values=term.Values.Select(value=>value.Kind==FixedConditionValueKind.Variable?new Value(value.Text,null):new Value(null,Scalar(value.Kind switch
-        {FixedConditionValueKind.String=>value.Text,FixedConditionValueKind.Number=>new NumberText(value.Text),FixedConditionValueKind.Boolean=>value.Text=="true",FixedConditionValueKind.Null=>null,_=>throw Invalid()},type))).ToArray();
+        var values=term.Values.Select(value=>value.Kind==FixedConditionValueKind.Variable
+            ?new Value(value.Text,null):new Value(null,FixedConditionValueBinding.BindLiteral(value,type))).ToArray();
         return new(term.Field,type,term.Comparison,Array.AsReadOnly(values));
     }
 
@@ -72,17 +70,8 @@ public sealed class FixedConditionSqlPlan
         left.Field==right.Field&&left.Type==right.Type&&left.Comparison==right.Comparison&&
         left.Values.Count==right.Values.Count&&left.Values.Zip(right.Values,SameValue).All(equal=>equal);
 
-    private static bool SameValue(Value left,Value right)
-    {
-        if(left.Variable!=right.Variable)return false;
-        // 双精度保留位型，时间保留时区类型，不能把不同的驱动参数证明为同一条件。
-        return (left.Literal,right.Literal) switch
-        {
-            (double a,double b)=>BitConverter.DoubleToInt64Bits(a)==BitConverter.DoubleToInt64Bits(b),
-            (DateTime a,DateTime b)=>a.ToBinary()==b.ToBinary(),
-            _=>object.Equals(left.Literal,right.Literal)
-        };
-    }
+    private static bool SameValue(Value left,Value right)=>
+        left.Variable==right.Variable&&FixedConditionValueBinding.SameValue(left.Literal,right.Literal);
 
     /// <summary>请求只绑定已编译窄变量，生成不可变常量计划；不重新解析元数据或接受外部字段。</summary>
     public FixedConditionSqlPlan BindVariables(IReadOnlyDictionary<string,object?> variables)
@@ -91,7 +80,7 @@ public sealed class FixedConditionSqlPlan
         var bound=terms.Select(term=>term with{Values=Array.AsReadOnly(term.Values.Select(value=>
         {
             if(value.Variable is not{} name)return value;
-            return new Value(null,Scalar(ReadVariable(variables,name),term.Type));
+            return new Value(null,FixedConditionValueBinding.Bind(ReadVariable(variables,name),term.Type));
         }).ToArray())}).ToArray();
         return new(Array.AsReadOnly(bound),Array.Empty<string>());
     }
@@ -131,7 +120,7 @@ public sealed class FixedConditionSqlPlan
     // 当前证明不能借默认JSON的R格式把相邻double值判为同一条件。
     private static readonly JsonSerializerOptions ComparisonJson=new(){Converters={new FiniteDoubleJsonConverter()}};
     /// <summary>表单依赖先按发布的源字段类型绑定，再由目标条件复核，避免源int32借目标int64放宽范围。</summary>
-    public static object? BindScalar(object? value,string logicalType)=>Scalar(value,Type(logicalType));
+    public static object? BindScalar(object? value,string logicalType)=>FixedConditionValueBinding.Bind(value,Type(logicalType));
     /// <summary>联动条件沿用来源字段的时间输入合同，同时把结果交给目标条件的参数绑定。</summary>
     public static TimeSpan? BindTimeFormValue(JsonElement value, bool clock)
     {
@@ -209,7 +198,7 @@ public sealed class FixedConditionSqlPlan
                 {
                     if(projectVariable?.Invoke(variable,term.Type) is {} projected){marks.Add(projected);continue;}
                     if(deferAccount)scalar=new AccountParameter(variable,term.Type);
-                    else scalar=Scalar(ReadVariable(variables,variable),term.Type);
+                    else scalar=FixedConditionValueBinding.Bind(ReadVariable(variables,variable),term.Type);
                 }
                 // =NULL与IN(NULL)保持SQL三值语义，不能偷换成IS NULL；空值无须依赖ORM的空参数重写。
                 if(scalar is null){marks.Add("NULL");continue;}
@@ -228,46 +217,8 @@ public sealed class FixedConditionSqlPlan
         }
         return new(string.Join(" AND ",predicates.Select(predicate=>"("+predicate+")")),parameters);
     }
-    /// <summary>变量只接受单个可表示值，JSON对象/数组和浮点ID不能隐式转换或展开成更宽范围。</summary>
-    private static object? Scalar(object? value,string type)
-    {
-        var culture=CultureInfo.InvariantCulture;
-        if(value is JsonElement json)value=json.ValueKind switch
-        {JsonValueKind.Null=>null,JsonValueKind.String=>json.GetString(),JsonValueKind.Number=>new NumberText(json.GetRawText()),JsonValueKind.True=>true,JsonValueKind.False=>false,_=>throw Invalid()};
-        if(value is null)return null;
-        if(value is NumberText numericLiteral)
-        {
-            if(type=="string")throw Invalid();
-            if(type is "int64" or "int32" or "bool")value=ExactNumericValue.TryInt64(numericLiteral.Text,out var integer)?integer:throw Invalid();
-            else if(type=="double")value=ExactNumericValue.TryDouble(numericLiteral.Text,out var real)?real:throw Invalid();
-            else if(type=="decimal")value=ExactNumericValue.TryDecimal(numericLiteral.Text,out var exact)?exact:throw Invalid();
-            else throw Invalid();
-        }
-        if(type=="string")return value is string text?text:throw Invalid();
-        if(type is "int64" or "int32")
-        {
-            decimal integerNumber=value switch{int integer=>integer,long wide=>wide,decimal exact=>exact,bool flag=>flag?1:0,string text when long.TryParse(text,NumberStyles.Integer,culture,out var integer)=>integer,_=>throw Invalid()};
-            if(decimal.Truncate(integerNumber)!=integerNumber||integerNumber<long.MinValue||integerNumber>long.MaxValue||type=="int32"&&(integerNumber<int.MinValue||integerNumber>int.MaxValue))throw Invalid();
-            return type=="int32"?(object)(int)integerNumber:(long)integerNumber;
-        }
-        if(type=="decimal")return value switch{int integer=>(decimal)integer,long wide=>(decimal)wide,decimal exact=>exact,string text when ExactNumericValue.TryDecimal(text,out var exact)=>exact,_=>throw Invalid()};
-        if(type=="double")
-        {
-            var realNumber=value switch{int integer=>(double)integer,long wide=>(double)wide,decimal exact=>(double)exact,double real=>real,float real=>real,string text when ExactNumericValue.TryDouble(text,out var real)=>real,_=>throw Invalid()};
-            return double.IsFinite(realNumber)?realNumber:throw Invalid();
-        }
-        if(type=="bool")return value switch{bool flag=>flag,int integer when integer is 0 or 1=>integer==1,long wide when wide is 0 or 1=>wide==1,decimal exact when exact is 0m or 1m=>exact==1m,string text when text is "0" or "1"=>text=="1",string text when bool.TryParse(text,out var flag)=>flag,_=>throw Invalid()};
-        if(type is "date" or "datetime")return value switch{DateTime date=>date,string text when DateTime.TryParse(text,culture,DateTimeStyles.RoundtripKind,out var date)=>date,_=>throw Invalid()};
-        if(type=="time")
-        {
-            try{return value switch{TimeSpan time=>time,string text=>SqlTimeValue.ParseText(text)??throw Invalid(),_=>throw Invalid()};}
-            catch(JsonException){throw Invalid();}
-        }
-        throw Invalid();
-    }
-    /// <summary>逻辑类型不带数据库品牌，方言名称和占位符由实际适配器承担。</summary>
-    internal static string Type(string value)=>value.ToLowerInvariant() switch
-    {"id" or "long" or "bigint" or "int64"=>"int64","integer" or "int" or "int32"=>"int32","boolean" or "bool"=>"bool","money" or "number" or "decimal"=>"decimal","double"=>"double","date"=>"date","datetime" or "timestamp"=>"datetime","time"=>"time","string" or "text" or "varchar"=>"string",_=>throw Invalid()};
+    internal static string Type(string value)=>FixedConditionValueBinding.NormalizeType(value);
+
     /// <summary>拒绝信息不回显账号、表单值或含字面量的原配置。</summary>
     private static ArgumentException Invalid()=>new("固定条件的值或逻辑类型不符合已发布字段定义。");
 }

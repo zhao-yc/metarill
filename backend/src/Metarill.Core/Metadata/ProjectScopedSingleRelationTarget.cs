@@ -499,8 +499,8 @@ public static class ProjectScopedSingleRelationTarget
     public static FixedConditionPlan ControlScope(MetadataCatalog catalog,TableMetadata owner,ColumnMetadata foreign,
         TableMetadata target,PageMetadata? sourcePage=null)
     {
-        var members=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
-            .Select(column=>column.ColumnName).ToArray();
+        var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
+        var members=columns.Select(column=>column.ColumnName).ToArray();
         if(foreign.ControlKind!="List")return FixedConditionPlan.Compile(null,members);
         using var definition=Definition(foreign);
         var fixedQuery=UsesFixedListCandidates(catalog);
@@ -510,9 +510,15 @@ public static class ProjectScopedSingleRelationTarget
             using var overlay=PageDetail(catalog,page,foreign);
             return Normalize(EffectiveListWhereSql(definition.RootElement,overlay?.RootElement,fixedQuery));
         }).Distinct(StringComparer.Ordinal).ToArray();
+        var scope=FixedConditionPlan.Compile(definitions.FirstOrDefault(),members);
         if(definitions.Length>1)
-            throw new InvalidOperationException("同一物理名称副本的来源页附加条件必须一致。");
-        return FixedConditionPlan.Compile(definitions.SingleOrDefault(),members);
+        {
+            // 相同文本直接复用。不同写法只有绑定后的每个实际条件一致才能共用物理副本。
+            var types=columns.ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.Ordinal);
+            if(definitions.Skip(1).Any(text=>!scope.HasEquivalentTerms(FixedConditionPlan.Compile(text,members),types)))
+                throw new InvalidOperationException("同一物理名称副本的来源页附加条件必须一致。");
+        }
+        return scope;
 
         string Normalize(string text)=>string.Join(" AND ",FixedConditionPlan.Compile(text,members).Terms
             .Where(term=>GlobalCrossTableTarget.Declared(target)||!ProjectTerm(term))

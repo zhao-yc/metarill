@@ -57,6 +57,28 @@ public sealed class FixedConditionPlan
     public IReadOnlyList<string> Variables {get;}
     public IReadOnlyList<string> Fields {get;}
 
+    /// <summary>固定 AND 条件需双向覆盖。比较保留字段、操作和变量身份，字面量按实际绑定值核对。</summary>
+    internal bool HasEquivalentTerms(FixedConditionPlan other,IReadOnlyDictionary<string,string> logicalTypes)
+    {
+        return CoveredBy(Terms,other.Terms)&&CoveredBy(other.Terms,Terms);
+
+        bool CoveredBy(IReadOnlyList<FixedConditionTerm> requested,IReadOnlyList<FixedConditionTerm> available)=>
+            requested.All(term=>available.Any(candidate=>SameTerm(term,candidate)));
+
+        bool SameTerm(FixedConditionTerm left,FixedConditionTerm right)=>
+            left.Field==right.Field&&left.Comparison==right.Comparison&&left.Values.Count==right.Values.Count&&
+            left.Values.Zip(right.Values,(a,b)=>SameOperand(left.Field,a,b)).All(equal=>equal);
+
+        bool SameOperand(string field,FixedConditionValue left,FixedConditionValue right)
+        {
+            if(left.Kind==FixedConditionValueKind.Variable||right.Kind==FixedConditionValueKind.Variable)
+                return left.Kind==right.Kind&&left.Text==right.Text;
+            var type=FixedConditionValueBinding.NormalizeType(logicalTypes[field]);
+            return FixedConditionValueBinding.SameValue(FixedConditionValueBinding.BindLiteral(left,type),
+                FixedConditionValueBinding.BindLiteral(right,type));
+        }
+    }
+
     /// <summary>仅接收已发布字段白名单；未知字段、任意表达式、语句和缺失值都在生成前拒绝。</summary>
     public static FixedConditionPlan Compile(string? definition,IEnumerable<string> allowedFields)
     {

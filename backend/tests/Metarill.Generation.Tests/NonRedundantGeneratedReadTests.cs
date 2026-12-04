@@ -1022,8 +1022,18 @@ public sealed class NonRedundantGeneratedReadTests
         bool linkedLabel,string labelType)=>
         CheckListPageLabel(globalSource,targetStorage,linkedLabel,labelType,storedSource:true,globalTarget);
 
+    /// <summary>项目与全局字典的下拉全称副本允许跨页使用等价布尔条件，拒绝不同值。</summary>
+    [Theory]
+    [InlineData(false,"true")]
+    [InlineData(true,"true")]
+    [InlineData(false,"false")]
+    [InlineData(true,"false")]
+    public Task Stored_list_name_cache_accepts_equal_typed_conditions(bool globalTarget,string checkboxValue)=>
+        CheckListPageLabel(false,globalTarget?0:1,false,globalTarget?"string":"time",
+            storedSource:true,globalTarget,checkboxValue);
+
     private static async Task CheckListPageLabel(bool globalSource,int targetStorage,bool linkedLabel,string labelType,
-        bool storedSource,bool globalTarget)
+        bool storedSource,bool globalTarget,string? checkboxValue=null)
     {
         const string ns="Example.GlobalListPageLabel";
         var catalog=NonRedundantApplicationFixture.Catalog("mt_global_list_label");
@@ -1097,15 +1107,33 @@ public sealed class NonRedundantGeneratedReadTests
         var foreign=catalog.ConfigColumns.Single(item=>item.Id=="15");
         foreign.ControlKind="List";
         foreign.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("201");
+        if(checkboxValue is not null)
+        {
+            catalog.ConfigColumns.Add(new(){Id="29",ConfigTableId="2",YzProjectId=catalog.YzProjectId,
+                ColumnName="release_enabled",LogicalType="bool"});
+            var detail=System.Text.Json.Nodes.JsonNode.Parse(foreign.ControlDetail)!.AsObject();
+            detail["whereSql"]="release_enabled=1";
+            foreign.ControlDetail=detail.ToJsonString();
+        }
         var expectedPage=alternatePage?"202":"201";
         foreach(var field in catalog.ConfigPageColumns.Where(item=>item.ConfigPageId is "104" or "105"&&item.ConfigColumnId=="15"))
-            field.Extra["controlDetail"]=JsonSerializer.SerializeToElement(alternatePage
+            field.Extra["controlDetail"]=JsonSerializer.SerializeToElement(checkboxValue is not null
+                ?JsonSerializer.Serialize(new {nameField="short_name",whereSql="release_enabled="+checkboxValue})
+                :alternatePage
                 ?"""{"pageId":"202","nameField":"short_name"}"""
                 :"""{"nameField":"short_name"}""");
         catalog.ConfigPages.Single(page=>page.Id=="104").IsExport=1;
         catalog.ConfigPages.Single(page=>page.Id=="104").Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");
         catalog.ConfigPages.Single(page=>page.Id=="105").IsExport=1;
         var actualSource=catalog.ConfigPages.Single(page=>page.Id=="104");
+        if(checkboxValue=="false")
+        {
+            var error=Assert.Throws<InvalidOperationException>(()=>ProjectScopedSingleRelationTarget.ControlScope(catalog,owner,foreign,target));
+            Assert.Contains("来源页附加条件必须一致",error.Message);
+            return;
+        }
+        if(checkboxValue is not null)
+            Assert.Equal("release_enabled",Assert.Single(ProjectScopedSingleRelationTarget.ControlScope(catalog,owner,foreign,target).Terms).Field);
         if(globalTarget)
         {
             var proof=storedSource?GlobalSingleRelationTarget.RequireCachedForPage(catalog,owner,foreign,target,actualSource):
