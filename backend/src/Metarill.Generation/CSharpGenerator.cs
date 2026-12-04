@@ -224,7 +224,7 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
             var isFunction = table.IsFunctionTable == 1;
             if (table.IsView is not (0 or 1) || (table.IsView == 1 && table.IsRongyu != 1))
                 throw new InvalidOperationException($"数据库视图须使用已存在的物理投影：{table.TableName}");
-            var columns = RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(x => x.ConfigTableId == table.Id)).Where(x=>isFunction || x.IsVirtualColumn==0).OrderBy(x => x.SortNo).ThenBy(x => x.ColumnName, StringComparer.Ordinal)
+            var columns = RelationStorageColumns.ForTable(catalog,table).Where(x=>isFunction || x.IsVirtualColumn==0).OrderBy(x => x.SortNo).ThenBy(x => x.ColumnName, StringComparer.Ordinal)
                 .Select(x => new ColumnModel(x, Pascal(x.ColumnName), Camel(x.ColumnName), TypeFor(x))).ToArray();
             // 兼容旧表配置自动补入的系统列，功能表的数据仅来自可编辑表单。
             if (isFunction) columns = columns.Where(column => !column.IsSystem).ToArray();
@@ -246,9 +246,14 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
                     if (!catalog.ConfigColumns.Any(x => x.Id == field.ConfigColumnId && x.ConfigTableId == table.Id)) throw new InvalidOperationException("页面字段跨表引用无效。");
                 bool Has(ColumnModel c, Func<PageColumnMetadata, bool> predicate) => fields.Any(f => f.ConfigColumnId == c.Source.Id && predicate(f));
                 var pageColumns = columns.OrderBy(c => fields.FirstOrDefault(f => f.ConfigColumnId == c.Source.Id)?.SortNo ?? int.MaxValue).ThenBy(c => c.Source.ColumnName, StringComparer.Ordinal).ToArray();
+                // 原页面只在主联接字段可读时带回自动名称。显式列仍遵从原页面配置。
+                bool ShowsJoinDisplay(ColumnModel column) =>
+                    column.Source.Id.StartsWith(RelationStorageColumns.JoinDisplayIdPrefix, StringComparison.Ordinal) &&
+                    fields.Any(field => column.Source.Id[RelationStorageColumns.JoinDisplayIdPrefix.Length..] == field.ConfigColumnId &&
+                        (field.IsVisibleInGrid() || field.IsVisibleInEdit()));
                 // 功能表无业务读取回执，候选及表单规则只绑定实际生成的详情字段。
                 var readable = pageColumns.Where(c => !c.IsLayoutOnly && (isFunction
-                    ? Has(c, f => f.IsVisibleInEdit()) : c.IsId || Has(c, f => f.IsVisibleInGrid() || f.IsVisibleInEdit()))).ToArray();
+                    ? Has(c, f => f.IsVisibleInEdit()) : c.IsId || Has(c, f => f.IsVisibleInGrid() || f.IsVisibleInEdit()) || ShowsJoinDisplay(c))).ToArray();
                 var writable = pageColumns.Where(c => table.IsView == 0 && !c.IsLayoutOnly && !c.IsSystem && !Enabled(c.Source.Extra, "isJoinColumn") && Has(c, f => f.IsVisibleInEdit() && !Enabled(f.Extra, "isReadOnly"))).ToArray();
                 var search = columns.Where(c => Has(c, f => f.IsListFilterEnabled())).ToArray();
                 var sortable = columns.Where(c => Has(c, f => Enabled(f.Extra, "isSort") || Enabled(c.Source.Extra, "isSort"))).ToArray();

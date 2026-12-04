@@ -9,8 +9,10 @@ namespace Metarill.Generation.Tests;
 public sealed class RelationMaintenanceGenerationTests
 {
     /// <summary>发布后的独立维护目录仍按目标列配置读取简称，并将回填接到生成的 Service。</summary>
-    [Fact]
-    public async Task Generated_maintenance_compiles_companion_from_target_display()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Generated_maintenance_compiles_companion_from_target_display(bool explicitCompanion)
     {
         const string prefix = "mt_joined_companion";
         const string projectNamespace = "Example.JoinedCompanion";
@@ -27,6 +29,9 @@ public sealed class RelationMaintenanceGenerationTests
             new() { Id = "28", ConfigTableId = "2", ColumnName = "group_caption", LogicalType = "string", ColumnLength = "100" },
             new() { Id = "35", ConfigTableId = "3", ColumnName = "caption", LogicalType = "string", ColumnLength = "100" }
         ]);
+        if (!explicitCompanion) metadata.ConfigColumns.RemoveAll(column => column.Id == "113");
+        var visible = metadata.ConfigPages.First(page => page.ConfigTableId == "1");
+        metadata.ConfigPageColumns.Add(new() { Id = "90112", ConfigPageId = visible.Id, ConfigColumnId = "112", Name = "客户分组", IsShow = 1, IsEdit = 1 });
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-maintenance-joined-companion");
         var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         var generated = Path.Combine(directory, "generated");
@@ -38,6 +43,12 @@ public sealed class RelationMaintenanceGenerationTests
                 .GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
                 .GetProperty("Catalog")!.GetValue(null)!;
             Assert.Contains("customer_group_name", catalog.MixedSourceColumns[prefix + "_order"]);
+            var entity = assembly.GetType(projectNamespace + ".Generated.Entities.MtJoinedCompanionOrder", true)!;
+            Assert.Equal(typeof(string), entity.GetProperty("CustomerGroupName")!.PropertyType);
+            var vo = assembly.GetType(projectNamespace + ".Generated.VOs.MtJoinedCompanionOrderPage" + visible.Id + "Vo", true)!;
+            var create = assembly.GetType(projectNamespace + ".Generated.DTOs.MtJoinedCompanionOrderPage" + visible.Id + "CreateRequest", true)!;
+            Assert.Equal(!explicitCompanion, vo.GetProperty("CustomerGroupName") is not null);
+            Assert.Null(create.GetProperty("CustomerGroupName"));
             var source = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtJoinedCompanionOrderService.g.cs"));
             var target = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtJoinedCompanionPartyService.g.cs"));
             Assert.Contains("relationPatch.ContainsKey(\"customer_group_name\")", source);

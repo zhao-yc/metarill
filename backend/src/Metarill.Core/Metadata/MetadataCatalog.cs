@@ -181,7 +181,7 @@ public static class MetadataValidation
         {
             RequireIdentifier(column.ColumnName);
             MetadataColumnTypePolicy.RequireEmptyStringDefault(column, column.LogicalType);
-            if((column.Id.StartsWith(CascadeTreeStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)||column.Id.StartsWith(CrossTableStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)||column.Id.StartsWith(MultiNameStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)))throw new InvalidOperationException("显式配置字段不能占用关系派生列的保留标识。");
+            if((column.Id.StartsWith(CascadeTreeStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)||column.Id.StartsWith(CrossTableStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)||column.Id.StartsWith(MultiNameStorageColumns.ReservedIdPrefix,StringComparison.Ordinal)||column.Id.StartsWith(RelationStorageColumns.JoinDisplayIdPrefix,StringComparison.Ordinal)))throw new InvalidOperationException("显式配置字段不能占用关系派生列的保留标识。");
             if (!tables.ContainsKey(column.ConfigTableId)) throw new InvalidOperationException("字段引用不存在的表。");
         }
         foreach (var page in pages.Values)

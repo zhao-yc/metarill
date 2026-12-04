@@ -148,10 +148,19 @@ internal static class ConfigurationJoinRules
     {
         var published = candidates.Where(column => CanCompile(catalog, tables, column)).ToArray();
         if (published.Length == 0) return;
+        var displayTypes = published.ToDictionary(column => column.Id, DisplayType, StringComparer.Ordinal);
         applyChange();
         var updated = catalog.ConfigColumns.ToDictionary(column => column.Id, StringComparer.Ordinal);
         foreach (var column in published)
-            if (!CanCompile(catalog, tables, updated[column.Id])) throw Conflict(tables, column, subject);
+            if (!CanCompile(catalog, tables, updated[column.Id]) ||
+                displayTypes[column.Id] is { } type && DisplayType(updated[column.Id]) != type)
+                throw Conflict(tables, column, subject);
+
+        // 自动副列随目标定义生成。比较旧物理类型，避免两边同变后误判为兼容。
+        string? DisplayType(ColumnMetadata column) =>
+            tables[column.ConfigTableId].IsRongyu == 1 && column.ColumnName.EndsWith("_id", StringComparison.Ordinal)
+                ? RelationStorageColumns.ForTable(catalog, tables[column.ConfigTableId])
+                    .SingleOrDefault(display => display.Id == RelationStorageColumns.JoinDisplayIdPrefix + column.Id)?.LogicalType : null;
     }
 
     /// <summary>回填和实时读取使用相同的类型判定，此处只识别真实可发布的旧配置。</summary>

@@ -32,8 +32,14 @@ public static class MetadataStoragePolicy
     /// <summary>冗余模式继续沿原虚拟标志；非冗余只在实体表生效，不修改输入元数据。</summary>
     public static MetadataStoragePlan Compile(TableMetadata table,IEnumerable<ColumnMetadata> tableColumns)
     {
-        ArgumentNullException.ThrowIfNull(table);ArgumentNullException.ThrowIfNull(tableColumns);var columns=RelationStorageColumns.Expand(table,tableColumns).ToArray();
-        if(columns.Any(column=>column.ConfigTableId!=table.Id)||columns.Select(column=>column.Id).Distinct(StringComparer.Ordinal).Count()!=columns.Length)throw new InvalidOperationException("存储计划的字段归属不一致或ID重复。");
+        ArgumentNullException.ThrowIfNull(table);ArgumentNullException.ThrowIfNull(tableColumns);
+        return CompileExpanded(table, RelationStorageColumns.Expand(table, tableColumns));
+    }
+
+    /// <summary>字段目录已展开时直接判定存储归属，避免重复生成附属列。</summary>
+    private static MetadataStoragePlan CompileExpanded(TableMetadata table, IReadOnlyList<ColumnMetadata> columns)
+    {
+        if(columns.Any(column=>column.ConfigTableId!=table.Id)||columns.Select(column=>column.Id).Distinct(StringComparer.Ordinal).Count()!=columns.Count)throw new InvalidOperationException("存储计划的字段归属不一致或ID重复。");
         var nonredundant=UsesNonRedundantStorage(table);var managed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if(nonredundant)
         {
@@ -70,7 +76,7 @@ public static class MetadataStoragePolicy
         return new(columns,kinds);
     }
     /// <summary>按表筛选后一次编译，避免每个调用点使用不同虚拟或派生字段规则。</summary>
-    public static MetadataStoragePlan ForTable(MetadataCatalog catalog,TableMetadata table)=>Compile(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id));
+    public static MetadataStoragePlan ForTable(MetadataCatalog catalog,TableMetadata table)=>CompileExpanded(table,RelationStorageColumns.ForTable(catalog,table));
     /// <summary>只有非冗余实体中未声明为联接的标题和页签不再产生可读列。</summary>
     public static bool IsLayoutField(TableMetadata table, string controlKind, bool isJoinColumn) =>
         UsesNonRedundantStorage(table) && !isJoinColumn && IsLayoutControl(controlKind);

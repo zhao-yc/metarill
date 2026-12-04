@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Metarill.Core.Metadata;
 using Metarill.Data.Relations;
+using Metarill.Data.Schema;
 using Xunit;
 namespace Metarill.Data.Tests;
 
@@ -23,10 +24,14 @@ public sealed class RelationMaintenanceCatalogTests
 
     /// <summary>联接 ID 两端分别配置显示列。目标的同名旧列不能被误读为当前标签。</summary>
     [Theory]
-    [InlineData(1, "title", "maintenance_target", "company_title")]
-    [InlineData(0, "title", "maintenance_company", "title")]
-    [InlineData(1, "id", null, null)]
-    public void Joined_id_companion_uses_the_target_columns_own_display(int targetStorage, string display, string? labelTable, string? labelColumn)
+    [InlineData(1, "title", "maintenance_target", "company_title", true)]
+    [InlineData(0, "title", "maintenance_company", "title", true)]
+    [InlineData(1, "id", null, null, true)]
+    [InlineData(1, "title", "maintenance_target", "company_title", false)]
+    [InlineData(0, "title", "maintenance_company", "title", false)]
+    [InlineData(1, "id", null, null, false)]
+    public void Joined_id_companion_uses_the_target_columns_own_display(int targetStorage, string display,
+        string? labelTable, string? labelColumn, bool explicitCompanion)
     {
         var model = Catalog();
         model.ConfigTables.Single(table => table.Id == "target").IsRongyu = targetStorage;
@@ -45,6 +50,22 @@ public sealed class RelationMaintenanceCatalogTests
         ]);
         if (targetStorage == 0)
             model.ConfigColumns.RemoveAll(column => column.Id == "target_company_label");
+        if (!explicitCompanion)
+        {
+            model.ConfigColumns.RemoveAll(column => column.Id == "source_label");
+            var schema = MySqlSchemaPlanner.Compile(model, "joined_display");
+            var fields = schema.Tables.Single(table => table.Name == "maintenance_source").Columns;
+            if (labelTable is null)
+                Assert.DoesNotContain(fields, field => field.Name == "target_company_name");
+            else
+                Assert.Equal("varchar(100)", Assert.Single(fields, field => field.Name == "target_company_name").StoreType);
+        }
+        var owner = model.ConfigTables.Single(table => table.Id == "source");
+        var selected = model.ConfigColumns.Single(column => column.Id == "source_company");
+        var expectedSync = labelTable is null ? new[] { "target_company_id" } : ["target_company_id", "target_company_name"];
+        Assert.Equal(expectedSync, RelationStorageColumns.SelectPhysicalOperationColumns(model, owner, selected, false).Select(field => field.ColumnName));
+        Assert.Equal(!explicitCompanion ? expectedSync : ["target_company_id"],
+            RelationStorageColumns.SelectPhysicalOperationColumns(model, owner, selected, true).Select(field => field.ColumnName));
 
         var catalog = RelationMaintenanceCatalog.Compile(model);
         var plan = catalog.Plans["source"];

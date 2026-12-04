@@ -200,6 +200,8 @@ internal static class ConfigurationReferenceRules
     {
         var byName = columns.ToLookup(column => (column.ConfigTableId, column.ColumnName));
         var tableNames = tables.Values.ToLookup(table => table.TableName, StringComparer.Ordinal);
+        MetadataCatalog? displayCatalog = null;
+        var implicitDisplays = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
         var crossControls = columns.Where(column => column.ControlKind == "CascadeTree" && column.IsVirtualColumn == 0 &&
                 !IsJoinColumn(column) && tables.GetValueOrDefault(column.ConfigTableId) is
                     { IsRongyu: 0 or 1, IsView: 0, IsFunctionTable: 0 })
@@ -303,9 +305,11 @@ internal static class ConfigurationReferenceRules
         void AddDisplayReferences(ColumnMetadata source, ColumnMetadata leaf, List<ConfigurationRelationReference> references)
         {
             if (tables[source.ConfigTableId].IsRongyu != 1 ||
-                !source.ColumnName.EndsWith("_id", StringComparison.Ordinal) || !leaf.ColumnName.EndsWith("_id", StringComparison.Ordinal) ||
-                byName[(source.ConfigTableId, MetadataStoragePolicy.Auxiliary(source))].SingleOrDefault() is not { IsVirtualColumn: 0 } cache ||
-                IsJoinColumn(cache)) return;
+                !source.ColumnName.EndsWith("_id", StringComparison.Ordinal) || !leaf.ColumnName.EndsWith("_id", StringComparison.Ordinal)) return;
+            var cacheName = MetadataStoragePolicy.Auxiliary(source);
+            if (cacheName.Length == 0) return;
+            var cache = byName[(source.ConfigTableId, cacheName)].SingleOrDefault();
+            if (cache is null ? !HasImplicitDisplay(source) : cache.IsVirtualColumn != 0 || IsJoinColumn(cache)) return;
             var name = MetadataStoragePolicy.Auxiliary(leaf);
             if (name.Length == 0) return;
             if (byName[(leaf.ConfigTableId, name)].SingleOrDefault() is { IsVirtualColumn: 0 } display)
@@ -322,6 +326,24 @@ internal static class ConfigurationReferenceRules
                 byName[(table.Id, label)].SingleOrDefault() is not { IsVirtualColumn: 0 } value) return;
             references.AddRange(displayReferences);
             references.Add(new(ConfigurationRelationReferenceKind.Column, value.Id));
+        }
+
+        // 与物理结构使用同一规则，只登记实际生成的显示副列，避免阻塞未发布草稿。
+        bool HasImplicitDisplay(ColumnMetadata source)
+        {
+            displayCatalog ??= new()
+            {
+                YzProjectId = tables.Values.Select(table => table.YzProjectId).FirstOrDefault(id => id.Length > 0) ?? source.YzProjectId,
+                ConfigTables = tables.Values.ToList(), ConfigColumns = columns.ToList(), ConfigPages = pages.Values.ToList()
+            };
+            if (!implicitDisplays.TryGetValue(source.ConfigTableId, out var generated))
+            {
+                generated = RelationStorageColumns.ForTable(displayCatalog, tables[source.ConfigTableId])
+                    .Where(column => column.Id.StartsWith(RelationStorageColumns.JoinDisplayIdPrefix, StringComparison.Ordinal))
+                    .Select(column => column.Id).ToHashSet(StringComparer.Ordinal);
+                implicitDisplays.Add(source.ConfigTableId, generated);
+            }
+            return generated.Contains(RelationStorageColumns.JoinDisplayIdPrefix + source.Id);
         }
 
         TableMetadata? ResolveTarget(ColumnMetadata relation, string segment, List<ConfigurationRelationReference> path)

@@ -6595,11 +6595,15 @@ public sealed partial class ConfigurationMaterializedValueTests
 
     /// <summary>字段编辑不能使已经可回填的联接 ID 辅助列失效。</summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Joined_id_display_dependencies_survive_field_changes(bool mcp, bool derived)
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    public async Task Joined_id_display_dependencies_survive_field_changes(bool mcp, bool derived, bool explicitCompanion)
     {
         using var f = new Fixture();
         f.Get("config_table", 10)["is_rongyu"] = 1;
@@ -6614,7 +6618,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var joined = Field(104, 10, "client_region_id", "int64");
         joined["is_join_column"] = 1;
         joined["column_full_name"] = "client.region_id";
-        Field(105, 10, "client_region_name", "string");
+        if (explicitCompanion) Field(105, 10, "client_region_name", "string");
         Field(106, 10, "region_caption", "string");
         var target = Field(113, 11, "region_id", "int64");
         target["link_config_table_id"] = 12L;
