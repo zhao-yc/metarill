@@ -13,7 +13,11 @@ public static class CrossTableExcelPath
         RequireShape(levelCount,joiner,textLevels);
         if(path is null||path.Path.Count==0)return null;
         RequirePath(path,levelCount,joiner,textLevels);
-        return string.Join(joiner,path.Path.Select(node=>node.Name).Concat(Enumerable.Repeat("",levelCount-path.Path.Count)));
+        var names = path.Path.Select(node => node.Name).Concat(Enumerable.Repeat("", levelCount - path.Path.Count)).ToArray();
+        var text = string.Join(joiner, names);
+        if (!text.Split(joiner, StringSplitOptions.None).SequenceEqual(names) ||
+            HasAmbiguousSplit(text, joiner, levelCount, explicitDepth: true)) throw Invalid();
+        return text;
     }
 
     /// <summary>完整/补空路径按根绑定；旧短写检查每个可能连续层段，只接受唯一实际路径。</summary>
@@ -40,6 +44,7 @@ public static class CrossTableExcelPath
         var count=parts.Length;
         if(explicitDepth)while(count>0&&parts[count-1].Length==0)count--;
         if(count==0||parts.Take(count).Any(string.IsNullOrEmpty)||!explicitDepth&&parts.Any(string.IsNullOrEmpty))throw Invalid();
+        if (HasAmbiguousSplit(text, joiner, parts.Length, explicitDepth)) throw Invalid();
         CrossTablePath? selected=null;var matchedIds=new string[count];
         for(var offset=0;offset<=(explicitDepth?0:levelCount-count);offset++)
         {
@@ -66,6 +71,56 @@ public static class CrossTableExcelPath
         }
         return selected??throw Invalid();
     }
+
+    /// <summary>重叠分隔符可能同时属于名称和层间边界。合并到达同一位置的分法，发现第二种有效分法即拒绝。</summary>
+    private static bool HasAmbiguousSplit(string text, string joiner, int partCount, bool explicitDepth)
+    {
+        if (joiner.Length == 1) return false;
+        var previous = text.IndexOf(joiner, StringComparison.Ordinal);
+        while (previous >= 0)
+        {
+            var next = text.IndexOf(joiner, previous + 1, StringComparison.Ordinal);
+            if (next < 0) return false;
+            if (next - previous < joiner.Length) break;
+            previous = next;
+        }
+        if (previous < 0) return false;
+
+        var states = new Dictionary<(int Start, bool EmptySuffix), int> { [(0, false)] = 1 };
+        var complete = 0;
+        for (var part = 1; part <= partCount && states.Count > 0; part++)
+        {
+            var nextStates = new Dictionary<(int Start, bool EmptySuffix), int>();
+            foreach (var ((start, emptySuffix), ways) in states)
+            {
+                var first = text.IndexOf(joiner, start, StringComparison.Ordinal);
+                if (first < 0)
+                {
+                    if ((!explicitDepth || part == partCount) && ValidPart(start, text.Length, emptySuffix))
+                        complete += ways;
+                    if (complete > 1) return true;
+                    continue;
+                }
+                if (part == partCount) continue;
+
+                // 越过首处分隔符会把完整分隔符留在名称中，所以仅考虑与它重叠的切法。
+                for (var cut = first; cut >= 0 && cut < first + joiner.Length;
+                    cut = text.IndexOf(joiner, cut + 1, StringComparison.Ordinal))
+                {
+                    if (!ValidPart(start, cut, emptySuffix)) continue;
+                    var state = (cut + joiner.Length, start == cut);
+                    nextStates[state] = Math.Min(2, nextStates.GetValueOrDefault(state) + ways);
+                }
+            }
+            states = nextStates;
+        }
+        return false;
+
+        bool ValidPart(int start, int end, bool emptySuffix) => start == end
+            ? explicitDepth && start != 0
+            : !emptySuffix && ValidName(text[start..end], joiner);
+    }
+
     /// <summary>固定层数及分隔符只来自生成计划，不从Excel请求决定。</summary>
     private static void RequireShape(int count,string joiner,IReadOnlyList<bool>? textLevels)
     {

@@ -19,6 +19,54 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class CrossTableExcelLosslessGenerationTests
 {
+    /// <summary>原生成行解析同时存在两个合法目标时拒绝歧义单元格，普通部分路径仍按名称还原。</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task Original_excel_rejects_ambiguous_delimiter_boundaries(int sourceStorage)
+    {
+        const string ns = "Example.PathExcel";
+        var catalog = CrossTableExcelImportColumnsTests.Catalog("pathexcel", "string");
+        catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = sourceStorage;
+        var control = catalog.ConfigColumns.Single(column => column.Id == "25");
+        var detail = JsonNode.Parse(control.ControlDetail)!;
+        detail["displayJoiner"] = "::";
+        control.ControlDetail = detail.ToJsonString();
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == control.Id).IsShow = 1;
+        RedundantMultiNameCacheTests.Published(catalog);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-cross-excel-delimiter");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var runtime = new SharedExcelReadTransport(assembly, ns, "PathexcelSource", sourceCondition: true);
+            runtime.Add("PathexcelCountry", Node(11, "国甲"));
+            runtime.Add("PathexcelCountry", Node(12, "国甲:"));
+            runtime.Add("PathexcelArea", Area(21, ":区甲", 11));
+            runtime.Add("PathexcelArea", Area(22, "区甲", 12));
+            runtime.Add("PathexcelArea", Area(23, "乙区", 11));
+            var before = runtime.Reads.Count;
+            var rejected = await Assert.ThrowsAsync<PageImportException>(
+                () => runtime.Parse(new() { ["级联"] = "国甲:::区甲::" }));
+            Assert.Equal(PageImportError.Relation, rejected.Code);
+            Assert.Equal(before, runtime.Reads.Count);
+            var valid = await runtime.Parse(new() { ["级联"] = "国甲::乙区::" });
+            Assert.Equal("11", valid["countryId"].ToString());
+            Assert.Equal("23", valid["areaId"].ToString());
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+
+        static Dictionary<string, object?> Node(long id, string name) =>
+            new() { ["Id"] = id, ["Name"] = name, ["YzProjectId"] = 9007199254740993L, ["Status"] = 1 };
+        static Dictionary<string, object?> Area(long id, string name, long parent)
+        {
+            var node = Node(id, name);
+            node["PathexcelCountryId"] = parent;
+            return node;
+        }
+    }
+
     /// <summary>固定路径按名称原文还原，数据库默认排序规则不能把不同大小写的名称当作重名。</summary>
     [Theory]
     [InlineData(1)]

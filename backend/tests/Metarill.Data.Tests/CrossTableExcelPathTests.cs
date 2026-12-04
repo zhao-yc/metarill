@@ -53,6 +53,36 @@ public sealed class CrossTableExcelPathTests
         Assert.Equal(2,(await Resolve("国甲->区甲->",joiner:"->")).Path.Count);
         Assert.Null(CrossTableExcelPath.Format(null,3,"/"));Assert.Null(CrossTableExcelPath.Format(new([],""),3,"/"));
     }
+
+    /// <summary>多字符分隔符与名称重叠时，在任何候选读取前拒绝完整路径、部分路径和旧简写。</summary>
+    [Theory]
+    [InlineData("国甲:::区甲::城市甲")]
+    [InlineData("国甲:::区甲::")]
+    [InlineData("国甲:::区甲")]
+    public async Task Overlapping_separator_cannot_choose_the_first_spelling(string text)
+    {
+        var error = await Assert.ThrowsAsync<PageImportException>(() => CrossTableExcelPath.ResolveAsync(text, 3, "::",
+            (_, _, _, _, _) => throw new InvalidOperationException("歧义路径不能读取候选。"),
+            (_, _, _) => throw new InvalidOperationException("歧义路径不能还原候选。")));
+        Assert.Equal(PageImportError.Relation, error.Code);
+    }
+
+    /// <summary>分隔符的一部分可以留在名称内，前提是拼接后还可唯一分段。</summary>
+    [Fact]
+    public async Task Overlapping_separator_still_accepts_unambiguous_padding_and_names()
+    {
+        var path = Path(2);
+        var trailing = new CrossTablePath([path.Path[0] with { Name = "国甲:" }, path.Path[1]], "");
+        var leading = new CrossTablePath([path.Path[0], path.Path[1] with { Name = ":区甲" }], "");
+        Assert.Throws<PageImportException>(() => CrossTableExcelPath.Format(trailing, 3, "::"));
+        Assert.Throws<PageImportException>(() => CrossTableExcelPath.Format(leading, 3, "::"));
+        Assert.Equal("国甲::::", CrossTableExcelPath.Format(Path(1), 3, "::"));
+        Assert.Single((await Resolve("国甲::::", joiner: "::")).Path);
+        Assert.Equal("国甲::区甲::", CrossTableExcelPath.Format(path, 3, "::"));
+        Assert.Equal(2, (await Resolve("国甲::区甲::", joiner: "::")).Path.Count);
+        var inner = new CrossTablePath([path.Path[0], path.Path[1] with { Name = "区:甲" }], "");
+        Assert.Equal("国甲::区:甲::", CrossTableExcelPath.Format(inner, 3, "::"));
+    }
     /// <summary>名称含分隔符、空白或非规范主键时，拒绝产生不能安全反查的导出文本。</summary>
     [Theory][InlineData("国/甲","1")][InlineData("国甲 ","1")][InlineData("","1")][InlineData("国甲","01")][InlineData("国甲","1e2")]
     public void Unsafe_export_is_rejected(string name,string id)
