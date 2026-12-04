@@ -150,6 +150,8 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
     [InlineData(4,0,2,"edit","OverWriteByFirstColumn",false)]
     [InlineData(1,0,1,"list","OverWriteByFirstColumn",true,"4")]
     [InlineData(3,1,2,"edit","OverWriteByFirstColumn",false,"5")]
+    [InlineData(1,1,0,"list","OnlyNew",false,null,null,true)]
+    [InlineData(1,1,1,"list","OnlyNew",false,"4",null,true)]
     [InlineData(4,1,2,"edit","OverWriteByFirstColumn",false,null,null,true)]
     [InlineData(3,1,2,"edit","OverWriteByFirstColumn",false,"5",null,true)]
     [InlineData(1,1,0,"list","OnlyNew",false,null,"scope_key")]
@@ -263,7 +265,7 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
             // 业务行仍存在时，普通页读取同样受实际候选页的父节点状态约束。
             async Task VerifyOrdinaryReads()
             {
-                Seed(13,"丙",inactiveLeaf:true);
+                Seed(13,"丙",inactiveParent:true);
                 var inactiveParentRow=Base(105,"停用父级下的原记录");
                 foreach(var level in path.Levels)inactiveParentRow[level.Id.Property]=13L;
                 runtime.Add(Entity,inactiveParentRow);
@@ -300,7 +302,7 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
 
             string[] Names(string label)=>path.Levels.Select((level,index)=>
                 level.Read.Target.Source.Id=="2"&&roles.Length==1?"源"+label:new[]{"国","区","城"}[index]+label).ToArray();
-            void Seed(long id,string label,bool inactiveLeaf=false)
+            void Seed(long id,string label,bool inactiveParent=false)
             {
                 var fields=Base(id,"源"+label);var names=Names(label);
                 foreach(var (level,index) in path.Levels.Select((level,index)=>(level,index)))
@@ -308,7 +310,7 @@ public sealed class CrossTableExcelSourceRoleGenerationTests
                     var target=level.Read.Target.Source.Id=="2"?fields:new Dictionary<string,object?>
                         {{"Id",id},{"Name",names[index]},{"YzProjectId",level.Read.Target.IsGlobal?800L:9007199254740993L},{"Status",1}};
                     target[level.Read.Name.Property]=names[index];
-                    if(inactiveLeaf&&index==path.Levels.Count-1)target["Status"]=0;
+                    if(inactiveParent&&index==depth)target["Status"]=0;
                     if(level.Read.Parent is{} parent)target[parent.Property]=id;
                     if(level.Read.Target.Source.Id!="2")runtime.Add(level.Read.Target.Name,target);
                 }
