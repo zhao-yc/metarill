@@ -195,11 +195,19 @@ public sealed partial class MenuWorkbenchBusiness(SqlRowStore store,MetadataRepo
             throw new InvalidOperationException("含子菜单的目录不能跨分组移动，请先迁移子菜单。");
     }
 
-    /// <summary>在项目事务内核对有效菜单授权。独立页面权限不引用菜单，仍保留原授权形态。</summary>
+    /// <summary>在项目事务内保护已保存的一级目录配置和有效导航授权。</summary>
     private async Task RequireUnreferencedAsync(MenuMetadata menu, bool mcp, CancellationToken token)
     {
+        var id = ParseMenuId(menu.Id);
+        if (menu.Kind == "DIRECTORY" && string.IsNullOrEmpty(menu.ParentMenuId))
+        {
+            // 页面可以先保存一级菜单、稍后才创建导航子项，单查菜单树会漏掉这种引用。
+            var pages = await store.ReadProjectedForUpdateAsync("config_custom_page", ["id"],
+                new Dictionary<string, object?> { ["config_first_menu_id"] = id, ["yz_project_id"] = ParseMenuId(menu.YzProjectId) }, token);
+            if (pages.Count != 0) throw MenuRule("仍有自定义页面引用此一级菜单，请先调整页面的一级菜单配置。", mcp);
+        }
         var references = await store.ReadProjectedForUpdateAsync("yz_role_permission", ["id"],
-            new Dictionary<string, object?> { ["config_menu_id"] = ParseMenuId(menu.Id) }, token);
+            new Dictionary<string, object?> { ["config_menu_id"] = id }, token);
         if (references.Count != 0) throw MenuRule("菜单仍有角色授权，请先处理引用。", mcp);
     }
 

@@ -131,6 +131,55 @@ public sealed class MenuWorkbenchMutationTests
         fixture.Row("config_menu", Menu)["parent_menu_id"] = NestedDirectory;
     }
 
+    /// <summary>页面已选用一级菜单但尚无导航入口时，原入口仍需保护已保存的目录引用。</summary>
+    [Theory]
+    [InlineData("web-delete")]
+    [InlineData("mcp-delete")]
+    [InlineData("mcp-move")]
+    public async Task Saved_custom_page_directory_protects_menu_group(string entry)
+    {
+        using var f = new PrincipalRealmFixture();
+        var (business, request) = await Setup(f);
+        var project = long.Parse(f.PlatformProject);
+        var admin = long.Parse(f.PlatformAdmin);
+        const long otherAdmin = 4840, customPage = 4841, deletedPage = 4842, unrelatedPage = 4843;
+        f.Add("yz_admin_type", ("id", otherAdmin), ("yz_project_id", project), ("name", "另一个后台"));
+        f.Add("config_menu", ("id", OtherRoot), ("yz_project_id", project), ("yz_admin_type_id", admin),
+            ("name", "业务分组"), ("kind", "DIRECTORY"));
+        foreach (var (page, directory) in new[] { (customPage, OtherRoot), (deletedPage, OtherRoot), (unrelatedPage, Root) })
+            f.Add("config_custom_page", ("id", page), ("yz_project_id", project), ("yz_admin_type_id", admin),
+                ("name", "自定义页"), ("page_path", $"pages/custom/sample_{page}"), ("config_first_menu_id", directory));
+        f.Row("config_custom_page", deletedPage)["delete_no"] = DateTime.UtcNow;
+        request.Id = OtherRoot.ToString();
+        request.Kind = "FIRST_MENU";
+        request.ParentId = null;
+        request.TargetPageId = null;
+        request.Name = "分组仍可改名";
+        request.Revision = Revision(await business.SnapshotAsync(f.PlatformProject, f.PlatformAdmin));
+        request.Revision = Revision(await business.SaveAsync(request));
+
+        Task Mutate() => entry switch
+        {
+            "mcp-delete" => business.DeleteForMcpAsync(request.Id, first: true, CancellationToken.None),
+            "mcp-move" => business.SaveForMcpAsync(request.Id, first: true, new(AdminTypeId: otherAdmin.ToString()), CancellationToken.None),
+            _ => business.SaveAsync(request, deleting: true)
+        };
+
+        f.Provider.Commands.Clear();
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(Mutate);
+        Assert.Contains("自定义页面", error.Message);
+        Assert.DoesNotContain(f.Provider.Commands, sql => sql.StartsWith("UPDATE `config_menu`", StringComparison.Ordinal));
+        Assert.Equal(admin, f.Row("config_menu", OtherRoot)["yz_admin_type_id"]);
+        Assert.Null(f.Row("config_menu", OtherRoot).GetValueOrDefault("delete_no"));
+        Assert.Equal(OtherRoot, f.Row("config_custom_page", customPage)["config_first_menu_id"]);
+
+        f.Row("config_custom_page", customPage)["config_first_menu_id"] = null;
+        await Mutate();
+        if (entry == "mcp-move") Assert.Equal(otherAdmin, f.Row("config_menu", OtherRoot)["yz_admin_type_id"]);
+        else Assert.NotNull(f.Row("config_menu", OtherRoot)["delete_no"]);
+        Assert.Equal(Root, f.Row("config_custom_page", unrelatedPage)["config_first_menu_id"]);
+    }
+
     /// <summary>候选和三个写入入口都按真实父参数判断，拒绝后保留原树和授权。</summary>
     [Theory]
     [InlineData("web", "where_sql", "parent_ref=@parent_id")]

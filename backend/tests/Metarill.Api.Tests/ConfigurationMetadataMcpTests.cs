@@ -512,10 +512,11 @@ public sealed partial class ConfigurationMetadataMcpTests
             if (locking)
             {
                 Assert.True(EnableMenuWrites);
-                Assert.NotNull(transaction);
-                Assert.Contains(table, new[] { "yz_project", "yz_role_permission" });
+                var menuTransaction = Assert.IsType<ReadTransaction>(transaction);
+                Assert.Contains(table, new[] { "yz_project", "yz_role_permission", "config_custom_page" });
                 Assert.Equal(["id"], fields);
-                ((ReadTransaction)transaction!).MenuProjectLocked |= table == "yz_project";
+                if (table == "yz_project") menuTransaction.MenuProjectLocked = true;
+                else Assert.True(menuTransaction.MenuProjectLocked);
             }
             else if (!EnableMenuWrites && (table != "yz_project" || transaction is not null))
                 Assert.Equal(IsolationLevel.RepeatableRead, transaction?.IsolationLevel);
@@ -529,6 +530,8 @@ public sealed partial class ConfigurationMetadataMcpTests
                 where.Add(equality.Groups[1].Value, parameters[equality.Groups[2].Value].Value);
             }
             if (table is not ("yz_project" or "yz_role_permission")) Assert.Equal(Project, where["yz_project_id"]);
+            if (locking && table == "config_custom_page")
+                Assert.Equal(["config_first_menu_id", "yz_project_id"], where.Keys.Order(StringComparer.Ordinal));
             var data = new DataTable();
             foreach (var field in fields) data.Columns.Add(field, typeof(object));
             foreach (var row in rows[table].Where(row => row.GetValueOrDefault("delete_no") is null &&
