@@ -449,8 +449,8 @@ export default {
     },
     saveEntity: function (successFunction, close) {
       var that = this;
-      const current = yzp.captureOriginalDetailContext(that);
       if (this.page_is_function_table) {
+        const current = yzp.captureOriginalDetailContext(that);
         // 功能表不走标准 add/update，只校验表单后交给自定义按钮继续执行。
         this.$refs.entityForm.validate().then(valid_res => {
           if (!current()) return;
@@ -463,9 +463,7 @@ export default {
         })
         return;
       }
-      this.$refs.entityForm.validate().then(valid_res => {
-        if (!current()) return;
-        //console.log('表单数据信息：', valid_res);
+      return yzp.validateOriginalDetail(that, () => {
         var method = 'add';
         if (!utils.isBlank(this.id)) {
           method = 'update';
@@ -478,7 +476,7 @@ export default {
           close,
           notifyMenu: true,
         })
-      }).catch(err => {
+      }, err => {
 
         console.log('表单错误信息：', err);
       })

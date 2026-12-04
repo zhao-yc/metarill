@@ -38,6 +38,35 @@ export function captureOriginalDetailContext(page, getIdentity) {
   return () => detailRequests.get(page) === state && page.id === id && page.parent_id === parent && getIdentity() === identity;
 }
 
+/** 同一详情只校验一份当前草稿，过期值的成功或失败均不能触发当前保存。 */
+export async function validateOriginalDetail(page, onValid, onError, getIdentity) {
+  const detail = originalDetailState(page);
+  const current = captureOriginalDetailContext(page, getIdentity);
+  if (detail.validation?.()) return;
+  detail.validation = current;
+  const available = () => detail.validation === current && current() &&
+    !page.readOnlyCondition && !detail.save?.pending && !detail.action;
+  try {
+    while (available()) {
+      // 原控件先同步显隐及模型，结果返回后再检查这次校验读取的值。
+      await page.$nextTick();
+      const form = page.$refs?.entityForm;
+      if (!available() || !form) return;
+      const values = JSON.stringify(page.entity);
+      let failure;
+      try { await form.validate(); } catch (error) { failure = { error }; }
+      if (!available() || page.$refs?.entityForm !== form) return;
+      if (values !== JSON.stringify(page.entity)) continue;
+      if (failure) throw failure.error;
+      return onValid();
+    }
+  } catch (error) {
+    if (detail.validation === current && current()) onError(error);
+  } finally {
+    if (detail.validation === current) delete detail.validation;
+  }
+}
+
 /** 保留原请求配置，只把同一视图的最新详情回执交给表单。 */
 export function requestOriginalDetail(page, options, { request, getIdentity }) {
   const state = originalDetailState(page);

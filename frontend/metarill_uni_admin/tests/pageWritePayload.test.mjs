@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { mergePageWriteSchemas, writeMergedSchema } from '../scripts/merge-page-write-schemas.mjs';
 
 const source = await readFile(new URL('../common/yzp_runtime/pageWritePayload.js', import.meta.url), 'utf8');
-const { captureOriginalDetailContext, confirmOriginalDetailAction, createPageWriteFilter, requestOriginalDetail, resetOriginalDetailRequests, submitOriginalDetailSave } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const { captureOriginalDetailContext, confirmOriginalDetailAction, createPageWriteFilter, requestOriginalDetail, resetOriginalDetailRequests, submitOriginalDetailSave, validateOriginalDetail } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const page = { route: '/admin/auto/sample/42', createFields: ['name','notes'], updateFields: ['id','name','notes'] };
 const schema = { schemaVersion: 1, pages: { 42: page } };
 
@@ -93,6 +93,67 @@ function detailFixture({ id = '9007199254740993', isProps = false } = {}) {
  return { detail, requests, changes, errors, ticks, dialogs, dependencies, confirm, closed: () => closed,
   changeIdentity: () => { identity = '会话乙'; }, removePermission: () => { permission = false; } };
 }
+
+test('原自定义页面详情校验当前草稿，旧结果和重复保存均不会先发请求', async () => {
+ const f = detailFixture(), calls = [], actions = [];
+ const vue = await readFile(new URL('../pages/yzp/config_custom_page-detail-2062361618137833473.vue', import.meta.url), 'utf8');
+ const start = vue.indexOf('    saveEntity: function (successFunction, close) {');
+ const end = vue.indexOf('\n    },', start);
+ assert(start >= 0 && end > start);
+ const runtime = {
+  captureOriginalDetailContext: detail => captureOriginalDetailContext(detail, f.dependencies.getIdentity),
+  validateOriginalDetail: (detail, valid, failed) => validateOriginalDetail(detail, valid, failed, f.dependencies.getIdentity),
+  saveOriginalDetail: (detail, options) => submitOriginalDetailSave(detail, options, f.dependencies)
+ };
+ const flush = () => new Promise(resolve => setImmediate(resolve));
+ f.detail.saveEntity = new Function('yzp', 'utils', 'return ({' + vue.slice(start, end + 6) + '}).saveEntity;')(
+  runtime, { isBlank: value => !value });
+ f.detail.buildParentIdQuery = () => '?parentId=' + f.detail.parent_id;
+ f.detail.$nextTick = callback => Promise.resolve().then(callback);
+ f.detail.$refs = { entityForm: { validate: () => new Promise((resolve, reject) => {
+  calls.push({ name: f.detail.entity.name, resolve, reject });
+ }) } };
+
+ f.detail.saveEntity(result => actions.push(result.data.name));
+ await flush();
+ assert.equal(calls[0].name, '已提交');
+ f.detail.saveEntity();
+ f.detail.entity.name = '';
+ calls[0].resolve();
+ await flush();
+ assert.equal(f.requests.length, 0, '当前空值不能用旧校验结果提交');
+ assert.equal(calls.length, 2);
+ assert.equal(calls[1].name, '');
+
+ f.detail.entity.name = '最新草稿';
+ calls[1].reject(new Error('旧的必填错误'));
+ await flush();
+ assert.equal(calls[2].name, '最新草稿');
+ assert.equal(f.requests.length, 0);
+ calls[2].resolve();
+ await flush();
+ assert.equal(f.requests.length, 1);
+ assert.match(f.requests[0].url, /config_custom_page\/2062361618137833473\/update\?parentId=/);
+ assert.equal(f.requests[0].data.name, '最新草稿');
+ assert.equal(actions.length, 0);
+ f.requests[0].success({ code: 200, data: { ...f.detail.entity } });
+ f.requests[0].complete();
+ assert.deepEqual(actions, ['最新草稿']);
+
+ f.detail.saveEntity();
+ await flush();
+ f.changeIdentity();
+ f.detail.saveEntity();
+ await flush();
+ assert.equal(calls.length, 5, '新会话可以发起自己的校验');
+ calls[3].resolve();
+ await flush();
+ assert.equal(f.requests.length, 1);
+ f.detail.readOnlyCondition = true;
+ calls[4].resolve();
+ await flush();
+ assert.equal(f.requests.length, 1, '最新表单转为只读时也不能保存');
+});
 
 test('原详情保存期间只提交一笔，留住后续编辑和服务端只读回显', () => {
  const f = detailFixture({ isProps: true });
