@@ -48,6 +48,8 @@ import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 
 export default {
+  beforeUnmount() { yzp.resetOriginalDetailSave(this); },
+  onUnload() { yzp.resetOriginalDetailSave(this); },
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
   mixins:[createOriginalRemoteOptionsMixin([{"id":"1692533179766878209","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/yz_role/1692532858529329154/findNameIdYzAdminType1692533179766878209","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}],"entity",{originalHost:true})],
   components: {
@@ -97,6 +99,7 @@ export default {
   },
   methods: {
     initPage(e) {
+      yzp.resetOriginalDetailSave(this);
       var that = this;
       // 功能表没有物理业务表，不能把菜单或 URL 参数当作实体 ID 使用。
       this.id = this.page_is_function_table ? '' : e.id;
@@ -276,33 +279,11 @@ export default {
           method = 'update';
         }
 
-        yzp.request({
+        yzp.saveOriginalDetail(that, {
           url: '/admin/auto/yz_role/1692532858529329154/' + method + that.buildParentIdQuery(),
-          data: that.entity,
-          sendSessionId: true,
-          method: 'POST',
-          success: function (res) {
-            if (res.code == 200) {
-              if (successFunction) {
-                successFunction(res);
-              }
-              that.id = res.data.id;
-              that.entity = res.data;
-              that.emitDetailChange('save', res.data, method);
-              if (that.is_props) {
-                that.closeDetail();
-              } else if (close || (!that.$deviceInfo.is_pc && false)) {
-                that.closeDetail();
-              } else {
-                that.refreshSonsData();
-              }
-            } else {
-              uni.showModal({
-                showCancel: false,
-                content: res.msg
-              })
-            }
-          },
+          operation: method,
+          successFunction,
+          close,
         })
       }).catch(err => {
         console.log('表单错误信息：', err);

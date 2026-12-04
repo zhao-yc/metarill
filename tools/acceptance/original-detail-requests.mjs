@@ -50,21 +50,39 @@ export function blankFunction(frontend, parser) {
 }
 
 /** 驱动原方法的确认/校验边界；request仅捕获，无HTTP、数据库、业务身份或浏览器。 */
-async function execute(script, parser, utils, file, action, parent, blocked = false) {
+async function execute(script, parser, utils, file, action, parent, blocked = false, runtime, verifyDraft = false) {
   const requests = [], diagnostics = []
   const context = {
     utils,
     yzp: { request: options => requests.push(options) },
-    uni: { showModal: options => options.success?.({ confirm: !blocked, cancel: blocked }) },
+    uni: { showModal: options => options.success?.({ confirm: !blocked, cancel: blocked }), $emit() {} },
     console: { log: (...values) => diagnostics.push(values.map(String).join(' ')) },
     setTimeout: callback => callback()
   }
   const component = definition(script, parser, context, file)
+  const saved = [], closed = []
   const instance = { ...component.data(), ...component.methods, $deviceInfo: { is_pc: true }, $refs: { entityForm: { validate: () => blocked ? Promise.reject(new Error('本轮校验失败')) : Promise.resolve({}) } } }
   assert.equal(instance.page_is_function_table, false, '功能表不能冒充普通CRUD：' + file)
   instance.parent_id = parent
   instance.id = action === 'add' ? '' : recordId
   instance.entity = { ...instance.entity, id: instance.id }
+  instance.emitDetailChange = (...args) => saved.push(args)
+  instance.closeDetail = () => closed.push(true)
+  instance.refreshSonsData = () => {}
+  instance.$nextTick = callback => callback()
+  if (verifyDraft) {
+    instance.is_props = true
+    instance.entity.name = '提交值'
+  }
+  if (runtime) {
+    context.yzp.resetOriginalDetailSave = runtime.resetOriginalDetailSave
+    context.yzp.saveOriginalDetail = (page, options) => runtime.submitOriginalDetailSave(page, options, {
+      request: options => { requests.push(options); return {} },
+      filterPageWriteData: runtime.filterPageWriteData,
+      getIdentity: () => '当前会话',
+      showMessage: message => context.uni.showModal({ content: message })
+    })
+  }
   const methods = { detail: 'getEntity', add: 'saveEntity', update: 'saveEntity', delete: 'deleteEntity', copy: 'copyEntity' }
   assert.equal(typeof instance[methods[action]], 'function', '原方法缺失：' + file + ' ' + action)
   instance[methods[action]]()
@@ -79,6 +97,18 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
     assert.equal(requests.length, 1, '原动作必须捕获且仅捕获一笔请求：' + file + ' ' + action)
     const request = requests[0]
     verifyRequest(request, file, action, parent)
+    if (verifyDraft) {
+      instance.entity.name = '保存期间继续编辑'
+      instance.entity.insertTime = '表单里已有的旧审计时间'
+      const response = { id: recordId, name: '服务器保存值', insertTime: '服务端新审计时间' }
+      request.success({ code: 200, data: response })
+      request.complete?.()
+      assert.equal(instance.entity.name, '保存期间继续编辑', file + '仍应保留后续输入')
+      assert.equal(instance.entity.insertTime, '服务端新审计时间')
+      assert.equal(requests.length, 1)
+      assert.equal(closed.length, 0)
+      assert.deepEqual(saved, [['save', response, 'update']])
+    }
   }
   return { requests, hasCopy: typeof instance.copyEntity === 'function' }
 }
@@ -167,6 +197,14 @@ async function executeCopyTable(script, parser, utils, file) {
   })
 }
 
+/** 直接装载共享保存模块及实际生成的写入清单，保留原 uni-app 模块格式。 */
+export async function loadOriginalDetailSave(frontend) {
+  const source = fs.readFileSync(path.join(frontend, 'common/yzp_runtime/pageWritePayload.js'));
+  const runtime = await import('data:text/javascript;base64,' + source.toString('base64'));
+  const writeSchema = JSON.parse(fs.readFileSync(path.join(frontend, 'common/yzp_runtime/page-write-schema.generated.json'), 'utf8'));
+  return { ...runtime, filterPageWriteData: runtime.createPageWriteFilter(writeSchema) };
+}
+
 /** 三端分别装载全部原详情页，捕获实际动态CRUD与父范围，不以正则替换变量或构造理想路由。 */
 export async function inventoryDetails(frontend) {
   const require = createRequire(path.join(frontend, 'package.json'))
@@ -177,6 +215,7 @@ export async function inventoryDetails(frontend) {
   }).sort()
   assert.ok(files.length >= 10, '原详情页扫描范围异常缩小')
   const utils = { isBlank: blankFunction(frontend, parser) }, fixed = [], cases = []
+  const runtime = await loadOriginalDetailSave(frontend)
   for (const name of files) for (const [platform, flags] of Object.entries(platforms)) {
     const file = 'pages/yzp/' + name
     assert.equal(fs.lstatSync(path.join(directory, name)).isSymbolicLink(), false)
@@ -197,13 +236,17 @@ export async function inventoryDetails(frontend) {
     const actions = ['detail','add','update','delete', ...(hasCopy ? ['copy'] : [])]
     const actionMethods = { detail: 'getEntity', add: 'saveEntity', update: 'saveEntity', delete: 'deleteEntity', copy: 'copyEntity' }
     for (const parent of ['', 'undefined', 'null', parentId]) for (const action of actions) {
-      const result = await execute(script, parser, utils, file, action, parent)
+      const result = await execute(script, parser, utils, file, action, parent, false, runtime)
       for (const request of result.requests) fixed.push({ file, line: parsed.descriptor.script.loc.start.line - 1 + component.methodLines[actionMethods[action]], method: (request.method || 'GET').toUpperCase(), route: request.url.split(/[?#]/)[0], platform, action, url: request.url })
       cases.push({ file, platform, action, parent, requestCount: result.requests.length })
     }
     for (const action of ['add', 'delete', ...(hasCopy ? ['copy'] : [])]) {
-      await execute(script, parser, utils, file, action, parentId, true)
+      await execute(script, parser, utils, file, action, parentId, true, runtime)
       cases.push({ file, platform, action, blocked: true, requestCount: 0 })
+    }
+    if (file === 'pages/yzp/config_page-detail-1868973685063311361.vue') {
+      await execute(script, parser, utils, file, 'update', parentId, false, runtime, true)
+      cases.push({ file, platform, action: 'update-draft', requestCount: 1 })
     }
   }
   return { scannedFiles: files.length, fixed, cases, unresolved: [], errors: [] }

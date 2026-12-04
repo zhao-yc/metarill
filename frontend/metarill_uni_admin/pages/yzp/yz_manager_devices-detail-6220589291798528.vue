@@ -47,6 +47,8 @@ import yzp from "@/common/yzp_runtime/yzp-runtime";
 import project from "@/common/project";
 import yz_manager_devices_project_6220608155484160 from '@/pages/yzp/yz_manager_devices_project-list-6220608155484160.vue';
 export default {
+  beforeUnmount() { yzp.resetOriginalDetailSave(this); },
+  onUnload() { yzp.resetOriginalDetailSave(this); },
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
   mixins:[createOriginalRemoteOptionsMixin([{"id":"1679383180512325633","field":"yzManagerId","list":"yz_manager_list","endpoint":"/admin/auto/yz_manager_devices/6220589291798528/findNameIdYzManager1679383180512325633","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzManagerIdReadOnly"}],"entity",{originalHost:true})],
   components: {
@@ -96,6 +98,7 @@ export default {
   },
   methods: {
     initPage(e) {
+      yzp.resetOriginalDetailSave(this);
       var that = this;
       // 功能表没有物理业务表，不能把菜单或 URL 参数当作实体 ID 使用。
       this.id = this.page_is_function_table ? '' : e.id;
@@ -275,33 +278,11 @@ export default {
           method = 'update';
         }
 
-        yzp.request({
+        yzp.saveOriginalDetail(that, {
           url: '/admin/auto/yz_manager_devices/6220589291798528/' + method + that.buildParentIdQuery(),
-          data: that.entity,
-          sendSessionId: true,
-          method: 'POST',
-          success: function (res) {
-            if (res.code == 200) {
-              if (successFunction) {
-                successFunction(res);
-              }
-              that.id = res.data.id;
-              that.entity = res.data;
-              that.emitDetailChange('save', res.data, method);
-              if (that.is_props) {
-                that.closeDetail();
-              } else if (close || (!that.$deviceInfo.is_pc && false)) {
-                that.closeDetail();
-              } else {
-                that.refreshSonsData();
-              }
-            } else {
-              uni.showModal({
-                showCancel: false,
-                content: res.msg
-              })
-            }
-          },
+          operation: method,
+          successFunction,
+          close,
         })
       }).catch(err => {
         console.log('表单错误信息：', err);

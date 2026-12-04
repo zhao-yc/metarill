@@ -88,6 +88,8 @@ import project from "@/common/project";
 import config_button_2123324900609867777 from '@/pages/yzp/config_button-list-2123324900609867777.vue';
 
 export default {
+  beforeUnmount() { yzp.resetOriginalDetailSave(this); },
+  onUnload() { yzp.resetOriginalDetailSave(this); },
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
   mixins:[createOriginalRemoteOptionsMixin([{"id":"2122976771870691328","field":"configFirstMenuId","list":"config_first_menu_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdConfigFirstMenu2122976771870691328","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configFirstMenuIdReadOnly","formFields":[{"field":"yzAdminTypeId","table":"configCustomPage"}],"formFromEntity":true},{"id":"2200000000000101010","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/config_custom_page/2062361618137833473/findNameIdYzAdminType2200000000000101010","requireParent":false,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}],"entity",{originalHost:true})],
   components: { config_button_2123324900609867777 },
@@ -151,6 +153,7 @@ export default {
   },
   methods: {
     initPage(e) {
+      yzp.resetOriginalDetailSave(this);
       var that = this;
       // 功能表没有物理业务表，不能把菜单或 URL 参数当作实体 ID 使用。
       this.id = this.page_is_function_table ? '' : e.id;
@@ -360,34 +363,12 @@ export default {
           method = 'update';
         }
 
-        yzp.request({
+        yzp.saveOriginalDetail(that, {
           url: '/admin/auto/config_custom_page/2062361618137833473/' + method + that.buildParentIdQuery(),
-          data: that.entity,
-          sendSessionId: true,
-          method: 'POST',
-          success: function (res) {
-            if (res.code == 200) {
-              if (successFunction) {
-                successFunction(res);
-              }
-              that.id = res.data.id;
-              that.entity = res.data;
-              that.loadEntitySuccess = true;
-              that.emitDetailChange('save', res.data, method);
-              if (that.is_props) {
-                that.closeDetail();
-              } else if (close || (!that.$deviceInfo.is_pc && false)) {
-                that.closeDetail();
-              } else {
-                that.refreshSonsData();
-              }
-            } else {
-              uni.showModal({
-                showCancel: false,
-                content: res.msg
-              })
-            }
-          },
+          operation: method,
+          successFunction,
+          close,
+          markReady: true,
         })
       }).catch(err => {
         console.log('表单错误信息：', err);

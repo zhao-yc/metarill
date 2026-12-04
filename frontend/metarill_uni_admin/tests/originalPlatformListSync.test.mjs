@@ -79,6 +79,7 @@ test('真实原配置页去掉分页属性后符合冻结和已恢复的原DOM�
  for(const restoration of baseline.restorations) expected.set(restoration.page,restoration)
  assert.equal(expected.size,14)
  const hash=value=>createHash('sha256').update(value.replaceAll('\r\n','\n')).digest('hex')
+ const multilinePages=new Set(['config_page-detail-1868973685063311361.vue','config_page-detail-6191175925956608.vue'])
  let columns=0
  for(const item of expected.values()){
   const original=await readFile(path.join(frontend,'pages/yzp',item.page),'utf8'),generated=await readFile(path.join(root,'backend/generated/platform/frontend/pages/yzp',item.page),'utf8')
@@ -91,7 +92,14 @@ test('真实原配置页去掉分页属性后符合冻结和已恢复的原DOM�
    }
    for(const child of node.children||[])visit(child)
   }
-  visit(descriptor.template.ast);assert.equal(hash(template),item.templateSha256,item.page+'原DOM/事件变化')
+  visit(descriptor.template.ast)
+  if(multilinePages.has(item.page)){
+   // C160 仅恢复这两处只读多行文本。归一原已确认片段后，继续核对整页冻结摘要。
+   const multiline=/<uni-easyinput (primaryColor="#007aff") v-if='!whereSqlReadOnly' type='textarea' maxlength='-1' v-model='entity\.whereSql' \/>\r?\n<text v-else style='max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere;'>\{\{entity\.whereSql\}\}<\/text>/g
+   assert.equal([...template.matchAll(multiline)].length,1,item.page+'只读多行文本与 C160 不一致')
+   template=template.replace(multiline,"<uni-easyinput $1 :disabled='whereSqlReadOnly' type='textarea' maxlength='-1' v-model='entity.whereSql' />")
+  }
+  assert.equal(hash(template),item.templateSha256,item.page+'原DOM/事件变化')
   assert.equal(hash(JSON.stringify(descriptor.styles.map(style=>({attrs:style.attrs,content:style.content.replaceAll('\r\n','\n')})))),item.styleSha256,item.page+'原样式变化')
  }
  assert.equal(columns,19)

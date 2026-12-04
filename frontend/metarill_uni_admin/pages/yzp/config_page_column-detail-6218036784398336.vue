@@ -141,6 +141,8 @@ import project from "@/common/project";
 
 
 export default {
+  beforeUnmount() { yzp.resetOriginalDetailSave(this); },
+  onUnload() { yzp.resetOriginalDetailSave(this); },
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
   mixins:[createOriginalRemoteOptionsMixin([{"id":"1676901024774926338","field":"configColumnId","list":"config_column_list","endpoint":"/admin/auto/config_page_column/6218036784398336/findNameIdConfigColumn1676901024774926338","requireParent":true,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configColumnIdReadOnly"},{"id":"1676901024972058625","field":"configPageId","list":"config_page_list","endpoint":"/admin/auto/config_page_column/6218036784398336/findNameIdConfigPage1676901024972058625","requireParent":true,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"configPageIdReadOnly"}],"entity",{originalHost:true})],
 
@@ -196,6 +198,7 @@ export default {
       uni.$emit('yzpMenuChanged', { pageId: '6218036784398336', tableName: 'config_page_column' });
     },
     initPage(e) {
+      yzp.resetOriginalDetailSave(this);
       var that = this;
       // 功能表没有物理业务表，不能把菜单或 URL 参数当作实体 ID 使用。
       this.id = this.page_is_function_table ? '' : e.id;
@@ -378,34 +381,12 @@ export default {
           method = 'update';
         }
         that.entity.configPageId = that.parent_id;
-        yzp.request({
+        yzp.saveOriginalDetail(that, {
           url: '/admin/auto/config_page_column/6218036784398336/' + method + that.buildParentIdQuery(),
-          data: that.entity,
-          sendSessionId: true,
-          method: 'POST',
-          success: function (res) {
-            if (res.code == 200) {
-              that.notifyMenuMutation();
-              if (successFunction) {
-                successFunction(res);
-              }
-              that.id = res.data.id;
-              that.entity = res.data;
-              that.emitDetailChange('save', res.data, method);
-              if (that.is_props) {
-                that.closeDetail();
-              } else if (close || (!that.$deviceInfo.is_pc && false)) {
-                that.closeDetail();
-              } else {
-                that.refreshSonsData();
-              }
-            } else {
-              uni.showModal({
-                showCancel: false,
-                content: res.msg
-              })
-            }
-          },
+          operation: method,
+          successFunction,
+          close,
+          notifyMenu: true,
         })
       }).catch(err => {
 

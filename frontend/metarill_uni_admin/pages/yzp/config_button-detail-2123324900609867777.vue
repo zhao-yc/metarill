@@ -104,9 +104,11 @@ export default {
     this.initPage(e);
   },
   onUnload() {
+    yzp.resetOriginalDetailSave(this);
     this.detailLoadVersion++;
   },
   beforeUnmount() {
+    yzp.resetOriginalDetailSave(this);
     this.detailLoadVersion++;
   },
   methods: {
@@ -115,6 +117,7 @@ export default {
       uni.$emit('yzpMenuChanged', { pageId: '2123324900609867777', tableName: 'config_button' });
     },
     initPage(e) {
+      yzp.resetOriginalDetailSave(this);
       this.detailLoadOptions = e;
       const version = ++this.detailLoadVersion;
       this.detailLoadState = 'loading';
@@ -330,34 +333,12 @@ export default {
           method = 'update';
         }
         that.entity.configCustomPageId = that.parent_id;
-        yzp.request({
+        yzp.saveOriginalDetail(that, {
           url: '/admin/auto/config_button/2123324900609867777/' + method + that.buildParentIdQuery(),
-          data: that.entity,
-          sendSessionId: true,
-          method: 'POST',
-          success: function (res) {
-            if (res.code == 200) {
-              that.notifyMenuMutation();
-              if (successFunction) {
-                successFunction(res);
-              }
-              that.id = res.data.id;
-              that.entity = res.data;
-              that.emitDetailChange('save', res.data, method);
-              if (that.is_props) {
-                that.closeDetail();
-              } else if (close || (!that.$deviceInfo.is_pc && false)) {
-                that.closeDetail();
-              } else {
-                that.refreshSonsData();
-              }
-            } else {
-              uni.showModal({
-                showCancel: false,
-                content: res.msg
-              })
-            }
-          },
+          operation: method,
+          successFunction,
+          close,
+          notifyMenu: true,
         })
       }).catch(err => {
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { mergePageWriteSchemas, writeMergedSchema } from '../scripts/merge-page-write-schemas.mjs';
 
 const source = await readFile(new URL('../common/yzp_runtime/pageWritePayload.js', import.meta.url), 'utf8');
-const { createPageWriteFilter } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const { createPageWriteFilter, submitOriginalDetailSave, resetOriginalDetailSave } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const page = { route: '/admin/auto/sample/42', createFields: ['name','notes'], updateFields: ['id','name','notes'] };
 const schema = { schemaVersion: 1, pages: { 42: page } };
 
@@ -64,4 +64,95 @@ test('标准删除只保留自有ID，移除实体、常量展示和系统字段
  assert.deepEqual(filter(page.route,'DELETE',Object.create({id:'原型ID'})),{});
  for (const id of [null,0,'']) assert.deepEqual(filter(page.route,'DELETE',{id,name:'记录'}),{id});
  for (const data of [null,[],'正文']) assert.equal(filter(page.route,'DELETE',data),data);
+});
+
+/** 使用同一写入清单及可控回执，核对端内状态与原保存操作。 */
+function detailFixture({ id = '9007199254740993', isProps = false } = {}) {
+ const requests = [], changes = [], errors = [], ticks = [];
+ let identity = '会话甲', closed = 0;
+ const detail = {
+  id, parent_id: '9007199254740995', entity: { id, name: '已提交', notes: ['首次'], insertTime: '旧审计' },
+  is_props: isProps, emitDetailChange: (...args) => changes.push(args), closeDetail: () => closed++,
+  refreshSonsData() {}, $nextTick: callback => ticks.push(callback)
+ };
+ const dependencies = {
+  request: value => { requests.push(value); return {} }, filterPageWriteData: createPageWriteFilter(schema),
+  getIdentity: () => identity, showMessage: value => errors.push(value)
+ };
+ detail.saveEntity = (successFunction, close) => {
+  const operation = detail.id ? 'update' : 'add';
+  return submitOriginalDetailSave(detail, { url: page.route + '/' + operation + '?parentId=' + detail.parent_id,
+   operation, successFunction, close }, dependencies);
+ };
+ return { detail, requests, changes, errors, ticks, closed: () => closed, changeIdentity: () => { identity = '会话乙'; } };
+}
+
+test('原详情保存期间只提交一笔，留住后续编辑和服务端只读回显', () => {
+ const f = detailFixture({ isProps: true });
+ f.detail.saveEntity();
+ f.detail.entity.notes.push('在途新增');
+ f.detail.entity.name = null;
+ f.detail.entity.insertTime = '迟到的本地审计值';
+ f.detail.saveEntity();
+ assert.equal(f.requests.length, 1);
+ assert.deepEqual(f.requests[0].data.notes, ['首次']);
+ const saved = { id: f.detail.id, name: '服务器确认', notes: ['首次'], insertTime: '最新审计' };
+ f.requests[0].success({ code: 200, data: saved });
+ f.requests[0].complete();
+ assert.deepEqual(f.detail.entity, { ...saved, name: null, notes: ['首次', '在途新增'] });
+ assert.deepEqual(f.changes, [['save', saved, 'update']]);
+ assert.equal(f.closed(), 0);
+ assert.equal(f.ticks.length, 0);
+});
+
+test('原先保存再执行等待新增记录及后续草稿的确认回执', () => {
+ const f = detailFixture({ id: '' }), actions = [];
+ f.detail.saveEntity(result => actions.push(result.data.id));
+ f.detail.entity.name = '后续草稿';
+ f.requests[0].success({ code: 200, data: { id: '9007199254740997', name: '首笔保存' } });
+ f.requests[0].complete();
+ assert.deepEqual(actions, []);
+ f.ticks[0]();
+ assert.match(f.requests[1].url, /\/update\?parentId=9007199254740995$/);
+ assert.equal(f.requests[1].data.id, '9007199254740997');
+ assert.equal(f.requests[1].data.name, '后续草稿');
+ f.requests[1].success({ code: 200, data: { id: '9007199254740997', name: '已确认' } });
+ f.requests[1].complete();
+ assert.deepEqual(actions, ['9007199254740997']);
+});
+
+test('重新打开详情或更换会话时，旧保存的回执和续发均失效', () => {
+ const f = detailFixture();
+ f.detail.saveEntity(null, true);
+ f.detail.entity.name = '排队草稿';
+ f.requests[0].success({ code: 200, data: { id: f.detail.id, name: '首笔保存' } });
+ f.requests[0].complete();
+ resetOriginalDetailSave(f.detail);
+ f.ticks[0]();
+ assert.equal(f.requests.length, 1);
+ f.detail.saveEntity();
+ f.changeIdentity();
+ assert.equal(f.requests[1].isCurrent(), false);
+ f.requests[1].success({ code: 200, data: { id: f.detail.id, name: '旧会话返回' } });
+ f.requests[1].complete();
+ assert.equal(f.detail.entity.name, '排队草稿');
+ assert.equal(f.closed(), 0);
+ assert.equal(f.changes.length, 1);
+});
+
+test('保存失败或回错记录时保留草稿并允许原按钮重试', () => {
+ const f = detailFixture();
+ f.detail.saveEntity();
+ f.detail.entity.name = '待重试草稿';
+ f.requests[0].success({ code: 500, msg: '保存失败' });
+ f.requests[0].complete();
+ f.detail.saveEntity();
+ f.requests[1].success({ code: 200, data: { id: '9007199254740997', name: '另一条记录' } });
+ f.requests[1].complete();
+ assert.deepEqual(f.errors, ['保存失败', '保存返回记录与当前页面不一致，请重新读取后确认']);
+ assert.equal(f.detail.entity.name, '待重试草稿');
+ assert.deepEqual(f.changes, []);
+ assert.equal(f.ticks.length, 0);
+ f.detail.saveEntity();
+ assert.equal(f.requests[2].data.name, '待重试草稿');
 });

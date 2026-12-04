@@ -220,6 +220,8 @@ import project from "@/common/project";
 
 import config_page_column_6218036784398336 from '@/pages/yzp/config_page_column-list-6218036784398336.vue';import config_button_7097193256583168 from '@/pages/yzp/config_button-list-7097193256583168.vue';
 export default {
+  beforeUnmount() { yzp.resetOriginalDetailSave(this); },
+  onUnload() { yzp.resetOriginalDetailSave(this); },
   // 原List分页由当前元数据同步；不覆盖原页面与事件。
   mixins:[createOriginalRemoteOptionsMixin([{"id":"2200000000000000105","field":"yzAdminTypeId","list":"yz_admin_type_list","endpoint":"/admin/auto/config_page/1868973685063311361/findNameIdYzAdminType2200000000000000105","requireParent":true,"requireTargetParent":false,"sameParent":false,"targetParentField":null,"readonlyField":"yzAdminTypeIdReadOnly"}],"entity",{originalHost:true})],
 
@@ -275,6 +277,7 @@ export default {
       uni.$emit('yzpMenuChanged', { pageId: '1868973685063311361', tableName: 'config_page' });
     },
     initPage(e) {
+      yzp.resetOriginalDetailSave(this);
       var that = this;
       // 功能表没有物理业务表，不能把菜单或 URL 参数当作实体 ID 使用。
       this.id = this.page_is_function_table ? '' : e.id;
@@ -457,34 +460,12 @@ export default {
           method = 'update';
         }
         that.entity.configTableId = that.parent_id;
-        yzp.request({
+        yzp.saveOriginalDetail(that, {
           url: '/admin/auto/config_page/1868973685063311361/' + method + that.buildParentIdQuery(),
-          data: that.entity,
-          sendSessionId: true,
-          method: 'POST',
-          success: function (res) {
-            if (res.code == 200) {
-              that.notifyMenuMutation();
-              if (successFunction) {
-                successFunction(res);
-              }
-              that.id = res.data.id;
-              that.entity = res.data;
-              that.emitDetailChange('save', res.data, method);
-              if (that.is_props) {
-                that.closeDetail();
-              } else if (close || (!that.$deviceInfo.is_pc && false)) {
-                that.closeDetail();
-              } else {
-                that.refreshSonsData();
-              }
-            } else {
-              uni.showModal({
-                showCancel: false,
-                content: res.msg
-              })
-            }
-          },
+          operation: method,
+          successFunction,
+          close,
+          notifyMenu: true,
         })
       }).catch(err => {
 

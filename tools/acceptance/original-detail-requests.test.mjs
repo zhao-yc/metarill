@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
-import { definition, inventoryDetails, verifyRequest } from './original-detail-requests.mjs'
+import { definition, inventoryDetails, loadOriginalDetailSave, verifyRequest } from './original-detail-requests.mjs'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(path.join(root, 'frontend/metarill_uni_admin/package.json'))
 const parser = require('@babel/parser')
@@ -55,11 +55,16 @@ test('自定义页面动作走原新增和更新，明确的关闭值也随原�
   const original = readFileSync(file, 'utf8')
   const source = original.match(/<script>([\s\S]+?)<\/script>/)[1]
   const requests = []
+  const { submitOriginalDetailSave, filterPageWriteData } = await loadOriginalDetailSave(path.join(root, 'frontend/metarill_uni_admin'))
   const component = definition(source, parser, {
-    yzp: {request: options => requests.push(options)},
+    yzp: {saveOriginalDetail: (page, options) => submitOriginalDetailSave(page, options, {
+      request: options => { requests.push(options); return {} },
+      filterPageWriteData, getIdentity: () => '当前会话',
+      showMessage: message => assert.fail(message)
+    })},
     utils: {isBlank: value => !value}
   }, file)
-  const page = {...component.data(), ...component.methods, $refs:{entityForm:{validate: async () => {}}}}
+  const page = {...component.data(), ...component.methods, emitDetailChange() {}, refreshSonsData() {}, $refs:{entityForm:{validate: async () => {}}}}
   const names = ['isQuery','isNew','isUpdate','isDelete','isExport']
   for (const field of names) {
     assert.ok(original.includes("v-model='entity."+field+"'"))
@@ -69,7 +74,8 @@ test('自定义页面动作走原新增和更新，明确的关闭值也随原�
   page.saveEntity()
   await Promise.resolve()
   assert.equal(requests[0].url, '/admin/auto/config_custom_page/2062361618137833473/add')
-  page.id = '9007199254740993'
+  requests[0].success({code: 200, data: {...requests[0].data, id: '9007199254740993'}})
+  requests[0].complete()
   page.entity = {...page.entity, id:page.id, isQuery:0, isNew:1, isUpdate:0, isDelete:1, isExport:1}
   page.saveEntity()
   await Promise.resolve()
@@ -102,6 +108,7 @@ test('全部原详情页三端动态请求保持方法、长ID、父范围与零
   assert.ok(result.cases.filter(x => x.blocked).every(x => x.requestCount === 0))
   assert.ok(result.fixed.every(x => x.line > 1 && !x.route.includes('?') && !x.route.includes('undefined')))
   assert.equal(result.cases.filter(x => x.action === 'copy-table' && x.requestCount === 4).length, 3)
+  assert.equal(result.cases.filter(x => x.action === 'update-draft' && x.requestCount === 1).length, 3)
   assert.equal(result.fixed.filter(x => x.route === '/admin/sys/config_button/execute').length, 3)
   const plain = result.fixed.filter(x => !x.url.includes('?')), children = result.fixed.filter(x => x.url.includes('?'))
   assert.ok(plain.length > children.length); assert.ok(children.length > 0)

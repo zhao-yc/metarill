@@ -10,7 +10,7 @@ import { relationArray, relationDisplayText, selectedRelationRows, refreshSelect
 import { spreadsheetDecimalCells, spreadsheetImportBody, spreadsheetJsonNumber, spreadsheetNumericText } from './spreadsheetDecimalImport';
 
 import pageWriteSchema from './page-write-schema.generated.json';
-import { createPageWriteFilter } from './pageWritePayload';
+import { createPageWriteFilter, resetOriginalDetailSave, submitOriginalDetailSave } from './pageWritePayload';
 
 const filterPageWriteData = createPageWriteFilter(pageWriteSchema);
 
@@ -148,6 +148,16 @@ var yzp = {
 	get readOnlyValues() { return readOnlyValues; },
 	// 保留原平台列表的保存通知入口，复用生成列表的字段合并规则。
 	mergeListRowAfterSave(row, entity) { return mergeSavedRow(row, entity); },
+	/** 原平台详情通过同一写入清单保存，并在切换记录时废弃前一次界面回执。 */
+	saveOriginalDetail(page, options) {
+		return submitOriginalDetailSave(page, options, {
+			request: value => this.request(value),
+			filterPageWriteData,
+			getIdentity: () => JSON.stringify([uni.getStorageSync('loginStateId'), uni.getStorageSync('sysParams')]),
+			showMessage: content => uni.showModal({ showCancel: false, content })
+		});
+	},
+	resetOriginalDetailSave(page) { resetOriginalDetailSave(page); },
 	/** 登录失效和主动退出复用同一清理入口，宿主可保留纯界面偏好。 */
 	clearLoginStorage() {
 		uni.clearStorageSync();
