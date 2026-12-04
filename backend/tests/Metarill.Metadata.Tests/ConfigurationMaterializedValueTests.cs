@@ -6646,6 +6646,19 @@ public sealed partial class ConfigurationMaterializedValueTests
             Assert.Contains("client_region_id", error.Message);
             Assert.Equal(before, f.Snapshot());
         }
+        if (explicitCompanion)
+        {
+            error = await Assert.ThrowsAsync<BusinessRuleException>(() => Change(105, "column_type", "bigint"));
+            Assert.Contains("client_region_id", error.Message);
+            Assert.Equal(before, f.Snapshot());
+            error = await Assert.ThrowsAsync<BusinessRuleException>(() => Change(105, "delete_no", DateTime.UnixEpoch));
+            Assert.Contains("client_region_id", error.Message);
+            Assert.Equal(before, f.Snapshot());
+            Assert.Contains(ConfigurationReferenceRules.Build(catalog, "105").Controls,
+                reference => reference.ColumnId == "104" && reference.ReferencePath == "columnFullName");
+            await Change(105, "column_length", "140");
+            Assert.Equal("140", SqlRowStore.Text(f.Get("config_column", 105), "column_length"));
+        }
         await Change(displayId, "column_length", "160");
         Assert.Equal("160", SqlRowStore.Text(f.Get("config_column", displayId), "column_length"));
         await Change(106L, "column_type", "bigint");

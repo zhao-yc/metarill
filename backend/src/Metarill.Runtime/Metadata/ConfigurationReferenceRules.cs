@@ -314,7 +314,7 @@ internal static class ConfigurationReferenceRules
             if (name.Length == 0) return;
             if (byName[(leaf.ConfigTableId, name)].SingleOrDefault() is { IsVirtualColumn: 0 } display)
             {
-                references.Add(new(ConfigurationRelationReferenceKind.Column, display.Id));
+                AddColumns(display);
                 return;
             }
             if (tables[leaf.ConfigTableId].IsRongyu != 0 || leaf.ControlKind == "CascadeTree" ||
@@ -325,7 +325,16 @@ internal static class ConfigurationReferenceRules
             if (ResolveTarget(leaf, leaf.ColumnName[..^3], displayReferences) is not { } table ||
                 byName[(table.Id, label)].SingleOrDefault() is not { IsVirtualColumn: 0 } value) return;
             references.AddRange(displayReferences);
-            references.Add(new(ConfigurationRelationReferenceKind.Column, value.Id));
+            AddColumns(value);
+
+            // 联接同时依赖目标值和来源物理副列，修改任意一端都需要复核原回填计划。
+            void AddColumns(ColumnMetadata display)
+            {
+                references.Add(new(ConfigurationRelationReferenceKind.Column, display.Id));
+                if (cache is not null && cache.LogicalType == display.LogicalType &&
+                    CrossTableStorageColumns.IsPlainAuxiliary(cache))
+                    references.Add(new(ConfigurationRelationReferenceKind.Column, cache.Id));
+            }
         }
 
         // 与物理结构使用同一规则，只登记实际生成的显示副列，避免阻塞未发布草稿。
