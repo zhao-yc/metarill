@@ -136,6 +136,12 @@ internal static class DatabaseCheckboxCompilation
             var definition=rootDefinition?baseline:baseline.WithPageOverride(field?.Extra.GetValueOrDefault("controlDetail").ToString());
             var target=Target(model,source,definition);if(target.Source.Id!=Target(model,source,baseline).Source.Id)return Gap("页级目标覆盖未绑定同一物理关系，不能错读名称。");
             if(Protected(target)||target.Source.IsFunctionTable==1)return Gap("目标必须是有记录的业务表。");
+            // 仅有页面和表级条件差异时按目标字段类型复核，沿用实际字典页的固定条件。
+            IReadOnlyDictionary<string,string>? conditionTypes=null;
+            bool SameConditions(string? first,string? second,PageModel? dictionary)=>
+                first==second||FixedConditionSqlPlan.HaveEquivalentConditions(first,second,
+                    conditionTypes??=target.Columns.ToDictionary(column=>column.Source.ColumnName,
+                        column=>column.Source.LogicalType,StringComparer.OrdinalIgnoreCase),dictionary?.Source.WhereSql);
             PageModel? globalPage=null;
             PageModel? publishedGlobalPage=null;
             PageModel? defaultGlobalPage=null;
@@ -188,7 +194,7 @@ internal static class DatabaseCheckboxCompilation
             if(table.IsGlobal&&!storedIdentityPage&&!storedStaticPage&&!scopedGlobalParentPage&&!scopedGlobalExactPage)
                 return Gap("全局业务来源必须绑定受支持的已发布字典页。");
             if(storedAccountPage&&table.Source.IsRongyu==1&&!functionForm&&
-                !baseline.HasSameCondition(definition,target.Columns.Select(column=>column.Source.ColumnName)))
+                !SameConditions(baseline.WhereSql,definition.WhereSql,publishedGlobalPage))
                 return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
             var usesNameOverride=definition.NameField!=baseline.NameField;
             var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==definition.NameField);
@@ -341,7 +347,7 @@ internal static class DatabaseCheckboxCompilation
             if(explicitPage!=fixedPage&&!pageRead&&(logicalPage is not null||target.Pages.Any(candidate=>candidate.Source.Id==fixedPage&&FixedPageConditionCompilation.HasMultiTargetScope(model,target,candidate,includeProjectFixedScope:false))))
                 return Gap("复选不能用页覆盖替换表级固定范围。");
             var whereSql=definition.WhereSql;
-            if(table.Source.IsRongyu==1&&globalConditions!=baselineGlobalConditions)
+            if(table.Source.IsRongyu==1&&!SameConditions(globalConditions,baselineGlobalConditions,publishedGlobalPage))
                 return Gap("同一全局名称副本的页面必须沿用表级复选附加条件。");
             if(globalConditions is not null)
                 whereSql=globalConditions;
@@ -350,7 +356,8 @@ internal static class DatabaseCheckboxCompilation
             {
                 var fields=target.Columns.Select(column=>column.Source.ColumnName).ToArray();
                 var publishedCondition=FixedConditionPlan.Compile(publishedGlobalPage!.Source.WhereSql,fields);
-                if(!definition.IsCoveredByStaticPage(publishedCondition,fields))
+                if(!definition.IsCoveredByStaticPage(publishedCondition,fields)&&
+                    !SameConditions(definition.WhereSql,null,publishedGlobalPage))
                     return Gap("全局复选的冗余名称要求控件和页面覆盖条件由实际发布字典页覆盖。");
                 // 发布字典页已经应用这些条件，物理副本和候选共用一份过滤。
                 whereSql="";
@@ -360,7 +367,7 @@ internal static class DatabaseCheckboxCompilation
                 ?baseline.AdditionalPhysicalFormConditions(model.Catalog,target.Source,formPage.Source):null;
             if(projectForm is not null)
             {
-                if(projectForm!=definition.AdditionalPhysicalFormConditions(model.Catalog,target.Source,namePage!.Source))
+                if(!SameConditions(projectForm,definition.AdditionalPhysicalFormConditions(model.Catalog,target.Source,namePage!.Source),namePage))
                     return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
                 whereSql=projectForm;
             }
@@ -371,7 +378,8 @@ internal static class DatabaseCheckboxCompilation
                 var targetFields=target.Columns.Select(column=>column.Source.ColumnName);
                 var publishedWhere=(logicalPage??namePage!).Source.WhereSql;
                 whereSql=definition.AdditionalProjectConditions(publishedWhere,targetFields);
-                if(!functionForm&&table.Source.IsRongyu==1&&whereSql!=baseline.AdditionalProjectConditions(publishedWhere,targetFields))
+                if(!functionForm&&table.Source.IsRongyu==1&&
+                    !SameConditions(whereSql,baseline.AdditionalProjectConditions(publishedWhere,targetFields),logicalPage??namePage))
                     return Gap("同一名称副本的页面必须沿用表级复选候选条件。");
             }
             var (scopes,conditions)=RelationConditionsCompilation.Compile(model,table,page,target,whereSql);

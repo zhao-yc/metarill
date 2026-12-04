@@ -240,6 +240,11 @@ public sealed class DerivedCheckboxNamesTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
+    /// <summary>项目内复选覆盖重复发布条件时，两份名称继续沿实际字典页回填。</summary>
+    [Fact]
+    public Task Project_checkbox_name_caches_share_typed_published_conditions() =>
+        Project_stored_checkbox_preserves_published_account_scope(1,true,alternateName:true,typedCondition:true);
+
     /// <summary>普通冗余复选字典按登录归属筛选，冗余来源的维护则从实际记录取归属。</summary>
     [Theory]
     [InlineData(0, false)]
@@ -263,7 +268,7 @@ public sealed class DerivedCheckboxNamesTests
     [InlineData(1, true, false, false, "source-text")]
     [InlineData(1, true, true, true, "source-text")]
     public async Task Project_stored_checkbox_preserves_published_account_scope(int sourceStorage, bool withParent,
-        bool alternateName = false, bool compoundTarget = false, string sourceParentMode = "")
+        bool alternateName = false, bool compoundTarget = false, string sourceParentMode = "", bool typedCondition = false)
     {
         const string ns = "Example.ProjectStoredCheckbox";
         const string output = "target_names";
@@ -328,6 +333,12 @@ public sealed class DerivedCheckboxNamesTests
         }
         var dictionaryPage = catalog.ConfigPages.Single(page => page.Id == "301");
         dictionaryPage.WhereSql = parentScope + " AND status=41";
+        if (typedCondition)
+        {
+            catalog.ConfigColumns.Add(new(){Id="3997",ConfigTableId=target.Id,YzProjectId=catalog.YzProjectId,
+                ColumnName="release_enabled",LogicalType="bool"});
+            dictionaryPage.WhereSql+=" AND release_enabled=1";
+        }
         if (compoundTarget)
         {
             var mainParent = catalog.ConfigColumns.Single(column =>
@@ -379,7 +390,9 @@ public sealed class DerivedCheckboxNamesTests
                 mapped.Id = "204" + field.Id;
                 mapped.ConfigPageId = "204";
                 if (mapped.ConfigColumnId == relation.Id)
-                    mapped.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"title"}""");
+                    mapped.Extra["controlDetail"] = typedCondition
+                        ?JsonSerializer.SerializeToElement("""{"nameField":"title","whereSql":"release_enabled=true"}""")
+                        :JsonSerializer.SerializeToElement("""{"nameField":"title"}""");
                 catalog.ConfigPageColumns.Add(mapped);
             }
             catalog.ConfigPageColumns.Add(new()
@@ -521,6 +534,11 @@ public sealed class DerivedCheckboxNamesTests
                         .Invoke(read, ["target_titles"]));
                     Assert.Contains("multi_value.`title`", title);
                     Assert.Contains("b.`store_id`", title);
+                    if (typedCondition)
+                    {
+                        Assert.Contains("multi_value.`release_enabled`",sql);
+                        Assert.Contains("multi_value.`release_enabled`",title);
+                    }
                     Assert.Equal(withParent, title.Contains("b.`parent_id`", StringComparison.Ordinal));
                 }
                 Assert.Contains(Property<System.Collections.IEnumerable>(read, "Reverse").Cast<object>(), item =>

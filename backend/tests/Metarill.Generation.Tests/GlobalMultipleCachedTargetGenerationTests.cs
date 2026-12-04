@@ -865,6 +865,16 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 dictionary.Pages.Single(page=>page.Source.Id=="10"));
         }
     }
+    /// <summary>实际全局账号字典的全称和简称按同一类型化条件回填，真实范围差异仍拒绝。</summary>
+    [Theory]
+    [InlineData("true",false)]
+    [InlineData("true",true)]
+    [InlineData("false",false)]
+    [InlineData("false",true)]
+    public Task Stored_global_checkbox_name_caches_share_typed_conditions(string overlayValue,bool published)=>
+        Checkbox_with_stored_global_account_dictionary(1,true,alternate:true,
+            typedOverlay:overlayValue,publishedCondition:published);
+
     /// <summary>实际复选候选页可以是普通字典页，账号归属、搜索、Excel 和持久名称用同一发布条件。</summary>
     [Theory]
     [InlineData(0, true)]
@@ -886,7 +896,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
     [InlineData(1, false, false, true, false, true)]
     [InlineData(1, true, true, true, false, true)]
     public async Task Checkbox_with_stored_global_account_dictionary(int mode,bool explicitPage,bool globalSource=false,bool alternate=false,
-        bool projectBound=false,bool pageProject=false)
+        bool projectBound=false,bool pageProject=false,string? typedOverlay=null,bool publishedCondition=false)
     {
         var catalog = PhysicalLabelCatalog(mode,false);
         if(globalSource)
@@ -908,6 +918,18 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
         dictionary.Extra.Remove("type");
         dictionary.WhereSql = "status=1 AND store_id=@current_store_id";
         if(pageProject)dictionary.WhereSql+=" AND yz_project_id=@current_yz_project_id";
+        if(typedOverlay is not null)
+        {
+            catalog.ConfigColumns.Add(new(){Id="119",ConfigTableId="1",YzProjectId="100",ColumnName="release_enabled",LogicalType="bool"});
+            if(publishedCondition)dictionary.WhereSql+=" AND release_enabled=1";
+            else
+            {
+                var relation=catalog.ConfigColumns.Single(column=>column.Id=="38");
+                var detail=System.Text.Json.Nodes.JsonNode.Parse(relation.ControlDetail)!.AsObject();
+                detail["whereSql"]="release_enabled=1";
+                relation.ControlDetail=detail.ToJsonString();
+            }
+        }
         var business = catalog.ConfigPages.Single(page => page.Id == "30");
         business.WhereSql += " AND store_id=@current_store_id";
         if(!explicitPage)
@@ -940,7 +962,9 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                 copy.Id="31"+field.ConfigColumnId;
                 copy.ConfigPageId="31";
                 if(copy.ConfigColumnId=="38")
-                    copy.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"short_caption"}""");
+                    copy.Extra["controlDetail"]=typedOverlay is null
+                        ?JsonSerializer.SerializeToElement("""{"nameField":"short_caption"}""")
+                        :JsonSerializer.SerializeToElement(new {nameField="short_caption",whereSql="release_enabled="+typedOverlay});
                 if(mode==1&&copy.ConfigColumnId=="40")continue;
                 catalog.ConfigPageColumns.Add(copy);
             }
@@ -955,6 +979,12 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
 
         const string application = "Example.GlobalStoredCheckbox";
         var model = GenerationModel.Create(catalog,application);
+        if(typedOverlay=="false")
+        {
+            Assert.Contains(GenerationCapabilityAudit.Collect(model),gap=>gap.PageId=="31"&&
+                gap.Reason.Contains("页面必须沿用表级复选",StringComparison.Ordinal));
+            return;
+        }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);
         var owner = model.Tables.Single(table => table.Source.Id == "3");
@@ -977,7 +1007,7 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
             try
             {
                 var rejected=Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));
-                Assert.Contains("已开放该字段",rejected.Message);
+                Assert.Contains("实际目标页必须开放并证明显示字段",rejected.Message);
             }
             finally { labelField.IsShow=1; }
         }
@@ -1093,6 +1123,11 @@ public sealed class GlobalMultipleCachedTargetGenerationTests
                         var fullName=CheckboxNameExpression(read,"selected_global_source_captions");
                         Assert.Contains("`short_caption`",shortName);
                         Assert.Contains("`caption`",fullName);
+                        if(typedOverlay is not null)
+                        {
+                            Assert.Contains("`release_enabled`",shortName);
+                            Assert.Contains("`release_enabled`",fullName);
+                        }
                         var projectPredicate="multi_value.`yz_project_id`=@project_scope_"+(globalSource?"text":"number");
                         Assert.Equal(projectBound||pageProject,shortName.Contains(projectPredicate,StringComparison.Ordinal));
                         Assert.Equal(projectBound||pageProject,fullName.Contains(projectPredicate,StringComparison.Ordinal));

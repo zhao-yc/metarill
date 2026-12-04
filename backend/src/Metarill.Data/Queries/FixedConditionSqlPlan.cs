@@ -50,20 +50,38 @@ public sealed class FixedConditionSqlPlan
     public bool ContainsEquivalentTerm(FixedConditionTerm requested,string logicalType)
     {
         var candidate=CompileTerm(requested,logicalType);
-        return terms.Any(term=>term.Field==candidate.Field&&term.Type==candidate.Type&&term.Comparison==candidate.Comparison&&
-            term.Values.Count==candidate.Values.Count&&term.Values.Zip(candidate.Values,SameValue).All(equal=>equal));
+        return terms.Any(term=>EquivalentTerm(term,candidate));
+    }
 
-        static bool SameValue(Value left,Value right)
+    /// <summary>共用名称副本要求双方的每项条件都相同，或均已由实际发布页执行。</summary>
+    public static bool HaveEquivalentConditions(string? first,string? second,
+        IReadOnlyDictionary<string,string> logicalTypes,string? published)
+    {
+        if(first==second)return true;
+        var left=Compile(FixedConditionPlan.Compile(first,logicalTypes.Keys),logicalTypes).terms;
+        var right=Compile(FixedConditionPlan.Compile(second,logicalTypes.Keys),logicalTypes).terms;
+        var shared=Compile(FixedConditionPlan.Compile(published,logicalTypes.Keys),logicalTypes).terms;
+        return CoveredBy(left,right)&&CoveredBy(right,left);
+
+        bool CoveredBy(IReadOnlyList<Term> requested,IReadOnlyList<Term> other)=>
+            requested.All(term=>other.Any(candidate=>EquivalentTerm(term,candidate))||
+                shared.Any(candidate=>EquivalentTerm(term,candidate)));
+    }
+
+    private static bool EquivalentTerm(Term left,Term right)=>
+        left.Field==right.Field&&left.Type==right.Type&&left.Comparison==right.Comparison&&
+        left.Values.Count==right.Values.Count&&left.Values.Zip(right.Values,SameValue).All(equal=>equal);
+
+    private static bool SameValue(Value left,Value right)
+    {
+        if(left.Variable!=right.Variable)return false;
+        // 双精度保留位型，时间保留时区类型，不能把不同的驱动参数证明为同一条件。
+        return (left.Literal,right.Literal) switch
         {
-            if(left.Variable!=right.Variable)return false;
-            // 双精度保留位型，时间保留时区类型，不能把不同的驱动参数证明为同一条件。
-            return (left.Literal,right.Literal) switch
-            {
-                (double a,double b)=>BitConverter.DoubleToInt64Bits(a)==BitConverter.DoubleToInt64Bits(b),
-                (DateTime a,DateTime b)=>a.ToBinary()==b.ToBinary(),
-                _=>object.Equals(left.Literal,right.Literal)
-            };
-        }
+            (double a,double b)=>BitConverter.DoubleToInt64Bits(a)==BitConverter.DoubleToInt64Bits(b),
+            (DateTime a,DateTime b)=>a.ToBinary()==b.ToBinary(),
+            _=>object.Equals(left.Literal,right.Literal)
+        };
     }
 
     /// <summary>请求只绑定已编译窄变量，生成不可变常量计划；不重新解析元数据或接受外部字段。</summary>

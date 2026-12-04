@@ -51,6 +51,16 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             global is {UsesStoredExactCheckboxPage:true}&&(global.UsesStoredAccountPage||global.UsesStoredStaticPage)||
             GlobalCrossTableTarget.Declared(source)&&global is {UsesStoredStaticPage:true} or {UsesNonRedundantAccountPage:true};
         var staticCondition=storedStatic?FixedConditionPlan.Compile(page.WhereSql,fields):null;
+        // 维护沿同一发布字典核对范围，比较类型使用该目标列的元数据。
+        IReadOnlyDictionary<string,string>? conditionTypes=null;
+        bool SameConditions(string? first,string? second)=>
+            first==second||FixedConditionSqlPlan.HaveEquivalentConditions(first,second,
+                conditionTypes??=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
+                    .Where(column=>fields.Contains(column.ColumnName,StringComparer.OrdinalIgnoreCase))
+                    .ToDictionary(column=>column.ColumnName,column=>column.LogicalType,StringComparer.OrdinalIgnoreCase),page.WhereSql);
+        bool CoveredByPublished(DatabaseCheckboxDefinition definition)=>
+            staticCondition is not null&&(definition.IsCoveredByStaticPage(staticCondition,fields)||
+                SameConditions(definition.WhereSql,null));
         var projectFixedScope=global is null&&MySqlNonRedundantReadCompiler.IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true);
         // 固定项目内字典允许相同范围的两份显示副本。候选和回填继续核对每列的真实类型。
         var projectJoinedScope=projectFixedScope&&projectJoins?.Count>0;
@@ -74,7 +84,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             storage.IsPhysical(original)&&storage.IsPhysical(value);
         if(relation.ControlKind!="MultiCheckBoxDatabase"||page.Id!=pageId||
             !storedAccount&&!projectFixedScope&&ordinaryForm is null&&globalConditions is null&&
-                (staticCondition is null?!string.IsNullOrWhiteSpace(baseline.WhereSql):!baseline.IsCoveredByStaticPage(staticCondition,fields))||
+                (staticCondition is null?!string.IsNullOrWhiteSpace(baseline.WhereSql):!CoveredByPublished(baseline))||
             page.Extra.GetValueOrDefault("exactDataManageMatchField").ToString().Length>0&&!exactPhysical&&!exactNonRedundant||
             !PublishedLabel(original)||!PublishedLabel(value))
             throw new InvalidOperationException("复选名称副本必须使用固定目标页已证明的显示字段。");
@@ -92,11 +102,11 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
                 field.Extra.GetValueOrDefault("controlKind").ToString() is "" or "MultiCheckBoxDatabase")
             .Select(field=>baseline.WithPageOverride(field.Extra.GetValueOrDefault("controlDetail").ToString())).ToArray();
         bool SameRange(DatabaseCheckboxDefinition definition)=>
-            (globalConditions is not null?globalConditions==definition.AdditionalStoredGlobalConditions(catalog,target,page):
-                storedAccount?baseline.HasSameCondition(definition,fields):
-                staticCondition is not null?definition.IsCoveredByStaticPage(staticCondition,fields):
-                projectFixedScope?baselineExtra==definition.AdditionalProjectConditions(page.WhereSql,fields):
-                ordinaryForm is not null?ordinaryForm==definition.AdditionalPhysicalFormConditions(catalog,target,page):
+            (globalConditions is not null?SameConditions(globalConditions,definition.AdditionalStoredGlobalConditions(catalog,target,page)):
+                storedAccount?SameConditions(baseline.WhereSql,definition.WhereSql):
+                staticCondition is not null?CoveredByPublished(definition):
+                projectFixedScope?SameConditions(baselineExtra,definition.AdditionalProjectConditions(page.WhereSql,fields)):
+                ordinaryForm is not null?SameConditions(ordinaryForm,definition.AdditionalPhysicalFormConditions(catalog,target,page)):
                 string.IsNullOrWhiteSpace(definition.WhereSql))&&
             (definition.TableId.Length==0||definition.TableId==target.Id)&&
             (definition.Table.Length==0||definition.Table==target.TableName)&&
