@@ -22,6 +22,31 @@ public sealed class FileRedundantSharedParentScopeTests
         }
     }
 
+    /// <summary>附件从实际的两个物理字段读取父值，页面声明也必须保留全局字典的固定范围。</summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void Legacy_list_page_is_part_of_the_redundant_parent_scope(bool pageInControl, bool noProject)
+    {
+        var catalog = Catalog("int64", "int64");
+        ApplyGlobal(catalog, "2", noProject);
+        var foreign = catalog.ConfigColumns.Single(column => column.Id == "18");
+        foreign.LinkConfigTableId = "";
+        foreign.ControlDetail = pageInControl ? """{"pageId":"201","nameField":"name"}""" : """{"nameField":"name"}""";
+        if (pageInControl) foreign.Extra.Remove("linkConfigPageId");
+
+        var context = new FileMetadataContext([catalog]);
+        var frozen = Assert.Single(context.Catalogs);
+        var parents = RedundantSharedParents.Compile(frozen, "1", "105");
+        var level = Assert.Single(parents[foreign.Id].Levels);
+        Assert.Equal("201", level.PageId);
+        Assert.Equal("enabled=1", level.ConditionDefinition);
+        var scope = context.PageScope(frozen, frozen.ConfigPages.Single(page => page.Id == "105"));
+        Assert.Empty(scope.Parents);
+        Assert.Equal(2, scope.Crosses.Count);
+        Assert.Contains(scope.Crosses, path => path.StorageNames.SequenceEqual([foreign.ColumnName]));
+    }
+
     /// <summary>共用分支的全局中层同时保留发布页身份与真实文本项目列。</summary>
     [Fact]
     public void Shared_redundant_file_parent_preserves_the_global_dictionary_project()

@@ -67,8 +67,12 @@ public static class RedundantSharedParents
             var matches=groups.SelectMany(g=>g).SelectMany(b=>b.Ids.Select((id,index)=>(Branch:b,Index:index,Column:id))).Where(x=>x.Column.Id==column.Id).Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.Branch.Control.Id,Array.AsReadOnly(x.Branch.Levels.Take(x.Index+1).ToArray()))).ToArray();
             if(matches.Length==0)
             {
-                var target=catalog.ConfigTables.SingleOrDefault(t=>t.Id==column.LinkConfigTableId);if(target is null||!GlobalCrossTableTarget.Declared(target))continue;
-                var overlay=catalog.ConfigPageColumns.SingleOrDefault(f=>f.ConfigPageId==pageId&&f.ConfigColumnId==column.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.ControlDetail)))throw Unsupported();var single=GlobalSingleRelationTarget.RequireCached(catalog,table,column,target);
+                // 附件与业务生成按同一旧关联页定位全局父字典，再核对固定路径的目标和名称。
+                var target=MultiTargetParentScope.DeclaredPhysicalParent(catalog,column);
+                if(target is null||!GlobalCrossTableTarget.Declared(target))continue;
+                var overlay=catalog.ConfigPageColumns.SingleOrDefault(f=>f.ConfigPageId==pageId&&f.ConfigColumnId==column.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
+                if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.ControlDetail)))throw Unsupported();
+                var single=GlobalSingleRelationTarget.RequireCached(catalog,table,column,target);
                 matches=groups.SelectMany(g=>g).SelectMany(b=>b.Levels.Select((level,index)=>(b,level,index))).Where(x=>x.level.TableId==target.Id&&x.level.PageId==single.Page.Id&&x.level.NameId==single.Name.Id&&x.level.AlternateKey is null).Select(x=>new RedundantSharedParentPlan(column.Id,column.ColumnName,column.LogicalType,x.b.Control.Id,Array.AsReadOnly(x.b.Levels.Take(x.index+1).ToArray()))).ToArray();
             }
             var unique=matches.DistinctBy(Identity,StringComparer.Ordinal).ToArray();if(unique.Length!=1)throw Unsupported();result.Add(column.Id,unique[0]);

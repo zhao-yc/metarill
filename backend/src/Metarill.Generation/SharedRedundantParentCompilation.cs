@@ -33,9 +33,15 @@ internal static class SharedRedundantParentCompilation
         var cascadeParent=matches.Length>0;
         if(!cascadeParent)
         {
-            var target=model.Tables.SingleOrDefault(target=>target.Source.Id==column.Source.LinkConfigTableId);if(target is null||!target.IsGlobal)return [];
-            var overlay=model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.Source.ControlDetail)))throw new NotSupportedException("R1全局物理父不能替换固定关系覆盖。");
-            var single=GlobalSingleRelationTarget.RequireCached(model.Catalog,table.Source,column.Source,target.Source);matches=paths.Where(path=>path.Level.Target.Source.Id==target.Source.Id&&path.Level.AlternateKey is null&&path.Level.Page.Source.Id==single.Page.Id&&path.Level.Name.Source.Id==single.Name.Id).ToArray();
+            // 旧下拉可仅声明字典页；该页仍须匹配级联中已发布的同一父角色。
+            var target=MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,column.Source);
+            if(target is null||!GlobalCrossTableTarget.Declared(target))return [];
+            var overlay=model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
+            if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.Source.ControlDetail)))
+                throw new NotSupportedException("R1全局物理父不能替换固定关系覆盖。");
+            var single=GlobalSingleRelationTarget.RequireCached(model.Catalog,table.Source,column.Source,target);
+            matches=paths.Where(path=>path.Level.Target.Source.Id==target.Id&&path.Level.AlternateKey is null&&
+                path.Level.Page.Source.Id==single.Page.Id&&path.Level.Name.Source.Id==single.Name.Id).ToArray();
         }
         var result=matches.DistinctBy(Identity,StringComparer.Ordinal).ToArray();
         if(result.Length!=1)throw new NotSupportedException("R1跨表父字段缺少唯一固定目标角色。");
@@ -97,7 +103,14 @@ internal static class SharedRedundantParentCompilation
             // 范围在准备前建立，数组及缓存身份以准备后的同ID列为准。
             var prepared=table.Columns.Single(column=>column.Source.Id==scope.Column.Source.Id);
             if(prepared.Type is not("string?" or "long?")||prepared.IsJsonArray||prepared.IsManagedCascadeName||!physical.Any(column=>column.Id==prepared.Source.Id))throw new NotSupportedException("R1父范围必须使用真实标量身份列。");var typed=ForColumn(model,table,page,prepared);if(typed.Count>0){if(!plans.TryGetValue(prepared.Source.Id,out var plan)||typed.Any(path=>!Matches(plan,path)))throw new NotSupportedException("生成及文件R1父定义不一致。");continue;}
-            var parent=model.Tables.SingleOrDefault(parent=>!string.IsNullOrWhiteSpace(prepared.Source.LinkConfigTableId)?parent.Source.Id==prepared.Source.LinkConfigTableId:parent.Source.TableName+"_id"==prepared.Source.ColumnName);if(parent is null||parent.Source.Id==table.Source.Id||parent.IsGlobal||parent.Source.IsView!=0||parent.Source.IsFunctionTable!=0||parent.Source.YzProjectId!=model.Catalog.YzProjectId||!parent.Columns.Any(column=>column.Source.ColumnName=="id"&&column.Type=="long"&&NonRedundantReadCompilation.Physical(model,parent,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn"))||!parent.Columns.Any(column=>column.Source.ColumnName=="yz_project_id"&&(column.Type is "long?" or "string?")&&NonRedundantReadCompilation.Physical(model,parent,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")))throw new NotSupportedException("R1独立物理父缺少原项目身份，不能猜测全局范围。");
+            var parent=RelationCompilation.PhysicalParent(model,prepared);
+            if(parent is null||parent.Source.Id==table.Source.Id||parent.IsGlobal||parent.Source.IsView!=0||
+                parent.Source.IsFunctionTable!=0||parent.Source.YzProjectId!=model.Catalog.YzProjectId||
+                !parent.Columns.Any(column=>column.Source.ColumnName=="id"&&column.Type=="long"&&
+                    NonRedundantReadCompilation.Physical(model,parent,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn"))||
+                !parent.Columns.Any(column=>column.Source.ColumnName=="yz_project_id"&&(column.Type is "long?" or "string?")&&
+                    NonRedundantReadCompilation.Physical(model,parent,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")))
+                throw new NotSupportedException("R1独立物理父缺少原项目身份，不能猜测全局范围。");
         }
     }
     /// <summary>保持原生成器的不支持异常合同，公共编译器仍保留首因供诊断。</summary>

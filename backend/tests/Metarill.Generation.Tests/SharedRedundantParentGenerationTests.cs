@@ -30,11 +30,64 @@ public sealed class SharedRedundantParentGenerationTests
             Assert.Equal(File.ReadAllBytes(Path.Combine(root,"frontend/metarill_uni_admin/components/yzp-cascade-tree/yzp-cascade-tree.vue")),File.ReadAllBytes(Path.Combine(output,"frontend/components/yzp-cascade-tree/yzp-cascade-tree.vue")));var probe=NonRedundantApplicationFixture.Start("node",output);probe.ArgumentList.Add(Path.Combine(NonRedundantApplicationFixture.TestDirectory(),"SharedCrossParentVueProbe.mjs"));probe.ArgumentList.Add(Path.Combine(output,"frontend"));probe.ArgumentList.Add(shorter.ToString().ToLowerInvariant());await NonRedundantApplicationFixture.RunAsync(probe);
         }finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+
+    /// <summary>旧关联页发布的物理下拉与原冗余跨表父级共同生成，用实际字典作用域。</summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public async Task Shared_redundant_parent_keeps_legacy_list_page_in_full_package(bool global, bool pageInControl, bool noProject)
+    {
+        var catalog = Catalog("shared_parent", "int64", "int64", false, global ? 1 : 0, noProject, files: true);
+        var foreign = catalog.ConfigColumns.Single(column => column.Id == "91");
+        foreign.LinkConfigTableId = "";
+        foreign.ControlDetail = pageInControl ? """{"pageId":"301","nameField":"name"}""" : """{"nameField":"name"}""";
+        if (pageInControl) foreign.Extra.Remove("linkConfigPageId");
+        var parentPage = catalog.ConfigPages.Single(page => page.Id == "301");
+        parentPage.IsSave = 1;
+        catalog.ConfigChildren.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "9011", parentConfigPageId = parentPage.Id, childConfigPageId = "206", yzProjectId = catalog.YzProjectId
+        }));
+
+        const string ns = "Example.SharedR1LegacyParent";
+        var model = GenerationModel.Create(catalog, ns);
+        var source = model.Tables.Single(table => table.Source.Id == "2");
+        var page = source.Pages.Single(item => item.Source.Id == "206");
+        SharedRedundantParentCompilation.Require(model, source, page);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-r1-legacy-parent");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var package = new ApplicationPackager().Create(catalog, output, ns, NonRedundantApplicationFixture.Root());
+            Assert.True(package.FrontendIncluded);
+            var published = JsonSerializer.Deserialize<Metarill.Core.Metadata.MetadataCatalog>(
+                await File.ReadAllTextAsync(Path.Combine(output, "backend/metadata/project.json")),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            var parents = Metarill.Data.Queries.RedundantSharedParents.Compile(published, "2", "206");
+            if (global)
+            {
+                var physical = Assert.Single(parents.Values, item => item.ColumnId == "91");
+                var level = Assert.Single(physical.Levels);
+                Assert.Equal("301", level.PageId);
+                Assert.Equal("status=1", level.ConditionDefinition);
+            }
+            else Assert.Single(parents);
+            var detail = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/shared_parent_country-detail-301.vue"));
+            Assert.Contains("shared_parent_source-list-206.vue", detail);
+            Assert.Contains(":parent_id='id'", detail);
+            foreach (var operation in new[] { "restore", "build" }) await NonRedundantApplicationFixture.BuildAsync(output, operation);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
+    }
+
     /// <summary>坏同伴、虚拟全局 R0 名称、动态目标上下文、未发布来源、物理父错页／覆盖及未知精确字段不能发布。</summary>
-    [Theory][InlineData("badPeer")][InlineData("globalVirtual")][InlineData("variable")][InlineData("unpublished")][InlineData("singleWrongParentPage")][InlineData("physicalPage")][InlineData("physicalOverlay")][InlineData("unknownExact")][InlineData("cacheParent")][InlineData("selfParent")]
+    [Theory][InlineData("badPeer")][InlineData("globalVirtual")][InlineData("wrongProjectOwnerVariable")][InlineData("unpublished")][InlineData("singleWrongParentPage")][InlineData("physicalPage")][InlineData("physicalOverlay")][InlineData("unknownExact")][InlineData("cacheParent")][InlineData("selfParent")]
     public void Unproven_r1_parent_never_publishes_full_package(string kind)
     {
-        var catalog=Catalog("r1_parent","string","int64",false,kind is "cacheParent" or "selfParent"?0:1,true);if(kind=="cacheParent"){catalog.ConfigPages.Single(page=>page.Id=="202").WhereSql=catalog.ConfigPages.Single(page=>page.Id=="202").WhereSql.Replace("country_id=@parent_id","country_name=@parent_id",StringComparison.Ordinal);}if(kind=="selfParent"){var field=catalog.ConfigColumns.Single(column=>column.Id=="91");field.LinkConfigTableId="2";field.ControlDetail="{\"tableId\":\"2\",\"nameField\":\"name\"}";field.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("201");}if(kind=="badPeer")catalog.ConfigColumns.Single(column=>column.Id=="80").ControlDetail="{}";if(kind=="globalVirtual"){catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=0;catalog.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="name").IsVirtualColumn=1;}if(kind=="variable"){catalog.ConfigColumns.Add(new(){Id="399",YzProjectId=catalog.YzProjectId,ConfigTableId="3",ColumnName="yz_project_id",LogicalType="int64"});catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql="yz_project_id=@current_yz_project_id";}if(kind=="unpublished")catalog.ConfigTables.Single(table=>table.Id=="2").YzProjectId="";if(kind=="singleWrongParentPage"){catalog.ConfigColumns.Single(column=>column.Id=="91").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("401");catalog.ConfigColumns.RemoveAll(column=>column.Id=="80");catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="80"||field.ConfigPageId=="205");catalog.ConfigPages.RemoveAll(page=>page.Id=="205");catalog.ConfigMenus.RemoveAll(menu=>menu.ConfigPageId=="205");Metarill.Core.Metadata.MetadataValidation.Validate(catalog);}if(kind=="physicalPage")catalog.ConfigColumns.Single(column=>column.Id=="91").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("401");if(kind=="physicalOverlay")catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="206"&&field.ConfigColumnId=="91").Extra["controlDetail"]=JsonSerializer.SerializeToElement("{}");if(kind=="unknownExact")catalog.ConfigPages.Single(page=>page.Id=="202").Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("missing_scope");var output=Path.Combine(Path.GetTempPath(),"metarill-shared-r1-parent-reject",Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(catalog,output,"Example.RejectedR1Parent",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
+        var catalog=Catalog("r1_parent","string","int64",false,kind is "cacheParent" or "selfParent"?0:1,true);if(kind=="cacheParent"){catalog.ConfigPages.Single(page=>page.Id=="202").WhereSql=catalog.ConfigPages.Single(page=>page.Id=="202").WhereSql.Replace("country_id=@parent_id","country_name=@parent_id",StringComparison.Ordinal);}if(kind=="selfParent"){var field=catalog.ConfigColumns.Single(column=>column.Id=="91");field.LinkConfigTableId="2";field.ControlDetail="{\"tableId\":\"2\",\"nameField\":\"name\"}";field.Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("201");}if(kind=="badPeer")catalog.ConfigColumns.Single(column=>column.Id=="80").ControlDetail="{}";if(kind=="globalVirtual"){catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=0;catalog.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="name").IsVirtualColumn=1;}if(kind=="wrongProjectOwnerVariable"){catalog.ConfigColumns.Add(new(){Id="399",YzProjectId=catalog.YzProjectId,ConfigTableId="3",ColumnName="yz_project_id",LogicalType="int64"});catalog.ConfigPages.Single(page=>page.Id=="301").WhereSql="yz_project_id=@current_store_id";}if(kind=="unpublished")catalog.ConfigTables.Single(table=>table.Id=="2").YzProjectId="";if(kind=="singleWrongParentPage"){catalog.ConfigColumns.Single(column=>column.Id=="91").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("401");catalog.ConfigColumns.RemoveAll(column=>column.Id=="80");catalog.ConfigPageColumns.RemoveAll(field=>field.ConfigColumnId=="80"||field.ConfigPageId=="205");catalog.ConfigPages.RemoveAll(page=>page.Id=="205");catalog.ConfigMenus.RemoveAll(menu=>menu.ConfigPageId=="205");Metarill.Core.Metadata.MetadataValidation.Validate(catalog);}if(kind=="physicalPage")catalog.ConfigColumns.Single(column=>column.Id=="91").Extra["linkConfigPageId"]=JsonSerializer.SerializeToElement("401");if(kind=="physicalOverlay")catalog.ConfigPageColumns.Single(field=>field.ConfigPageId=="206"&&field.ConfigColumnId=="91").Extra["controlDetail"]=JsonSerializer.SerializeToElement("{}");if(kind=="unknownExact")catalog.ConfigPages.Single(page=>page.Id=="202").Extra["exactDataManageMatchField"]=JsonSerializer.SerializeToElement("missing_scope");var output=Path.Combine(Path.GetTempPath(),"metarill-shared-r1-parent-reject",Guid.NewGuid().ToString("N"));Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(catalog,output,"Example.RejectedR1Parent",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));
     }
     /// <summary>带显式关联的缓存名称也不是父身份，局部证明必须独立拒绝，不能等后续缓存传播门槛拦截。</summary>
     [Fact]public void Managed_name_with_explicit_link_is_rejected_by_parent_proof()
