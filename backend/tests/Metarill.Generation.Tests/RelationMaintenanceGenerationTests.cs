@@ -106,4 +106,69 @@ public sealed class RelationMaintenanceGenerationTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+
+    /// <summary>已登记的原维护页面应随完整包发布，本机更新首次创建后保留项目自有页面。</summary>
+    [Fact]
+    public async Task Maintenance_page_is_seeded_for_the_published_route_and_preserved_on_update()
+    {
+        const string route = "pages/custom/system_maintenance";
+        const string relative = "frontend/" + route + ".vue";
+        const string projectNamespace = "Example.MaintenanceFrontend";
+        var metadata = RedundantMultiNameCacheTests.Published(MultiPageNameCacheTests.Catalog(true, false));
+        var root = NonRedundantApplicationFixture.Root();
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-maintenance-frontend");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(directory, "target");
+        var candidate = Path.Combine(directory, "candidate");
+        var customizedCandidate = Path.Combine(directory, "customized");
+        var packager = new ApplicationPackager();
+        try
+        {
+            packager.Create(metadata, target, projectNamespace, root);
+            Assert.False(File.Exists(Path.Combine(target, relative)));
+            metadata.ConfigCustomPages.Add(new()
+            {
+                Id = "9002", Name = "系统维护", PagePath = route,
+                YzProjectId = metadata.YzProjectId, YzAdminTypeId = "5",
+                Extra = new() { ["isShowLeft"] = System.Text.Json.JsonSerializer.SerializeToElement(0) }
+            });
+            metadata.ConfigMenus.Add(new()
+            {
+                Id = "9003", Name = "系统维护", Kind = "CUSTOM_PAGE", ConfigCustomPageId = "9002",
+                YzProjectId = metadata.YzProjectId, YzAdminTypeId = "5"
+            });
+            packager.Create(metadata, candidate, projectNamespace, root);
+            var defaultPage = await File.ReadAllBytesAsync(Path.Combine(candidate, relative));
+            var pageText = System.Text.Encoding.UTF8.GetString(defaultPage);
+            Assert.Contains("回填联接字段值", pageText);
+            Assert.Contains("<zxz-uni-data-select", pageText);
+            Assert.Contains("/admin/sys/system_maintenance/tables", pageText);
+            Assert.Contains("/admin/sys/system_maintenance/backfill_join_columns", pageText);
+            using var pages = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(candidate, "frontend/pages.json")));
+            var page = Assert.Single(pages.RootElement.GetProperty("pages").EnumerateArray(), item => item.GetProperty("path").GetString() == route);
+            Assert.False(page.GetProperty("style").GetProperty("leftWindow").GetBoolean());
+
+            var updater = new LocalGenerationUpdater();
+            var actions = new[] { "generate-project-config", "sync-runtime", "generate-all-page" };
+            var configOnly = updater.Preview(target, candidate, ["generate-project-config", "generate-all-page"]);
+            Assert.Contains("sync-runtime", configOnly.RequiredActions);
+            var plan = updater.Preview(target, candidate, actions);
+            Assert.True(plan.CanApply);
+            Assert.Contains(plan.Files, file => file.Path == relative && file.Action == "create" && file.Scope == "sync-runtime");
+            updater.Apply(plan, plan.PlanSha256);
+            var installed = Path.Combine(target, relative);
+            Assert.Equal(defaultPage, await File.ReadAllBytesAsync(installed));
+
+            await File.AppendAllTextAsync(installed, "\n<!-- 项目自定义维护说明 -->\n");
+            var modified = await File.ReadAllBytesAsync(installed);
+            packager.Create(metadata, customizedCandidate, projectNamespace, root, customFrontendRoot: Path.Combine(target, "frontend"));
+            Assert.Equal(modified, await File.ReadAllBytesAsync(Path.Combine(customizedCandidate, relative)));
+            var repeat = updater.Preview(target, customizedCandidate, ["sync-runtime"]);
+            Assert.True(repeat.CanApply);
+            Assert.Contains(repeat.Files, file => file.Path == relative && file.Action == "preserve");
+            updater.Apply(repeat, repeat.PlanSha256);
+            Assert.Equal(modified, await File.ReadAllBytesAsync(installed));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
 }

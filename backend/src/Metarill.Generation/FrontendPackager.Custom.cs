@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
@@ -12,6 +13,8 @@ public sealed partial class FrontendPackager
 {
     private const string CustomDependencyList = "metarill-custom-frontend.json";
     private const string FixedWorkbenchPage = "2062363000000000002";
+    private const string SystemMaintenanceRoute = "pages/custom/system_maintenance";
+    internal const string SystemMaintenancePage = SystemMaintenanceRoute + ".vue";
     private static readonly HashSet<string> CustomExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".vue", ".js", ".mjs", ".ts", ".json", ".css", ".scss", ".sass", ".less",
@@ -101,12 +104,16 @@ public sealed partial class FrontendPackager
             if (management && page.Id==FixedWorkbenchPage && path=="pages/main/set_role_permission") continue;
             if (registered.Contains(path))
                 throw new InvalidOperationException("自定义页面与固定或生成路由冲突：" + path);
-            if (source is null)
+            var pageFile = path + ".vue";
+            // 原运行时只在项目缺少此页时提供默认源码。路由及菜单仍由实际发布配置决定。
+            if (path == SystemMaintenanceRoute && (source is null || !File.Exists(CSharpGenerator.SafePath(source, pageFile))))
+                files.Add(pageFile, Encoding.UTF8.GetBytes(Template("frontend-system-maintenance.vue.tpl")));
+            else if (source is null)
             {
                 if (targetMenus.Contains(page.Id)) throw new InvalidOperationException("自定义菜单缺少手写前端源码：" + path + "。CLI 打包可使用 --custom-frontend。");
                 continue;
             }
-            Add(path+".vue");
+            else Add(pageFile);
             routes.Add(JsonSerializer.SerializeToNode(new{path,style=CustomStyle(page)}));
             registered.Add(path);
         }
@@ -130,7 +137,9 @@ public sealed partial class FrontendPackager
                 (explicitList || File.Exists(CSharpGenerator.SafePath(source,dependency)))) Add(dependency);
         }
         LocalGenerationUpdater.ValidateFrontendImports(files.Keys,dependencyNames,path=>files[path],handFiles);
-        return handFiles.Order(StringComparer.Ordinal).ToArray();
+        // 原维护页属于只首次创建的骨架。旧包若已按通用手写页登记，保留原有归属。
+        return handFiles.Where(path => path != SystemMaintenancePage || previous.Contains(path, StringComparer.Ordinal))
+            .Order(StringComparer.Ordinal).ToArray();
 
         void Add(string path)
         {

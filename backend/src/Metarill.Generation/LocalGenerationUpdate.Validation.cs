@@ -19,11 +19,12 @@ public sealed partial class LocalGenerationUpdater
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? CustomFiles = null);
     private sealed record PackageSnapshot(string Root, PackageManifest Package, GeneratedManifest Generated, FrontendManifest Frontend, MetadataCatalog Metadata, Dictionary<string, UpdateEntry> Entries)
     { public string ProjectId => Generated.ProjectId; public PreparedSecurityManagementSource? Management {get;init;} }
+    private const string SystemMaintenanceFrontend = "frontend/" + FrontendPackager.SystemMaintenancePage;
     private static readonly HashSet<string> Protected = new(StringComparer.Ordinal)
-    { "README.md", ".gitignore", "backend/Application.Host/appsettings.example.json", "frontend/README.md", "frontend/.gitignore", "frontend/manifest.json", "frontend/common/application.config.js", "frontend/common/project.js", "frontend/static/logo.png", "frontend/App.vue", "frontend/main.js", "frontend/pages/main/index.vue", "frontend/pages/main/main.vue", "frontend/pages/main/left.vue", "frontend/pages/main/top.vue", "frontend/pages/main/menu.vue", "frontend/pages/main/my.vue", "frontend/pages/main/change_password.vue" };
+    { "README.md", ".gitignore", "backend/Application.Host/appsettings.example.json", "frontend/README.md", "frontend/.gitignore", "frontend/manifest.json", "frontend/common/application.config.js", "frontend/common/project.js", "frontend/static/logo.png", "frontend/App.vue", "frontend/main.js", "frontend/pages/main/index.vue", "frontend/pages/main/main.vue", "frontend/pages/main/left.vue", "frontend/pages/main/top.vue", "frontend/pages/main/menu.vue", "frontend/pages/main/my.vue", "frontend/pages/main/change_password.vue", SystemMaintenanceFrontend };
     // 固定原壳骨架只能在完全缺失时首次创建；已有字节始终属于开发者，不包含AppID/API配置或私有凭据。
     private static readonly HashSet<string> FirstCreateFrontend = new(StringComparer.Ordinal)
-    { "frontend/App.vue", "frontend/main.js", "frontend/pages/main/index.vue", "frontend/pages/main/main.vue", "frontend/pages/main/left.vue", "frontend/pages/main/top.vue", "frontend/pages/main/menu.vue", "frontend/pages/main/my.vue", "frontend/pages/main/change_password.vue", "frontend/common/project.js", "frontend/static/logo.png" };
+    { "frontend/App.vue", "frontend/main.js", "frontend/pages/main/index.vue", "frontend/pages/main/main.vue", "frontend/pages/main/left.vue", "frontend/pages/main/top.vue", "frontend/pages/main/menu.vue", "frontend/pages/main/my.vue", "frontend/pages/main/change_password.vue", "frontend/common/project.js", "frontend/static/logo.png", SystemMaintenanceFrontend };
     private const string SecurityCatalogBindingPath="backend/Application.Host/PackageSecurityCatalogBinding.g.cs";
     private const string SecurityCatalogRuntimePath="backend/Application.Host/PackageSecurityCatalog.cs";
     private static readonly HashSet<string> Configuration = new(StringComparer.Ordinal)
@@ -229,7 +230,9 @@ public sealed partial class LocalGenerationUpdater
     {
         var path="frontend/"+relative;
         // 路径受限以后仍须核对实际固定声明，避免伪造手写标记替换生成资源。
-        return !Protected.Any(value=>string.Equals(value,path,StringComparison.OrdinalIgnoreCase)) &&
+        // 原维护页在旧包可以登记为手写页；旧标记仍只允许保留本机源码。
+        return (path.Equals(SystemMaintenanceFrontend, StringComparison.OrdinalIgnoreCase) ||
+            !Protected.Any(value=>string.Equals(value,path,StringComparison.OrdinalIgnoreCase))) &&
             !Configuration.Any(value=>string.Equals(value,path,StringComparison.OrdinalIgnoreCase)) &&
             !RuntimeFiles.Any(value=>string.Equals(value,path,StringComparison.OrdinalIgnoreCase)) &&
             !FrontendAssets.Value.Any(value=>string.Equals(value,path,StringComparison.OrdinalIgnoreCase)) &&
