@@ -204,7 +204,7 @@ internal static class ConfigurationCheckboxRules
         if (owner.Id != PlatformRoleCheckboxBinding.ManagerTable || owner.TableName != "yz_manager" ||
             source.Id != PlatformRoleCheckboxBinding.RoleColumn || source.ColumnName != "yz_role_ids" ||
             source.ColumnLength != "500" || source.IsVirtualColumn != 0 || joined.ValueKind == JsonValueKind.True || joined.ToString() == "1" ||
-            source.ControlDetail != "yz_role" || !string.IsNullOrEmpty(overlay) && overlay != "yz_role" ||
+            source.ControlDetail != "yz_role" || !JavaWhitespace.IsBlank(overlay) && overlay != "yz_role" ||
             source.LinkConfigTableId is { Length: >0 } linkedTable && linkedTable != PlatformRoleCheckboxBinding.RoleTable ||
             linkedPage.Length > 0 && linkedPage != PlatformRoleCheckboxBinding.RolePage ||
             source.Extra.GetValueOrDefault("joinTable").ToString().Length > 0)

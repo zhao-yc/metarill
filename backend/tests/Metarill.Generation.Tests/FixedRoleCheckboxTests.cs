@@ -57,6 +57,25 @@ public sealed class FixedRoleCheckboxTests
         Assert.False(omitted.YzRoleIds.IsSpecified);Assert.True(explicitNull.YzRoleIds.IsSpecified);Assert.Null(RoleCheckboxValue.ReadWrite(explicitNull.YzRoleIds.Value));
     }
 
+    /// <summary>原页将纯空白明细当作继承，固定角色候选和原详情都沿表配置。</summary>
+    [Theory]
+    [InlineData(" \t\r\n")]
+    [InlineData("\u001c\u3000")]
+    public void Blank_page_override_keeps_the_fixed_role_control(string blank)
+    {
+        var catalog = Catalog();
+        var path = "frontend/pages/yzp/yz_manager-detail-" + FixedRoleCheckboxCompilation.ManagerPage + ".vue";
+        var inherited = UniappRenderer.Render(GenerationModel.Create(catalog, "Example.RoleCheckbox")).Single(file => file.Path == path).Content;
+        catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == FixedRoleCheckboxCompilation.RoleColumn)
+            .Extra["controlDetail"] = JsonSerializer.SerializeToElement(blank);
+        var model = GenerationModel.Create(catalog, "Example.RoleCheckbox");
+        var table = model.Tables.Single(item => item.Source.Id == FixedRoleCheckboxCompilation.ManagerTable);
+        var page = Assert.Single(table.Pages);
+        Assert.NotNull(FixedRoleCheckboxCompilation.ForPage(model, table, page));
+        Assert.NotNull(FixedRoleCheckboxCompilation.ForService(model, table, page));
+        Assert.Equal(inherited, UniappRenderer.Render(model).Single(file => file.Path == path).Content);
+    }
+
     /// <summary>5000个唯一ID最多25个串行批次，重复行不扩大预算；超量不是静默丢弃。</summary>
     [Fact]
     public void Projection_collects_once_deduplicates_and_rejects_over_budget_before_queries()

@@ -33,7 +33,9 @@ internal static class FixedRoleCheckboxCompilation
         var field = model.Catalog.ConfigPageColumns.SingleOrDefault(item => item.ConfigPageId == page.Source.Id && item.ConfigColumnId == source.Source.Id);
         if (table.Source.Id != ManagerTable || table.Source.TableName != "yz_manager" || page.Source.Id != ManagerPage || source.Source.Id != RoleColumn || source.Source.ColumnName != "yz_role_ids") return Gap("来源不是原固定账号角色字段。");
         if (source.Type != "string?" || source.Source.LogicalType != "string" || source.Source.ColumnLength != "500" || source.Source.IsVirtualColumn != 0 || GenerationModel.Enabled(source.Source.Extra,"isJoinColumn") || source.Source.ControlKind != "MultiCheckBoxDatabase" || table.Source.IsRongyu != 1 || table.IsGlobal) return Gap("来源必须为原500字符物理数组字段。");
-        if (source.Source.ControlDetail != "yz_role" || field?.Extra.GetValueOrDefault("controlDetail").ToString() is {Length:>0} overlay && overlay != "yz_role"
+        // 原页空白明细继承表定义，仍只允许固定角色表。
+        var overlay = field?.Extra.GetValueOrDefault("controlDetail").ToString();
+        if (source.Source.ControlDetail != "yz_role" || !JavaWhitespace.IsBlank(overlay) && overlay != "yz_role"
             || field?.Extra.GetValueOrDefault("controlKind").ToString() is {Length:>0} kind && kind != "MultiCheckBoxDatabase") return Gap("目标或页面覆盖夹带未知配置，不能执行SQL或改换控件。");
         if (!string.IsNullOrWhiteSpace(source.Source.LinkConfigTableId) && source.Source.LinkConfigTableId != RoleTable || source.Source.Extra.GetValueOrDefault("linkConfigPageId").ToString() is {Length:>0} targetId && targetId != RolePage) return Gap("关联表或页面声明冲突。");
         if (!string.IsNullOrWhiteSpace(source.Source.Extra.GetValueOrDefault("joinTable").ToString())) return Gap("原角色声明不能另指定联接目标。");

@@ -15,7 +15,7 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
     /// <summary>页面只覆盖已声明的键，缺省值继承表级配置，显式空值按原规则清空。</summary>
     public DatabaseCheckboxDefinition WithPageOverride(string? text)
     {
-        text=text?.Trim()??"";
+        text=JavaWhitespace.Strip(text??"");
         if(text.Length==0)return this;
         if(!text.StartsWith('{'))
         {

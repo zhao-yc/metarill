@@ -59,7 +59,8 @@ internal static class FixedRoleAdminNameCompilation
             || !string.IsNullOrWhiteSpace(source.Source.Extra.GetValueOrDefault("joinTable").ToString())) return Gap("关联表页或联接声明冲突。");
         try
         {
-            if (!Definition(source.Source.ControlDetail,false) || field?.Extra.GetValueOrDefault("controlDetail").ToString() is {Length:>0} overlay && !Definition(overlay,true)) return Gap("只接受原固定table/tableId/nameField及空whereSql/orderBy，不能夹带SQL或未知键。");
+            var overlay = field?.Extra.GetValueOrDefault("controlDetail").ToString() ?? "";
+            if (!Definition(source.Source.ControlDetail,false) || !JavaWhitespace.IsBlank(overlay) && !Definition(overlay,true)) return Gap("只接受原固定table/tableId/nameField及空whereSql/orderBy，不能夹带SQL或未知键。");
         }
         catch(JsonException) { return Gap("关联明细不是有效的固定JSON对象。"); }
         if (model.Catalog.ConfigColumns.Any(column=>column.ConfigTableId==table.Source.Id&&GenerationModel.Camel(column.ColumnName).Equals(FixedRoleAdminNameModel.Alias,StringComparison.OrdinalIgnoreCase))) return Gap("计算名称与已声明字段冲突。");
@@ -84,7 +85,7 @@ internal static class FixedRoleAdminNameCompilation
         _ => page.Readable
     }).Any(column=>column.Source.Id==definition.Source.Source.Id);
 
-    /// <summary>页面覆盖仅允许继承或重复原映射；空字符串与未知键都不能变成动态查询。</summary>
+    /// <summary>非空页面覆盖只能重复原映射，不接收动态查询。</summary>
     private static bool Definition(string text,bool overlay)
     {
         using var document=JsonDocument.Parse(text);

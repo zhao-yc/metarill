@@ -65,6 +65,9 @@ public sealed class FixedCatalogOverlayAuditTests
     /// <summary>相邻物理字段仍采用原严格目录合同；页覆盖不能替代缺失源声明或偷偷改成未知目录。</summary>
     [Theory]
     [InlineData(Declaration,Declaration,true)]
+    [InlineData(Declaration," \t\r\n",true)]
+    [InlineData(Declaration,"\u001c\u3000",true)]
+    [InlineData(Declaration,"\u00a0",false)]
     [InlineData("",Declaration,false)]
     [InlineData(Declaration,"{\"catalog\":\"unknown\",\"nameField\":\"name\"}",false)]
     public void Physical_catalog_keeps_the_existing_strict_resolution(string sourceDetail,string overlay,bool supported)

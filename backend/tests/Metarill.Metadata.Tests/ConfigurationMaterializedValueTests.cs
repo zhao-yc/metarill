@@ -4723,6 +4723,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [Theory]
     [InlineData("""{"pageId":32,"nameField":"id","orderBy":null,"whereSql":""}""")]
     [InlineData("部门;选项;;name desc")]
+    [InlineData("\u001c\u3000")]
     [InlineData(null)]
     public async Task Page_database_checkbox_preserves_legacy_and_clear_overrides(string? detail)
     {
@@ -4930,6 +4931,48 @@ public sealed partial class ConfigurationMaterializedValueTests
         }));
         Assert.Contains("原账号角色",failure.Message);
         Assert.Equal(before,f.Snapshot());
+    }
+
+    /// <summary>页级空白保持原表角色绑定，非空覆盖仍在实际配置保存事务中校验。</summary>
+    [Theory]
+    [InlineData(" \t\r\n", true)]
+    [InlineData("\u001c\u3000", true)]
+    [InlineData("\u00a0", false)]
+    [InlineData("yz_admin_type", false)]
+    public async Task Page_database_checkbox_keeps_the_original_role_binding_for_blank_overrides(string overlay, bool allowed)
+    {
+        using var f = new Fixture();
+        const long tableId = 6031906809708544L, pageId = 6031906822946816L, columnId = 1692528723801219073L;
+        const long fieldId = 61L;
+        f.Add("config_table", Row(("id", tableId), ("yz_project_id", 1L), ("table_name", "yz_manager")));
+        f.Add("config_page", Row(("id", pageId), ("yz_project_id", 1L), ("config_table_id", tableId)));
+        f.Add("config_column", Row(("id", columnId), ("yz_project_id", 1L), ("config_table_id", tableId),
+            ("column_name", "yz_role_ids"), ("column_length", "500"), ("logical_type", "string"),
+            ("control_kind", "MultiCheckBoxDatabase"), ("control_detail", "yz_role")));
+        f.Add("config_page_column", Row(("id", fieldId), ("yz_project_id", 1L), ("config_page_id", pageId),
+            ("config_column_id", columnId), ("is_in_edit", 1), ("is_in_grid", 1), ("control_detail", "")));
+
+        var before = f.Snapshot();
+        var patch = Row(("control_detail", overlay));
+        Task<bool> Save() => f.Session.InTransactionAsync(async () =>
+        {
+            await WriteRuleConfigurationFixtureAsync(f, "config_page_column", "6218035521716224", fieldId,
+                RecordMutationOperation.Update, patch);
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", fieldId, patch));
+            return true;
+        });
+        if (allowed)
+        {
+            await Save();
+            Assert.Equal(overlay, f.Get("config_page_column", fieldId)["control_detail"]);
+            Assert.Equal("yz_role", f.Get("config_column", columnId)["control_detail"]);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(Save);
+            Assert.Contains("原账号角色复选配置", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
     }
 
 

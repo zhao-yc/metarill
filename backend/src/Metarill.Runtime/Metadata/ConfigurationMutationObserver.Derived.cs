@@ -43,7 +43,7 @@ public sealed partial class ConfigurationMutationObserver
         else if (kind == "List")
         {
             var list = MetadataRepository.DecodeRow<ColumnMetadata>(column);
-            if (!string.IsNullOrWhiteSpace(detail))
+            if (!JavaWhitespace.IsBlank(detail))
                 await ConfigurationListRules.ValidateAsync(store, project, list, detail, token);
             var source = MetadataRepository.DecodeRow<TableMetadata>(owner);
             if (source.IsView == 0 && source.IsFunctionTable == 0 && ConfigurationCascadeRules.CanBeManagedColumn(list.ColumnName))
@@ -53,7 +53,7 @@ public sealed partial class ConfigurationMutationObserver
                     store, source, persistLink: false, token);
             }
         }
-        else if (!string.IsNullOrWhiteSpace(detail) && kind == "MultiCheckBoxDatabase")
+        else if (kind == "MultiCheckBoxDatabase" && !JavaWhitespace.IsBlank(detail))
             await ConfigurationCheckboxRules.ValidateAsync(store, project, MetadataRepository.DecodeRow<TableMetadata>(owner),
                 MetadataRepository.DecodeRow<ColumnMetadata>(column), detail, token);
     }

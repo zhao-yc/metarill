@@ -51,7 +51,7 @@ internal static class FixedOptionCatalogCompilation
         }
         try
         {
-            if (!Valid(source.Source.ControlDetail) || !string.IsNullOrWhiteSpace(overlay) && !Valid(overlay)) return Gap("仅允许受控catalog/nameField声明，不能夹带表、SQL或未知键。");
+            if (!Valid(source.Source.ControlDetail) || !JavaWhitespace.IsBlank(overlay) && !Valid(overlay)) return Gap("仅允许受控catalog/nameField声明，不能夹带表、SQL或未知键。");
             if (model.Tables.Single(table => table.Source.Id == source.Source.ConfigTableId).Columns.Any(column => column.JsonName.Equals("yzYzpVersionName", StringComparison.OrdinalIgnoreCase))) return Gap("计算名称与物理字段冲突。");
             return new(true, new(source), null);
         }

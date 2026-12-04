@@ -685,13 +685,14 @@ public static class ProjectScopedSingleRelationTarget
         return string.IsNullOrWhiteSpace(value)?"":value;
     }
     private static JsonDocument Definition(ColumnMetadata foreign)=>
-        JsonDocument.Parse(string.IsNullOrWhiteSpace(foreign.ControlDetail)?"{}":foreign.ControlDetail);
+        JsonDocument.Parse(JavaWhitespace.IsBlank(foreign.ControlDetail)?"{}":foreign.ControlDetail);
 
+    /// <summary>候选与名称投影使用原 Java 的空白继承规则，避免在编译附加条件时误解析空白。</summary>
     private static JsonDocument? PageDetail(MetadataCatalog catalog,PageMetadata page,ColumnMetadata foreign)
     {
         var detail=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==foreign.Id)
             ?.Extra.GetValueOrDefault("controlDetail").ToString();
-        return string.IsNullOrWhiteSpace(detail)?null:JsonDocument.Parse(detail);
+        return JavaWhitespace.IsBlank(detail)?null:JsonDocument.Parse(detail!);
     }
 
     /// <summary>页、表及名称只接受已存固定标量。</summary>

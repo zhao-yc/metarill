@@ -34,6 +34,15 @@ public sealed class DatabaseCheckboxContractTests
         Assert.Equal("301",baseline.PageId);
         Assert.Throws<InvalidOperationException>(()=>baseline.WithPageOverride("{\"sql\":\"select 1\"}"));
     }
+    /// <summary>把原空白覆盖识别为继承，保留表级的名称及全部候选限制。</summary>
+    [Theory]
+    [InlineData(" \t\r\n")]
+    [InlineData("\u001c\u3000")]
+    public void Blank_checkbox_page_definition_preserves_the_entire_candidate_scope(string blank)
+    {
+        var definition = DatabaseCheckboxDefinition.Parse("""{"tableId":"42","pageId":"301","nameField":"caption","whereSql":"status=1","orderBy":"caption desc"}""");
+        Assert.Same(definition, definition.WithPageOverride(blank));
+    }
     /// <summary>原目标页优先于旧提示，生成侧和运行时不能解释为两张表。</summary>
     [Fact]public void Explicit_page_binding_does_not_reintroduce_legacy_table_hint()
     {
@@ -60,6 +69,6 @@ public sealed class DatabaseCheckboxContractTests
     /// <summary>重复键、未知查询、错拼大小写及不完整分段不得被静默忽略。
     /// </summary>
     [Theory][InlineData("a;b;c")][InlineData("a;b;c;d;e")][InlineData("{\"whereSql\":\"status=0\",\"whereSql\":\"status=1\"}")][InlineData("{\"WhereSql\":\"status=1\"}")][InlineData("{\"sql\":\"select 1\"}")][InlineData("{\"nameField\":\"password\"}")][InlineData("{\"whereSql\":[]}")]
-    [InlineData("{\"filter\":\"status=1\"}")][InlineData("{\"targetParentField\":\"groupId\"}")]
+    [InlineData("{\"filter\":\"status=1\"}")][InlineData("{\"targetParentField\":\"groupId\"}")][InlineData("\u00a0")]
     public void Unproven_definitions_are_rejected(string value)=>Assert.ThrowsAny<Exception>(()=>DatabaseCheckboxDefinition.Parse(value));
 }

@@ -278,7 +278,7 @@ internal static class ConfigurationListRules
             source.ColumnName != "yz_yzp_version_id" || source.LogicalType != "int64" || source.IsVirtualColumn != 0 ||
             joined.ValueKind == JsonValueKind.True || joined.ToString() == "1" || source.LinkConfigTableId.Length > 0 ||
             source.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length > 0 ||
-            !Valid(original) || !string.IsNullOrWhiteSpace(pageDetail) && !Valid(overlay))
+            !Valid(original) || !JavaWhitespace.IsBlank(pageDetail) && !Valid(overlay))
             throw new BusinessRuleException("下拉列表固定版本目录与平台版本字段声明不一致。");
     }
 
@@ -292,7 +292,7 @@ internal static class ConfigurationListRules
 
     private static JsonElement Read(string? text)
     {
-        using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(text) ? "{}" : text);
+        using var document = JsonDocument.Parse(JavaWhitespace.IsBlank(text) ? "{}" : text!);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object ||
             root.EnumerateObject().DistinctBy(property => property.Name, StringComparer.Ordinal).Count() != root.EnumerateObject().Count())

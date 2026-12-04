@@ -78,7 +78,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
         if (ImportedComponents.TryGetValue(component, out var old) && old != path) throw new InvalidOperationException("原详情组件名称冲突。");
         if (ImportedComponents.TryAdd(component, path)) { Imports.AppendLine($"import {component} from {Js(path)};"); Components.Append(component).Append(','); }
     }
-    /// <summary>原常量控件将空白覆盖视为空，有效选项和其它控件明细保留原文。</summary>
+    /// <summary>原选项控件的空白页设置继承表定义，有效覆盖值保留原文。</summary>
     internal static string ControlDetail(ColumnModel column, PageColumnMetadata? settings, string? effectiveKind = null)
     {
         var detail = settings is null ? "" : Text(settings.Extra, "controlDetail");
@@ -86,7 +86,7 @@ internal sealed class OriginalDetailContext(GenerationModel model, TableModel ta
         // 级联详情与固定候选编译一致，空白页设置沿用完整的表字段定义。
         return detail.Length == 0 ||
             kind == "CascadeTree" && string.IsNullOrWhiteSpace(detail) ||
-            (kind is "ConstList" or "ConstDownList") && JavaWhitespace.IsBlank(detail)
+            (kind is "ConstList" or "ConstDownList" or "List" or "MultiCheckBoxDatabase") && JavaWhitespace.IsBlank(detail)
             ? column.Source.ControlDetail
             : detail;
     }

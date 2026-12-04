@@ -582,7 +582,7 @@ internal static class RelationCompilation
     /// <summary>只接受对象，重复键不得导致不同入口采用不同配置解释。</summary>
     private static JsonObject Definition(string text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return new();
+        if (JavaWhitespace.IsBlank(text)) return new();
         using var parsed = JsonDocument.Parse(text);
         if (parsed.RootElement.ValueKind != JsonValueKind.Object || parsed.RootElement.EnumerateObject().Select(property => property.Name).Distinct(StringComparer.Ordinal).Count() != parsed.RootElement.EnumerateObject().Count())
             throw new InvalidOperationException("关联控件明细必须为无重复键的对象。");

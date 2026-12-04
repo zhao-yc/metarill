@@ -23,6 +23,26 @@ public sealed class FixedRoleAdminNameTests
     private const string Ns="Example.RoleAdminName";
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
 
+    /// <summary>空白页级明细继承表定义，原后台候选与列表、详情名称保持一致。</summary>
+    [Theory]
+    [InlineData(" \t\r\n")]
+    [InlineData("\u001c\u3000")]
+    public void Blank_page_override_keeps_the_fixed_admin_name(string blank)
+    {
+        var catalog = Catalog();
+        var (original, _, _) = Model(catalog);
+        var expected = UniappRenderer.Render(original)
+            .Where(file => file.Path.StartsWith("frontend/pages/yzp/yz_role-", StringComparison.Ordinal))
+            .ToDictionary(file => file.Path, file => file.Content);
+        Field(catalog).Extra["controlDetail"] = JsonSerializer.SerializeToElement(blank);
+        var (model, table, page) = Model(catalog);
+        Assert.NotNull(FixedRoleAdminNameCompilation.ForPage(model, table, page));
+        new FrontendPackager().Validate(catalog);
+        var paths = UniappRenderer.Render(model).Where(file => expected.ContainsKey(file.Path)).ToArray();
+        Assert.Equal(2, paths.Length);
+        Assert.All(paths, file => Assert.Equal(expected[file.Path], file.Content));
+    }
+
     /// <summary>原List声明已存在，计算名称只增加VO/用途输出，不增加物理字段或可写DTO。</summary>
     [Fact]
     public void Original_fixed_graph_has_explicit_computed_names_for_list_and_detail()
