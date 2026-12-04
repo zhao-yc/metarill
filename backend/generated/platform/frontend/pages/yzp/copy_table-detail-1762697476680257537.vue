@@ -259,33 +259,6 @@ onPopClose1762697713180282881(closePopup=true) { const opened=this.originalSelec
 onPopSelect1762697713180282881(row) { this.permissionVersion++;if(this.toConfigFirstMenuIdReadOnly || !this._selection1762697713180282881?.() || !row || !originalRecordId(row.id))return;this.entity.toConfigFirstMenuId=row.id;this.entity.toConfigFirstMenuName=row.name; this.onPopClose1762697713180282881(); },
 customerButtonHandler1762710292862619650() { this.runOriginalButton("1762710292862619650"); },
 showCustomerButtons() { const current=this.originalContext(),actions=this.originalButtons.filter(button=>this['customerButtonShow'+button.id]);if(!actions.length){uni.showToast({title:'暂无可用操作',icon:'none'});return;}uni.showActionSheet({itemList:actions.map(button=>button.name),success:res=>{if(current()&&actions[res.tapIndex])this['customerButtonHandler'+actions[res.tapIndex].id]();}}); },
-    // 等待原表单控件同步显隐和模型。uni-forms 会在校验开始时复制参与校验的值。
-    async validateOriginalFunctionForm(successFunction) {
-      const current = this.originalContext();
-      const available = () => current() && !this.readOnlyCondition && !this.saving;
-      while (available()) {
-        await this.$nextTick();
-        const form = this.$refs.entityForm;
-        if (!available() || !form) return;
-        const values = JSON.stringify(this.entity);
-        let failure;
-        try {
-          await form.validate();
-        } catch (error) {
-          failure = { error };
-        }
-        if (!available() || this.$refs.entityForm !== form) return;
-        // 旧成功和旧错误都不能代替当前值的校验。同步最新控件后再重试。
-        if (values !== JSON.stringify(this.entity)) continue;
-        if (failure) {
-          const err = failure.error;
-          console.log('表单错误信息：', err);
-          return;
-        }
-        successFunction?.({ code: 200, data: this.entity }, current);
-        return;
-      }
-    },
 
     
     
@@ -378,29 +351,43 @@ that.loadOriginalOptions1762697712580497410();
         },
       })
     },
+    // 校验阶段只保留第一次保存。切换记录或会话时，新表单可以独立开始校验。
+    async validateOriginalSave(onValid) {
+      const current = this.originalContext();
+      if (this._originalSaveValidation?.()) return;
+      this._originalSaveValidation = current;
+      const available = () => this._originalSaveValidation === current && current() &&
+        !this.readOnlyCondition && !this.saving && (this.page_is_function_table || (this.id ? this.page_is_save : this.page_is_new));
+      try {
+        while (available()) {
+          await this.$nextTick();
+          const form = this.$refs.entityForm;
+          if (!available() || !form) return;
+          const values = JSON.stringify(this.entity);
+          let failure;
+          try { await form.validate(); } catch (error) { failure = { error }; }
+          if (!available() || this.$refs.entityForm !== form) return;
+          // 校验期间编辑了表单时，重新校验当前值再调用原保存或业务按钮。
+          if (values !== JSON.stringify(this.entity)) continue;
+          if (failure) {
+            const err = failure.error;
+            console.log('表单错误信息：', err);
+            return;
+          }
+          return onValid(current);
+        }
+      } finally {
+        if (this._originalSaveValidation === current) this._originalSaveValidation = null;
+      }
+    },
     saveEntity: async function (successFunction, close) {
       this.permissionVersion++;
       if (!this._alive || this.saving || this.readOnlyCondition || (!this.page_is_function_table && (this.id ? !this.page_is_save : !this.page_is_new))) return;
       var that = this;
-      if (this.page_is_function_table) {
-        this.validateOriginalFunctionForm(successFunction);
-        return;
-      }
-      const validationCurrent = this.originalContext();
-      const canValidate = () => validationCurrent() && !this.readOnlyCondition && !this.saving && (this.id ? this.page_is_save : this.page_is_new);
-      while (canValidate()) {
-        // 等待原控件同步显隐，再记录这次校验所依据的详情值。
-        await this.$nextTick();
-        const form = this.$refs.entityForm;
-        if (!canValidate() || !form) return;
-        const values = JSON.stringify(this.entity);
-        let failure;
-        try { await form.validate(); } catch (error) { failure = { error }; }
-        if (!canValidate() || this.$refs.entityForm !== form) return;
-        if (values !== JSON.stringify(this.entity)) continue;
-        if (failure) {
-          const err = failure.error;
-          console.log('表单错误信息：', err);
+      return this.validateOriginalSave(validationCurrent => {
+        // 功能表沿用先校验再执行按钮的入口，没有标准 add/update。
+        if (this.page_is_function_table) {
+          successFunction?.({ code: 200, data: that.entity }, validationCurrent);
           return;
         }
         var method = 'add';
@@ -449,8 +436,7 @@ that.loadOriginalOptions1762697712580497410();
             }
           },
         })
-        return;
-      }
+      });
     },
     deleteEntity: function () {
       if (!this._alive || this.saving || this.readOnlyCondition || !this.page_is_delete || !yzp.hasPagePermission(this.page_sn, 'is_delete')) return;

@@ -81,6 +81,32 @@ function loaded(entity={}){
  console.log('通过：普通详情只提交通过当前表单校验的值，切记录使待完成的校验失效')
 }
 {
+ const f=loaded()
+ try {
+  const validations=[]
+  f.state.$refs.entityForm.validate=()=>new Promise(resolve=>validations.push(resolve))
+  f.state.saveEntity()
+  f.state.saveEntity()
+  await f.flush()
+  validations[0]({})
+  await f.flush()
+  assert.equal(f.writes().length,1)
+  f.respond(f.writes()[0],{...f.state.entity})
+  validations[1]?.({})
+  await f.flush()
+  assert.equal(f.writes().length,1,'首笔回执完成后，重复点击的迟到校验不能再写一笔')
+  assert.equal(validations.length,1,'同一表单只启动一次校验')
+
+  f.state.entity.name='下一次编辑'
+  f.state.saveEntity()
+  await f.flush()
+  validations.at(-1)({})
+  await f.flush()
+  assert.equal(f.writes().length,2,'正常完成后可保存下一次编辑')
+  assert.equal(f.writes()[1].options.data.name,'下一次编辑')
+ }finally{f.app.unmount()}
+}
+{
  const f=loaded({fee:'1',rank:longId,tier:'basic'});try{
  assert.equal(f.state.feeRange[0].value,'1');assert.equal(f.state.feeRange[1].value,'1');assert.equal(f.state.rankRange[0].value,longId);assert.equal(typeof f.state.rankRange[0].value,'string');assert.equal(f.state.tierRange[0].value,'basic')
  f.state.remarkRtfDo('edit');const nav=f.navigations.at(-1),messages=[];assert.equal(nav.url,'/pages/main/rtf/rtf?action=edit');nav.success({eventChannel:{emit:(...args)=>messages.push(args)}});assert.deepEqual(plain(messages),[['sendRtf',{data:''}]]);nav.events.onReceiveRtf('');assert.equal(f.state.entity.remark,null)

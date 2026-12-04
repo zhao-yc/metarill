@@ -18,7 +18,7 @@ public sealed class OriginalUniappDetailTests
     {
         var catalog=Catalog();catalog.ConfigPages[0].Extra["detailPageButtonsPosition"]=JsonSerializer.SerializeToElement(buttonsPosition);
         var model=GenerationModel.Create(catalog,"Example.OriginalDetail");var table=model.Tables.Single();var page=table.Pages.Single();var detail=OriginalUniappDetailRenderer.Render(model,table,page,[]);
-        Assert.Single(Regex.Matches(detail,"<uni-forms ").Cast<Match>());Assert.Contains("ref='entityForm'",detail);Assert.Contains(":rules=\"entity_rules\"",detail);Assert.Contains("this.$refs.entityForm.validate()",detail);
+        Assert.Single(Regex.Matches(detail,"<uni-forms ").Cast<Match>());Assert.Contains("ref='entityForm'",detail);Assert.Contains(":rules=\"entity_rules\"",detail);Assert.Contains("await form.validate()",detail);
         Assert.Contains("class='detail-page'",detail);Assert.Contains("class=\"base-info\"",detail);Assert.Contains("class='section-view'",detail);Assert.Contains("--detail-grid-columns",detail);Assert.Contains("grid-column: span 2",detail);
         Assert.Contains("createDetailLayoutMixin",detail);Assert.Contains("v-show='activeDetailGroupKey ===",detail);Assert.Contains("revealDetailValidationError(err)",detail);Assert.Contains("class='bottom-buttons",detail);Assert.Contains(">关闭</button>",detail);
         Assert.Contains("<uni-data-checkbox",detail);Assert.Contains("<zxz-uni-data-select",detail);Assert.DoesNotContain("<yzp-relation-select",detail);Assert.DoesNotContain("<uni-data-select",detail);

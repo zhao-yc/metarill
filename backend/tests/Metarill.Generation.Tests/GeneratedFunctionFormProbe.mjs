@@ -160,6 +160,17 @@ try {
  assert.equal(buttonCalls().length, 2)
  assert.equal(buttonCalls().at(-1).options.data.entity.title, '修正后的名称')
  assert.equal(app.writes().length, 0)
+
+ // 两次确认等待同一表单校验时，只允许一个业务动作。
+ const start = validations.length
+ await confirmButton()
+ await confirmButton()
+ validations[start].resolve({})
+ await app.flush()
+ validations[start + 1]?.resolve({})
+ await app.flush()
+ assert.equal(buttonCalls().length, 3)
+ assert.equal(validations.length, start + 1)
 } catch (error) {
  failure = error
  throw error
