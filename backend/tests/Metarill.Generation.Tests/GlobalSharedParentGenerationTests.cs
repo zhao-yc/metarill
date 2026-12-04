@@ -71,8 +71,11 @@ public sealed class GlobalSharedParentGenerationTests
     [InlineData(true, true, true, true, true)]
     [InlineData(false, true, false, false, true, "linked")]
     [InlineData(true, true, true, true, false, "control")]
+    [InlineData(true, true, false, false, true, "linked", true)]
+    [InlineData(false, true, true, true, false, "control", true)]
     public async Task Independent_cross_path_and_stored_foreign_key_share_the_published_parent(bool noProject, bool controlCondition,
-        bool sourceForm = false, bool controlUpper = false, bool secondPhysical = false, string legacyParentPage = "")
+        bool sourceForm = false, bool controlUpper = false, bool secondPhysical = false, string legacyParentPage = "",
+        bool selectionPage = false)
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, 1, noProject, files: true);
         UseIndependentCrossPath(catalog);
@@ -112,6 +115,8 @@ public sealed class GlobalSharedParentGenerationTests
                 foreign.ControlDetail = detail.ToJsonString();
             }
         }
+        if (selectionPage)
+            catalog.ConfigPages.Single(item => item.Id == "206").Extra["type"] = JsonSerializer.SerializeToElement(2);
         const string projectNamespace = "Example.IndependentPublishedParent";
         var model = GenerationModel.Create(catalog, projectNamespace);
         var source = model.Tables.Single(table => table.Source.Id == "2");
@@ -171,6 +176,31 @@ public sealed class GlobalSharedParentGenerationTests
                     Assert.Contains("OptionsGlobalParent206_91", code);
                     Assert.Contains("submitted.Contains(\"entry_division_id\")", code);
                     Assert.Contains("entity.EntryDivisionId", code);
+                }
+                if (selectionPage)
+                {
+                    var validation = GeneratedBody(code, "private async Task ValidateSelectionParents206Async(");
+                    var checks = validation;
+                    if (validation.Contains("await ValidateParents206Async", StringComparison.Ordinal))
+                    {
+                        Assert.Contains("await ValidateParents206Async(parentId,actor,cancellationToken,locking:false)", validation);
+                        checks = GeneratedBody(code, "private async Task ValidateParents206Async(");
+                    }
+                    else
+                        Assert.Contains("false?parentQuery.ForUpdate()", validation);
+                    Assert.Contains("SharedGlobalParentCondition206_91.BindAccount(actor)", checks);
+                    Assert.DoesNotContain($"session.Select<{path.Level.Target.EntityType}>()", validation);
+                    if (secondPhysical)
+                        Assert.Contains("SharedGlobalParentCondition206_396.BindAccount(actor)", checks);
+                    var selected = GeneratedBody(code, $"> SelectionSelected206Async(");
+                    Assert.Contains("InReadSnapshotAsync", selected);
+                    Assert.Contains("await ValidateSelectionParents206Async(request.ParentId", selected);
+                    Assert.Contains("selectedRows.Count!=selected.Length", selected);
+                    var list = GeneratedBody(code, "> Page206Async(PageRequest request,RuntimeActor actor,");
+                    Assert.Contains("InReadSnapshotAsync", list);
+                    Assert.Contains("await ValidateSelectionParents206Async(request.ParentId", list);
+                    var count = GeneratedBody(code, "Task<long> Count206Async(");
+                    Assert.Contains("await ValidateSelectionParents206Async(request.ParentId", count);
                 }
             }
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);

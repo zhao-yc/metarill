@@ -348,11 +348,22 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             NonRedundantCrossParentCompilation.ChecksPhysicalParentOnExport(model,table,page)||buttonParent||AgentCopyParent(model,table,page);
         var locking=supportsReadOnlyParent?"locking":"true";
         var multiPlan="PageMultiGlobalParent"+page.Source.Id;
-        var result = new StringBuilder().Append(multiGlobal is null?SharedGlobalParentCompilation.KeyService(model,table,page):MultiGlobalParentCompilation.PageDeclaration(model,multiGlobal,multiPlan,exactListParent)).AppendLine("    /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>")
+        // 多值固定父计划验证真实发布页，混合同父的物理下拉仍有自己的附加条件。
+        var numericParent=CrossTableReadCompilation.TextSourceParent(model,table,page) is null;
+        var compoundPhysical=multiGlobal is not null&&!table.IsGlobal&&numericParent&&
+            MultiGlobalParentCompilation.LogicalCompoundTarget(model,table,page) is {} compound&&
+            compound.LogicalAlternateKey(model.Catalog,table.Source) is null
+            ? SharedGlobalParentCompilation.PhysicalPaths(model,table,page,
+                model.Tables.Single(target=>target.Source.Id==compound.Parent.Id)).ToArray()
+            : [];
+        var result = new StringBuilder()
+            .Append(multiGlobal is null?SharedGlobalParentCompilation.KeyService(model,table,page):
+                MultiGlobalParentCompilation.PageDeclaration(model,multiGlobal,multiPlan,exactListParent)+
+                SharedGlobalParentCompilation.KeyService(page,compoundPhysical))
+            .AppendLine("    /// <summary>绑定父记录前验证真实归属，不能把客户端 parentId 当作授权。</summary>")
             .AppendLine($"    private async Task ValidateParents{page.Source.Id}Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken{(NonRedundantCrossParentCompilation.Enabled(model,table,page)?",bool includeManaged=true":"")}{(supportsReadOnlyParent?", bool locking=true":"")})")
             .AppendLine("    {");
         // 文本级联父由下方固定路径验证，普通物理父保留原整数协议。
-        var numericParent=CrossTableReadCompilation.TextSourceParent(model,table,page) is null;
         if(numericParent&&UsesPublishedPhysicalMultiSource(model,table,page))
             result.AppendLine("        if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var fixedSourceParentKey)||fixedSourceParentKey<=0||parentId!=fixedSourceParentKey.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前多选页要求已发布的来源父键使用规范正整数。\");");
         else if(numericParent&&UsesPublishedPhysicalSingleSource(model,table,page))
@@ -383,6 +394,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 checkedGlobalParent=true;
                 result.AppendLine("        if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var multiParentKey)||multiParentKey<=0||parentId!=multiParentKey.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");")
                     .AppendLine(MultiGlobalParentCompilation.Check(multiPlan,"multiParentKey",locking,exactListParent));
+                foreach (var physical in compoundPhysical)
+                    result.Append(SharedGlobalParentCompilation.ControlCall(physical,page,"parentId",locking));
                 continue;
             }
             if(GlobalCachedParentCompilation.ForColumn(model,table,page,column) is{} directGlobalParent){result.Append(GlobalCachedParentCompilation.Call(directGlobalParent,page,"parentId",locking));continue;}

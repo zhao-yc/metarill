@@ -104,11 +104,13 @@ internal static class SharedGlobalParentCompilation
         levels = path.Read.Levels.Take(path.Index+1).Select(level=>new{target=level.Target.Source.Id,page=level.Page.Source.Id,name=level.Name.Source.Id,parent=level.Parent?.Source.Id,condition=level.Page.Source.WhereSql,key=level.AlternateKey?.Source.Id})
     });
     /// <summary>新全局父入口按原字符串ID规范解析，普通页面不增加此方法。</summary>
-    internal static string KeyService(GenerationModel model,TableModel table,PageModel page)
+    internal static string KeyService(GenerationModel model,TableModel table,PageModel page)=>KeyService(page,
+        page.Scopes.Where(scope=>scope.Source=="parent").SelectMany(scope=>ForColumn(model,table,page,scope.Column)).ToArray());
+
+    /// <summary>多值页已有父计划时仍须声明实际物理下拉的附加条件。</summary>
+    internal static string KeyService(PageModel page,IReadOnlyList<SharedGlobalParentPath> paths)
     {
-        var paths = page.Scopes.Where(scope=>scope.Source=="parent")
-            .SelectMany(scope=>ForColumn(model,table,page,scope.Column)).ToArray();
-        if (paths.Length == 0) return "";
+        if (paths.Count == 0) return "";
         var declarations = paths.Where(path => path.ControlCondition is not null).DistinctBy(path => path.ControlSource!.Source.Id)
             .Select(path => $"    private static readonly FixedConditionSqlPlan {ControlName(path, page)}={FixedPageConditionCompilation.ConditionExpression(path.ControlCondition)};\n");
         return $"    /// <summary>父ID不接受前导零、符号或空白，不把客户端上下文当授权。</summary>\n    private static long SharedGlobalParentKey{page.Source.Id}(string? value){{if(!long.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||value!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");return id;}}\n"+

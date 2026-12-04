@@ -21,14 +21,18 @@ internal static class SelectionPageRenderer
         var table = model.Tables.Single(table => table.Source.Id == page.Source.ConfigTableId);
         if (!table.IsGlobal && !table.Columns.Any(column => column.Source.ColumnName == "yz_project_id")) throw new InvalidOperationException("多选页目标未声明项目归属或明确全局范围。");
         var globalParent=MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null;
+        var hasLogicalParent=NonRedundantCrossParentCompilation.Enabled(model,table,page);
+        var combinedParent=globalParent&&hasLogicalParent;
         var snapshot=globalParent||CascadeTreeQueryCompilation.Snapshot(model,table,page);
         var result = new StringBuilder()
             .AppendLine("    /// <summary>多选页各读取入口共享真实父记录校验，读取不申请记录写锁。</summary>")
             .AppendLine($"    private async Task ValidateSelectionParents{suffix}Async(string? parentId, RuntimeActor actor, CancellationToken cancellationToken)")
             .AppendLine("    {").AppendLine("        ValidateActor(actor); await Task.CompletedTask;");
+        if (combinedParent)
+            result.AppendLine($"        await ValidateParents{suffix}Async(parentId,actor,cancellationToken,locking:false);");
         var number = 0;
         var checkedGlobalParent=false;
-        foreach (var (column, _) in page.Scopes.Where(scope => scope.Source == "parent"))
+        foreach (var (column, _) in page.Scopes.Where(scope => scope.Source == "parent" && !combinedParent))
         {
             var redundantParents=SharedRedundantParentCompilation.ForColumn(model,table,page,column);
             if(redundantParents.Count>0)
@@ -50,8 +54,15 @@ internal static class SelectionPageRenderer
                 checkedGlobalParent=true;
                 continue;
             }
-            var parent = model.Tables.SingleOrDefault(candidate => !string.IsNullOrWhiteSpace(column.Source.LinkConfigTableId)
-                ? candidate.Source.Id == column.Source.LinkConfigTableId : candidate.Source.TableName + "_id" == column.Source.ColumnName)
+            var fixedPaths = hasLogicalParent ? SharedGlobalParentCompilation.ForColumn(model, table, page, column) : [];
+            if (fixedPaths.Count > 0)
+            {
+                // 混合同父页的物理下拉也沿已发布字典校验，不能退回只查父表项目列。
+                foreach (var path in fixedPaths)
+                    result.Append(SharedGlobalParentCompilation.Call(path, page, "parentId", "false"));
+                continue;
+            }
+            var parent = RelationCompilation.PhysicalParent(model, column)
                 ?? throw new InvalidOperationException("多选页父范围缺少明确目标表：" + column.Source.ColumnName);
             var project = parent.Columns.SingleOrDefault(candidate => candidate.Source.ColumnName == "yz_project_id")
                 ?? throw new InvalidOperationException("多选页父表未声明项目归属。");
