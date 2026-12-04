@@ -263,15 +263,20 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         if (wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId) return;
         if (wasVisible)
         {
-            await ConfigurationPageReadOnlyRules.RequireUnusedMappingAsync(store, project, pageId, columnId, token);
             var replacement = validation.Operation != RecordMutationOperation.Delete && nextPageId == pageId
                 ? current : null;
-            await ConfigurationFieldVisibilityRules.RequireUnusedMappingAsync(store, project, pageId, columnId,
-                validation.RecordId, replacement, token);
-            await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, project, pageId, columnId, token);
-            await ConfigurationCascadeRules.RequireRetainedCrossTablePageDisplayAsync(store, project, pageId,
+            var retained = await ConfigurationCascadeRules.RequireRetainedCrossTablePageDisplayAsync(store, project, pageId,
                 new HashSet<long> { columnId },
-                willBeVisible && pageId == nextPageId ? new HashSet<long> { nextColumnId } : null, token);
+                willBeVisible && pageId == nextPageId ? new HashSet<long> { nextColumnId } : null, token,
+                replacementEditableColumn: replacement is not null && ConfigurationFieldVisibilityRules.Edits(replacement)
+                    ? nextColumnId : null);
+            if (!retained.Contains(columnId))
+            {
+                await ConfigurationPageReadOnlyRules.RequireUnusedMappingAsync(store, project, pageId, columnId, token);
+                await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, project, pageId, columnId, token);
+            }
+            await ConfigurationFieldVisibilityRules.RequireUnusedMappingAsync(store, project, pageId, columnId,
+                validation.RecordId, replacement, retained.Contains(columnId), token);
         }
         if (willBeVisible)
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, project, nextPageId,

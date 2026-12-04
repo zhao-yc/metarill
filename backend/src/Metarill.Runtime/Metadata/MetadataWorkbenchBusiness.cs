@@ -117,21 +117,24 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                         MetadataFilterDefault.Validate(definition, mapping);
                     }
                 }
-                if (wasVisible && !willBeVisible)
-                {
-                    hiding.Add(column);
-                    var dependency = scope.Columns.Single(row => SqlRowStore.Id(row) == column);
-                    ConfigurationPageReadOnlyRules.RequireUnusedMapping(scope.Page, dependency);
-                    ConfigurationFieldVisibilityRules.RequireUnusedMapping(scope.Page, dependency, activeConditions);
-                    await ConfigurationFieldVisibilityRules.RequireRetainedImplicitNameAsync(store,
-                        SqlRowStore.Id(scope.Project), scope.Page, scope.Table, dependency, scope.Columns, activeConditions, cancellationToken);
-                    await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, SqlRowStore.Id(scope.Project), pageId,
-                        column, cancellationToken);
-                }
+                if (wasVisible && !willBeVisible) hiding.Add(column);
                 if (!wasVisible && willBeVisible) publishing.Add(column);
             }
-            await ConfigurationCascadeRules.RequireRetainedCrossTablePageDisplayAsync(store, SqlRowStore.Id(scope.Project),
-                pageId, hiding, publishing, cancellationToken);
+            var projectId = SqlRowStore.Id(scope.Project);
+            var retained = await ConfigurationCascadeRules.RequireRetainedCrossTablePageDisplayAsync(store, projectId,
+                pageId, hiding, publishing, cancellationToken, editColumns);
+            foreach (var column in hiding)
+            {
+                var dependency = scope.Columns.Single(row => SqlRowStore.Id(row) == column);
+                if (!retained.Contains(column))
+                {
+                    ConfigurationPageReadOnlyRules.RequireUnusedMapping(scope.Page, dependency);
+                    ConfigurationFieldVisibilityRules.RequireUnusedMapping(scope.Page, dependency, activeConditions);
+                    await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, projectId, pageId, column, cancellationToken);
+                }
+                await ConfigurationFieldVisibilityRules.RequireRetainedImplicitNameAsync(store,
+                    projectId, scope.Page, scope.Table, dependency, scope.Columns, activeConditions, cancellationToken);
+            }
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, SqlRowStore.Id(scope.Project), pageId,
                 publishing, cancellationToken, hiding);
             foreach (var patch in patches)

@@ -27,7 +27,8 @@ internal static class ConfigurationFieldVisibilityRules
 
     /// <summary>普通配置按失去的原映射及合并后的新映射判断同一页的条件。</summary>
     internal static async Task RequireUnusedMappingAsync(SqlRowStore store, long project, long pageId, long columnId,
-        long removedMappingId, IReadOnlyDictionary<string, object?>? replacement, CancellationToken token)
+        long removedMappingId, IReadOnlyDictionary<string, object?>? replacement, bool directValueRetained,
+        CancellationToken token)
     {
         var page = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
             { ["id"] = pageId, ["yz_project_id"] = project }, token)).SingleOrDefault();
@@ -36,7 +37,7 @@ internal static class ConfigurationFieldVisibilityRules
         var column = columns.SingleOrDefault(row => SqlRowStore.Id(row) == columnId);
         if (column is null || SqlRowStore.Text(column, "column_name") == "id") return;
         var field = new ConditionField(column);
-        var consumers = columns.Where(row => LosesField(row, field, null)).ToArray();
+        var consumers = directValueRetained ? [] : columns.Where(row => LosesField(row, field, null)).ToArray();
         var mayPublishImplicitName = CanPublishImplicitName(column);
         if (consumers.Length == 0 && !mayPublishImplicitName) return;
         var mappings = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>
@@ -61,7 +62,7 @@ internal static class ConfigurationFieldVisibilityRules
         IEnumerable<IReadOnlyDictionary<string, object?>> editable)
         => RequireUnusedMapping(page, new ConditionField(column), editable);
 
-    private static void RequireUnusedMapping(IReadOnlyDictionary<string, object?> page, ConditionField field,
+    internal static void RequireUnusedMapping(IReadOnlyDictionary<string, object?> page, ConditionField field,
         IEnumerable<IReadOnlyDictionary<string, object?>> editable)
     {
         if (field.Name == "id") return;

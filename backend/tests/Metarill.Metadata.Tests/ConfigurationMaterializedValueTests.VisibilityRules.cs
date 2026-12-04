@@ -303,6 +303,81 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>跨表控件同时发布逻辑层位和名称，原页面与批量保存都核对剩余规则。</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(1, false)]
+    public async Task Implicit_cross_table_fields_are_retained_for_active_page_rules(int storage, bool readOnlyRule)
+    {
+        using var f = new Fixture();
+        AddCandidateCascadeDictionary(f, pageType: 0, redundant: storage, crossTable: true);
+        var ruleField = readOnlyRule ? "country_id" : "country_name";
+        if (readOnlyRule)
+            f.Get("config_page", 32)["read_only_condition"] = "country_id > 0";
+        else
+        {
+            f.Add("config_column", Row(("id", 77L), ("yz_project_id", 1L), ("config_table_id", 11L),
+                ("column_name", "approval_note"), ("logical_type", "string"),
+                ("visible_condition", """{"conditions":[{"field":"countryName","operator":"isNotBlank"}]}""")));
+            f.Add("config_page_column", Row(("id", 78L), ("yz_project_id", 1L), ("config_page_id", 32L),
+                ("config_column_id", 77L), ("is_in_edit", 1), ("is_must", 1)));
+        }
+
+        var before = f.Snapshot();
+        var hide = new Dictionary<string, object?> { ["is_in_grid"] = 0, ["is_in_edit"] = 0 };
+        var direct = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", 75, RecordMutationOperation.Update, hide));
+        Assert.Contains(ruleField, direct.Message, StringComparison.Ordinal);
+        Assert.Equal(before, f.Snapshot());
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("32");
+        var source = new { id = "75", isInGrid = 0, isInEdit = 0 };
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[] { source }), fields.Revision));
+        Assert.Contains(ruleField, error.Message, StringComparison.Ordinal);
+        Assert.Equal(before, f.Snapshot());
+
+        if (readOnlyRule)
+            f.Get("config_page", 32)["read_only_condition"] = "";
+        var changes = readOnlyRule ? new[] { source } : new[] { source, new { id = "78", isInGrid = 0, isInEdit = 0 } };
+        fields = await workbench.PageFieldsAsync("32");
+        await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(changes), fields.Revision);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 75), "is_in_grid"));
+    }
+
+    /// <summary>级联仍在发布原名称时，允许撤掉同一名称的独立页面映射。</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public async Task Cross_table_rule_fields_keep_their_other_published_mapping(int storage, bool batch)
+    {
+        using var f = new Fixture();
+        AddCandidateCascadeDictionary(f, pageType: 0, redundant: storage, crossTable: true);
+        f.Add("config_column", Row(("id", 77L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "country_name"), ("logical_type", "string"), ("column_type", "nvarchar")));
+        AddSelectionProjection(f, 78, 32, 77);
+        f.Get("config_page", 32)["read_only_condition"] = "countryName == '直属国家'";
+
+        if (batch)
+        {
+            var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+            var fields = await workbench.PageFieldsAsync("32");
+            var patch = JsonSerializer.SerializeToElement(new[] { new { id = "78", isInGrid = 0, isInEdit = 0 } });
+            await workbench.SavePageFieldsAsync(patch, fields.Revision);
+        }
+        else
+            await WriteRuleConfigurationFixtureAsync(f, "config_page_column", "6218035521716224", 78,
+                RecordMutationOperation.Update, new() { ["is_in_grid"] = 0, ["is_in_edit"] = 0 });
+
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 78), "is_in_grid"));
+        Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page_column", 75), "is_in_grid"));
+    }
+
     /// <summary>只保护实际发布的同页消费方，包括条件中的 JSON 对象属性和常量回显名。</summary>
     [Theory]
     [InlineData("source_column", "", "string", "column_name", "renamed", false)]

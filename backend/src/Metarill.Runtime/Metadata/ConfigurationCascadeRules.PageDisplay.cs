@@ -52,32 +52,38 @@ internal static partial class ConfigurationCascadeRules
                 column.LogicalType is ("string" or "int64") && !IsJoinColumn(column))
             .SelectMany(CrossTableStorageColumns.DictionaryLevels).Select(level => level.Prefix + "_name");
 
-    /// <summary>比较保存前后的有效发布，保护已被原关系控件使用的级联字段。</summary>
-    internal static async Task RequireRetainedCrossTablePageDisplayAsync(SqlRowStore store, long project, long pageId,
-        IReadOnlySet<long> hiding, IReadOnlySet<long>? publishing, CancellationToken token)
+    /// <summary>按保存后的发布与详情范围保护级联依赖，返回仍随其它级联控件发布的直接字段。</summary>
+    internal static async Task<HashSet<long>> RequireRetainedCrossTablePageDisplayAsync(SqlRowStore store, long project, long pageId,
+        IReadOnlySet<long> hiding, IReadOnlySet<long>? publishing, CancellationToken token,
+        IReadOnlySet<long>? editableAfter = null, long? replacementEditableColumn = null)
     {
-        if (hiding.Count == 0) return;
+        if (hiding.Count == 0) return [];
         var pageScope = new Dictionary<string, object?> { ["id"] = pageId, ["yz_project_id"] = project };
         var page = (await store.ReadForUpdateAsync("config_page", pageScope, token)).SingleOrDefault();
-        if (page is null) return;
+        if (page is null) return [];
         var tableId = SqlRowStore.Id(page, "config_table_id");
         pageScope["id"] = tableId;
         var tableRow = (await store.ReadForUpdateAsync("config_table", pageScope, token)).SingleOrDefault();
-        if (tableRow is null) return;
+        if (tableRow is null) return [];
         var table = MetadataRepository.DecodeRow<TableMetadata>(tableRow);
-        if (!SupportsCrossTablePageProjection(table)) return;
-        var declared = (await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
-            { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+        if (!SupportsCrossTablePageProjection(table)) return [];
+        var rows = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
+            { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
+        var declared = rows.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
         var cascadeNames = CrossTableNames(declared).ToHashSet(StringComparer.Ordinal);
-        if (cascadeNames.Count == 0) return;
+        if (cascadeNames.Count == 0) return [];
         var columns = ConfigurationPageQueryRules.QueryableColumns(table, declared)
             .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
-        var before = await ReadVisibleCrossTablePageFieldsAsync(store, project, pageId, token);
+        var mappings = await ReadCrossTablePageMappingsAsync(store, project, pageId, token);
+        var before = VisibleMappingIds(mappings);
         var after = new HashSet<string>(before, StringComparer.Ordinal);
         after.ExceptWith(hiding.Select(id => id.ToString(CultureInfo.InvariantCulture)));
         if (publishing is not null) after.UnionWith(publishing.Select(id => id.ToString(CultureInfo.InvariantCulture)));
         var projectedBefore = CrossTableStorageColumns.ProjectedPageFields(declared, columns, before);
         var projectedAfter = CrossTableStorageColumns.ProjectedPageFields(declared, columns, after);
+        var retained = rows.Where(row => hiding.Contains(SqlRowStore.Id(row)) &&
+                projectedAfter.Contains(SqlRowStore.Text(row, "column_name")))
+            .Select(row => SqlRowStore.Id(row)).ToHashSet();
         // 全局逻辑名的独立字段映射不能替代原级联或辅助下拉。
         bool NeedsCascadeProjection(string field) => GlobalCrossTableTarget.IsLogicalCrossName(table, declared, field);
         var lost = projectedBefore.Except(projectedAfter, StringComparer.Ordinal)
@@ -86,6 +92,23 @@ internal static partial class ConfigurationCascadeRules
             new Dictionary<string, object?> { ["yz_project_id"] = project, ["config_table_id"] = tableId }, token)).Count == 1;
         if (lost.Count > 0)
         {
+            // 规则只依赖本页实际输出。批量隐藏规则所在的表单字段后，允许同次移除其依赖。
+            if (editableAfter is null)
+            {
+                var editable = mappings.Where(mapping => ConfigurationFieldVisibilityRules.Edits(mapping))
+                    .Select(mapping => SqlRowStore.Id(mapping, "config_column_id")).ToHashSet();
+                editable.ExceptWith(hiding);
+                if (replacementEditableColumn is long replacement) editable.Add(replacement);
+                editableAfter = editable;
+            }
+            var consumers = rows.Where(row => editableAfter.Contains(SqlRowStore.Id(row))).ToArray();
+            foreach (var field in lost)
+            {
+                var column = columns[field];
+                var dependency = new ConfigurationPageReadOnlyRules.ConditionField(field, column.ControlKind, column.LogicalType);
+                ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, dependency);
+                ConfigurationFieldVisibilityRules.RequireUnusedMapping(page, dependency, consumers);
+            }
             await ConfigurationListRules.RequireAvailablePageDisplayAsync(store, project, pageId, tableId, lost, token, implicitPage);
             await ConfigurationSelectionRules.RequireUnusedProjectedDisplayAsync(store, project, pageId,
                 MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")), lost, token);
@@ -99,6 +122,7 @@ internal static partial class ConfigurationCascadeRules
             .ToHashSet(StringComparer.Ordinal);
         if (lostAliases.Count > 0)
             await ConfigurationCheckboxRules.RequireRetainedCrossTableDisplayAsync(store, project, pageId, table, lostAliases, token, implicitPage);
+        return retained;
     }
 
     private static bool SupportsCrossTablePageProjection(TableMetadata table) =>
@@ -106,9 +130,15 @@ internal static partial class ConfigurationCascadeRules
 
     private static async Task<HashSet<string>> ReadVisibleCrossTablePageFieldsAsync(SqlRowStore store, long project,
         long pageId, CancellationToken token) =>
-        (await store.ReadForUpdateAsync("config_page_column",
-            new Dictionary<string, object?> { ["config_page_id"] = pageId, ["yz_project_id"] = project }, token))
-            .Where(mapping => ConfigurationSelectionRules.PublishesDisplay(mapping))
+        VisibleMappingIds(await ReadCrossTablePageMappingsAsync(store, project, pageId, token));
+
+    private static Task<List<Dictionary<string, object?>>> ReadCrossTablePageMappingsAsync(SqlRowStore store,
+        long project, long pageId, CancellationToken token) =>
+        store.ReadForUpdateAsync("config_page_column",
+            new Dictionary<string, object?> { ["config_page_id"] = pageId, ["yz_project_id"] = project }, token);
+
+    private static HashSet<string> VisibleMappingIds(IEnumerable<Dictionary<string, object?>> mappings) =>
+        mappings.Where(mapping => ConfigurationSelectionRules.PublishesDisplay(mapping))
             .Select(mapping => SqlRowStore.Text(mapping, "config_column_id")).ToHashSet(StringComparer.Ordinal);
 
 }
