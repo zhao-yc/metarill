@@ -147,7 +147,11 @@ internal static class NonRedundantCrossParentCompilation
         result.AppendLine("        return query;").AppendLine("    }")
             .AppendLine("    /// <summary>保留物理实体与字段存在性；钩子／数据库改写父链或稀疏位时在通知前拒绝整笔提交。</summary>")
             .AppendLine($"    private async Task VerifyLogicalParent{suffix}Async({table.EntityType} entity,RuntimeActor actor,string? parentId,CancellationToken cancellationToken)")
-            .AppendLine("    {").AppendLine($"        var stored=await LogicalParentScope{suffix}(mapper.Query(),actor,parentId,true).Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(row=>new {table.EntityType}{{{string.Join(",",fields.Select(column=>column.Property+"=row."+column.Property))}}},cancellationToken);")
+            .AppendLine("    {")
+            .AppendLine("        // 来源账号和逻辑父链在同一次当前读中核验，允许本次保存改变列表筛选字段。")
+            .AppendLine("        var query = mapper.Query();")
+            .Append(BackendRenderer.ApplyAccountIdentity(table,page))
+            .AppendLine($"        var stored=await LogicalParentScope{suffix}(query,actor,parentId,true).Where(row=>row.Id==entity.Id).ForUpdate().FirstAsync(row=>new {table.EntityType}{{{string.Join(",",fields.Select(column=>column.Property+"=row."+column.Property))}}},cancellationToken);")
             .AppendLine($"        if(stored is null||{string.Join("||",fields.Select(column=>"stored."+column.Property+"!=entity."+column.Property))})throw new InvalidOperationException(\"跨表逻辑父归属或实际稀疏存储发生变化，未提交。\");").AppendLine("    }");
         return result.ToString();
     }

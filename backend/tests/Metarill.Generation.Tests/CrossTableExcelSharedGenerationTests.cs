@@ -1857,6 +1857,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
     internal int Snapshots=>provider.Snapshots;
     internal Exception? FindFailure{get;set;}
     internal Action<string,int>? AfterRead{get;set;}
+    internal Func<Type,string,IReadOnlyDictionary<string,object?>,Func<object,bool>?>? AdditionalFixedPredicate{get;set;}
     internal int ExportLockCount{get;private set;}
     /// <summary>仅用实际生成Mapper与Service；额外目标list授权、ADO写入和网络访问均拒绝。</summary>
     internal SharedExcelReadTransport(Assembly assembly,string rootNamespace,string serviceName,bool sourceCondition=false,string pageId="201",RuntimeActor? actor=null,IRuntimeAuthorization? authorization=null,IRecordMutationGuard? guard=null,bool mysqlDialect=false)
@@ -2018,6 +2019,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
     /// <summary>只解释本夹具定义的常量与经销商等值；未知字段、参数和运算都拒绝。</summary>
     private Func<object,bool> FixedWhere(Type type,string sql,IReadOnlyDictionary<string,object?> parameters)
     {
+        if(AdditionalFixedPredicate?.Invoke(type,sql,parameters) is {} predicate)return predicate;
         // 自树文本根允许空白串，这个固定谓词没有 SQL 参数。
         var root=Regex.Match(sql,@"^\(\x60(?<field>[a-z_]+)\x60 IS NULL OR \x60\k<field>\x60 REGEXP '\^\[\[:space:\]\]\*\$'\)$");
         if(root.Success)

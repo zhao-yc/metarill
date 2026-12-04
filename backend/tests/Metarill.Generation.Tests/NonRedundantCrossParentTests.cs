@@ -1,5 +1,8 @@
+using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -24,6 +27,96 @@ public sealed class NonRedundantCrossParentTests
             Assert.Equal(before,JsonSerializer.Serialize(catalog));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
+    }
+
+    /// <summary>独立级联子页共用原物理和逻辑父键，写后核验继续绑定来源页的真实账号。</summary>
+    [Theory]
+    [InlineData("string")]
+    [InlineData("int64")]
+    public async Task Mixed_parent_readback_verifies_account_before_notifying(string physicalType)
+    {
+        const string ns = "Example.MixedParentScope";
+        const string entityName = "MixedParentScopeSource";
+        const long parentId = 9007199254740993L, storeId = 9007199254740995L;
+        var parent = parentId.ToString(CultureInfo.InvariantCulture);
+        var catalog = Catalog("mixed_parent_scope", "int64", "int64", explicitAncestor: true);
+        catalog.ConfigColumns.Single(column => column.Id == "28").LogicalType = "int64";
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "9201", ConfigTableId = "2", ColumnName = "owner_country_id", LogicalType = physicalType, LinkConfigTableId = "3" },
+            new() { Id = "9202", ConfigTableId = "2", ColumnName = "store_id", LogicalType = "int64" }
+        ]);
+        var child = catalog.ConfigPages.Single(page => page.Id == "202");
+        child.WhereSql += " AND owner_country_id=@parent_id AND store_id=@current_store_id";
+        var model = GenerationModel.Create(catalog, ns);
+        var table = model.Tables.Single(candidate => candidate.Source.Id == "2");
+        var page = table.Pages.Single(candidate => candidate.Source.Id == child.Id);
+        Assert.True(NonRedundantCrossParentCompilation.Enabled(model, table, page));
+        Assert.Empty(SharedCrossTableCompilation.ForPage(model, table, page).Groups);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-mixed-parent-scope");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, generated, ns);
+            var code = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MixedParentScopeSourceService.g.cs"));
+            var updateStart = code.IndexOf("Update202Async(", StringComparison.Ordinal);
+            Assert.True(updateStart >= 0);
+            var verifyAt = code.IndexOf("await VerifyLogicalParent202Async(entity,actor,parentId,cancellationToken);", updateStart, StringComparison.Ordinal);
+            var notifyAt = code.IndexOf("await NotifyMixedParentScopeSourceAsync(\"202\",", updateStart, StringComparison.Ordinal);
+            Assert.True(verifyAt > updateStart && notifyAt > verifyAt);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var actor = new RuntimeActor(8, "混合父级范围", false, catalog.YzProjectId, "5") { StoreId = storeId };
+            var project = long.Parse(actor.ProjectId, CultureInfo.InvariantCulture);
+            object owner = physicalType == "string" ? parent : parentId;
+            using var runtime = new SharedExcelReadTransport(assembly, ns, entityName, pageId: "202", actor: actor, mysqlDialect: true);
+            var entityType = assembly.GetType(ns + ".Generated.Entities." + entityName, true)!;
+            var service = runtime.GeneratedService;
+            var verify = service.GetType().GetMethod("VerifyLogicalParent202Async", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var logicalLocks = 0;
+            runtime.AdditionalFixedPredicate = (type, sql, parameters) =>
+            {
+                Assert.Equal(entityType, type);
+                Assert.StartsWith("EXISTS (SELECT 1", sql);
+                Assert.Contains("`country_id`", sql);
+                Assert.Contains("FOR UPDATE", sql);
+                Assert.Equal(project, Assert.IsType<long>(parameters["mt_parent_0_project_number"]));
+                Assert.Equal(parentId, Assert.IsType<long>(parameters["mt_parent_0_value"]));
+                logicalLocks++;
+                return row => Equals(type.GetProperty("CountryId")!.GetValue(row), parentId);
+            };
+            var stored = new Dictionary<string, object?>
+            {
+                ["Id"] = 51L, ["YzProjectId"] = project, ["CountryId"] = parentId,
+                ["OwnerCountryId"] = owner, ["StoreId"] = storeId, ["Status"] = 2
+            };
+            runtime.Add(entityName, stored);
+            runtime.Add(entityName, new Dictionary<string, object?>(stored) { ["Id"] = 52L, ["StoreId"] = storeId + 1 });
+            runtime.Add(entityName, new Dictionary<string, object?>(stored) { ["Id"] = 53L, ["OwnerCountryId"] =
+                physicalType == "string" ? (parentId + 1).ToString(CultureInfo.InvariantCulture) : parentId + 1 });
+            runtime.Add(entityName, new Dictionary<string, object?>(stored) { ["Id"] = 54L, ["CountryId"] = parentId + 1 });
+            runtime.Add(entityName, new Dictionary<string, object?>(stored) { ["Id"] = 55L, ["DeleteNo"] = new DateTime(2026, 12, 4) });
+
+            Task Check(long id, RuntimeActor identity) => runtime.Session.InTransactionAsync(async () =>
+            {
+                var expected = Activator.CreateInstance(entityType)!;
+                foreach (var (field, value) in stored) entityType.GetProperty(field)!.SetValue(expected, value);
+                entityType.GetProperty("Id")!.SetValue(expected, id);
+                await (Task)verify.Invoke(service, [expected, identity, parent, CancellationToken.None])!;
+                return true;
+            });
+
+            await Check(51, actor);
+            foreach (var id in new[] { 53L, 54L, 55L, 52L })
+            {
+                var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Check(id, actor));
+                Assert.Contains("跨表逻辑父归属或实际稀疏存储发生变化", failure.Message);
+            }
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Check(51, actor with { StoreId = null }));
+            Assert.Equal(5, logicalLocks);
+            Assert.Equal(1, runtime.Transport.Commits);
+            Assert.Equal(5, runtime.Transport.Rollbacks);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
     /// <summary>BackendOnly包携带真实运行时，Full仍按未完成的前端／非空路径边界拒绝。</summary>
     [Fact]
