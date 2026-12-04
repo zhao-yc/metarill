@@ -25,8 +25,10 @@ internal sealed class FileCrossParentScope
     /// <summary>文件精确读取复用当前父级已发布的绑定，R1 只读取物理父键。</summary>
     internal IReadOnlyList<NonRedundantCrossTableScope> ReadBindings{get;}=[];
     internal IReadOnlyList<string> StorageNames=>redundant is not null?new[]{redundant.ColumnName}:shared?.StorageNames??selection!.Slots.Select(slot=>slot.ColumnName).ToArray();
-    /// <summary>仅共享路径可为同页物理全局父提供等值证明；目标页和名称均须完全相同。</summary>
-    internal bool CoversGlobalParent(string table,string page,string name)=>shared is not null&&shared.CoversTarget(StorageNames[Level],table,page,name);
+    /// <summary>只有当前父层可提供等值证明，目标页、名称和物理主键须一致。</summary>
+    internal bool CoversGlobalParent(string table,string page,string name)=>shared is not null
+        ?shared.CoversTarget(StorageNames[Level],table,page,name)
+        :redundant is null&&CoversTargetAt(Level,table,page,name);
     /// <summary>共享编译器只读取已冻结的分支目标身份，不重新解释目录。</summary>
     internal bool CoversTargetAt(int level,string table,string page,string name)=>level>=0&&level<targets.Length&&targets[level].Table==table&&targets[level].PageId==page&&targets[level].NameId==name&&targets[level].KeyColumn=="id";
     /// <summary>路径字段、目标与常量在发布时冻结；构造器不暴露任意SQL或在线替换入口。</summary>

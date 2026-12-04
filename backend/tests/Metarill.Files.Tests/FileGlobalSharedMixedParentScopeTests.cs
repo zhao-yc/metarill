@@ -13,6 +13,40 @@ public sealed class FileGlobalSharedMixedParentScopeTests
     {
         var c=Catalog(type,parent,shorter,noProject);var page=c.ConfigPages.Single(page=>page.Id=="105");page.WhereSql="owner_country_id=@parentId AND yz_project_id=@current_yz_project_id AND country_id=@parentId";var context=new FileMetadataContext([c]);var frozen=context.Catalogs.Single();var scope=context.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="105"));Assert.Empty(scope.Parents);Assert.Equal("18",Assert.Single(scope.GlobalParents).Id);Assert.Single(scope.Crosses);c.ConfigColumns.Single(column=>column.Id=="18").ControlDetail="{}";Assert.Same(scope,context.PageScope(frozen,frozen.ConfigPages.Single(page=>page.Id=="105")));
     }
+
+    /// <summary>独立父链只接受当前页实际绑定的层位，不能借用未绑定的另一层。</summary>
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    [InlineData(true, "differentLevel")]
+    [InlineData(true, "additionalCondition")]
+    public void Independent_global_parent_reuses_the_same_published_level(bool noProject, string conflict)
+    {
+        var catalog = Catalog("int64", "int64", false, noProject);
+        catalog.ConfigColumns.RemoveAll(column => column.Id == "16");
+        catalog.ConfigPageColumns.RemoveAll(field => field.ConfigColumnId == "16" || field.ConfigPageId == "104");
+        catalog.ConfigPages.RemoveAll(page => page.Id == "104");
+        var page = catalog.ConfigPages.Single(page => page.Id == "105");
+        if (conflict == "differentLevel")
+            page.WhereSql = page.WhereSql.Replace(" AND country_id=@parentId", " AND area_id=@parentId", StringComparison.Ordinal);
+        if (conflict == "additionalCondition")
+            catalog.ConfigColumns.Single(column => column.Id == "18").ControlDetail =
+                """{"tableId":"2","nameField":"name","whereSql":"name='单独限制'"}""";
+        var context = new FileMetadataContext([catalog]);
+        var frozen = Assert.Single(context.Catalogs);
+        var published = frozen.ConfigPages.Single(page => page.Id == "105");
+        if (conflict.Length > 0)
+        {
+            Assert.Throws<NotSupportedException>(() => context.PageScope(frozen, published));
+            return;
+        }
+        var scope = context.PageScope(frozen, published);
+        Assert.Empty(scope.Parents);
+        Assert.Equal("18", Assert.Single(scope.GlobalParents).Id);
+        var cross = Assert.Single(scope.Crosses);
+        Assert.False(cross.IsShared);
+        Assert.Equal(0, cross.Level);
+    }
     /// <summary>错页、不同名称、物理父覆盖、独立父键错页、未声明物理List及未发布目标均在查询前拒绝。</summary>
     [Theory][InlineData("page")][InlineData("name")][InlineData("overlay")][InlineData("independentWrongPage")][InlineData("notList")][InlineData("unpublished")]
     public void Unproven_physical_global_parent_cannot_borrow_shared_scope(string kind)

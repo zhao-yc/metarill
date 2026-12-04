@@ -171,7 +171,7 @@ internal static class FileReferenceScope
                     pending.Add((column,parent,owner,deleted is not null));
                 else{if(owner is null)throw Unsupported();result.Add(new(column,parent,owner,deleted is not null));}
             }
-            // SQL条件次序不影响证明：收齐所有共享逻辑父后再验证全局物理父的独立声明及同页等值。
+            // 收齐页中实际逻辑父后再验证全局物理父声明与同页等值。
             foreach(var candidate in pending)
             {
                 // 独立物理父键按实际发布的单值页验证，逻辑父级已有的范围仍按原路径复核。
@@ -191,11 +191,16 @@ internal static class FileReferenceScope
                         continue;
                     }
                 }
-                if(table.IsRongyu!=0||!crosses.Any(cross=>cross.IsShared)){if(candidate.Project is null)throw Unsupported();result.Add(new(candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted));continue;}
+                var canUseIndependent = !GlobalCrossTableTarget.Declared(table) &&
+                    candidate.Source.ControlKind is ("List" or "SelectPage");
+                var paths = crosses.Where(cross => cross.IsShared || canUseIndependent).ToArray();
+                if(table.IsRongyu!=0||paths.Length==0){if(candidate.Project is null)throw Unsupported();result.Add(new(candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted));continue;}
                 var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==candidate.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(overlay),System.Text.Json.Nodes.JsonNode.Parse(candidate.Source.ControlDetail)))throw Unsupported();
-                // 按实际文件来源页证明名称，使用与生成业务相同的发布目标及末端字典。
-                var proof=GlobalSingleRelationTarget.Require(catalog,table,candidate.Source,candidate.Parent,page);
-                if(!crosses.Any(cross=>cross.CoversGlobalParent(candidate.Parent.TableName,proof.Page.Id,proof.Name.Id)))
+                // 共享和独立路径都核对当前来源页，独立等值不替代下拉独有的筛选。
+                var proof=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,table,candidate.Source,candidate.Parent,page);
+                var matched=paths.Where(cross=>cross.CoversGlobalParent(candidate.Parent.TableName,proof.Page.Id,proof.Name.Id)).ToArray();
+                if(matched.Length==0||matched.All(cross=>!cross.IsShared)&&ProjectScopedSingleRelationTarget.ControlScope(catalog,table,
+                    candidate.Source,candidate.Parent,page).Terms.Count>0)
                     throw Unsupported();
                 globalParents.Add(candidate.Source);
             }

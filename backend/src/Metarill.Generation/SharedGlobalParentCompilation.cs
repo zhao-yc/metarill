@@ -14,7 +14,7 @@ internal sealed record SharedGlobalParentPath(CrossTableReadModel Read,int Index
 internal static class SharedGlobalParentCompilation
 {
     private static readonly ConditionalWeakTable<GenerationModel,ConcurrentDictionary<(string,string),IReadOnlyList<(CrossTableReadModel Read,bool Shared)>>> Cache=new();
-    /// <summary>只接通当前来源父字段；普通、自树、单控件及来源精确权限维持原门槛。</summary>
+    /// <summary>只接通当前来源父字段，物理外键须与实际发布的逻辑父证明一致。</summary>
     internal static IReadOnlyList<SharedGlobalParentPath> ForColumn(GenerationModel model,TableModel table,PageModel page,ColumnModel column)
     {
         if(table.Source.IsRongyu!=0||!page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==column.Source.Id))return [];
@@ -27,10 +27,13 @@ internal static class SharedGlobalParentCompilation
         if(logical.Length>0)paths=paths.Where(path=>path.Level.Prefix+"_id"==column.Source.ColumnName);
         else
         {
-            // 混合物理父键必须有独立单值证明，并与共享链同一个固定目标页／名称一致。
+            // 混合物理父键须与实际逻辑父共用发布页和名称。独立链不能借用未绑定的层或忽略下拉附加条件。
             var overlay=model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.Source.ControlDetail)))throw new NotSupportedException("全局物理父键的页覆盖不能替换固定关系。");
             var single=RelationCompilation.GlobalTargetForPage(model,table,page,column,target);
-            paths=paths.Where(path=>path.Shared&&path.Level.AlternateKey is null&&path.Level.Page.Source.Id==single.Page.Id&&path.Level.Name.Source.Id==single.Name.Id);
+            paths=paths.Where(path=>path.Level.AlternateKey is null&&path.Level.Page.Source.Id==single.Page.Id&&
+                path.Level.Name.Source.Id==single.Name.Id&&(path.Shared||
+                    page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.ColumnName==path.Level.Prefix+"_id")&&
+                    ProjectScopedSingleRelationTarget.ControlScope(model.Catalog,table.Source,column.Source,target.Source,page.Source).Terms.Count==0));
         }
         var result=paths.DistinctBy(Identity,StringComparer.Ordinal).ToArray();
         if(result.Length!=1)throw new NotSupportedException("全局共享父字段缺少唯一已证明层位，不能猜测重复目标角色。");
@@ -41,7 +44,7 @@ internal static class SharedGlobalParentCompilation
     }
     /// <summary>候选来源父表去重后仍收齐原字段的层位证明；目标候选自身的父表不借用本入口。</summary>
     internal static IReadOnlyList<SharedGlobalParentPath> ForTable(GenerationModel model,TableModel table,PageModel page,TableModel target)=>page.Scopes.Where(scope=>scope.Source=="parent").SelectMany(scope=>ForColumn(model,table,page,scope.Column)).Where(path=>path.Level.Target.Source.Id==target.Source.Id).DistinctBy(Identity,StringComparer.Ordinal).ToArray();
-    /// <summary>共享同伴或独立全局R0路径都在数据适配器中验证；非共享的物理父键继续原范围。</summary>
+    /// <summary>共享同伴和独立全局R0路径均在数据适配器中验证。</summary>
     private static IReadOnlyList<(CrossTableReadModel Read,bool Shared)> Prove(GenerationModel model,TableModel table,PageModel page,IReadOnlyList<CrossTableReadModel> reads)
     {
         var result=new List<(CrossTableReadModel Read,bool Shared)>();var seen=new HashSet<string>(StringComparer.Ordinal);
