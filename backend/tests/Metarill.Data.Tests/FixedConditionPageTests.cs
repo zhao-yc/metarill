@@ -61,12 +61,24 @@ public sealed partial class FixedConditionSqlTests
         _=plan.BindVariables(variables).BindConstants(command,session,"old_account");
         Assert.Equal(new object[]{9007199254740993L,"原表单值"},
             command.Parameters.Cast<System.Data.Common.DbParameter>().Select(item=>item.Value));
+        // 原生成的物理候选直接在查询上调用 Apply，使用相同的旧账号参数。
+        var sql=plan.Apply(session.Select<Row>(),session,variables,"old_candidate").ToSql();
+        Assert.Contains("@old_candidate_0",sql);
+        Assert.Contains("@old_candidate_1",sql);
+        Assert.DoesNotContain("9007199254740993",sql);
+        Assert.DoesNotContain("原表单值",sql);
         variables.Remove("formParameters.label");
         variables["formParameters.Label"]="错误路径";
         Assert.Throws<ArgumentException>(()=>plan.BindVariables(variables));
+        var query=session.Select<Row>().Where(row=>row.Id>0);
+        var before=query.ToSql();
+        Assert.Throws<ArgumentException>(()=>plan.Apply(query,session,variables,"old_candidate"));
+        Assert.Equal(before,query.ToSql());
         variables["formParameters.label"]="原表单值";
         variables["Current_Store_Id"]="9007199254740994";
         Assert.Throws<ArgumentException>(()=>plan.BindVariables(variables));
+        Assert.Throws<ArgumentException>(()=>plan.Apply(query,session,variables,"old_candidate"));
+        Assert.Equal(before,query.ToSql());
     }
     /// <summary>自建命令仅接规范谓词及驱动参数，字符串与高位ID不能进入SQL正文。</summary>
     [Fact]

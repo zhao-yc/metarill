@@ -46,14 +46,14 @@ public sealed class FixedConditionSqlPlan
         var bound=terms.Select(term=>term with{Values=Array.AsReadOnly(term.Values.Select(value=>
         {
             if(value.Variable is not{} name)return value;
-            if(!variables.TryGetValue(name,out var current))current=LegacyAccountValue(variables,name);
-            return new Value(null,Scalar(current,term.Type));
+            return new Value(null,Scalar(ReadVariable(variables,name),term.Type));
         }).ToArray())}).ToArray();
         return new(Array.AsReadOnly(bound),Array.Empty<string>());
     }
-    /// <summary>旧生成服务可能按配置里的大小写绑定账号。只有已发布的身份变量可以复用该值。</summary>
-    private static object? LegacyAccountValue(IReadOnlyDictionary<string,object?> variables,string name)
+    /// <summary>直接候选与预绑定共用原变量查找。只有已发布的账号变量兼容旧生成代码的大小写。</summary>
+    private static object? ReadVariable(IReadOnlyDictionary<string,object?> variables,string name)
     {
+        if(variables.TryGetValue(name,out var current))return current;
         if(AccountConditionVariables.IsSupported(name))
         {
             var matches=variables.Where(pair=>pair.Key.Equals(name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
@@ -164,11 +164,7 @@ public sealed class FixedConditionSqlPlan
                 {
                     if(projectVariable?.Invoke(variable,term.Type) is {} projected){marks.Add(projected);continue;}
                     if(deferAccount)scalar=new AccountParameter(variable,term.Type);
-                    else
-                    {
-                        if(!variables.TryGetValue(variable,out var current))throw new ArgumentException("固定条件缺少明确的上下文变量。");
-                        scalar=Scalar(current,term.Type);
-                    }
+                    else scalar=Scalar(ReadVariable(variables,variable),term.Type);
                 }
                 // =NULL与IN(NULL)保持SQL三值语义，不能偷换成IS NULL；空值无须依赖ORM的空参数重写。
                 if(scalar is null){marks.Add("NULL");continue;}
