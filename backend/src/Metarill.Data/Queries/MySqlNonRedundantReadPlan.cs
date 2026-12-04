@@ -335,6 +335,18 @@ public static partial class MySqlNonRedundantReadCompiler
         return new Builder(catalog,tableId,refreshFields:fields.ToHashSet(StringComparer.Ordinal),refreshMultiples:multiple,refreshPaths:paths).Compile(["id",..fields,..multiple.Where(item=>item.Multiple).Select(item=>catalog.ConfigColumns.Single(column=>column.Id==item.ForeignColumnId).ColumnName).Distinct(StringComparer.Ordinal)],[]);
     }
 
+    /// <summary>联接 ID 的辅助列来自最终声明的关系字段，使用与回填相同的目标解析。</summary>
+    internal static IReadOnlyDictionary<string,string> ResolveRefreshDisplayPaths(
+        MetadataCatalog catalog, string tableId, IReadOnlyDictionary<string,string> idPaths)
+    {
+        if (idPaths.Count == 0) return idPaths;
+        var builder = new Builder(catalog, tableId, refreshFields: FrozenSet<string>.Empty);
+        var paths = new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach (var (column, idPath) in idPaths)
+            if (builder.RefreshDisplayPath(idPath) is { } displayPath) paths.Add(column, displayPath);
+        return paths;
+    }
+
     /// <summary>配置快照只重建本联接所需的发布绑定，避免未完成的其他关系影响保存。</summary>
     internal static MySqlNonRedundantReadPlan CompileJoinRefresh(MetadataCatalog catalog, string tableId, string field,
         ISet<string>? scopePages = null)
@@ -1154,6 +1166,24 @@ public static partial class MySqlNonRedundantReadCompiler
         /// <summary>校验和实际查询先匹配原外键前缀，再匹配直接声明的字段名。</summary>
         private ColumnMetadata? JoinForeign(TableMetadata table, string segment) =>
             columns[table.Id].GetValueOrDefault(segment + "_id") ?? columns[table.Id].GetValueOrDefault(segment);
+
+        /// <summary>沿固定联接找到声明的 ID 列，再读取该列自己的显示配置。目标仅显示 ID 时无需回填名称。</summary>
+        internal string? RefreshDisplayPath(string idPath)
+        {
+            var path = idPath.Split('.');
+            if (path.Length < 2 || !path[^1].EndsWith("_id", StringComparison.Ordinal))
+                throw new NotSupportedException("联接ID的辅助显示列缺少明确来源。");
+            var target = root;
+            for (var index = 0; index < path.Length - 1; index++)
+            {
+                MetadataValidation.RequireIdentifier(path[index]);
+                var relation = JoinForeign(target, path[index]) ?? throw new InvalidOperationException("联接路径关系不存在。");
+                // 维护根是冗余表，此处只证明声明的目标；实际查询仍核对各段可见范围。
+                target = Target(relation, ownerAlias: rootAlias);
+            }
+            var display = MetadataStoragePolicy.Auxiliary(Column(target, path[^1]));
+            return display.Length == 0 ? null : idPath[..(idPath.LastIndexOf('.') + 1)] + display;
+        }
 
         /// <summary>名称副本按字段归属定位，备注等联接字段沿首段外键复用其页面绑定。</summary>
         private IReadOnlyList<RelationCacheDefinition> JoinProjectionBindings(ColumnMetadata column)

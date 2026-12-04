@@ -104,8 +104,8 @@ public static class MetadataStoragePolicy
         (column.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase" ||
          column.LogicalType == "string" && column.ControlKind is ("ConstList" or "ConstDownList") && IsRelationColumn(column));
 
-    /// <summary>原多值名称仅追加s，已有s后缀保持；id展示不创建辅助列。</summary>
-    internal static string Auxiliary(ColumnMetadata column)
+    /// <summary>按关系字段自身的显示配置获取辅助列名。原多值名称仅追加 s，ID 展示没有辅助列。</summary>
+    public static string Auxiliary(ColumnMetadata column)
     {
         // 数据库复选的辅助列和查询、导入及传播使用同一个表级名称定义。
         var name=column.ControlKind=="MultiCheckBoxDatabase"&&column.ColumnName.EndsWith("_ids",StringComparison.Ordinal)

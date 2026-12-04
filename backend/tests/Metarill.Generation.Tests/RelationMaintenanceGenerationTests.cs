@@ -8,6 +8,44 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class RelationMaintenanceGenerationTests
 {
+    /// <summary>发布后的独立维护目录仍按目标列配置读取简称，并将回填接到生成的 Service。</summary>
+    [Fact]
+    public async Task Generated_maintenance_compiles_companion_from_target_display()
+    {
+        const string prefix = "mt_joined_companion";
+        const string projectNamespace = "Example.JoinedCompanion";
+        var metadata = NonRedundantGeneratedFixture.Catalog(prefix);
+        foreach (var table in metadata.ConfigTables)
+            table.IsRongyu = 1;
+        metadata.ConfigColumns.AddRange([
+            new() { Id = "112", ConfigTableId = "1", ColumnName = "customer_group_id", LogicalType = "int64",
+                ControlKind = "List", LinkConfigTableId = "3", ControlDetail = """{"nameField":"name"}""",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement("customer.group_id") } },
+            new() { Id = "113", ConfigTableId = "1", ColumnName = "customer_group_name", LogicalType = "string", ColumnLength = "100" },
+            new() { Id = "27", ConfigTableId = "2", ColumnName = "group_id", LogicalType = "int64",
+                ControlKind = "List", LinkConfigTableId = "3", ControlDetail = """{"nameField":"caption"}""" },
+            new() { Id = "28", ConfigTableId = "2", ColumnName = "group_caption", LogicalType = "string", ColumnLength = "100" },
+            new() { Id = "35", ConfigTableId = "3", ColumnName = "caption", LogicalType = "string", ColumnLength = "100" }
+        ]);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-maintenance-joined-companion");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var generated = Path.Combine(directory, "generated");
+        try
+        {
+            new CSharpGenerator().Generate(metadata, generated, projectNamespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var catalog = (RelationMaintenanceCatalog)assembly
+                .GetType(projectNamespace + ".Generated.GeneratedRelationMaintenance", true)!
+                .GetProperty("Catalog")!.GetValue(null)!;
+            Assert.Contains("customer_group_name", catalog.MixedSourceColumns[prefix + "_order"]);
+            var source = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtJoinedCompanionOrderService.g.cs"));
+            var target = await File.ReadAllTextAsync(Path.Combine(generated, "Services/MtJoinedCompanionPartyService.g.cs"));
+            Assert.Contains("relationPatch.ContainsKey(\"customer_group_name\")", source);
+            Assert.Contains("ProjectRelationMutationPropagator(session).AfterMutationAsync", target);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>从实际生成程序集核对普通 JSON 和二进制副本的来源写入及目标变更接线。</summary>
     [Theory]
     [InlineData(false, "json", "")]

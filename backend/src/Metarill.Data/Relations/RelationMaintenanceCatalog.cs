@@ -54,14 +54,16 @@ public sealed class RelationMaintenanceCatalog
             {
                 var storage=MetadataStoragePolicy.ForTable(catalog,table);var all=storage.PhysicalColumns.ToDictionary(column=>column.ColumnName,StringComparer.Ordinal);var bindings=allDefinitions.Where(item=>item.SourceTableId==table.Id).ToArray();
                 var fields=RelationStorageColumns.Expand(table,catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Id)).Where(column=>Enabled(column)||bindings.Any(item=>item.CacheColumnId==column.Id)).OrderBy(column=>column.ColumnName,StringComparer.Ordinal).ToArray();
-                var companionPaths=new Dictionary<string,string>(StringComparer.Ordinal);var companions=new Dictionary<string,string>(StringComparer.Ordinal);
-                foreach(var field in fields.Where(field=>Enabled(field)&&field.ColumnName.EndsWith("_id",StringComparison.Ordinal)))
+                var companionIdPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+                var companions = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var field in fields.Where(field => Enabled(field) && field.ColumnName.EndsWith("_id", StringComparison.Ordinal)))
                 {
-                    var displayField="name";if(field.ControlKind is "List" or "SelectPage"&&!string.IsNullOrWhiteSpace(field.ControlDetail)){using var detail=JsonDocument.Parse(field.ControlDetail);if(detail.RootElement.TryGetProperty("nameField",out var declaredName))displayField=declaredName.GetString()??"name";}
-                    if(displayField=="id")continue;MetadataValidation.RequireIdentifier(displayField);var auxiliary=field.ColumnName[..^3]+"_"+displayField;var path=field.Extra.GetValueOrDefault("columnFullName").ToString();var dot=path.LastIndexOf('.');
-                    if(!all.ContainsKey(auxiliary)||fields.Any(item=>item.ColumnName==auxiliary))continue;if(dot<0||!path[(dot+1)..].EndsWith("_id",StringComparison.Ordinal))throw new NotSupportedException("联接ID的辅助显示列缺少明确来源。");
-                    var targetDisplay=path[..(path.Length-3)]+"_"+displayField;companionPaths.Add(auxiliary,targetDisplay);companions.Add(auxiliary,field.ColumnName);
+                    var auxiliary = MetadataStoragePolicy.Auxiliary(field);
+                    if (!all.ContainsKey(auxiliary) || fields.Any(item => item.ColumnName == auxiliary)) continue;
+                    companionIdPaths.Add(auxiliary, field.Extra.GetValueOrDefault("columnFullName").ToString());
+                    companions.Add(auxiliary, field.ColumnName);
                 }
+                var companionPaths = MySqlNonRedundantReadCompiler.ResolveRefreshDisplayPaths(catalog, table.Id, companionIdPaths);
                 fields=fields.Concat(companionPaths.Keys.Select(name=>all[name])).OrderBy(field=>field.ColumnName,StringComparer.Ordinal).ToArray();
                 if(fields.Any(field=>!storage.IsPhysical(field)))throw new NotSupportedException("回填列必须全部具有真实物理存储，未执行部分回填。");
                 if(fields.Length==0){plans.Add(table.Id,new(option,"",false,[],[],null,null));continue;}

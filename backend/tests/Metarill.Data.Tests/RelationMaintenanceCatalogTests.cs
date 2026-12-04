@@ -20,6 +20,50 @@ public sealed class RelationMaintenanceCatalogTests
         var model=Catalog();if(intermediate){model.ConfigTables[1].IsRongyu=0;var name=model.ConfigColumns.Single(column=>column.Id=="target_name");name.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);name.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.name");model.ConfigTables.Add(new(){Id="company",TableName="maintenance_company",IsRongyu=1});AddBasics(model,"company");model.ConfigColumns.Add(new(){Id="target_company",ConfigTableId="target",ColumnName="company_id",LogicalType="int64",LinkConfigTableId="company"});model.ConfigColumns.Add(new(){Id="company_name",ConfigTableId="company",ColumnName="name",LogicalType="string",ColumnLength="100"});}
         var plan=RelationMaintenanceCatalog.Compile(model);using var database=Offline();using var cancellation=new CancellationTokenSource();cancellation.Cancel();await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>new RelationMaintenanceExecutor(database).BackfillAsync(plan,"source",cancellation.Token));
     }
+
+    /// <summary>联接 ID 两端分别配置显示列。目标的同名旧列不能被误读为当前标签。</summary>
+    [Theory]
+    [InlineData(1, "title", "maintenance_target", "company_title")]
+    [InlineData(0, "title", "maintenance_company", "title")]
+    [InlineData(1, "id", null, null)]
+    public void Joined_id_companion_uses_the_target_columns_own_display(int targetStorage, string display, string? labelTable, string? labelColumn)
+    {
+        var model = Catalog();
+        model.ConfigTables.Single(table => table.Id == "target").IsRongyu = targetStorage;
+        model.ConfigTables.Add(new() { Id = "company", TableName = "maintenance_company", IsRongyu = 1 });
+        AddBasics(model, "company");
+        model.ConfigColumns.AddRange([
+            new() { Id = "source_company", ConfigTableId = "source", ColumnName = "target_company_id",
+                ControlKind = "List", ControlDetail = """{"nameField":"name"}""", LogicalType = "int64", LinkConfigTableId = "company",
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement("target.company_id") } },
+            new() { Id = "source_label", ConfigTableId = "source", ColumnName = "target_company_name", LogicalType = "string", ColumnLength = "100" },
+            new() { Id = "target_company", ConfigTableId = "target", ColumnName = "company_id", ControlKind = "SelectPage",
+                ControlDetail = JsonSerializer.Serialize(new { nameField = display }), LogicalType = "int64", LinkConfigTableId = "company" },
+            new() { Id = "target_old_label", ConfigTableId = "target", ColumnName = "company_name", LogicalType = "string", ColumnLength = "100" },
+            new() { Id = "target_company_label", ConfigTableId = "target", ColumnName = "company_title", LogicalType = "string", ColumnLength = "100" },
+            new() { Id = "company_title", ConfigTableId = "company", ColumnName = "title", LogicalType = "string", ColumnLength = "100" }
+        ]);
+        if (targetStorage == 0)
+            model.ConfigColumns.RemoveAll(column => column.Id == "target_company_label");
+
+        var catalog = RelationMaintenanceCatalog.Compile(model);
+        var plan = catalog.Plans["source"];
+        Assert.Null(plan.Error);
+        Assert.Contains(plan.Fields, field => field.Name == "target_company_id" && field.TargetColumn == "company_id");
+        if (labelTable is null)
+        {
+            Assert.DoesNotContain(plan.Fields, field => field.Name == "target_company_name");
+            return;
+        }
+        var companion = Assert.Single(plan.Fields, field => field.DisplayOf == "target_company_id");
+        Assert.Equal("target_company_name", companion.Name);
+        Assert.Equal("target.company_title", companion.Path);
+        Assert.Equal(labelTable, companion.TargetTable);
+        Assert.Equal(labelColumn, companion.TargetColumn);
+        Assert.Contains(catalog.Mixed.Consumers.Single(item => item.Table.Option.TableName == "maintenance_source").Read.Reverse,
+            dependency => dependency.TargetTable == labelTable &&
+                dependency.Outputs.TryGetValue(companion.Name, out var fields) && fields.Contains(labelColumn!));
+    }
     /// <summary>字符串外键先走目标主键，再以原字节条件确认，数字外键保留直接相等。</summary>
     [Theory]
     [InlineData("string")]
