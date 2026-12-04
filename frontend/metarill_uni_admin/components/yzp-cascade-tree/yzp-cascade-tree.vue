@@ -167,6 +167,9 @@ export default {
       activeLevelIndex: 0,
       loading: false,
       errorMessage: '',
+      readContext: 0,
+      readSequence: 0,
+      pendingReads: {},
       loadMore: {
         contentdown: '',
         contentrefresh: '',
@@ -263,6 +266,9 @@ export default {
       }
     }
   },
+  beforeUnmount() {
+    this.invalidateReads()
+  },
   methods: {
     setupDefinition() {
       var nextDefinition = this.normalizeDefinition(this.definition)
@@ -272,6 +278,7 @@ export default {
       if (!definitionChanged) {
         return
       }
+      this.invalidateReads()
       this.definitionSnapshot = nextDefinitionSnapshot
       this.internalValue = this.extractValue(this.value, this.normalizedDefinition.levels)
       this.valueSnapshot = JSON.stringify(this.internalValue)
@@ -339,18 +346,12 @@ export default {
       }
       this.activeLevelIndex = this.findActiveLevelIndex()
     },
-    loadChildLevels(index, forceReload) {
-      var that = this
-      if (index >= this.levels.length) {
-        return Promise.resolve()
+    // 弹层或路径变化后，停止旧流程继续装载后续层级。
+    async loadChildLevels(index, forceReload, context) {
+      while (context === this.readContext && index < this.levels.length && this.canLoadLevel(index)) {
+        await this.loadLevel(index, forceReload)
+        index += 1
       }
-      var parentLevel = this.levels[index - 1]
-      if (!parentLevel || !this.internalValue[this.getIdPropertyName(parentLevel)]) {
-        return Promise.resolve()
-      }
-      return this.loadLevel(index, forceReload).then(function() {
-        return that.loadChildLevels(index + 1, forceReload)
-      })
     },
     buildLevelRequestKey(index, parentIdOverride) {
       if (this.isSelfTreeMode) {
@@ -366,120 +367,77 @@ export default {
       var parentLevel = this.levels[index - 1]
       return this.getLevelKey(level) + '::' + (this.internalValue[this.getIdPropertyName(parentLevel)] || '')
     },
-    // 层级数组使用splice，所选值更新既有属性；兼容Vue3并保留原控件协议和交互。
-    loadLevel(index, forceReload, parentIdOverride) {
-      if (this.isSelfTreeMode) {
-        return this.loadSelfTreeLevel(index, forceReload, parentIdOverride)
-      }
-      var that = this
-      var level = this.levels[index]
-      if (!level || !this.requestUrl || !this.canLoadLevel(index)) {
-        return Promise.resolve()
-      }
-      var state = this.levelStates[index] || { options: [], index: -1, requestKey: '' }
-      var requestKey = this.buildLevelRequestKey(index)
-      if (!forceReload && state.requestKey === requestKey && state.options.length) {
-        this.levelStates.splice(index, 1, {
-          options: state.options,
-          index: this.findOptionIndex(state.options, this.internalValue[this.getIdPropertyName(level)]),
-          requestKey: requestKey
-        })
-        return Promise.resolve()
-      }
+    // 先失效再取消，防止取消时同步执行的回调修改新分支。
+    invalidateReads() {
+      const previous = Object.values(this.pendingReads)
+      this.readContext += 1
+      this.pendingReads = {}
+      this.loading = false
+      previous.forEach(read => read.task?.abort?.())
+    },
+    // 同一层或路径只接受最新请求。时效检查也传给公共请求层，避免旧请求弹出错误或触发跳转。
+    readCascade(slot, url, data, onSuccess, onFailure) {
+      const previous = this.pendingReads[slot]
+      const read = { sequence: ++this.readSequence, task: null }
+      this.pendingReads[slot] = read
       this.loading = true
-      this.errorMessage = ''
-      return new Promise(function(resolve) {
-        yzp.request({
-          url: that.requestUrl,
-          data: {
-            levelKey: that.getLevelKey(level),
-            selectedPath: that.buildSelectedPath()
-          },
-          sendSessionId: true,
-          method: 'POST',
-          success: function(res) {
-            if (res.code === 200) {
-              var options = res.data || []
-              that.levelStates.splice(index, 1, {
-                options: options,
-                index: that.findOptionIndex(options, that.internalValue[that.getIdPropertyName(level)]),
-                requestKey: requestKey
-              })
-            } else {
-              that.errorMessage = res.msg || '加载失败'
-              that.levelStates.splice(index, 1, {
-                options: [],
-                index: -1,
-                requestKey: ''
-              })
+      previous?.task?.abort?.()
+      const isCurrent = () => this.pendingReads[slot]?.sequence === read.sequence
+      return new Promise(resolve => {
+        const accept = (callback, response) => {
+          const current = isCurrent()
+          if (current) callback(response)
+          resolve(current)
+        }
+        read.task = yzp.request({
+          url, data, sendSessionId: true, method: 'POST', isCurrent,
+          success: response => accept(onSuccess, response),
+          fail: () => accept(onFailure),
+          complete: () => {
+            if (isCurrent()) {
+              delete this.pendingReads[slot]
+              this.loading = Object.keys(this.pendingReads).length > 0
             }
-            resolve()
-          },
-          fail: function() {
-            that.errorMessage = '加载失败'
-            resolve()
-          },
-          complete: function() {
-            that.loading = false
+            resolve(false)
           }
         })
       })
     },
-    loadSelfTreeLevel(index, forceReload, parentIdOverride) {
-      var that = this
-      if (!this.requestUrl || !this.canLoadLevel(index, parentIdOverride)) {
+    // 自树与跨表保留各自的请求正文，共用层级缓存及回调顺序控制。
+    loadLevel(index, forceReload, parentIdOverride) {
+      const selfTree = this.isSelfTreeMode
+      const level = this.levels[index]
+      if ((!selfTree && !level) || !this.requestUrl || !this.canLoadLevel(index, parentIdOverride)) {
         return Promise.resolve()
       }
-      var state = this.levelStates[index] || { options: [], index: -1, requestKey: '' }
-      var requestKey = this.buildLevelRequestKey(index, parentIdOverride)
-      var requestParentId = this.getSelfTreeRequestParentId(index, parentIdOverride)
-      if (!forceReload && state.requestKey === requestKey && state.options.length) {
+      const state = this.levelStates[index]
+      const requestKey = this.buildLevelRequestKey(index, parentIdOverride)
+      const showOptions = options => {
         this.levelStates.splice(index, 1, {
-          options: state.options,
-          index: this.findSelfTreeOptionIndex(index, state.options),
+          options,
+          index: selfTree ? this.findSelfTreeOptionIndex(index, options)
+            : this.findOptionIndex(options, this.internalValue[this.getIdPropertyName(level)]),
           requestKey: requestKey
         })
+      }
+      if (!forceReload && state?.requestKey === requestKey && state.options.length) {
+        showOptions(state.options)
         return Promise.resolve()
       }
-      this.loading = true
       this.errorMessage = ''
-      return new Promise(function(resolve) {
-        yzp.request({
-          url: that.requestUrl,
-          data: {
-            levelKey: that.getLevelKey(null, index),
-            selectedPath: {
-              parentId: requestParentId
-            }
-          },
-          sendSessionId: true,
-          method: 'POST',
-          success: function(res) {
-            if (res.code === 200) {
-              var options = res.data || []
-              that.levelStates.splice(index, 1, {
-                options: options,
-                index: that.findSelfTreeOptionIndex(index, options),
-                requestKey: requestKey
-              })
-            } else {
-              that.errorMessage = res.msg || '加载失败'
-              that.levelStates.splice(index, 1, {
-                options: [],
-                index: -1,
-                requestKey: ''
-              })
-            }
-            resolve()
-          },
-          fail: function() {
-            that.errorMessage = '加载失败'
-            resolve()
-          },
-          complete: function() {
-            that.loading = false
-          }
-        })
+      const selectedPath = selfTree ? { parentId: this.getSelfTreeRequestParentId(index, parentIdOverride) }
+        : this.buildSelectedPath()
+      return this.readCascade(index, this.requestUrl, {
+        levelKey: this.getLevelKey(level, index), selectedPath
+      }, res => {
+        if (res.code === 200) {
+          showOptions(res.data || [])
+        } else {
+          this.errorMessage = res.msg || '加载失败'
+          this.levelStates.splice(index, 1, { options: [], index: -1, requestKey: '' })
+        }
+      }, () => {
+        this.errorMessage = '加载失败'
       })
     },
     buildSelectedPath() {
@@ -535,10 +493,12 @@ export default {
       return !!(parentLevel && this.internalValue[this.getIdPropertyName(parentLevel)])
     },
     show() {
+      this.invalidateReads()
       if (this.isSelfTreeMode) {
         return this.showSelfTree()
       }
       var that = this
+      const context = this.readContext
       this.isOpened = true
       this.activeLevelIndex = this.findActiveLevelIndex()
       if (!this.levels.length) {
@@ -547,20 +507,22 @@ export default {
       }
       this.errorMessage = ''
       this.loadLevel(0, false).then(function() {
-        return that.loadChildLevels(1, false)
+        return that.loadChildLevels(1, false, context)
       }).then(function() {
+        if (that.readContext !== context) return
         that.activeLevelIndex = that.findActiveLevelIndex()
         if (that.canLoadLevel(that.activeLevelIndex) && !that.currentOptions.length) {
           return that.loadLevel(that.activeLevelIndex, false)
         }
       }).then(function() {
-        if (that.isOpened) {
+        if (that.readContext === context && that.isOpened) {
           that.$emit('popupopened')
         }
       })
     },
     showSelfTree() {
       var that = this
+      const context = this.readContext
       this.isOpened = true
       this.errorMessage = ''
       var preparePath = Promise.resolve()
@@ -570,9 +532,9 @@ export default {
         this.clearSelfTreeSelectionState(false)
       }
       preparePath.then(function() {
-        return that.ensureSelfTreeOpenStates()
+        if (that.readContext === context) return that.ensureSelfTreeOpenStates(context)
       }).then(function() {
-        if (that.isOpened) {
+        if (that.readContext === context && that.isOpened) {
           that.activeLevelIndex = that.findActiveLevelIndex()
           that.$emit('popupopened')
         }
@@ -580,6 +542,7 @@ export default {
     },
     hide() {
       this.isOpened = false
+      this.invalidateReads()
       this.$emit('popupclosed')
     },
     handleInput() {
@@ -613,6 +576,8 @@ export default {
       if (!level) {
         return
       }
+      this.invalidateReads()
+      const context = this.readContext
 
       this.levelStates.splice(this.activeLevelIndex, 1, {
         options: this.currentOptions.slice(0),
@@ -641,9 +606,10 @@ export default {
         return
       }
 
-      this.activeLevelIndex = this.activeLevelIndex + 1
-      this.loadLevel(this.activeLevelIndex, true).then(function() {
-        if (!that.currentOptions.length) {
+      const nextIndex = ++this.activeLevelIndex
+      this.loadLevel(nextIndex, true).then(function(applied) {
+        if (applied !== false && that.readContext === context && that.activeLevelIndex === nextIndex &&
+            that.isOpened && !that.currentOptions.length) {
           that.hide()
         }
       })
@@ -653,6 +619,8 @@ export default {
       if (!item || item.disable || this.readonly) {
         return
       }
+      this.invalidateReads()
+      const context = this.readContext
 
       this.levelStates.splice(this.activeLevelIndex, 1, {
         options: this.currentOptions.slice(0),
@@ -686,9 +654,10 @@ export default {
         index: -1,
         requestKey: ''
       })
-      this.activeLevelIndex = this.activeLevelIndex + 1
-      this.loadLevel(this.activeLevelIndex, true, item.id || '').then(function() {
-        if (!that.currentOptions.length) {
+      const nextIndex = ++this.activeLevelIndex
+      this.loadLevel(nextIndex, true, item.id || '').then(function(applied) {
+        if (applied !== false && that.readContext === context && that.activeLevelIndex === nextIndex &&
+            that.isOpened && !that.currentOptions.length) {
           // 自树模式加载不到子级时，当前节点就是最后层级，选择完成后自动收起。
           that.levelStates = that.levelStates.slice(0, that.activeLevelIndex)
           that.activeLevelIndex = Math.max(that.activeLevelIndex - 1, 0)
@@ -697,6 +666,7 @@ export default {
       })
     },
     clear() {
+      this.invalidateReads()
       if (this.isSelfTreeMode) {
         this.internalValue = this.extractValue({}, this.levels)
         this.valueSnapshot = JSON.stringify(this.internalValue)
@@ -717,17 +687,22 @@ export default {
       if (nextSnapshot === this.valueSnapshot) {
         return
       }
+      this.invalidateReads()
+      const context = this.readContext
       this.valueSnapshot = nextSnapshot
       this.internalValue = nextValue
       if (this.isSelfTreeMode) {
         var that = this
         if (this.internalValue[this.leafIdPropertyResolved]) {
+          if (this.selfTreePathLeafId !== this.internalValue[this.leafIdPropertyResolved]) {
+            this.clearSelfTreeSelectionState(true)
+          }
           this.ensureSelfTreePathLoaded(false).then(function() {
-            if (that.isOpened) {
-              return that.ensureSelfTreeOpenStates()
+            if (that.readContext === context && that.isOpened) {
+              return that.ensureSelfTreeOpenStates(context)
             }
           }).then(function() {
-            that.activeLevelIndex = that.findActiveLevelIndex()
+            if (that.readContext === context) that.activeLevelIndex = that.findActiveLevelIndex()
           })
         } else {
           this.clearSelfTreeSelectionState(!this.isOpened)
@@ -736,13 +711,13 @@ export default {
         return
       }
       this.activeLevelIndex = this.findActiveLevelIndex()
+      this.resetLevelStates()
       if (this.isOpened) {
         this.errorMessage = ''
-        this.resetLevelStates()
         this.loadLevel(0, true).then(() => {
-          return this.loadChildLevels(1, true)
+          return this.loadChildLevels(1, true, context)
         }).then(() => {
-          this.activeLevelIndex = this.findActiveLevelIndex()
+          if (this.readContext === context) this.activeLevelIndex = this.findActiveLevelIndex()
         })
       }
     },
@@ -864,7 +839,6 @@ export default {
       }
     },
     ensureSelfTreePathLoaded(forceReload) {
-      var that = this
       var leafId = this.internalValue[this.leafIdPropertyResolved] || ''
       if (!leafId || !this.pathRequestUrl) {
         this.clearSelfTreeSelectionState(false)
@@ -873,47 +847,23 @@ export default {
       if (!forceReload && this.selfTreePathLeafId === leafId && this.selfTreePath.length) {
         return Promise.resolve()
       }
-      this.loading = true
-      return new Promise(function(resolve) {
-        yzp.request({
-          url: that.pathRequestUrl,
-          data: {
-            leafId: leafId
-          },
-          sendSessionId: true,
-          method: 'POST',
-          success: function(res) {
-            if (res.code === 200 && res.data) {
-              var path = Array.isArray(res.data.path) ? res.data.path : []
-              that.selfTreePath = path.map(function(item) {
-                return {
-                  id: item && item.id ? item.id : '',
-                  name: item && item.name ? item.name : ''
-                }
-              })
-              that.selfTreePathLeafId = leafId
-            } else {
-              that.clearSelfTreeSelectionState(false)
-              if (that.isOpened) {
-                that.errorMessage = res.msg || '路径加载失败'
-              }
-            }
-            resolve()
-          },
-          fail: function() {
-            if (that.isOpened) {
-              that.errorMessage = '路径加载失败'
-            }
-            resolve()
-          },
-          complete: function() {
-            that.loading = false
+      return this.readCascade('path', this.pathRequestUrl, { leafId }, res => {
+        if (res.code === 200 && res.data) {
+          const path = Array.isArray(res.data.path) ? res.data.path : []
+          this.selfTreePath = path.map(item => ({ id: item?.id || '', name: item?.name || '' }))
+          this.selfTreePathLeafId = leafId
+        } else {
+          this.clearSelfTreeSelectionState(false)
+          if (this.isOpened) {
+            this.errorMessage = res.msg || '路径加载失败'
           }
-        })
+        }
+      }, () => {
+        if (this.isOpened) this.errorMessage = '路径加载失败'
       })
     },
-    ensureSelfTreeOpenStates() {
-      var that = this
+    // 路径装载和逐层装载必须属于同一个弹层上下文。
+    async ensureSelfTreeOpenStates(context) {
       if (!this.selfTreePath.length) {
         if (!this.levelStates.length) {
           this.levelStates = [{
@@ -922,9 +872,9 @@ export default {
             requestKey: ''
           }]
         }
-        return this.loadLevel(0, false).then(function() {
-          that.activeLevelIndex = 0
-        })
+        await this.loadLevel(0, false)
+        if (this.readContext === context) this.activeLevelIndex = 0
+        return
       }
 
       this.levelStates = this.selfTreePath.map(function() {
@@ -935,26 +885,19 @@ export default {
         }
       })
 
-      var sequence = Promise.resolve()
       for (var index = 0; index < this.selfTreePath.length; index++) {
-        ;(function(levelIndex) {
-          sequence = sequence.then(function() {
-            return that.loadLevel(levelIndex, false)
-          })
-        })(index)
+        await this.loadLevel(index, false)
+        if (this.readContext !== context) return
       }
-
-      return sequence.then(function() {
-        return that.loadLevel(that.selfTreePath.length, false).then(function() {
-          var nextLevelState = that.levelStates[that.selfTreePath.length]
-          if (nextLevelState && nextLevelState.options && nextLevelState.options.length) {
-            that.activeLevelIndex = that.selfTreePath.length
-            return
-          }
-          that.levelStates = that.levelStates.slice(0, that.selfTreePath.length)
-          that.activeLevelIndex = Math.max(that.selfTreePath.length - 1, 0)
-        })
-      })
+      const nextIndex = this.selfTreePath.length
+      await this.loadLevel(nextIndex, false)
+      if (this.readContext !== context) return
+      if (this.levelStates[nextIndex]?.options?.length) {
+        this.activeLevelIndex = nextIndex
+        return
+      }
+      this.levelStates = this.levelStates.slice(0, nextIndex)
+      this.activeLevelIndex = Math.max(nextIndex - 1, 0)
     },
     toCamelName(columnName) {
       return (columnName || '').replace(/_([a-z])/g, function(all, letter) {

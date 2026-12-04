@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+
+const source = await readFile(new URL('../components/yzp-cascade-tree/yzp-cascade-tree.vue', import.meta.url), 'utf8')
+const script = source.match(/<script>([\s\S]*?)<\/script>/)[1]
+  .replace(/^import[^\n]*\n/gm, '').replace('export default', 'return')
+
+const rootA = { id: '001', name: '甲组' }
+const rootB = { id: '9007199254740993', name: '乙组' }
+const childA = { id: '11', name: '甲子项' }
+const childB = { id: '22', name: '乙子项' }
+
+/** 执行原 SFC 的方法和计算属性，只替换网络与 uni-app 宿主。 */
+function fixture(selfTree = false) {
+  const calls = []
+  const events = []
+  const options = new Function('yzp', script)({
+    request(options) {
+      const task = { aborted: false, abort() { this.aborted = true } }
+      calls.push({ ...options, task })
+      return task
+    }
+  })
+  const definition = selfTree ? { sourceMode: 'selfTree', selfTree: { table: 'node' } } : {
+    levels: [{ table: 'group' }, { table: 'item' }]
+  }
+  const state = {
+    ...options.data(),
+    definition, value: {}, requestUrl: '/cascadeTreeOptions', pathRequestUrl: '/cascadeTreePath',
+    leafIdProperty: selfTree ? 'nodeId' : '', leafNameProperty: selfTree ? 'nodeName' : '',
+    $emit: (...args) => events.push(args)
+  }
+  for (const [name, method] of Object.entries(options.methods)) state[name] = method.bind(state)
+  for (const [name, getter] of Object.entries(options.computed)) {
+    Object.defineProperty(state, name, { get: getter.bind(state) })
+  }
+  state.setupDefinition()
+  return { state, calls, events }
+}
+
+/** 与生产请求相同，先调用结果回调，再调用 complete。 */
+async function answer(call, data, code = 200) {
+  call.success({ code, data, msg: '旧候选失败' })
+  call.complete()
+  await new Promise(resolve => setImmediate(resolve))
+}
+
+for (const selfTree of [false, true]) {
+  test(`${selfTree ? '自树' : '跨表级联'}：切换上级后旧候选和旧完成事件不影响当前分支`, async () => {
+    const { state, calls } = fixture(selfTree)
+    state.show()
+    await new Promise(resolve => setImmediate(resolve))
+    await answer(calls[0], [rootA, rootB])
+    state.handleOptionSelect(rootA, 0)
+    state.setActiveLevel(0)
+    state.handleOptionSelect(rootB, 1)
+    assert.equal(calls.length, 3)
+    assert.equal(calls[1].data.selectedPath[selfTree ? 'parentId' : 'groupId'], rootA.id)
+    assert.equal(calls[2].data.selectedPath[selfTree ? 'parentId' : 'groupId'], rootB.id)
+    assert.equal(calls[1].task.aborted, true)
+    assert.equal(calls[1].isCurrent(), false)
+    assert.equal(calls[2].isCurrent(), true)
+    await answer(calls[1], null, 500)
+    assert.equal(state.loading, true)
+    assert.equal(state.isOpened, true)
+    assert.equal(state.errorMessage, '')
+    await answer(calls[2], [childB])
+    assert.deepEqual(state.currentOptions, [childB])
+    assert.equal(state.loading, false)
+
+    // 再次反向切换，并让旧的成功回调最后到达。
+    state.setActiveLevel(0)
+    state.handleOptionSelect(rootA, 0)
+    state.setActiveLevel(0)
+    state.handleOptionSelect(rootB, 1)
+    await answer(calls[4], [childB])
+    await answer(calls[3], [childA])
+    assert.deepEqual(state.currentOptions, [childB])
+    assert.equal(state.isOpened, true)
+  })
+}
+
+test('自树切换业务记录后只接受当前叶节点的路径', async () => {
+  const { state, calls } = fixture(true)
+  state.value = { nodeId: rootA.id, nodeName: rootA.name }
+  state.syncFromValue()
+  state.value = { nodeId: rootB.id, nodeName: rootB.name }
+  state.syncFromValue()
+  assert.deepEqual(calls.map(call => call.data.leafId), [rootA.id, rootB.id])
+  await answer(calls[1], { path: [rootB] })
+  await answer(calls[0], { path: [rootA] })
+  assert.deepEqual(state.selfTreePath, [rootB])
+  assert.equal(state.selfTreePathLeafId, rootB.id)
+  assert.equal(state.displayText, rootB.name)
+})
+
+test('已关闭弹层的旧请求不覆盖重新打开的候选，也不重复发送打开事件', async () => {
+  const { state, calls, events } = fixture()
+  state.show()
+  state.hide()
+  state.show()
+  assert.equal(calls.length, 2)
+  await answer(calls[1], [rootB])
+  await answer(calls[0], [rootA])
+  assert.deepEqual(state.currentOptions, [rootB])
+  assert.equal(events.filter(([event]) => event === 'popupopened').length, 1)
+})
