@@ -58,6 +58,7 @@
 				userInfo: {},
 				sysParams: {},
 				accountMenuOpen: false,
+				accountMenuSession: '',
 				accountMenuAgentEnabled: false
 			}
 		},
@@ -79,7 +80,11 @@
 		watch: {
 			accountMenuOpen: {
 				flush: 'sync',
-				handler(open) { if (!open) cancelAgentMenuStatus(this); }
+				handler(open) {
+					if (open) return;
+					this.accountMenuSession = '';
+					cancelAgentMenuStatus(this);
+				}
 			}
 		},
 		mounted() {
@@ -107,6 +112,7 @@
 			uni.$on("onLogout", this.logoutHandler);
 		},
 		beforeUnmount() {
+			this.accountMenuSession = '';
 			cancelAgentMenuStatus(this);
 			uni.$off("onChangeProject", this.changeProjectHandler);
 			uni.$off("onLoginLoadTop", this.loginHandler);
@@ -115,11 +121,13 @@
 		methods: {
 			/** 打开原头像菜单后读取开关，关闭或换账号使当前请求失效。 */
 			showActions() {
-				if (!uni.getStorageSync('loginStateId')) {
+				const session = uni.getStorageSync('loginStateId');
+				if (!session) {
 					this.accountMenuOpen = false;
 					return;
 				}
 				// #ifdef H5
+				this.accountMenuSession = session;
 				this.accountMenuAgentEnabled = false;
 				if (this.supportsAgentGrants) return withAgentMenuStatus(this, options => yzp.request(options), enabled => {
 					this.accountMenuAgentEnabled = enabled;
@@ -130,7 +138,11 @@
 				return withAgentMenuStatus(this, options => yzp.request(options), enabled => showNativeAccountActions(this, enabled));
 				// #endif
 			},
+			/** 菜单仅分派一次，另一标签页切换网页登录后旧菜单不能操作当前账号。 */
 			runAccountAction(id) {
+				const session = this.accountMenuSession;
+				this.accountMenuSession = '';
+				if (!this.accountMenuOpen || !session || uni.getStorageSync('loginStateId') !== session) return;
 				this.accountActionItems.find(item => item.id === id)?.handler();
 			},
 			/** 当前账号授权管理使用公共路由，跳转失败时显示明确反馈。 */

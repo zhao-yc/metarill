@@ -25,6 +25,9 @@ async function fixture({ template = false, capability = true, h5 = true } = {}) 
   const module = await read('../common/yzp_runtime/' + script + '.js')
   vm.runInNewContext(module.replace(/^export /gm, ''), context)
  }
+ const menu = await read('../components/yzp-action-menu/yzp-action-menu.vue')
+ vm.runInNewContext(menu.match(/<script>([\s\S]*?)<\/script>/)[1]
+  .replace('export default', 'globalThis.menuOptions ='), context)
  const script = source.match(/<script>([\s\S]*?)<\/script>/)[1]
   .replace(/^ *\t*\/\/ #if(n?)def H5\r?\n([\s\S]*?)^[\t ]*\/\/ #endif\r?\n/gm, (_, inverse, body) => h5 !== Boolean(inverse) ? body : '')
   .replace(/^[\t ]*import .*\r?$/gm, '').replace('export default', 'globalThis.options =')
@@ -40,8 +43,13 @@ async function fixture({ template = false, capability = true, h5 = true } = {}) 
   open: () => { state.accountMenuOpen = h5; state.showActions() },
   close: () => { state.accountMenuOpen = false },
   items: () => Array.from(state.accountActionItems, item => item.name),
-  select: id => { state.accountMenuOpen = false; state.runAccountAction(id) },
+  select: id => context.menuOptions.methods.select.call({
+   open: state.accountMenuOpen,
+   close: () => { state.accountMenuOpen = false },
+   $emit: (event, value) => { assert.equal(event, 'select'); state.runAccountAction(value) }
+  }, id),
   setSession: token => { session = token; handlers.get('onLoginLoadTop')() },
+  setSharedSession: token => { session = token },
   setAppearance: enabled => { context.appearanceState.enabled = enabled },
   reply: (enabled, request = requests.at(-1), code = 200) => {
    request.success({ code, data: { agent: { enabled } } }); request.complete()
@@ -62,12 +70,11 @@ for (const [name, template] of [['平台', false], ['独立应用', true]]) {
   f.reply(true)
   assert.deepEqual(f.items(), ['修改密码', 'Agent 授权管理', '外观设置', '退出'])
   assert.equal(f.sheets.length, 0)
-  f.select('password')
-  f.select('agentGrants')
+  for (const id of ['password', 'agentGrants', 'appearance', 'unknown', 'logout']) {
+   if (!f.state.accountMenuOpen) { f.open(); f.reply(true) }
+   f.select(id)
+  }
   f.navigation[0].fail()
-  f.select('appearance')
-  f.select('unknown')
-  f.select('logout')
   assert.deepEqual(f.dispatched, ['navigateToChangePassword'])
   assert.equal(f.navigation[0].url, '/pages/custom/agent_grants')
   assert.equal(f.toasts[0].title, '授权管理页暂时无法打开，请刷新后重试')
@@ -78,6 +85,32 @@ for (const [name, template] of [['平台', false], ['独立应用', true]]) {
   f.open()
   f.reply(false)
   assert.deepEqual(f.items(), ['修改密码', '退出'])
+ })
+
+ test(`${name}头像菜单操作只属于打开时的网页登录会话`, async () => {
+  const f = await fixture({ template })
+  f.open()
+  f.reply(true)
+  // 同站其它标签页写入共享登录状态，本页收不到 uni 的本地登录事件。
+  f.setSharedSession('session-b')
+  f.select('agentGrants')
+  assert.equal(f.navigation.length, 0)
+
+  f.open()
+  f.reply(true)
+  f.select('password')
+  f.select('password')
+  assert.deepEqual(f.dispatched, ['navigateToChangePassword'])
+
+  f.open()
+  f.close()
+  f.select('logout')
+  assert.equal(f.logout(), 0)
+
+  f.open()
+  f.unmount()
+  f.select('appearance')
+  assert.equal(f.appearance(), 0)
  })
 }
 

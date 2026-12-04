@@ -82,7 +82,19 @@ top.instance.accountMenuOpen=true;top.instance.showActions();
 const runtimeConfig=requests.pop();assert.ok(runtimeConfig.url.endsWith('/api/admin/sys/runtime/config'));
 runtimeConfig.success({statusCode:200,data:{code:200,data:{agent:{enabled:true}}}});runtimeConfig.complete?.({});
 assert.ok(top.instance.accountActionItems.some(item=>item.id==='agentGrants'));
-top.instance.runAccountAction('password');assert.equal(navigation.at(-1),'/pages/main/change_password');top.instance.toIndex();assert.equal(navigation.at(-1),'/pages/main/index');
+const accountMenu=await component('components/yzp-action-menu/yzp-action-menu.vue');
+const selectAccountAction=id=>accountMenu.definition.methods.select.call({
+ open:top.instance.accountMenuOpen,
+ close:()=>{top.instance.accountMenuOpen=false;top.definition.watch.accountMenuOpen.handler.call(top.instance,false);},
+ $emit:(event,value)=>{assert.equal(event,'select');top.instance.runAccountAction(value);}
+},id);
+const priorNavigation=navigation.length;
+storage.set('loginStateId','另一个标签页的新会话');
+selectAccountAction('agentGrants');
+assert.equal(navigation.length,priorNavigation,'旧头像菜单不能在新会话下打开授权管理');
+top.instance.accountMenuOpen=true;top.instance.showActions();response(requests.pop(),404);
+selectAccountAction('password');assert.equal(navigation.at(-1),'/pages/main/change_password');
+top.instance.toIndex();assert.equal(navigation.at(-1),'/pages/main/index');
 const my=await component('pages/main/my.vue');my.definition.onShow.call(my.instance);assert.equal(my.instance.userInfo.name,'更新账户');
 const home=await component('pages/main/index.vue');home.definition.onLoad.call(home.instance,{});
 for(let i=0;i<20&&!home.instance.asyncComponent;i++)await new Promise(resolve=>setTimeout(resolve,0));assert.ok(home.instance.asyncComponent,'原动态首页槽未完成导入');

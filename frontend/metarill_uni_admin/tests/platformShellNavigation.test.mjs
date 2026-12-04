@@ -10,16 +10,28 @@ const hash=(value)=>createHash('sha256').update(value).digest('hex')
 const shell=JSON.parse(await readFile(new URL('../../backend/templates/standalone-frontend/frontend-pages.json.tpl',app),'utf8'))
 const document=JSON.parse(await read('pages.json'))
 
-/** 摘要冻结自原YZP公开壳：忽略HTML注释及标签间排版，CSS只统一平台行尾。 */
-function dom(source) {
- return source.match(/<template>([\s\S]*?)<\/template>/)[1].replace(/<!--[\s\S]*?-->/g,'').replace(/>\s+</g,'><').trim()
-}
+/** 保留插槽内的标签，只从完整页面模板提取 DOM。 */
+function template(source) { return source.match(/<template>([\s\S]*?)<\/template>\s*<script\b/)[1] }
+function dom(markup) { return markup.replace(/<!--[\s\S]*?-->/g,'').replace(/>\s+</g,'><').trim() }
 function style(source) { return source.replace(/\r\n?/g,'\n').match(/<style[^>]*>[\s\S]*?<\/style>/)[0] }
 
 test('平台顶栏与我的恢复原图像DOM和style，保留Metarill品牌及已授权菜单工作台',async()=>{
  const top=await read('pages/main/top.vue'),my=await read('pages/main/my.vue')
- assert.equal(hash(dom(top).replace('Metarill 管理平台','YZP后台管理系统')),'9a5d8e166920d80cdb16700c03fa7c8a983ce63abe7a7dd3597fd52f53d72366')
- assert.equal(hash(dom(my)),'4ac009fa2dcff5524e3d384dabe2435458740b6772e31db6be2c2e63d4902801')
+ const markup=template(top).replace('Metarill 管理平台','YZP后台管理系统')
+ const originalTop='9a5d8e166920d80cdb16700c03fa7c8a983ce63abe7a7dd3597fd52f53d72366'
+ const native=markup.replace(/<!-- #ifdef H5 -->[\s\S]*?<!-- #endif -->/,'')
+ const desktop=markup.replace(/<!-- #ifndef H5 -->[\s\S]*?<!-- #endif -->/,'')
+ // C168 的桌面浮层包装原头像触发器。整页对照仍包含插槽里的原头像、文字和箭头。
+ assert.match(desktop,/<yzp-action-menu\b[^>]*class="top-right-img"[^>]*>\s*<template #trigger>/)
+ const restored=desktop.replace(/<yzp-action-menu\b[^>]*>\s*<template #trigger>/,
+  '<view class="top-right-img" @click="showActions">').replace(/<\/template>\s*<\/yzp-action-menu>/,'</view>')
+ assert.equal(hash(dom(native)),originalTop)
+ assert.equal(hash(dom(restored)),originalTop)
+ const myMarkup=template(my)
+ // C167 新增的外观入口明确核对，余下 DOM 继续使用原冻结摘要。
+ const appearance=/<uni-list-item v-if="appearance.enabled" title="外观设置" showArrow clickable @click="openAppearance" \/>/
+ assert.match(myMarkup,appearance)
+ assert.equal(hash(dom(myMarkup.replace(appearance,''))),'4ac009fa2dcff5524e3d384dabe2435458740b6772e31db6be2c2e63d4902801')
  assert.equal(hash(style(top)),'50044106e2fc3bc750439d126a0fc1893e315006ae0ebcecd6224970d55669b9')
  assert.equal(hash(style(my)),'dcd8aceff17b6add0e058648051e1d0e85421a4daf641dcb7ef447c5c5f734aa')
  assert.match(top,/Metarill 管理平台/)

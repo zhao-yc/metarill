@@ -65,8 +65,10 @@ export default {
       this.$emit('update:open', false);
     },
     select(id) {
-      this.close(true);
+      if (!this.open) return;
+      // 宿主先核对本次打开的会话，关闭后立即释放上下文。
       this.$emit('select', id);
+      this.close(true);
     },
     /** 浮层位于 body，按触发器的实时视口坐标定位，避免顶栏裁切。 */
     updatePosition() {
