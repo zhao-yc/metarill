@@ -468,7 +468,26 @@ try {
  await fixture.flush()
  assert.equal(fixture.state.readOnlyCondition,true)
  const detail=fixture.requests.find(request=>request.options.url.includes('/detail/7'))
- fixture.respond(detail,{id:'7',name:'普通',locked:false,approvalState:'待审'})
+ fixture.respond(detail,{id:'7',name:'普通',approvalState:'待审'})
+ await fixture.flush()
+ assert.equal(fixture.state.recordReady,true)
+ assert.equal(fixture.state.readOnlyCondition,true,'已返回记录但缺少普通规则字段时保持只读')
+ const beforeMissingSave=fixture.writes().length
+ fixture.state.saveEntity()
+ await fixture.flush()
+ assert.equal(fixture.writes().length,beforeMissingSave)
+
+ fixture.state.entity.locked=null
+ await fixture.flush()
+ assert.equal(fixture.state.readOnlyCondition,false,'明确空值继续按条件求值')
+ const originalPrototype=Object.getPrototypeOf(fixture.state.entity)
+ Object.setPrototypeOf(fixture.state.entity,{name:'继承的属性'})
+ delete fixture.state.entity.name
+ await fixture.flush()
+ assert.equal(fixture.state.readOnlyCondition,true,'短路分支引用的字段也必须由记录回显')
+ Object.setPrototypeOf(fixture.state.entity,originalPrototype)
+ fixture.state.entity.name='普通'
+ fixture.state.entity.locked=false
  await fixture.flush();assert.equal(fixture.state.readOnlyCondition,false)
  fixture.state.entity.locked=true;await fixture.flush();assert.equal(fixture.state.readOnlyCondition,true)
  const writes=fixture.writes().length;fixture.state.saveEntity();await fixture.flush();assert.equal(fixture.writes().length,writes)
@@ -480,3 +499,11 @@ try {
  fixture.state.recordReady=false;await fixture.flush();assert.equal(fixture.state.readOnlyCondition,true)
  console.log('通过：实际生成Vue的复合条件、字段别名、父只读、撤权及记录加载门禁保持')
 } finally {fixture.app.unmount()}
+
+const draft = mountGenerated(source, {}, {})
+try {
+ await draft.flush()
+ delete draft.state.entity.locked
+ await draft.flush()
+ assert.equal(draft.state.readOnlyCondition,false,'未保存的表单可继续填写缺省字段')
+} finally { draft.app.unmount() }

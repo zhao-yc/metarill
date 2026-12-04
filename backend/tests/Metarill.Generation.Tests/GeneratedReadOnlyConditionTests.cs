@@ -120,12 +120,15 @@ public sealed class GeneratedReadOnlyConditionTests
         finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
-    /// <summary>已有单字段生成文本保持不变，空条件不额外插入表达式；JSON路径只投影其根列。</summary>
+    /// <summary>单字段只读取实际回显，空条件不插入表达式；JSON 路径只投影其根列。</summary>
     [Fact]
     public void Simple_field_and_declared_json_path_have_fixed_narrow_bindings()
     {
         var catalog=Catalog();var page=catalog.ConfigPages[0];Assert.Null(Compile());
-        page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement("locked");Assert.Equal("this.entity.locked",Compile()!.JavaScript);
+        page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement("locked");
+        var scalar=Compile()!;
+        Assert.Contains("""Boolean(this.id) && (["locked"].some(""",scalar.JavaScript);
+        Assert.EndsWith("|| (this.entity.locked))",scalar.JavaScript);
         catalog.ConfigColumns.Add(new(){Id="18",ConfigTableId="1",ColumnName="payload",LogicalType="json"});catalog.ConfigPageColumns.Add(new(){Id="118",ConfigPageId="101",ConfigColumnId="18"});
         page.Extra["readOnlyCondition"]=JsonSerializer.SerializeToElement("payload.locked && payload.flags.active");var condition=Compile()!;Assert.Single(condition.Dependencies);Assert.Equal("payload",condition.Dependencies[0].JsonName);Assert.True(condition.UsesObjectPaths);Assert.Contains("this.originalReadOnlyPath(\"payload\",[\"flags\",\"active\"])",condition.JavaScript);
         PageReadOnlyCompilation? Compile()=>PageReadOnlyCompilation.Compile(GenerationModel.Create(catalog,"Example.Readonly").Tables.Single().Pages.Single());

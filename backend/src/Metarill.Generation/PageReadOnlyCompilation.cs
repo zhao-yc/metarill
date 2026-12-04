@@ -18,7 +18,6 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
         var columns=new Dictionary<string,ColumnModel>(StringComparer.Ordinal);
         var displays=new HashSet<string>(StringComparer.Ordinal);
         var implicitColumns=new HashSet<string>(StringComparer.Ordinal);
-        var implicitEchoes=new HashSet<string>(StringComparer.Ordinal);
         foreach(var field in rule.Fields)
         {
             var root=field.Split('.')[0];if(columns.ContainsKey(root))continue;
@@ -32,7 +31,6 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             {
                 column=relation;
                 implicitColumns.Add(relation.Source.Id);
-                implicitEchoes.Add(relation.JsonName);
             }
             columns[root]=column??throw new InvalidOperationException($"只读条件必须引用本页唯一真实可读字段：{page.Source.Id}/{field}");
         }
@@ -107,10 +105,15 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
             javascript="(("+parameters+") => ("+javascript+"))("+string.Join(",",bindings)+")";
         }
         if (numbers || booleans.Length > 0 || temporals.Length>0) javascript = "this.originalCheckedReadOnly(() => (" + javascript + "))";
-        if (displays.Count > 0 || implicitEchoes.Count > 0)
+        var scalarEchoes = rule.Fields.Where(field => !field.Contains('.'))
+            .Select(field => displays.Contains(field) ? field : columns[field].JsonName)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        if (scalarEchoes.Length > 0)
         {
-            // 只读沿原详情回显；已保存记录缺失标签时失败关闭，明确 null 仍按表达式计算。
-            var missing = string.Join(" || ", displays.Concat(implicitEchoes).Order(StringComparer.Ordinal).Select(field=>EntityAccess(field)+" === undefined"));
+            // 已保存记录的条件依赖须完整回显，包括短路分支。显式 null 仍按原表达式计算。
+            // 先读取字段值，Vue 才能在缺少的字段补齐后重新求值。
+            var missing = JsonSerializer.Serialize(scalarEchoes) +
+                ".some(field => this.entity[field] === undefined || !Object.prototype.hasOwnProperty.call(this.entity, field))";
             javascript = "((Boolean(this.id) && ("+missing+")) || ("+javascript+"))";
         }
         return new(javascript,Array.AsReadOnly(columns.Values.Distinct().ToArray()),paths.Any(path=>!path.ArrayLength),numbers,booleans.Length>0,paths.Any(path=>path.ArrayLength),temporals.Length>0,displays,implicitColumns);
