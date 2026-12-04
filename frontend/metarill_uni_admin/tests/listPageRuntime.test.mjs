@@ -310,6 +310,75 @@ test('精准保存只更新列表既有字段，保留显式清空与选择态�
 	assert.equal(f.page.applyUpdatedEntityFromDetail('save'), false)
 })
 
+for (const pc of [true, false]) {
+	test(`${pc ? '电脑翻页' : '移动追加'}与详情保存交错时继续同一已提交查询`, () => {
+		const f = fixture({ pc, parent: '9007199254742000', child: true })
+		f.page.filters = { 状态: '已提交筛选' }
+		f.page.getList()
+		f.succeed(0, [{ id: '9007199254740993', name: '旧值' }])
+		if (pc) f.page.paginationChange({ current: 3 })
+		else f.page.loadNextPage()
+		f.page.filters.状态 = '未提交的筛选草稿'
+
+		assert.equal(f.page.applyUpdatedEntityFromDetail({ action: 'save', method: 'update', entity: { id: '9007199254740993', name: '保存值' } }), true)
+		assert.equal(f.calls[1].task.aborts, 1)
+		assert.equal(f.calls.length, 3, '继续已发出但尚未完成的翻页')
+		assert.deepEqual(f.calls[2].options.data, f.calls[1].options.data)
+		assert.equal(f.page.load_more_status, 'loading')
+		f.succeed(1, [{ id: '过期响应' }])
+		assert.deepEqual(f.page.list, [{ id: '9007199254740993', name: '保存值' }])
+		f.succeed(2, [{ id: '新页' }])
+		assert.equal(f.page.page_no, pc ? 3 : 2)
+		assert.deepEqual(f.page.list.map(row => row.id), pc ? ['新页'] : ['9007199254740993', '新页'])
+		assert.deepEqual(f.page.statistics, { 金额: 2 })
+	})
+}
+
+test('详情保存不提前收起正在重新查询的下拉刷新', () => {
+	const f = fixture()
+	f.page.getList()
+	f.succeed(0, [{ id: '甲', name: '旧值' }])
+	f.mixin.onPullDownRefresh.call(f.page)
+	assert.equal(f.page.applyUpdatedEntityFromDetail({ action: 'save', method: 'update', entity: { id: '甲', name: '保存值' } }), true)
+	assert.equal(f.effects.pulls, 0)
+	assert.equal(f.calls.length, 3)
+	f.succeed(2, [{ id: '甲', name: '保存后的刷新' }])
+	assert.equal(f.effects.pulls, 1)
+	assert.equal(f.page.list[0].name, '保存后的刷新')
+})
+
+test('提交新筛选清掉旧行后，详情保存仍使用已经发出的筛选范围', () => {
+	const f = fixture({ pc: true })
+	f.page.getList()
+	f.succeed(0, [{ id: '甲', name: '旧值' }])
+	f.page.filters = { 状态: '已提交条件' }
+	f.page.refreshData()
+	assert.deepEqual(f.page.list, [])
+	f.page.filters.状态 = '下一次输入'
+
+	assert.equal(f.page.applyUpdatedEntityFromDetail({ action: 'save', method: 'update', entity: { id: '甲', name: '保存值' } }), true)
+	assert.equal(f.calls.length, 3)
+	assert.equal(f.calls[1].task.aborts, 1)
+	assert.deepEqual(f.calls[2].options.data.filters, { 状态: '已提交条件' })
+	f.succeed(1, [{ id: '过期行' }])
+	assert.deepEqual(f.page.list, [])
+	f.succeed(2, [{ id: '新条件的行' }])
+	assert.equal(f.page.list[0].id, '新条件的行')
+})
+
+test('详情更新当前行时保留另一次已失败翻页的原重试入口', () => {
+	const f = fixture({ pc: true })
+	f.page.getList()
+	f.succeed(0, [{ id: '甲', name: '旧值' }])
+	f.page.paginationChange({ current: 3 })
+	f.fail(1, '第三页待重试')
+	assert.equal(f.page.applyUpdatedEntityFromDetail({ action: 'save', method: 'update', entity: { id: '甲', name: '保存值' } }), true)
+	assert.equal(f.page.list_error, '第三页待重试')
+	assert.equal(f.calls.length, 2)
+	f.page.retryListRequest()
+	assert.equal(f.calls[2].options.data.pageNo, 3)
+})
+
 test('PC 翻页失败重试原页与查询快照，成功替换而非追加', () => {
 	const f = fixture({ pc: true })
 	f.page.filters = { 状态: '已提交' }

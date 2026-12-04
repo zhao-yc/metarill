@@ -327,19 +327,25 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 				if (value.retry) return load(this, value.retry.pageNo, value.retry.append, value.retry.scope)
 				return refresh(this)
 			},
-			/** 保存回读仅合并当前行；先取消旧查询，避免旧响应覆盖刚保存的数据。 */
+			/** 保存回读先更新当前行，在途查询按原提交范围重发，避免丢失翻页或刷新。 */
 			applyUpdatedEntityFromDetail(change) {
-				if (state(this).disposed || !change || typeof change === 'string'
+				const value = state(this)
+				if (value.disposed || !change || typeof change === 'string'
 					|| change.action != 'save' || change.method != 'update' || !change.entity || !change.entity.id) return false
+				const pending = value.active
+				const restart = pending && !pending.handled && current(this, pending)
 				const index = this.list.findIndex(item => item && item.id == change.entity.id)
-				if (index < 0) return false
+				// 新筛选可能已清空旧行，仍按已发出的条件查询。
+				if (index < 0 && !restart) return false
 				invalidate(this)
-				this.pagination_version++
-				state(this).retry = null
-				this.list_error = ''
-				this.list.splice(index, 1, mergeListRowAfterSave(this.list[index], change.entity))
-				this.load_more_status = status(this)
-				stopPull(this)
+				if (index >= 0) this.list.splice(index, 1, mergeListRowAfterSave(this.list[index], change.entity))
+				if (restart) {
+					load(this, pending.pageNo, pending.append, pending.scope)
+				} else {
+					this.pagination_version++
+					this.load_more_status = status(this)
+					stopPull(this)
+				}
 				return true
 			}
 		}
