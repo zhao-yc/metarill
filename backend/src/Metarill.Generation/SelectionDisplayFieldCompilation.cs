@@ -31,7 +31,7 @@ internal static class SelectionDisplayFieldCompilation
         var display=NameField(table,source);
         if(display.Equals("id",StringComparison.OrdinalIgnoreCase))return source;
         var column=source.Source.ColumnName;
-        var expected=column.EndsWith("_ids",StringComparison.Ordinal)?column[..^4]+"_"+(display.EndsWith('s')?display:display+"s"):column.EndsWith("_id",StringComparison.Ordinal)?column[..^3]+"_"+display:column;
+        var expected=column.EndsWith("_ids",StringComparison.Ordinal)?MultiNameStorageColumns.NameColumn(column,display):column.EndsWith("_id",StringComparison.Ordinal)?column[..^3]+"_"+display:column;
         var declared=table.Columns.SingleOrDefault(candidate=>candidate.Source.ColumnName==expected);
         if(declared is not null)return declared;
         if(CascadeListName(table,source) is {} shared)return shared;

@@ -86,6 +86,57 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 41), "is_in_edit"));
     }
 
+    /// <summary>原多值名称随来源字段发布，隐藏来源时仍须保留本页使用该名称的规则。</summary>
+    [Theory]
+    [InlineData(0, "MultiSelectPage", false)]
+    [InlineData(1, "MultiSelectPage", true)]
+    [InlineData(0, "MultiCheckBoxDatabase", true)]
+    [InlineData(1, "MultiCheckBoxDatabase", false)]
+    public async Task Implicit_multivalue_name_stays_published_for_active_page_rules(int storage, string control, bool readOnlyRule)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = storage;
+        AddSelectionTargets(f);
+        f.Get("config_page", 32)["type"] = control == "MultiSelectPage" ? 2 : 0;
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "target_ids";
+        source["logical_type"] = "string";
+        source["control_kind"] = control;
+        source["control_detail"] = """{"pageId":"32","tableId":"11","nameField":"name"}""";
+        AddVisibilityConsumer(f, readOnlyRule ? "id" : "targetNames.length");
+        if (readOnlyRule)
+            f.Get("config_page", 30)["read_only_condition"] = "target_names.length > 0";
+
+        var before = f.Snapshot();
+        var hide = new Dictionary<string, object?> { ["is_in_grid"] = 0, ["is_in_edit"] = 0 };
+        var direct = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", 40, RecordMutationOperation.Update, hide));
+        Assert.Contains("target_names", direct.Message, StringComparison.Ordinal);
+        Assert.Equal(before, f.Snapshot());
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("30");
+        var rejected = JsonSerializer.SerializeToElement(new[] { new { id = "40", isInGrid = 0, isInEdit = 0 } });
+        await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(rejected, fields.Revision));
+        Assert.Equal(before, f.Snapshot());
+
+        var keepInDetail = JsonSerializer.SerializeToElement(new[] { new { id = "40", isInGrid = 0, isInEdit = 1 } });
+        await workbench.SavePageFieldsAsync(keepInDetail, fields.Revision);
+        Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page_column", 40), "is_in_edit"));
+
+        if (readOnlyRule)
+            f.Get("config_page", 30)["read_only_condition"] = "";
+        fields = await workbench.PageFieldsAsync("30");
+        var allowed = JsonSerializer.SerializeToElement(new[]
+        {
+            new { id = "40", isInGrid = 0, isInEdit = 0 },
+            new { id = "41", isInGrid = 1, isInEdit = 0 }
+        });
+        await workbench.SavePageFieldsAsync(allowed, fields.Revision);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 40), "is_in_grid"));
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 41), "is_in_edit"));
+    }
+
     /// <summary>只保护实际发布的同页消费方，包括条件中的 JSON 对象属性和常量回显名。</summary>
     [Theory]
     [InlineData("source_column", "", "string", "column_name", "renamed", false)]

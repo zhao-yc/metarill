@@ -13,11 +13,11 @@ public static class MultiNameStorageColumns
         var columns=declared.ToArray();
         if(table.IsRongyu!=1||table.IsFunctionTable!=0||table.IsView!=0||table.Extra.GetValueOrDefault("scopeKind").ToString()=="global"||Protected(table))return columns;
         var result=columns.ToList();
-        foreach(var source in columns.Where(column=>column.IsVirtualColumn==0&&!Enabled(column,"isJoinColumn")&&column.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"&&column.LogicalType.Equals("string",StringComparison.OrdinalIgnoreCase)&&column.ColumnName.EndsWith("_ids",StringComparison.Ordinal)))
+        foreach(var source in columns.Where(IsNameSource))
         {
             var label=Label(source);if(label is null or "id")continue;
             var stem=source.ColumnName[..^4];if(stem.Length==0)continue;
-            var name=stem+"_"+(label.EndsWith('s')?label:label+"s");MetadataValidation.RequireIdentifier(name);
+            var name=NameColumn(source.ColumnName,label);MetadataValidation.RequireIdentifier(name);
             if(result.Any(column=>column.ColumnName.Equals(name,StringComparison.OrdinalIgnoreCase)))continue;
             var id=ReservedIdPrefix+Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]{table.Id,source.Id,source.ColumnName,name}))));
             if(result.Any(column=>column.Id==id))throw new InvalidOperationException("多值派生名称标识与显式配置冲突。");
@@ -25,6 +25,28 @@ public static class MultiNameStorageColumns
         }
         return result;
     }
+
+    /// <summary>原多值名称沿用字段前缀和表级显示名，是否加复数后缀由名称结尾决定。</summary>
+    public static string NameColumn(string idsColumn,string label) =>
+        idsColumn[..^4]+"_"+(label.EndsWith('s')?label:label+"s");
+
+    /// <summary>辨认由可读控件公开的隐式字段，显式同名字段继续使用自己的页面映射。</summary>
+    public static string? ImplicitReadName(TableMetadata table,ColumnMetadata source,IReadOnlyList<ColumnMetadata> declared)
+    {
+        if(source.ConfigTableId!=table.Id||table.IsRongyu is not (0 or 1)||table.IsFunctionTable!=0||table.IsView!=0||Protected(table)||
+            table.IsRongyu==1&&GlobalCrossTableTarget.Declared(table)||!IsNameSource(source))return null;
+        var label=Label(source);
+        if(label is null or "id")return null;
+        var name=NameColumn(source.ColumnName,label);
+        if(declared.Any(column=>column.ColumnName.Equals(name,StringComparison.OrdinalIgnoreCase)))return null;
+        return declared.Any(column=>column.Id!=source.Id&&IsNameSource(column)&&Label(column) is {} other&&
+            other!="id"&&NameColumn(column.ColumnName,other).Equals(name,StringComparison.OrdinalIgnoreCase))?null:name;
+    }
+
+    private static bool IsNameSource(ColumnMetadata column)=>
+        column.IsVirtualColumn==0&&!Enabled(column,"isJoinColumn")&&column.ControlKind is "MultiSelectPage" or "MultiCheckBoxDatabase"&&
+        column.LogicalType.Equals("string",StringComparison.OrdinalIgnoreCase)&&column.ColumnName.Length>4&&
+        column.ColumnName.EndsWith("_ids",StringComparison.Ordinal);
     /// <summary>多值名称可使用真实标量列。全局目标须另经固定发布证明。</summary>
     public static bool IsPhysicalScalarLabel(TableMetadata source,ColumnMetadata relation,TableMetadata target,
         ColumnMetadata value,MetadataStoragePlan targetStorage,bool publishedGlobalCheckbox=false)=>

@@ -33,9 +33,10 @@ internal static class ConfigurationPageReadOnlyRules
 
     /// <summary>工作台已锁定整页，直接复用其页面与字段快照。</summary>
     internal static void RequireUnusedMapping(IReadOnlyDictionary<string, object?> page,
-        IReadOnlyDictionary<string, object?> column)
+        IReadOnlyDictionary<string, object?> column) => RequireUnusedMapping(page, new ConditionField(column));
+
+    internal static void RequireUnusedMapping(IReadOnlyDictionary<string, object?> page, ConditionField field)
     {
-        var field = new ConditionField(column);
         if (field.Name != "id" && Fields(page).Any(field.Matches)) throw InUse(page, field);
     }
 

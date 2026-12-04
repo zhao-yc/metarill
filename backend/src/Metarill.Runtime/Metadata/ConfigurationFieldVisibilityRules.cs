@@ -36,7 +36,8 @@ internal static class ConfigurationFieldVisibilityRules
         if (column is null || SqlRowStore.Text(column, "column_name") == "id") return;
         var field = new ConditionField(column);
         var consumers = columns.Where(row => LosesField(row, field, null)).ToArray();
-        if (consumers.Length == 0) return;
+        var mayPublishImplicitName = SqlRowStore.Text(column, "control_kind") is "MultiSelectPage" or "MultiCheckBoxDatabase";
+        if (consumers.Length == 0 && !mayPublishImplicitName) return;
         var mappings = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>
             { ["config_page_id"] = pageId, ["yz_project_id"] = project }, token);
         var retained = mappings.Where(row => SqlRowStore.Id(row) != removedMappingId && Edits(row))
@@ -44,16 +45,41 @@ internal static class ConfigurationFieldVisibilityRules
         if (replacement is not null && Edits(replacement)) retained.Add(SqlRowStore.Id(replacement, "config_column_id"));
         var consumer = consumers.FirstOrDefault(row => retained.Contains(SqlRowStore.Id(row)));
         if (consumer is not null) throw InUse(page, field, consumer);
+        if (mayPublishImplicitName)
+        {
+            var table = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+                { ["id"] = SqlRowStore.Id(page, "config_table_id"), ["yz_project_id"] = project }, token)).SingleOrDefault();
+            if (table is not null)
+                RequireRetainedImplicitName(page, table, column, columns, columns.Where(row => retained.Contains(SqlRowStore.Id(row))));
+        }
     }
 
     /// <summary>批量工作台传入最终仍在详情发布的列，同批移除条件拥有者和依赖时可以保存。</summary>
     internal static void RequireUnusedMapping(IReadOnlyDictionary<string, object?> page, IReadOnlyDictionary<string, object?> column,
         IEnumerable<IReadOnlyDictionary<string, object?>> editable)
+        => RequireUnusedMapping(page, new ConditionField(column), editable);
+
+    private static void RequireUnusedMapping(IReadOnlyDictionary<string, object?> page, ConditionField field,
+        IEnumerable<IReadOnlyDictionary<string, object?>> editable)
     {
-        var field = new ConditionField(column);
         if (field.Name == "id") return;
         var consumer = editable.FirstOrDefault(row => LosesField(row, field, null));
         if (consumer is not null) throw InUse(page, field, consumer);
+    }
+
+    /// <summary>隐藏原多值控件会撤掉它的自动名称投影，按保存后的详情规则核对依赖。</summary>
+    internal static void RequireRetainedImplicitName(IReadOnlyDictionary<string, object?> page,
+        Dictionary<string, object?> table, Dictionary<string, object?> column,
+        IEnumerable<Dictionary<string, object?>> declared, IEnumerable<IReadOnlyDictionary<string, object?>> editable)
+    {
+        if (SqlRowStore.Text(column, "control_kind") is not ("MultiSelectPage" or "MultiCheckBoxDatabase")) return;
+        var source = MetadataRepository.DecodeRow<ColumnMetadata>(column);
+        var fields = declared.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
+        var owner = MetadataRepository.DecodeRow<TableMetadata>(table);
+        if (MultiNameStorageColumns.ImplicitReadName(owner, source, fields) is not { } name) return;
+        var display = new ConditionField(name, source.ControlKind, "string");
+        ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, display);
+        RequireUnusedMapping(page, display, editable);
     }
 
     /// <summary>保护同页条件使用的字段名、常量标签及 JSON 路径，软删规则拥有者可以一并移除其规则。</summary>
