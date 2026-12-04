@@ -241,7 +241,9 @@ internal sealed record GenerationModel(MetadataCatalog Catalog, string Namespace
                     if (!catalog.ConfigColumns.Any(x => x.Id == field.ConfigColumnId && x.ConfigTableId == table.Id)) throw new InvalidOperationException("页面字段跨表引用无效。");
                 bool Has(ColumnModel c, Func<PageColumnMetadata, bool> predicate) => fields.Any(f => f.ConfigColumnId == c.Source.Id && predicate(f));
                 var pageColumns = columns.OrderBy(c => fields.FirstOrDefault(f => f.ConfigColumnId == c.Source.Id)?.SortNo ?? int.MaxValue).ThenBy(c => c.Source.ColumnName, StringComparer.Ordinal).ToArray();
-                var readable = pageColumns.Where(c => !c.IsLayoutOnly && (c.IsId || Has(c, f => f.IsVisibleInGrid() || f.IsVisibleInEdit()))).ToArray();
+                // 功能表无业务读取回执，候选及表单规则只绑定实际生成的详情字段。
+                var readable = pageColumns.Where(c => !c.IsLayoutOnly && (isFunction
+                    ? Has(c, f => f.IsVisibleInEdit()) : c.IsId || Has(c, f => f.IsVisibleInGrid() || f.IsVisibleInEdit()))).ToArray();
                 var writable = pageColumns.Where(c => table.IsView == 0 && !c.IsLayoutOnly && !c.IsSystem && !Enabled(c.Source.Extra, "isJoinColumn") && Has(c, f => f.IsVisibleInEdit() && !Enabled(f.Extra, "isReadOnly"))).ToArray();
                 var search = columns.Where(c => Has(c, f => f.IsListFilterEnabled())).ToArray();
                 var sortable = columns.Where(c => Has(c, f => Enabled(f.Extra, "isSort") || Enabled(c.Source.Extra, "isSort"))).ToArray();

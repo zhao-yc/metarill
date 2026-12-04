@@ -34,7 +34,7 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
                 implicitColumns.Add(relation.Source.Id);
                 implicitEchoes.Add(relation.JsonName);
             }
-            columns[root]=column??throw new InvalidOperationException("只读条件必须引用本页唯一真实可读字段："+page.Source.Id);
+            columns[root]=column??throw new InvalidOperationException($"只读条件必须引用本页唯一真实可读字段：{page.Source.Id}/{field}");
         }
         var paths = rule.Fields.Where(field => field.Contains('.')).Select((field,index) =>
         {

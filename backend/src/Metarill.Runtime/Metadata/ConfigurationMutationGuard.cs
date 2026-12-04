@@ -262,13 +262,12 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         await RequirePreservedPageFieldOverrideAsync(validation, project, token);
         var replacement = validation.Operation != RecordMutationOperation.Delete && nextPageId == pageId
             ? current : null;
-        if (updatesOriginal && ConfigurationFieldVisibilityRules.Edits(original) &&
-            (replacement is null || nextColumnId != columnId || !ConfigurationFieldVisibilityRules.Edits(replacement)))
-            await ConfigurationRelationFormReferences.RequireRetainedFunctionMappingAsync(store, project,
-                pageId, validation.RecordId, replacement, token);
-        if (wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId) return;
+        var keepsDisplay = wasVisible && willBeVisible && pageId == nextPageId && columnId == nextColumnId;
+        if (keepsDisplay && (!ConfigurationFieldVisibilityRules.Edits(original) || ConfigurationFieldVisibilityRules.Edits(current))) return;
         if (wasVisible)
         {
+            var functionForm = await ConfigurationFunctionFormRules.CheckMappingAsync(store, project, pageId, validation.RecordId, replacement, token);
+            if (keepsDisplay) return;
             var buttons = (await ConfigurationButtonVisibilityRules.ReadAsync(store, project, [pageId], token))[pageId];
             var retained = await ConfigurationCascadeRules.RequireRetainedCrossTablePageDisplayAsync(store, project, pageId,
                 new HashSet<long> { columnId },
@@ -277,11 +276,13 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                     ? nextColumnId : null);
             if (!retained.Contains(columnId))
             {
-                await ConfigurationPageReadOnlyRules.RequireUnusedMappingAsync(store, project, pageId, columnId, token);
+                if (!functionForm)
+                    await ConfigurationPageReadOnlyRules.RequireUnusedMappingAsync(store, project, pageId, columnId, token);
                 await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, project, pageId, columnId, token);
             }
-            await ConfigurationFieldVisibilityRules.RequireUnusedMappingAsync(store, project, pageId, columnId,
-                validation.RecordId, replacement, retained.Contains(columnId), buttons, token);
+            if (!functionForm)
+                await ConfigurationFieldVisibilityRules.RequireUnusedMappingAsync(store, project, pageId, columnId,
+                    validation.RecordId, replacement, retained.Contains(columnId), buttons, token);
         }
         if (willBeVisible)
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, project, nextPageId,

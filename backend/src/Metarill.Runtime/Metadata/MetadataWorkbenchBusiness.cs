@@ -123,7 +123,7 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
             }
             var projectId = SqlRowStore.Id(scope.Project);
             if (functionForm)
-                await ConfigurationRelationFormReferences.RequireRetainedFunctionInputsAsync(store, projectId, pageId, scope.Table,
+                await ConfigurationFunctionFormRules.RequireRetainedInputsAsync(store, projectId, scope.Page, scope.Table,
                     scope.Columns, scope.Fields.Where(field => ConfigurationFieldVisibilityRules.Edits(field)), editMappings, cancellationToken);
             var buttons = (await ConfigurationButtonVisibilityRules.ReadAsync(store, projectId,
                 hiding.Count == 0 ? [] : [pageId], cancellationToken))[pageId];
@@ -134,13 +134,17 @@ public sealed partial class MetadataWorkbenchBusiness(SqlRowStore store, HttpRun
                 var dependency = scope.Columns.Single(row => SqlRowStore.Id(row) == column);
                 if (!retained.Contains(column))
                 {
-                    ConfigurationPageReadOnlyRules.RequireUnusedMapping(scope.Page, dependency);
-                    ConfigurationFieldVisibilityRules.RequireUnusedMapping(scope.Page, dependency, activeConditions);
-                    ConfigurationButtonVisibilityRules.RequireUnused(buttons, new(dependency));
+                    if (!functionForm)
+                    {
+                        ConfigurationPageReadOnlyRules.RequireUnusedMapping(scope.Page, dependency);
+                        ConfigurationFieldVisibilityRules.RequireUnusedMapping(scope.Page, dependency, activeConditions);
+                        ConfigurationButtonVisibilityRules.RequireUnused(buttons, new(dependency));
+                    }
                     await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, projectId, pageId, column, cancellationToken);
                 }
-                await ConfigurationFieldVisibilityRules.RequireRetainedImplicitNameAsync(store,
-                    projectId, scope.Page, scope.Table, dependency, scope.Columns, activeConditions, buttons, cancellationToken);
+                if (!functionForm)
+                    await ConfigurationFieldVisibilityRules.RequireRetainedImplicitNameAsync(store,
+                        projectId, scope.Page, scope.Table, dependency, scope.Columns, activeConditions, buttons, cancellationToken);
             }
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, SqlRowStore.Id(scope.Project), pageId,
                 publishing, cancellationToken, hiding);

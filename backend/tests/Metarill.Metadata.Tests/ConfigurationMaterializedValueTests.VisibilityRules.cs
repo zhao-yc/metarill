@@ -675,6 +675,50 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 41), "is_in_edit"));
     }
 
+    /// <summary>功能表不以列表显示代替详情依赖，规则清理后按原流程继续保存。</summary>
+    [Theory]
+    [InlineData("只读")]
+    [InlineData("字段")]
+    [InlineData("按钮")]
+    public async Task Function_form_rules_protect_the_final_detail_mapping(string use)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "";
+        source["is_virtual_column"] = 1;
+        source["is_join_column"] = 0;
+        AddVisibilityConsumer(f, "sourceColumn");
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        var consumer = f.Get("config_column", 21);
+        if (use == "按钮")
+            f.Add("config_button", Row(("id", 81L), ("yz_project_id", 1L), ("config_page_id", 30L),
+                ("name", "原功能按钮"), ("place", "Edit"), ("visible_scheme", "AlwaysVisible"), ("visible_rule_json", consumer["visible_condition"])));
+        if (use != "字段") consumer["visible_condition"] = "";
+        if (use == "只读") f.Get("config_page", 30)["read_only_condition"] = "sourceColumn === '锁定'";
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var fields = await workbench.PageFieldsAsync("30");
+        var before = f.Snapshot();
+        var direct = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", 40, RecordMutationOperation.Update, new() { ["is_in_edit"] = 0 }));
+        Assert.Contains("正在使用字段 source_column", direct.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var input = new { id = "40", isInGrid = 1, isInEdit = 0 };
+        var batch = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(
+            JsonSerializer.SerializeToElement(new[] { input }), fields.Revision));
+        Assert.Contains("正在使用字段 source_column", batch.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        if (use == "只读") f.Get("config_page", 30)["read_only_condition"] = "";
+        if (use == "按钮") f.Get("config_button", 81)["visible_scheme"] = "Hidden";
+        fields = await workbench.PageFieldsAsync("30");
+        var changes = use == "字段" ? new[] { input, new { id = "41", isInGrid = 1, isInEdit = 0 } } : [input];
+        await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(changes), fields.Revision);
+        Assert.Equal(0L, SqlRowStore.Id(f.Get("config_page_column", 40), "is_in_edit"));
+    }
+
     /// <summary>构造真实配置存储的字段和页面挂载，引用列只设为列表可读。</summary>
     private static void AddVisibilityConsumer(Fixture f, string path)
     {

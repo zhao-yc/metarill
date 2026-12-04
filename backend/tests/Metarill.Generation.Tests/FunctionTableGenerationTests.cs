@@ -1638,6 +1638,43 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.False(Directory.Exists(output));
     }
 
+    /// <summary>只读、显隐、条件必填及原按钮使用真正发布在详情的表单值。</summary>
+    [Theory]
+    [InlineData("只读")]
+    [InlineData("字段")]
+    [InlineData("按钮")]
+    public void Function_form_rules_reject_a_grid_only_dependency(string use)
+    {
+        var catalog = Catalog();
+        catalog.ConfigColumns.Single(column => column.Id == "26").ControlDetail = """{"pageId":"101","nameField":"name"}""";
+        var mapping = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "23");
+        mapping.Extra["isInEdit"] = JsonSerializer.SerializeToElement(0);
+        mapping.Extra["isInGrid"] = JsonSerializer.SerializeToElement(1);
+        const string rule = """{"conditions":[{"field":"title","operator":"isNotBlank"}]}""";
+        if (use == "只读")
+            catalog.ConfigPages.Single(page => page.Id == "102").Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement("title === '锁定'");
+        if (use == "字段")
+        {
+            catalog.ConfigColumns.Single(column => column.Id == "25").Extra["visibleCondition"] = JsonSerializer.SerializeToElement(rule);
+            catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "25").IsRequired = 1;
+        }
+        if (use == "按钮")
+        {
+            catalog.ConfigButtons.Clear();
+            catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new { id="63", configPageId="102", configTableId="2", yzProjectId="100",
+                name="汇总", place="Edit", actionType=1, sql="/admin/custom/report/preview", visibleScheme="AlwaysVisible", visibleRuleJson=rule, saveOption="Save" }));
+        }
+
+        var error = Assert.Throws<InvalidOperationException>(Generate);
+        Assert.Contains("title", error.Message);
+        Assert.False(Directory.Exists(output));
+
+        mapping.Extra["isInEdit"] = JsonSerializer.SerializeToElement(1);
+        Assert.NotEmpty(Generate().GeneratedFiles);
+
+        GenerationResult Generate() => new CSharpGenerator().Generate(catalog, output, "Example.FunctionForm");
+    }
+
     /// <summary>功能表不能作为实体候选或选择列表，拒绝生成悬空导航。</summary>
     [Fact]
     public void Function_form_cannot_be_used_as_its_own_database_options_target()

@@ -43,8 +43,6 @@ internal static class RelationConditionsCompilation
         var scopes=new List<(ColumnModel Column,string Source)>();
         var forms=new Dictionary<string,RelationFormBinding>(StringComparer.Ordinal);
         var storage=MetadataStoragePolicy.ForTable(model.Catalog,owner.Source);
-        // 功能表只执行原详情，列表映射不会给候选请求提供表单值。
-        var formColumns=owner.Source.IsFunctionTable==1?page.DetailColumns.Where(column=>!column.IsLayoutOnly):page.Readable.Concat(page.Writable);
         foreach(var term in syntax.Terms)
         foreach(var value in term.Values.Where(value=>value.Kind==FixedConditionValueKind.Variable))
         {
@@ -54,7 +52,7 @@ internal static class RelationConditionsCompilation
                 var path=variable[RelationConditionForm.Prefix.Length..].Split('.');
                 if(!RelationConditionForm.MatchesOwner(path,owner.Source.TableName))throw new InvalidOperationException("表单变量必须绑定本对象的明确物理属性或原表名槽。");
                 var column=owner.Columns.SingleOrDefault(column=>column.JsonName==path[^1]);
-                if(column is null||!formColumns.Any(field=>field.Source.Id==column.Source.Id)||(!storage.IsPhysical(column.Source)&&owner.Source.IsFunctionTable==0)||column.IsJsonArray||(column.IsSystem&&column.Source.ColumnName!="yz_project_id")||ManagerCredentialCompilation.IsCredential(owner,column))throw new InvalidOperationException("表单依赖必须为当前页开放的非凭据标量。");
+                if(column is null||!page.Readable.Concat(page.Writable).Any(field=>field.Source.Id==column.Source.Id)||(!storage.IsPhysical(column.Source)&&owner.Source.IsFunctionTable==0)||column.IsJsonArray||(column.IsSystem&&column.Source.ColumnName!="yz_project_id")||ManagerCredentialCompilation.IsCredential(owner,column))throw new InvalidOperationException("表单依赖必须为当前页开放的非凭据标量。");
                 var targetColumn=target.Columns.Single(column=>column.Source.ColumnName==term.Field);
                 if(!RelationConditionForm.TypesMatch(column.Source.LogicalType,targetColumn.Source.LogicalType))throw new InvalidOperationException("表单依赖与候选字段逻辑类型不一致。");
                 forms.TryAdd(variable,new(variable,column,Array.AsReadOnly(path),Array.AsReadOnly(path.Length==1?new[]{GenerationModel.Camel(owner.Source.TableName),path[0]}:new[]{path[^1]})));continue;

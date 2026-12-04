@@ -54,43 +54,13 @@ internal static class ConfigurationRelationFormReferences
             (await ReadInputPropertiesAsync(store, project, tableName, control, overlay, token)).Contains(property);
     }
 
-    /// <summary>逐条修改时锁定原功能页，按此次合并后的详情映射保护候选输入。</summary>
-    internal static async Task RequireRetainedFunctionMappingAsync(SqlRowStore store, long project, long pageId,
-        long mappingId, IReadOnlyDictionary<string, object?>? replacement, CancellationToken token)
+    /// <summary>按本次实际撤下的字段检查功能详情仍执行的候选条件。</summary>
+    internal static async Task RequireUnusedFunctionInputsAsync(SqlRowStore store, long project, long pageId, string tableName,
+        IReadOnlyDictionary<long, Dictionary<string, object?>> fields, IEnumerable<IReadOnlyDictionary<string, object?>> removed,
+        IEnumerable<IReadOnlyDictionary<string, object?>> active, CancellationToken token)
     {
-        var scope = new Dictionary<string, object?> { ["id"] = pageId, ["yz_project_id"] = project };
-        var page = (await store.ReadForUpdateAsync("config_page", scope, token)).SingleOrDefault();
-        if (page is null) return;
-        var tableId = SqlRowStore.Id(page, "config_table_id");
-        scope["id"] = tableId;
-        var table = (await store.ReadForUpdateAsync("config_table", scope, token)).SingleOrDefault();
-        if (table is null || !ConfigurationPageDefaults.IsFunctionTable(table)) return;
-        var columns = await store.ReadForUpdateAsync("config_column",
-            new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
-        var mappings = await store.ReadForUpdateAsync("config_page_column",
-            new Dictionary<string, object?> { ["config_page_id"] = pageId, ["yz_project_id"] = project }, token);
-        var previousEdit = mappings.Where(mapping => ConfigurationFieldVisibilityRules.Edits(mapping)).ToArray();
-        IEnumerable<IReadOnlyDictionary<string, object?>> nextEdit = previousEdit.Where(mapping => SqlRowStore.Id(mapping) != mappingId);
-        if (replacement is not null && ConfigurationFieldVisibilityRules.Edits(replacement)) nextEdit = nextEdit.Append(replacement);
-        await RequireRetainedFunctionInputsAsync(store, project, pageId, table, columns, previousEdit, nextEdit, token);
-    }
-
-    /// <summary>功能表只检查详情仍执行的候选，允许在同一事务同时移出消费者和它的输入字段。</summary>
-    internal static async Task RequireRetainedFunctionInputsAsync(SqlRowStore store, long project, long pageId,
-        IReadOnlyDictionary<string, object?> table, IEnumerable<Dictionary<string, object?>> columns,
-        IEnumerable<IReadOnlyDictionary<string, object?>> previousEdit,
-        IEnumerable<IReadOnlyDictionary<string, object?>> nextEdit, CancellationToken token)
-    {
-        var active = nextEdit.ToArray();
-        var retained = active.Select(mapping => SqlRowStore.Id(mapping, "config_column_id")).ToHashSet();
-        var lost = previousEdit.Select(mapping => SqlRowStore.Id(mapping, "config_column_id")).Where(id => !retained.Contains(id)).ToHashSet();
-        if (lost.Count == 0) return;
-        var fields = columns.Where(row => !MetadataNames.IsSystemColumn(SqlRowStore.Text(row, "column_name")))
-            .ToDictionary(row => SqlRowStore.Id(row));
-        var inputs = lost.Where(fields.ContainsKey).Select(id => SqlRowStore.Text(fields[id], "column_name"))
+        var inputs = removed.Select(field => SqlRowStore.Text(field, "column_name"))
             .ToLookup(ConfigurationRelationConditions.FormPropertyName, StringComparer.Ordinal);
-        if (inputs.Count == 0) return;
-        var tableName = SqlRowStore.Text(table, "table_name");
         foreach (var mapping in active)
         {
             if (!fields.TryGetValue(SqlRowStore.Id(mapping, "config_column_id"), out var row) ||
