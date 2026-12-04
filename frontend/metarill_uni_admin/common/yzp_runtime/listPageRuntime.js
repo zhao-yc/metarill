@@ -32,7 +32,7 @@ export function mergeListRowAfterSave(row, entity) {
 }
 
 /** 创建普通列表与子表共用的状态机；页面仍负责首次加载和自己的交互。 */
-export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onParentChanged, additionalData, emptyResult, canLoad } = {}) {
+export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onParentChanged, additionalData, emptyResult, canLoad, showNetworkError = false } = {}) {
 	// 请求任务、代次和查询快照不进入 Vue 响应式对象，也不在不同组件间共享。
 	const instances = new WeakMap()
 
@@ -128,12 +128,12 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 	}
 
 	/** 记录失败页但不推进已确认页码；错误在加载更多提示中可见。 */
-	function fail(page, pending, message, showModal = false) {
+	function fail(page, pending, message, modal) {
 		if (!current(page, pending) || pending.handled) return
 		pending.handled = true
 		page.list_error = message || '列表加载失败，请重试'
 		state(page).retry = { pageNo: pending.pageNo, append: pending.append, scope: pending.scope }
-		if (showModal) uni.showModal({ showCancel: false, content: page.list_error })
+		if (modal) uni.showModal({ ...modal, showCancel: false, content: page.list_error })
 	}
 
 	/** 发起一个请求代次，同范围保留已确认行，范围变化或父记录缺失立即清空。 */
@@ -182,11 +182,11 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 				success(res) {
 					if (!current(page, pending) || pending.handled) return
 					if (!res || res.code != 200) {
-						fail(page, pending, res && res.msg, true)
+						fail(page, pending, res && res.msg, {})
 						return
 					}
 					if (!res.data || !Array.isArray(res.data.records)) {
-						fail(page, pending, '列表返回数据格式不正确，请重试', true)
+						fail(page, pending, '列表返回数据格式不正确，请重试', {})
 						return
 					}
 					pending.handled = true
@@ -200,7 +200,16 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 					value.retry = null
 					if (typeof onLoaded === 'function') onLoaded.call(page, res)
 				},
-				fail(error) { fail(page, pending, error && (error.errMsg || error.message)) },
+				fail(error) {
+					const message = error && (error.errMsg || error.message)
+					// 沿用原平台列表的网络提示，只有当前查询才能弹出。
+					if (showNetworkError) {
+						const prompt = /timeout/.test(message || '') ? '请求超时，请稍后重试' : '网络请求失败，请稍后重试'
+						fail(page, pending, prompt, { title: '请求失败' })
+					} else {
+						fail(page, pending, message)
+					}
+				},
 				complete() { complete(page, pending) }
 			})
 			pending.task = task

@@ -42,7 +42,7 @@
 <uni-td>{{(($checkboxRange || [])[item.isBatchSelectButton==null?0:item.isBatchSelectButton] || {}).text || ''}}</uni-td>
 </uni-tr></uni-table>
           <view v-if="page_size>0" class="uni-pagination-box">
-            <uni-pagination show-icon :page-size="page_size" :current="page_no" :total="rows_qty"
+            <uni-pagination :key="page_no + ':' + pagination_version" show-icon :page-size="page_size" :current="page_no" :total="rows_qty"
               @change="paginationChange" />
           </view>
 
@@ -90,24 +90,27 @@
   </view>
 </template>
 <script>
-  import utils from "@/common/utils";import yzp from "@/common/yzp_runtime/yzp-runtime";import config_button_detail_7097193256583168 from '@/pages/yzp/config_button-detail-7097193256583168.vue';export default {props: {    parent_id: {        type: String    },    parent_page_sn: {        type: String    },    is_son_page: {        type: Boolean,        default: false    },    child_page_open_type: {        type: Number,        default: 1    },    parentReadOnlyCondition: {        type: Boolean,        default: false    }},components: {config_button_detail_7097193256583168},
+  import { createListPageMixin } from '@/common/yzp_runtime/listPageRuntime';
+  import utils from "@/common/utils";import yzp from "@/common/yzp_runtime/yzp-runtime";import config_button_detail_7097193256583168 from '@/pages/yzp/config_button-detail-7097193256583168.vue';export default {
+  mixins: [createListPageMixin({
+    url: "/admin/auto/config_button/7097193256583168/page",
+    pageSize: 15,
+    request(options) { return yzp.request(options); },
+    onParentChanged() { this.closeChildDetailPopup(); },
+    onLoaded() { if (this.isShowCount) uni.$emit('updateMenuCount'); },
+    showNetworkError: true
+  })],
+  props: {    parent_id: {        type: String    },    parent_page_sn: {        type: String    },    is_son_page: {        type: Boolean,        default: false    },    child_page_open_type: {        type: Number,        default: 1    },    parentReadOnlyCondition: {        type: Boolean,        default: false    }},components: {config_button_detail_7097193256583168},
   data() {
     return {
       page_sn: '7097193256583168',page_is_new:  true,page_is_update:  true,page_is_edit:  true,permissionVersion: 0,page_is_filter: true,childDetailPopupVisible: false,childDetailPopupId: '',childDetailPopupKey: 0,
 
 
-      load_more_status: 'more',
       isShowCount: false,
-      list: [],
       //menu_id: '',
-      page_no: 1,
-      page_size: 15,
-      pages_qty: 0,
-      rows_qty: 0,
       filters: {},
       clicked_id: '',
       orderBy: {},
-      statistics: {},
       yzManager: uni.getStorageSync("userInfo")
     }
   },
@@ -117,13 +120,7 @@
 			return true;
 		}
 		return false;
-	},
-    loadMoreText() {
-      return {
-        contentnomore: "共" + this.rows_qty + "条数据，当前" + this.page_no + "/" + this.pages_qty + "页，已全部加载",
-        contentdown: "共" + this.rows_qty + "条数据，当前" + this.page_no + "/" + this.pages_qty + "页，点击显示更多"
-      }
-    }
+	}
   },
   //作为子表时，onload不执行，所以放在这
   mounted: function (e) {
@@ -144,9 +141,6 @@
   onReachBottom() {
     //this.loadNextPage();
   },
-  onPullDownRefresh: function () {
-    this.refreshData();
-  },
   methods: {
     openChildDetailPopup(id) {  this.childDetailPopupId = id || '';  this.childDetailPopupKey = this.childDetailPopupKey + 1;  this.childDetailPopupVisible = true;  this.$nextTick(() => {    this.$refs.child_detail_popup.open('center');  });},closeChildDetailPopup() {  this.childDetailPopupVisible = false;  this.childDetailPopupId = '';  if (this.$refs.child_detail_popup) {    this.$refs.child_detail_popup.close();  }},onChildDetailPopupChange(e) {  if (!e.show) {    this.childDetailPopupVisible = false;    this.childDetailPopupId = '';  }},handleChildDetailChange(change) {  this.handleDetailChange(change);},
 
@@ -161,26 +155,9 @@
       var that = this;
 
     },
-    loadNextPage: function () {
-      if (!this.$deviceInfo.is_pc) {
-        if (this.load_more_status != 'no-more') {
-          this.page_no = this.page_no + 1;
-          this.getList();
-        }
-      }
-    },
-    paginationChange: function (e) {
-      this.page_no = e.current;
-      this.getList();
-    },
     filterList() {
       this.refreshData();
       this.closeFilterPopup();
-    },
-    refreshData() {
-      this.page_no = 1;
-      this.list = [];
-      this.getList();
     },
     handleDetailChange(change) {
       var action = typeof change === 'string' ? change : (change && change.action);
@@ -189,24 +166,6 @@
         return;
       }
       this.refreshData();
-    },
-    applyUpdatedEntityFromDetail(change) {
-      // 仅修改保存可精准替换当前列表行；新增和其它动作保持刷新列表。
-      if (!change || typeof change === 'string' || change.action != 'save' || change.method != 'update') {
-        return false;
-      }
-      var entity = change.entity;
-      if (!entity || !entity.id) {
-        return false;
-      }
-      var index = this.list.findIndex(function (item) {
-        return item && item.id == entity.id;
-      });
-      if (index < 0) {
-        return false;
-      }
-      this.list.splice(index, 1, yzp.mergeListRowAfterSave(this.list[index], entity));
-      return true;
     },
     selectThis(item){
 	    this.$emit('onPopSelect', item);
@@ -234,60 +193,6 @@ if (id === '' && !this.page_is_new) {    return;}if (id !== '' && !this.page_is_
           }
         }
       })
-    },
-    getList(e) {
-      var that = this;
-
-      if (this.is_son_page && utils.isBlank(this.parent_id)) {
-        return;
-      }
-
-
-      that.load_more_status = 'loading';
-      yzp.request({
-        url: '/admin/auto/config_button/7097193256583168/page',
-        data: {
-          orderBy: this.orderBy,
-          pageNo: this.page_no,
-          pageSize: this.page_size,
-          filters: this.filters,
-          parentId: this.parent_id,
-
-        },
-        sendSessionId: true,
-        method: 'POST',
-        success: function (res) {
-          if (res.code == 200) {
-            var newList = res.data.records;
-            that.statistics = res.map.statistics;
-            if (that.$deviceInfo.is_pc) {
-              that.list = newList;
-
-            } else {
-              that.list = that.list.concat(newList);
-            }
-            that.pages_qty = res.data.pages;
-            that.rows_qty = res.data.total;
-            //that.dialogClose();
-            if (that.isShowCount) {
-                uni.$emit("updateMenuCount")
-            }
-          } else {
-            uni.showModal({
-              showCancel: false,
-              content: res.msg
-            })
-          }
-        },
-        complete() {
-          if (that.pages_qty == 0 || that.page_no == that.pages_qty) {
-            that.load_more_status = 'no-more';
-          } else {
-            that.load_more_status = 'more';
-          }
-          uni.stopPullDownRefresh();
-        }
-      });
     },
     openFilterPopup(type) {
       this.$refs['filter_popup'].open(type);

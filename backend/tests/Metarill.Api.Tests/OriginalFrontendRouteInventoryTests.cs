@@ -155,7 +155,7 @@ public sealed class OriginalFrontendRouteInventoryTests(ITestOutputHelper output
     public async Task Original_list_payloads_match_actual_page_request_contract_and_program_routes()
     {
         var inventory=await Inventory(Root(),"original-list-requests.mjs");Assert.Empty(inventory.Errors);Assert.Equal(22,inventory.ScannedFiles);
-        Assert.Equal(20,inventory.StandardFiles);Assert.Equal(16,inventory.LegacyFiles);Assert.Equal(4,inventory.MixinFiles);
+        Assert.Equal(20,inventory.StandardFiles);Assert.Equal(0,inventory.LegacyFiles);Assert.Equal(20,inventory.MixinFiles);
         Assert.Equal(3,inventory.Unresolved.Length);Assert.All(inventory.Unresolved,item=>{Assert.EndsWith("config_menu-list-2200000000000099000.vue",item.File);Assert.Contains("菜单工作台",item.Reason);});
         var directory=Path.Combine(Path.GetTempPath(),"metarill-original-list-body-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);var settings=Path.Combine(directory,"settings.json");var previous=Environment.GetEnvironmentVariable("METARILL_SETTINGS");
         var database=new{ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Password=unused;Connection Timeout=1"};

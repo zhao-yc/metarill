@@ -7,7 +7,7 @@ const source = await readFile(runtimePath, 'utf8')
 const { createListPageMixin } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 
 /** 用可控回调保留已经取消的请求，主动模拟网络的迟到响应。 */
-function fixture({ pc = false, parent, child = false, pageSize = 2, behavior, onParentChanged, mixin: existingMixin } = {}) {
+function fixture({ pc = false, parent, child = false, pageSize = 2, behavior, onParentChanged, showNetworkError, mixin: existingMixin } = {}) {
 	const calls = []
 	const effects = { dialogs: [], events: [], pulls: 0, loaded: [] }
 	globalThis.uni = {
@@ -25,7 +25,7 @@ function fixture({ pc = false, parent, child = false, pageSize = 2, behavior, on
 		calls.push({ options, task })
 		return task
 	}
-	const mixin = existingMixin || createListPageMixin({ url: '/列表接口', pageSize, request, onParentChanged,
+	const mixin = existingMixin || createListPageMixin({ url: '/列表接口', pageSize, request, onParentChanged, showNetworkError,
 		onLoaded(res) { effects.loaded.push({ instance: this, res }); if (this.isShowCount) uni.$emit('updateMenuCount') } })
 	const page = Object.assign(mixin.data(), { filters: {}, orderBy: {}, parent_id: parent,
 		is_son_page: child, isShowCount: true, $deviceInfo: { is_pc: pc } })
@@ -87,6 +87,23 @@ test('旧业务失败与网络失败不污染新请求，也不弹出过期错�
 	assert.deepEqual(f.effects.dialogs, [])
 	f.succeed(1, [{ id: '最新' }])
 	assert.equal(f.page.list[0].id, '最新')
+})
+
+test('平台原网络提示仅对当前查询显示，失败可重试同一页', () => {
+	const f = fixture({ pc: true, showNetworkError: true })
+	f.page.getList()
+	f.succeed(0, [{ id: '第一页' }])
+	f.page.paginationChange({ current: 2 })
+	f.page.paginationChange({ current: 3 })
+	f.fail(1, 'request:fail timeout')
+	assert.deepEqual(f.effects.dialogs, [])
+	f.fail(2, 'request:fail timeout')
+	assert.deepEqual(f.effects.dialogs, ['请求超时，请稍后重试'])
+	assert.equal(f.page.page_no, 1)
+	f.page.retryListRequest()
+	assert.equal(f.calls[3].options.data.pageNo, 3)
+	f.fail(3, 'request:fail network')
+	assert.deepEqual(f.effects.dialogs, ['请求超时，请稍后重试', '网络请求失败，请稍后重试'])
 })
 
 test('连续追加共用在途请求，成功才推进页码且每页只追加一次', () => {
