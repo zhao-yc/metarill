@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as relationRuntime from '../common/yzp_runtime/relationReadValues.js';
-import { createPageWriteFilter } from '../common/yzp_runtime/pageWritePayload.js';
+import { createListPageMixin } from '../common/yzp_runtime/listPageRuntime.js';
+import { captureOriginalDetailContext, createPageWriteFilter } from '../common/yzp_runtime/pageWritePayload.js';
 import { createRuntimeBatchBridge } from '../common/runtimeBatchBridge.js';
 import { getOriginalGenerationId } from '../common/generationAssistantBridge.js';
 const CACHE = 'metarill-runtime-batch-pending-v1';
@@ -116,18 +117,20 @@ test('真实原页面方法保留一次确认、旧POST、parentId和原customBu
  vm.runInNewContext(platform.replace(/^import[^\n]*\n/gm, '').replace('export default yzp;', ''), context);
  const source = await readFile(new URL('../pages/yzp/yz_project-list-6186303424888832.vue', import.meta.url), 'utf8');
  const method = source.match(/customerButtonHandler2069009429197623296\(\) \{[\s\S]*?\},(?=\s*\/\/)/)[0].slice(0, -1);
- vm.runInNewContext('globalThis.button={' + method + '}', context); context.button.customerButtonHandler2069009429197623296();
+ vm.runInNewContext('globalThis.button={' + method + '}', context);
+ Object.assign(context.button, createListPageMixin({}).methods);
+ context.button.customerButtonHandler2069009429197623296();
  assert.equal(f.requests.length, 0); assert.match(f.dialogs[0].content, /同步当前设备全部项目/); f.dialogs[0].success({ confirm: false }); assert.equal(f.requests.length, 0); f.dialogs[0].success({ confirm: true });
  assert.equal(f.requests[0].options.url, url); f.reply(response([item('queued')])); await turn(); assert.equal(f.callbacks.length, 0); await f.tick(); f.reply(response([item('applied')])); await turn(); assert.equal(f.callbacks[0].code, 200);
  // 冻结已接入共享分页的项目列表，继续单独执行原批量同步按钮。
  assert.equal(source.split('项目主题色').length, 3);
- assert.equal(hash(source), 'a653f96a081513429e3934d27785cd0af51782c02dbee0a201f5c4c9870b6f43');
+ assert.equal(hash(source), 'd2caac3ca34a60a84b6d82e4143844eec6ffbe76cca403406b04390494b9c023');
 });
 
 test('原项目详情按钮仍确认一次并走中央路由，仅提交高位项目行ID，实际应用后沿旧字符串回调', async () => {
  const f = fixture();
  const platform = await readFile(new URL('../common/yzp.js', import.meta.url), 'utf8');
- const yzp = { request: f.raw, customButtonHandler: (result, that) => {
+ const yzp = { request: f.raw, captureOriginalDetailContext: page => captureOriginalDetailContext(page, () => f.storage.loginStateId), customButtonHandler: (result, that) => {
   f.callbacks.push(result);
   if (result.code === 200 && result.data && typeof result.data === 'object') that.entity = result.data;
  } };

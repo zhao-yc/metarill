@@ -239,19 +239,23 @@ export default {
     customerButtonHandler2122980145554919424: function() {
       if (!this.customerButtonShow2122980145554919424) return;
       var that = this;
+      const current = yzp.captureOriginalDetailContext(that);
+      if (!current()) return;
       yzp.request({
         url: '/admin/sys/config_button/execute',
         data: {buttonId:'2122980145554919424',entityId:that.id,entity:{configFirstMenuId:that.entity.configFirstMenuId || null}},
         sendSessionId: true,
         method: 'POST',
-        success: function(res) { yzp.customButtonHandler(res, that, false, 'detail'); }
+        isCurrent: current,
+        success: function(res) { if (!current()) return;  yzp.customButtonHandler(res, that, false, 'detail', current); }
       });
     },
     showCustomerButtons: function() {
       if (!this.hasVisibleCustomerButtons) return;
       var that = this;
+      const current = yzp.captureOriginalDetailContext(that);
       uni.showActionSheet({itemList:['创建菜单'],success: function(res) {
-        if (res.tapIndex === 0) that.customerButtonHandler2122980145554919424();
+        if (current() && res.tapIndex === 0) that.customerButtonHandler2122980145554919424();
       }});
     },
     /* 刷新权限快照后递增版本，触发按钮显示重新计算。 */

@@ -147,7 +147,7 @@
   methods: {
     openChildDetailPopup(id) {  this.childDetailPopupId = id || '';  this.childDetailPopupKey = this.childDetailPopupKey + 1;  this.childDetailPopupVisible = true;  this.$nextTick(() => {    this.$refs.child_detail_popup.open('center');  });},closeChildDetailPopup() {  this.childDetailPopupVisible = false;  this.childDetailPopupId = '';  if (this.$refs.child_detail_popup) {    this.$refs.child_detail_popup.close();  }},onChildDetailPopupChange(e) {  if (!e.show) {    this.childDetailPopupVisible = false;    this.childDetailPopupId = '';  }},handleChildDetailChange(change) {  this.handleDetailChange(change);},
 
-    customerButtonHandler2069009429197623296() {var that = this;uni.showModal({content: "您确定要同步当前设备全部项目运行时吗？",success(modal) {if (modal.confirm) {yzp.request({url: "/admin/custom/index/sync_runtime_all_projects?parentId="+that.parent_id,	sendSessionId: true,   method: "POST",	success: function(res) {       yzp.customButtonHandler(res, that, false, 'list');	}});}}})},
+    customerButtonHandler2069009429197623296() {var that = this; const current = that.captureListActionContext(); let confirmed = false; uni.showModal({content: "您确定要同步当前设备全部项目运行时吗？",success(modal) {if (modal.confirm && current() && !confirmed) { confirmed = true; yzp.request({url: "/admin/custom/index/sync_runtime_all_projects?parentId="+that.parent_id,	sendSessionId: true,   method: "POST",	isCurrent: current, success: function(res) { if (!current()) return;        yzp.customButtonHandler(res, that, false, 'list', current);	}});}}})},
 
     // 刷新权限快照后递增版本，触发按钮显示重新计算。
     refreshCurrentPermissions: function() {

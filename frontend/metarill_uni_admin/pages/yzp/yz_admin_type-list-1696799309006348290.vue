@@ -137,13 +137,18 @@
     openChildDetailPopup(id) {  this.childDetailPopupId = id || '';  this.childDetailPopupKey = this.childDetailPopupKey + 1;  this.childDetailPopupVisible = true;  this.$nextTick(() => {    this.$refs.child_detail_popup.open('center');  });},closeChildDetailPopup() {  this.childDetailPopupVisible = false;  this.childDetailPopupId = '';  if (this.$refs.child_detail_popup) {    this.$refs.child_detail_popup.close();  }},onChildDetailPopupChange(e) {  if (!e.show) {    this.childDetailPopupVisible = false;    this.childDetailPopupId = '';  }},handleChildDetailChange(change) {  this.handleDetailChange(change);},
     customerButtonShow1696805746482847746: function(item) {this.permissionVersion;return yzp.isButtonVisible({buttonId:"1696805746482847746",visibleScheme:"Normal",visibleRuleJson:""}, item, this.readOnlyCondition);},customerButtonHandler1696805746482847746: function(item) {
 var that = this;
-this.clicked_id = item.id;uni.showModal({content: "您确定初始化账号吗？",success(modal) {if (modal.confirm) {yzp.request({
+const current = that.captureListActionContext();
+const entityId = item.id;
+let confirmed = false;
+this.clicked_id = entityId;uni.showModal({content: "您确定初始化账号吗？",success(modal) {if (modal.confirm && current() && !confirmed) { confirmed = true; yzp.request({
 url: "/admin/sys/config_button/execute",
-data: {buttonId: "1696805746482847746", entityId: item.id, visibleScheme: "Normal", visibleRuleJson: ""},
+data: {buttonId: "1696805746482847746", entityId: entityId, visibleScheme: "Normal", visibleRuleJson: ""},
 sendSessionId:true,
 method: "POST",
+isCurrent: current,
 success: function(res) {
-yzp.customButtonHandler(res, that, false, 'list');
+if (!current()) return;
+yzp.customButtonHandler(res, that, false, 'list', current, entityId);
 }
 })
 }}})},

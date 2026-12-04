@@ -133,24 +133,34 @@
     openChildDetailPopup(id) {  this.childDetailPopupId = id || '';  this.childDetailPopupKey = this.childDetailPopupKey + 1;  this.childDetailPopupVisible = true;  this.$nextTick(() => {    this.$refs.child_detail_popup.open('center');  });},closeChildDetailPopup() {  this.childDetailPopupVisible = false;  this.childDetailPopupId = '';  if (this.$refs.child_detail_popup) {    this.$refs.child_detail_popup.close();  }},onChildDetailPopupChange(e) {  if (!e.show) {    this.childDetailPopupVisible = false;    this.childDetailPopupId = '';  }},handleChildDetailChange(change) {  this.handleDetailChange(change);},
     customerButtonShow2034487360028282880: function(item) {this.permissionVersion;return yzp.isButtonVisible({buttonId:"2034487360028282880",visibleScheme:"Normal",visibleRuleJson:""}, item, this.readOnlyCondition);},customerButtonHandler2034487360028282880: function(item) {
 var that = this;
-this.clicked_id = item.id;uni.showModal({content: "继续后旧 Token 会立即失效，是否继续？",success(modal) {if (modal.confirm) {yzp.request({
+const current = that.captureListActionContext();
+const entityId = item.id;
+let confirmed = false;
+this.clicked_id = entityId;uni.showModal({content: "继续后旧 Token 会立即失效，是否继续？",success(modal) {if (modal.confirm && current() && !confirmed) { confirmed = true; yzp.request({
 url: "/admin/sys/config_button/execute",
-data: {buttonId: "2034487360028282880", entityId: item.id, visibleScheme: "Normal", visibleRuleJson: ""},
+data: {buttonId: "2034487360028282880", entityId: entityId, visibleScheme: "Normal", visibleRuleJson: ""},
 sendSessionId:true,
 method: "POST",
+isCurrent: current,
 success: function(res) {
-yzp.customButtonHandler(res, that, false, 'list');
+if (!current()) return;
+yzp.customButtonHandler(res, that, false, 'list', current, entityId);
 }
 })
 }}})},customerButtonShow2034487360028282881: function(item) {this.permissionVersion;return yzp.isButtonVisible({buttonId:"2034487360028282881",visibleScheme:"Normal",visibleRuleJson:""}, item, this.readOnlyCondition);},customerButtonHandler2034487360028282881: function(item) {
 var that = this;
-this.clicked_id = item.id;uni.showModal({content: "停用后当前设备的 MCP 连接会失效，是否继续？",success(modal) {if (modal.confirm) {yzp.request({
+const current = that.captureListActionContext();
+const entityId = item.id;
+let confirmed = false;
+this.clicked_id = entityId;uni.showModal({content: "停用后当前设备的 MCP 连接会失效，是否继续？",success(modal) {if (modal.confirm && current() && !confirmed) { confirmed = true; yzp.request({
 url: "/admin/sys/config_button/execute",
-data: {buttonId: "2034487360028282881", entityId: item.id, visibleScheme: "Normal", visibleRuleJson: ""},
+data: {buttonId: "2034487360028282881", entityId: entityId, visibleScheme: "Normal", visibleRuleJson: ""},
 sendSessionId:true,
 method: "POST",
+isCurrent: current,
 success: function(res) {
-yzp.customButtonHandler(res, that, false, 'list');
+if (!current()) return;
+yzp.customButtonHandler(res, that, false, 'list', current, entityId);
 }
 })
 }}})},

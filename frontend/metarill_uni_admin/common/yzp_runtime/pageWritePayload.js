@@ -175,7 +175,8 @@ export function submitOriginalDetailSave(page, { url, operation, successFunction
           // 普通编辑留待下次显式保存。先保存再执行及保存并关闭需要有效的新回执。
           state.resume = Boolean(successFunction || close);
         } else {
-          successFunction?.(result);
+          // 先保存再执行要使用本次保存确认的标识，新建时也读到真实 ID。
+          successFunction?.(result, captureOriginalDetailContext(page, getIdentity));
           if (!current()) return;
         }
         page.emitDetailChange('save', saved, operation);

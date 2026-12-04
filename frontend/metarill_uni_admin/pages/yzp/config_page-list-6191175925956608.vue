@@ -156,46 +156,66 @@
     openChildDetailPopup(id) {  this.childDetailPopupId = id || '';  this.childDetailPopupKey = this.childDetailPopupKey + 1;  this.childDetailPopupVisible = true;  this.$nextTick(() => {    this.$refs.child_detail_popup.open('center');  });},closeChildDetailPopup() {  this.childDetailPopupVisible = false;  this.childDetailPopupId = '';  if (this.$refs.child_detail_popup) {    this.$refs.child_detail_popup.close();  }},onChildDetailPopupChange(e) {  if (!e.show) {    this.childDetailPopupVisible = false;    this.childDetailPopupId = '';  }},handleChildDetailChange(change) {  this.handleDetailChange(change);},
     customerButtonShow1675705392114606082: function(item) {this.permissionVersion;return yzp.isButtonVisible({buttonId:"1675705392114606082",visibleScheme:"Normal",visibleRuleJson:""}, item, this.readOnlyCondition);},customerButtonHandler1675705392114606082: function(item) {
 var that = this;
-this.clicked_id = item.id;yzp.request({
+const current = that.captureListActionContext();
+const entityId = item.id;
+this.clicked_id = entityId;if (!current()) return;
+yzp.request({
 url: "/admin/sys/config_button/execute",
-data: {buttonId: "1675705392114606082", entityId: item.id, visibleScheme: "Normal", visibleRuleJson: ""},
+data: {buttonId: "1675705392114606082", entityId: entityId, visibleScheme: "Normal", visibleRuleJson: ""},
 sendSessionId:true,
 method: "POST",
+isCurrent: current,
 success: function(res) {
-if (res.code == 200) { that.notifyMenuMutation(); }yzp.customButtonHandler(res, that, false, 'list');
+if (!current()) return;
+if (res.code == 200) { that.notifyMenuMutation(); }yzp.customButtonHandler(res, that, false, 'list', current, entityId);
 }
 })
 },customerButtonShow1676949833760571394: function(item) {this.permissionVersion;return yzp.isButtonVisible({buttonId:"1676949833760571394",visibleScheme:"Normal",visibleRuleJson:""}, item, this.readOnlyCondition);},customerButtonHandler1676949833760571394: function(item) {
 var that = this;
-this.clicked_id = item.id;yzp.request({
+const current = that.captureListActionContext();
+const entityId = item.id;
+this.clicked_id = entityId;if (!current()) return;
+yzp.request({
 url: "/admin/sys/config_button/execute",
-data: {buttonId: "1676949833760571394", entityId: item.id, visibleScheme: "Normal", visibleRuleJson: ""},
+data: {buttonId: "1676949833760571394", entityId: entityId, visibleScheme: "Normal", visibleRuleJson: ""},
 sendSessionId:true,
 method: "POST",
+isCurrent: current,
 success: function(res) {
-if (res.code == 200) { that.notifyMenuMutation(); }yzp.customButtonHandler(res, that, false, 'list');
+if (!current()) return;
+if (res.code == 200) { that.notifyMenuMutation(); }yzp.customButtonHandler(res, that, false, 'list', current, entityId);
 }
 })
 },customerButtonShow1678020383436009473: function(item) {this.permissionVersion;return yzp.isButtonVisible({buttonId:"1678020383436009473",visibleScheme:"Normal",visibleRuleJson:""}, item, this.readOnlyCondition);},customerButtonHandler1678020383436009473: function(item) {
 var that = this;
-this.clicked_id = item.id;yzp.request({
+const current = that.captureListActionContext();
+const entityId = item.id;
+this.clicked_id = entityId;if (!current()) return;
+yzp.request({
 url: "/admin/sys/config_button/execute",
-data: {buttonId: "1678020383436009473", entityId: item.id, visibleScheme: "Normal", visibleRuleJson: ""},
+data: {buttonId: "1678020383436009473", entityId: entityId, visibleScheme: "Normal", visibleRuleJson: ""},
 sendSessionId:true,
 method: "POST",
+isCurrent: current,
 success: function(res) {
-if (res.code == 200) { that.notifyMenuMutation(); }yzp.customButtonHandler(res, that, false, 'list');
+if (!current()) return;
+if (res.code == 200) { that.notifyMenuMutation(); }yzp.customButtonHandler(res, that, false, 'list', current, entityId);
 }
 })
 },customerButtonShow2111122691124760576: function(item) {this.permissionVersion;return yzp.isButtonVisible({buttonId:"2111122691124760576",visibleScheme:"Normal",visibleRuleJson:""}, item, this.readOnlyCondition);},customerButtonHandler2111122691124760576: function(item) {
 var that = this;
-this.clicked_id = item.id;yzp.request({
+const current = that.captureListActionContext();
+const entityId = item.id;
+this.clicked_id = entityId;if (!current()) return;
+yzp.request({
 url: "/admin/sys/config_button/execute",
-data: {buttonId: "2111122691124760576", entityId: item.id, visibleScheme: "Normal", visibleRuleJson: ""},
+data: {buttonId: "2111122691124760576", entityId: entityId, visibleScheme: "Normal", visibleRuleJson: ""},
 sendSessionId:true,
 method: "POST",
+isCurrent: current,
 success: function(res) {
-if (res.code == 200) { that.notifyMenuMutation(); }yzp.customButtonHandler(res, that, false, 'list');
+if (!current()) return;
+if (res.code == 200) { that.notifyMenuMutation(); }yzp.customButtonHandler(res, that, false, 'list', current, entityId);
 }
 })
 },

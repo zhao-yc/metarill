@@ -80,3 +80,41 @@ test('生成包下载与结果提示沿用发起业务按钮时的列表范围',
  assert.equal(f.toasts.length,1)
  assert.deepEqual(f.dialogs,[])
 })
+
+test('业务按钮返回无查询路径时使用点击行的长标识，保留已带查询的路径',()=>{
+ const f=fixture(),page={id:'父记录'},rowId='9007199254740993'
+ const result=path=>({code:200,data:{type:'path',path}})
+ f.runtime.customButtonHandler(result('/pages/target'),page,false,'list',()=>true,rowId)
+ f.runtime.customButtonHandler(result('/pages/target?id=预设'),page,false,'list',()=>true,rowId)
+ assert.deepEqual(f.navigations,['/pages/target?id='+rowId,'/pages/target?id=预设'])
+})
+
+test('平台设备凭据弹窗和主动复制都校验原记录范围', async () => {
+ const copied=[],forwarded=[],dialogs=[]
+ const yzp={request(){},customButtonHandler:(...args)=>forwarded.push(args)}
+ const uni={showModal:options=>dialogs.push(options),setClipboardData:options=>copied.push(options.data)}
+ const adapter=await readFile(new URL('../common/yzp.js',import.meta.url),'utf8')
+ vm.runInNewContext(adapter.replace(/^import[^\n]*\n/gm,'').replace('export default yzp',''),{
+  uni,yzp,clearLoginStorageWithWorkspaceSelection(){}
+ })
+ const value='yzpmcp_'+'a'.repeat(32)
+ const response={code:200,data:value},page={},id='9007199254740993'
+ let active=true
+ const current=()=>active
+ yzp.customButtonHandler(response,page,false,'list',current,id)
+ assert.equal(forwarded[0][4],current)
+ assert.equal(forwarded[0][5],id)
+ assert.equal(dialogs.length,1)
+ dialogs[0].success({confirm:false})
+ assert.deepEqual(copied,[])
+ active=false
+ dialogs[0].success({confirm:true})
+ yzp.customButtonHandler(response,page,false,'list',current,id)
+ assert.deepEqual(copied,[])
+ assert.equal(dialogs.length,1)
+ assert.equal(forwarded.length,1)
+ active=true
+ yzp.customButtonHandler(response,page,false,'list',current,id)
+ dialogs[1].success({confirm:true})
+ assert.deepEqual(copied,[value])
+})

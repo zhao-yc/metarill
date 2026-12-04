@@ -18,13 +18,15 @@ test('方法装载只取原data与methods，保留局部方法闭包而不执行
   assert.equal(component.created, undefined); assert.ok(component.methodLines.route > 0)
 })
 
-test('自定义页面原操作仅提交长 ID 和所选目录，切换后台时清除旧目录', () => {
+test('自定义页面原操作仅提交长 ID 和所选目录，切换后台时清除旧目录', async () => {
+  const { captureOriginalDetailContext } = await loadOriginalDetailSave(path.join(root, 'frontend/metarill_uni_admin'))
   const file = path.join(root, 'frontend/metarill_uni_admin/pages/yzp/config_custom_page-detail-2062361618137833473.vue')
   const source = readFileSync(file, 'utf8').match(/<script>([\s\S]+?)<\/script>/)[1]
   const requests = [], replies = []
   const component = definition(source, parser, { yzp: {
     request: options => requests.push(options),
-    customButtonHandler: (...args) => replies.push(args)
+    customButtonHandler: (...args) => replies.push(args),
+    captureOriginalDetailContext: page => captureOriginalDetailContext(page, () => '会话')
   }}, file)
   const page = {...component.data(), ...component.methods, id: '9007199254740993'}
   page.saveEntity = () => assert.fail('快捷按钮应保持 NotSave')
@@ -42,7 +44,8 @@ test('自定义页面原操作仅提交长 ID 和所选目录，切换后台时�
     buttonId: '2122980145554919424', entityId: page.id, entity: {configFirstMenuId:'9007199254740995'}
   }))
   success({code: 200})
-  assert.deepEqual(replies[0].slice(2), [false, 'detail'])
+  assert.deepEqual(replies[0].slice(2, 4), [false, 'detail'])
+  assert.equal(replies[0][4](), true)
   page.yz_admin_typeSelectChange({id: '9007199254740994', name: '原后台'})
   assert.equal(page.entity.configFirstMenuName, '原一级目录')
   page.yz_admin_typeSelectChange({id: '9007199254740996', name: '新后台'})
@@ -131,4 +134,85 @@ test('跨表跨页、操作混淆和长ID数值化在路由核对前拒绝', () 
   for (const url of ['/admin/auto/other/42/update', '/admin/auto/example/43/update', '/admin/auto/example/42/add', '/admin/auto/example/42/update?parentId=9007199254740994', '/admin/auto/example/42/update?parentId=9007199254740995&projectId=8']) assert.throws(() => verifyRequest({ ...request, url }, file, 'update', '9007199254740995'))
   assert.throws(() => verifyRequest({ ...request, data: { id: 9007199254740993 } }, file, 'update', '9007199254740995'))
   assert.throws(() => verifyRequest({ ...request, method: 'GET' }, file, 'update', '9007199254740995'))
+})
+
+test('原后台账号初始化的确认、行标识和回执属于发起范围', async () => {
+  const frontend = path.join(root, 'frontend/metarill_uni_admin')
+  const { captureOriginalDetailContext } = await loadOriginalDetailSave(frontend)
+  const { createListPageMixin } = await import(new URL('../../frontend/metarill_uni_admin/common/yzp_runtime/listPageRuntime.js', import.meta.url))
+  const method = 'customerButtonHandler1696805746482847746'
+  const id = '9007199254740993', nextId = '9007199254740995'
+  for (const type of ['list', 'detail']) {
+    const file = path.join(frontend, 'pages/yzp', 'yz_admin_type-' + type + '-1696799309006348290.vue')
+    const requests = [], receipts = [], modals = []
+    const component = definition(readFileSync(file, 'utf8').match(/<script>([\s\S]+?)<\/script>/)[1], parser, {
+      uni: { getStorageSync: () => null, showModal: options => modals.push(options) },
+      yzp: { request: options => requests.push(options), customButtonHandler: (...args) => receipts.push(args),
+        captureOriginalDetailContext: page => captureOriginalDetailContext(page, () => '会话') }
+    }, file)
+    const page = { ...component.data(), ...createListPageMixin({}).methods, ...component.methods, id, entity: { id } }
+    const item = { id }
+    page[method](item)
+    page.parent_id = '新父级'
+    modals[0].success({ confirm: true })
+    assert.equal(requests.length, 0, type + ' 旧确认不能发起请求')
+
+    page[method](item)
+    item.id = nextId
+    modals[1].success({ confirm: true })
+    modals[1].success({ confirm: true })
+    assert.equal(requests.length, 1, type + ' 重复确认只发起一次')
+    assert.equal(requests[0].data.entityId, id)
+    assert.equal(requests[0].isCurrent(), true)
+    requests[0].success({ code: 200 })
+    assert.equal(receipts.length, 1)
+    assert.equal(receipts[0][4](), true)
+    if (type === 'list') assert.equal(receipts[0][5], id)
+    if (type === 'list') page.menu_id = '新菜单'; else page.id = nextId
+    assert.equal(requests[0].isCurrent(), false)
+    requests[0].success({ code: 500 })
+    assert.equal(receipts.length, 1, type + ' 迟到回执不得进入新页面')
+  }
+})
+
+test('原列详情的旧操作菜单失效，先保存再执行采用新记录标识', async () => {
+  const frontend = path.join(root, 'frontend/metarill_uni_admin')
+  const file = path.join(frontend, 'pages/yzp/config_column-detail-6217715532627968.vue')
+  const source = readFileSync(file, 'utf8').match(/<script>([\s\S]+?)<\/script>/)[1]
+  const { captureOriginalDetailContext, resetOriginalDetailRequests, submitOriginalDetailSave } = await loadOriginalDetailSave(frontend)
+  const requests = [], sheets = [], modals = [], receipts = []
+  const getIdentity = () => '当前会话'
+  const request = options => { requests.push(options); return {} }
+  const component = definition(source, parser, {
+    uni: { showModal: options => modals.push(options), showActionSheet: options => sheets.push(options) },
+    yzp: { request, captureOriginalDetailContext: page => captureOriginalDetailContext(page, getIdentity),
+      customButtonHandler: (...args) => receipts.push(args) }
+  }, file)
+  const page = { ...component.data(), ...component.methods, id: '', entity: { name: '样本' },
+    customerButtonShow2040725488384864258: true, refreshSonsData() {}, emitDetailChange() {},
+    saveEntity(successFunction) {
+      submitOriginalDetailSave(this, { operation: 'add', url: '/add', successFunction },
+        { request, filterPageWriteData: (_, __, data) => data, getIdentity, showMessage: assert.fail })
+    }
+  }
+  page.showCustomerButtons()
+  resetOriginalDetailRequests(page)
+  sheets[0].success({ tapIndex: 0 })
+  assert.equal(modals.length, 0)
+  page.showCustomerButtons()
+  sheets[1].success({ tapIndex: 0 })
+  assert.match(modals[0].content, /清空视图控件明细配置/)
+  modals[0].success({ confirm: true })
+  const id = '9007199254740993'
+  assert.equal(requests[0].url, '/add')
+  requests[0].success({ code: 200, data: { id, name: '样本' } })
+  requests[0].complete()
+  assert.equal(requests[1].url, '/admin/sys/config_button/execute')
+  assert.equal(requests[1].data.entityId, id)
+  assert.equal(requests[1].isCurrent(), true)
+  requests[1].success({ code: 200 })
+  assert.equal(receipts.length, 1)
+  resetOriginalDetailRequests(page)
+  requests[1].success({ code: 500 })
+  assert.equal(receipts.length, 1)
 })

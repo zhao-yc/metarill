@@ -463,7 +463,7 @@ var yzp = {
 		})
 	},
 	/** 回执和延后执行的界面动作都属于原发起页面。 */
-	customButtonHandler: function (res, that, isAutoCloseAfterAction, type, isCurrent = () => true) {
+	customButtonHandler: function (res, that, isAutoCloseAfterAction, type, isCurrent = () => true, recordId = that?.id) {
 		if (!isCurrent()) return;
 		if (res.code == 200) {
 			if (res.data && res.data.type === 'metarillGenerate') {
@@ -485,7 +485,8 @@ var yzp = {
 					})
 				} else {
 					uni.navigateTo({
-						url: res.data.path + "?id=" + that.id
+						// 行内按钮采用点击记录的标识，详情和其他入口沿用当前页面标识。
+						url: res.data.path + "?id=" + encodeURIComponent(recordId)
 					})
 				}
 			} else if (res.data && res.data.type && res.data.type == "url") {

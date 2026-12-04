@@ -3,6 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import {readFile} from 'node:fs/promises'
+import {createListPageMixin} from '../common/yzp_runtime/listPageRuntime.js'
+import {captureOriginalDetailContext} from '../common/yzp_runtime/pageWritePayload.js'
 import {createGenerationAssistantBridge,generationAssistantActions,getOriginalGenerationId} from '../common/generationAssistantBridge.js'
 
 const binding='11111111-1111-4111-8111-111111111111', id='22222222-2222-4222-8222-222222222222'
@@ -141,7 +143,8 @@ test('原首页、表列表和表详情按同一表投递，所有页面应用�
  const sources=['main/main.vue','yzp/config_table-list-6191083005411328.vue','yzp/config_table-detail-6191083005411328.vue']
  for(const [index,file] of sources.entries()) {
   const f=fixture()
-  const yzp={...f.yzp,customButtonHandler:()=>assert.fail('按表回执不能走通用下载或成功回调')}
+  const yzp={...f.yzp,captureOriginalDetailContext:page=>captureOriginalDetailContext(page,()=>f.storage.loginStateId),
+   customButtonHandler:()=>assert.fail('按表回执不能走通用下载或成功回调')}
   const context={yzp,uni:f.uni,clearLoginStorageWithWorkspaceSelection(){},getOriginalGenerationId,
    createGenerationAssistantBridge:options=>createGenerationAssistantBridge({...options,
     schedule:f.options.schedule,cancelSchedule:f.options.cancelSchedule,newRequestId:()=>id})}
@@ -152,7 +155,7 @@ test('原首页、表列表和表详情按同一表投递，所有页面应用�
   const handler=source.match(new RegExp(method+': (function *\\((?:item)?\\) \\{[\\s\\S]*?'+end+')'))
   assert.ok(handler,file)
   const exec=vm.runInNewContext('('+handler[1]+')',context)
-  exec.call({entity:{id:table},id:table},{id:table})
+  exec.call({...createListPageMixin({}).methods,entity:{id:table},id:table},{id:table})
   assert.equal(f.requests[0].url,'/admin/sys/generation-assistant/bindings')
   f.bindings();await turn()
   const submitted=f.requests.at(-1)
@@ -193,4 +196,62 @@ test('按表提交结果未知仍只回读，拒绝错表并显示部分失败',
   if(wrong) assert.match(f.errors.at(-1),/回执与当前表/)
   else assert.match(f.dialogs.at(-1).content,/已应用 1\/3 页.*页 ID：102/)
  }
+})
+
+test('原生成按钮离开记录后不显示助手选择或旧回执，已提交任务可回读',async()=>{
+ const url='/admin/custom/config_table/generate_all?id=9007199254740993'
+ const action='generate-table-pages', key='metarill-generation-pending-v1'
+ for(const posted of [false,true]) {
+  const f=fixture()
+  let active=true
+  f.uni.showActionSheet=()=>assert.fail('已切换记录时不显示原助手选择')
+  const pending=f.helper.start(action,{url,method:'POST',isCurrent:()=>active})
+  if (!posted) {
+   active=false
+   f.requests[0].success({code:200,data:[]})
+   await pending
+   assert.equal(f.requests.length,1)
+  } else {
+   f.bindings()
+   await turn()
+   assert.equal(f.requests.at(-1).method,'POST')
+   active=false
+   f.requests.at(-1).success({code:200,data:tableView('9007199254740993','applied',['applied'])})
+   await pending
+   assert.equal(f.storage[key].length,1)
+   f.helper.resume()
+   assert.equal(f.requests.at(-1).url,'/admin/sys/generation-assistant/table-requests/'+id)
+   assert.equal(f.requests.at(-1).method,'GET')
+  }
+  assert.deepEqual(f.dialogs,[])
+  assert.deepEqual(f.toasts,[])
+  assert.deepEqual(f.errors,[])
+ }
+})
+
+test('首页接管离开详情后仍在途的助手任务，旧轮询不能回执或释放新查询',async()=>{
+ const f=fixture(),table='9007199254740993'
+ const action='generate-table-pages',url='/admin/custom/config_table/generate_all?id='+table
+ let active=true
+ const pending=f.helper.start(action,{url,method:'POST',isCurrent:()=>active})
+ f.bindings()
+ await turn()
+ f.requests.at(-1).success({code:200,data:tableView(table,'queued',['not_started'])})
+ await pending
+ f.timers.shift()()
+ const oldPoll=f.requests.at(-1)
+ active=false
+ f.helper.resume()
+ const homePoll=f.requests.at(-1)
+ assert.notEqual(oldPoll,homePoll)
+ assert.equal(oldPoll.url,homePoll.url)
+ oldPoll.success({code:200,data:tableView(table,'applied',['applied'])})
+ await turn()
+ assert.equal(f.toasts.filter(item=>item.icon==='success').length,0)
+ f.helper.resume()
+ assert.equal(f.requests.at(-1),homePoll)
+ homePoll.success({code:200,data:tableView(table,'applied',['applied'])})
+ await turn()
+ assert.equal(f.toasts.filter(item=>item.icon==='success').length,1)
+ assert.equal(f.requests.filter(item=>item.method==='POST').length,1)
 })

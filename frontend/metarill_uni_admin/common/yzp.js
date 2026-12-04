@@ -56,9 +56,10 @@ yzp.request = function (options) {
 const defaultCustomButtonHandler = yzp.customButtonHandler;
 
 /** 平台设备 Token 仅在重置响应中返回一次，必须在通用按钮刷新后显示原始值。 */
-yzp.customButtonHandler = function (res, that, isAutoCloseAfterAction, type) {
-	const result = defaultCustomButtonHandler.call(this, res, that, isAutoCloseAfterAction, type);
-	if (res.code === 200 && typeof res.data === "string" && /^yzpmcp_[A-Za-z0-9_-]{32}$/.test(res.data)) {
+yzp.customButtonHandler = function (res, that, isAutoCloseAfterAction, type, isCurrent = () => true, recordId) {
+	if (!isCurrent()) return;
+	const result = defaultCustomButtonHandler.call(this, res, that, isAutoCloseAfterAction, type, isCurrent, recordId);
+	if (isCurrent() && res.code === 200 && typeof res.data === "string" && /^yzpmcp_[A-Za-z0-9_-]{32}$/.test(res.data)) {
 		// 原始凭据只保留在当前弹窗闭包中，不写入页面实体或浏览器持久存储。
 		uni.showModal({
 			title: "设备 Token（仅本次显示）",
@@ -67,7 +68,7 @@ yzp.customButtonHandler = function (res, that, isAutoCloseAfterAction, type) {
 			cancelText: "关闭",
 			success: function (modal) {
 				// 用户主动复制后，凭据可用于其选择的 MCP 客户端配置。
-				if (modal.confirm) {
+				if (modal.confirm && isCurrent()) {
 					uni.setClipboardData({ data: res.data });
 				}
 			}

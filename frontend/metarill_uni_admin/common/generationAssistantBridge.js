@@ -72,7 +72,7 @@ function validate(view, task) {
 }
 /** 每个页面实例保留自己的轮询；离开/切换身份立即阻断迟到提示，回到首页可恢复已登记UUID。 */
 export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent, schedule = setTimeout, cancelSchedule = clearTimeout, newRequestId = requestId }) {
- let stopped = false; const timers = new Set(); const watching = new Set()
+ let stopped = false; const timers = new Set(); const watching = new Map()
  const current = () => !stopped && isCurrent() && /^[1-9][0-9]*$/.test(projectId)
  const error = message => { if (current()) yzp.showErrorModal(message) }
  const modal = content => { if (current()) uni.showModal({ title: '本地生成助手', content, showCancel: false }) }
@@ -83,23 +83,31 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
    fail: () => reject(new Error('网络结果未知，原任务编号已保留；返回首页仅查询，不重发动作')) })
  })
  /** 状态查询只有固定UUID路径；预览和依赖提示不能复用普通生成成功处理器。 */
- async function watch(task, initial = null) {
-  if (watching.has(task.requestId) || !current()) return; watching.add(task.requestId); let notified = false; const deadline = Date.now() + 16 * 60 * 1000
+ async function watch(task, initial = null, inContext = current) {
+  if (!inContext() || watching.get(task.requestId)?.()) return
+  // 首页可以立即接管已离开的详情任务，迟到的旧轮询不能释放新的查询。
+  const owns = () => watching.get(task.requestId) === owns && inContext()
+  const release = () => { if (watching.get(task.requestId) === owns) watching.delete(task.requestId) }
+  watching.set(task.requestId, owns)
+  let notified = false; const deadline = Date.now() + 16 * 60 * 1000
   const poll = async view => {
-   if (!current()) { watching.delete(task.requestId); return }
+   if (!owns()) { release(); return }
    try {
     const table = task.action === tablePages
-    view = validate(view || await call('/admin/sys/generation-assistant/' + (table ? 'table-requests/' : 'requests/') + task.requestId),task)
-    if (table && view.status === 'empty') { remove(uni,task); watching.delete(task.requestId); modal('当前表没有配置页面。'); return }
-    if (view.status === 'applied') { remove(uni,task); watching.delete(task.requestId); uni.showToast({ title: titles[task.action] + '完成', icon: 'success' }); return }
+    const response = view || await call('/admin/sys/generation-assistant/' + (table ? 'table-requests/' : 'requests/') + task.requestId)
+    // 离开原页面后保留任务编号，回到首页仍可只读查询。
+    if (!owns()) { release(); return }
+    view = validate(response, task)
+    if (table && view.status === 'empty') { remove(uni,task); release(); modal('当前表没有配置页面。'); return }
+    if (view.status === 'applied') { remove(uni,task); release(); uni.showToast({ title: titles[task.action] + '完成', icon: 'success' }); return }
     if (table && ['preview_ready','dependencies_required'].includes(view.status) && task.mode === 'preview') {
-     remove(uni,task); watching.delete(task.requestId)
+     remove(uni,task); release()
      modal(view.pages.length + ' 页已返回预览。当前绑定为只预览，无法写入工程。任务：' + task.requestId)
      return
     }
     if (table && ['failed','expired','rolled_back','manual_recovery','dependencies_required'].includes(view.status)) {
      if (view.status !== 'manual_recovery') remove(uni,task)
-     watching.delete(task.requestId)
+     release()
      const count = view.pages.filter(page => page.applied).length
      const remaining = view.pages.find(page => !page.applied && page.status !== 'not_started')
      const reason = {failed:'页面准备失败',expired:'任务已过期',rolled_back:'当前页的修改已恢复',manual_recovery:'当前页结果待核查',dependencies_required:'请先处理预览要求的依赖'}[view.status]
@@ -107,18 +115,24 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
       (remaining ? '，页 ID：' + remaining.configPageId : '') + '。任务：' + task.requestId)
      return
     }
-    if (['failed','expired','rolled_back'].includes(view.status)) { remove(uni,task); watching.delete(task.requestId); modal((view.status === 'rolled_back' ? '应用失败，本次修改已恢复' : view.status === 'expired' ? '任务已过期，未收到应用完成回执' : '本机准备失败，未应用') + '。任务：' + task.requestId); return }
-    if (view.status === 'manual_recovery') { watching.delete(task.requestId); modal('应用结果未知或需人工核对，现场已保留，不会自动重跑。任务：' + task.requestId); return }
-    if (['preview_ready','dependencies_required'].includes(view.status) && task.mode === 'preview') { remove(uni,task); watching.delete(task.requestId); modal('预览已返回；当前绑定为只预览，无法写入工程。请在本机一次性明确授权后使用允许写入的绑定。任务：' + task.requestId); return }
+    if (['failed','expired','rolled_back'].includes(view.status)) { remove(uni,task); release(); modal((view.status === 'rolled_back' ? '应用失败，本次修改已恢复' : view.status === 'expired' ? '任务已过期，未收到应用完成回执' : '本机准备失败，未应用') + '。任务：' + task.requestId); return }
+    if (view.status === 'manual_recovery') { release(); modal('应用结果未知或需人工核对，现场已保留，不会自动重跑。任务：' + task.requestId); return }
+    if (['preview_ready','dependencies_required'].includes(view.status) && task.mode === 'preview') { remove(uni,task); release(); modal('预览已返回；当前绑定为只预览，无法写入工程。请在本机一次性明确授权后使用允许写入的绑定。任务：' + task.requestId); return }
     if (view.status === 'dependencies_required' && !notified) { notified = true; const required = view.preview?.requiredActions; modal('当前预览还需要分别确认：' + (Array.isArray(required) ? required.map(action => titles[action] || action).join('、') : '相关原按钮动作') + '。请按原按钮补做；助手仅合并同一快照下已确认且本机允许的动作，本任务继续查询回执。') }
-    if (Date.now() >= deadline) { watching.delete(task.requestId); modal('尚未收到最终应用回执，任务编号已保留。返回首页可继续查询：' + task.requestId); return }
+    if (Date.now() >= deadline) { release(); modal('尚未收到最终应用回执，任务编号已保留。返回首页可继续查询：' + task.requestId); return }
     const timer = schedule(() => { timers.delete(timer); poll(null) },1000); timers.add(timer)
-   } catch (failure) { watching.delete(task.requestId); error(failure.message + '；任务：' + task.requestId) }
+   } catch (failure) {
+    const active = owns()
+    release()
+    if (active) error(failure.message + '；任务：' + task.requestId)
+   }
   }
   await poll(initial)
  }
  /** 保留原按钮确认后才调用，选择绑定只在多设备时出现，不增加每次命令行步骤。 */
  async function start(action, original = null) {
+  const inContext = () => current() && (typeof original?.isCurrent !== 'function' || original.isCurrent());
+  if (!inContext()) return;
   try {
    const scoped = action === singlePage || action === tablePages
    if (!knownAction(action) || (!scoped && original)) throw new Error('生成动作无效')
@@ -131,11 +145,12 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
      { data: { buttonId: original.data.buttonId, entityId: selectedId } } : {})
    } : null
    const bindings = await call('/admin/sys/generation-assistant/bindings')
+   if (!inContext()) return
    if (!Array.isArray(bindings) || bindings.length > 1000 || bindings.some(item => !uuid.test(item.bindingId || '') || item.projectId !== projectId || !['preview','apply'].includes(item.mode) || !Array.isArray(item.allowedActions) || item.allowedActions.some(action => !knownAction(action) || action === tablePages))) throw new Error('当前项目助手绑定响应无效')
    if (!bindings.length) throw new Error('当前项目尚无有效本机助手绑定。请先完成一次设备授权和本机目录/允许动作绑定，并启动助手；日常操作仍使用这里的原按钮')
    let binding = bindings[0]
    if (bindings.length > 1) { const index = await new Promise(resolve => uni.showActionSheet({ itemList: bindings.map(item => item.rootNamespace + ' · ' + item.bindingId.slice(0,8) + (item.mode === 'preview' ? '（只预览）' : '（允许写入）')), success: value => resolve(value.tapIndex), fail: () => resolve(-1) })); if (!Number.isInteger(index) || !bindings[index]) return; binding = bindings[index] }
-   if (!current() || (typeof original?.isCurrent === 'function' && original.isCurrent() === false)) return
+   if (!inContext()) return
    const task = { requestId: newRequestId(), bindingId: binding.bindingId, projectId, action,
     mode: binding.mode === 'apply' && binding.allowedActions.includes(action === tablePages ? singlePage : action) ? 'apply' : 'preview',
     ...(scoped ? action === tablePages ? { configTableId: selectedId } : { configPageId: selectedId } : {}) }
@@ -143,10 +158,16 @@ export function createGenerationAssistantBridge({ yzp, uni, projectId, isCurrent
    save(uni,task)
    let view
    try { view = await call(scopedPost ? scopedPost.url : generationAssistantActions[action],{ 'X-Yzp-Agent-Request-Id':task.requestId,'X-Yzp-Agent-Confirm':'true','X-Metarill-Assistant-Binding':task.bindingId },scopedPost) }
-   catch (failure) { error(failure.message + '；只查询原任务：' + task.requestId); watch(task); return }
-   if(current() && view?.status === 'queued') uni.showToast({title:'已排队，等待本机助手',icon:'none'})
-   await watch(task,view)
-  } catch (failure) { error(failure.message) }
+   catch (failure) {
+    if (inContext()) {
+     error(failure.message + '；只查询原任务：' + task.requestId)
+     watch(task, null, inContext)
+    }
+    return
+   }
+   if (inContext() && view?.status === 'queued') uni.showToast({title:'已排队，等待本机助手',icon:'none'})
+   await watch(task, view, inContext)
+  } catch (failure) { if (inContext()) error(failure.message) }
  }
  return { start, resume: (include = () => true) => { for (const task of pending(uni).filter(item => item.projectId === projectId && include(item))) watch(task) }, stop: () => { stopped=true; for (const timer of timers) cancelSchedule(timer); timers.clear(); watching.clear() } }
 }

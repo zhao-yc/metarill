@@ -44,6 +44,12 @@ try {
   assert.equal(buttonReceipts.length, 1)
   assert.equal(buttonReceipts[0][4](), true)
 
+  page.state.customerButtonHandlerrow({ id: rowId })
+  confirm()
+  const direct = requests('/admin/sys/config_button/execute').at(-1)
+  page.respond(direct, { type: 'path', path: '/pages/custom/current' })
+  assert.equal(buttonReceipts.at(-1)[5], rowId, '原生成行内回执用点击行标识补齐路径')
+
   const item = { id: rowId }
   page.state.customerButtonHandlerrow(item)
   assert.equal(page.dialogs.at(-1).content, '确认这条记录？')
@@ -54,16 +60,16 @@ try {
   await switchParent(parentA)
   assert.equal(row.options.isCurrent(), false)
   page.respond(row, { type: 'path', path: '/pages/custom/old' })
-  assert.equal(buttonReceipts.length, 1, '旧行按钮回执不能触发刷新或跳转')
+  assert.equal(buttonReceipts.length, 2, '旧行按钮回执不能触发刷新或跳转')
 
   page.state.customerButtonHandlerrow({ id: rowId })
   page.storage.sysParams = { yzProjectId: '101' }
   confirm()
-  assert.equal(requests('/admin/sys/config_button/execute').length, 1, '项目存储已变化时直接废弃旧确认')
+  assert.equal(requests('/admin/sys/config_button/execute').length, 2, '项目存储已变化时直接废弃旧确认')
 
   page.state.customerButtonHandlerrow({ id: otherId })
   close()
-  assert.equal(requests('/admin/sys/config_button/execute').length, 1)
+  assert.equal(requests('/admin/sys/config_button/execute').length, 2)
 
   page.state.customerButtonHandlerpage()
   confirm()
