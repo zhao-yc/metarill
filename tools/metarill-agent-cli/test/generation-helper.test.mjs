@@ -238,7 +238,11 @@ test('真实CLI设备一次关联保持原v1绑定且目标源码逐字不变',{
  const f=await fixture(t);const before=await fingerprint(join(f.root,'target'));const result=await f.bind([...deviceApply,'--device-id','11']);assert.equal(result.code,0,result.stderr);assert.equal(result.data.deviceAssociation.applied,false);assert.equal(result.data.deviceAssociation.matchesCurrentConfiguration,true);
  const profile=(await f.store.read()).profiles.helper.generationAssistant;assert.equal(profile.version,1);assert.ok(!Object.hasOwn(profile,'deviceId'));const intent=JSON.parse(await readFile(join(f.root,'work/device-binding.json'),'utf8'));assert.equal(intent.status,'bound');assert.equal(intent.localBindingSha256,profile.localBindingSha256);
  assert.equal(await fingerprint(join(f.root,'target')),before);const status=await f.run(['helper','device-status','--device-id','11']);assert.equal(status.code,0,status.stderr);assert.equal(status.data.association.bindingId,profile.bindingId);assert.equal(status.data.applied,false);
- const capabilities=JSON.parse(await processRun(dotnet,[join(f.root,'cli/Metarill.Cli.dll'),'update','capabilities']));assert.equal(capabilities.runtimePartsProtocol,2);assert.deepEqual(capabilities.requestSchemaVersions,[1,2]);
+ const capabilities=JSON.parse(await processRun(dotnet,[join(f.root,'cli/Metarill.Cli.dll'),'update','capabilities']));
+ // 单页生成已发布 v3 更新协议，设备关联仍使用上方核对的 v1 绑定结构。
+ assert.equal(capabilities.runtimePartsProtocol,2);
+ assert.deepEqual(capabilities.requestSchemaVersions,[1,2,3]);
+ assert.deepEqual(capabilities.planSchemaVersions,[1,2,3]);
  const bodies=f.state.requests.filter(item=>item.path.endsWith('/bind-device')).map(item=>item.body);assert.equal(bodies.length,1);for(const body of bodies)assert.ok(Object.values(body).every(value=>value!==f.root&&value!==join(f.root,'target')));
 });
 test('真实CLI设备请求未知后固定原快照，配置改变不自动登记新范围',{timeout:180000},async t=>{
