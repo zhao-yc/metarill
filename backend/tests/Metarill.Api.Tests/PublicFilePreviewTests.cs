@@ -1,0 +1,75 @@
+using System.Net;
+using System.Net.Http.Headers;
+using Metarill.Api.Controllers;
+using Metarill.Runtime.Files;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Xunit;
+
+namespace Metarill.Api.Tests;
+
+public sealed class PublicFilePreviewTests
+{
+    private static readonly byte[] Content = "文件预览测试"u8.ToArray();
+    private const string Url = "/api/admin/sys/file-library/public-content/17?projectId=19";
+
+    /// <summary>执行原公开内容动作和实际 MVC 文件结果，核对浏览器预览、原文件名及字节范围。</summary>
+    [Theory]
+    [InlineData("application/pdf", true)]
+    [InlineData("image/bmp", true)]
+    [InlineData("text/plain", true)]
+    [InlineData("audio/mpeg", true)]
+    [InlineData("video/mp4", true)]
+    [InlineData("application/zip", false)]
+    [InlineData("text/html", false)]
+    [InlineData("image/svg+xml", false)]
+    public async Task Public_file_preview_preserves_inline_media_and_the_download_boundary(string contentType, bool inline)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddControllers().AddApplicationPart(typeof(FileLibraryController).Assembly);
+        builder.Services.AddSingleton<IFileLibraryResolver>(new PublicObject(contentType));
+        await using var app = builder.Build();
+        app.MapControllers();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+        {
+            using var request = new HttpRequestMessage(method, Url);
+            using var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(contentType, response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(inline ? "inline" : "attachment", response.Content.Headers.ContentDisposition?.DispositionType);
+            Assert.Equal("原附件名称", response.Content.Headers.ContentDisposition?.FileNameStar);
+            Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Equal(Content.Length, response.Content.Headers.ContentLength);
+            Assert.Equal(method == HttpMethod.Head ? [] : Content, await response.Content.ReadAsByteArrayAsync());
+        }
+
+        using var range = new HttpRequestMessage(HttpMethod.Get, Url);
+        range.Headers.Range = new RangeHeaderValue(1, 3);
+        using var partial = await client.SendAsync(range);
+        Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
+        Assert.Equal(new ContentRangeHeaderValue(1, 3, Content.Length), partial.Content.Headers.ContentRange);
+        Assert.Equal(inline ? "inline" : "attachment", partial.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Equal(Content[1..4], await partial.Content.ReadAsByteArrayAsync());
+    }
+
+    /// <summary>仅替代存储读取，公开动作仍须把实际文件和项目交给解析器。</summary>
+    private sealed class PublicObject(string contentType) : IFileLibraryResolver
+    {
+        public FileLibraryService RequireCurrent() => throw new InvalidOperationException("公开预览不能依赖登录项目。");
+
+        public Task<FileContentHandle> OpenPublicAsync(long id, string? projectId, CancellationToken token)
+        {
+            Assert.Equal(17, id);
+            Assert.Equal("19", projectId);
+            return Task.FromResult(new FileContentHandle(new MemoryStream(Content), contentType, "原附件名称", Content.Length, ""));
+        }
+    }
+}

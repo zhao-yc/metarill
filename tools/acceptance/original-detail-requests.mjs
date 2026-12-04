@@ -75,7 +75,7 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
   instance.emitDetailChange = (...args) => saved.push(args)
   instance.closeDetail = () => closed.push(true)
   instance.refreshSonsData = () => {}
-  instance.$nextTick = callback => callback()
+  instance.$nextTick = callback => callback?.()
   if (scenario === 'save-draft') {
     instance.is_props = true
     instance.entity.name = '提交值'
@@ -93,6 +93,7 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
     }
     context.yzp.resetOriginalDetailRequests = runtime.resetOriginalDetailRequests
     context.yzp.captureOriginalDetailContext = page => runtime.captureOriginalDetailContext(page, dependencies.getIdentity)
+    context.yzp.validateOriginalDetail = (page, onValid, onError) => runtime.validateOriginalDetail(page, onValid, onError, dependencies.getIdentity)
     context.yzp.requestOriginalDetail = (page, options) => runtime.requestOriginalDetail(page, options, dependencies)
     context.yzp.confirmOriginalDetailAction = (page, options) => runtime.confirmOriginalDetailAction(page, options, dependencies)
     context.yzp.saveOriginalDetail = (page, options) => runtime.submitOriginalDetailSave(page, options, dependencies)
@@ -111,6 +112,8 @@ async function execute(script, parser, utils, file, action, parent, blocked = fa
     return { requests }
   }
   if (scenario === 'validation-order') {
+    // 共享校验等待控件同步后才读取当前表单，先等校验实际发起再切换记录。
+    await new Promise(resolve => setImmediate(resolve))
     assert.equal(typeof finishValidation, 'function')
     instance.id = '9007199254740997'
     instance.entity = { id: instance.id, name: '下一条记录' }

@@ -1,6 +1,7 @@
 using Metarill.Core.Contracts;
 using Metarill.Runtime.Files;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 
 namespace Metarill.Api.Controllers;
 
@@ -72,8 +73,23 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
             :await Files.OpenContentAsync(id,cancellationToken:token);
         Response.Headers["X-Content-Type-Options"]="nosniff";
         Response.Headers.CacheControl="private, no-store";
+        if (isPublic && CanPreviewInline(handle.ContentType))
+        {
+            // 原文件控件直接打开公开媒体地址，保留文件名并允许浏览器预览。
+            var disposition = new ContentDispositionHeaderValue("inline");
+            disposition.SetHttpFileName(handle.Name);
+            Response.Headers.ContentDisposition = disposition.ToString();
+            return File(handle.Stream,handle.ContentType,enableRangeProcessing:true);
+        }
         return File(handle.Stream,handle.ContentType,handle.Name,enableRangeProcessing:true);
     }
+
+    /// <summary>仅允许已知的浏览器预览类型内联，HTML、SVG 和其余对象继续下载。</summary>
+    private static bool CanPreviewInline(string contentType) => contentType is
+        "application/pdf" or "text/plain" or
+        "image/jpeg" or "image/png" or "image/gif" or "image/webp" or "image/bmp" or
+        "audio/mpeg" or "video/mp4" or "video/quicktime" or "video/x-msvideo" or "video/matroska";
+
     [HttpDelete("{id:long}")]public async Task<R<string>> Delete(long id,CancellationToken token)
     {
         var result=await Files.DeleteAsync(id,token);
