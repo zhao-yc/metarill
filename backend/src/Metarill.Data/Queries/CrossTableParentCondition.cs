@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
 
@@ -7,13 +8,32 @@ namespace Metarill.Data.Queries;
 /// <summary>业务和附件跨表父级使用同一份目标页条件证明。</summary>
 public static class CrossTableParentCondition
 {
+    /// <summary>允许原页面只追加或覆盖下拉条件，表、页、名称和其余控件设置须沿固定关系。</summary>
+    public static void RequireListControlOverlay(MetadataCatalog catalog,PageMetadata page,ColumnMetadata foreign)
+    {
+        var detail = catalog.ConfigPageColumns.SingleOrDefault(field =>
+            field.ConfigPageId == page.Id && field.ConfigColumnId == foreign.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
+        if (string.IsNullOrWhiteSpace(detail)) return;
+        var original = JsonNode.Parse(foreign.ControlDetail);
+        var configured = JsonNode.Parse(detail);
+        if (JsonNode.DeepEquals(original, configured)) return;
+        if (foreign.ControlKind == "List" && original is JsonObject source && configured is JsonObject overlay &&
+            overlay.ContainsKey("whereSql") && overlay.All(pair => pair.Key == "whereSql" ||
+                source.ContainsKey(pair.Key) && JsonNode.DeepEquals(source[pair.Key],pair.Value))) return;
+        throw new NotSupportedException("全局物理父键的页覆盖不能替换固定关系。");
+    }
+
     /// <summary>同父下拉只接受已发布的物理标量，表单依赖必须能从实际业务行读取。</summary>
     public static (FixedConditionPlan Syntax,IReadOnlyDictionary<string,string> Types,FixedConditionSqlPlan Sql,
-        IReadOnlyDictionary<string,ColumnMetadata> Forms)? CompileListControl(
-        MetadataCatalog catalog,TableMetadata source,PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target)
+        IReadOnlyDictionary<string,ColumnMetadata> Forms,GlobalListParentRecordPlan? UpperRecord)? CompileListControl(
+        MetadataCatalog catalog,TableMetadata source,PageMetadata sourcePage,ColumnMetadata foreign,TableMetadata target,PageMetadata published)
     {
-        var syntax = ProjectScopedSingleRelationTarget.ControlScope(catalog, source, foreign, target, sourcePage);
-        if (syntax.Terms.Count == 0) return null;
+        var list = ProjectScopedSingleRelationTarget.ControlScope(catalog, source, foreign, target, sourcePage);
+        if (list.Terms.Count == 0) return null;
+        var hasUpper = list.Terms.Any(MySqlNonRedundantReadCompiler.UsesListParentParameter);
+        var syntax = hasUpper ? FixedConditionPlan.Compile(string.Join(" AND ", list.Terms
+            .Where(term => !MySqlNonRedundantReadCompiler.UsesListParentParameter(term))
+            .Select(term => term.ToDefinition())), list.Fields) : list;
         var storage = MetadataStoragePolicy.ForTable(catalog, target);
         var columns = storage.PhysicalColumns.Where(column => GlobalPhysicalRelationValue.IsScalar(storage, target, column))
             .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
@@ -38,7 +58,9 @@ public static class CrossTableParentCondition
             }
             types.TryAdd(term.Field, column.LogicalType);
         }
-        return (syntax, types, FixedConditionSqlPlan.Compile(syntax, types), forms);
+        var record = hasUpper ? MySqlNonRedundantReadCompiler.CompileMixedListUpper(catalog, source,
+            sourcePage, foreign, target, published, list, syntax, forms) : null;
+        return (syntax, types, FixedConditionSqlPlan.Compile(syntax, types), forms, record);
     }
 
     /// <summary>目标页的原账号条件只绑定真实物理归属列；父参数与精确页继续不作为固定目标。</summary>

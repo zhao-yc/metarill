@@ -218,11 +218,14 @@ internal static class RelationCompilation
             }
             else if(source.Source.ControlKind=="List"&&fixedParent is null&&target.IsGlobal&&
                 (!owner.IsGlobal||NonRedundantReadCompilation.GlobalExactProjectBusinessPage(owner,page))&&
-                owner.Source.IsRongyu==0&&page.Scopes.Where(scope=>scope.Source=="parent").ToArray() is [var sourceScope]&&
-                sourceScope.Column==source&&!target.Columns.Any(field=>field.Source.ColumnName=="yz_project_id")&&
-                scopes.Any(scope=>scope.Source=="parent"&&ForeignValidationRenderer.Target(model,scope.Column)?.IsGlobal==true))
+                owner.Source.IsRongyu==0&&
+                scopes.Any(scope=>scope.Source=="parent"&&ForeignValidationRenderer.Target(model,scope.Column)?.IsGlobal==true)&&
+                (page.Scopes.Where(scope=>scope.Source=="parent").ToArray() is [var sourceScope]&&sourceScope.Column==source&&
+                    !target.Columns.Any(field=>field.Source.ColumnName=="yz_project_id")||
+                    page.Scopes.Count(scope=>scope.Source=="parent")>1&&
+                    SharedGlobalParentCompilation.ForColumn(model,owner,page,source).Any(path=>path.HasControlUpper)))
             {
-                // 项目内业务页及绑定实际项目的全局精确业务页均沿物理外键证明原下拉上级。
+                // 独立父和同父混合页都从实际发布的上级字典读取候选。
                 var fields=scopes.Where(scope=>scope.Source=="parent").Select(scope=>scope.Column.Source.Id).ToArray();
                 var controlParent=NonRedundantReads.ResolveControlGlobalParent(model.Catalog,target.Source.Id,targetPage.Source.Id,fields);
                 fixedParent=controlParent.Scope;
@@ -365,8 +368,10 @@ internal static class RelationCompilation
             var canonicalProjectParent=singleTextParent&&publishedParent is {Logical:false,Global:false}&&
                 publishedParent.SingleSource(model.Catalog,owner.Source,source.Source,page.Source).Column.Id==sourceKeys[0].Source.Id;
             var parentProof=sharedTextParent is null?fixedParent??storedSelectionParent:fixedParent;
+            // 同父下拉条件允许由当前页配置，只从该页认领实际开放的上级来源键。
+            var mixedControlUpper=controlParentPageId is not null&&page.Scopes.Count(scope=>scope.Source=="parent")>1;
             var sourceBinding=compoundProjectSource??(parentProof is null||functionForm?null:
-                owner.Source.IsRongyu==0&&(globalListPageScope||!owner.IsGlobal&&!target.IsGlobal)
+                owner.Source.IsRongyu==0&&(mixedControlUpper||globalListPageScope||!owner.IsGlobal&&!target.IsGlobal)
                     ?parentProof.SingleSource(model.Catalog,owner.Source,source.Source,page.Source)
                     :parentProof.SingleSource(model.Catalog,owner.Source,source.Source));
             if(fixedParent is {Global:true}&&sourceBinding is {AdditionalColumns.Count:>0})

@@ -2349,6 +2349,83 @@ public sealed class FileCommandFactoryTests
         else await session.InReadSnapshotAsync(Check);
     }
 
+    /// <summary>同父附件以真实来源行中的独立上级约束下拉，沿原快照或事务校验两层记录。</summary>
+    [Theory]
+    [InlineData(false, "string", true)]
+    [InlineData(true, "int64", false)]
+    public async Task Mixed_cascade_parent_uses_actual_attachment_upper(bool locking, string parentType, bool hasProject)
+    {
+        const long id = 9007199254740993L, upperId = 9007199254740995L;
+        var catalog = FileGlobalSharedMixedParentScopeTests.IndependentCatalog(noProject: !hasProject);
+        AddPublishedUpperDivision(catalog, parentType, "2", "1", "201", "105", parentType);
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "105" && field.ConfigColumnId == "18")
+            .Extra["controlDetail"] = System.Text.Json.JsonSerializer.SerializeToElement(
+                new { whereSql = "name <> '隐藏' AND division_id=@parent_id" });
+        var registry = new FileMetadataContext([catalog]);
+        var frozen = Assert.Single(registry.Catalogs);
+        var scope = registry.PageScope(frozen, frozen.ConfigPages.Single(page => page.Id == "105"));
+        var parent = Assert.Single(scope.Parents);
+        Assert.Single(scope.Crosses);
+        Assert.Equal("201", parent.PublishedPageId);
+        Assert.Contains("division_id", scope.StoredParentFields);
+        Assert.Equal(new[] { "division_id" }, parent.PublishedRecord!.SourceFields);
+
+        var provider = new Provider();
+        using var session = new DatabaseSession(new() { ExpectedDatabase = "offline" }, null, provider);
+        var actor = new RuntimeActor(12, "测试", false, "1", "900") { StoreId = 29 };
+        var upperVisible = true;
+        var parentMatches = true;
+        var parentReads = 0;
+        object storedUpper = parentType == "string" ? upperId.ToString() : upperId;
+        provider.Read = command =>
+        {
+            Assert.Same(session.CurrentTransaction, command.Transaction);
+            var sql = command.CommandText;
+            Assert.Equal(locking, sql.EndsWith(" FOR SHARE", StringComparison.Ordinal));
+            var values = command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value).ToArray();
+            if (sql.Contains("FROM `file_derived_parent_division`", StringComparison.Ordinal))
+            {
+                Assert.Contains(upperId, values);
+                Assert.Contains(29L, values);
+                Assert.Contains("`enabled`", sql);
+                return upperVisible ? Row(("id", upperId)) : new DataTable().CreateDataReader();
+            }
+            Assert.Contains("FROM `file_shared_country`", sql);
+            Assert.Contains(storedUpper, values);
+            Assert.Contains(id, values);
+            Assert.Contains("隐藏", values);
+            Assert.Equal(parentType == "string", sql.Contains("BINARY (b.`division_id`)", StringComparison.Ordinal));
+            parentReads++;
+            return parentMatches ? PublishedParentRow(sql, id) : new DataTable().CreateDataReader();
+        };
+        async Task<bool> Check()
+        {
+            var record = new Dictionary<string, object?> { ["division_id"] = storedUpper };
+            Assert.True(await parent.ExistsAsync(session, id, actor, locking, default, record));
+            parentMatches = false;
+            Assert.False(await parent.ExistsAsync(session, id, actor, locking, default, record));
+            upperVisible = false;
+            Assert.False(await parent.ExistsAsync(session, id, actor, locking, default, record));
+            record["division_id"] = "0" + upperId;
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => parent.ExistsAsync(session, id, actor, locking, default, record));
+            Assert.Equal(2, parentReads);
+            return true;
+        }
+        if (locking) await session.InTransactionAsync(Check);
+        else await session.InReadSnapshotAsync(Check);
+
+        // 源字段必须保持开放，等值上级也不能被宽松的比较替换。
+        var sourceField = catalog.ConfigPageColumns.Single(field => field.Id == "10557");
+        sourceField.IsShow = sourceField.IsEdit = 0;
+        var source = catalog.ConfigTables.Single(table => table.Id == "1");
+        var page = catalog.ConfigPages.Single(item => item.Id == "105");
+        Assert.Throws<NotSupportedException>(() => FileReferenceScope.CompilePage(catalog, source, page));
+        sourceField.IsShow = 1;
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "105" && field.ConfigColumnId == "18")
+            .Extra["controlDetail"] = System.Text.Json.JsonSerializer.SerializeToElement(new { whereSql = "division_id<>@parentId" });
+        Assert.Throws<NotSupportedException>(() => FileReferenceScope.CompilePage(catalog, source, page));
+    }
+
     /// <summary>有项目列的精确字典省略发布项目条件时，附件范围不能退回只检查行项目。</summary>
     [Fact]
     public void Published_global_physical_file_parent_requires_explicit_exact_project_scope()
@@ -2718,7 +2795,8 @@ public sealed class FileCommandFactoryTests
     }
 
     /// <summary>上级页独立发布，来源业务外键与父字典字段分别保留自己的物理类型。</summary>
-    private static void AddPublishedUpperDivision(MetadataCatalog catalog,string type)
+    private static void AddPublishedUpperDivision(MetadataCatalog catalog,string type,string dictionaryTable="1",
+        string sourceTable="5",string dictionaryPage="101",string sourcePage="501",string sourceType="string")
     {
         catalog.ConfigTables.Add(new(){Id="7",TableName="file_derived_parent_division",YzProjectId="1",IsRongyu=1,
             Extra=new(){["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global")}});
@@ -2728,21 +2806,21 @@ public sealed class FileCommandFactoryTests
             new(){Id="73",ConfigTableId="7",YzProjectId="1",ColumnName="enabled",LogicalType="bool"},
             new(){Id="74",ConfigTableId="7",YzProjectId="1",ColumnName="delete_no",LogicalType="datetime"},
             new(){Id="75",ConfigTableId="7",YzProjectId="1",ColumnName="store_id",LogicalType="int64"},
-            new(){Id="93",ConfigTableId="1",YzProjectId="1",ColumnName="division_id",LogicalType=type,LinkConfigTableId="7",
+            new(){Id="93",ConfigTableId=dictionaryTable,YzProjectId="1",ColumnName="division_id",LogicalType=type,LinkConfigTableId="7",
                 ControlKind="List",ControlDetail="""{"tableId":"7","pageId":"701","nameField":"name"}"""},
-            new(){Id="57",ConfigTableId="5",YzProjectId="1",ColumnName="division_id",LogicalType="string",LinkConfigTableId="7",
+            new(){Id="57",ConfigTableId=sourceTable,YzProjectId="1",ColumnName="division_id",LogicalType=sourceType,LinkConfigTableId="7",
                 ControlKind="List",ControlDetail="""{"tableId":"7","pageId":"701","nameField":"name"}"""}
         ]);
-        if(catalog.ConfigTables.Single(table=>table.Id=="1").IsRongyu==1)
-            catalog.ConfigColumns.Add(new(){Id="94",ConfigTableId="1",YzProjectId="1",ColumnName="division_name",LogicalType="string",
+        if(catalog.ConfigTables.Single(table=>table.Id==dictionaryTable).IsRongyu==1)
+            catalog.ConfigColumns.Add(new(){Id="94",ConfigTableId=dictionaryTable,YzProjectId="1",ColumnName="division_name",LogicalType="string",
                 Extra=new(){["isJoinColumn"]=System.Text.Json.JsonSerializer.SerializeToElement(1),
                     ["columnFullName"]=System.Text.Json.JsonSerializer.SerializeToElement("division.name")}});
         catalog.ConfigPages.Add(new(){Id="701",ConfigTableId="7",YzProjectId="1",YzAdminTypeId="900",
             WhereSql="enabled=1 AND store_id=@current_store_id"});
         catalog.ConfigPageColumns.AddRange([
             new(){Id="70172",ConfigPageId="701",ConfigColumnId="72",YzProjectId="1",IsShow=1},
-            new(){Id="10193",ConfigPageId="101",ConfigColumnId="93",YzProjectId="1",IsShow=1,IsEdit=1},
-            new(){Id="50157",ConfigPageId="501",ConfigColumnId="57",YzProjectId="1",IsShow=1,IsEdit=1}
+            new(){Id=dictionaryPage+"93",ConfigPageId=dictionaryPage,ConfigColumnId="93",YzProjectId="1",IsShow=1,IsEdit=1},
+            new(){Id=sourcePage+"57",ConfigPageId=sourcePage,ConfigColumnId="57",YzProjectId="1",IsShow=1,IsEdit=1}
         ]);
     }
 

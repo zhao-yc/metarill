@@ -220,15 +220,17 @@ internal static class FileReferenceScope
                     candidate.Source.ControlKind is ("List" or "SelectPage");
                 var paths = crosses.Where(cross => cross.IsShared || canUseIndependent).ToArray();
                 if(table.IsRongyu!=0||paths.Length==0){if(candidate.Project is null)throw Unsupported();result.Add(new(candidate.Source,candidate.Parent,candidate.Project,candidate.Deleted));continue;}
-                var overlay=catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==candidate.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(overlay),System.Text.Json.Nodes.JsonNode.Parse(candidate.Source.ControlDetail)))throw Unsupported();
+                CrossTableParentCondition.RequireListControlOverlay(catalog, page, candidate.Source);
                 // 实际逻辑父负责发布页范围，物理外键另行执行该下拉自己的附加条件。
                 var proof=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,table,candidate.Source,candidate.Parent,page);
                 if(!paths.Any(cross=>cross.CoversGlobalParent(candidate.Parent.TableName,proof.Page.Id,proof.Name.Id)))
                     throw Unsupported();
-                var control = CrossTableParentCondition.CompileListControl(catalog, table, page, candidate.Source, candidate.Parent);
+                var control = CrossTableParentCondition.CompileListControl(catalog, table, page, candidate.Source,
+                    candidate.Parent, proof.Page);
                 if (control is { } filter)
-                    result.Add(new(candidate.Source, candidate.Parent, null, candidate.Deleted, proof.Page.Id, filter.Sql,
-                        PublishedForms:filter.Forms));
+                    result.Add(new(candidate.Source, candidate.Parent, null, candidate.Deleted, proof.Page.Id,
+                        PublishedCondition:filter.UpperRecord is null ? filter.Sql : null,
+                        PublishedRecord:filter.UpperRecord, PublishedForms:filter.Forms));
                 else
                     globalParents.Add(candidate.Source);
             }

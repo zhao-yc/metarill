@@ -411,7 +411,7 @@ public static partial class MySqlNonRedundantReadCompiler
         if(ExactDataManageValues.IsSensitiveField(managerField))
             throw new NotSupportedException("精确父字典不能按账号凭据匹配。");
         var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,source,singleColumn,target,page);
-        var upper=RecordGlobalListUpper(catalog,source,page,parent,proof.Page,list,proof.Parent);
+        var upper=RecordGlobalListUpper(catalog,source,page,parent.Target,parent.Parent,proof.Page,list,proof.Parent);
         var local=WithoutListParentParameter(list,upper);
         var forms=RecordGlobalListForms(catalog,source,page,local,requireForm:false);
         var stored=RecordPlan(local,forms,upper);
@@ -470,7 +470,7 @@ public static partial class MySqlNonRedundantReadCompiler
         RequireGlobalListParentPage(catalog,source,page,parent,published);
         var list=ProjectScopedSingleRelationTarget.ControlScope(catalog,source,parent.Target,parent.Parent,page);
         var pageUpper=GlobalCrossTableTarget.PublishedListPhysicalParent(catalog,parent.Parent,published);
-        var upper=RecordGlobalListUpper(catalog,source,page,parent,published,list,pageUpper);
+        var upper=RecordGlobalListUpper(catalog,source,page,parent.Target,parent.Parent,published,list,pageUpper);
         var local=WithoutListParentParameter(list,upper);
         var forms=RecordGlobalListForms(catalog,source,page,local,requireForm:upper is null);
         var (read,condition)=CompileListScopedGlobalParent(catalog,parent.Parent,published,local,forms,
@@ -478,8 +478,20 @@ public static partial class MySqlNonRedundantReadCompiler
         return new(new NonRedundantReadPlan(read),condition,forms,upper);
     }
 
-    private static bool UsesListParentParameter(FixedConditionTerm term)=>term.Values.Any(value=>
+    internal static bool UsesListParentParameter(FixedConditionTerm term)=>term.Values.Any(value=>
         value.Kind==FixedConditionValueKind.Variable&&MultiTargetParentScope.IsParameter(value.Text));
+
+    /// <summary>同父级联已核对字典页；用同一记录计划复核物理下拉单独声明的上级与表单条件。</summary>
+    internal static GlobalListParentRecordPlan CompileMixedListUpper(MetadataCatalog catalog,TableMetadata source,PageMetadata page,
+        ColumnMetadata foreign,TableMetadata target,PageMetadata published,FixedConditionPlan list,FixedConditionPlan local,
+        IReadOnlyDictionary<string,ColumnMetadata> forms)
+    {
+        var upper=RecordGlobalListUpper(catalog,source,page,foreign,target,published,list,pageUpper:null)
+            ??throw new InvalidOperationException("同父下拉缺少实际发布的上级。");
+        var (read,condition)=CompileListScopedGlobalParent(catalog,target,published,local,forms,
+            upper.Targets.Select(field=>field.Name));
+        return new(new NonRedundantReadPlan(read),condition,forms,upper);
+    }
 
     /// <summary>上级参数由实际来源外键单独绑定，其余控件条件保留原值类型。</summary>
     private static FixedConditionPlan WithoutListParentParameter(FixedConditionPlan list,GlobalListUpperScope? upper)=>
@@ -488,7 +500,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>额外父参数必须从来源唯一公开的物理外键取得，并复核实际发布的全局上级页。</summary>
     private static GlobalListUpperScope? RecordGlobalListUpper(MetadataCatalog catalog,TableMetadata source,
-        PageMetadata page,MultiTargetParentScope parent,PageMetadata published,FixedConditionPlan list,MultiTargetParentScope? pageUpper,
+        PageMetadata page,ColumnMetadata foreign,TableMetadata target,PageMetadata published,FixedConditionPlan list,MultiTargetParentScope? pageUpper,
         string rootAlias="b",string aliasPrefix="r")
     {
         var terms=list.Terms.Where(UsesListParentParameter).ToArray();
@@ -496,12 +508,12 @@ public static partial class MySqlNonRedundantReadCompiler
         if(terms.Any(term=>term is not {Comparison:FixedConditionComparison.Equal,Values.Count:1}))
             throw new NotSupportedException("下拉的上级条件须为已发布外键等值。");
         var fields=terms.Select(term=>catalog.ConfigColumns.Single(column=>
-            column.ConfigTableId==parent.Parent.Id&&column.ColumnName==term.Field).Id)
+            column.ConfigTableId==target.Id&&column.ColumnName==term.Field).Id)
             .Concat(pageUpper is null?[]:pageUpper.AdditionalTargets.Prepend(pageUpper).Select(scope=>scope.Target.Id))
             .Distinct(StringComparer.Ordinal).ToArray();
-        var (upper,upperPage)=ResolveControlGlobalParent(catalog,parent.Parent.Id,published.Id,fields);
-        var binding=upper.SingleSource(catalog,source,parent.Target,page);
-        if(binding.Column.Id==parent.Target.Id||binding.LogicalPages.Count!=0||binding.AdditionalColumns.Count!=0||
+        var (upper,upperPage)=ResolveControlGlobalParent(catalog,target.Id,published.Id,fields);
+        var binding=upper.SingleSource(catalog,source,foreign,page);
+        if(binding.Column.Id==foreign.Id||binding.LogicalPages.Count!=0||binding.AdditionalColumns.Count!=0||
             !catalog.ConfigPageColumns.Any(field=>field.ConfigPageId==page.Id&&field.ConfigColumnId==binding.Column.Id&&PublishedRecordField(field)))
             throw new NotSupportedException("下拉的上级必须来自当前页已开放的独立业务外键。");
         var targets=upper.AdditionalTargets.Prepend(upper).Select(scope=>
@@ -1004,7 +1016,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 {
                     if(!exact)RequireGlobalListParentPage(catalog,root,targetPage,parent,published);
                     var upperAlias=alias+"_upper";
-                    upper=RecordGlobalListUpper(catalog,root,targetPage,parent,published,control,pageUpper,upperAlias,upperAlias+"_");
+                    upper=RecordGlobalListUpper(catalog,root,targetPage,parent.Target,parent.Parent,published,control,pageUpper,upperAlias,upperAlias+"_");
                     var local=WithoutListParentParameter(control,upper);
                     if(exact||local.Terms.Count>0)
                     {

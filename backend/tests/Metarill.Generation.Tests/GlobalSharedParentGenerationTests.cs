@@ -65,8 +65,10 @@ public sealed class GlobalSharedParentGenerationTests
     [InlineData(true, true)]
     [InlineData(false, true, true)]
     [InlineData(true, true, true)]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, true, false, true)]
     public async Task Independent_cross_path_and_stored_foreign_key_share_the_published_parent(bool noProject, bool controlCondition,
-        bool sourceForm = false)
+        bool sourceForm = false, bool controlUpper = false)
     {
         var catalog = Catalog("shared_parent", "int64", "int64", false, 1, noProject, files: true);
         UseIndependentCrossPath(catalog);
@@ -89,6 +91,7 @@ public sealed class GlobalSharedParentGenerationTests
             catalog.ConfigColumns.Single(column => column.Id == "91").ControlDetail =
                 """{"tableId":"3","nameField":"name","whereSql":"name<>'隐藏' AND store_id=@current_store_id AND zone_id=@formParameters.entryZone"}""";
         }
+        if (controlUpper) AddMixedParentUpper(catalog, noProject ? "int64" : "string");
         const string projectNamespace = "Example.IndependentPublishedParent";
         var model = GenerationModel.Create(catalog, projectNamespace);
         var source = model.Tables.Single(table => table.Source.Id == "2");
@@ -97,6 +100,14 @@ public sealed class GlobalSharedParentGenerationTests
         var path = Assert.Single(SharedGlobalParentCompilation.ForColumn(model, source, page, physical));
         Assert.False(path.Shared);
         Assert.Equal("301", path.Level.Page.Source.Id);
+        Assert.Equal(controlUpper, path.HasControlUpper);
+        if (controlUpper)
+        {
+            var relation = Assert.Single(RelationCompilation.ForPage(model, page), relation => relation.SourceColumn == physical);
+            Assert.Equal("3971", relation.ControlParentPageId);
+            Assert.Equal("entryDivisionId", ControlRenderer.RelationContext(page, relation, false).TargetParentField);
+            Assert.DoesNotContain("@parentId", path.ControlCondition!.Definition);
+        }
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);
 
@@ -118,6 +129,12 @@ public sealed class GlobalSharedParentGenerationTests
                     Assert.Contains("[\"formParameters.entryZone\"] = entity.EntryZone", code);
                     Assert.Contains("ReadOptionsForm206_91", code);
                 }
+                if (controlUpper)
+                {
+                    Assert.Contains("OptionsGlobalParent206_91", code);
+                    Assert.Contains("submitted.Contains(\"entry_division_id\")", code);
+                    Assert.Contains("entity.EntryDivisionId", code);
+                }
             }
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var service = assembly.GetType(projectNamespace + ".Generated.Services.SharedParentSourceService", true)!;
@@ -127,6 +144,32 @@ public sealed class GlobalSharedParentGenerationTests
             Assert.True(package.FrontendIncluded);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>额外上级使用独立字典和来源外键，只有混合父级页叠加该条件。</summary>
+    private static void AddMixedParentUpper(MetadataCatalog catalog, string type)
+    {
+        var project = catalog.YzProjectId;
+        const string definition = """{"tableId":"397","pageId":"3971","nameField":"name"}""";
+        catalog.ConfigTables.Add(new() { Id = "397", YzProjectId = project, TableName = "shared_parent_division",
+            IsRongyu = 1, Extra = new() { ["scopeKind"] = JsonSerializer.SerializeToElement("global") } });
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "3970", ConfigTableId = "397", YzProjectId = project, ColumnName = "id", LogicalType = "int64", IsDbNotNull = 1 },
+            new() { Id = "3972", ConfigTableId = "397", YzProjectId = project, ColumnName = "name", LogicalType = "string" },
+            new() { Id = "3973", ConfigTableId = "397", YzProjectId = project, ColumnName = "enabled", LogicalType = "bool" },
+            new() { Id = "398", ConfigTableId = "2", YzProjectId = project, ColumnName = "entry_division_id", LogicalType = type,
+                LinkConfigTableId = "397", ControlKind = "List", ControlDetail = definition },
+            new() { Id = "399", ConfigTableId = "3", YzProjectId = project, ColumnName = "division_id", LogicalType = type,
+                LinkConfigTableId = "397", Extra = new() { ["linkConfigPageId"] = JsonSerializer.SerializeToElement("3971") } }]);
+        var page = catalog.ConfigPages.Single(item => item.Id == "206");
+        catalog.ConfigPages.Add(new() { Id = "3971", ConfigTableId = "397", YzProjectId = project, YzAdminTypeId = page.YzAdminTypeId,
+            WhereSql = "enabled=1" });
+        catalog.ConfigPageColumns.AddRange([
+            new() { Id = "39713972", ConfigPageId = "3971", ConfigColumnId = "3972", YzProjectId = project, IsShow = 1 },
+            new() { Id = "206398", ConfigPageId = "206", ConfigColumnId = "398", YzProjectId = project, IsShow = 1, IsEdit = 1 }]);
+        var filter = JsonNode.Parse(catalog.ConfigColumns.Single(column => column.Id == "91").ControlDetail)!["whereSql"]!.GetValue<string>();
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "206" && field.ConfigColumnId == "91")
+            .Extra["controlDetail"] = JsonSerializer.SerializeToElement(new { whereSql = filter + " AND division_id=@parentId" });
     }
 
     /// <summary>同一已发布的全局R0名称层可作业务及附件的独立或共享逻辑父，实际父键仍由稀疏路径取得。</summary>

@@ -1,13 +1,12 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Metarill.Core.Metadata;
 using Metarill.Data.Queries;
 namespace Metarill.Generation;
 
 internal sealed record SharedGlobalParentPath(CrossTableReadModel Read,int Index,bool Shared,
-    ColumnModel? ControlSource=null,FixedPageCondition? ControlCondition=null)
+    ColumnModel? ControlSource=null,FixedPageCondition? ControlCondition=null,bool HasControlUpper=false)
 {
     internal CrossTableLevelModel Level=>Read.Levels[Index];
 }
@@ -29,14 +28,17 @@ internal static class SharedGlobalParentCompilation
         else
         {
             // 混合物理父键须与实际逻辑父共用发布页和名称，额外筛选随物理下拉的计划执行。
-            var overlay=model.Catalog.ConfigPageColumns.SingleOrDefault(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==column.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();if(!string.IsNullOrWhiteSpace(overlay)&&!JsonNode.DeepEquals(JsonNode.Parse(overlay),JsonNode.Parse(column.Source.ControlDetail)))throw new NotSupportedException("全局物理父键的页覆盖不能替换固定关系。");
+            CrossTableParentCondition.RequireListControlOverlay(model.Catalog, page.Source, column.Source);
             var single=RelationCompilation.GlobalTargetForPage(model,table,page,column,target);
-            var control = CrossTableParentCondition.CompileListControl(model.Catalog, table.Source, page.Source, column.Source, target.Source);
+            var control = CrossTableParentCondition.CompileListControl(model.Catalog, table.Source, page.Source,
+                column.Source, target.Source, single.Page);
             paths=paths.Where(path=>path.Level.AlternateKey is null&&path.Level.Page.Source.Id==single.Page.Id&&
                 path.Level.Name.Source.Id==single.Name.Id&&(path.Shared||
                     page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.ColumnName==path.Level.Prefix+"_id")));
             if (control is { } filter)
             {
+                if (filter.UpperRecord is not null)
+                    paths = paths.Select(path => path with { ControlSource = column, HasControlUpper = true });
                 // 父级预检只有父键。来源依赖由原下拉候选、写入及附件各自按实际来源值执行。
                 var terms = filter.Syntax.Terms.Where(term => !term.Values.Any(value =>
                     value.Kind == FixedConditionValueKind.Variable && filter.Forms.ContainsKey(value.Text))).ToArray();
