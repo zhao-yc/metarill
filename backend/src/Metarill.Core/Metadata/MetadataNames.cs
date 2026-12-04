@@ -2,9 +2,16 @@ using System.Text;
 
 namespace Metarill.Core.Metadata;
 
-/// <summary>生成契约及持久表单绑定共用数据库名称到 JSON 名称的转换。</summary>
+/// <summary>元数据、生成契约及持久表单绑定共用的命名规则。</summary>
 public static class MetadataNames
 {
+    /// <summary>识别元数据中使用约定名称的主键、删除标记、审计和项目字段。</summary>
+    public static bool IsSystemColumn(string name) => name is
+        "id" or "delete_no" or "insert_time" or "update_time" or
+        "insert_manager_id" or "update_manager_id" or "insert_manager_name" or "update_manager_name" or
+        "insert_manager_real_name" or "update_manager_real_name" or "insert_user_name" or "update_user_name" or
+        "yz_project_id" or "yz_project_name";
+
     /// <summary>原单值外键缺显式目标时先使用 joinTable，再使用列名的 _id 前缀。</summary>
     public static string LegacySingleTargetName(ColumnMetadata column)
     {

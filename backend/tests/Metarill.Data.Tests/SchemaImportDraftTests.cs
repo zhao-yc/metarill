@@ -132,16 +132,54 @@ public sealed class SchemaImportDraftTests
         Assert.NotEqual(MySqlSchemaPlanner.Fingerprint(empty.Snapshot.Schema), MySqlSchemaPlanner.Fingerprint(absent.Snapshot.Schema));
     }
 
+    /// <summary>MySQL 物理名称保留原样，平台系统字段及索引引用使用同一逻辑名称。</summary>
+    [Theory]
+    [InlineData("id")]
+    [InlineData("ID")]
+    public void Mixed_case_source_columns_roundtrip_to_canonical_system_fields(string idName)
+    {
+        var physical = new TableSchema("source_record",
+            [
+                new(idName, "bigint", false, true),
+                new("YZ_Project_ID", "bigint", true),
+                new("DELETE_NO", "datetime(6)", true),
+                new("Insert_Time", "datetime(6)", true),
+                new("StatusCode", "varchar(12)", true)
+            ],
+            Indexes: [new("Idx_Source", true, ["yz_project_id", "Delete_No", "STATUSCODE"])
+                { Directions = ["ASC", "DESC", "ASC"] }]);
+        var input = new SchemaImportInspection(new("mysql", new("schema_import_test", [physical]), "fingerprint"), []);
+        var original = System.Text.Json.JsonSerializer.Serialize(input);
+
+        var draft = SchemaImportDraftCompiler.Compile(input, "123");
+
+        Assert.True(draft.ColumnsAndIndexesRepresentable, string.Join("，", draft.Issues.Select(issue => issue.Code + " " + issue.Member)));
+        Assert.Equal(original, System.Text.Json.JsonSerializer.Serialize(draft.Source));
+        var columns = draft.LogicalMetadata.ConfigColumns;
+        Assert.Equal(new[] { "id", "yz_project_id", "delete_no", "insert_time", "StatusCode" }, columns.Select(column => column.ColumnName));
+        Assert.Equal(physical.Columns.Select(column => column.Name), columns.Select(column => column.Name));
+        Assert.Equal("Idx_Source", Assert.Single(draft.LogicalMetadata.ConfigIndexes).GetProperty("indexName").GetString());
+        var indexColumns = draft.LogicalMetadata.ConfigIndexColumns;
+        Assert.Equal(new[] { "yz_project_id", "delete_no", "StatusCode" }, indexColumns.Select(column => column.GetProperty("columnName").GetString()));
+        Assert.Equal(new[] { columns[1].Id, columns[2].Id, columns[4].Id }, indexColumns.Select(column => column.GetProperty("configColumnId").GetString()));
+        Assert.Equal(new[] { "ASC", "DESC", "ASC" }, indexColumns.Select(column => column.GetProperty("sortDirection").GetString()));
+        var compiled = MySqlSchemaPlanner.Compile(draft.LogicalMetadata, input.Snapshot.Schema.Database);
+        Assert.Empty(MySqlSchemaPlanner.Compare(input.Snapshot.Schema, compiled));
+        Assert.Empty(MySqlSchemaPlanner.Compare(compiled, input.Snapshot.Schema));
+    }
+
     /// <summary>只读视图草案保留逻辑显示字段和实际物理列，也明确报告无法由结构证明的 ID 约束。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void View_drafts_keep_physical_columns_and_require_separate_registration(bool nullableId)
+    [InlineData("id", false)]
+    [InlineData("id", true)]
+    [InlineData("ID", false)]
+    [InlineData("ID", true)]
+    public void View_drafts_keep_physical_columns_and_require_separate_registration(string idName, bool nullableId)
     {
         var input = new SchemaImportInspection(
             new("mysql", new("schema_import_test",
             [
-                new("customer_summary", [new("id", "bigint", nullableId), new("name", "varchar(64)", true)]),
+                new("customer_summary", [new(idName, "bigint", nullableId), new("name", "varchar(64)", true)]),
                 new("source_record", [new("id", "bigint", false, true)])
             ]), "fingerprint"), [])
         {
@@ -158,6 +196,7 @@ public sealed class SchemaImportDraftTests
             column.ConfigTableId == view.Id && column.ColumnName == "name" && column.LogicalType == "string");
         var id = Assert.Single(draft.LogicalMetadata.ConfigColumns, column =>
             column.ConfigTableId == view.Id && column.ColumnName == "id" && column.LogicalType == "int64");
+        Assert.Equal(idName, id.Name);
         Assert.Equal(nullableId ? 0 : 1, id.IsDbNotNull);
         Assert.False(draft.Source.Snapshot.Schema.Tables[0].Columns[0].PrimaryKey);
         Assert.Contains(draft.Issues, issue =>

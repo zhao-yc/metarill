@@ -33,22 +33,24 @@ public static class SchemaImportDraftCompiler
             catalog.ConfigTables.Add(new() { Id = tableId, YzProjectId = projectId, TableName = table.Name, Name = table.Name, IsView = view ? 1 : 0 });
             if (view)
             {
-                if (table.Columns.Any(column => column.Name == "id" && column.StoreType == "bigint" && !column.Nullable))
+                if (table.Columns.Any(column => IsId(column) && column.StoreType == "bigint" && !column.Nullable))
                     issues.Add(new(table.Name, "id", "VIEW_ID_UNVERIFIED", "列投影不能证明视图 id 唯一或稳定。视图草案不可提交审核保存。"));
                 else
                     issues.Add(new(table.Name, "id", "VIEW_ID_UNSUPPORTED", "只读页面要求视图提供稳定、非空的有符号 bigint id。"));
             }
-            else if (table.Columns.Count(column => column.PrimaryKey) != 1 || !table.Columns.Any(column => column.Name == "id" && column.PrimaryKey && column.StoreType == "bigint" && !column.Nullable))
+            else if (table.Columns.Count(column => column.PrimaryKey) != 1 || !table.Columns.Any(column => IsId(column) && column.PrimaryKey && column.StoreType == "bigint" && !column.Nullable))
                 issues.Add(new(table.Name, "id", "PRIMARY_KEY_UNSUPPORTED", "实体必须有唯一的非空有符号bigint主键id；不推断或改造源主键。"));
-            var columns = new Dictionary<string, ColumnMetadata>(StringComparer.Ordinal);
+            // MySQL 在同表内按不区分大小写的物理列名解析索引字段，草案引用统一指向该列的逻辑名称。
+            var columns = new Dictionary<string, ColumnMetadata>(StringComparer.OrdinalIgnoreCase);
             foreach (var (physical, index) in table.Columns.Select((column, index) => (column, index)))
             {
                 try
                 {
                     // 用生成器要求的逻辑 ID 核对映射，不把视图投影标记为实体主键。
-                    var column = Column(view && physical.Name == "id" ? physical with { PrimaryKey = true } : physical);
+                    var column = Column(view && IsId(physical) ? physical with { PrimaryKey = true } : physical);
                     column.Id = tableId + "_column_" + index.ToString(CultureInfo.InvariantCulture); column.ConfigTableId = tableId; column.YzProjectId = projectId; column.SortNo = (index + 1) * 10;
-                    catalog.ConfigColumns.Add(column); columns.Add(column.ColumnName, column);
+                    columns.Add(physical.Name, column);
+                    catalog.ConfigColumns.Add(column);
                 }
                 catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException)
                 { issues.Add(new(table.Name, physical.Name, "COLUMN_UNREPRESENTABLE", error.Message)); }
@@ -65,7 +67,10 @@ public static class SchemaImportDraftCompiler
                     var id = tableId + "_index_" + number.ToString(CultureInfo.InvariantCulture);
                     catalog.ConfigIndexes.Add(JsonSerializer.SerializeToElement(new { id, configTableId = tableId, yzProjectId = projectId, indexName = index.Name, indexType = index.Unique ? "UNIQUE" : "NORMAL", isUnique = index.Unique ? 1 : 0, isEnabled = 1 }, Json));
                     foreach (var (name, order) in index.Columns.Select((name, order) => (name, order)))
-                        catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new { id = id + "_" + order, configIndexId = id, configColumnId = columns[name].Id, yzProjectId = projectId, columnName = name, sortNo = (order + 1) * 10, sortDirection = directions[order] }, Json));
+                    {
+                        var column = columns[name];
+                        catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new { id = id + "_" + order, configIndexId = id, configColumnId = column.Id, yzProjectId = projectId, columnName = column.ColumnName, sortNo = (order + 1) * 10, sortDirection = directions[order] }, Json));
+                    }
                 }
                 catch (Exception error) when (error is InvalidOperationException or ArgumentException)
                 { issues.Add(new(table.Name, index.Name, "INDEX_UNREPRESENTABLE", error.Message)); }
@@ -86,12 +91,18 @@ public static class SchemaImportDraftCompiler
         return new(source, catalog, issues.Distinct().ToArray());
     }
 
+    /// <summary>按 MySQL 列名规则识别物理 ID，主键约束另由草案检查。</summary>
+    private static bool IsId(ColumnSchema column) => column.Name.Equals("id", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>只解析平台已支持的物理类型与安全常量，再交回正向编译器核验；不执行SQL表达式。</summary>
     private static ColumnMetadata Column(ColumnSchema source)
     {
         MetadataValidation.RequireIdentifier(source.Name);
         if (source.Generated) throw new NotSupportedException("自动递增、生成列或未证明的EXTRA属性不能无损映射。");
-        var column = new ColumnMetadata { Name = source.Name, ColumnName = source.Name, IsDbNotNull = source.Nullable ? 0 : 1 };
+        // 系统字段使用生成器的约定名称，字段显示名和物理快照保留源列拼写。
+        var normalized = source.Name.ToLowerInvariant();
+        var logicalName = MetadataNames.IsSystemColumn(normalized) ? normalized : source.Name;
+        var column = new ColumnMetadata { Name = source.Name, ColumnName = logicalName, IsDbNotNull = source.Nullable ? 0 : 1 };
         var type = source.StoreType;
         if (type == "point" && (source.SpatialReferenceId is not null || source.DefaultSql is not null))
             throw new NotSupportedException("带 SRID 约束或数据库默认值的 POINT 暂不能反查为普通点字段。");

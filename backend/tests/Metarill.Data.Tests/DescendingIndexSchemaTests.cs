@@ -341,12 +341,15 @@ public sealed partial class DescendingIndexSchemaTests
             }
             else if (CommandText.StartsWith("SELECT COLUMN_NAME", StringComparison.Ordinal))
             {
-                Columns("name", "type", "nullable", "key", "default", "extra", "logical");
-                table.Rows.Add("id", "bigint", "NO", "PRI", DBNull.Value, "", "bigint");
-                table.Rows.Add("value", provider.ValueStoreType, "YES", "", DBNull.Value, "", "varchar");
-                if (provider.ExtraColumnExists) table.Rows.Add("caption", "varchar(24)", "YES", "", DBNull.Value, "", "varchar");
+                // 按实际目录查询补齐字符集、排序规则和注释列，本夹具使用无定制属性的列。
+                Columns("name", "type", "nullable", "key", "default", "extra", "logical", "charset", "collation", "comment");
+                void AddColumn(string name, string type, string nullable, string key = "") =>
+                    table.Rows.Add(name, type, nullable, key, DBNull.Value, "", type.Split('(')[0], DBNull.Value, DBNull.Value, "");
+                AddColumn("id", "bigint", "NO", "PRI");
+                AddColumn("value", provider.ValueStoreType, "YES");
+                if (provider.ExtraColumnExists) AddColumn("caption", "varchar(24)", "YES");
                 foreach (var (name, type) in provider.RelatedColumns)
-                    table.Rows.Add(name, type, "YES", "", DBNull.Value, "", type.Split('(')[0]);
+                    AddColumn(name, type, "YES");
             }
             else if (CommandText.StartsWith("SHOW INDEX FROM ", StringComparison.Ordinal))
             {

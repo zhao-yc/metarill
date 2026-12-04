@@ -180,3 +180,9 @@ MySQL 8.4.11 的 `COLUMN_DEFAULT` 对合成样本中的中文表达式返回乱�
 Server-200 隔离 MySQL 8.4.11 在默认模式和 `NO_BACKSLASH_ESCAPES` 各通过 2 项，包含既有 VARBINARY 与 LONGBLOB 的零字节默认值回归。后一模式的连接串显式使用 `NoBackslashEscapes=true`，以匹配服务端会话。全部测试容器及临时转发已核清。 [MySqlConnector 连接选项](https://mysqlconnector.net/api/mysqlconnector/mysqlconnectionstringbuilder/nobackslashescapes/)
 
 数据层 181 项、元数据 19 项、实际生成 8 项通过。另有 2 项元数据用例缺少实库配置而跳过。API、CLI 严格构建通过。原 Web 完整导入和浏览器验收另行跟踪。
+
+## A53 混合大小写的系统列与索引反向导入
+
+MySQL 同表字段和索引成员按不区分大小写的物理名称匹配。反查把 `ID`、`YZ_Project_ID`、`DELETE_NO` 等系统字段映射到生成器约定的逻辑名称，普通业务字段、显示名和物理快照保留原拼写。复合索引按草案列 ID 绑定对应逻辑名称，保留索引名称、唯一性、列顺序及方向。审核确认仍要求实体具有单列非空有符号 `bigint` 主键，视图仅提供只读草案。
+
+修复前，混合大小写实体的两种样本和大写 ID 视图的两种样本失败。修复后，草案中的逻辑引用、双向结构比较和视图检查通过。结构定向回归 254 项通过，API 和 CLI 严格构建通过，平台及示例再生成无差异。真实库审核确认和浏览器验收另行跟踪。
