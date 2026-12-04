@@ -196,8 +196,9 @@ test('HBuilderX按需uni API替换后桥接仍工作，其它请求原样透传'
 });
 
 
-test('实际共享request经过平台桥接后仍发送原sysParams/会话/空对象，只在最终应用回调成功', async () => {
+test('实际共享请求保留原身份与正文，返回页面后只接续原批次查询', async () => {
  const f = fixture(), sdk = [], sdkTimers = new Map(); let timerId = 0;
+ let visible = true;
  f.uni.request = options => { sdk.push(options); return { abort() { options.fail({}); options.complete({}); } }; };
  const runtimeSource = await readFile(new URL('../common/yzp_runtime/yzp-runtime.js', import.meta.url), 'utf8');
  const platform = await readFile(new URL('../common/yzp.js', import.meta.url), 'utf8');
@@ -208,14 +209,101 @@ test('实际共享request经过平台桥接后仍发送原sysParams/会话/空�
   createRuntimeBatchBridge: options => createRuntimeBatchBridge({ ...options, schedule: f.settings.schedule, cancelSchedule: f.settings.cancelSchedule, newBatchId: () => id, now: f.settings.now }) });
  vm.runInContext(runtimeSource.slice(runtimeSource.indexOf('const TAB_BAR_PAGES')).replace('export default yzp;', 'globalThis.runtime=yzp;'), context);
  context.yzp = context.runtime; vm.runInContext(platform.replace(/^import[^\n]*\n/gm, '').replace('export default yzp;', ''), context);
- context.yzp.request(f.options); assert.equal(sdk.length, 1); assert.equal(sdk[0].url, 'http://test/api' + url); assert.equal(JSON.stringify(sdk[0].data), '{}');
+ context.yzp.request({ ...f.options, isCurrent: () => visible }); assert.equal(sdk.length, 1); assert.equal(sdk[0].url, 'http://test/api' + url); assert.equal(JSON.stringify(sdk[0].data), '{}');
  assert.equal(sdk[0].header.loginStateId, f.storage.loginStateId); assert.equal(JSON.parse(decodeURIComponent(sdk[0].header.sysParams)).yzManagerDevicesId, '11');
  sdk[0].success({ data: response([item('queued')]) }); sdk[0].complete({}); await turn(); assert.equal(f.callbacks.length, 0); await f.tick();
  assert.equal(sdk[1].url, 'http://test/api/admin/sys/generation-assistant/runtime-batch/status'); assert.equal(JSON.stringify(sdk[1].data), JSON.stringify({ batchId: id }));
- sdk[1].success({ data: response([item('applied')]) }); sdk[1].complete({}); await turn(); assert.equal(f.callbacks[0].code, 200); assert.equal(f.completed.length, 1); assert.equal(sdk.length, 2);
+ visible = false;
+ context.yzp.request(f.options);
+ assert.equal(sdk.length, 3);
+ assert.equal(sdk[2].url, sdk[1].url);
+ assert.equal(JSON.stringify(sdk[2].data), JSON.stringify({ batchId: id }));
+ sdk[1].success({ data: response([item('applied')]) }); sdk[1].complete({}); await turn();
+ assert.equal(f.callbacks.length, 0);
+ sdk[2].success({ data: response([item('applied')]) }); sdk[2].complete({}); await turn();
+ assert.equal(f.callbacks[0].code, 200); assert.equal(f.completed.length, 1); assert.equal(sdk.filter(request => request.url === sdk[0].url).length, 1);
 });
 
 test('原缓存容量已满时不驱逐未知批次，也不发起第21个同步', () => {
  const values = Array.from({ length: 20 }, (_, i) => ({ batchId: id, contextSha256: hash('其它上下文' + i), createdAt: i }));
  const f = fixture({ cache: values }), before = JSON.stringify(f.storage[CACHE]); f.bridge.start(f.options); assert.equal(f.requests.length, 0); assert.equal(f.callbacks[0].code, 500); assert.match(f.callbacks[0].msg, /保留上限/); assert.equal(JSON.stringify(f.storage[CACHE]), before);
+});
+
+test('回到原项目页后立即接续原批次，旧在途查询不能占用结果', async () => {
+ const f = fixture();
+ let visible = true;
+ const old = f.bridge.start({ ...f.options, isCurrent: () => visible });
+ f.reply(response([item('queued')]));
+ await turn();
+ await f.tick();
+ const oldRead = f.requests.at(-1).options;
+ visible = false;
+ const reopened = f.bridge.start(f.options);
+ assert.notEqual(reopened, old);
+ assert.equal(f.requests.length, 3);
+ const newRead = f.requests.at(-1).options;
+ assert.equal(newRead.url, oldRead.url);
+ assert.deepEqual(newRead.data, { batchId: id });
+
+ oldRead.success(response([item('applied')]));
+ oldRead.complete({});
+ old.abort();
+ await turn();
+ assert.deepEqual(f.callbacks, []);
+ assert.equal(f.storage[CACHE][0].batchId, id);
+ assert.equal(f.bridge.start(f.options), reopened);
+ assert.equal(newRead.isCurrent(), true);
+ assert.equal(f.loading.at(-1).title, '同步中');
+
+ newRead.success(response([item('applied')]));
+ await turn();
+ assert.equal(f.requests.filter(x => x.options.url === url).length, 1);
+ assert.equal(f.callbacks[0].code, 200);
+ assert.equal(f.completed.length, 1);
+ assert.equal(f.dialogs.length, 1);
+ assert.deepEqual(f.storage[CACHE], []);
+});
+
+test('回到原项目页时首次提交尚在途，等原应答后只查询同一编号', async () => {
+ const f = fixture();
+ let visible = true;
+ const old = f.bridge.start({ ...f.options, isCurrent: () => visible });
+ const submitted = f.requests[0].options;
+ visible = false;
+ const reopened = f.bridge.start(f.options);
+ assert.notEqual(reopened, old);
+ assert.equal(f.requests.length, 1);
+ assert.equal(f.requests[0].aborts, 0);
+ submitted.complete({});
+ await turn();
+ assert.equal(f.requests.length, 2);
+ assert.equal(f.requests[1].options.url, '/admin/sys/generation-assistant/runtime-batch/status');
+ assert.deepEqual(f.requests[1].options.data, { batchId: id });
+ f.reply(response([item('applied')]));
+ await turn();
+ assert.equal(f.callbacks[0].code, 200);
+ assert.equal(f.completed.length, 1);
+});
+
+test('旧页面请求进桥接时失效，不建立待办或启动同步', () => {
+ const f = fixture();
+ const result = f.bridge.start({ ...f.options, isCurrent: () => false });
+ assert.equal(result, undefined);
+ assert.equal(f.storage[CACHE], undefined);
+ assert.deepEqual(f.requests, []);
+ assert.deepEqual(f.loading, []);
+});
+
+test('同步结果回调切换了页面后不再显示该批次汇总', async () => {
+ const f = fixture();
+ let visible = true;
+ f.bridge.start({ ...f.options, isCurrent: () => visible, success: result => {
+  f.callbacks.push(result);
+  visible = false;
+ } });
+ f.reply(response([item('applied')]));
+ await turn();
+ assert.equal(f.callbacks[0].code, 200);
+ assert.deepEqual(f.dialogs, []);
+ assert.deepEqual(f.completed, []);
 });

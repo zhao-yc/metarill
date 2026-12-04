@@ -70,9 +70,9 @@ export function createRuntimeBatchBridge({ request, uni, fingerprint, environmen
  /** 回执汇总沿用原回调刷新规则；只有至少一个applied且其余全部applied/skipped才返回成功。 */
  function finish(job, value, failure) {
   if (job.done) return;
-  const visible = job.current(); job.done = true; cancelSchedule(job.timer); active.delete(job.scope.digest);
+  job.done = true; cancelSchedule(job.timer); active.delete(job.scope.digest);
   if (active.size === 0) uni.hideLoading();
-  if (!visible) return;
+  if (!job.inContext()) return;
   const items = value ? value.items : [];
   const successful = !failure && items.some(item => item.status === 'applied') && items.every(item => ['applied', 'skipped'].includes(item.status));
   const definitive = value && items.every(item => ['applied', 'skipped', 'failed', 'expired', 'rolled_back'].includes(item.status));
@@ -91,9 +91,9 @@ export function createRuntimeBatchBridge({ request, uni, fingerprint, environmen
   try {
    if (typeof job.options.success === 'function') job.options.success(result);
    // 原成功处理器只显示toast，因此另外展示逐项汇总；失败沿原错误弹窗，不重复弹出。
-   if ((successful && !singleProject) || typeof job.options.success !== 'function')
+   if (job.inContext() && ((successful && !singleProject) || typeof job.options.success !== 'function'))
     uni.showModal({ title: singleProject ? '同步结果' : '批量同步结果', content: msg, showCancel: false });
-  } finally { if (typeof job.options.complete === 'function') job.options.complete(result); }
+  } finally { if (job.inContext() && typeof job.options.complete === 'function') job.options.complete(result); }
  }
  /** 自动查询有界；离开身份/设备立即停止迟到副作用，暂停后保留索引供原按钮只读恢复。 */
  async function poll(job, initial) {
@@ -111,9 +111,18 @@ export function createRuntimeBatchBridge({ request, uni, fingerprint, environmen
  }
  /** 包装原URL请求，不改原页面/确认/样式；保存失败时不发送任何写请求。 */
  function start(options, targetProjectId = null) {
+  const originCurrent = () => {
+   try { return typeof options.isCurrent !== 'function' || options.isCurrent() !== false; }
+   catch (_) { return false; }
+  };
+  if (!originCurrent()) return;
   let job;
   try {
-   const scope = context(targetProjectId); if (active.has(scope.digest)) return active.get(scope.digest).handle;
+   const scope = context(targetProjectId);
+   const previous = active.get(scope.digest);
+   if (previous?.current()) return previous.handle;
+   // 返回同一项目后把回执交给本次确认，回收旧页面的等待而不中断正在提交的批次。
+   if (previous) finish(previous);
    const values = records(uni); let record = values.find(item => item.contextSha256 === scope.digest); const resumed = !!record;
    if (!record) {
     if (values.length >= 20) throw new Error('未结批次达到保留上限，请先核查原批次');
@@ -121,19 +130,27 @@ export function createRuntimeBatchBridge({ request, uni, fingerprint, environmen
     if (!UUID.test(record.batchId)) throw new Error('批次编号无效'); write(uni, [...values, record]);
    }
    job = { scope, record, options, deadline: now() + 16 * 60 * 1000, done: false, notified: false };
-   job.current = () => { try { return !job.done && context(scope.targetProjectId).digest === scope.digest && (typeof options.isCurrent !== 'function' || options.isCurrent() !== false); } catch (_) { return false; } };
+   job.inContext = () => {
+    try { return originCurrent() && context(scope.targetProjectId).digest === scope.digest; }
+    catch (_) { return false; }
+   };
+   job.current = () => !job.done && job.inContext();
    job.handle = { abort() { if (job.done) return; finish(job, null, '等待已取消，应用结果仍需查询原批次。'); if (job.inflight && typeof job.inflight.abort === 'function') job.inflight.abort(); } };
    active.set(scope.digest, job); uni.showLoading({ title: '同步中', mask: false });
-   if (resumed) poll(job);
+   if (resumed) job.initial = previous?.initial;
    else {
     const send = targetProjectId === null ? options : { ...options, data: { buttonId: options.data.buttonId, entityId: targetProjectId } };
-    call(job, { ...send, header: { ...(options.header || {}), 'X-Yzp-Agent-Request-Id': record.batchId, 'X-Yzp-Agent-Confirm': 'true' } })
-     .then(response => poll(job, response)).catch(() => poll(job)); // 首次HTTP未知也仅查状态，绝不重发原POST。
+    job.initial = call(job, { ...send, header: { ...(options.header || {}), 'X-Yzp-Agent-Request-Id': record.batchId, 'X-Yzp-Agent-Confirm': 'true' } });
    }
+   if (job.initial) {
+    // 旧提交仍在登记时等待其收尾，避免提前查询未登记批次。恢复入口始终只查询缓存编号。
+    const next = response => { job.initial = null; return poll(job, resumed ? undefined : response); };
+    job.initial.then(next, () => next());
+   } else poll(job);
    return job.handle;
   } catch (failure) {
    if (job) finish(job, null, failure.message);
-   else {
+   else if (originCurrent()) {
     const result = { code: 500, msg: failure.message, data: null };
     try { if (typeof options.success === 'function') options.success(result); else uni.showModal({ content: failure.message, showCancel: false }); }
     finally { if (typeof options.complete === 'function') options.complete(result); }
