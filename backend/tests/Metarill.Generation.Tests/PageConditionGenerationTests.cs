@@ -1,11 +1,14 @@
+using System.Data;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FreeSql;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Data.Queries;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -90,16 +93,88 @@ public sealed class PageConditionGenerationTests
         var catalog=Catalog();catalog.ConfigPages[0].WhereSql=targetCondition;var model=GenerationModel.Create(catalog,"Example.Proof");var table=Assert.Single(model.Tables);var page=Assert.Single(table.Pages);
         Assert.Equal(expected,FixedPageQueryCompilation.TryProveSelection(model.Catalog,FixedPageQueryCompilation.For(table,page),new("101","name","选择",extra,""),out _));
     }
-    /// <summary>非冗余条件依赖不进入公开输出，写后读取另有固定事务入口，记录可离开筛选页。</summary>
+    /// <summary>非冗余子页写后核对父级与认证账号，允许离开状态筛选并隐藏用于限定范围的字段。</summary>
     [Fact]
     public async Task Nonredundant_hidden_conditions_compile_and_keep_mutation_echo_separate()
     {
-        var catalog=NonRedundantGeneratedFixture.Catalog("mt_page_nonred");catalog.ConfigPages[0].WhereSql+=" AND status=2";var hidden=catalog.ConfigPageColumns.Single(f=>f.ConfigPageId=="101"&&f.ConfigColumnId=="18");hidden.IsEdit=0;hidden.IsShow=0;hidden.Extra.Clear();
-        var model=GenerationModel.Create(catalog,"Example.PageNonred");var table=model.Tables.Single(t=>t.Source.Id=="1");var page=table.Pages.Single(p=>p.Source.Id=="101");var plan=NonRedundantReadCompilation.ForPage(model,table,page);
-        Assert.Contains("status",plan.Dependencies);Assert.DoesNotContain(plan.Outputs,o=>o.Storage=="status");
-        var boundary=Path.Combine(Path.GetTempPath(),"metarill-page-nonred");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
-        try{new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);Assert.NotNull(assembly.GetType(model.Namespace+".Generated.Services.MtPageNonredOrderService",true)!.GetMethod("MutationResult101Async",BindingFlags.Instance|BindingFlags.NonPublic));}
-        finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+        const long id = 9007199254740993L, storeId = 9007199254740995L, dealerId = 9007199254740997L;
+        var catalog = NonRedundantGeneratedFixture.Catalog("mt_page_nonred");
+        catalog.ConfigPages[0].WhereSql += " AND status=2 AND store_id=@current_store_id AND owner_dealer_id=@current_dealer_id";
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "1911", ConfigTableId = "1", ColumnName = "store_id", LogicalType = "int64" },
+            new() { Id = "1912", ConfigTableId = "1", ColumnName = "owner_dealer_id", LogicalType = "string", ColumnLength = "32" }
+        ]);
+        var hidden = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "101" && field.ConfigColumnId == "18");
+        hidden.IsEdit = 0;
+        hidden.IsShow = 0;
+        hidden.Extra.Clear();
+        var model = GenerationModel.Create(catalog, "Example.PageNonred");
+        var table = model.Tables.Single(candidate => candidate.Source.Id == "1");
+        var page = table.Pages.Single(candidate => candidate.Source.Id == "101");
+        var plan = NonRedundantReadCompilation.ForPage(model, table, page);
+        foreach (var field in new[] { "status", "store_id", "owner_dealer_id" })
+        {
+            Assert.Contains(field, plan.Dependencies);
+            Assert.DoesNotContain(plan.Outputs, output => output.Storage == field);
+        }
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-page-nonred");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), model.Namespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var type = assembly.GetType(model.Namespace + ".Generated.Services.MtPageNonredOrderService", true)!;
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var receipt = type.GetMethod("MutationResult101Async", instance)!;
+            Assert.NotNull(receipt);
+            var readPlan = Assert.IsType<NonRedundantReadPlan>(
+                type.GetField("ReadPlan101", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null));
+            var storedDealer = dealerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var stored = new Dictionary<string, object?>
+            {
+                ["id"] = id, ["yz_project_id"] = 54L, ["group_id"] = 71L, ["name"] = "已保存",
+                ["status"] = 3, ["store_id"] = storeId, ["owner_dealer_id"] = storedDealer
+            };
+            var transport = new TrustedSecurityMemoryProvider { Name = "mysql" };
+            transport.QueryRows = (sql, parameters) =>
+            {
+                Assert.EndsWith(" FOR SHARE", sql);
+                var result = new DataTable();
+                foreach (var column in readPlan.OutputTypes.Keys) result.Columns.Add(column, typeof(object));
+                // 只解释此用例的固定等值参数。没有发给驱动的条件不能替生成服务拦截。
+                foreach (var (field, value) in stored)
+                {
+                    var match = Regex.Match(sql, "`" + field + "`\\s*=\\s*@(?<parameter>[A-Za-z0-9_]+)");
+                    if (match.Success && !Equals(value, parameters[match.Groups["parameter"].Value].Value)) return result;
+                }
+                result.Rows.Add(readPlan.OutputTypes.Keys.Select(column => stored.GetValueOrDefault(column) ?? DBNull.Value).ToArray());
+                return result;
+            };
+            using var session = new DatabaseSession(new(), transport.Orm, transport);
+            var mapper = Activator.CreateInstance(assembly.GetType(model.Namespace + ".Generated.Mappers.MtPageNonredOrderMapper", true)!, session);
+            object?[] arguments = [session, mapper, new SnowflakeIdGenerator(860),
+                Array.Empty<IRecordMutationObserver>(), Array.Empty<IRecordMutationGuard>()];
+            var service = Activator.CreateInstance(type, type.GetConstructors().Single().GetParameters().Length == 6 ? [..arguments, null] : arguments)!;
+            var actor = new RuntimeActor(8, "非冗余写后范围", false, catalog.YzProjectId, "5")
+                { StoreId = storeId, DealerId = dealerId };
+            Task<object?> WriteReceipt(RuntimeActor identity, string parentId = "71") =>
+                session.InTransactionAsync(async () =>
+                {
+                    var call = (Task)receipt.Invoke(service, [id, parentId, identity, CancellationToken.None])!;
+                    await call;
+                    return call.GetType().GetProperty("Result")!.GetValue(call);
+                });
+
+            var saved = await WriteReceipt(actor);
+            Assert.NotNull(saved);
+            Assert.Equal("已保存", saved.GetType().GetProperty("Name")!.GetValue(saved));
+            Assert.Null(await WriteReceipt(actor, "72"));
+            Assert.Null(await WriteReceipt(actor with { StoreId = storeId + 1 }));
+            Assert.Null(await WriteReceipt(actor with { DealerId = dealerId + 1 }));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => WriteReceipt(actor with { StoreId = null }));
+            Assert.Equal(4, transport.Commands.Count);
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
     /// <summary>原版本无常量的页面不增加静态计划，保持现有生成与运行时路径。</summary>
     [Fact]

@@ -659,6 +659,9 @@ internal static class GeneratedNonRedundantReadCatalog
                 if(source=="parent")result.AppendLine("        if(string.IsNullOrWhiteSpace(parentId))throw new ArgumentException(\"当前页面要求parentId。\");");
                 result.AppendLine($"        filters.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.Equal,{ScopeValue(column,source=="project"?"actor.ProjectId":"parentId!")}));");
             }
+            // 写后仍受真实账号归属限制，状态等列表常量允许随本次业务写入变化。
+            foreach (var (column, value) in AccountScopeFields(table, page))
+                result.AppendLine($"        filters.Add(new({Literal(column.Source.ColumnName)},FixedReadComparison.Equal,{value}));");
             result.AppendLine($"        var rows=await new NonRedundantReader(session).KeyRowsAsync({readPlan},filters,[id],cancellationToken,projectId:actor.ProjectId,currentRead:true);")
                 .AppendLine($"        return rows.Count==0?null:{NonRedundantProjectionCall(model,table,page,"rows","true",true)};").AppendLine("    }");
         }
