@@ -159,6 +159,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
             ["//##insert_parent_id_value##"]=string.Join("\n",page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>$"that.entity.{scope.Column.JsonName}=that.parent_id;")),
             ["##function_form_save##"]=functionForm?"        this.validateOriginalFunctionForm(successFunction);":LegacyFunctionSave,
             ["##function_form_layout_error##"]=tabs?"          this.revealDetailValidationError(err);\n":"",
+            ["##record_form_layout_error##"]=tabs?"          this.revealDetailValidationError(err);\n":"",
             ["//##detail_layout_validation_error##"]=tabs?"this.revealDetailValidationError(err);":"",
             ["//##original_methods##"]=Runtime(c),["##table_name##"]=table.Source.TableName,["##table_camel_name##"]=GenerationModel.Camel(table.Source.TableName),["##page_sn##"]=page.Source.Id,
             ["##$uni-primary##"]=c.PrimaryColor,["##is_auto_back_on_mobile_save##"]=Enabled(page.Source.Extra,"isAutoBackOnMobileSave").ToString().ToLowerInvariant()

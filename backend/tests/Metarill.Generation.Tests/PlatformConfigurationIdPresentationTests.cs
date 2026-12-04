@@ -39,8 +39,8 @@ public sealed class PlatformConfigurationIdPresentationTests
                 var relative=Path.Combine("frontend/pages/yzp",page);
                 Assert.Equal(File.ReadAllBytes(Path.Combine(expected,relative)),File.ReadAllBytes(Path.Combine(output,relative)));
             }
-            // 未受另行批准的List分页影响的原页面仍须匹配最初整文件摘要，不能只让两个新输出互相作证。
-            Assert.Equal("0034524cb455b65559fbae1a585c4685379767c0eb5dbe03a8c1ae43051222e8",
+            // 校验采用当前值后更新固定基线。ID 类型转换仍须保持该页面的完整生成结果。
+            Assert.Equal("61b792af5dde77b55dc6c446ec2d197fba73f0498c97b96bc928420d566dc534",
                 Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(output,"frontend/pages/yzp/config_child-detail-1679390851298631682.vue")))));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}

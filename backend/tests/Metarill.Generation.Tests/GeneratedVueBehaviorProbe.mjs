@@ -38,6 +38,49 @@ function loaded(entity={}){
  const f=mountGenerated(detail,{}, {id:longId,parent_id:parentId});const get=f.requests.find(item=>item.options.url.includes('/detail/'));f.respond(get,{id:longId,name:'原名',remark:null,status:0,statusShow:'停用',amount:0,enabled:false,groupName:'只读名称',readOnlyEcho:'回显保留',...entity});return f
 }
 {
+ const f=loaded()
+ try {
+  const validations=[]
+  f.state.$refs.entityForm.validate=()=>new Promise((resolve,reject)=>validations.push({name:f.state.entity.name,resolve,reject}))
+  let continued=0
+  const save=async()=>{f.state.saveEntity(()=>continued++);await f.flush()}
+  f.state.entity.name='校验起始值'
+  await save()
+  assert.equal(validations.at(-1).name,'校验起始值')
+  f.state.entity.name=''
+  validations.at(-1).resolve({})
+  await f.flush()
+  assert.equal(f.writes().length,0,'旧校验通过不能提交当前空值')
+  assert.equal(validations.at(-1).name,'')
+  validations.at(-1).reject([{key:'name'}])
+  await f.flush()
+  assert.equal(f.writes().length,0)
+  assert.equal(continued,0)
+
+  await save()
+  f.state.entity.name='修正后的当前值'
+  validations.at(-1).reject([{key:'name'}])
+  await f.flush()
+  assert.equal(validations.at(-1).name,'修正后的当前值','旧校验错误不能阻止重新校验新值')
+  assert.equal(f.writes().length,0)
+  validations.at(-1).resolve({})
+  await f.flush()
+  const write=f.writes().at(-1)
+  assert.equal(f.writes().length,1)
+  assert.equal(write.options.data.name,'修正后的当前值')
+  assert.equal(continued,0)
+  f.respond(write,{...f.state.entity})
+  assert.equal(continued,1)
+
+  await save()
+  f.state.id='9007199254740994'
+  validations.at(-1).resolve({})
+  await f.flush()
+  assert.equal(f.writes().length,1,'旧详情的校验回执不能发送新记录的保存')
+ }finally{f.app.unmount()}
+ console.log('通过：普通详情只提交通过当前表单校验的值，切记录使待完成的校验失效')
+}
+{
  const f=loaded({fee:'1',rank:longId,tier:'basic'});try{
  assert.equal(f.state.feeRange[0].value,'1');assert.equal(f.state.feeRange[1].value,'1');assert.equal(f.state.rankRange[0].value,longId);assert.equal(typeof f.state.rankRange[0].value,'string');assert.equal(f.state.tierRange[0].value,'basic')
  f.state.remarkRtfDo('edit');const nav=f.navigations.at(-1),messages=[];assert.equal(nav.url,'/pages/main/rtf/rtf?action=edit');nav.success({eventChannel:{emit:(...args)=>messages.push(args)}});assert.deepEqual(plain(messages),[['sendRtf',{data:''}]]);nav.events.onReceiveRtf('');assert.equal(f.state.entity.remark,null)

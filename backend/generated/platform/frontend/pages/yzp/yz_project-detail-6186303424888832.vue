@@ -389,7 +389,7 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
         },
       })
     },
-    saveEntity: function (successFunction, close) {
+    saveEntity: async function (successFunction, close) {
       this.permissionVersion++;
       if (!this._alive || this.saving || this.readOnlyCondition || (!this.page_is_function_table && (this.id ? !this.page_is_save : !this.page_is_new))) return;
       var that = this;
@@ -409,9 +409,22 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
         return;
       }
       const validationCurrent = this.originalContext();
-      this.$refs.entityForm.validate().then(valid_res => {
-        if (!validationCurrent() || this.readOnlyCondition || this.saving) return;
-        //console.log('表单数据信息：', valid_res);
+      const canValidate = () => validationCurrent() && !this.readOnlyCondition && !this.saving && (this.id ? this.page_is_save : this.page_is_new);
+      while (canValidate()) {
+        // 等待原控件同步显隐，再记录这次校验所依据的详情值。
+        await this.$nextTick();
+        const form = this.$refs.entityForm;
+        if (!canValidate() || !form) return;
+        const values = JSON.stringify(this.entity);
+        let failure;
+        try { await form.validate(); } catch (error) { failure = { error }; }
+        if (!canValidate() || this.$refs.entityForm !== form) return;
+        if (values !== JSON.stringify(this.entity)) continue;
+        if (failure) {
+          const err = failure.error;
+          console.log('表单错误信息：', err);
+          return;
+        }
         var method = 'add';
         if (!utils.isBlank(this.id)) {
           method = 'update';
@@ -476,11 +489,8 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
             }
           },
         })
-      }).catch(err => {
-        if (!validationCurrent()) return;
-        
-        console.log('表单错误信息：', err);
-      })
+        return;
+      }
     },
     deleteEntity: function () {
       if (!this._alive || this.saving || this.readOnlyCondition || !this.page_is_delete || !yzp.hasPagePermission(this.page_sn, 'is_delete')) return;
