@@ -128,6 +128,37 @@ try {
  }
  assert.equal(app.validations(), 1)
  assert.equal(app.writes().length, 0)
+
+ // 原 uni-forms 在开始校验时读取字段副本。校验途中改变必填值，旧结果不能放行业务请求。
+ const buttonCalls = () => app.requests.filter(entry => entry.options.url === '/admin/sys/config_button/execute')
+ const validations = []
+ app.state.$refs.entityForm.validate = () => new Promise((resolve, reject) => {
+  validations.push({ title: app.state.entity.title, resolve, reject })
+ })
+ const confirmButton = async () => {
+  app.state.customerButtonHandler63()
+  app.dialogs.at(-1).success({ confirm: true })
+  await app.flush()
+ }
+ app.state.entity.title = '校验开始时有效'
+ await confirmButton()
+ assert.equal(validations.at(-1).title, '校验开始时有效')
+ app.state.entity.title = ''
+ validations.at(-1).resolve({})
+ await app.flush()
+ assert.equal(buttonCalls().length, 1, '不能把校验期间清空的必填值交给业务按钮')
+ assert.equal(validations.length, 2)
+ assert.equal(validations.at(-1).title, '')
+ app.state.entity.title = '修正后的名称'
+ validations.at(-1).reject([{ key: 'title' }])
+ await app.flush()
+ assert.equal(validations.length, 3)
+ assert.equal(validations.at(-1).title, '修正后的名称')
+ validations.at(-1).resolve({})
+ await app.flush()
+ assert.equal(buttonCalls().length, 2)
+ assert.equal(buttonCalls().at(-1).options.data.entity.title, '修正后的名称')
+ assert.equal(app.writes().length, 0)
 } catch (error) {
  failure = error
  throw error

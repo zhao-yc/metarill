@@ -46,6 +46,50 @@ internal static class OriginalUniappDetailRenderer
       try { return Boolean(check()); } catch { return true; }
     },
 """;
+    // 普通详情的兼容分支保持生成内容稳定。实际功能表生成独立的当前值校验。
+    private const string LegacyFunctionSave = """
+        // 功能表不走标准 add/update，只校验表单后交给自定义按钮继续执行。
+        const validationCurrent = this.originalContext();
+      this.$refs.entityForm.validate().then(valid_res => {
+        if (!validationCurrent() || this.readOnlyCondition || this.saving) return;
+          if (successFunction) {
+            successFunction({ code: 200, data: that.entity }, validationCurrent);
+          }
+        }).catch(err => {
+          if (!validationCurrent()) return;
+          //##detail_layout_validation_error##
+          console.log('表单错误信息：', err);
+        })
+""";
+    private const string FunctionFormValidation = """
+    // 等待原表单控件同步显隐和模型。uni-forms 会在校验开始时复制参与校验的值。
+    async validateOriginalFunctionForm(successFunction) {
+      const current = this.originalContext();
+      const available = () => current() && !this.readOnlyCondition && !this.saving;
+      while (available()) {
+        await this.$nextTick();
+        const form = this.$refs.entityForm;
+        if (!available() || !form) return;
+        const values = JSON.stringify(this.entity);
+        let failure;
+        try {
+          await form.validate();
+        } catch (error) {
+          failure = { error };
+        }
+        if (!available() || this.$refs.entityForm !== form) return;
+        // 旧成功和旧错误都不能代替当前值的校验。同步最新控件后再重试。
+        if (values !== JSON.stringify(this.entity)) continue;
+        if (failure) {
+          const err = failure.error;
+##function_form_layout_error##          console.log('表单错误信息：', err);
+          return;
+        }
+        successFunction?.({ code: 200, data: this.entity }, current);
+        return;
+      }
+    },
+""";
     /// <summary>完整渲染单个原详情页，不写生成产物，不依赖旧Java服务或开发机绝对路径。</summary>
     internal static string Render(GenerationModel model, TableModel table, PageModel page, IReadOnlyList<ChildModel> children)
     {
@@ -94,6 +138,8 @@ originalChildrenReady() { return this.recordReady && this.permissionsReady && Bo
 readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Boolean(this.id && !this.recordReady) || Boolean(this.parentReadOnlyCondition || this.routeReadOnly || getApp().globalData.readOnly || (this.page_is_function_table ? !this.page_is_update : this.id ? !this.page_is_update : !this.page_is_new)) || !yzp.hasPagePermission(this.page_sn,this.page_is_function_table || this.id ? 'is_update' : 'is_new'){{(readOnly is not null ? " || Boolean("+readOnly.JavaScript+")" : "")}}; },
 """);
         c.Data.Append($"page_is_update:{ChildrenCompilation.CanUpdate(page).ToString().ToLowerInvariant()},page_is_save:{ChildrenCompilation.CanUpdate(page).ToString().ToLowerInvariant()},page_is_delete:{(table.Source.IsFunctionTable==0&&page.Source.IsDelete==1).ToString().ToLowerInvariant()},page_is_new:{(table.Source.IsFunctionTable==0&&page.Source.IsNew==1).ToString().ToLowerInvariant()},page_is_copy:{(table.Source.IsFunctionTable==0&&page.Source.IsCopy==1).ToString().ToLowerInvariant()},page_is_function_table:{(table.Source.IsFunctionTable==1).ToString().ToLowerInvariant()},detailGridColumns:{c.GridColumns},permissionVersion:0,permissionsReady:false,recordReady:false,saving:false,routeReadOnly:false,changes:{{}},");
+        var functionForm = table.Source.IsFunctionTable == 1;
+        if (functionForm) c.Methods.AppendLine(FunctionFormValidation);
         var childMarkup=Children(c);var values=new Dictionary<string,string>
         {
             ["##mobile_nav_bar##"]=$"<view v-if=\"!is_props\"><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-if='!readOnlyCondition' :border=\"false\" title=\"{Html(page.Source.Name)}\" @clickRight=\"showCustomerButtons\" :rightIcon=\"hasVisibleCustomerButtons ? 'more-filled' : ''\"></uni-nav-bar><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-else :border=\"false\" title=\"{Html(page.Source.Name)}\"></uni-nav-bar></view>",
@@ -111,6 +157,8 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
             ["//##init_lists##"]=c.Init.ToString(),["//##init_dynamic_lists##"]=c.DynamicInit.ToString(),["//##get_entity_img_to_ary##"]="",
             ["//##refresh_child_tables##"]=RefreshChildren(children),
             ["//##insert_parent_id_value##"]=string.Join("\n",page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>$"that.entity.{scope.Column.JsonName}=that.parent_id;")),
+            ["##function_form_save##"]=functionForm?"        this.validateOriginalFunctionForm(successFunction);":LegacyFunctionSave,
+            ["##function_form_layout_error##"]=tabs?"          this.revealDetailValidationError(err);\n":"",
             ["//##detail_layout_validation_error##"]=tabs?"this.revealDetailValidationError(err);":"",
             ["//##original_methods##"]=Runtime(c),["##table_name##"]=table.Source.TableName,["##table_camel_name##"]=GenerationModel.Camel(table.Source.TableName),["##page_sn##"]=page.Source.Id,
             ["##$uni-primary##"]=c.PrimaryColor,["##is_auto_back_on_mobile_save##"]=Enabled(page.Source.Extra,"isAutoBackOnMobileSave").ToString().ToLowerInvariant()

@@ -262,18 +262,7 @@ export default {
       if (!this._alive || this.saving || this.readOnlyCondition || (!this.page_is_function_table && (this.id ? !this.page_is_save : !this.page_is_new))) return;
       var that = this;
       if (this.page_is_function_table) {
-        // 功能表不走标准 add/update，只校验表单后交给自定义按钮继续执行。
-        const validationCurrent = this.originalContext();
-      this.$refs.entityForm.validate().then(valid_res => {
-        if (!validationCurrent() || this.readOnlyCondition || this.saving) return;
-          if (successFunction) {
-            successFunction({ code: 200, data: that.entity }, validationCurrent);
-          }
-        }).catch(err => {
-          if (!validationCurrent()) return;
-          //##detail_layout_validation_error##
-          console.log('表单错误信息：', err);
-        })
+##function_form_save##
         return;
       }
       const validationCurrent = this.originalContext();
