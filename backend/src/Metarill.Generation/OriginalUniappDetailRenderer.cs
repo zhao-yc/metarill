@@ -130,7 +130,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
         var result=Template("original-detail.vue.tpl");foreach(var (marker,value)in values)result=result.Replace(marker,value,StringComparison.Ordinal);
         if(Regex.IsMatch(result,"##[A-Za-z_$][A-Za-z0-9_$]*##"))throw new InvalidOperationException("原详情模板仍有未填充占位符。");return result;
     }
-    /// <summary>原字段自动保存及列表行内失焦保存共用在途草稿，仍由原保存入口校验和串行提交。</summary>
+    /// <summary>原业务详情共用在途草稿。自动保存、再次失焦和保存后动作沿用原续发规则。</summary>
     private static void AddInFlightSaveRecovery(OriginalDetailContext context, Dictionary<string,string> replacements)
     {
         var writable = context.Page.Writable.Select(column => column.JsonName).ToArray();
@@ -144,7 +144,8 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
         replacements["##save_complete##"] = "";
         replacements["##save_pending##"] = "";
         replacements["##save_restore##"] = "";
-        if (!listEdit && autoSave.Length == 0) return;
+        if (!business || writable.Length == 0 || !ChildrenCompilation.CanUpdate(context.Page) && context.Page.Source.IsNew != 1)
+            return;
 
         var registerBlur = "";
         var completeBlur = "";
@@ -167,7 +168,8 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
         }
         var resume = resumeBlur + (autoSave.Length == 0 ? "" : Js(autoSave) + ".some(field => Object.prototype.hasOwnProperty.call(pending, field)) || ");
         replacements["##save_capture##"] = "const submitted = JSON.parse(JSON.stringify(that.entity));\n        let resumeSave;\n        " + registerBlur;
-        replacements["##save_data##"] = "submitted";
+        // 自动与行内保存使用固定请求体。普通保存保持原整对象调用，单独保留比较快照。
+        if (listEdit || autoSave.Length > 0) replacements["##save_data##"] = "submitted";
         replacements["##save_complete##"] = $$"""
           complete() {
             {{completeBlur}}if (resumeSave) that.$nextTick(() => { if (resumeSave()) that.saveEntity(successFunction, close); });

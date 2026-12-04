@@ -454,11 +454,16 @@ that.loadOriginalOptions1679698329655750657();
           method = 'update';
         }
         
+        const submitted = JSON.parse(JSON.stringify(that.entity));
+        let resumeSave;
         that.originalRequest({
           url: '/admin/auto/yz_manager/6031906822946816/' + method + that.buildParentIdQuery(),
           data: that.entity,
           sendSessionId: true,
           method: 'POST',
+          complete() {
+            if (resumeSave) that.$nextTick(() => { if (resumeSave()) that.saveEntity(successFunction, close); });
+          },
           success: function (res) {
             if (res.code == 200) {
               const savedId = originalRecordId(res.data?.id);
@@ -471,8 +476,21 @@ that.loadOriginalOptions1679698329655750657();
               that.notifyMenuMutation();
               if (!validationCurrent()) return;
               that.id = savedId;
+              // 只比较实际请求发出以后的可写字段。回执已经包含同一编辑时直接接受回显。
+              const pending = Object.fromEntries(["name","yzRoleIds","password","realName","mobile","lockIp","lastLoginTime","loginIp","email","phone","isDisabled","salt","oldPassword","notes","isEditPwd","editPwdTime","openid","avatar","dingUserid","dingUnionid","loginRiseTime","loginStopTime","validityTime","yzAdminTypeId"].filter(field => {
+                const actual = JSON.stringify(that.entity[field]);
+                return actual !== JSON.stringify(submitted[field]) && actual !== JSON.stringify(res.data[field]);
+              }).map(field => [field, that.entity[field]]));
               that.applyOriginalServerForm(res.data);
               that.markOriginalRecordReady();
+              if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
+                // 保留服务器回显和新输入。返还操作结果，但在新输入保存前保持详情打开。
+                that.entity = {...that.entity, ...pending};
+                if (successFunction || close)
+                  resumeSave = that.originalContext();
+                that.emitDetailChange('save', res.data, method);
+                return;
+              }
               // 新建后先确认真实记录ID，再继续原“先保存再执行”按钮动作。
               if (successFunction) {
                 successFunction(res, savedCurrent);

@@ -552,11 +552,16 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
           method = 'update';
         }
         that.entity.configTableId=that.parent_id;
+        const submitted = JSON.parse(JSON.stringify(that.entity));
+        let resumeSave;
         that.originalRequest({
           url: '/admin/auto/config_column/6217715532627968/' + method + that.buildParentIdQuery(),
           data: that.entity,
           sendSessionId: true,
           method: 'POST',
+          complete() {
+            if (resumeSave) that.$nextTick(() => { if (resumeSave()) that.saveEntity(successFunction, close); });
+          },
           success: function (res) {
             if (res.code == 200) {
               const savedId = originalRecordId(res.data?.id);
@@ -569,8 +574,21 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
               that.notifyMenuMutation();
               if (!validationCurrent()) return;
               that.id = savedId;
+              // 只比较实际请求发出以后的可写字段。回执已经包含同一编辑时直接接受回显。
+              const pending = Object.fromEntries(["name","joinTable","isHideSelectGrid","isJoinColumn","columnType","columnConstrain","columnLength","columnFullName","isAutoPostBackQuery","saveOption","displayOption","description","developerRemarks","isAutoUpdate","isCopy","queryDefaultValue","columnName","matchType","width","configTableName","isInGrid","isInFilter","isInEdit","controlKind","isReadOnly","controlDetail","isMust","filterControlKind","linkConfigTableName","linkConfigPageName","sortNo","defaultValue","initValue","isPrint","importNo","controlWidth","colSpan","align","isAutoPostBack","visibleCondition","isSort","sumKind","isVirtualColumn","logicalType","mobileListPageColSpan","precision","isDbNotNull","scale"].filter(field => {
+                const actual = JSON.stringify(that.entity[field]);
+                return actual !== JSON.stringify(submitted[field]) && actual !== JSON.stringify(res.data[field]);
+              }).map(field => [field, that.entity[field]]));
               that.applyOriginalServerForm(res.data);
               that.markOriginalRecordReady();
+              if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
+                // 保留服务器回显和新输入。返还操作结果，但在新输入保存前保持详情打开。
+                that.entity = {...that.entity, ...pending};
+                if (successFunction || close)
+                  resumeSave = that.originalContext();
+                that.emitDetailChange('save', res.data, method);
+                return;
+              }
               // 新建后先确认真实记录ID，再继续原“先保存再执行”按钮动作。
               if (successFunction) {
                 successFunction(res, savedCurrent);

@@ -682,11 +682,16 @@ this.$refs.ChildList1610249810450849794?.refreshData();
           method = 'update';
         }
         
+        const submitted = JSON.parse(JSON.stringify(that.entity));
+        let resumeSave;
         that.originalRequest({
           url: '/admin/auto/config_table/6191083005411328/' + method + that.buildParentIdQuery(),
           data: that.entity,
           sendSessionId: true,
           method: 'POST',
+          complete() {
+            if (resumeSave) that.$nextTick(() => { if (resumeSave()) that.saveEntity(successFunction, close); });
+          },
           success: function (res) {
             if (res.code == 200) {
               const savedId = originalRecordId(res.data?.id);
@@ -699,8 +704,21 @@ this.$refs.ChildList1610249810450849794?.refreshData();
               that.notifyMenuMutation();
               if (!validationCurrent()) return;
               that.id = savedId;
+              // 只比较实际请求发出以后的可写字段。回执已经包含同一编辑时直接接受回显。
+              const pending = Object.fromEntries(["name","tableName","isRongyu","isFunctionTable","sql","isView","oracleSql","whereSql","orderBy","groupBy","pageSize","isEdit","isNew","isSave","isDelete","isSearch","beforeDeleteSql","afterSaveSql","afterImportSql","isImport","isExport","isMultiSelect","isLazyQuery","gridEdit","title","title2","title3","isSum","gridWidth","isPrintPreview","isBatchDelete","importMethod","readOnlyCondition","popWindowWidth","popWindowHeight","isExportEdit","isNoSaveAndClose","isUpdate","isHeadGroup","isModifyLog","layout","connString","exportMethod","importNo","copyMethod","sqlMore","authorizeScheme","clearMethod","isRaw","sameEditCode","sqlGrid","dataSrc","mainColumn","batchNewPageName","editTableId","editTableName","editPageId","editPageName","editKeyColumn","buttonVisible","autoSave","childPlace","superColumnName","editPageUrl","displayOption","bpmStepKind","documentReady","help","editWidth","isPlatform","isSys","isRepeatPwd","yzAdminTypeId","scopeKind"].filter(field => {
+                const actual = JSON.stringify(that.entity[field]);
+                return actual !== JSON.stringify(submitted[field]) && actual !== JSON.stringify(res.data[field]);
+              }).map(field => [field, that.entity[field]]));
               that.applyOriginalServerForm(res.data);
               that.markOriginalRecordReady();
+              if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
+                // 保留服务器回显和新输入。返还操作结果，但在新输入保存前保持详情打开。
+                that.entity = {...that.entity, ...pending};
+                if (successFunction || close)
+                  resumeSave = that.originalContext();
+                that.emitDetailChange('save', res.data, method);
+                return;
+              }
               // 新建后先确认真实记录ID，再继续原“先保存再执行”按钮动作。
               if (successFunction) {
                 successFunction(res, savedCurrent);

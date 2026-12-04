@@ -521,11 +521,16 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
           method = 'update';
         }
         
+        const submitted = JSON.parse(JSON.stringify(that.entity));
+        let resumeSave;
         that.originalRequest({
           url: '/admin/auto/config_page/1869016706289577986/' + method + that.buildParentIdQuery(),
           data: that.entity,
           sendSessionId: true,
           method: 'POST',
+          complete() {
+            if (resumeSave) that.$nextTick(() => { if (resumeSave()) that.saveEntity(successFunction, close); });
+          },
           success: function (res) {
             if (res.code == 200) {
               const savedId = originalRecordId(res.data?.id);
@@ -538,8 +543,21 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
               that.notifyMenuMutation();
               if (!validationCurrent()) return;
               that.id = savedId;
+              // 只比较实际请求发出以后的可写字段。回执已经包含同一编辑时直接接受回显。
+              const pending = Object.fromEntries(["name","orderBy","whereSql","exactDataManageMatchField","pageSize","isEdit","isNew","isUpdate","isDelete","isSearch","isSum","isBatchDelete","isImport","isExport","isMultiSelect","isExportEdit","exportMethod","isCopy","readOnlyCondition","importMethod","buttonVisible","isAfterAdd","isAfterSave","isBeforeSave","childPlace","isAfterDelete","isRepeatPwd","saveAutoClose","childStyle","isBeforeDelete","configTableName","isAutoHide","isListEdit","parentConfigTableId","parentConfigTableName","type","parentConfigPageId","parentConfigPageName","importNo","yzAdminTypeId"].filter(field => {
+                const actual = JSON.stringify(that.entity[field]);
+                return actual !== JSON.stringify(submitted[field]) && actual !== JSON.stringify(res.data[field]);
+              }).map(field => [field, that.entity[field]]));
               that.applyOriginalServerForm(res.data);
               that.markOriginalRecordReady();
+              if (!that.readOnlyCondition && Object.keys(pending).length > 0) {
+                // 保留服务器回显和新输入。返还操作结果，但在新输入保存前保持详情打开。
+                that.entity = {...that.entity, ...pending};
+                if (successFunction || close)
+                  resumeSave = that.originalContext();
+                that.emitDetailChange('save', res.data, method);
+                return;
+              }
               // 新建后先确认真实记录ID，再继续原“先保存再执行”按钮动作。
               if (successFunction) {
                 successFunction(res, savedCurrent);

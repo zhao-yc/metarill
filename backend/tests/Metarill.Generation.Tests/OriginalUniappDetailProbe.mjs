@@ -97,7 +97,18 @@ if(!['selection','json-visibility','button-dialog'].includes(scenario)){
  f.setParentReadonly(false);await f.flush()
  assert.equal(input().props.modelValue,null);assert.equal(f.requests.length,originalRequestCount)
  f.state.saveEntity();await f.flush();const save=f.requests.find(request=>request.url.includes('/update?'));assert(save);assert.strictEqual(save.data,f.state.entity);assert.equal(save.data.readOnlyEcho,'服务端只读回显');assert.equal(save.data.notes,null);assert.equal(save.data.rtf,null);assert.equal(save.data.amount,0);assert.equal(save.data.isEnabled,0);assert.equal(save.data.id,id);assert.equal(save.data.yzProjectId,undefined);assert.equal(save.data.parentId,undefined);assert.match(save.url,/parentId=9007199254742000/);assert.equal(f.validations(),1)
- f.respond(save,{...f.row,notes:'保存后'});assert.equal(f.state.saving,false)
+ f.state.entity.notes='请求期间继续编辑的草稿'
+ const writeCount=()=>f.requests.filter(request=>request.url.includes('/update?')).length
+ f.respond(save,{...f.row,notes:'旧保存回显',readOnlyEcho:'最新服务端回显'});await f.flush()
+ assert.equal(f.state.saving,false)
+ assert.equal(f.state.entity.notes,'请求期间继续编辑的草稿','普通保存的回显应保留后续输入')
+ assert.equal(f.state.entity.readOnlyEcho,'最新服务端回显')
+ assert.equal(writeCount(),1,'普通输入继续保留草稿，等待显式保存')
+ f.state.saveEntity();await f.flush()
+ const secondSave=f.requests.at(-1);assert.equal(writeCount(),2)
+ assert.equal(secondSave.data.notes,'请求期间继续编辑的草稿')
+ f.respond(secondSave,{...f.row,notes:'第二次保存后的回显'});await f.flush()
+ assert.equal(f.state.entity.notes,'第二次保存后的回显')
  f.state.rtfRtfDo('edit');const editor=f.navigations.at(-1);editor.events.onReceiveRtf('');assert.equal(f.state.entity.rtf,null);editor.events.onReceiveRtf('<p>修改</p>');assert.equal(f.state.entity.rtf,'<p>修改</p>')
  f.state.rtfRtfDo('edit');const late=f.navigations.at(-1);f.storage.sysParams={yzProjectId:'其他项目'};late.events.onReceiveRtf('迟到');assert.equal(f.state.entity.rtf,'<p>修改</p>')
  }finally{f.app.unmount()}

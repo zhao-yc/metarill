@@ -566,15 +566,15 @@
     },
     {
       "path": "frontend/pages/yzp/config_button-detail-1870796062470516738.vue",
-      "sha256": "9e4690afd381bca5b4bde8cab710d8b0a512e817dca8242b3e7cb48f2afc457c"
+      "sha256": "78159d8546f06191d956e41965b11aedc856796a892c842530fc32fcda0877f5"
     },
     {
       "path": "frontend/pages/yzp/config_button-detail-2123324900609867777.vue",
-      "sha256": "2eb51442fb7f8801b8a4eea24cc093b766774b0f8a824fb1db9198c1880bc011"
+      "sha256": "2560a37a7a8cb78cd366bff9d30a9ee0c6138ca110aa49a1588a185abbcd867e"
     },
     {
       "path": "frontend/pages/yzp/config_button-detail-7097193256583168.vue",
-      "sha256": "ad7080452923040123e2466030ea15d4e351a4708670f4e055142f7ffda11fe3"
+      "sha256": "8d12bc8487a339ab0e97cd7148241605ab4b21757862d642151015b36264d5eb"
     },
     {
       "path": "frontend/pages/yzp/config_button-list-1870796062470516738.vue",
@@ -590,7 +590,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_child-detail-1679390851298631682.vue",
-      "sha256": "42ffe2ffb16ea71174f1a0c9001dea267c30e9c37b5391dfa8984c99e8f6ab2d"
+      "sha256": "42acb7d1a1e317abd7d0bcc9c985310641c35eb8b9f63ce6c09b30f9bc474280"
     },
     {
       "path": "frontend/pages/yzp/config_child-list-1679390851298631682.vue",
@@ -598,7 +598,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_column-detail-6217715532627968.vue",
-      "sha256": "b2fd5d11689f6e0a1c1219ec4908ee74fe839ad05e6661db41fe16e2da6cd9fc"
+      "sha256": "0eaff292cd12b08a851e180c599d3b6563a4b4c182e81fb9dda3c21ea436ac3b"
     },
     {
       "path": "frontend/pages/yzp/config_column-list-6217715532627968.vue",
@@ -606,7 +606,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-detail-2062361618137833473.vue",
-      "sha256": "b7abca3a3b294090c511b9f2eec8ab1a5a27e8772c11bd51f3bfbf2ec1bccc83"
+      "sha256": "3a218df326391764bcd28d6e4119a466cd2181fa9bac644a150b06a1bbc4dcd6"
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-list-2062361618137833473.vue",
@@ -642,15 +642,15 @@
     },
     {
       "path": "frontend/pages/yzp/config_page-detail-1868973685063311361.vue",
-      "sha256": "84f3e1a620b02584ad340317c412742463905bfa03e13ca49ca795449ecd8c1a"
+      "sha256": "5a52ad81363a36a902a7dbd4bcdd9efc244c078e597021c6ab83c70118f6ce4e"
     },
     {
       "path": "frontend/pages/yzp/config_page-detail-1869016706289577986.vue",
-      "sha256": "e40cf24860c0f1a5e6e9acf0747f5594e39c0b8c893187e631dc3511faac8a89"
+      "sha256": "5762167466c77d967b8461c72d22f980383ba5a469f9b4b1ecce4878d20283e4"
     },
     {
       "path": "frontend/pages/yzp/config_page-detail-6191175925956608.vue",
-      "sha256": "bbe820b06a3ca680497d182dd5b3351fc22ad3dce9b0e4ec0933ddb372dff70f"
+      "sha256": "7c5815ce6c475d1a99170a6d2d2ef44a383d946434acd5d5f9b272a9845d581e"
     },
     {
       "path": "frontend/pages/yzp/config_page-list-1868973685063311361.vue",
@@ -666,7 +666,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_page_column-detail-6218036784398336.vue",
-      "sha256": "78ae3cfcd0113a6b20f8e7b0c7ca334e0cd9128d81856569095a216010c6bf87"
+      "sha256": "a11438d8c5649c2414076f6e19cad22bfbc91033fa08f55f86668477a0166994"
     },
     {
       "path": "frontend/pages/yzp/config_page_column-list-6218036784398336.vue",
@@ -674,7 +674,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_table-detail-6191083005411328.vue",
-      "sha256": "d40ef243956c9b316b41b62013b59386a91acd2d7f6f07b1fbe0c26c6415d179"
+      "sha256": "08bb24a3b8f2d6a3e70a0744ee9adeb9abc5f4a264c4e5daa69468a1d4e44058"
     },
     {
       "path": "frontend/pages/yzp/config_table-list-6191083005411328.vue",
@@ -686,7 +686,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_admin_type-detail-1696799309006348290.vue",
-      "sha256": "3b8d9070ebe07a9e8cf3ba9e07542f49d6b22b2edb695df35a9052c05f60950c"
+      "sha256": "0c9fdc110b8f128b1ecaac62cebc7e32242e1df46b2e7f15901ffa8af2d9f584"
     },
     {
       "path": "frontend/pages/yzp/yz_admin_type-list-1696799309006348290.vue",
@@ -694,7 +694,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager-detail-6031906822946816.vue",
-      "sha256": "40da8d732dbce95f330e03259aad828b2150b331a575720b5a77a09e18359432"
+      "sha256": "7a4698c0b48b96a46d4037f5da772c432b634015958a6ae8c42f42619b463a46"
     },
     {
       "path": "frontend/pages/yzp/yz_manager-list-6031906822946816.vue",
@@ -702,7 +702,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices-detail-6220589291798528.vue",
-      "sha256": "67cf84d8d958918337814471a8234ea1f458b638e35d8335dc9ddcaad1cce12b"
+      "sha256": "f56118f3345e1d3bdcc39a571e8f13fb40569d165dd8b3008673a639a9d3c102"
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices-list-6220589291798528.vue",
@@ -710,7 +710,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices_project-detail-6220608155484160.vue",
-      "sha256": "b9fbe2c7fe93e4f81a7d94cf568fe66efd2dc85aa0992501725e55570d212f2c"
+      "sha256": "edf8625be46ec471d0afa6de2c8fa05ee15f88198133f6057631b5920bf68276"
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices_project-list-6220608155484160.vue",
@@ -718,7 +718,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_project-detail-6186303424888832.vue",
-      "sha256": "a55dad15ce81ed346ac5b96690a95d04802611e97a6503577ef94c2b54036ed2"
+      "sha256": "de4678226e7936807cd78c16b35bd1ea7f05726e8badb37023cb937d6b3e084d"
     },
     {
       "path": "frontend/pages/yzp/yz_project-list-6186303424888832.vue",
@@ -726,7 +726,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_role-detail-1692532858529329154.vue",
-      "sha256": "e845ef40350fd426aa5c79960c76e3345f7cc7e3d1f99cb0acd48f8c70b05031"
+      "sha256": "b84970921e495bfc0d7aad5b2332ed65545b827b24aef152839c58b0eefa755d"
     },
     {
       "path": "frontend/pages/yzp/yz_role-list-1692532858529329154.vue",
