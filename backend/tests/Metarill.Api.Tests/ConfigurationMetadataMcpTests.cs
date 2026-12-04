@@ -100,13 +100,14 @@ public sealed partial class ConfigurationMetadataMcpTests
         var data = Success(reply);
         Assert.Equal(Id(Column), data.GetProperty("columnId").GetString());
         var controls = data.GetProperty("controls").EnumerateArray().ToArray();
-        Assert.Equal(2, controls.Length);
-        Assert.All(controls, control =>
+        Assert.Equal(6, controls.Length);
+        Assert.All(controls, control => Assert.Equal(Id(Column + 1), control.GetProperty("columnId").GetString()));
+        foreach (var path in new[] { "nameField", "whereSql", "orderBy" })
         {
-            Assert.Equal(Id(Column + 1), control.GetProperty("columnId").GetString());
-            Assert.Equal("nameField", control.GetProperty("referencePath").GetString());
-        });
-        Assert.Equal(Id(Field), controls[1].GetProperty("pageColumnId").GetString());
+            var matches = controls.Where(control => control.GetProperty("referencePath").GetString() == path).ToArray();
+            Assert.Equal(new[] { "column", "pageColumn" }, matches.Select(control => control.GetProperty("sourceType").GetString()));
+            Assert.Equal(Id(Field), matches[1].GetProperty("pageColumnId").GetString());
+        }
         Assert.DoesNotContain("PRIVATE_FIXTURE_CONDITION", data.GetRawText());
 
         var formInput = Success(await ConfigurationMetadataMcpTools.GetColumnReferences(Id(Column + 2), fixture.Candidates,
@@ -470,7 +471,7 @@ public sealed partial class ConfigurationMetadataMcpTests
             rows["config_table"] = [Row(Table, Project, ("table_name", "reference_target")), Row(Table + 1, Project, ("table_name", "reference_source"))];
             rows["config_column"] = [Row(Column, Project, ("config_table_id", Table), ("column_name", "name"), ("logical_type", "string")),
                 Row(Column + 1, Project, ("config_table_id", Table + 1), ("column_name", "reference_target_ids"), ("logical_type", "string"),
-                    ("control_kind", "MultiCheckBoxDatabase"), ("control_detail", """{"table":"reference_target","whereSql":"name=@formParameters.referenceFilter AND name<>'PRIVATE_FIXTURE_CONDITION'"}""")),
+                    ("control_kind", "MultiCheckBoxDatabase"), ("control_detail", """{"table":"reference_target","whereSql":"name=@formParameters.referenceFilter AND name<>'PRIVATE_FIXTURE_CONDITION'","orderBy":"name ASC"}""")),
                 Row(Column + 2, Project, ("config_table_id", Table + 1), ("column_name", "reference_filter"), ("logical_type", "string"))];
             rows["config_page"] = [Row(Page, Project, ("config_table_id", Table + 1), ("yz_admin_type_id", Admin))];
             rows["config_page_column"] = [Row(Field, Project, ("config_page_id", Page), ("config_column_id", Column + 1), ("control_detail", """{"nameField":"name"}"""))];

@@ -208,6 +208,69 @@ public sealed class ConfigurationReferenceRulesTests
         Assert.Equal(expectedReferences, ConfigurationReferenceRules.Build(catalog, "22").Controls.Count);
     }
 
+    /// <summary>候选筛选和排序可使用未显示的字典列，定位结果沿实际表级与页级条件。</summary>
+    [Theory]
+    [InlineData("List", 0)]
+    [InlineData("SelectPage", 1)]
+    [InlineData("MultiSelectPage", 2)]
+    [InlineData("MultiCheckBoxDatabase", 0)]
+    public void Candidate_conditions_and_order_report_effective_dictionary_references(string kind, int pageType)
+    {
+        var catalog = Catalog();
+        catalog.ConfigPages.Single(page => page.Id == "100").Extra["type"] = JsonSerializer.SerializeToElement(pageType);
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = kind;
+        if (kind == "MultiCheckBoxDatabase") source.ColumnName = "target_table_ids";
+        source.ControlDetail = """{"pageId":"100","nameField":"title","whereSql":"status_flag=1 AND title<>'PRIVATE_SENTINEL alternate_status'","orderBy":"displayRank DESC"}""";
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "12", ConfigTableId = "1", ColumnName = "status_flag", LogicalType = "int32", YzProjectId = "1" },
+            new() { Id = "13", ConfigTableId = "1", ColumnName = "display_rank", LogicalType = "int32", YzProjectId = "1" },
+            new() { Id = "14", ConfigTableId = "1", ColumnName = "alternate_status", LogicalType = "int32", YzProjectId = "1" },
+            new() { Id = "15", ConfigTableId = "1", ColumnName = "alternate_rank", LogicalType = "int32", YzProjectId = "1" }
+        ]);
+
+        var condition = ConfigurationReferenceRules.Build(catalog, "12");
+        var order = ConfigurationReferenceRules.Build(catalog, "13");
+        Assert.Equal(new[] { "column", "pageColumn" }, condition.Controls.Select(item => item.SourceType));
+        Assert.Equal(new[] { "column", "pageColumn" }, order.Controls.Select(item => item.SourceType));
+        Assert.All(condition.Controls, item => Assert.Equal("whereSql", item.ReferencePath));
+        Assert.All(order.Controls, item => Assert.Equal("orderBy", item.ReferencePath));
+        Assert.DoesNotContain("PRIVATE_SENTINEL", JsonSerializer.Serialize(condition));
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "14").Controls);
+
+        var field = catalog.ConfigPageColumns.Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"whereSql":"alternate_status=1","orderBy":"alternateRank ASC"}""");
+        Assert.Equal("column", Assert.Single(ConfigurationReferenceRules.Build(catalog, "12").Controls).SourceType);
+        Assert.Equal("column", Assert.Single(ConfigurationReferenceRules.Build(catalog, "13").Controls).SourceType);
+        Assert.Equal("31", Assert.Single(ConfigurationReferenceRules.Build(catalog, "14").Controls).PageColumnId);
+        Assert.Equal("31", Assert.Single(ConfigurationReferenceRules.Build(catalog, "15").Controls).PageColumnId);
+
+        if (pageType == 0) return;
+        catalog.ConfigPages.Single(page => page.Id == "100").Extra["type"] = JsonSerializer.SerializeToElement(0);
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "14").Controls);
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "15").Controls);
+    }
+
+    /// <summary>固定下拉清空页面条件和排序，普通下拉只继承原表级条件。</summary>
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    public void List_dictionary_references_follow_page_condition_and_sort_clearing(bool fixedQuery, int conditionCount)
+    {
+        var catalog = Catalog();
+        if (fixedQuery) catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = 0;
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = "List";
+        source.ControlDetail = """{"pageId":"100","nameField":"title","whereSql":"status_flag=1","orderBy":"statusFlag DESC"}""";
+        catalog.ConfigColumns.Add(new() { Id = "12", ConfigTableId = "1", ColumnName = "status_flag", LogicalType = "int32", YzProjectId = "1" });
+        var field = catalog.ConfigPageColumns.Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"whereSql":null,"orderBy":null}""");
+
+        var references = ConfigurationReferenceRules.Build(catalog, "12").Controls;
+        Assert.Equal(conditionCount, references.Count(item => item.ReferencePath == "whereSql"));
+        Assert.Equal("column", Assert.Single(references, item => item.ReferencePath == "orderBy").SourceType);
+    }
+
     /// <summary>旧声明同时参与List名称和单层联接引用。显式失效页继续保持不可推断。</summary>
     [Theory]
     [InlineData("joinTable")]

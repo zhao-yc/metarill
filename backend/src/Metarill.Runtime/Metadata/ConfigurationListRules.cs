@@ -84,8 +84,7 @@ internal static class ConfigurationListRules
         {
             if (definition.TableId.Length > 0 && definition.TableId != tableKey) return null;
             var usage = definition.NameField == columnName ? "显示" :
-                ConfigurationSortRules.Fields(definition.Order).Any(field => ConfigurationSortRules.MatchesColumnName(columnName, field))
-                    ? "排序" : null;
+                ConfigurationSortRules.ReferencesField(definition.Order, columnName) ? "排序" : null;
             if (usage is null && definition.Where.Length == 0 && definition.FixedWhere.Length == 0) return null;
             var target = await ResolveTargetAsync(store, project, source, definition, token);
             if (target.Id != tableKey) return null;

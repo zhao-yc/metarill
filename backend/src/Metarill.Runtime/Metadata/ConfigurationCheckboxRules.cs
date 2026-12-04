@@ -116,9 +116,7 @@ internal static class ConfigurationCheckboxRules
             var current = TargetReferences(effective, source);
             if (current.TableIds.Length > 0 && !current.TableIds.Contains(key, StringComparer.Ordinal)) return null;
             var usage = effective.NameField == name ? "显示" :
-                MetadataValidation.IsSortExpression(effective.OrderBy) &&
-                ConfigurationSortRules.Fields(effective.OrderBy).Any(field => ConfigurationSortRules.MatchesColumnName(name, field))
-                    ? "排序" : null;
+                ConfigurationSortRules.ReferencesField(effective.OrderBy, name) ? "排序" : null;
             if (usage is null && string.IsNullOrWhiteSpace(effective.WhereSql)) return null;
             var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
             if (target.Id != key) return null;

@@ -101,8 +101,7 @@ internal static class ConfigurationSelectionRules
 
         string? QueryReference(SelectionControlDetail definition)
         {
-            if (MetadataValidation.IsSortExpression(definition.OrderBy) &&
-                ConfigurationSortRules.Fields(definition.OrderBy).Any(field => ConfigurationSortRules.MatchesColumnName(name, field)))
+            if (ConfigurationSortRules.ReferencesField(definition.OrderBy, name))
                 return $"该选择页的排序字段 {name}";
             return ConfigurationRelationConditions.ReferencesField(definition.WhereSql, queryFields, name)
                 ? $"该选择页的附加条件字段 {name}" : null;

@@ -33,7 +33,7 @@ internal static class ConfigurationReferenceRules
         var coverage = new List<string>
         {
             "检查当前项目的页面字段、索引字段、下拉、单选、多选、普通数据库复选和级联的结构化映射及已保存的多级联接。",
-            "已支持的候选条件按变量语法定位当前表单字段，并识别实际页面覆盖。",
+            "已支持的候选条件按语法定位字典列与当前表单字段，固定排序沿实际列及页面覆盖定位。",
             "SQL、排序表达式、自定义控件脚本、动态规则和手写代码不做全文推断；无命中不代表不存在这些依赖。",
             "下拉、单选、多选和复选沿各自的有效页面明细，级联页面明细整体覆盖。",
             "显式目标标识越界时不按同名表回退。未知目标和无效配置需打开原配置核对。"
@@ -45,6 +45,7 @@ internal static class ConfigurationReferenceRules
                 overridden ? "含页面覆盖明细，按控件规则生效" : "继承表字段控件明细");
         }).ToArray();
         var controls = new List<ConfigurationControlReference>();
+        string[]? queryFields = null;
         var formProperty = ConfigurationRelationConditions.FormPropertyName(target.ColumnName);
         var joinConsumers = FindRelationConsumers(columns, tables, pages, new(ConfigurationRelationReferenceKind.Column, target.Id),
             source => coverage.Add("未能解析字段 " + source.Id + " 的关联列映射，需打开原配置核对。"));
@@ -79,6 +80,19 @@ internal static class ConfigurationReferenceRules
             if (source.ConfigTableId != owner.Id || formProperty.Length == 0) return;
             if (ConfigurationRelationFormReferences.ReadInputProperties(owner.TableName, where).Contains(formProperty, StringComparer.Ordinal))
                 Add(source, field, owner, "whereSql.formParameters", target.ColumnName);
+        }
+        // 字典字段使用和配置保护相同的可查询列。按语法分别定位条件及排序用途。
+        void AddDictionaryQuery(ColumnMetadata source, PageColumnMetadata? field, TableMetadata referenced,
+            string where, string order)
+        {
+            if (referenced.Id != owner.Id) return;
+            if (ConfigurationSortRules.ReferencesField(order, target.ColumnName))
+                Add(source, field, referenced, "orderBy", target.ColumnName);
+            if (string.IsNullOrWhiteSpace(where)) return;
+            queryFields ??= ConfigurationPageQueryRules.QueryableColumns(owner, columns.Where(column => column.ConfigTableId == owner.Id))
+                .Select(column => column.ColumnName).ToArray();
+            if (ConfigurationRelationConditions.ReferencesField(where, queryFields, target.ColumnName))
+                Add(source, field, referenced, "whereSql", target.ColumnName);
         }
         // 表名仅在项目内唯一匹配；显式标识不存在时绝不按名称寻找替代对象。
         TableMetadata? Table(string? id, string? name)
@@ -116,10 +130,15 @@ internal static class ConfigurationReferenceRules
                     var referenced = Table(tableId, tableName);
                     if (referenced is null || !definition.MatchesTable(source, referenced) ||
                         pageTable is not null && pageTable.Id != referenced.Id) return;
+                    var where = definition.Where;
                     if (definition.Where != definition.FixedWhere)
-                        AddForm(source, field, ConfigurationListRules.EffectiveWhere(catalog, referenced, definition));
+                    {
+                        where = ConfigurationListRules.EffectiveWhere(catalog, referenced, definition);
+                        AddForm(source, field, where);
+                    }
                     Add(source, field, referenced, "nameField", definition.NameField);
                     Add(source, field, referenced, "idField", "id");
+                    AddDictionaryQuery(source, field, referenced, where, definition.Order);
                     return;
                 }
                 if (source.ControlKind is "SelectPage" or "MultiSelectPage")
@@ -133,6 +152,9 @@ internal static class ConfigurationReferenceRules
                         baseline.PageId.Length > 0 && PageTable(baseline.PageId)?.Id != referenced.Id) return;
                     Add(source, field, referenced, "nameField", effective.NameField);
                     Add(source, field, referenced, "idField", "id");
+                    if (int.TryParse(Extra(pages[effective.PageId], "type"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pageType) &&
+                        pageType == SelectionControlDetail.TargetPageType(source.ControlKind))
+                        AddDictionaryQuery(source, field, referenced, effective.WhereSql, effective.OrderBy);
                     return;
                 }
                 if (source.ControlKind == "MultiCheckBoxDatabase")
@@ -146,6 +168,7 @@ internal static class ConfigurationReferenceRules
                     if (effective != baseline && CheckboxTarget(source, effective)?.Id != referenced.Id) return;
                     Add(source, field, referenced, "nameField", effective.NameField);
                     Add(source, field, referenced, "idField", "id");
+                    AddDictionaryQuery(source, field, referenced, effective.WhereSql, effective.OrderBy);
                     return;
                 }
                 var detail = Definition(string.IsNullOrWhiteSpace(overrideText) ? source.ControlDetail : overrideText);
