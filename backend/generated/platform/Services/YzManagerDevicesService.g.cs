@@ -261,6 +261,7 @@ public partial class YzManagerDevicesService
         BeforeSave(entity, null, actor, true, submitted);
         await ValidateRelations6220589291798528Async(entity, actor, true, submitted, cancellationToken);
         if (entity.YzManagerId is null) throw BusinessRuleException.RequiredField("\u7BA1\u7406\u5458");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("6220589291798528", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyYzManagerDevicesAsync("6220589291798528", entity, actor, submitted, false, true, cancellationToken);
@@ -304,6 +305,7 @@ public partial class YzManagerDevicesService
         await ValidateRelations6220589291798528Async(entity, actor, false, submitted, cancellationToken);
         if (entity.YzManagerId is null) throw BusinessRuleException.RequiredField("\u7BA1\u7406\u5458");
         if(businessButtonId is not null)RequireButtonRecordAccess6220589291798528(request.Id,businessButtonId,actor);
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("6220589291798528", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken, businessButtonId);
         if(businessButtonId is not null)await RequireButtonCurrent6220589291798528Async(request.Id,businessButtonId,actor,cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
@@ -333,6 +335,7 @@ public partial class YzManagerDevicesService
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.YzManagerDevices>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
         BeforeDelete(entity, actor);
         if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("6220589291798528", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);

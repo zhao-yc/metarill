@@ -428,6 +428,7 @@ public partial class ConfigPageColumnService
         if ((submitted.Contains("config_column_id") || submitted.Contains("config_page_id")) && entity.ConfigColumnId is not null)
             await ValidateBound6218036784398336_1676901024774926338Async(entity, actor, cancellationToken);
         if (entity.ConfigPageId != long.Parse(parentId!, CultureInfo.InvariantCulture)) throw new InvalidOperationException("不能修改页面归属字段。");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("6218036784398336", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigPageColumnAsync("6218036784398336", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity, changeBefore: changeBefore);
@@ -461,6 +462,7 @@ public partial class ConfigPageColumnService
             AuthorizeBound6218036784398336_1676901024774926338(actor, false);
         if ((true) && entity.ConfigColumnId is not null)
             await ValidateBound6218036784398336_1676901024774926338Async(entity, actor, cancellationToken);
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("6218036784398336", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);

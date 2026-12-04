@@ -155,6 +155,99 @@ public sealed class GeneratedMutationGuardScopeTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>生成写入按页面实际声明的项目归属复核，普通全局页仍允许其原有的全局写入。</summary>
+    [Theory]
+    [InlineData(false, true, "OnlyNew")]
+    [InlineData(true, true, "OverWriteByFirstColumn")]
+    [InlineData(true, false, "OnlyNew")]
+    public async Task Generated_writes_keep_the_projects_actual_page_scope(bool global, bool scoped, string importMode)
+    {
+        var catalog = GeneratorTests.Catalog();
+        foreach (var column in catalog.ConfigColumns.Where(column => column.LogicalType == "id"))
+            column.LogicalType = "int64";
+        if (global)
+            catalog.ConfigTables.Single().Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        var page = catalog.ConfigPages.Single();
+        if (!scoped) page.WhereSql = "";
+        page.IsNew = 1;
+        page.IsSave = 1;
+        page.IsCopy = 1;
+        page.IsDelete = 1;
+        page.IsImport = 1;
+        page.Extra["importMethod"] = JsonSerializer.SerializeToElement(importMode);
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-project-write-scope");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var generated = Path.Combine(directory, "generated");
+            new CSharpGenerator().Generate(catalog, generated, "Example.GuardContract");
+            await File.WriteAllTextAsync(Path.Combine(generated, "Services", "ProjectWriteScopeProbe.cs"), """
+                using Metarill.Core.Security;
+                using Example.GuardContract.Generated.Entities;
+                namespace Example.GuardContract.Generated.Services;
+                public partial class CustomerService
+                {
+                    /// <summary>模拟手写保存规则改写记录的项目归属。</summary>
+                    partial void BeforeSave(Customer entity, RuntimeActor actor, bool creating, ISet<string> submittedFields)
+                    {
+                        if (entity.Remark != "改项目") return;
+                        entity.YzProjectId = 101L;
+                        submittedFields.Add("yz_project_id");
+                    }
+
+                    /// <summary>模拟删除回调使用了与原记录不同的项目。</summary>
+                    partial void BeforeDelete(Customer entity, RuntimeActor actor)
+                    {
+                        if (entity.Remark == "改项目") entity.YzProjectId = 101L;
+                    }
+                }
+                """);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            foreach (var operation in new [] {
+                RecordMutationOperation.Create, RecordMutationOperation.Update, RecordMutationOperation.Copy,
+                RecordMutationOperation.Delete, RecordMutationOperation.Import })
+            {
+                using var run = new GeneratedMutationGuardRun(assembly) { FilterSeededLists = true };
+                var service = run.Service([]);
+                var changeSeed = false;
+                run.SeedRow = row =>
+                {
+                    var type = row.GetType();
+                    type.GetProperty("Id")!.SetValue(row, 1L);
+                    type.GetProperty("YzProjectId")!.SetValue(row, 100L);
+                    type.GetProperty("Name")!.SetValue(row, "原名称");
+                    if (changeSeed) type.GetProperty("Remark")!.SetValue(row, "改项目");
+                };
+                await run.Invoke(service, operation, Request("正常"));
+                Assert.Equal("commit", run.Trace[^1]);
+                var writes = run.Trace.Count(entry => entry.StartsWith("write:", StringComparison.Ordinal));
+
+                changeSeed = operation is RecordMutationOperation.Copy or RecordMutationOperation.Delete;
+                var failure = await Record.ExceptionAsync(() => run.Invoke(service, operation, Request("改项目")));
+                if (scoped)
+                {
+                    if (operation == RecordMutationOperation.Import)
+                        failure = Assert.IsType<PageImportException>(failure).InnerException;
+                    Assert.Equal("不能修改来源记录项目归属。", Assert.IsType<InvalidOperationException>(failure).Message);
+                    Assert.Equal(writes, run.Trace.Count(entry => entry.StartsWith("write:", StringComparison.Ordinal)));
+                    Assert.Equal("rollback", run.Trace[^1]);
+                }
+                else
+                {
+                    Assert.Null(failure);
+                    Assert.Equal(writes + 1, run.Trace.Count(entry => entry.StartsWith("write:", StringComparison.Ordinal)));
+                    Assert.Equal("commit", run.Trace[^1]);
+                }
+
+                object? Request(string remark) => run.Request(operation, operation == RecordMutationOperation.Import
+                    ? JsonSerializer.Serialize(new { requestJson = new[] {
+                        new Dictionary<string, string> { ["名称"] = "原名称", ["备注"] = remark } } })
+                    : JsonSerializer.Serialize(new { id = "1", name = "原名称", remark }));
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>只捕获真实生成服务传递的上下文，不替代任何权限决定。</summary>
     private sealed class ScopeGuard : IRecordMutationGuard
     {

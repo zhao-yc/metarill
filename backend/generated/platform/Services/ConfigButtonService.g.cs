@@ -339,6 +339,7 @@ break; }
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("1870796062470516738", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
         await NotifyConfigButtonAsync("1870796062470516738", entity, actor, submitted, false, true, cancellationToken);
@@ -393,6 +394,7 @@ break; }
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("1870796062470516738", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigButtonAsync("1870796062470516738", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity, changeBefore: changeBefore);
@@ -422,6 +424,7 @@ break; }
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigButton>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
         BeforeDelete(entity, actor);
         if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("1870796062470516738", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
@@ -478,6 +481,7 @@ break; }
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("1870796062470516738", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);
         await NotifyConfigButtonAsync("1870796062470516738", entity, actor, submitted, false, true, cancellationToken);
@@ -654,6 +658,7 @@ break; }
         await ValidateRelations2123324900609867777Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         if(entity.ConfigCustomPageId!=long.Parse(parentId!, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("2123324900609867777", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
@@ -688,6 +693,7 @@ break; }
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (entity.ConfigCustomPageId != long.Parse(parentId!, CultureInfo.InvariantCulture)) throw new InvalidOperationException("不能修改页面归属字段。");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("2123324900609867777", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigButtonAsync("2123324900609867777", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity, changeBefore: changeBefore);
@@ -718,6 +724,7 @@ break; }
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigButton>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
         BeforeDelete(entity, actor);
         if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("2123324900609867777", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
@@ -768,6 +775,7 @@ break; }
         await ValidateRelations2123324900609867777Async(entity, actor, true, submitted, cancellationToken);
         if (string.IsNullOrWhiteSpace(entity.Name)) throw BusinessRuleException.RequiredField("\u540D\u79F0");
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         if(entity.ConfigCustomPageId!=long.Parse(parentId!, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("2123324900609867777", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);
@@ -1026,6 +1034,7 @@ break; }
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         if(entity.ConfigPageId!=long.Parse(parentId!, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("7097193256583168", RecordMutationOperation.Create, entity, actor, null, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Create);
@@ -1080,6 +1089,7 @@ break; }
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
         if (entity.ConfigPageId != long.Parse(parentId!, CultureInfo.InvariantCulture)) throw new InvalidOperationException("不能修改页面归属字段。");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("7097193256583168", RecordMutationOperation.Update, entity, actor, originalScopeValues, submitted, cancellationToken);
         if (submitted.Count > 0) RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, submitted.ToArray(), cancellationToken), RecordMutationOperation.Update);
         await NotifyConfigButtonAsync("7097193256583168", entity, actor, submitted, false, false, cancellationToken, originalEntity: originalEntity, changeBefore: changeBefore);
@@ -1109,6 +1119,7 @@ break; }
         var changeBefore = RecordChanges?.HasSubscribers<global::Metarill.Platform.Generated.Entities.ConfigButton>(RecordMutationOperation.Delete) == true ? CopyForRecordChange(entity) : null;
         BeforeDelete(entity, actor);
         if (entity.Id != id) throw new InvalidOperationException("删除钩子不能修改当前记录的主键。");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         await ValidateMutationAsync("7097193256583168", RecordMutationOperation.Delete, entity, actor, originalScopeValues, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
         entity.DeleteNo = BusinessCalendar.Now;
         RecordWriteRejectedException.RequireOne(await mapper.UpdateAsync(entity, ["delete_no"], cancellationToken), RecordMutationOperation.Delete);
@@ -1164,6 +1175,7 @@ break; }
         if (entity.SortNo is null) throw BusinessRuleException.RequiredField("\u6392\u5E8F\u53F7");
         if (string.IsNullOrWhiteSpace(entity.SaveOption)) throw BusinessRuleException.RequiredField("\u4FDD\u5B58\u9009\u9879");
         if (entity.IsAutoCloseAfterAction is null) throw BusinessRuleException.RequiredField("\u6267\u884C\u540E\u81EA\u52A8\u5173\u95ED");
+        if(entity.YzProjectId!=long.Parse(actor.ProjectId, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改来源记录项目归属。");
         if(entity.ConfigPageId!=long.Parse(parentId!, CultureInfo.InvariantCulture))throw new InvalidOperationException("不能修改页面归属字段。");
         await ValidateMutationAsync("7097193256583168", RecordMutationOperation.Copy, entity, actor, originalScopeValues, submitted, cancellationToken);
         RecordWriteRejectedException.RequireOne(await mapper.InsertAsync(entity, cancellationToken), RecordMutationOperation.Copy);
