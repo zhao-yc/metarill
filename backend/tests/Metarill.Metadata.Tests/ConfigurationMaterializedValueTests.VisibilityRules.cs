@@ -546,6 +546,87 @@ public sealed partial class ConfigurationMaterializedValueTests
             delete ? RecordMutationOperation.Delete : RecordMutationOperation.Update, patch);
     }
 
+    /// <summary>功能表的虚拟字段仍是已发布表单值，失去名称或对象路径时保护原条件。</summary>
+    [Theory]
+    [InlineData("readonly", "column_name")]
+    [InlineData("readonly", "delete_no")]
+    [InlineData("visibility", "column_name")]
+    [InlineData("visibility", "logical_type")]
+    [InlineData("button", "column_name")]
+    [InlineData("button", "delete_no")]
+    [InlineData("candidate", "column_name")]
+    [InlineData("candidate", "delete_no")]
+    public async Task Virtual_function_form_field_cannot_lose_active_dependencies(string use, string key)
+    {
+        using var f = new Fixture();
+        var table = f.Get("config_table", 10);
+        table["is_function_table"] = 1;
+        var source = f.Get("config_column", 20);
+        source["is_virtual_column"] = 1;
+        source["is_join_column"] = 0;
+        source["control_kind"] = "";
+        source["logical_type"] = key == "logical_type" ? "json" : "string";
+        var dependency = key == "logical_type" ? "sourceColumn.flag" : "sourceColumn";
+        AddVisibilityConsumer(f, dependency);
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        var consumer = f.Get("config_column", 21);
+        consumer["is_virtual_column"] = 1;
+        var visibility = consumer["visible_condition"];
+        if (use != "visibility") consumer["visible_condition"] = "";
+        if (use == "readonly") f.Get("config_page", 30)["read_only_condition"] = "sourceColumn === '锁定'";
+        if (use == "button")
+            f.Add("config_button", Row(("id", 81L), ("yz_project_id", 1L), ("config_page_id", 30L),
+                ("name", "原功能按钮"), ("place", "Edit"), ("visible_scheme", "Normal"), ("visible_rule_json", visibility)));
+        if (use == "candidate")
+        {
+            AddSelectionTargets(f);
+            f.Get("config_page", 32)["type"] = 0;
+            consumer["column_name"] = "selected_users_ids";
+            consumer["control_kind"] = "MultiCheckBoxDatabase";
+            consumer["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name","whereSql":"name=@formParameters.sourceColumn"}""";
+        }
+
+        var deleting = key == "delete_no";
+        var operation = deleting ? RecordMutationOperation.Delete : RecordMutationOperation.Update;
+        var patch = new Dictionary<string, object?>
+        {
+            [key] = key switch { "delete_no" => DateTime.UtcNow, "logical_type" => "string", _ => "new_source" }
+        };
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(Change);
+        Assert.Contains("source_column", error.Message, StringComparison.Ordinal);
+        Assert.Equal(before, f.Snapshot());
+
+        if (use == "readonly") f.Get("config_page", 30)["read_only_condition"] = "";
+        if (use == "visibility") f.Get("config_column", 21)["visible_condition"] = "";
+        if (use == "button") f.Get("config_button", 81)["visible_scheme"] = "Hidden";
+        if (use == "candidate")
+            f.Get("config_column", 21)["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name"}""";
+        await Change();
+        Assert.Equal(patch[key], f.Get("config_column", 20)[key]);
+
+        Task<bool> Change() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 20, operation, patch);
+    }
+
+    /// <summary>功能表字段在原页面仍可用时，改变虚拟标志不会失去已有条件的依赖。</summary>
+    [Fact]
+    public async Task Function_form_can_convert_a_rule_field_to_virtual_without_losing_its_binding()
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        var field = f.Get("config_column", 20);
+        field["control_kind"] = "";
+        field["is_virtual_column"] = 0;
+        field["is_join_column"] = 0;
+        AddVisibilityConsumer(f, "sourceColumn");
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+
+        await WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 20,
+            RecordMutationOperation.Update, new() { ["is_virtual_column"] = 1 });
+        Assert.Equal(1L, SqlRowStore.Id(f.Get("config_column", 20), "is_virtual_column"));
+        Assert.Contains("sourceColumn", SqlRowStore.Text(f.Get("config_column", 21), "visible_condition"));
+    }
+
     /// <summary>构造真实配置存储的字段和页面挂载，引用列只设为列表可读。</summary>
     private static void AddVisibilityConsumer(Fixture f, string path)
     {

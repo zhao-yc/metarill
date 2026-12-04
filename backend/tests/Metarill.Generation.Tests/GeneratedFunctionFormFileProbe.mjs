@@ -14,11 +14,15 @@ const treeSource = await readFile(join(frontend, 'common/yzp_runtime/fileLibrary
 const { descriptor, errors } = parse(librarySource)
 assert.deepEqual(errors, [])
 const tree = new Function(treeSource.replace(/^export function /gm, 'function ').replace(/^export default /m, 'return '))()
-const requests = [], uploads = [], controls = []
+const requests = [], uploads = [], controls = [], subscriptions = new Map()
 const uploadedId = '9007199254740993', selectedId = '9007199254740994'
 const uploaded = { fileId: uploadedId, originalName: '新附件.txt', mimeType: 'text/plain', sizeBytes: 9, status: 'ready' }
 const available = { fileId: selectedId, originalName: '已有附件.txt', mimeType: 'text/plain', sizeBytes: 11, status: 'ready' }
-const yzp = { request(options) {
+const uploadNotices = []
+const yzp = {
+ showUploadToast() { uploadNotices.push('开始') },
+ showUploadSuccess() { uploadNotices.push('完成') },
+ request(options) {
  requests.push(options)
  const data = options.url.endsWith('/upload-plan') ? { fileId: uploadedId, plan: {
   uploadMode: 'SERVER_MULTIPART', uploadUrl: '/admin/sys/file-library/local-upload/' + uploadedId
@@ -33,8 +37,15 @@ const yzp = { request(options) {
 const uni = {
  getStorageSync: key => key === 'loginStateId' ? '合成会话' : key === 'sysParams' ? { yzProjectId: '100' } : '',
  setStorageSync() {},
+ $on(event, handler) { subscriptions.set(event, handler) },
+ $off(event, handler) {
+  assert.equal(subscriptions.get(event), handler)
+  subscriptions.delete(event)
+ },
  uploadFile(options) { uploads.push(options); options.success({ data: { code: 200 } }) },
- showToast() {}
+ showToast() {},
+ showModal(options) { assert.fail(options.content) },
+ hideLoading() {}
 }
 const getApp = () => ({ globalData: { environment: { base_url: '/api' } } })
 const script = descriptor.script.content.replace(/^import\s+[\s\S]+? from '[^']+'\s*$/gm, '').replace('export default', 'return')
@@ -57,14 +68,16 @@ try {
  assert.equal(file.configColumnId, '37')
  assert.equal(file.recordId, '')
  assert.equal(file.readonly, false)
+ assert.deepEqual([...subscriptions.keys()], ['onLogin', 'onLogout', 'onChangeProject'])
 
  file.openManagerDialog()
  await form.flush()
  assert.equal(requests.find(options => options.url.endsWith('/folders/list')).data.configColumnId, '37')
  assert.equal(requests.find(options => options.url.endsWith('/file-library/list')).data.configColumnId, '37')
  file.toggleDialogFile(available)
- await file.uploadOneFile({ path: '/synthetic/test.txt', name: '新附件.txt', size: 9 })
+ await file.uploadChosenFiles([{ path: '/synthetic/test.txt', name: '新附件.txt', size: 9 }])
  await form.flush()
+ assert.deepEqual(uploadNotices, ['开始', '完成'])
  const plan = requests.find(options => options.url.endsWith('/upload-plan'))
  assert.deepEqual(plain(plan.data), { configColumnId: '37', originalName: '新附件.txt', mimeType: '', sizeBytes: 9, folderId: '' })
  assert.equal(uploads[0].url, '/api/admin/sys/file-library/local-upload/' + uploadedId)
@@ -90,5 +103,8 @@ try {
  failure = error
  throw error
 } finally {
- try { form.app.unmount() } catch (error) { if (!failure) throw error }
+ try {
+  form.app.unmount()
+  assert.equal(subscriptions.size, 0)
+ } catch (error) { if (!failure) throw error }
 }

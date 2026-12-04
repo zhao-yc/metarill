@@ -327,18 +327,35 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 !original.ContainsKey(key) || !current.ContainsKey(key)))
             throw new InvalidOperationException("缺少同事务的表字段快照，请重新生成平台服务。");
         var deleting = validation.Operation == RecordMutationOperation.Delete;
+        var wasVirtual = MetadataWorkbenchRules.StoredFlag(original["is_virtual_column"]) != 0;
+        var isVirtual = MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) != 0;
         var changesIndexedStorage = !deleting &&
-            (MetadataWorkbenchRules.StoredFlag(original["is_virtual_column"]) == 0 && MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 1 ||
+            (!wasVirtual && isVirtual ||
              MetadataWorkbenchRules.StoredFlag(original["is_join_column"]) == 0 && MetadataWorkbenchRules.StoredFlag(current["is_join_column"]) == 1);
         if ((deleting || changesIndexedStorage) &&
             (await store.ReadForUpdateAsync("config_index_column", new Dictionary<string, object?>
                 { ["config_column_id"] = validation.RecordId }, token)).Count != 0)
             throw new BusinessRuleException(deleting ? "字段已被索引引用，请先调整或删除该索引。" : "字段已被索引引用，不能改为虚拟或联接字段。");
-        if (MetadataWorkbenchRules.StoredFlag(original["is_virtual_column"]) != 0) return;
         var tableId = SqlRowStore.Id(original, "config_table_id");
         var name = SqlRowStore.Text(original, "column_name");
         var project = long.Parse(validation.Actor.ProjectId, CultureInfo.InvariantCulture);
-        if (!deleting && MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
+        var removed = deleting || SqlRowStore.Id(current, "config_table_id") != tableId;
+        var renamed = SqlRowStore.Text(current, "column_name") != name;
+        var virtualFunctionField = (wasVirtual || !deleting && isVirtual) &&
+            (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+                { ["id"] = tableId, ["yz_project_id"] = project }, token))
+                .Any(row => MetadataWorkbenchRules.StoredFlag(row.GetValueOrDefault("is_function_table")) == 1);
+        if (wasVirtual)
+        {
+            // 功能表会生成虚拟字段。依赖仍指向表单值，原实体表的虚拟字段沿用现有处理。
+            if (!virtualFunctionField) return;
+            await RetainFormRulesAsync(removed ? null : current, removed);
+            if (removed || renamed)
+                await ConfigurationRelationFormReferences.RequireUnusedAsync(store, project, tableId, name, token,
+                    deletedControl: removed ? validation.RecordId : null);
+            return;
+        }
+        if (!deleting && !isVirtual)
         {
             await ValidateInitializersAsync(validation, project, tableId, token);
             await ValidateJoinPlanChangeAsync(validation, project, token);
@@ -347,14 +364,9 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             (deleting || validation.SubmittedFields.Any(key => key is "control_kind" or "control_detail" or
                 "column_name" or "config_table_id" or "logical_type" or "column_type" or "is_virtual_column" or "is_join_column")))
             await ConfigurationPageQueryRules.RequireRetainedDerivedColumnsAsync(store, project, tableId, validation, token);
-        if (!deleting && SqlRowStore.Id(current, "config_table_id") == tableId &&
-            SqlRowStore.Text(current, "column_name") == name &&
-            MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) == 0)
+        if (!removed && !renamed && (!isVirtual || virtualFunctionField))
         {
-            await ConfigurationPageReadOnlyRules.RequireRetainedColumnAsync(store, project, tableId,
-                validation.RecordId, original, current, token);
-            await ConfigurationFieldVisibilityRules.RequireRetainedColumnAsync(store, project, tableId,
-                validation.RecordId, original, current, removeConsumer: false, token);
+            await RetainFormRulesAsync(current, removeConsumer: false);
             var kind = SqlRowStore.Text(current, "control_kind");
             if (kind is not ("Title" or "Tab") || MetadataWorkbenchRules.StoredFlag(current["is_join_column"]) == 1)
                 return;
@@ -368,10 +380,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                     MetadataWorkbenchRules.StoredFlag(original["is_join_column"]) == 1))
                 return;
         }
-        await ConfigurationPageReadOnlyRules.RequireRetainedColumnAsync(store, project, tableId,
-            validation.RecordId, original, null, token);
-        await ConfigurationFieldVisibilityRules.RequireRetainedColumnAsync(store, project, tableId,
-            validation.RecordId, original, null, deleting || SqlRowStore.Id(current, "config_table_id") != tableId, token);
+        await RetainFormRulesAsync(null, removed);
         await ConfigurationSelectionRules.RequireUnusedColumnAsync(store, project, tableId, validation.RecordId, name, deleting, token);
         await ConfigurationListRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
         await ConfigurationCheckboxRules.RequireUnusedColumnAsync(store, project, tableId, name, deleting ? validation.RecordId : null, token);
@@ -382,6 +391,15 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             deletedControl: deleting ? validation.RecordId : null);
         await RequireUnusedRelationTargetAsync(project,
             new(ConfigurationRelationReferenceKind.Column, validation.RecordId.ToString(CultureInfo.InvariantCulture)), "字段 " + name, token);
+
+        // 同一锁定字段和页面形状用于只读、按钮、显示和条件必填规则。
+        async Task RetainFormRulesAsync(IReadOnlyDictionary<string, object?>? replacement, bool removeConsumer)
+        {
+            await ConfigurationPageReadOnlyRules.RequireRetainedColumnAsync(store, project, tableId,
+                validation.RecordId, original, replacement, token);
+            await ConfigurationFieldVisibilityRules.RequireRetainedColumnAsync(store, project, tableId,
+                validation.RecordId, original, replacement, removeConsumer, token);
+        }
     }
 
     /// <summary>用锁定目录比较关联定义和类型的变更。原来可用的联接必须仍能读出声明的类型。</summary>
