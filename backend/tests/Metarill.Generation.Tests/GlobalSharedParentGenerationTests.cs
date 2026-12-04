@@ -115,6 +115,13 @@ public sealed class GlobalSharedParentGenerationTests
                 foreign.ControlDetail = detail.ToJsonString();
             }
         }
+        var derivedReadOnly = legacyParentPage == "control" && !selectionPage;
+        if (derivedReadOnly)
+        {
+            var recordPage = catalog.ConfigPages.Single(item => item.Id == "206");
+            recordPage.Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement("countryId > 0");
+            recordPage.Extra["isUpdate"] = JsonSerializer.SerializeToElement(1);
+        }
         if (selectionPage)
         {
             var selection = catalog.ConfigPages.Single(item => item.Id == "206");
@@ -186,6 +193,40 @@ public sealed class GlobalSharedParentGenerationTests
                     Assert.Contains("OptionsGlobalParent206_91", code);
                     Assert.Contains("submitted.Contains(\"entry_division_id\")", code);
                     Assert.Contains("entity.EntryDivisionId", code);
+                }
+                if (!selectionPage && legacyParentPage.Length > 0)
+                {
+                    const string writeCheck = "await ValidateParents206Async(parentId,actor,cancellationToken);";
+                    const string readCheck = "await ValidateParents206Async(parentId,actor,cancellationToken,locking:false);";
+                    var agent = GeneratedBody(code, " ReadAgentRecord206Async(");
+                    Assert.Matches("operation is not \\(\"update\" or \"delete\" or \"copy\"\\)", agent);
+                    Assert.DoesNotContain("if(operation==\"copy\")", agent);
+                    var authorized = agent.IndexOf("RequirePagePermission(\"206\",operation)", StringComparison.Ordinal);
+                    var snapshot = agent.IndexOf("InReadSnapshotAsync", StringComparison.Ordinal);
+                    var parentCheck = agent.IndexOf(readCheck, StringComparison.Ordinal);
+                    var childRead = agent.IndexOf(derivedReadOnly ? "ReadRuleRecord206CoreAsync(" : "Scope206(", StringComparison.Ordinal);
+                    Assert.True(authorized >= 0 && authorized < snapshot && snapshot < parentCheck && parentCheck < childRead);
+
+                    var updateEntry = $"private Task<{page.Name}Vo> Update206CoreAsync(";
+                    var update = GeneratedBody(code, code.Contains(updateEntry, StringComparison.Ordinal)
+                        ? updateEntry : $"public Task<{page.Name}Vo> Update206Async(");
+                    var delete = GeneratedBody(code, "private Task<bool> Delete206InTransactionAsync(");
+                    foreach (var write in new[] { update, delete })
+                    {
+                        var lockParent = write.IndexOf(writeCheck, StringComparison.Ordinal);
+                        Assert.True(lockParent >= 0 && lockParent < write.IndexOf("var entity = await", StringComparison.Ordinal));
+                    }
+                    var count = GeneratedBody(code, "Task<long> Count206Async(");
+                    Assert.Contains("InReadSnapshotAsync", count);
+                    Assert.Contains("await ValidateParents206Async(request.ParentId,actor,cancellationToken,locking:false)", count);
+                    var validation = GeneratedBody(code, "private async Task ValidateParents206Async(");
+                    Assert.Contains("locking?parentQuery.ForUpdate()", validation);
+                    Assert.Contains("TryExistingPathByKeyAsync(", validation);
+                    Assert.Contains("new global::Metarill.Core.Contracts.RecordParentScopeException(\"跨表级联节点不存在", validation);
+                    Assert.Contains("new global::Metarill.Core.Contracts.RecordParentScopeException(\"父记录不在当前下拉条件范围", validation);
+                    Assert.Contains("SharedGlobalParentCondition206_91.BindAccount(actor)", validation);
+                    if (secondPhysical)
+                        Assert.Contains("SharedGlobalParentCondition206_396.BindAccount(actor)", validation);
                 }
                 if (selectionPage)
                 {

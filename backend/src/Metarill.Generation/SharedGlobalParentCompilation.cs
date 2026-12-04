@@ -73,6 +73,21 @@ internal static class SharedGlobalParentCompilation
                 MultiTargetParentScope.DeclaredPhysicalParent(model.Catalog,field)?.Id == target.Source.Id)
             .SelectMany(scope => ForColumn(model,table,page,scope.Column));
     }
+
+    /// <summary>记录入口只能复核实际共用父路径的下拉条件，依赖来源表单的条件留给关系候选及写入。</summary>
+    internal static bool HasPhysicalControlConditions(GenerationModel model, TableModel table, PageModel page)
+    {
+        if (table.Source.IsRongyu != 0) return false;
+        var logicalTargets = page.Scopes.Where(scope => scope.Source == "parent")
+            .Select(scope => NonRedundantCrossParentCompilation.Find(model, table, page, scope.Column))
+            .OfType<(CrossTableReadModel Read, int Index)>()
+            .Select(path => path.Read.Levels[path.Index].Target)
+            .Where(target => target.IsGlobal)
+            .DistinctBy(target => target.Source.Id);
+        return logicalTargets.Any(target => PhysicalPaths(model, table, page, target)
+            .Any(path => path.ControlCondition is not null));
+    }
+
     /// <summary>共享同伴和独立全局R0路径均在数据适配器中验证。</summary>
     private static IReadOnlyList<(CrossTableReadModel Read,bool Shared)> Prove(GenerationModel model,TableModel table,PageModel page,IReadOnlyList<CrossTableReadModel> reads)
     {
@@ -117,28 +132,41 @@ internal static class SharedGlobalParentCompilation
             string.Concat(declarations);
     }
     /// <summary>写操作加入原事务当前读；候选来源父只读，不获取写锁或借用目标候选权限。</summary>
-    internal static string Call(SharedGlobalParentPath path,PageModel page,string parentId,string locking)
+    internal static string Call(SharedGlobalParentPath path,PageModel page,string parentId,string locking,bool recordScope=false)
     {
         var key = $"SharedGlobalParentKey{page.Source.Id}({parentId})";
         var suffix = $"{page.Source.Id}_{path.Read.Source.Source.Id}";
-        var readPath = $"        await CrossReader{suffix}(actor,{locking},false).PathAsync({path.Index},{key},cancellationToken);\n";
-        return readPath + ControlCall(path,page,parentId,locking);
+        var reader = $"CrossReader{suffix}(actor,{locking},false)";
+        var readPath = recordScope
+            ? RequiredRecordPath(reader,path.Index,$"{key}.ToString(CultureInfo.InvariantCulture)",locking)
+            : $"        await {reader}.PathAsync({path.Index},{key},cancellationToken);\n";
+        return readPath + ControlCall(path,page,parentId,locking,recordScope);
+    }
+
+    /// <summary>只把实际无父记录的结果翻译为范围拒绝，数据库和配置异常照常返回。</summary>
+    internal static string RequiredRecordPath(string reader,int index,string key,string locking)
+    {
+        var failure = BackendRenderer.ParentScopeFailure("\"跨表级联节点不存在、已删除或不在当前可读范围。\"",locking);
+        return $"        if(await {reader}.TryExistingPathByKeyAsync({index},{key},cancellationToken) is null) throw {failure};\n";
     }
 
     /// <summary>在已验证逻辑父层后，用现有条件计划复核物理下拉。调用方沿用当前读或普通读。</summary>
-    internal static string ControlCall(SharedGlobalParentPath path,PageModel page,string parentId,string locking)
+    internal static string ControlCall(SharedGlobalParentPath path,PageModel page,string parentId,string locking,bool recordScope=false)
     {
         if (path.ControlCondition is null) return "";
         var key = $"SharedGlobalParentKey{page.Source.Id}({parentId})";
         var suffix = $"{page.Source.Id}_{path.Read.Source.Source.Id}";
         var name = ControlName(path, page);
+        const string writeFailure = "new UnauthorizedAccessException(\"父记录不在当前下拉条件范围。\")";
+        const string readFailure = "new global::Metarill.Core.Contracts.RecordParentScopeException(\"父记录不在当前下拉条件范围。\")";
+        var failure = recordScope ? $"{locking} ? {writeFailure} : {readFailure}" : writeFailure;
         return $$"""
             {
                 var parentKey = {{key}};
                 var parentQuery = CrossScope{{suffix}}_{{path.Index}}(actor,false).Where(row=>row.Id==parentKey);
                 parentQuery = {{name}}.BindAccount(actor).ApplyConstants(parentQuery,session,"{{name}}");
                 if ((await ({{locking}}?parentQuery.ForUpdate():parentQuery).Limit(1).ToListAsync(row=>row.Id,cancellationToken)).Count != 1)
-                    throw new UnauthorizedAccessException("父记录不在当前下拉条件范围。");
+                    throw {{failure}};
             }
         """ + "\n";
     }

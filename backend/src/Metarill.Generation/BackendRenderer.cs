@@ -343,9 +343,10 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var exactListParent=multiGlobal is not null&&MultiGlobalParentCompilation.HasExactListParent(model,multiGlobal);
         var buttonParent=page.Scopes.Any(scope=>scope.Source=="parent")&&BusinessRecordButtons(model,page).Count>0;
         var projectSelectionParent=ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source);
+        var mixedControlParent=SharedGlobalParentCompilation.HasPhysicalControlConditions(model,table,page);
         var supportsReadOnlyParent=multiGlobal is not null||projectSelectionParent is not null||FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
             GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||GlobalCachedParentCompilation.HasFixedReadParent(model,table,page)||sharedRedundant||
-            NonRedundantCrossParentCompilation.ChecksPhysicalParentOnExport(model,table,page)||buttonParent||AgentCopyParent(model,table,page);
+            NonRedundantCrossParentCompilation.ChecksPhysicalParentOnExport(model,table,page)||buttonParent||AgentCopyParent(model,table,page)||mixedControlParent;
         var locking=supportsReadOnlyParent?"locking":"true";
         var multiPlan="PageMultiGlobalParent"+page.Source.Id;
         // 多值固定父计划验证真实发布页，混合同父的物理下拉仍有自己的附加条件。
@@ -385,8 +386,20 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             if(NonRedundantCrossParentCompilation.Managed(model,table,page,column))
             {
                 var path=NonRedundantCrossParentCompilation.Find(model,table,page,column)!.Value;
-                var key=path.Read.HasTextKeys?$"LogicalParentId{page.Source.Id}(parentId)":"long.Parse(parentId!,NumberStyles.None,CultureInfo.InvariantCulture)";
-                result.AppendLine($"        _=LogicalParentId{page.Source.Id}(parentId);if(includeManaged)await CrossReader{page.Source.Id}_{path.Read.Source.Source.Id}(actor,{locking},false){NonRedundantCrossParentCompilation.PathSuffix(path.Read,path.Index,key)};");continue;
+                var parsedKey=$"LogicalParentId{page.Source.Id}(parentId)";
+                var reader=$"CrossReader{page.Source.Id}_{path.Read.Source.Source.Id}(actor,{locking},false)";
+                if(mixedControlParent)
+                {
+                    var key=parsedKey+(path.Read.Levels[path.Index].TextKey?"":".ToString(CultureInfo.InvariantCulture)");
+                    result.AppendLine($"        _={parsedKey};if(includeManaged) {{")
+                        .Append(SharedGlobalParentCompilation.RequiredRecordPath(reader,path.Index,key,locking)).AppendLine("        }");
+                }
+                else
+                {
+                    var key=path.Read.HasTextKeys?parsedKey:"long.Parse(parentId!,NumberStyles.None,CultureInfo.InvariantCulture)";
+                    result.AppendLine($"        _={parsedKey};if(includeManaged)await {reader}{NonRedundantCrossParentCompilation.PathSuffix(path.Read,path.Index,key)};");
+                }
+                continue;
             }
             if(multiGlobal is not null)
             {
@@ -395,11 +408,11 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 result.AppendLine("        if(!long.TryParse(parentId,NumberStyles.None,CultureInfo.InvariantCulture,out var multiParentKey)||multiParentKey<=0||parentId!=multiParentKey.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"当前页面要求规范正整数parentId。\");")
                     .AppendLine(MultiGlobalParentCompilation.Check(multiPlan,"multiParentKey",locking,exactListParent));
                 foreach (var physical in compoundPhysical)
-                    result.Append(SharedGlobalParentCompilation.ControlCall(physical,page,"parentId",locking));
+                    result.Append(SharedGlobalParentCompilation.ControlCall(physical,page,"parentId",locking,mixedControlParent));
                 continue;
             }
             if(GlobalCachedParentCompilation.ForColumn(model,table,page,column) is{} directGlobalParent){result.Append(GlobalCachedParentCompilation.Call(directGlobalParent,page,"parentId",locking));continue;}
-            var globalParents=SharedGlobalParentCompilation.ForColumn(model,table,page,column);if(globalParents.Count>0){foreach(var globalParent in globalParents)result.Append(SharedGlobalParentCompilation.Call(globalParent,page,"parentId",locking));continue;}
+            var globalParents=SharedGlobalParentCompilation.ForColumn(model,table,page,column);if(globalParents.Count>0){foreach(var globalParent in globalParents)result.Append(SharedGlobalParentCompilation.Call(globalParent,page,"parentId",locking,mixedControlParent));continue;}
             if (projectSelectionParent?.HasTarget(column.Source.Id)==true&&column.Source.Id!=projectSelectionParent.Target.Id) continue;
             var parent = CrossTableWriteCompilation.ParentTarget(model,table,page,column) ?? RelationCompilation.PhysicalParent(model,column)
                 ?? throw new InvalidOperationException("父范围字段缺少明确的目标表：" + column.Source.ColumnName);
@@ -462,7 +475,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         ProjectScopedSingleRelationTarget.PhysicalSelectionParent(model.Catalog,table.Source,page.Source) is not null||
         FixedPageQueryCompilation.HasStoredGlobalSelectionParent(model.Catalog,table,page)||
         GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||
-        GlobalCachedParentCompilation.HasFixedReadParent(model,table,page);
+        GlobalCachedParentCompilation.HasFixedReadParent(model,table,page)||
+        SharedGlobalParentCompilation.HasPhysicalControlConditions(model,table,page);
 
     /// <summary>冗余页先验证真实父记录，选择页复用自己的已选范围入口。</summary>
     internal static string RedundantReadParentCheck(PageModel page,bool physicalParent,string key)
@@ -643,7 +657,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         var importInitialKeyParameter = initializedImportColumn is null ? "" : $", Optional<{initializedImportColumn.Type}> importInitialKey = default";
         var mergeParent=GlobalCachedParentCompilation.ForAppendRecheck(model,table,page);
         var checkedParent=MultiGlobalParentCompilation.PhysicalScopeTarget(model,table,page) is not null||
-            GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null;
+            GlobalCachedParentCompilation.ForSelfTree(model,table,page) is not null||
+            SharedGlobalParentCompilation.HasPhysicalControlConditions(model,table,page);
         var batchInsert=mergeParent is not null&&GlobalCachedParentCompilation.CanBatchAppendInsert(model,table,page);
         var deferParent=batchInsert&&GlobalCachedParentCompilation.CanDeferAppendCandidate(model,table,page);
         if (page.Source.IsNew == 1 || ImportRenderer.IsStandard(page))
