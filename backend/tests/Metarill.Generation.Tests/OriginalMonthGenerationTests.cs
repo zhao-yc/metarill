@@ -111,11 +111,79 @@ public sealed class OriginalMonthGenerationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>普通映射和非冗余投影都使用原日期文本，保留同页日期时间的完整格式。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Generated_date_responses_use_original_calendar_text(bool projected)
+    {
+        var catalog = CreateCatalog(includeDates: true);
+        var table = catalog.ConfigTables.Single();
+        if (projected)
+        {
+            table.IsRongyu = 0;
+            table.Extra["scopeKind"] = JsonSerializer.SerializeToElement("global");
+        }
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-date-response");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.GuardContract");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var voType = assembly.GetType("Example.GuardContract.Generated.VOs.CustomerPage101Vo", true)!;
+            var entityType = assembly.GetType("Example.GuardContract.Generated.Entities.Customer", true)!;
+            var date = new DateTime(2024, 2, 29);
+            var time = date.AddHours(12).AddTicks(1_234_560);
+            object? record;
+            if (projected)
+            {
+                var projection = voType.GetMethod("FromReadRow");
+                Assert.NotNull(projection);
+                var model = GenerationModel.Create(catalog, "Example.GuardContract");
+                var source = Assert.Single(model.Tables);
+                var row = NonRedundantReadCompilation.ForPage(model, source, Assert.Single(source.Pages)).Outputs
+                    .ToDictionary(field => field.Storage, _ => (object?)null, StringComparer.Ordinal);
+                row["id"] = 1L;
+                row["start_date"] = date;
+                row["legacy_day"] = time;
+                row["event_time"] = time;
+                record = projection.Invoke(null, [row]);
+            }
+            else
+            {
+                var entity = Activator.CreateInstance(entityType)!;
+                entityType.GetProperty("StartDate")!.SetValue(entity, date);
+                entityType.GetProperty("LegacyDay")!.SetValue(entity, time);
+                entityType.GetProperty("EventTime")!.SetValue(entity, time);
+                record = voType.GetMethod("FromEntity", [entityType])!.Invoke(null, [entity]);
+            }
+
+            var standalone = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            JsonDefaults.ConfigureOriginalCalendarInput(standalone);
+            foreach (var (options, expectedTime) in new[]
+            {
+                (JsonDefaults.Create(), "2024-02-29 12:00:00"),
+                (standalone, "2024-02-29T12:00:00.123456")
+            })
+            {
+                var response = JsonSerializer.SerializeToElement(record, voType, options);
+                Assert.Equal("2024-02-29", response.GetProperty("startDate").GetString());
+                Assert.Equal("2024-02-29", response.GetProperty("legacyDay").GetString());
+                Assert.Equal(JsonValueKind.Null, response.GetProperty("endDate").ValueKind);
+                Assert.Equal(expectedTime, response.GetProperty("eventTime").GetString());
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) await TestDirectoryCleanup.DeleteAsync(directory, boundary);
+        }
+    }
+
     /// <summary>取得真实 ORM 生成的查询，不执行 SQL。</summary>
     private static string RenderSql<TEntity>(object selection) where TEntity : class => ((ISelect<TEntity>)selection).ToSql();
 
     /// <summary>日期月、字符串月与普通日期时间同页，实际页开放保存、列表筛选及导入导出。</summary>
-    private static MetadataCatalog CreateCatalog()
+    private static MetadataCatalog CreateCatalog(bool includeDates = false)
     {
         var catalog = GeneratorTests.Catalog();
         foreach (var column in catalog.ConfigColumns.Where(column => column.LogicalType == "id")) column.LogicalType = "int64";
@@ -126,6 +194,12 @@ public sealed class OriginalMonthGenerationTests
         Add("51", "billing_month", "账单月", "datetime", "month");
         Add("52", "period_code", "期间编码", "string", "month");
         Add("53", "event_time", "发生时刻", "datetime", "date_time");
+        if (includeDates)
+        {
+            Add("54", "start_date", "开始日期", "date", "date");
+            Add("55", "legacy_day", "日期控件", "datetime", "date");
+            Add("56", "end_date", "结束日期", "date", "date");
+        }
         catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "51").Extra["defaultValue"] =
             JsonSerializer.SerializeToElement("2024-02");
         return RedundantMultiNameCacheTests.Published(catalog);

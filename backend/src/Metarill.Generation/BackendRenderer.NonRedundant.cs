@@ -380,7 +380,8 @@ internal static class GeneratedNonRedundantReadCatalog
             var column=page.Readable.SingleOrDefault(column=>column.Source.ColumnName==output.Storage);
             result.AppendLine($"    [JsonPropertyName({Literal(output.JsonName)})]");
             if(column is not null&&UsesBooleanOptionWireFormat(column))result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.CheckboxBooleanJsonConverter))]");
-            if (column?.IsMonthDate == true) result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.OriginalMonthDateJsonConverter))]");
+            if (output.Type == "DateTime?" && column?.UsesOriginalDateText == true)
+                result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.OriginalMonthDateJsonConverter))]");
             if(output.Type=="TimeSpan?")result.AppendLine($"    [JsonConverter(typeof({TimeFieldCompilation.Converter(column)}))]");
             if(column?.IsPoint==true)result.AppendLine("    [JsonConverter(typeof(global::Metarill.Core.Contracts.PointTextJsonConverter))]");
             // 物理存储仍是字符串；原接口文件值保持JSON数组或null，不能向前端返回二次编码字符串。

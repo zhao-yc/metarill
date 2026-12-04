@@ -80,7 +80,7 @@ internal static partial class BackendRenderer
             if(column.Type=="TimeSpan?")result.AppendLine($"    [global::System.Text.Json.Serialization.JsonConverterAttribute(typeof({TimeFieldCompilation.Converter(column)}))]");
             if(column.IsPoint)result.AppendLine("    [global::System.Text.Json.Serialization.JsonConverterAttribute(typeof(global::Metarill.Core.Contracts.PointTextJsonConverter))]");
             // DATE 实体只保留日历日期，手写规则赋值、保存和回应沿用同一值。
-            var accessors = column.Source.LogicalType.Equals("date", StringComparison.OrdinalIgnoreCase)
+            var accessors = column.IsDateColumn
                 ? "{ get; set => field = value?.Date; }"
                 : "{ get; set; }";
             result.AppendLine($"    [global::System.Text.Json.Serialization.JsonPropertyNameAttribute({Literal(column.JsonName)})]")
@@ -142,7 +142,7 @@ internal static partial class BackendRenderer
             if (UsesOriginalConfigurationPageSizeText(model, table, page, column))
                 result.AppendLine("    [JsonNumberHandling(JsonNumberHandling.WriteAsString)]");
             if (UsesBooleanOptionWireFormat(column)) result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.CheckboxBooleanJsonConverter))]");
-            if (column.IsMonthDate) result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.OriginalMonthDateJsonConverter))]");
+            if (column.UsesOriginalDateText) result.AppendLine("    [JsonConverter(typeof(Metarill.Core.Contracts.OriginalMonthDateJsonConverter))]");
             if(column.Type=="TimeSpan?")result.AppendLine($"    [JsonConverter(typeof({TimeFieldCompilation.Converter(column)}))]");
             if(column.IsPoint)result.AppendLine("    [JsonConverter(typeof(global::Metarill.Core.Contracts.PointTextJsonConverter))]");
             result.AppendLine($"    public {column.BoundaryType} {column.Property} {{ get; init; }}");

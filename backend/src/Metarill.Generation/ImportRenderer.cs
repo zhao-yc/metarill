@@ -650,7 +650,7 @@ public sealed partial class {{page.Name}}ImportRequest
         if (column.Type == "DateTime?")
         {
             // 首列匹配早于实体赋值，DATE 单元格必须在生成匹配键时取日期部分。
-            var dateOnly = column.Source.LogicalType.Equals("date", StringComparison.OrdinalIgnoreCase) ? ".Date" : "";
+            var dateOnly = column.IsDateColumn ? ".Date" : "";
             return "cell.Value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(cell.Value.ToString()) ? JsonSerializer.SerializeToElement<object?>(null) : " +
                 $"JsonSerializer.SerializeToElement(DateTime.Parse(cell.Value.ToString(), CultureInfo.InvariantCulture){dateOnly})";
         }

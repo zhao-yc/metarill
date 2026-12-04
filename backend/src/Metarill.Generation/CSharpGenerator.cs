@@ -181,8 +181,13 @@ internal sealed record ColumnModel(ColumnMetadata Source, string Property, strin
     /// <summary>名称路径读回只逐值核对普通业务标量，系统字段沿各自的写入规则。</summary>
     internal bool CanVerifyStoredScalar => !IsSystem&&!IsJsonArray&&Type is
         ("string?" or "long?" or "int?" or "decimal?" or "double?" or "bool?" or "DateTime?" or "TimeSpan?");
+    /// <summary>数据库 DATE 规范化到日期部分，原日期控件也可绑定日期时间列。</summary>
+    internal bool IsDateColumn => Source.LogicalType.Equals("date", StringComparison.OrdinalIgnoreCase);
     /// <summary>原年月控件可绑定文本或日期。只有日期字段按原日期格式回显。</summary>
     internal bool IsMonthDate => Type == "DateTime?" && Source.ControlKind is "month" or "Month";
+    /// <summary>日期和原日期／年月控件在页面响应中共用 yyyy-MM-dd 文本。</summary>
+    internal bool UsesOriginalDateText => Type == "DateTime?" &&
+        (IsDateColumn || Source.ControlKind is "date" or "Date" or "month" or "Month");
     public bool IsSystem => MetadataNames.IsSystemColumn(Source.ColumnName);
 }
 internal sealed record PageModel(PageMetadata Source, string Name, IReadOnlyList<ColumnModel> Readable, IReadOnlyList<ColumnModel> Writable, IReadOnlyList<ColumnModel> Searchable, IReadOnlyList<ColumnModel> Sortable, IReadOnlyList<(ColumnModel Column, string Source)> Scopes, IReadOnlyList<ColumnModel> ListColumns, IReadOnlyList<ColumnModel> DetailColumns)
