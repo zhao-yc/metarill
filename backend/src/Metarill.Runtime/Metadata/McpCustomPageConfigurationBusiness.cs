@@ -49,13 +49,11 @@ public sealed class McpCustomPageConfigurationBusiness(SqlRowStore store, HttpRu
         return UpdateOwnedAsync(customPageId, (_, _, _) => Task.FromResult(patch), token);
     }
 
-    /// <summary>设置可授予动作及明确的后台归属。菜单、角色和已有权限在同一事务内检查。</summary>
+    /// <summary>设置可授予动作及一级菜单。跨后台归属仍受同一事务的菜单和角色检查。</summary>
     public Task<Dictionary<string, object?>> SetAuthorizationAsync(string customPageId, string? firstMenuId, int? isQuery,
         int? isNew, int? isUpdate, int? isDelete, int? isExport, CancellationToken token)
     {
-        if (firstMenuId is not null && string.IsNullOrWhiteSpace(firstMenuId))
-            throw new BusinessRuleException("当前平台要求自定义页面归属明确的后台。请选择当前项目的一级目录。");
-        var rootId = firstMenuId is null ? (long?)null : MetadataWorkbenchRules.ParseId(firstMenuId);
+        var rootId = string.IsNullOrWhiteSpace(firstMenuId) ? (long?)null : MetadataWorkbenchRules.ParseId(firstMenuId.Trim());
         var patch = new Dictionary<string, object?>();
         foreach (var (key, flag) in new[] { (CustomPagePermissionPolicy.Query, isQuery), (CustomPagePermissionPolicy.Create, isNew),
             (CustomPagePermissionPolicy.Update, isUpdate), (CustomPagePermissionPolicy.Delete, isDelete), (CustomPagePermissionPolicy.Export, isExport) })
@@ -77,6 +75,11 @@ public sealed class McpCustomPageConfigurationBusiness(SqlRowStore store, HttpRu
                 moving = admin != SqlRowStore.Id(original, "yz_admin_type_id");
                 if (moving) patch["yz_admin_type_id"] = admin;
                 if (root != SqlRowStore.Id(original, "config_first_menu_id")) patch["config_first_menu_id"] = root;
+            }
+            else if (firstMenuId is not null && original.GetValueOrDefault("config_first_menu_id") is not null)
+            {
+                // 原工具用空字符串明确清空选择。后台直接归属页面，清空选择无需变更后台或导航。
+                patch["config_first_menu_id"] = null;
             }
             if (moving) await RequireNoNavigationAsync(id, project, token);
             return patch;

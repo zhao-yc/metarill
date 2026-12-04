@@ -36,7 +36,7 @@ public sealed partial class ConfigurationMetadataMcpTools
             async _ => new { id = await pages.DeleteAsync(customPageId, token) });
 
     [McpServerTool(Name = "setCustomPageAuthorization", ReadOnly = false, Destructive = false),
-     Description("设置自定义页面可授予动作。可用当前项目的一级目录确定页面所属后台。")]
+     Description("设置自定义页面可授予动作。可用当前项目的一级目录确定页面所属后台。firstMenuId 为空字符串时清除一级菜单选择，保留所属后台。")]
     public static Task<CallToolResult> SetCustomPageAuthorization(string customPageId, McpCustomPageConfigurationBusiness pages,
         HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
         string? firstMenuId = null, int? isQuery = null, int? isNew = null, int? isUpdate = null, int? isDelete = null, int? isExport = null) =>

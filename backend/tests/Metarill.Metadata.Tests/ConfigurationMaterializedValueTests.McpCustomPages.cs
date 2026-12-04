@@ -100,6 +100,52 @@ public sealed partial class ConfigurationMaterializedValueTests
         return new(f.Store, f.Authorization, f.Ids, [security, new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security)], [f.Observer]);
     }
 
+    /// <summary>与原工具一样明确清空一级菜单，保留页面后台归属、现有导航和角色授权。</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task Mcp_custom_page_can_clear_saved_directory_without_reassigning_owner(string emptyDirectory)
+    {
+        using var f = new Fixture();
+        const long root = 92L, menu = 93L, grant = 94L;
+        var writer = McpCustomPageWriter(f);
+        var row = await writer.CreateAsync("1", "90", new("登记", "pages/custom/clear_menu", null, null, null, null, null), default);
+        var id = SqlRowStore.Id(row);
+        var textId = id.ToString(CultureInfo.InvariantCulture);
+        f.Add("config_menu", Row(("id", root), ("kind", "DIRECTORY"), ("yz_admin_type_id", 90L), ("yz_project_id", 1L)));
+        await writer.SetAuthorizationAsync(textId, "92", 1, null, null, null, null, default);
+        f.Add("config_menu", Row(("id", menu), ("kind", "CUSTOM_PAGE"), ("parent_menu_id", root),
+            ("config_custom_page_id", id), ("yz_admin_type_id", 90L), ("yz_project_id", 1L)));
+        f.Add("yz_role_permission", Row(("id", grant), ("config_page_id", id), ("yz_role_id", 71L),
+            ("permission_values", """["is_query"]""")));
+        var navigation = JsonSerializer.Serialize(f.Get("config_menu", menu));
+        var permission = JsonSerializer.Serialize(f.Get("yz_role_permission", grant));
+        var unchanged = await writer.SetAuthorizationAsync(textId, null, null, null, null, null, null, default);
+        Assert.Equal(root, unchanged["configFirstMenuId"]);
+
+        // 同一请求的动作校验失败时，明确清空也不能部分写入。
+        var before = f.Snapshot();
+        var denied = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            writer.SetAuthorizationAsync(textId, emptyDirectory, 0, null, null, null, null, default));
+        Assert.Contains("角色动作授权", denied.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        var cleared = await writer.SetAuthorizationAsync(textId, emptyDirectory, null, null, null, null, 1, default);
+        Assert.Null(cleared["configFirstMenuId"]);
+        Assert.Null(f.Get("config_custom_page", id)["config_first_menu_id"]);
+        Assert.Equal(90L, cleared["yzAdminTypeId"]);
+        Assert.Equal(1, cleared["isQuery"]);
+        Assert.Equal(1, cleared["isExport"]);
+        Assert.Equal(navigation, JsonSerializer.Serialize(f.Get("config_menu", menu)));
+        Assert.Equal(permission, JsonSerializer.Serialize(f.Get("yz_role_permission", grant)));
+
+        before = f.Snapshot();
+        await writer.SetAuthorizationAsync(textId, emptyDirectory, null, null, null, null, null, default);
+        Assert.Equal(before, f.Snapshot());
+        var rebound = await writer.SetAuthorizationAsync(textId, " 92 ", null, null, null, null, null, default);
+        Assert.Equal(root, rebound["configFirstMenuId"]);
+    }
+
     /// <summary>明确加入和移除动作，活动权限阻止关闭、换后台和删除登记。</summary>
     [Fact]
     public async Task Mcp_custom_page_actions_are_partial_and_preserve_current_grants()
