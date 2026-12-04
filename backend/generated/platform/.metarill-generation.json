@@ -26,7 +26,7 @@
     },
     {
       "path": "Controllers/ConfigCustomPagePage2062361618137833473Controller.g.cs",
-      "sha256": "0c0ce8fdff1066644c9035ffd3e83aefde0830b8e904b914dd786660b863d9df"
+      "sha256": "75459b2065109ac7840590d31aae28f5bf60a869d6f81a019b9533d7ca42f11c"
     },
     {
       "path": "Controllers/ConfigIndexColumnPage2076977554350190593Controller.g.cs",
@@ -386,7 +386,7 @@
     },
     {
       "path": "Services/ConfigCustomPageService.g.cs",
-      "sha256": "6b76ffd635f177334a91e652df2c56ef9e932056ea8efe8db7e69ab7e6a1c5e7"
+      "sha256": "fbedc8c9450ff81544c5887492be4a77f641e0005ae8ef47a3ebe10c263c0268"
     },
     {
       "path": "Services/ConfigIndexColumnService.g.cs",
@@ -486,7 +486,7 @@
     },
     {
       "path": "VOs/ConfigCustomPagePage2062361618137833473Vo.g.cs",
-      "sha256": "b81431145105381f66f7041eb1b4daeef989ca880eda22521599fcf62a87f646"
+      "sha256": "1b782311ab526ea0a689aa6607bafc6d6b614ae6f86176b7d7fc143ce62c79b3"
     },
     {
       "path": "VOs/ConfigIndexColumnPage2076977554350190593Vo.g.cs",
@@ -606,11 +606,11 @@
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-detail-2062361618137833473.vue",
-      "sha256": "3a218df326391764bcd28d6e4119a466cd2181fa9bac644a150b06a1bbc4dcd6"
+      "sha256": "9149e1e77983d6f36be9220a06642f184d1affa7e83aacbf8038e0ee1fb8341b"
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-list-2062361618137833473.vue",
-      "sha256": "c2694e40f407bf909e682791af7a777fccfec2278dba8c91aa5a0adeebc51cb4"
+      "sha256": "f563f1d1abcdfb75c9cf8f3f595897be8d13c26102b87bd45ad52a919a62f22e"
     },
     {
       "path": "frontend/pages/yzp/config_index-detail-2076977531071803393.vue",

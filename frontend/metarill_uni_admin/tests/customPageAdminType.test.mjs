@@ -2,19 +2,69 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { mountGenerated } from '../../../backend/tests/Metarill.Generation.Tests/GeneratedOriginalVueHarness.mjs'
-const detail=await readFile(new URL('../pages/yzp/config_custom_page-detail-2062361618137833473.vue',import.meta.url),'utf8')
+const detail=await readFile(process.env.METARILL_CUSTOM_PAGE_DETAIL ??
+ new URL('../pages/yzp/config_custom_page-detail-2062361618137833473.vue',import.meta.url),'utf8')
 const list=await readFile(new URL('../pages/yzp/config_custom_page-list-2062361618137833473.vue',import.meta.url),'utf8')
 const field='2200000000000101010',endpoint='/admin/auto/config_custom_page/2062361618137833473/findNameIdYzAdminType'+field
 /** 编译并挂载真实原详情及分页mixin，复用现有Vue宿主，不复制生产状态或替代候选控件。 */
 function fixture(){return mountGenerated(detail,{}, {})}
+/** 平台保留页与重新生成页使用各自的实际 change 绑定。 */
+function selectorChange(page, field, item) {
+ const selector = detail.match(new RegExp("<zxz-uni-data-select[^>]*='entity\\." + field + "'[^>]*>"))?.[0]
+ const handler = selector?.match(/@change='(\w+)'/)?.[1]
+ assert.ok(handler, field)
+ page[handler](item)
+}
 
 test('自定义页后台List选择器保留搜索、ID/name回调和原组件接口',()=>{
- assert.match(detail,/<zxz-uni-data-select[^>]*v-model='entity.yzAdminTypeId'[^>]*filterable[^>]*dataKey='name'[^>]*dataValue='id'[^>]*@change='yz_admin_typeSelectChange'/)
+ const selector=detail.match(/<zxz-uni-data-select[^>]*(?::model-value|v-model)='entity.yzAdminTypeId'[^>]*>/)?.[0]
+ assert.ok(selector)
+ assert.match(selector,/\s:model-value='entity.yzAdminTypeId'/)
+ assert.match(selector,/\bfilterable\b/)
+ assert.match(selector,/dataKey='name'[^>]*dataValue='id'/)
+ assert.match(selector,/@change='yz_admin_typeSelectChange'/)
  assert.match(detail,/readonlyDisplayText\(entity.yzAdminTypeName\)/);assert.doesNotMatch(detail,/<picker\b|<uni-data-select\b/)
  const f=fixture();try{
  assert.equal(f.state.entity.yzAdminTypeId,'');assert.equal(f.state.entity.yzAdminTypeName,'')
  f.state.yz_admin_typeSelectChange({id:'9007199254740993',name:'管理后台'});assert.equal(f.state.entity.yzAdminTypeId,'9007199254740993');assert.equal(f.state.entity.yzAdminTypeName,'管理后台')
  f.state.yz_admin_typeSelectChange(null);assert.equal(f.state.entity.yzAdminTypeId,'');assert.equal(f.state.entity.yzAdminTypeName,'')
+ }finally{f.app.unmount()}
+})
+
+test('切换所属后台同时更新名称和一级菜单候选范围',async()=>{
+ const f=fixture()
+ const menuField='2122976771870691328'
+ const menuRequest=entry=>entry.options.url.endsWith(menuField+'/page')
+ const first={id:'9007199254740993',name:'甲后台'}
+ const second={id:'9007199254740995',name:'乙后台'}
+ try{
+  selectorChange(f.state,'yzAdminTypeId',first)
+  assert.equal(f.state.entity.yzAdminTypeName,first.name)
+  selectorChange(f.state,'configFirstMenuId',{id:'9007199254740994',name:'原目录'})
+  f.state.openOriginalRemoteOptions(menuField)
+  const old=f.requests.find(menuRequest)
+  assert.equal(old.options.data.formParameters.configCustomPage.yzAdminTypeId,first.id)
+
+  // 同一后台重选不清理现有目录。
+  selectorChange(f.state,'yzAdminTypeId',first)
+  assert.equal(f.state.entity.configFirstMenuId,'9007199254740994')
+  selectorChange(f.state,'yzAdminTypeId',second)
+  assert.equal(f.state.entity.yzAdminTypeId,second.id)
+  assert.equal(f.state.entity.yzAdminTypeName,second.name)
+  assert.equal(f.state.entity.configFirstMenuId,null)
+  assert.equal(f.state.entity.configFirstMenuName,'')
+  assert.equal(old.aborted,true)
+  f.state.openOriginalRemoteOptions(menuField)
+  const current=f.requests.at(-1)
+  assert.ok(menuRequest(current))
+  assert.equal(current.options.data.formParameters.configCustomPage.yzAdminTypeId,second.id)
+  const selected={id:'22',value:'22',name:'乙目录',text:'乙目录'}
+  f.respond(current,{records:[selected],pages:'1'})
+  f.respond(old,{records:[{id:'11',value:'11',name:'旧目录',text:'旧目录'}],pages:'1'})
+  assert.equal(f.state.config_first_menu_list[0].name,selected.name)
+  f.setProps({parentReadOnlyCondition:true})
+  await f.flush()
+  assert.match(f.text(),/乙后台/)
  }finally{f.app.unmount()}
 })
 

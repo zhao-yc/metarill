@@ -24,6 +24,7 @@ internal static class FixedRoleAdminNameCompilation
         (RoleTable,"yz_role",RolePage)=>AdminColumn,
         (ConfigurationTable,"config_table",ConfigurationTablePage)=>"2200000000000000087",
         (ConfigurationPageTable,"config_page",ConfigurationRootPage or ConfigurationChildPage or ConfigurationSelectionPage)=>"2200000000000000105",
+        (CustomPageMenuDisplayRenderer.TableId,"config_custom_page",CustomPageMenuDisplayRenderer.PageId)=>CustomPageMenuDisplayRenderer.AdminColumnId,
         _=>null
     };
     /// <summary>只恢复已知原页的后台名称，不把任意List都升级为隐式联接。</summary>

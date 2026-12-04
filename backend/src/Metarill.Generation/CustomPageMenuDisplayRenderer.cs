@@ -4,13 +4,14 @@ namespace Metarill.Generation;
 internal static class CustomPageMenuDisplayRenderer
 {
     internal const string Alias = "configFirstMenuName";
+    internal const string TableId = "2062361618091741184";
+    internal const string PageId = "2062361618137833473";
     internal const string AdminColumnId = "2200000000000101010";
-    private const string PageId = "2062361618137833473";
     private const string DirectoryColumnId = "2122976771870691328";
 
     /// <summary>仅恢复原表的固定显示别名，并要求来源权限已开放该字段。</summary>
     internal static bool Applies(TableModel table, PageModel page) =>
-        table.Source is { Id: "2062361618091741184", TableName: "config_custom_page" }
+        table.Source is { Id: TableId, TableName: "config_custom_page" }
         && page.Source.Id == PageId
         && page.Readable.Any(column => column.Source.Id == DirectoryColumnId && column.Property == "ConfigFirstMenuId")
         && page.Readable.Any(column => column.Source.Id == AdminColumnId && column.Property == "YzAdminTypeId");

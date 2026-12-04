@@ -130,7 +130,11 @@ internal static class OriginalUniappDetailFields
                 var adminForCustomMenu = column.Source.Id == CustomPageMenuDisplayRenderer.AdminColumnId
                     && CustomPageMenuDisplayRenderer.Applies(c.Table,c.Page);
                 if(adminForCustomMenu)
-                    c.Methods.AppendLine($"{handler}(item) {{ if(this.{ro}) return; const id=item?.id ?? ''; if(String(this.entity.{name} ?? '')!==String(id)){{this.entity.configFirstMenuId=null;this.entity.configFirstMenuName='';}} this.entity.{name}=id; }},");
+                {
+                    // 受控选择器先清除旧后台的目录，再更新已选后台和其原名称回显。
+                    var displayChange = display == name ? "" : $" this.entity.{display}=item?.name ?? '';";
+                    c.Methods.AppendLine($"{handler}(item) {{ if(this.{ro}) return; const id=item?.id ?? ''; if(String(this.entity.{name} ?? '')!==String(id)){{this.entity.configFirstMenuId=null;this.entity.configFirstMenuName='';}} this.entity.{name}=id;{displayChange} }},");
+                }
                 else if(cascadeChange is null)
                     c.Methods.AppendLine($"{handler}(item) {{ if(this.{ro}) return; this.entity.{name}=item ? item.id : ''; {(display == name ? "" : $"this.entity.{display}=item ? item.name : '';")} }},");
                 else

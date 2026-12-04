@@ -48,7 +48,9 @@ public sealed partial class FixedConfigurationAdminNameTests
     [Fact]
     public async Task Generated_configuration_pages_execute_original_aliases_filters_and_parent_scopes()
     {
-        var catalog=Catalog();var keep=new HashSet<string>{TableId,PageTable,FixedRoleAdminNameCompilation.AdminTable};catalog.ConfigTables=catalog.ConfigTables.Where(t=>keep.Contains(t.Id)).ToList();catalog.ConfigColumns=catalog.ConfigColumns.Where(c=>keep.Contains(c.ConfigTableId)).ToList();catalog.ConfigPages=catalog.ConfigPages.Where(p=>keep.Contains(p.ConfigTableId)).ToList();var ids=catalog.ConfigColumns.Select(c=>c.Id).ToHashSet();var pages=catalog.ConfigPages.Select(p=>p.Id).ToHashSet();catalog.ConfigPageColumns=catalog.ConfigPageColumns.Where(f=>pages.Contains(f.ConfigPageId)&&ids.Contains(f.ConfigColumnId)).ToList();catalog.ConfigMenus=[];catalog.ConfigButtons=[];catalog.ConfigChildren=[];catalog.ConfigIndexes=[];catalog.ConfigIndexColumns=[];catalog.ConfigCustomPages=[];
+        var catalog=Catalog();var keep=new HashSet<string>{TableId,PageTable,FixedRoleAdminNameCompilation.AdminTable,
+            CustomTable,catalog.ConfigTables.Single(table=>table.TableName=="config_menu").Id};
+        catalog.ConfigTables=catalog.ConfigTables.Where(t=>keep.Contains(t.Id)).ToList();catalog.ConfigColumns=catalog.ConfigColumns.Where(c=>keep.Contains(c.ConfigTableId)).ToList();catalog.ConfigPages=catalog.ConfigPages.Where(p=>keep.Contains(p.ConfigTableId)).ToList();var ids=catalog.ConfigColumns.Select(c=>c.Id).ToHashSet();var pages=catalog.ConfigPages.Select(p=>p.Id).ToHashSet();catalog.ConfigPageColumns=catalog.ConfigPageColumns.Where(f=>pages.Contains(f.ConfigPageId)&&ids.Contains(f.ConfigColumnId)).ToList();catalog.ConfigMenus=[];catalog.ConfigButtons=[];catalog.ConfigChildren=[];catalog.ConfigIndexes=[];catalog.ConfigIndexColumns=[];catalog.ConfigCustomPages=[];
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-configuration-admin-name");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
         try
         {
@@ -70,6 +72,49 @@ public sealed partial class FixedConfigurationAdminNameTests
             var filtered=await Await(tableServiceType.GetMethod("Page"+TablePage+"Async")!.Invoke(tableService,[new PageRequest{Filters=new(){{"yzAdminTypeName",JsonSerializer.SerializeToElement("平台")}}},auth.Actor,CancellationToken.None])!);var selected=JsonSerializer.SerializeToElement(filtered,Options).GetProperty("records");Assert.Single(selected.EnumerateArray());Assert.Equal("平台后台",selected[0].GetProperty("yzAdminTypeName").GetString());Assert.All(data.Commands.Take(2),sql=>{Assert.Contains("exists",sql.ToLowerInvariant());Assert.Contains("yz_project_id",sql);Assert.Contains("delete_no",sql);});
             foreach(var bad in new[]{JsonSerializer.SerializeToElement(new[]{"平台"}),JsonSerializer.SerializeToElement(1)}){data.Commands.Clear();await Assert.ThrowsAsync<ArgumentException>(()=>Await(tableServiceType.GetMethod("Page"+TablePage+"Async")!.Invoke(tableService,[new PageRequest{Filters=new(){{"yzAdminTypeName",bad}}},auth.Actor,CancellationToken.None])!));Assert.Empty(data.Commands);}
             auth.Operation="denied";data.Commands.Clear();await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Await(tableServiceType.GetMethod("Page"+TablePage+"Async")!.Invoke(tableService,[new PageRequest(),auth.Actor,CancellationToken.None])!));
+
+            // 自定义页只按自己的来源权限读名称，保留长 ID 并隔离外项目及已删除后台。
+            var customEntity = Entity("ConfigCustomPage");
+            var customRow = Row(customEntity, 31, 1, project);
+            customEntity.GetProperty("ConfigFirstMenuId")!.SetValue(customRow, 41L);
+            data.Data[customEntity] = [customRow, Row(customEntity, 32, 2, project),
+                Row(customEntity, 33, 3, project), Row(customEntity, 34, null, project), Row(customEntity, 35, 1, project + 1)];
+            var menuEntity = Entity("ConfigMenu");
+            var menuRow = Row(menuEntity, 41, 1, project);
+            menuEntity.GetProperty("Kind")!.SetValue(menuRow, "DIRECTORY");
+            menuEntity.GetProperty("Name")!.SetValue(menuRow, "一级目录");
+            data.Data[menuEntity] = [menuRow];
+            var customType = assembly.GetType(GeneratedNamespace + ".Generated.Services.ConfigCustomPageService", true)!;
+            var customService = provider.GetRequiredService(customType);
+            auth.Page = CustomPage;
+            auth.Operation = "list";
+            auth.Requests.Clear();
+            var customList = await Await(customType.GetMethod("Page" + CustomPage + "Async")!
+                .Invoke(customService, [new PageRequest(), auth.Actor, CancellationToken.None])!);
+            var customRecords = JsonSerializer.SerializeToElement(customList, Options).GetProperty("records");
+            Assert.Equal(4, customRecords.GetArrayLength());
+            Assert.Single(customRecords.EnumerateArray(), row => row.GetProperty("yzAdminTypeName").GetString() == "平台后台");
+            Assert.Equal(3, customRecords.EnumerateArray().Count(row => row.GetProperty("yzAdminTypeName").ValueKind == JsonValueKind.Null));
+            Assert.All(auth.Requests, entry => Assert.Equal(CustomPage + ":list", entry));
+
+            auth.Operation = "detail";
+            auth.Requests.Clear();
+            data.Commands.Clear();
+            var customDetail = await Await(customType.GetMethod("Detail" + CustomPage + "Async")!
+                .Invoke(customService, [31L, null, auth.Actor, CancellationToken.None])!);
+            var customResponse = JsonSerializer.SerializeToElement(customDetail, Options);
+            Assert.Equal("平台后台", customResponse.GetProperty("yzAdminTypeName").GetString());
+            Assert.Equal("一级目录", customResponse.GetProperty("configFirstMenuName").GetString());
+            Assert.Single(data.Commands, sql => sql.Contains("`config_menu`", StringComparison.Ordinal));
+            Assert.All(auth.Requests, entry => Assert.Equal(CustomPage + ":detail", entry));
+
+            var customController = assembly.GetType(GeneratedNamespace + ".Generated.Controllers.ConfigCustomPagePage" + CustomPage + "Controller", true)!;
+            var customWrite = (LegacyPageWriteContract)customController.GetField("LegacyWrite", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            var customUpdate = customWrite.Normalize(JsonSerializer.SerializeToElement(new
+                { id = "31", yzAdminTypeId = "9007199254740993", yzAdminTypeName = "客户端名称" }),
+                LegacyPageWriteOperation.Update, catalog.YzProjectId, null);
+            Assert.False(customUpdate.TryGetProperty("yzAdminTypeName", out _));
+            Assert.Equal("9007199254740993", customUpdate.GetProperty("yzAdminTypeId").GetString());
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }

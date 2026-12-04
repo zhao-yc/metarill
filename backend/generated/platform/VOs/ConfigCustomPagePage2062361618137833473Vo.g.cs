@@ -52,8 +52,10 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
     [JsonPropertyName("id")]
     public long Id { get; init; }
     [JsonPropertyName("configFirstMenuName")] public string? ConfigFirstMenuName { get; set; }
+    [JsonPropertyName("yzAdminTypeName")] public string? YzAdminTypeName { get; init; }
+    public static ConfigCustomPagePage2062361618137833473Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigCustomPage entity) => FromEntity(entity,null);
     /// <summary>只投影本页声明可读字段；展示别名不参与写入。</summary>
-    public static ConfigCustomPagePage2062361618137833473Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigCustomPage entity) => new()
+    public static ConfigCustomPagePage2062361618137833473Vo FromEntity(global::Metarill.Platform.Generated.Entities.ConfigCustomPage entity,string? roleAdminName) => new()
     {
         Name = entity.Name,
         PagePath = entity.PagePath,
@@ -78,5 +80,6 @@ public sealed partial class ConfigCustomPagePage2062361618137833473Vo
         UpdateManagerRealName = entity.UpdateManagerRealName,
         YzAdminTypeId = entity.YzAdminTypeId,
         Id = entity.Id,
+        YzAdminTypeName = roleAdminName,
     };
 }

@@ -1557,7 +1557,7 @@ public partial class {{table.Name}}Service
         }
         var expression = FixedRoleCheckboxCompilation.ForPage(model,table,page) is null &&
             (FixedRoleAdminNameCompilation.ForPage(model,table,page) is not {} admin || !FixedRoleAdminNameCompilation.Used(page,admin,operation))
-            ? $"{page.Name}Vo.FromEntity(entity)" : "("+ProjectResults(model,table,page,"[entity]",operation)+")[0]";
+            ? $"{page.Name}Vo.FromEntity(entity)" : "("+ProjectBaseResults(model,table,page,"[entity]",operation)+")[0]";
         // 业务按钮是独立授权来源，回显不得重新索取普通update/query权；客户端没有此选择槽。
         if(operation=="update"&&BusinessRecordButtons(model,page).Count>0&&FixedRoleCheckboxCompilation.ForPage(model,table,page) is null
             &&FixedRoleAdminNameCompilation.ForPage(model,table,page) is {} buttonAdmin&&FixedRoleAdminNameCompilation.Used(page,buttonAdmin,operation))
@@ -1569,11 +1569,24 @@ public partial class {{table.Name}}Service
     /// <summary>页读取和写回执共享整页名称计划，避免单个入口遗漏或逐行补名。</summary>
     private static string ProjectResults(GenerationModel model,TableModel table,PageModel page,string entities,string operation)
     {
-        var expression=FixedRoleCheckboxCompilation.ForPage(model,table,page) is not null ? FixedRoleCheckboxRenderer.ProjectCall(page,entities,operation,operation != "list" || !ManagerCredentialCompilation.IsOriginal(table,page))
-        : FixedRoleAdminNameCompilation.ForPage(model,table,page) is {} admin && FixedRoleAdminNameCompilation.Used(page,admin,operation) ? FixedRoleAdminNameRenderer.ProjectCall(page,entities,operation) : ManagerCredentialCompilation.IsOriginal(table,page) ? $"{entities}.Select(entity => {page.Name}Vo.FromEntity(entity,{(operation == "list" ? "false" : "true")})).ToArray()" : $"{entities}.Select({page.Name}Vo.FromEntity).ToArray()";
+        var expression = ProjectBaseResults(model, table, page, entities, operation);
         expression = CascadeTreeViewRenderer.Decorate(model,table,page,expression,entities);
         expression = CustomPageMenuDisplayRenderer.Project(table, page, expression, single: false);
         return CustomButtonPageDisplayRenderer.Project(table, page, expression, single: false);
+    }
+
+    /// <summary>单条和批量先组装基础记录，再各自回读级联和菜单，防止同一次响应重复读取目录。</summary>
+    private static string ProjectBaseResults(GenerationModel model, TableModel table, PageModel page, string entities, string operation)
+    {
+        var originalCredentials = ManagerCredentialCompilation.IsOriginal(table, page);
+        if (FixedRoleCheckboxCompilation.ForPage(model, table, page) is not null)
+            return FixedRoleCheckboxRenderer.ProjectCall(page, entities, operation, operation != "list" || !originalCredentials);
+        if (FixedRoleAdminNameCompilation.ForPage(model, table, page) is { } admin &&
+            FixedRoleAdminNameCompilation.Used(page, admin, operation))
+            return FixedRoleAdminNameRenderer.ProjectCall(page, entities, operation);
+        return originalCredentials
+            ? $"{entities}.Select(entity => {page.Name}Vo.FromEntity(entity,{(operation == "list" ? "false" : "true")})).ToArray()"
+            : $"{entities}.Select({page.Name}Vo.FromEntity).ToArray()";
     }
     /// <summary>生成可独立选择数据库会话的服务注册。</summary>
     private static string Registration(GenerationModel model)
