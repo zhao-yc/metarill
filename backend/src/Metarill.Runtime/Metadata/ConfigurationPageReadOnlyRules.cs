@@ -43,25 +43,28 @@ internal static class ConfigurationPageReadOnlyRules
     internal static bool UsesField(IReadOnlyDictionary<string, object?> page, ConditionField field) =>
         field.Name != "id" && Fields(page).Any(field.Matches);
 
-    /// <summary>比较原字段和修改后的实际形状，只有活动页面原本发布的依赖才阻止失效变更。</summary>
+    /// <summary>比较表字段的前后形状，保护已发布的页面只读条件及原行按钮规则。</summary>
     internal static async Task RequireRetainedColumnAsync(SqlRowStore store, long project, long tableId, long columnId,
         IReadOnlyDictionary<string, object?> before, IReadOnlyDictionary<string, object?>? after, CancellationToken token)
     {
         var previous = new ConditionField(before);
         var next = after is null ? (ConditionField?)null : new ConditionField(after);
         if (next == previous) return;
-        var pages = (await store.ReadForUpdateAsync("config_page",
-            new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token))
-            .Where(page => Fields(page).Any(path => previous.Matches(path) &&
-                (next is null || !next.Value.Matches(path) || previous.SupportsPath(path) && !next.Value.SupportsPath(path))))
-            .ToArray();
-        if (pages.Length == 0) return;
         var published = (await store.ReadForUpdateAsync("config_page_column",
             new Dictionary<string, object?> { ["config_column_id"] = columnId, ["yz_project_id"] = project }, token))
             .Where(mapping => ConfigurationSelectionRules.PublishesDisplay(mapping))
             .Select(mapping => SqlRowStore.Id(mapping, "config_page_id")).ToHashSet();
-        var used = pages.FirstOrDefault(page => previous.Name == "id" || published.Contains(SqlRowStore.Id(page)));
+        if (published.Count == 0 && previous.Name != "id") return;
+        var pages = (await store.ReadForUpdateAsync("config_page",
+            new Dictionary<string, object?> { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token))
+            .Where(page => previous.Name == "id" || published.Contains(SqlRowStore.Id(page))).ToArray();
+        var used = pages.FirstOrDefault(page => Fields(page).Any(path => previous.Matches(path) &&
+            (next is null || !next.Value.Matches(path) || previous.SupportsPath(path) && !next.Value.SupportsPath(path))));
         if (used is not null) throw InUse(used, previous);
+        var buttons = await ConfigurationButtonVisibilityRules.ReadAsync(store, project, pages.Select(page => SqlRowStore.Id(page)), token);
+        foreach (var page in pages)
+            if (ConfigurationButtonVisibilityRules.FindUse(buttons[SqlRowStore.Id(page)], previous, next) is { } button)
+                throw ConfigurationButtonVisibilityRules.InUse(button, previous);
     }
 
     /// <summary>历史非法条件由页面改写或生成入口提示，不能阻碍无关字段维护。</summary>

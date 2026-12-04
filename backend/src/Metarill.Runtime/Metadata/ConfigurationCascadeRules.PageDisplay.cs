@@ -55,7 +55,8 @@ internal static partial class ConfigurationCascadeRules
     /// <summary>按保存后的发布与详情范围保护级联依赖，返回仍随其它级联控件发布的直接字段。</summary>
     internal static async Task<HashSet<long>> RequireRetainedCrossTablePageDisplayAsync(SqlRowStore store, long project, long pageId,
         IReadOnlySet<long> hiding, IReadOnlySet<long>? publishing, CancellationToken token,
-        IReadOnlySet<long>? editableAfter = null, long? replacementEditableColumn = null)
+        IEnumerable<ConfigurationButtonVisibilityRules.Definition> buttons, IReadOnlySet<long>? editableAfter = null,
+        long? replacementEditableColumn = null)
     {
         if (hiding.Count == 0) return [];
         var pageScope = new Dictionary<string, object?> { ["id"] = pageId, ["yz_project_id"] = project };
@@ -101,7 +102,7 @@ internal static partial class ConfigurationCascadeRules
                 editableAfter = editable;
             }
             var consumers = rows.Where(row => editableAfter.Contains(SqlRowStore.Id(row))).ToArray();
-            RequireUnusedCrossTableFormFields(page, lost, columns, consumers);
+            RequireUnusedCrossTableFormFields(page, lost, columns, consumers, buttons);
             await ConfigurationListRules.RequireAvailablePageDisplayAsync(store, project, pageId, tableId, lost, token, implicitPage);
             await ConfigurationSelectionRules.RequireUnusedProjectedDisplayAsync(store, project, pageId,
                 MetadataWorkbenchRules.StoredFlag(page.GetValueOrDefault("type")), lost, token);
@@ -128,9 +129,11 @@ internal static partial class ConfigurationCascadeRules
         var consumers = ruleColumns.Where(row => !string.IsNullOrWhiteSpace(SqlRowStore.Text(row, "visible_condition")))
             .ToDictionary(row => SqlRowStore.Id(row));
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
-        var pages = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>(scope)
-            { ["config_table_id"] = MetadataWorkbenchRules.ParseId(table.Id) }, token))
-            .Where(page => consumers.Count > 0 || !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "read_only_condition")))
+        var pageRows = await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>(scope)
+            { ["config_table_id"] = MetadataWorkbenchRules.ParseId(table.Id) }, token);
+        var buttons = await ConfigurationButtonVisibilityRules.ReadAsync(store, project, pageRows.Select(page => SqlRowStore.Id(page)), token);
+        var pages = pageRows.Where(page => consumers.Count > 0 || buttons.Contains(SqlRowStore.Id(page)) ||
+                !string.IsNullOrWhiteSpace(SqlRowStore.Text(page, "read_only_condition")))
             .ToDictionary(page => SqlRowStore.Id(page));
         foreach (var ids in pages.Keys.Chunk(1000))
         {
@@ -148,7 +151,7 @@ internal static partial class ConfigurationCascadeRules
                 var editable = group.Where(mapping => ConfigurationFieldVisibilityRules.Edits(mapping))
                     .Select(mapping => consumers.GetValueOrDefault(SqlRowStore.Id(mapping, "config_column_id")))
                     .OfType<Dictionary<string, object?>>();
-                RequireUnusedCrossTableFormFields(pages[group.Key], lost, originalColumns, editable);
+                RequireUnusedCrossTableFormFields(pages[group.Key], lost, originalColumns, editable, buttons[group.Key]);
             }
         }
     }
@@ -164,7 +167,7 @@ internal static partial class ConfigurationCascadeRules
     /// <summary>层位丢失时提示原只读条件或仍在详情中的字段规则。</summary>
     private static void RequireUnusedCrossTableFormFields(IReadOnlyDictionary<string, object?> page,
         IEnumerable<string> lost, IReadOnlyDictionary<string, ColumnMetadata> columns,
-        IEnumerable<IReadOnlyDictionary<string, object?>> consumers)
+        IEnumerable<IReadOnlyDictionary<string, object?>> consumers, IEnumerable<ConfigurationButtonVisibilityRules.Definition> buttons)
     {
         foreach (var field in lost)
         {
@@ -172,6 +175,7 @@ internal static partial class ConfigurationCascadeRules
             var dependency = new ConfigurationPageReadOnlyRules.ConditionField(field, column.ControlKind, column.LogicalType);
             ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, dependency);
             ConfigurationFieldVisibilityRules.RequireUnusedMapping(page, dependency, consumers);
+            ConfigurationButtonVisibilityRules.RequireUnused(buttons, dependency);
         }
     }
 

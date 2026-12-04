@@ -28,7 +28,7 @@ internal static class ConfigurationFieldVisibilityRules
     /// <summary>普通配置按失去的原映射及合并后的新映射判断同一页的条件。</summary>
     internal static async Task RequireUnusedMappingAsync(SqlRowStore store, long project, long pageId, long columnId,
         long removedMappingId, IReadOnlyDictionary<string, object?>? replacement, bool directValueRetained,
-        CancellationToken token)
+        IEnumerable<ConfigurationButtonVisibilityRules.Definition> buttons, CancellationToken token)
     {
         var page = (await store.ReadForUpdateAsync("config_page", new Dictionary<string, object?>
             { ["id"] = pageId, ["yz_project_id"] = project }, token)).SingleOrDefault();
@@ -37,6 +37,7 @@ internal static class ConfigurationFieldVisibilityRules
         var column = columns.SingleOrDefault(row => SqlRowStore.Id(row) == columnId);
         if (column is null || SqlRowStore.Text(column, "column_name") == "id") return;
         var field = new ConditionField(column);
+        if (!directValueRetained) ConfigurationButtonVisibilityRules.RequireUnused(buttons, field);
         var consumers = directValueRetained ? [] : columns.Where(row => LosesField(row, field, null)).ToArray();
         var mayPublishImplicitName = CanPublishImplicitName(column);
         if (consumers.Length == 0 && !mayPublishImplicitName) return;
@@ -53,7 +54,7 @@ internal static class ConfigurationFieldVisibilityRules
                 { ["id"] = SqlRowStore.Id(page, "config_table_id"), ["yz_project_id"] = project }, token)).SingleOrDefault();
             if (table is not null)
                 await RequireRetainedImplicitNameAsync(store, project, page, table, column, columns,
-                    columns.Where(row => retained.Contains(SqlRowStore.Id(row))), token);
+                    columns.Where(row => retained.Contains(SqlRowStore.Id(row))), buttons, token);
         }
     }
 
@@ -74,7 +75,7 @@ internal static class ConfigurationFieldVisibilityRules
     internal static async Task RequireRetainedImplicitNameAsync(SqlRowStore store, long project, IReadOnlyDictionary<string, object?> page,
         Dictionary<string, object?> table, Dictionary<string, object?> column,
         IEnumerable<Dictionary<string, object?>> declared, IEnumerable<IReadOnlyDictionary<string, object?>> editable,
-        CancellationToken token)
+        IEnumerable<ConfigurationButtonVisibilityRules.Definition> buttons, CancellationToken token)
     {
         if (!CanPublishImplicitName(column)) return;
         var source = MetadataRepository.DecodeRow<ColumnMetadata>(column);
@@ -82,18 +83,20 @@ internal static class ConfigurationFieldVisibilityRules
         var owner = MetadataRepository.DecodeRow<TableMetadata>(table);
         if (ImplicitRuleField(owner, source, fields) is not { } display) return;
         var consumer = editable.FirstOrDefault(row => LosesField(row, display, null));
-        await RequireUnusedImplicitNameAsync(store, project, source, display, page, consumer, token);
+        await RequireUnusedImplicitNameAsync(store, project, source, display, page, consumer, buttons, token);
     }
 
     /// <summary>单值关系先核对原配置确实有稳定可读取的目标名称，历史未接通的规则仍可清理。</summary>
     private static async Task RequireUnusedImplicitNameAsync(SqlRowStore store, long project, ColumnMetadata source,
         ConditionField display, IReadOnlyDictionary<string, object?> page, IReadOnlyDictionary<string, object?>? consumer,
-        CancellationToken token)
+        IEnumerable<ConfigurationButtonVisibilityRules.Definition> buttons, CancellationToken token)
     {
-        if (consumer is null && !ConfigurationPageReadOnlyRules.UsesField(page, display)) return;
+        var button = ConfigurationButtonVisibilityRules.FindUse(buttons, display);
+        if (consumer is null && button is null && !ConfigurationPageReadOnlyRules.UsesField(page, display)) return;
         if (source.ControlKind is "List" or "SelectPage" && !await HasOriginalSingleNameAsync(store, project, source, token)) return;
         ConfigurationPageReadOnlyRules.RequireUnusedMapping(page, display);
         if (consumer is not null) throw InUse(page, display, consumer);
+        if (button is not null) throw ConfigurationButtonVisibilityRules.InUse(button, display);
     }
 
     /// <summary>按控件归属识别可能由来源发布的自动名称。</summary>
@@ -166,10 +169,11 @@ internal static class ConfigurationFieldVisibilityRules
             .ToLookup(row => SqlRowStore.Id(row, "config_page_id"), row => consumers[SqlRowStore.Id(row, "config_column_id")]);
         scope["config_table_id"] = tableId;
         var pages = await store.ReadForUpdateAsync("config_page", scope, token);
+        var buttons = await ConfigurationButtonVisibilityRules.ReadAsync(store, project, readablePages, token);
         foreach (var page in pages.Where(row => readablePages.Contains(SqlRowStore.Id(row))))
         {
             var consumer = editableConsumers[SqlRowStore.Id(page)].FirstOrDefault();
-            await RequireUnusedImplicitNameAsync(store, project, source, display, page, consumer, token);
+            await RequireUnusedImplicitNameAsync(store, project, source, display, page, consumer, buttons[SqlRowStore.Id(page)], token);
         }
     }
 

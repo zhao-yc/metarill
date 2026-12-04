@@ -265,9 +265,10 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         {
             var replacement = validation.Operation != RecordMutationOperation.Delete && nextPageId == pageId
                 ? current : null;
+            var buttons = (await ConfigurationButtonVisibilityRules.ReadAsync(store, project, [pageId], token))[pageId];
             var retained = await ConfigurationCascadeRules.RequireRetainedCrossTablePageDisplayAsync(store, project, pageId,
                 new HashSet<long> { columnId },
-                willBeVisible && pageId == nextPageId ? new HashSet<long> { nextColumnId } : null, token,
+                willBeVisible && pageId == nextPageId ? new HashSet<long> { nextColumnId } : null, token, buttons,
                 replacementEditableColumn: replacement is not null && ConfigurationFieldVisibilityRules.Edits(replacement)
                     ? nextColumnId : null);
             if (!retained.Contains(columnId))
@@ -276,7 +277,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
                 await ConfigurationSelectionRules.RequireUnusedPageDisplayAsync(store, project, pageId, columnId, token);
             }
             await ConfigurationFieldVisibilityRules.RequireUnusedMappingAsync(store, project, pageId, columnId,
-                validation.RecordId, replacement, retained.Contains(columnId), token);
+                validation.RecordId, replacement, retained.Contains(columnId), buttons, token);
         }
         if (willBeVisible)
             await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, project, nextPageId,

@@ -439,6 +439,84 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page_column", 75), "is_in_grid"));
     }
 
+    /// <summary>原行按钮依赖已发布字段，普通配置及工作台都保护直接或隐式投影。</summary>
+    [Theory]
+    [InlineData("direct", "Edit")]
+    [InlineData("multiple", "EditAndGrid")]
+    [InlineData("cross", "EditAndGrid")]
+    [InlineData("single", "Edit")]
+    public async Task Active_record_button_fields_are_retained_across_configuration_changes(string kind, string place)
+    {
+        using var f = new Fixture();
+        var pageId = 30L;
+        var mappingId = 40L;
+        var sourceId = 20L;
+        var ruleField = "sourceColumn";
+        var physicalName = "source_column";
+        if (kind == "cross")
+        {
+            AddCandidateCascadeDictionary(f, pageType: 0, redundant: 0, crossTable: true);
+            pageId = 32;
+            mappingId = 75;
+            sourceId = 63;
+            ruleField = "countryName";
+            physicalName = "country_name";
+        }
+        else if (kind is "multiple" or "single")
+        {
+            AddSelectionTargets(f);
+            f.Get("config_table", 10)["is_rongyu"] = 0;
+            f.Get("config_page", 32)["type"] = kind == "multiple" ? 2 : 1;
+            var source = f.Get("config_column", 20);
+            physicalName = kind == "multiple" ? "department_names" : "department_name";
+            ruleField = kind == "multiple" ? "departmentNames" : "departmentName";
+            source["column_name"] = kind == "multiple" ? "department_ids" : "department_id";
+            source["logical_type"] = kind == "multiple" ? "string" : "int64";
+            source["column_type"] = kind == "multiple" ? "nvarchar" : "bigint";
+            source["control_kind"] = kind == "multiple" ? "MultiSelectPage" : "SelectPage";
+            source["control_detail"] = """{"pageId":"32","tableId":"11","nameField":"name"}""";
+        }
+        var definition = f.Get("config_column", sourceId);
+        definition.TryAdd("control_kind", "Input");
+        definition["is_virtual_column"] = 0;
+        definition["is_join_column"] = 0;
+        f.Get("config_page_column", mappingId)["is_in_grid"] = 1;
+        f.Get("config_page_column", mappingId)["is_in_edit"] = 0;
+        var rule = JsonSerializer.Serialize(new { conditions = new[] { new { field = ruleField, @operator = "isNotBlank" } } });
+        f.Add("config_button", Row(("id", 81L), ("yz_project_id", 1L), ("config_page_id", pageId),
+            ("name", "原审批按钮"), ("place", place), ("visible_scheme", "Normal"), ("visible_rule_json", rule)));
+
+        var before = f.Snapshot();
+        var hide = new Dictionary<string, object?> { ["is_in_grid"] = 0, ["is_in_edit"] = 0 };
+        await RejectAsync(() => WriteRuleConfigurationFixtureAsync(f, "config_page_column", "6218035521716224",
+            mappingId, RecordMutationOperation.Update, hide));
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        var page = pageId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var metadata = await workbench.PageFieldsAsync(page);
+        var patch = JsonSerializer.SerializeToElement(new[] { new { id = mappingId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            isInGrid = 0, isInEdit = 0 } });
+        await RejectAsync(() => workbench.SavePageFieldsAsync(patch, metadata.Revision));
+
+        var newColumn = kind == "direct" ? new Dictionary<string, object?> { ["column_name"] = "replacement_column" }
+            : new Dictionary<string, object?> { ["control_kind"] = "Input" };
+        await RejectAsync(SaveColumnAsync);
+
+        f.Get("config_button", 81)["visible_scheme"] = "Hidden";
+        await SaveColumnAsync();
+
+        Task<bool> SaveColumnAsync() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416",
+            sourceId, RecordMutationOperation.Update, newColumn);
+
+        async Task RejectAsync(Func<Task> action)
+        {
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(action);
+            Assert.Contains("原审批按钮", error.Message, StringComparison.Ordinal);
+            Assert.Contains(physicalName, error.Message, StringComparison.Ordinal);
+            Assert.Equal(before, f.Snapshot());
+        }
+    }
+
     /// <summary>只保护实际发布的同页消费方，包括条件中的 JSON 对象属性和常量回显名。</summary>
     [Theory]
     [InlineData("source_column", "", "string", "column_name", "renamed", false)]
