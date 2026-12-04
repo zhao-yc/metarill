@@ -182,13 +182,15 @@ internal static class ConfigurationReferenceRules
             catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or ArgumentException or NotSupportedException)
             { coverage.Add("未能解析" + (field is null ? "字段 " + source.Id : "页面字段 " + field.Id) + " 的控件明细，需打开原配置核对。"); }
         }
-        // 和生成器一样，自树与跨表各层都使用 id 和 name 的缺省值。
+        // 自树和跨表各层各自定位目标字典，与生成和配置保护共用排序列名规则。
         void Tree(ColumnMetadata source, PageColumnMetadata? field, JsonObject tree, string prefix)
         {
             var referenced = Table(null, Value(tree, "table"));
             Add(source, field, referenced, prefix + "idField", Default(Value(tree, "idField"), "id"));
             Add(source, field, referenced, prefix + "nameField", Default(Value(tree, "nameField"), "name"));
             Add(source, field, referenced, prefix + "parentField", Value(tree, "parentField"));
+            if (ConfigurationSortRules.ReferencesField(Value(tree, "orderBy"), target.ColumnName))
+                Add(source, field, referenced, prefix + "orderBy", target.ColumnName);
         }
     }
 

@@ -60,7 +60,6 @@ internal static partial class ConfigurationCascadeRules
     private static bool ReferencesTarget(string detail, ColumnMetadata source, string tableName, string? columnName)
     {
         if (ReadTargetNodes(detail, source) is not { } parsed) return false;
-        var jsonName = columnName is null ? "" : ConfigurationRelationConditions.FormPropertyName(columnName);
         for (var index = 0; index < parsed.Nodes.Length; index++)
         {
             var node = parsed.Nodes[index];
@@ -68,7 +67,7 @@ internal static partial class ConfigurationCascadeRules
             if (columnName is null or "id" || StringValue(node, "idField") == columnName ||
                 (StringValue(node, "nameField") is { } name && !string.IsNullOrWhiteSpace(name) ? name : "name") == columnName ||
                 (!parsed.CrossTable || index > 0) && StringValue(node, "parentField") == columnName ||
-                ConfigurationSortRules.Fields(StringValue(node, "orderBy") ?? "").Any(field => field == columnName || field == jsonName))
+                ConfigurationSortRules.ReferencesField(StringValue(node, "orderBy") ?? "", columnName))
                 return true;
         }
         return false;

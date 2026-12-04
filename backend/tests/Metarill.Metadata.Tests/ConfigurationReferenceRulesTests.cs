@@ -317,6 +317,76 @@ public sealed class ConfigurationReferenceRulesTests
         Assert.Equal("column", Assert.Single(ConfigurationReferenceRules.Build(catalog, "11").Controls).SourceType);
     }
 
+    /// <summary>自树排序跟随有效覆盖，排序字段与显示列分开定位。</summary>
+    [Fact]
+    public void Self_tree_sort_references_follow_the_effective_page_definition()
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = "CascadeTree";
+        source.LogicalType = "int64";
+        source.ControlDetail = """{"sourceMode":"selfTree","selfTree":{"table":"target_table","nameField":"title","parentField":"parent_id","orderBy":"display_rank DESC"}}""";
+        var field = catalog.ConfigPageColumns.Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(
+            """{"sourceMode":"selfTree","selfTree":{"table":"target_table","nameField":"title","parentField":"parent_id","orderBy":"alternateRank ASC"}}""");
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "12", ConfigTableId = "1", ColumnName = "display_rank", LogicalType = "int32", YzProjectId = "1" },
+            new() { Id = "13", ConfigTableId = "1", ColumnName = "alternate_rank", LogicalType = "int32", YzProjectId = "1" },
+            new() { Id = "14", ConfigTableId = "1", ColumnName = "parent_id", LogicalType = "int64", YzProjectId = "1" }
+        ]);
+
+        var baseline = Assert.Single(ConfigurationReferenceRules.Build(catalog, "12").Controls);
+        Assert.Equal("selfTree.orderBy", baseline.ReferencePath);
+        Assert.Equal("column", baseline.SourceType);
+        var overridden = Assert.Single(ConfigurationReferenceRules.Build(catalog, "13").Controls);
+        Assert.Equal("selfTree.orderBy", overridden.ReferencePath);
+        Assert.Equal("31", overridden.PageColumnId);
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("");
+        Assert.Equal(new[] { "column", "pageColumn" },
+            ConfigurationReferenceRules.Build(catalog, "12").Controls.Select(item => item.SourceType));
+        Assert.Empty(ConfigurationReferenceRules.Build(catalog, "13").Controls);
+    }
+
+    /// <summary>同一字典参与多个层位时保留层号，拒绝异表同名列及无效排序表达式。</summary>
+    [Fact]
+    public void Cross_table_sort_references_keep_the_dictionary_scope_and_level()
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(column => column.Id == "21");
+        source.ControlKind = "CascadeTree";
+        source.LogicalType = "int64";
+        source.ControlDetail = """
+            {"sourceMode":"crossTable","levels":[
+              {"key":"first","columnPrefix":"root","table":"target_table","nameField":"title","orderBy":"display_rank DESC"},
+              {"key":"second","columnPrefix":"relation","table":"target_table","nameField":"title","parentField":"parent_id","orderBy":"displayRank ASC"}]}
+            """;
+        var field = catalog.ConfigPageColumns.Single();
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(
+            """
+            {"sourceMode":"crossTable","levels":[
+              {"columnPrefix":"root","table":"source_table","nameField":"relation_id","orderBy":"display_rank ASC"},
+              {"columnPrefix":"relation","table":"target_table","nameField":"title","parentField":"parent_id"}]}
+            """);
+        catalog.ConfigColumns.AddRange([
+            new() { Id = "12", ConfigTableId = "1", ColumnName = "display_rank", LogicalType = "int32", YzProjectId = "1" },
+            new() { Id = "13", ConfigTableId = "1", ColumnName = "parent_id", LogicalType = "int64", YzProjectId = "1" },
+            new() { Id = "22", ConfigTableId = "2", ColumnName = "display_rank", LogicalType = "int32", YzProjectId = "1" }
+        ]);
+
+        var result = ConfigurationReferenceRules.Build(catalog, "12");
+        Assert.Equal(new[] { "levels[0].orderBy", "levels[1].orderBy" }, result.Controls.Select(item => item.ReferencePath));
+        Assert.All(result.Controls, item => Assert.Equal("column", item.SourceType));
+        var overridden = Assert.Single(ConfigurationReferenceRules.Build(catalog, "22").Controls);
+        Assert.Equal("levels[0].orderBy", overridden.ReferencePath);
+        Assert.Equal("31", overridden.PageColumnId);
+
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(
+            """{"sourceMode":"selfTree","selfTree":{"table":"source_table","parentField":"relation_id","orderBy":"display_rank,PRIVATE_INVALID(1)"}}""");
+        var invalid = ConfigurationReferenceRules.Build(catalog, "22");
+        Assert.Empty(invalid.Controls);
+        Assert.DoesNotContain("PRIVATE_INVALID", JsonSerializer.Serialize(invalid));
+    }
+
     [Fact]
     public void Direct_pages_indexes_and_single_join_mappings_preserve_precise_identifiers()
     {

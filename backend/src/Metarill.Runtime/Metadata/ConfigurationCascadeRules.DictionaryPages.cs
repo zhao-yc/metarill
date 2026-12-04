@@ -410,9 +410,8 @@ internal static partial class ConfigurationCascadeRules
 
         bool RemovesRequiredProjection(JsonObject node, ColumnMetadata column, string name, string? parent)
         {
-            var order = ConfigurationSortRules.Fields(StringValue(node, "orderBy") ?? "");
             var joinedOrder = target.IsRongyu == 0 && target.IsView == 0 && IsJoinColumn(column) &&
-                order.Any(field => field == column.ColumnName || field == ConfigurationRelationConditions.FormPropertyName(column.ColumnName));
+                ConfigurationSortRules.ReferencesField(StringValue(node, "orderBy") ?? "", column.ColumnName);
             if (column.ColumnName != name && column.ColumnName != parent && !joinedOrder) return false;
             // 另一可读级联可随原页回执提供自己的层位，不以显式映射断定投影消失。
             return !columns.Values.Any(other => other.Id != column.Id && other.ControlKind == "CascadeTree" &&
