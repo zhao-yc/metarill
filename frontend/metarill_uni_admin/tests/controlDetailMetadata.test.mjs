@@ -109,7 +109,7 @@ test('跨表级联编辑标题和顺序时保留原角色、属性映射及未�
 	const { state } = fixture()
 	state.entity.controlKind = 'CascadeTree'
 	state.entity.controlDetail = JSON.stringify({
-		labels: { departure: '发站', arrival: '到站' },
+		labels: { station: '发站', departure: ' \t', arrival: '到站' },
 		levels: [
 			{ table: 'station', key: 'departure', columnPrefix: 'start_station', idField: '', parentField: 'legacy_root_id', idPropertyName: 'startStationId', namePropertyName: 'startStationName' },
 			{ table: 'station', key: 'arrival', columnPrefix: 'end_station', idPropertyName: 'endStationId', parentField: 'previous_id', orderBy: '' }

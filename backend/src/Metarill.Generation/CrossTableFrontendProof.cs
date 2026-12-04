@@ -17,7 +17,7 @@ internal static class CrossTableFrontendProof
     internal static bool KeepsStorageDefinition(GenerationModel model, PageModel page, ColumnModel source) =>
         CrossTableStorageColumns.KeepsDefinition(source.Source.ControlDetail, PageOverride(model, page, source));
 
-    /// <summary>原详情与筛选使用原 Java 的有效模式、缺省层位及分隔符，只改生成时的副本。</summary>
+    /// <summary>原详情与筛选使用原 Java 的有效模式、缺省层位、标题及分隔符，只改生成时的副本。</summary>
     internal static JsonElement ComponentDefinition(JsonElement definition)
     {
         if (definition.ValueKind != JsonValueKind.Object)
@@ -27,16 +27,57 @@ internal static class CrossTableFrontendProof
                 configured.ValueKind == JsonValueKind.String && configured.GetString() != CascadeDisplayJoiner.Read(definition));
         var mode = CascadeSourceMode.Read(definition);
         var replaceMode = definition.TryGetProperty("sourceMode", out var configuredMode) && configuredMode.GetString() != mode;
-        if (!replaceJoiner && !replaceMode && !definition.TryGetProperty("levels", out _))
+        if (!replaceJoiner && !replaceMode && mode != "selfTree" && !definition.TryGetProperty("levels", out _))
             return definition;
 
         var copy = JsonNode.Parse(definition.GetRawText())!.AsObject();
         if (replaceMode)
             copy["sourceMode"] = mode;
         var replacedLevels = CrossTableStorageColumns.ApplyLegacyLevelDefaults(copy);
+        var replacedLabels = NormalizeLabels(copy, mode);
         if (replaceJoiner)
             copy["displayJoiner"] = "/";
-        return replaceJoiner || replaceMode || replacedLevels ? JsonSerializer.SerializeToElement(copy) : definition;
+        return replaceJoiner || replaceMode || replacedLevels || replacedLabels ? JsonSerializer.SerializeToElement(copy) : definition;
+    }
+
+    /// <summary>原层标题先按层标识读取，再回退到旧表名键。自树没有标题时使用表名。</summary>
+    private static bool NormalizeLabels(JsonObject definition, string mode)
+    {
+        if (mode == "selfTree")
+        {
+            if (definition["selfTree"] is not JsonObject tree || LabelText(tree["table"]) is not { } table ||
+                tree["label"] is { } label && (label.GetValueKind() != JsonValueKind.String || LabelText(label) is not null))
+                return false;
+
+            tree["label"] = table;
+            return true;
+        }
+
+        if (definition["levels"] is not JsonArray levels || definition["labels"] is not JsonObject labels ||
+            labels.Any(item => item.Value is not null && item.Value.GetValueKind() != JsonValueKind.String))
+            return false;
+
+        var byLevel = new JsonObject();
+        foreach (var level in levels.OfType<JsonObject>())
+        {
+            var table = LabelText(level["table"]);
+            var key = LabelText(level["key"]) ?? table;
+            if (key is null)
+                continue;
+
+            var label = LabelText(labels[key]) ?? (table is null ? null : LabelText(labels[table]));
+            if (label is not null)
+                byLevel[key] = label;
+        }
+
+        if (JsonNode.DeepEquals(labels, byLevel))
+            return false;
+
+        definition["labels"] = byLevel;
+        return true;
+
+        static string? LabelText(JsonNode? node) =>
+            node is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text) ? text : null;
     }
 
     /// <summary>固定key、前缀、分隔符和显式属性必须与原组件／页面及后端JSON同时一致。</summary>
