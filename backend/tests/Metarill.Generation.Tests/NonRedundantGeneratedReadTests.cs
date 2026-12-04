@@ -2040,11 +2040,19 @@ public sealed class NonRedundantGeneratedReadTests
             textParent:false,managedTarget:false,textProject:false,linkedLabel:true,storedTerminal:true,terminalTableDeclared:true,
             defaultLinkedName:true,automaticName:automaticName);
 
+    /// <summary>全局目标维持已发布的父级、显示列和原工作簿范围，空白配置沿用表字段。</summary>
+    [Theory]
+    [InlineData("\u001c\u3000")]
+    [InlineData("""{"pageId":"\u001c","nameField":"\u001c","whereSql":"\u001c"}""")]
+    public Task Global_selection_keeps_original_scope_when_page_detail_is_blank(string overlay) =>
+        CheckGlobalSingleWithPhysicalParent(0,globalParent:true,globalSource:false,idLabel:false,excelOverride:false,
+            storedTarget:false,textParent:false,managedTarget:false,textProject:false,inheritedOverlay:overlay);
+
     private static async Task CheckGlobalSingleWithPhysicalParent(
         int storage,bool globalParent,bool globalSource,bool idLabel,bool excelOverride,bool storedTarget,bool textParent,
         bool managedTarget,bool textProject,bool projectScope=false,bool alternateLabel=false,bool linkedLabel=false,
         bool storedTerminal=false,bool terminalTableDeclared=false,bool defaultLinkedName=false,bool automaticName=false,
-        string? alternateType=null)
+        string? alternateType=null,string? inheritedOverlay=null)
     {
         const string ns="Example.GlobalPhysicalParent";
         var catalog=NonRedundantApplicationFixture.Catalog("mt_parent_only");
@@ -2130,6 +2138,19 @@ public sealed class NonRedundantGeneratedReadTests
             mapping.IsShow=1;
         }
         if(managedTarget)AddManagedPartyDictionary(catalog,"mt_parent_only",textProject);
+        if(inheritedOverlay is not null)
+        {
+            var sourcePage=catalog.ConfigPages.Single(page=>page.Id=="104");
+            var sourceColumn=catalog.ConfigColumns.Single(column=>column.Id=="15");
+            var baseline=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,owner,sourceColumn,target,sourcePage);
+            catalog.ConfigPageColumns.Single(field=>field.ConfigPageId==sourcePage.Id&&field.ConfigColumnId==sourceColumn.Id)
+                .Extra["controlDetail"]=JsonSerializer.SerializeToElement(inheritedOverlay);
+            var current=GlobalSingleRelationTarget.RequireRealtimeForPage(catalog,owner,sourceColumn,target,sourcePage);
+            Assert.Equal(baseline.Page.Id,current.Page.Id);
+            Assert.Equal(baseline.Name.Id,current.Name.Id);
+            Assert.Equal(baseline.Parent?.Target.Id,current.Parent?.Target.Id);
+            Assert.Equal(baseline.SourceParent?.Column.Id,current.SourceParent?.Column.Id);
+        }
         var independent=catalog.ConfigPages.Single(page=>page.Id=="104");
         independent.IsExport=1;
         independent.Extra["exportMethod"]=JsonSerializer.SerializeToElement("edit");

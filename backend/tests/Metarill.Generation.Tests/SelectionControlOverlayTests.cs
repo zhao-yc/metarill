@@ -44,6 +44,40 @@ public sealed class SelectionControlOverlayTests
         }
     }
 
+    /// <summary>项目内冗余名称的反查和回填也从实际单选页继承原名称及父范围。</summary>
+    [Theory]
+    [InlineData(false, """{"pageId":"\u001c"}""")]
+    [InlineData(false, """{"nameField":"\u001c"}""")]
+    [InlineData(true, BlankFields)]
+    public void Stored_selection_name_cache_keeps_inherited_page_and_label(bool parent, string overlay)
+    {
+        const string rootNamespace = "Example.InheritedCache";
+        var catalog = DerivedSingleSelectionTests.Catalog("inherit_cache", parent);
+        var source = catalog.ConfigTables.Single(table => table.Id == "1");
+        source.IsRongyu = 1;
+        var target = catalog.ConfigTables.Single(table => table.Id == "2");
+        var foreign = catalog.ConfigColumns.Single(column => column.Id == "15");
+        var field = catalog.ConfigPageColumns.Single(item => item.ConfigColumnId == foreign.Id && item.ConfigPageId == "101");
+
+        var baseline = CacheDefinition();
+        Assert.Equal("201", baseline.ScopedSinglePageId);
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(overlay);
+
+        var scoped = ProjectScopedSingleRelationTarget.Resolve(catalog, source, foreign, target);
+        Assert.NotNull(scoped);
+        Assert.Equal("201", scoped.Value.Page.Id);
+        Assert.Equal("company_name", scoped.Value.Name.ColumnName);
+        Assert.Equal(baseline, CacheDefinition());
+
+        Metarill.Data.Relations.RelationCacheDefinition CacheDefinition()
+        {
+            var model = GenerationModel.Create(catalog, rootNamespace);
+            var binding = Assert.Single(RelationPropagationCompilation.DerivedBindings(model),
+                entry => entry.Source.Source.Id == source.Id && entry.Foreign.Source.Id == foreign.Id);
+            return Assert.Single(RelationPropagationCompilation.Definitions([binding]));
+        }
+    }
+
     /// <summary>原Java将不换行空格保留为非空按钮文字，字段名只在原空白时采用默认 name。</summary>
     [Fact]
     public void Selection_labels_preserve_original_java_whitespace_distinction()
