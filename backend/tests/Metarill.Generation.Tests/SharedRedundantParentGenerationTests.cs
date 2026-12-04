@@ -107,6 +107,8 @@ public sealed class SharedRedundantParentGenerationTests
                 Assert.Contains("OptionsGlobalParent206_91",service);
                 Assert.Contains("submitted.Contains(\"entry_division_id\")",service);
                 Assert.Contains("entity.EntryDivisionId",service);
+                Assert.Contains("originalCandidateValues.EntryDivisionId",service);
+                Assert.Contains("originalCandidateValues.OwnerCountryId",service);
                 var registration=await File.ReadAllTextAsync(Path.Combine(output,"backend/generated/GeneratedRegistration.g.cs"));
                 Assert.Contains("CompileControlGlobalParent(Snapshot",registration);
             }

@@ -234,7 +234,9 @@ internal static class RelationConditionsCompilation
                 relation.ControlParentPageId is not null||
                 relation.Target.IsGlobal&&relation.FixedParent is {Global:true,Logical:false}&&
                 relation.TargetPage.Scopes.Any(scope=>scope.Source=="parent"));
-        foreach(var relation in RelationCompilation.ForPage(model,page).Where(relation=>relation.Conditions is not null)
+        // 独立上级由专用候选计划绑定，只有父参数时也必须记录实际外键和上级字段。
+        foreach(var relation in RelationCompilation.ForPage(model,page)
+            .Where(relation=>relation.Conditions is not null||relation.ControlParentPageId is not null)
             .Concat(fixedTargets).DistinctBy(relation=>relation.SourceColumn.Source.Id))
         {
             result.Add(relation.SourceColumn);
