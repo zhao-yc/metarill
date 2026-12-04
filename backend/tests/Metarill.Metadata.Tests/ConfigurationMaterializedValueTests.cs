@@ -1855,7 +1855,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             await Save("yz_project_id=@current_yz_project_id");
         else
         {
-            const string condition = "yz_project_id=@current_yz_project_id AND parent_id=@parentId AND store_id=@current_store_id AND id=@current_yz_admin_type_id AND score IN (1,2) AND linked_name='A AND B'";
+            const string condition = "yz_project_id=@current_yz_project_id AND parent_id=@parentId AND store_id=@CURRENT_STORE_ID AND id=@current_yz_admin_type_id AND score IN (1,2) AND linked_name='A AND B'";
             await Save(condition);
             Assert.Equal(condition, SqlRowStore.Text(f.Get("config_page", 32), "where_sql"));
         }

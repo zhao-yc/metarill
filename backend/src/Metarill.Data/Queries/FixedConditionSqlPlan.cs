@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using FreeSql;
 using Metarill.Core.Metadata;
 using Metarill.Core.Contracts;
+using Metarill.Core.Security;
 
 namespace Metarill.Data.Queries;
 
@@ -45,16 +46,26 @@ public sealed class FixedConditionSqlPlan
         var bound=terms.Select(term=>term with{Values=Array.AsReadOnly(term.Values.Select(value=>
         {
             if(value.Variable is not{} name)return value;
-            if(!variables.TryGetValue(name,out var current))throw new ArgumentException("固定条件缺少明确的上下文变量。");
+            if(!variables.TryGetValue(name,out var current))current=LegacyAccountValue(variables,name);
             return new Value(null,Scalar(current,term.Type));
         }).ToArray())}).ToArray();
         return new(Array.AsReadOnly(bound),Array.Empty<string>());
     }
+    /// <summary>旧生成服务可能按配置里的大小写绑定账号。只有已发布的身份变量可以复用该值。</summary>
+    private static object? LegacyAccountValue(IReadOnlyDictionary<string,object?> variables,string name)
+    {
+        if(AccountConditionVariables.IsSupported(name))
+        {
+            var matches=variables.Where(pair=>pair.Key.Equals(name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if(matches is [var match])return match.Value;
+        }
+        throw new ArgumentException("固定条件缺少明确的上下文变量。");
+    }
     /// <summary>账号条件只绑定认证身份中的原业务归属，缺失值直接拒绝，避免把空归属变成宽范围。</summary>
-    public FixedConditionSqlPlan BindAccount(Metarill.Core.Security.RuntimeActor actor)
+    public FixedConditionSqlPlan BindAccount(RuntimeActor actor)
     {
         if(Variables.Count==0)return this;
-        return BindVariables(Variables.ToDictionary(variable=>variable,variable=>(object?)Metarill.Core.Security.AccountConditionVariables.Require(actor,variable),StringComparer.Ordinal));
+        return BindVariables(Variables.ToDictionary(variable=>variable,variable=>(object?)AccountConditionVariables.Require(actor,variable),StringComparer.Ordinal));
     }
 
     /// <summary>页面条件与控件条件始终AND合并，保留各自类型和值，不允许同字段采用矛盾的发布类型。</summary>

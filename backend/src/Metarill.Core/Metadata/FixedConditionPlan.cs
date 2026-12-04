@@ -179,8 +179,8 @@ public sealed class FixedConditionPlan
             {
                 var start=position;PlainIdentifier();while(position<text.Length&&text[position]=='.'){position++;PlainIdentifier();}
                 var variable=text[start..position];onVariable?.Invoke(start,variable);
-                // 发布时统一同一身份的别名，引用扫描仍保留原文名称及位置。
-                return new(FixedConditionValueKind.Variable,fields is null?variable:AccountConditionVariables.NormalizeAlias(variable));
+                // 发布时统一身份变量，引用扫描仍保留原文名称及位置。
+                return new(FixedConditionValueKind.Variable,fields is null?variable:AccountConditionVariables.NormalizeName(variable));
             }
             if(Word("NULL"))return new(FixedConditionValueKind.Null,"");
             if(Word("TRUE"))return new(FixedConditionValueKind.Boolean,"true");

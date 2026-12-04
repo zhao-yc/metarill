@@ -18,18 +18,20 @@ public sealed partial class FixedConditionSqlTests
     [InlineData("current_admin_type_id")]
     [InlineData("current_yz_admin_type_id")]
     [InlineData("CURRENT_YZ_ADMIN_TYPE_ID")]
+    [InlineData("CURRENT_ADMIN_TYPE_ID")]
     public void Account_conditions_bind_all_original_contexts_and_reject_missing_affiliations(string adminVariable)
     {
         var types=new Dictionary<string,string>{{"id","int64"},{"merchant_id","string"},{"dealer_id","int64"},{"main_dealer_id","int64"},{"store_id","int64"},
             {"scope_admin_id","string"}};
         var plan=FixedConditionSqlPlan.Compile(FixedConditionPlan.Compile(
-            "id=@current_yz_manager_id AND merchant_id=@current_merchant_id AND dealer_id=@current_dealer_id AND main_dealer_id=@current_main_dealer_id AND store_id=@current_store_id AND "+
+            "id=@current_yz_manager_id AND merchant_id=@current_merchant_id AND dealer_id=@current_dealer_id AND main_dealer_id=@current_main_dealer_id AND store_id=@CURRENT_STORE_ID AND "+
             "scope_admin_id=@"+adminVariable,types.Keys),types);
         var actor=new Metarill.Core.Security.RuntimeActor(9007199254740993,"账号",true,"100","9007199254740995")
             {MerchantId=9007199254740994,DealerId=8,MainDealerId=9,StoreId=10};
         Assert.Equal("9007199254740995",Metarill.Core.Security.AccountConditionVariables.Require(actor,adminVariable));
         Assert.Equal(adminVariable,Assert.Single(FixedConditionPlan.ReadVariableReferences(
             $"scope_admin_id=@{adminVariable} AND name='@{adminVariable}'")));
+        Assert.Equal(new[]{"current_yz_manager_id","current_merchant_id","current_dealer_id","current_main_dealer_id","current_store_id","current_admin_type_id"},plan.Variables);
         using var session=Session();using var command=new MySqlConnector.MySqlCommand();
         var sql=plan.BindAccount(actor).BindConstants(command,session,"account");
         Assert.DoesNotContain("9007199254740993",sql);
@@ -46,6 +48,25 @@ public sealed partial class FixedConditionSqlTests
     public void Constant_only_entry_rejects_variables_before_mutating_query()
     {
         using var session=Session();var query=session.Select<Row>();var before=query.ToSql();Assert.Throws<InvalidOperationException>(()=>Compile("id=@actor").ApplyConstants(query,session,"page"));Assert.Equal(before,query.ToSql());
+    }
+
+    /// <summary>只为已生成的账号参数保留旧拼写，表单参数仍使用原精确路径。</summary>
+    [Fact]
+    public void Old_generated_account_parameters_remain_usable_with_the_current_runtime()
+    {
+        var syntax=FixedConditionPlan.Compile("id=@CURRENT_STORE_ID AND name=@formParameters.label", ["id","name"]);
+        var plan=FixedConditionSqlPlan.Compile(syntax, new Dictionary<string,string> { ["id"]="int64", ["name"]="string" });
+        var variables=new Dictionary<string,object?> { ["CURRENT_STORE_ID"]="9007199254740993", ["formParameters.label"]="原表单值" };
+        using var session=Session();using var command=new MySqlConnector.MySqlCommand();
+        _=plan.BindVariables(variables).BindConstants(command,session,"old_account");
+        Assert.Equal(new object[]{9007199254740993L,"原表单值"},
+            command.Parameters.Cast<System.Data.Common.DbParameter>().Select(item=>item.Value));
+        variables.Remove("formParameters.label");
+        variables["formParameters.Label"]="错误路径";
+        Assert.Throws<ArgumentException>(()=>plan.BindVariables(variables));
+        variables["formParameters.label"]="原表单值";
+        variables["Current_Store_Id"]="9007199254740994";
+        Assert.Throws<ArgumentException>(()=>plan.BindVariables(variables));
     }
     /// <summary>自建命令仅接规范谓词及驱动参数，字符串与高位ID不能进入SQL正文。</summary>
     [Fact]

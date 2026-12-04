@@ -905,8 +905,11 @@ public sealed class FunctionTableGenerationTests : IDisposable
     }
 
     /// <summary>同一业务表的有效备用单选页仍可发布，原弹层使用实际覆盖页。</summary>
-    [Fact]
-    public void Function_single_selection_keeps_valid_same_table_override()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("current_store_id")]
+    [InlineData("CURRENT_STORE_ID")]
+    public void Function_single_selection_keeps_valid_same_table_override(string? storeVariable)
     {
         var catalog=WithSingleSelection(Catalog(),"physical");
         var defaultPage=new PageMetadata {Id="104",ConfigTableId="1",YzProjectId="100",YzAdminTypeId="70",Name="默认单选"};
@@ -915,14 +918,26 @@ public sealed class FunctionTableGenerationTests : IDisposable
         catalog.ConfigPageColumns.Add(new(){Id="10412",ConfigPageId="104",ConfigColumnId="12",IsEdit=0,IsShow=1});
         var column=catalog.ConfigColumns.Single(field=>field.Id=="39");
         column.ControlDetail="""{"pageId":"104","tableId":"1","table":"customer","nameField":"name"}""";
+        var overlay = new Dictionary<string,string> { ["pageId"]="103", ["buttonText"]="选择审核客户" };
+        if (storeVariable is not null)
+        {
+            catalog.ConfigPages.Single(page=>page.Id=="103").WhereSql += " AND store_id=@current_store_id";
+            overlay["whereSql"]="store_id=@"+storeVariable;
+        }
         catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId==column.Id).Extra["controlDetail"]=
-            JsonSerializer.SerializeToElement("""{"pageId":"103","buttonText":"选择审核客户"}""");
+            JsonSerializer.SerializeToElement(JsonSerializer.Serialize(overlay));
 
         new ApplicationPackager().Create(catalog,output,"Example.FunctionForm",SourceRoot());
         var detail=File.ReadAllText(Path.Combine(output,"frontend/pages/yzp/summary_form-detail-102.vue"));
         Assert.Contains("customer-list-103.vue",detail);
         Assert.DoesNotContain("customer-list-104.vue",detail);
         Assert.Contains("选择审核客户",detail);
+        if (storeVariable is not null)
+        {
+            var service = File.ReadAllText(Path.Combine(output,"backend/generated/Services/CustomerService.g.cs"));
+            Assert.Contains("store_id=@current_store_id",service);
+            Assert.Contains(".BindAccount(actor)",service);
+        }
     }
 
     /// <summary>覆盖原单选的物理／逻辑独立父、页面覆盖、派生名称及全局候选。</summary>

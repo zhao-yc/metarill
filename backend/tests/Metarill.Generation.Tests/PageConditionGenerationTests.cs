@@ -52,6 +52,7 @@ public sealed class PageConditionGenerationTests
     [InlineData(1, "current_admin_type_id")]
     [InlineData(0, "current_yz_admin_type_id")]
     [InlineData(1, "current_yz_admin_type_id")]
+    [InlineData(0, "CURRENT_ADMIN_TYPE_ID")]
     public async Task Account_context_is_generated_for_reads_and_writes(int storage, string adminVariable)
     {
         var catalog=Catalog();
@@ -88,6 +89,9 @@ public sealed class PageConditionGenerationTests
     [InlineData("status=1 AND yz_project_id=@current_yz_project_id",true)][InlineData("status=1 AND id=1",false)]
     [InlineData("id=@current_yz_admin_type_id",true,"id=@current_admin_type_id")]
     [InlineData("id=@current_admin_type_id",true,"id=@current_yz_admin_type_id")]
+    [InlineData("id=@CURRENT_STORE_ID",true,"id=@current_store_id")]
+    [InlineData("id=@current_yz_admin_type_id",true,"id=@CURRENT_ADMIN_TYPE_ID")]
+    [InlineData("id=@CURRENT_DEALER_ID",false,"id=@current_store_id")]
     public void Selection_proof_requires_each_actual_target_page_term(string extra,bool expected,string targetCondition="status=1")
     {
         var catalog=Catalog();catalog.ConfigPages[0].WhereSql=targetCondition;var model=GenerationModel.Create(catalog,"Example.Proof");var table=Assert.Single(model.Tables);var page=Assert.Single(table.Pages);

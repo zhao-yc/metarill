@@ -5,13 +5,23 @@ namespace Metarill.Core.Security;
 /// <summary>原页面及候选条件可使用的账号身份值。只从认证快照读取，不接受客户端同名变量。</summary>
 public static class AccountConditionVariables
 {
-    public static bool IsSupported(string variable) => NormalizeAlias(variable).ToLowerInvariant() is
-        "current_yz_manager_id" or "current_merchant_id" or "current_dealer_id" or "current_main_dealer_id" or "current_store_id" or
-        "current_admin_type_id";
+    public static bool IsSupported(string variable) => CanonicalName(variable) is not null;
+
+    /// <summary>发布计划统一账号变量的拼写，表单路径和其余原变量保持各自的合同。</summary>
+    internal static string NormalizeName(string variable) => CanonicalName(variable) ?? variable;
 
     /// <summary>原候选的账号属性名和原页面条件名指向同一个认证后台。</summary>
-    internal static string NormalizeAlias(string variable) =>
-        variable.Equals("current_yz_admin_type_id", StringComparison.OrdinalIgnoreCase) ? "current_admin_type_id" : variable;
+    private static string? CanonicalName(string variable)
+    {
+        var name = variable.ToLowerInvariant();
+        return name switch
+        {
+            "current_yz_admin_type_id" => "current_admin_type_id",
+            "current_yz_manager_id" or "current_merchant_id" or "current_dealer_id" or
+                "current_main_dealer_id" or "current_store_id" or "current_admin_type_id" => name,
+            _ => null
+        };
+    }
 
     /// <summary>按原 WhereSql 约束限定商户和门店字段；账号、经销商及上级经销商可声明业务关联列。</summary>
     public static bool IsPageField(string variable, string field) => variable.ToLowerInvariant() switch
@@ -25,7 +35,7 @@ public static class AccountConditionVariables
     public static string Require(RuntimeActor actor, string variable)
     {
         if(actor.AccountId<=0)throw new UnauthorizedAccessException("登录身份无效。");
-        long? value = NormalizeAlias(variable).ToLowerInvariant() switch
+        long? value = CanonicalName(variable) switch
         {
             "current_yz_manager_id" => actor.AccountId,
             "current_merchant_id" => actor.MerchantId,
