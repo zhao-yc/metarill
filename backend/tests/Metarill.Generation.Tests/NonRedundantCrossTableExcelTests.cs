@@ -20,11 +20,45 @@ public sealed class NonRedundantCrossTableExcelTests
     {
         var catalog=Catalog("nr_cross_excel","int64","string",true);if(readOnly)catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId=="28").Extra["isReadOnly"]=JsonSerializer.SerializeToElement(1);var page=Assert.Single(GenerationModel.Create(catalog,"Example.NonRedundantCrossExcel").Tables.Single(table=>table.Source.Id=="2").Pages);Assert.Equal(!readOnly,ImportRenderer.Columns(page).Any(column=>column.Source.ColumnName=="country_id"));Assert.DoesNotContain(ImportRenderer.Columns(page),column=>column.Source.ColumnName.EndsWith("_name",StringComparison.Ordinal)||column.IsId);
     }
-    /// <summary>后端包可独立构建；带来源父范围的普通模型仍在发布前拒绝，不能借R0开放扩大边界。</summary>
+    /// <summary>双控件的普通模型可发布原 Excel。缺少后台归属时，只允许独立后端包。</summary>
     [Fact]
-    public async Task Backend_package_builds_but_parent_scoped_cross_excel_remains_gated()
+    public async Task Standalone_cross_excel_publishes_both_controls_after_admin_assignment()
     {
-        var catalog=Catalog("nr_cross_excel","string","int64");var boundary=Path.Combine(Path.GetTempPath(),"metarill-nr-cross-excel-package");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));try{new ApplicationPackager().Create(catalog,directory,"Example.CrossExcelPackage",NonRedundantApplicationFixture.Root(),ApplicationPackageMode.BackendOnly);foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(directory,operation);Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));RedundantMultiNameCacheTests.Published(catalog);Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog));}finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+        const string projectNamespace = "Example.CrossExcelPackage";
+        var catalog = Catalog("nr_cross_excel", "string", "int64");
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-nr-cross-excel-package");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        var source = NonRedundantApplicationFixture.Root();
+        var packager = new ApplicationPackager();
+        try
+        {
+            var backend = Path.Combine(directory, "backend");
+            packager.Create(catalog, backend, projectNamespace, source, ApplicationPackageMode.BackendOnly);
+            foreach (var operation in new[] { "restore", "build" })
+                await NonRedundantApplicationFixture.BuildAsync(backend, operation);
+
+            var full = Path.Combine(directory, "full");
+            Assert.Throws<InvalidOperationException>(() => packager.Create(catalog, full, projectNamespace, source));
+            Assert.False(Directory.Exists(full));
+
+            RedundantMultiNameCacheTests.Published(catalog);
+            var result = packager.Create(catalog, full, projectNamespace, source);
+            Assert.True(result.FrontendIncluded);
+            var manifest = await File.ReadAllTextAsync(Path.Combine(full, "backend/generated/generation-capabilities.json"));
+            using var parsed = JsonDocument.Parse(manifest);
+            var controls = parsed.RootElement.GetProperty("supportedControlSubsets").EnumerateArray()
+                .Where(control => control.GetProperty("pageId").GetString() == "201" &&
+                    control.GetProperty("sourceMode").GetString() == "crossTable").ToArray();
+            Assert.Equal(new[] { "25", "80" }, controls.Select(control => control.GetProperty("columnId").GetString()).Order());
+            Assert.All(controls, control =>
+            {
+                Assert.True(control.GetProperty("partialSelectionSupported").GetBoolean());
+                Assert.False(control.GetProperty("sourceParentSupported").GetBoolean());
+                Assert.True(control.GetProperty("pathCellImportSupported").GetBoolean());
+                Assert.False(control.GetProperty("pathCellExportSupported").GetBoolean());
+            });
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
     /// <summary>双控件沿相同固定目标，隐式各级ID只参与普通表单；列表导出只有名称／金额／字符串ID。</summary>
     internal static MetadataCatalog Catalog(string prefix,string sourceType,string parentType,bool explicitAncestor=false)
