@@ -205,6 +205,7 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                 await using var reader = await command.ExecuteReaderAsync(token);
                 while (await reader.ReadAsync(token))
                 {
+                    var columnName = reader.GetString(0);
                     var type = NormalizeType(reader.GetString(1));
                     var isText = StringColumnShape.TextCapacity(type).HasValue;
                     var logicalString = isText || reader.GetString(6) is "varchar" or "char";
@@ -214,16 +215,21 @@ public sealed partial class SchemaService(DatabaseSession session, ISchemaChange
                     hasAutoIncrement |= extra.Contains("auto_increment", StringComparison.OrdinalIgnoreCase);
                     // DEFAULT_GENERATED 同时用于表达式默认值，只有可无损还原的文本常量允许受管修改。
                     if (isText && rawDefault is not null && extra.Equals("DEFAULT_GENERATED", StringComparison.Ordinal))
-                        textDefaults.Add(reader.GetString(0));
-                    // 仅固定审计时间的已证明CURRENT_TIMESTAMP默认可解除DEFAULT_GENERATED，未知EXTRA继续保护。
-                    if(extra.Equals("DEFAULT_GENERATED",StringComparison.Ordinal)&&MySqlSchemaPlanner.TryAuditTimestampDefault(reader.GetString(0),type,rawDefault,out var auditDefault)){defaultSql=auditDefault;generated=false;}
+                        textDefaults.Add(columnName);
+                    // 按 MySQL 列名规则识别审计字段，只有固定默认且没有额外行为的列才解除保护。
+                    if (extra == "DEFAULT_GENERATED" &&
+                        MySqlSchemaPlanner.TryAuditTimestampDefault(columnName.ToLowerInvariant(), type, rawDefault, out var auditDefault))
+                    {
+                        defaultSql = auditDefault;
+                        generated = false;
+                    }
                     // 二进制默认先保留候选，必须再用 SHOW CREATE 核对，避免 COLUMN_DEFAULT 截断零字节。
                     if (MySqlBinaryDefault.Supports(type) && rawDefault is not null && extra is "" or "DEFAULT_GENERATED")
-                        binaryDefaults.Add(reader.GetString(0));
+                        binaryDefaults.Add(columnName);
                     var characterSet = reader.IsDBNull(7) ? null : reader.GetString(7);
                     var collation = reader.IsDBNull(8) ? null : reader.GetString(8);
                     var comment = reader.GetString(9);
-                    columns.Add(new ColumnSchema(reader.GetString(0), type, reader.GetString(2) == "YES", reader.GetString(3) == "PRI", defaultSql,generated)
+                    columns.Add(new ColumnSchema(columnName, type, reader.GetString(2) == "YES", reader.GetString(3) == "PRI", defaultSql,generated)
                     {
                         MySqlAttributes = characterSet is null && collation is null && comment.Length == 0
                             ? null : new(characterSet, collation, comment)

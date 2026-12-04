@@ -202,6 +202,48 @@ public sealed partial class DescendingIndexSchemaTests
         Assert.All(inspection.Issues,issue=>Assert.Equal(physical,issue.Table));
         Assert.Equal(1,provider.Commits);Assert.Equal(0,provider.Rollbacks);
     }
+
+    /// <summary>反查保留审计默认的语义，普通字段、不同精度和 ON UPDATE 仍受保护。</summary>
+    [Theory]
+    [InlineData("INSERT_TIME", "datetime", "now()", "DEFAULT_GENERATED", "CURRENT_TIMESTAMP")]
+    [InlineData("Update_Time", "datetime(6)", "now(6)", "DEFAULT_GENERATED", "CURRENT_TIMESTAMP(6)")]
+    [InlineData("CREATED_AT", "datetime(6)", "now(6)", "DEFAULT_GENERATED", null)]
+    [InlineData("DELETE_NO", "datetime(6)", "now(6)", "DEFAULT_GENERATED", null)]
+    [InlineData("Insert_Time", "datetime(3)", "now(6)", "DEFAULT_GENERATED", null)]
+    [InlineData("Update_Time", "datetime(6)", "now(6)", "DEFAULT_GENERATED on update CURRENT_TIMESTAMP(6)", null)]
+    public async Task Snapshot_preserves_mixed_case_audit_defaults(string name, string type, string rawDefault, string extra, string? expected)
+    {
+        var provider = new RecordingProvider { TableExists = true, AdditionalColumn = (name, type, rawDefault, extra) };
+        using var session = Session(provider);
+        var snapshot = await new SchemaService(session).InspectSnapshotAsync(Catalog());
+        var table = Assert.Single(snapshot.Schema.Tables);
+        var column = Assert.Single(table.Columns, column => column.Name == name);
+        var draft = SchemaImportDraftCompiler.Compile(new(snapshot, []), "123");
+        Assert.Equal(0, provider.Ddl);
+
+        if (expected is null)
+        {
+            Assert.True(column.Generated);
+            Assert.Contains(draft.Issues, issue => issue.Member == name && issue.Code == "COLUMN_UNREPRESENTABLE");
+            return;
+        }
+
+        Assert.False(column.Generated);
+        Assert.Equal(expected, column.DefaultSql);
+        Assert.True(draft.ColumnsAndIndexesRepresentable, string.Join("、", draft.Issues.Select(issue => issue.Message)));
+        var stored = Assert.Single(draft.LogicalMetadata.ConfigColumns, column => column.Name == name);
+        Assert.Equal(name.ToLowerInvariant(), stored.ColumnName);
+        Assert.Equal(expected, stored.DefaultValue);
+        var desired = MySqlSchemaPlanner.Compile(draft.LogicalMetadata, snapshot.Schema.Database);
+        var alias = snapshot.Schema with
+        {
+            Tables = [table with { Columns = table.Columns.Select(column => column.Name == name ? column with { DefaultSql = rawDefault } : column).ToArray() }]
+        };
+        Assert.Equal(snapshot.Fingerprint, MySqlSchemaPlanner.Fingerprint(alias));
+        Assert.Empty(MySqlSchemaPlanner.Compare(alias, desired));
+        Assert.Empty(MySqlSchemaPlanner.Compare(desired, alias));
+    }
+
     /// <summary>视图只从目录读取投影；实体审核按同一对象名拒绝且不执行源 SQL。</summary>
     [Fact]
     public async Task Import_preview_reads_view_columns_without_probing_rows_and_prepare_rejects_it()
@@ -238,6 +280,7 @@ public sealed partial class DescendingIndexSchemaTests
         internal int ViewReads, TableProbeReads;
         internal bool SingleIndexColumn;
         internal bool ExtraColumnExists;
+        internal (string Name, string Type, string DefaultSql, string Extra)? AdditionalColumn;
         internal string ValueStoreType = "varchar(64)";
         internal Action<string>? ApplyDdl;
         internal string? CreateDefinition;
@@ -343,11 +386,13 @@ public sealed partial class DescendingIndexSchemaTests
             {
                 // 按实际目录查询补齐字符集、排序规则和注释列，本夹具使用无定制属性的列。
                 Columns("name", "type", "nullable", "key", "default", "extra", "logical", "charset", "collation", "comment");
-                void AddColumn(string name, string type, string nullable, string key = "") =>
-                    table.Rows.Add(name, type, nullable, key, DBNull.Value, "", type.Split('(')[0], DBNull.Value, DBNull.Value, "");
+                void AddColumn(string name, string type, string nullable, string key = "", string? defaultSql = null, string extra = "") =>
+                    table.Rows.Add(name, type, nullable, key, (object?)defaultSql ?? DBNull.Value, extra, type.Split('(')[0], DBNull.Value, DBNull.Value, "");
                 AddColumn("id", "bigint", "NO", "PRI");
                 AddColumn("value", provider.ValueStoreType, "YES");
                 if (provider.ExtraColumnExists) AddColumn("caption", "varchar(24)", "YES");
+                if (provider.AdditionalColumn is { } column)
+                    AddColumn(column.Name, column.Type, "YES", defaultSql: column.DefaultSql, extra: column.Extra);
                 foreach (var (name, type) in provider.RelatedColumns)
                     AddColumn(name, type, "YES");
             }

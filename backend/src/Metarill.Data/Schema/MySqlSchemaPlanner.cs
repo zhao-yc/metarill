@@ -182,7 +182,8 @@ public static class MySqlSchemaPlanner
     private static string? CanonicalDefault(ColumnSchema column)
     {
         var value=column.DefaultSql;
-        if(TryAuditTimestampDefault(column.Name,column.StoreType,value,out var temporal))return temporal;
+        // 物理列按 MySQL 规则识别审计字段，指纹继续记录源列实际拼写。
+        if(TryAuditTimestampDefault(column.Name.ToLowerInvariant(),column.StoreType,value,out var temporal))return temporal;
         if (TryCalendarDefault(column.StoreType, value, out var calendar, fromSnapshot: true)) return calendar;
         // TIME字符串默认可能由MySQL补零，只归一相同TIME值，不放宽列精度或未知表达式。
         if(value is not null&&System.Text.RegularExpressions.Regex.IsMatch(column.StoreType,@"\Atime(?:\([0-6]\))?\z"))
