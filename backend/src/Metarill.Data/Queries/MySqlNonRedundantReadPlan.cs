@@ -352,8 +352,10 @@ public static partial class MySqlNonRedundantReadCompiler
         ISet<string>? scopePages = null)
     {
         RequireRefreshCatalog(catalog);
-        var builder = new Builder(catalog, tableId, field);
-        var plan = builder.Compile(["id", field], []);
+        var builder = new Builder(catalog, tableId, field, out var companion);
+        var plan = builder.Compile(companion is null ? ["id", field] : ["id", field, companion.ColumnName], []);
+        if (companion is not null && plan.Types[companion.ColumnName] != companion.LogicalType)
+            throw new InvalidOperationException("联接辅助显示列与回填结果的类型不一致。");
         if (scopePages is not null) builder.CollectJoinScopePages(scopePages);
         return plan;
     }
@@ -505,10 +507,22 @@ public static partial class MySqlNonRedundantReadCompiler
         private readonly bool explicitProjectCandidate;
 
         /// <summary>先建同一读取目录，再从根字段还原实际发布的固定单值关系。</summary>
-        internal Builder(MetadataCatalog catalog, string tableId, string joinField)
+        internal Builder(MetadataCatalog catalog, string tableId, string joinField, out ColumnMetadata? companion)
             : this(catalog, tableId, refreshFields: new HashSet<string>(StringComparer.Ordinal) { joinField })
         {
-            refreshMultiples = JoinProjectionBindings(Column(root, joinField));
+            var source = Column(root, joinField);
+            refreshMultiples = JoinProjectionBindings(source);
+            companion = null;
+            if (!joinField.EndsWith("_id", StringComparison.Ordinal)) return;
+            var auxiliary = MetadataStoragePolicy.Auxiliary(source);
+            if (!columns[root.Id].TryGetValue(auxiliary, out var candidate) ||
+                !storage[root.Id].IsPhysical(candidate) || CrossFlag(candidate, "isJoinColumn") ||
+                RefreshDisplayPath(Text(source, "columnFullName")) is not { } path) return;
+
+            // 与整表维护一致，只补未单独声明派生来源的物理辅助列。
+            companion = candidate;
+            refreshFields = new HashSet<string>(StringComparer.Ordinal) { joinField, auxiliary };
+            refreshPaths = new Dictionary<string, string>(StringComparer.Ordinal) { [auxiliary] = path };
         }
 
         /// <summary>只收集编译时选定的发布页，包含名称回填实际经过的嵌套范围。</summary>

@@ -249,7 +249,7 @@ internal static class ConfigurationReferenceRules
             if (parts.Length == 2)
             {
                 var controls = crossControls[tableId].Where(control => control.levels.Any(MatchesSlot)).ToArray();
-                if (controls.Length > 0) return ReadCascadePath(controls, parts[1], MatchesSlot);
+                if (controls.Length > 0) return ReadCascadePath(source, controls, parts[1], MatchesSlot);
             }
             foreach (var segment in parts[..^1])
             {
@@ -264,6 +264,7 @@ internal static class ConfigurationReferenceRules
             var leaf = byName[(tableId, parts[^1])].SingleOrDefault();
             if (leaf is null || leaf.IsVirtualColumn != 0) return null;
             ids.Add(new(ConfigurationRelationReferenceKind.Column, leaf.Id));
+            AddDisplayReferences(source, leaf, ids);
             return ids;
 
             bool MatchesSlot(CrossTableDictionaryLevel level) => parts[0] == level.Prefix || parts[0] == level.Prefix + "_id";
@@ -271,6 +272,7 @@ internal static class ConfigurationReferenceRules
 
         // 级联层位可以没有字段记录。直接联接应保护实际控制列、目标字段及层定义使用的键和名称。
         List<ConfigurationRelationReference>? ReadCascadePath(
+            ColumnMetadata source,
             (ColumnMetadata column, IReadOnlyList<CrossTableDictionaryLevel> levels)[] controls,
             string field, Func<CrossTableDictionaryLevel, bool> matchesSlot)
         {
@@ -279,6 +281,7 @@ internal static class ConfigurationReferenceRules
                 byName[(targetTable.Id, field)].SingleOrDefault() is not { IsVirtualColumn: 0 } leaf) return null;
 
             var references = new List<ConfigurationRelationReference> { new(ConfigurationRelationReferenceKind.Column, leaf.Id) };
+            AddDisplayReferences(source, leaf, references);
             foreach (var (control, levels) in controls)
             {
                 references.Add(new(ConfigurationRelationReferenceKind.Column, control.Id));
@@ -294,6 +297,31 @@ internal static class ConfigurationReferenceRules
                 }
             }
             return references;
+        }
+
+        // 回填的隐式辅助列沿目标 ID 的显示配置。若辅助列显式定义了联接，则由自己的路径登记。
+        void AddDisplayReferences(ColumnMetadata source, ColumnMetadata leaf, List<ConfigurationRelationReference> references)
+        {
+            if (tables[source.ConfigTableId].IsRongyu != 1 ||
+                !source.ColumnName.EndsWith("_id", StringComparison.Ordinal) || !leaf.ColumnName.EndsWith("_id", StringComparison.Ordinal) ||
+                byName[(source.ConfigTableId, MetadataStoragePolicy.Auxiliary(source))].SingleOrDefault() is not { IsVirtualColumn: 0 } cache ||
+                IsJoinColumn(cache)) return;
+            var name = MetadataStoragePolicy.Auxiliary(leaf);
+            if (name.Length == 0) return;
+            if (byName[(leaf.ConfigTableId, name)].SingleOrDefault() is { IsVirtualColumn: 0 } display)
+            {
+                references.Add(new(ConfigurationRelationReferenceKind.Column, display.Id));
+                return;
+            }
+            if (tables[leaf.ConfigTableId].IsRongyu != 0 || leaf.ControlKind == "CascadeTree" ||
+                !MetadataStoragePolicy.IsRelationColumn(leaf)) return;
+            var label = leaf.ControlKind is "List" or "SelectPage"
+                ? SelectionControlDetail.DeclaredNameField(leaf.ControlDetail) : "name";
+            var displayReferences = new List<ConfigurationRelationReference>();
+            if (ResolveTarget(leaf, leaf.ColumnName[..^3], displayReferences) is not { } table ||
+                byName[(table.Id, label)].SingleOrDefault() is not { IsVirtualColumn: 0 } value) return;
+            references.AddRange(displayReferences);
+            references.Add(new(ConfigurationRelationReferenceKind.Column, value.Id));
         }
 
         TableMetadata? ResolveTarget(ColumnMetadata relation, string segment, List<ConfigurationRelationReference> path)

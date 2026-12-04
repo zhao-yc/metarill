@@ -6593,6 +6593,95 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>字段编辑不能使已经可回填的联接 ID 辅助列失效。</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Joined_id_display_dependencies_survive_field_changes(bool mcp, bool derived)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_rongyu"] = 1;
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "client"), ("is_rongyu", derived ? 0 : 1)));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "region"), ("is_rongyu", 1)));
+        foreach (var table in new[] { 10L, 11L, 12L })
+        {
+            Field(table * 10 + 1, table, "id", "int64");
+            Field(table * 10 + 2, table, "yz_project_id", "int64");
+        }
+        Field(103, 10, "client_id", "int64")["link_config_table_id"] = 11L;
+        var joined = Field(104, 10, "client_region_id", "int64");
+        joined["is_join_column"] = 1;
+        joined["column_full_name"] = "client.region_id";
+        Field(105, 10, "client_region_name", "string");
+        Field(106, 10, "region_caption", "string");
+        var target = Field(113, 11, "region_id", "int64");
+        target["link_config_table_id"] = 12L;
+        target["control_kind"] = "List";
+        target["control_detail"] = """{"tableId":"12","nameField":"caption"}""";
+        var displayId = derived ? 123L : 114L;
+        Field(displayId, derived ? 12L : 11L, derived ? "caption" : "region_caption", "string");
+
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var catalog = await metadata.LoadProjectAsync("1");
+        var references = ConfigurationReferenceRules.Build(catalog, displayId.ToString(CultureInfo.InvariantCulture));
+        Assert.Contains(references.Controls, reference => reference.ColumnId == "104" && reference.ReferencePath == "columnFullName");
+        Assert.DoesNotContain(ConfigurationReferenceRules.Build(catalog, "106").Controls, reference => reference.ColumnId == "104");
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, f.Authorization, new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata),
+                new PlatformSecurityCurrentSessionPolicy(f.Store))));
+        var fields = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Change(displayId, "column_type", "bigint"));
+        Assert.Contains("client_region_id", error.Message);
+        Assert.Equal(before, f.Snapshot());
+        if (!derived)
+        {
+            error = await Assert.ThrowsAsync<BusinessRuleException>(() => Change(displayId, "delete_no", DateTime.UnixEpoch));
+            Assert.Contains("client_region_id", error.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+        await Change(displayId, "column_length", "160");
+        Assert.Equal("160", SqlRowStore.Text(f.Get("config_column", displayId), "column_length"));
+        await Change(106L, "column_type", "bigint");
+        Assert.Equal("int64", SqlRowStore.Text(f.Get("config_column", 106L), "logical_type"));
+
+        Dictionary<string, object?> Field(long id, long table, string name, string type)
+        {
+            var row = Row(("id", id), ("yz_project_id", 1L), ("config_table_id", table), ("column_name", name), ("name", name),
+                ("control_kind", "Text"), ("is_join_column", 0), ("is_virtual_column", 0), ("is_db_not_null", name == "id" ? 1 : 0),
+                ("logical_type", type), ("column_type", type == "string" ? "nvarchar" : "bigint"), ("column_length", type == "string" ? "60" : ""));
+            f.Add("config_column", row);
+            return row;
+        }
+
+        Task Change(long id, string key, object value)
+        {
+            var deleting = key == "delete_no";
+            if (mcp) return deleting ? fields.DeleteAsync(id.ToString(CultureInfo.InvariantCulture), default) :
+                fields.UpdateAsync(id.ToString(CultureInfo.InvariantCulture),
+                    JsonSerializer.SerializeToElement(Row((key == "column_type" ? "columnType" : "columnLength", value))), null, default);
+            return f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416").Id;
+                var original = f.Get("config_column", id);
+                var patch = Row((key, value));
+                if (key == "column_type") patch["logical_type"] = "int64";
+                var current = deleting ? original : new Dictionary<string, object?>(original);
+                if (!deleting) foreach (var (name, item) in patch) current[name] = item;
+                var operation = deleting ? RecordMutationOperation.Delete : RecordMutationOperation.Update;
+                await guard.BeforeMutationAsync(new(page, "config_column", operation, actor, f.Session.CurrentTransaction!));
+                await guard.BeforeWriteAsync(new(page, "config_column", operation, id, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), f.Session.CurrentTransaction!));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", id, patch));
+                await f.Observer.BeforeCommitAsync(new(page, "config_column", id, actor.ProjectId, patch, deleting, f.Session.CurrentTransaction!));
+                return true;
+            });
+        }
+    }
+
     /// <summary>带固定页面条件的名称和附属列参与原字段事务的兼容检查。</summary>
     [Theory]
     [InlineData("List", 0)]
