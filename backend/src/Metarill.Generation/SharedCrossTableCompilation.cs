@@ -125,8 +125,7 @@ internal static class SharedCrossTableCompilation
             var overlay=CrossTableFrontendProof.PageOverride(model,page,column);
             using var json=JsonDocument.Parse(string.IsNullOrWhiteSpace(overlay)?column.Source.ControlDetail:overlay);
             var root=json.RootElement;
-            var mode=root.TryGetProperty("sourceMode",out var sourceMode)?sourceMode.GetString():null;
-            if(!string.IsNullOrWhiteSpace(mode)&&mode!="crossTable"||
+            if(CascadeSourceMode.Read(root)!="crossTable"||
                 !root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array)
                 return new(StringComparer.Ordinal);
             return levels.EnumerateArray().Select(level=>

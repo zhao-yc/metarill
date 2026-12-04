@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Metadata;
 namespace Metarill.Generation;
 
 /// <summary>完整包按跨表实际用途证明；独立R0路径Excel已接线，未验复合用途不能借隐藏控件绕过。</summary>
@@ -8,7 +9,7 @@ internal static class NonRedundantCrossTableSubset
     internal static bool Declared(ColumnModel source)
     {
         if(source.Source.ControlKind!="CascadeTree")return false;
-        try{using var json=JsonDocument.Parse(source.Source.ControlDetail);return !json.RootElement.TryGetProperty("sourceMode",out var mode)||mode.ValueKind!=JsonValueKind.String||mode.GetString()!="selfTree";}
+        try{using var json=JsonDocument.Parse(source.Source.ControlDetail);return CascadeSourceMode.Read(json.RootElement)!="selfTree";}
         catch(Exception invalid)when(invalid is JsonException or InvalidOperationException){return true;}
     }
     /// <summary>开放固定R0来源与已证明目标的完整读写链，元数据及原按钮保持原样。</summary>

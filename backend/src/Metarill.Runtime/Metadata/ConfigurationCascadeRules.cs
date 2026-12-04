@@ -80,8 +80,8 @@ internal static partial class ConfigurationCascadeRules
         try
         {
             if (JsonNode.Parse(detail) is not JsonObject definition) return null;
-            var mode = StringValue(definition, "sourceMode");
-            var crossTable = string.IsNullOrWhiteSpace(mode) || mode == "crossTable";
+            var mode = CascadeSourceMode.Read(definition);
+            var crossTable = mode == "crossTable";
             JsonObject[] targets = crossTable && definition["levels"] is JsonArray levels
                 ? levels.OfType<JsonObject>().ToArray()
                 : mode == "selfTree" && definition["selfTree"] is JsonObject tree ? [tree] : [];
@@ -89,7 +89,7 @@ internal static partial class ConfigurationCascadeRules
             ValidateDefinition(detail, source.ColumnName, source.LogicalType);
             return (definition, crossTable, targets);
         }
-        catch (Exception error) when (error is JsonException or BusinessRuleException or ArgumentException) { return null; }
+        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException) { return null; }
     }
 
     private static string? StringValue(JsonObject node, string name) =>
@@ -266,20 +266,18 @@ internal static partial class ConfigurationCascadeRules
             using var document = JsonDocument.Parse(detail);
             var definition = document.RootElement;
             RequireObject(definition);
-            switch (Text(definition, "sourceMode", "crossTable"))
+            if (definition.TryGetProperty("sourceMode", out var mode) && mode.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                throw Error("sourceMode 必须为文本。");
+            if (CascadeSourceMode.Read(definition) == "selfTree")
             {
-                case "selfTree":
-                    if (!definition.TryGetProperty("selfTree", out var tree))
-                        throw Error("缺少 selfTree 定义。");
-                    ValidateTree(tree);
-                    return [(columnName[..^3], null)];
-                case "crossTable":
-                    if (!definition.TryGetProperty("levels", out var levels) || levels.ValueKind != JsonValueKind.Array || levels.GetArrayLength() < 2)
-                        throw Error("跨表级联至少需要两级配置。");
-                    return ValidateLevels(levels, columnName);
-                default:
-                    throw Error("sourceMode 必须为 selfTree 或 crossTable。");
+                if (!definition.TryGetProperty("selfTree", out var tree))
+                    throw Error("缺少 selfTree 定义。");
+                ValidateTree(tree);
+                return [(columnName[..^3], null)];
             }
+            if (!definition.TryGetProperty("levels", out var levels) || levels.ValueKind != JsonValueKind.Array || levels.GetArrayLength() < 2)
+                throw Error("跨表级联至少需要两级配置。");
+            return ValidateLevels(levels, columnName);
         }
         catch (JsonException)
         {

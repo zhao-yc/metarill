@@ -205,7 +205,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var activePages=activeSinglePages??new HashSet<string>(StringComparer.Ordinal);
         // 精确范围可以只用物理列；自树键仍须证明实际发布目标，显示名称仍交给固定图投影。
         var exactSelfTree=globalExactSingle&&columns.Any(column=>column.ControlKind=="CascadeTree"&&
-            Value(Definition(column),"sourceMode")=="selfTree");
+            CascadeSourceMode.Read(Definition(column))=="selfTree");
         var builder=new Builder(catalog,tableId,deferCascadeNames:projectionTrees.Count>0||accountParentPage||physicalParent is not null||exactSelfTree,
             crossTables:bindings,rootAlias:rootAlias,aliasPrefix:aliasPrefix,scopedPhysicalCandidate:storedExactParent is not null)
         {

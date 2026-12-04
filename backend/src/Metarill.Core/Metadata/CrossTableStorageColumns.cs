@@ -271,6 +271,7 @@ public static class CrossTableStorageColumns
     /// <summary>排序和标题仅用于页面。原编辑器补齐的默认业务列与省略方式等效。</summary>
     private static void NormalizePagePresentation(JsonObject definition)
     {
+        definition["sourceMode"] = CascadeSourceMode.Read(definition);
         if (definition["levels"] is not JsonArray levels)
             return;
 
@@ -282,7 +283,7 @@ public static class CrossTableStorageColumns
         if (levels.FirstOrDefault() is JsonObject root)
             RemoveDefaultProperty(root, "parentField", "");
 
-        var crossTable = IsCrossTableDefinition(definition);
+        var crossTable = CascadeSourceMode.Read(definition) == "crossTable";
         ApplyLegacyLevelDefaults(definition);
         foreach (var level in levels.OfType<JsonObject>())
         {
@@ -311,7 +312,7 @@ public static class CrossTableStorageColumns
     /// <summary>原 Java 用目标表名补齐旧配置的空层标识和前缀，仅在解析副本上应用默认值。</summary>
     public static bool ApplyLegacyLevelDefaults(JsonObject definition)
     {
-        if (!IsCrossTableDefinition(definition) || definition["levels"] is not JsonArray levels)
+        if (CascadeSourceMode.Read(definition) != "crossTable" || definition["levels"] is not JsonArray levels)
             return false;
 
         var changed = false;
@@ -336,11 +337,6 @@ public static class CrossTableStorageColumns
             return true;
         }
     }
-
-    private static bool IsCrossTableDefinition(JsonObject definition) =>
-        definition["sourceMode"] is null ||
-        definition["sourceMode"] is JsonValue value && value.TryGetValue<string>(out var mode) &&
-        (string.IsNullOrWhiteSpace(mode) || mode == "crossTable");
 
     /// <summary>只归一原契约的默认值，保留不同映射、大小写和非字符串供差异比较。</summary>
     private static void RemoveDefaultProperty(JsonObject level, string property, string defaultName)
@@ -459,7 +455,7 @@ public static class CrossTableStorageColumns
     {
         try
         {
-            using var json=JsonDocument.Parse(source.ControlDetail);var root=json.RootElement;if(!Object(root)||Text(root,"sourceMode","crossTable")!="crossTable"||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)return [];
+            using var json=JsonDocument.Parse(source.ControlDetail);var root=json.RootElement;if(!Object(root)||CascadeSourceMode.Read(root)!="crossTable"||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)return [];
             var result=new List<CrossTableDictionaryLevel>();var keys=new HashSet<string>(StringComparer.Ordinal);var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var level in levels.EnumerateArray())
             {

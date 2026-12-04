@@ -56,7 +56,7 @@ internal sealed class FileCrossParentScope
         if(table.IsRongyu!=0)return null;var groups=SharedCrossTableSparseSelection.CompileAll(table,catalog.ConfigColumns.Where(c=>c.ConfigTableId==table.Id));var group=groups.SingleOrDefault(g=>g.Slots.Any(slot=>slot.ColumnName==column.ColumnName));if(group is not null)return FileSharedCrossParentScope.Compile(catalog,table,page,column,group);var members=groups.SelectMany(g=>g.Branches).Select(b=>b.SourceColumnId).ToHashSet(StringComparer.Ordinal);var matches=new List<(ColumnMetadata Source,CrossTableSparseSelection Selection,int Level)>();
         foreach(var source in catalog.ConfigColumns.Where(field=>field.ConfigTableId==table.Id&&field.ControlKind=="CascadeTree"))
         {
-            if(members.Contains(source.Id))continue;using var json=JsonDocument.Parse(source.ControlDetail);if(json.RootElement.TryGetProperty("sourceMode",out var mode)&&mode.GetString()=="selfTree")continue;
+            if(members.Contains(source.Id))continue;using var json=JsonDocument.Parse(source.ControlDetail);if(CascadeSourceMode.Read(json.RootElement)=="selfTree")continue;
             var codec=CrossTableSparseSelection.Compile(table,source.Id,catalog.ConfigColumns.Where(field=>field.ConfigTableId==table.Id));var index=codec.Slots.ToList().FindIndex(slot=>slot.ColumnName==column.ColumnName);if(index>=0)matches.Add((source,codec,index));
         }
         if(matches.Count==0)return null;if(matches.Count!=1)throw new NotSupportedException("文件逻辑父范围不能共享稀疏层位。");var match=matches[0];

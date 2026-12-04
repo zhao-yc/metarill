@@ -105,7 +105,7 @@ public static class CascadeTreeStorageColumns
         try
         {
             using var doc=JsonDocument.Parse(json);var root=doc.RootElement;
-            if(!Object(root)||Text(root,"sourceMode","")!="selfTree"||!root.TryGetProperty("selfTree",out var tree)||!Object(tree))return false;
+            if(!Object(root)||CascadeSourceMode.Read(root)!="selfTree"||!root.TryGetProperty("selfTree",out var tree)||!Object(tree))return false;
             MetadataValidation.RequireIdentifier(Text(tree,"table",""));MetadataValidation.RequireIdentifier(Text(tree,"parentField",""));MetadataValidation.RequireIdentifier(Text(tree,"nameField","name"));
             var key=Text(tree,"idField","id");
             MetadataValidation.RequireIdentifier(key);

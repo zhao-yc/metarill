@@ -118,12 +118,11 @@ public static class MetadataStoragePolicy
     /// <summary>级联名称只读派生；selfTree只存节点ID，有效跨表按层级稀疏存所选ID，逻辑祖先仍从目标恢复。</summary>
     private static IEnumerable<string> CascadeNames(ColumnMetadata column)
     {
-        var definition=Definition(column);var mode=Value(definition,"sourceMode");
+        var definition=Definition(column);var mode=CascadeSourceMode.Read(definition);
         if(mode=="selfTree")
         {
             if(!column.ColumnName.EndsWith("_id",StringComparison.Ordinal))throw new InvalidOperationException("自树级联字段必须以_id结尾。");yield return column.ColumnName;yield return column.ColumnName[..^3]+"_name";yield break;
         }
-        if(mode is not("" or "crossTable"))throw new InvalidOperationException("未知级联来源模式。");
         if(!definition.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()==0)throw new InvalidOperationException("跨表级联必须声明层级。");
         var prefixes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);string? leaf=null;
         // 有完整结构证明的跨表按层级稀疏保存所选ID，名称和祖先路径仍为派生值。

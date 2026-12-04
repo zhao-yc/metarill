@@ -20,7 +20,7 @@ public static partial class MySqlNonRedundantReadCompiler
 
     /// <summary>识别实际自树控件，普通联接随后复核已发布的节点页。</summary>
     private static bool IsSelfTreeControl(ColumnMetadata control)=>
-        control.ControlKind=="CascadeTree"&&Value(Definition(control),"sourceMode")=="selfTree";
+        control.ControlKind=="CascadeTree"&&CascadeSourceMode.Read(Definition(control))=="selfTree";
 
     /// <summary>全局业务表只沿明确声明的树控件和已发布中间页联接，按真实行归属证明项目范围。</summary>
     internal static bool IsPublishedGlobalTreeJoin(MetadataCatalog catalog,TableMetadata source,ColumnMetadata value,
@@ -188,7 +188,7 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         if(column.ControlKind!="CascadeTree"||!IsPhysicalTreeKey(table,storage,column))return false;
         var definition=Definition(column);
-        return Value(definition,"sourceMode")=="selfTree"&&definition.TryGetProperty("selfTree",out var settings)&&
+        return CascadeSourceMode.Read(definition)=="selfTree"&&definition.TryGetProperty("selfTree",out var settings)&&
             Value(settings,"table")==table.TableName&&Value(settings,"parentField")==column.ColumnName&&
             (column.LinkConfigTableId.Length==0||column.LinkConfigTableId==table.Id);
     }
@@ -270,7 +270,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var control=column.ControlKind=="CascadeTree"?column:
                 column.ColumnName.EndsWith("_name",StringComparison.Ordinal)?
                     columns[root.Id].GetValueOrDefault(column.ColumnName[..^5]+"_id"):null;
-            if(control is not {ControlKind:"CascadeTree"}||Value(Definition(control),"sourceMode")!="selfTree"||
+            if(control is not {ControlKind:"CascadeTree"}||CascadeSourceMode.Read(Definition(control))!="selfTree"||
                 !IsPhysicalTreeKey(root,rootStorage,control)||column.IsVirtualColumn!=0||
                 column.Id!=control.Id&&(column.LogicalType!="string"||rootStorage.IsPhysical(column)||ExactDataManageValues.IsSensitiveField(column.ColumnName)))
                 return false;

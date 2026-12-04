@@ -106,6 +106,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("""{"levels":[{"key":"scope","table":"country"},{"key":"scope","table":"department","parentField":"country_id"}]}""")]
     [InlineData("""{"levels":[{"table":"country"},{"table":"division","parentField":"country_id"}]}""")]
     [InlineData("""{"sourceMode":"selfTree","selfTree":{"table":"department","table":"other","parentField":"parent_code"}}""")]
+    [InlineData("""{"sourceMode":1,"selfTree":{"table":"department","parentField":"parent_code"}}""")]
+    [InlineData("""{"selfTree":{"table":"department","parentField":"parent_code"}}""")]
     public async Task Page_cascade_invalid_edit_rolls_back_in_original_save_transaction(string detail)
     {
         using var f=new Fixture();
@@ -128,6 +130,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("""{"sourceMode":"selfTree","selfTree":{"table":"department","parentField":"parent_code","idField":"dept_code","filterMatchMode":"exact"}}""")]
     [InlineData("""{"levels":[{"table":"country","orderBy":"name DESC, id"},{"table":"department","parentField":"country_id","orderBy":null}]}""")]
     [InlineData("""{"levels":[{"key":"root","columnPrefix":"parent_department","table":"department"},{"key":"child","table":"department","parentField":"parent_id","orderBy":"`name` DESC, id"}]}""", "int64")]
+    [InlineData("""{"sourceMode":null,"selfTree":{"table":"department","parentField":"parent_code"}}""")]
+    [InlineData("""{"sourceMode":"legacy","selfTree":{"table":"department","parentField":"parent_code"}}""")]
+    [InlineData("""{"sourceMode":"legacy","selfTree":{"table":"department"},"levels":[{"table":"country"},{"table":"department","parentField":"country_id"}]}""")]
     [InlineData(null)]
     [InlineData("")]
     public async Task Page_cascade_valid_edit_keeps_original_payload_and_can_reset_to_inheritance(string? detail, string logicalType="string")

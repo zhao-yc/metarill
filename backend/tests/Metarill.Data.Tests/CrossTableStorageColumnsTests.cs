@@ -29,7 +29,27 @@ public sealed class CrossTableStorageColumnsTests
     [Fact]
     public void Invalid_shapes_never_guess_physical_columns()
     {
-        foreach(var replace in new[]{("\"country\"","\"yz_project\""),("\"place\"","\"country\""),("\"crossTable\"","\"unknown\"")}){var catalog=Catalog();catalog.ConfigColumns[2].ControlDetail=catalog.ConfigColumns[2].ControlDetail.Replace(replace.Item1,replace.Item2);Assert.Equal(3,MetadataStoragePolicy.ForTable(catalog,catalog.ConfigTables[0]).PhysicalColumns.Count);}
+        foreach(var replace in new[]{("\"country\"","\"yz_project\""),("\"place\"","\"country\""),("\"crossTable\"","true")}){var catalog=Catalog();catalog.ConfigColumns[2].ControlDetail=catalog.ConfigColumns[2].ControlDetail.Replace(replace.Item1,replace.Item2);Assert.Equal(3,MetadataStoragePolicy.ForTable(catalog,catalog.ConfigTables[0]).PhysicalColumns.Count);}
+    }
+
+    /// <summary>原运行时识别的旧跨表配置使用同一层位和物理列。</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    [InlineData("legacy")]
+    public void Legacy_mode_with_levels_keeps_the_declared_cross_table_storage(string? mode)
+    {
+        var catalog = Catalog();
+        var table = Assert.Single(catalog.ConfigTables);
+        var baseline = MetadataStoragePolicy.ForTable(catalog, table);
+        var control = catalog.ConfigColumns[2];
+        var detail = JsonNode.Parse(control.ControlDetail)!.AsObject();
+        detail["sourceMode"] = mode;
+        control.ControlDetail = detail.ToJsonString();
+
+        var actual = MetadataStoragePolicy.ForTable(catalog, table);
+        Assert.Equal(baseline.PhysicalColumns.Select(column => column.Id), actual.PhysicalColumns.Select(column => column.Id));
+        Assert.Equal(detail.ToJsonString(), control.ControlDetail);
     }
     /// <summary>显式默认字段和空值回退属于同一原页面属性，真实映射或层级变化仍需拒绝。</summary>
     [Theory]

@@ -42,7 +42,7 @@ internal static class CascadeTreeReadCompilation
             var overlay=usePageDetail?PageDetail(model,page,source):null;
             using var doc=JsonDocument.Parse(string.IsNullOrWhiteSpace(overlay)?source.Source.ControlDetail:overlay);
             ValidateObject(doc.RootElement);var root=doc.RootElement;
-            if(Text(root,"sourceMode","crossTable")!="selfTree")return Gap("跨表级联仍待接线。");
+            if(CascadeSourceMode.Read(root)!="selfTree")return Gap("跨表级联仍待接线。");
             if(!root.TryGetProperty("selfTree",out var tree))return Gap("缺少selfTree定义。");ValidateObject(tree);
             if(new[]{"whereSql","sql","where","pageId"}.Any(key=>root.TryGetProperty(key,out _)||tree.TryGetProperty(key,out _)))return Gap("额外查询范围或目标页映射尚未接线，不能忽略后回退宽查询。");
             // 来源父范围由标准Scope/ValidateParents及导入Core约束；候选只查询独立固定目标树。

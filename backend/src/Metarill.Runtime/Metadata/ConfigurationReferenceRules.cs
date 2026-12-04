@@ -172,8 +172,7 @@ internal static class ConfigurationReferenceRules
                     return;
                 }
                 var detail = Definition(string.IsNullOrWhiteSpace(overrideText) ? source.ControlDetail : overrideText);
-                var mode = detail.ContainsKey("sourceMode") ? Value(detail, "sourceMode") : "crossTable";
-                if (mode is not ("selfTree" or "crossTable")) mode = detail["selfTree"] is JsonObject selectedTree && !string.IsNullOrWhiteSpace(Value(selectedTree, "table")) && (detail["levels"] is not JsonArray selectedLevels || selectedLevels.Count == 0) ? "selfTree" : "crossTable";
+                var mode = CascadeSourceMode.Read(detail);
                 if (mode == "selfTree" && detail["selfTree"] is JsonObject tree)
                     Tree(source, field, tree, "selfTree.");
                 else if (mode == "crossTable" && detail["levels"] is JsonArray levels)
@@ -355,7 +354,7 @@ internal static class ConfigurationReferenceRules
             using var document = JsonDocument.Parse(text);
             var root = document.RootElement;
             if (!IsUniqueObject(root)) throw new InvalidOperationException("级联配置结构无效。");
-            if (Text(root, "sourceMode") != "selfTree") return null;
+            if (CascadeSourceMode.Read(root) != "selfTree") return null;
             if (!root.TryGetProperty("selfTree", out var tree) || !IsUniqueObject(tree) ||
                 !MetadataValidation.IsIdentifier(Text(tree, "table")))
                 throw new InvalidOperationException("自树配置未声明有效的目标表。");

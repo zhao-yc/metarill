@@ -849,7 +849,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     if(table.IsRongyu!=0&&(table.IsRongyu!=1||alias==rootAlias||
                         !GlobalCrossTableTarget.Declared(table)&&!publishedTreeIntermediatePages.ContainsKey(alias)||
                         refreshFields is null&&!IsGlobalBusinessJoinRead()))continue;
-                    var definition=Definition(tree);if(Value(definition,"sourceMode")!="selfTree")continue;
+                    var definition=Definition(tree);if(CascadeSourceMode.Read(definition)!="selfTree")continue;
                     if(table.IsRongyu!=0)
                     {
                         if(column is {LogicalType:"string",IsVirtualColumn:0}&&storage[table.Id].IsPhysical(column))
@@ -902,7 +902,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 // 稀疏存储位不是完整逻辑路径；固定SQL投影接通前拒绝将原始空位当作祖先值发布。
                 foreach(var tree in columns[table.Id].Values.Where(item=>item.ControlKind=="CascadeTree"))
                 {
-                    var definition=Definition(tree);if(table.IsRongyu!=0||Value(definition,"sourceMode")=="selfTree")continue;
+                    var definition=Definition(tree);if(table.IsRongyu!=0||CascadeSourceMode.Read(definition)=="selfTree")continue;
                     var shared=SharedCrossGroup(table,tree.Id);var sparse=shared?.BranchSelection(tree.Id)??CrossTableSparseSelection.Compile(table,tree.Id,columns[table.Id].Values);
                     if(sparse.Slots.Any(slot=>slot.ColumnName.Equals(name,StringComparison.OrdinalIgnoreCase)||(slot.ColumnName[..^3]+"_name").Equals(name,StringComparison.OrdinalIgnoreCase)))
                     {

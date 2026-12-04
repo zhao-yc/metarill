@@ -17,7 +17,7 @@ internal static class CrossTableFrontendProof
     internal static bool KeepsStorageDefinition(GenerationModel model, PageModel page, ColumnModel source) =>
         CrossTableStorageColumns.KeepsDefinition(source.Source.ControlDetail, PageOverride(model, page, source));
 
-    /// <summary>原详情与筛选使用原 Java 的缺省层位和分隔符，只改生成时的副本。</summary>
+    /// <summary>原详情与筛选使用原 Java 的有效模式、缺省层位及分隔符，只改生成时的副本。</summary>
     internal static JsonElement ComponentDefinition(JsonElement definition)
     {
         if (definition.ValueKind != JsonValueKind.Object)
@@ -25,14 +25,18 @@ internal static class CrossTableFrontendProof
         var replaceJoiner = definition.TryGetProperty("displayJoiner", out var configured) &&
             (configured.ValueKind == JsonValueKind.Null ||
                 configured.ValueKind == JsonValueKind.String && configured.GetString() != CascadeDisplayJoiner.Read(definition));
-        if (!replaceJoiner && !definition.TryGetProperty("levels", out _))
+        var mode = CascadeSourceMode.Read(definition);
+        var replaceMode = definition.TryGetProperty("sourceMode", out var configuredMode) && configuredMode.GetString() != mode;
+        if (!replaceJoiner && !replaceMode && !definition.TryGetProperty("levels", out _))
             return definition;
 
         var copy = JsonNode.Parse(definition.GetRawText())!.AsObject();
+        if (replaceMode)
+            copy["sourceMode"] = mode;
         var replacedLevels = CrossTableStorageColumns.ApplyLegacyLevelDefaults(copy);
         if (replaceJoiner)
             copy["displayJoiner"] = "/";
-        return replaceJoiner || replacedLevels ? JsonSerializer.SerializeToElement(copy) : definition;
+        return replaceJoiner || replaceMode || replacedLevels ? JsonSerializer.SerializeToElement(copy) : definition;
     }
 
     /// <summary>固定key、前缀、分隔符和显式属性必须与原组件／页面及后端JSON同时一致。</summary>
