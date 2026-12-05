@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 namespace Metarill.Core.Cascades;
 
 /// <summary>跨表逐级计划只包含冻结键名，数据库目标与范围由生成的强类型委托决定。</summary>
@@ -53,7 +54,7 @@ public sealed partial class CrossTableReader
         Func<int,IReadOnlyList<string>,CancellationToken,Task<IReadOnlyList<TextCascadeTreeNode>>>? findMany)
     {
         this.levels=levels.ToArray();this.authorize=authorize;this.find=find;this.children=children;this.joiner=joiner;this.findMany=findMany;
-        if(this.levels.Length<2||this.levels.Any(level=>string.IsNullOrWhiteSpace(level.Key)||string.IsNullOrWhiteSpace(level.IdProperty))||this.levels.Select(level=>level.Key).Distinct(StringComparer.Ordinal).Count()!=this.levels.Length||this.levels.Select(level=>level.IdProperty).Distinct(StringComparer.Ordinal).Count()!=this.levels.Length)throw new ArgumentException("跨表级联层级无效或重复。");
+        if(this.levels.Length<2||this.levels.Any(level=>JavaWhitespace.IsBlank(level.Key)||string.IsNullOrWhiteSpace(level.IdProperty))||this.levels.Select(level=>level.Key).Distinct(StringComparer.Ordinal).Count()!=this.levels.Length||this.levels.Select(level=>level.IdProperty).Distinct(StringComparer.Ordinal).Count()!=this.levels.Length)throw new ArgumentException("跨表级联层级无效或重复。");
     }
     /// <summary>原selectedPath允许全部已知层级ID；父缺省返回空，给出父时逐跳校验可读链及已选祖先一致性。</summary>
     public async Task<IReadOnlyList<CrossTableOption>> OptionsAsync(string? levelKey,JsonElement selectedPath,CancellationToken cancellationToken=default)

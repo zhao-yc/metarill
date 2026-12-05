@@ -1454,7 +1454,7 @@ export default {
 			if (!level) {
 				return ''
 			}
-			return typeof level.key === 'string' && level.key.trim() ? level.key : level.table || ''
+			return typeof level.key === 'string' && !isBlankValue(level.key) ? level.key : level.table || ''
 		},
 		getResolvedSelfTreeLabel() {
 			return this.cascadeForm.selfTree.label || this.resolvedFieldTitle || ''
@@ -1470,9 +1470,9 @@ export default {
 			const labels = parsedDefinition.labels || {}
 			// 旧明细按表名保存标题，顺序等其它配置改动时仍应保留它。
 			const label = labels[levelKey]
-			if (typeof label === 'string' && label.trim()) return label
+			if (typeof label === 'string' && !isBlankValue(label)) return label
 			const legacyLabel = labels[level.table]
-			return typeof legacyLabel === 'string' && legacyLabel.trim() ? legacyLabel : ''
+			return typeof legacyLabel === 'string' && !isBlankValue(legacyLabel) ? legacyLabel : ''
 		},
 		emitEntity(controlDetail) {
 			const entity = this.entity && typeof this.entity === 'object' ? this.entity : {}

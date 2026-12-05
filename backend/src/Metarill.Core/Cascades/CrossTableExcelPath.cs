@@ -1,4 +1,5 @@
 using Metarill.Core.Contracts;
+using Metarill.Core.Metadata;
 namespace Metarill.Core.Cascades;
 
 /// <summary>固定跨表链的Excel无损路径；部分选择保留尾空层，不把数字名称当作ID。</summary>
@@ -135,7 +136,7 @@ public static class CrossTableExcelPath
     /// <summary>空洞、坏主键、重复层键或不可表达名称不能被格式化成另一个选择。</summary>
     private static void RequirePath(CrossTablePath path,int count,string joiner,IReadOnlyList<bool>? textLevels)
     {
-        if(path.Path.Count is 0||path.Path.Count>count||path.Path.Where((node,index)=>!CrossTableReader.ValidKey(node.Id,textLevels?[index]==true)||!ValidName(node.Name,joiner)||string.IsNullOrWhiteSpace(node.LevelKey)).Any()||
+        if(path.Path.Count is 0||path.Path.Count>count||path.Path.Where((node,index)=>!CrossTableReader.ValidKey(node.Id,textLevels?[index]==true)||!ValidName(node.Name,joiner)||JavaWhitespace.IsBlank(node.LevelKey)).Any()||
             path.Path.Select(node=>node.LevelKey).Distinct(StringComparer.Ordinal).Count()!=path.Path.Count)throw Invalid();
     }
     /// <summary>名称不做静默修剪或分隔符转义，无法无损表达时明确拒绝。</summary>

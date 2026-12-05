@@ -35,7 +35,8 @@ public sealed class RedundantCrossFullTests
     [InlineData("independent")]
     [InlineData("repeat3")]
     [InlineData("shared")]
-    public async Task Page_role_aliases_publish_with_the_same_storage_and_maintenance(string kind)
+    [InlineData("shared", true)]
+    public async Task Page_role_aliases_publish_with_the_same_storage_and_maintenance(string kind, bool legacyWhitespace = false)
     {
         const string app = "Example.CrossRoleAliases";
         var catalog = kind == "shared"
@@ -46,11 +47,23 @@ public sealed class RedundantCrossFullTests
         alternate.Id = "290";
         catalog.ConfigPages.Add(alternate);
         var control = catalog.ConfigColumns.Single(column => column.Id == "25");
+        if (legacyWhitespace)
+        {
+            // 表级末层也采用原 Java 支持的角色，实际名称缓存必须以此角色登记。
+            var stored = JsonNode.Parse(control.ControlDetail)!;
+            stored["levels"]![2]!["key"] = "\u2007";
+            control.ControlDetail = stored.ToJsonString();
+        }
         var overlay = JsonNode.Parse(control.ControlDetail)!.AsObject();
         var levels = overlay["levels"]!.AsArray();
         var aliases = levels.Select((level, index) => "页面层" + (index + 1)).ToArray();
+        if (legacyWhitespace)
+        {
+            aliases[0] = "\u00a0";
+            aliases[1] = levels[1]!["table"]!.GetValue<string>();
+        }
         for (var index = 0; index < levels.Count; index++)
-            levels[index]!["key"] = aliases[index];
+            levels[index]!["key"] = legacyWhitespace && index == 1 ? "\u001c" : aliases[index];
         foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == "201").ToArray())
         {
             // 来源兼任字典时，原字典页仍是唯一开放实际名称和父键的候选页。

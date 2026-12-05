@@ -306,7 +306,7 @@ public static class CrossTableStorageColumns
                 return tableName;
             if (level["key"] is not JsonValue role || !role.TryGetValue<string>(out var key))
                 return null;
-            return string.IsNullOrWhiteSpace(key) ? tableName : key;
+            return JavaWhitespace.IsBlank(key) ? tableName : key;
         }
     }
 
@@ -385,7 +385,7 @@ public static class CrossTableStorageColumns
         static bool ReplaceBlank(JsonObject level, string property, string fallback)
         {
             if (level[property] is not JsonValue value || !value.TryGetValue<string>(out var text) ||
-                !string.IsNullOrWhiteSpace(text))
+                !JavaWhitespace.IsBlank(text))
                 return false;
 
             level[property] = fallback;
@@ -531,7 +531,7 @@ public static class CrossTableStorageColumns
     /// <summary>重复键不能依赖最后值覆盖影响存储计划。</summary>
     private static bool Object(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&value.EnumerateObject().Select(field=>field.Name).Distinct(StringComparer.Ordinal).Count()==value.EnumerateObject().Count();
     /// <summary>不把非文本元数据转换为标识符。</summary>
-    private static string Text(JsonElement value,string key,string fallback)=>!value.TryGetProperty(key,out var item)||item.ValueKind==JsonValueKind.Null?fallback:item.ValueKind==JsonValueKind.String?string.IsNullOrWhiteSpace(item.GetString())?fallback:item.GetString()!:throw new ArgumentException("级联配置应为文本。");
+    private static string Text(JsonElement value,string key,string fallback)=>!value.TryGetProperty(key,out var item)||item.ValueKind==JsonValueKind.Null?fallback:item.ValueKind==JsonValueKind.String?JavaWhitespace.IsBlank(item.GetString())?fallback:item.GetString()!:throw new ArgumentException("级联配置应为文本。");
     /// <summary>联接/虚拟来源不能派生实体列。</summary>
     private static bool Enabled(ColumnMetadata column,string key)=>column.Extra.TryGetValue(key,out var value)&&(value.ValueKind==JsonValueKind.True||value.ToString()=="1");
 }

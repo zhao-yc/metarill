@@ -35,8 +35,9 @@ public sealed class CrossTableExcelPublicationTests
     [InlineData("global-r1", " > ", " > ")]
     [InlineData("shared-r0", "", "/")]
     [InlineData("shared-r1", null, "/")]
+    [InlineData("shared-r0", " > ", " > ", true)]
     public void Page_display_joiner_preserves_the_cross_table_storage_and_excel_contract(
-        string profile, string? configured, string expected)
+        string profile, string? configured, string expected, bool legacyWhitespace = false)
     {
         const string columnId = "25";
         var catalog = CrossTableExcelSharedGenerationTests.Catalog(profile);
@@ -45,6 +46,11 @@ public sealed class CrossTableExcelPublicationTests
         var tableDefinition = control.ControlDetail;
         var overlay = JsonNode.Parse(tableDefinition)!.AsObject();
         overlay["displayJoiner"] = configured;
+        if (legacyWhitespace)
+        {
+            overlay["levels"]![0]!["key"] = "\u00a0";
+            overlay["levels"]![1]!["key"] = "\u001c";
+        }
         field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(overlay.ToJsonString());
         var before = JsonSerializer.Serialize(catalog);
 
@@ -55,6 +61,11 @@ public sealed class CrossTableExcelPublicationTests
         Assert.Equal(2, group.Plans.Count);
         var primary = group.Plans.Single(plan => plan.Read.Source.Source.Id == columnId);
         Assert.Equal(expected, primary.Read.Joiner);
+        if (legacyWhitespace)
+        {
+            Assert.Equal("\u00a0", primary.Read.Levels[0].Key);
+            Assert.Equal(overlay["levels"]![1]!["table"]!.GetValue<string>(), primary.Read.Levels[1].Key);
+        }
         Assert.Equal("/", group.Plans.Single(plan => plan.Read.Source.Source.Id != columnId).Read.Joiner);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         new FrontendPackager().Validate(catalog);

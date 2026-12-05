@@ -206,5 +206,5 @@ internal static class CrossTableReadCompilation
     /// <summary>原标签与固定层级外观不进入SQL；额外查询定义明确拒绝。</summary>
     private static bool Extra(JsonElement value)=>new[]{"whereSql","where","sql","pageId","filterMatchMode"}.Any(key=>value.TryGetProperty(key,out _));
     /// <summary>空文本采用原默认，不把对象或数字转成SQL标识符。</summary>
-    private static string Text(JsonElement value,string key,string fallback)=>!value.TryGetProperty(key,out var field)||field.ValueKind==JsonValueKind.Null?fallback:field.ValueKind==JsonValueKind.String?string.IsNullOrWhiteSpace(field.GetString())?fallback:field.GetString()!:throw new ArgumentException("层级配置必须为文本："+key);
+    private static string Text(JsonElement value,string key,string fallback)=>!value.TryGetProperty(key,out var field)||field.ValueKind==JsonValueKind.Null?fallback:field.ValueKind==JsonValueKind.String?JavaWhitespace.IsBlank(field.GetString())?fallback:field.GetString()!:throw new ArgumentException("层级配置必须为文本："+key);
 }

@@ -229,6 +229,23 @@ test('编辑多选字段读取本记录的旧关联，切换记录后不接收�
 	assert.deepEqual(JSON.parse(state.buildSelectPagePayload()), { nameField: 'title', buttonText: '选择多项' })
 })
 
+test('跨表旧层标识和标题按 Java 空白规则回显与保存', () => {
+	const { state } = fixture()
+	state.entity.controlKind = 'CascadeTree'
+	state.entity.controlDetail = JSON.stringify({
+		levels: [{ table: 'country', key: '\u00a0' }, { table: 'district', key: '\u001c', parentField: 'country_id' }],
+		labels: { '\u00a0': '原国家标题', country: '旧表标题', '\u001c': '错误角色', district: '原地区标题' }
+	})
+	state.syncFromEntity()
+	assert.equal(state.cascadeForm.levels[0].label, '原国家标题')
+	assert.equal(state.cascadeForm.levels[1].label, '原地区标题')
+	state.cascadeForm.levels[0].orderBy = 'name asc'
+	const saved = JSON.parse(state.serializedControlDetail)
+	assert.equal(saved.levels[0].key, '\u00a0')
+	assert.equal(saved.levels[1].key, '\u001c')
+	assert.deepEqual(saved.labels, { '\u00a0': '原国家标题', district: '原地区标题' })
+})
+
 test('迟到及失败响应不污染新字段，显式控件类型继续使用当前实体', () => {
 	const { state, requests } = fixture()
 	state.ensureConfigColumnMeta('字段甲')

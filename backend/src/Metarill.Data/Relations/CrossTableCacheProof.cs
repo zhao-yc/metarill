@@ -117,7 +117,7 @@ internal static class CrossTableCacheProof
     internal static bool Require(MetadataCatalog catalog,TableMetadata source,ColumnMetadata foreign,TableMetadata target,ColumnMetadata value,ColumnMetadata cache,RelationCacheDefinition definition,IReadOnlyList<RelationCacheDefinition> definitions)
     {
         if(definition.CrossTableColumnId is null&&definition.CrossTableLevelKey is null){if(definition.CrossTableScalarProjection||definition.CrossTablePageId is not null||definition.CrossTableGlobalPages is not null||definition.CrossTableAccountPageId is not null||definition.CrossTableRecursivePageId is not null)throw new InvalidOperationException("目标页不能脱离完整跨表控制列及层位。");return false;}
-        if(definition.Multiple||string.IsNullOrWhiteSpace(definition.CrossTableColumnId)||string.IsNullOrWhiteSpace(definition.CrossTableLevelKey))throw new InvalidOperationException("跨表名称缓存缺少完整控制列及层标识。");
+        if(definition.Multiple||string.IsNullOrWhiteSpace(definition.CrossTableColumnId)||JavaWhitespace.IsBlank(definition.CrossTableLevelKey))throw new InvalidOperationException("跨表名称缓存缺少完整控制列及层标识。");
         var control=catalog.ConfigColumns.SingleOrDefault(x=>x.ConfigTableId==source.Id&&x.Id==definition.CrossTableColumnId);if(control is null||control.ControlKind!="CascadeTree"||control.IsVirtualColumn!=0||control.LogicalType is not("string" or "int64")||Enabled(control)||!MetadataStoragePolicy.ForTable(catalog,source).IsPhysical(control))throw new InvalidOperationException("跨表名称缓存控制列不是来源的真实级联ID。");
         using var json=JsonDocument.Parse(control.ControlDetail);var root=json.RootElement;Object(root);if(CascadeSourceMode.Read(root)!="crossTable"||Extra(root)||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)throw new InvalidOperationException("跨表名称缓存必须使用完整固定层级。");
         var globalKeys=new HashSet<string>(StringComparer.Ordinal);if(definition.CrossTableGlobalPages is{} declaredPages&&(declaredPages.Count==0||declaredPages.Any(pair=>string.IsNullOrWhiteSpace(pair.Key)||string.IsNullOrWhiteSpace(pair.Value))))throw new InvalidOperationException("共享全局层页映射不能为空或含空标识。");
@@ -256,7 +256,7 @@ internal static class CrossTableCacheProof
     /// <summary>固定查询以外的范围必须独立证明，不静默忽略。</summary>
     private static bool Extra(JsonElement value)=>new[]{"whereSql","where","sql","pageId","filterMatchMode"}.Any(x=>value.TryGetProperty(x,out _));
     /// <summary>结构文本不接受数值或对象转换。</summary>
-    private static string Text(JsonElement value,string key,string fallback)=>!value.TryGetProperty(key,out var item)||item.ValueKind==JsonValueKind.Null?fallback:item.ValueKind==JsonValueKind.String?string.IsNullOrWhiteSpace(item.GetString())?fallback:item.GetString()!:throw new InvalidOperationException("跨表名称缓存配置必须为文本。");
+    private static string Text(JsonElement value,string key,string fallback)=>!value.TryGetProperty(key,out var item)||item.ValueKind==JsonValueKind.Null?fallback:item.ValueKind==JsonValueKind.String?JavaWhitespace.IsBlank(item.GetString())?fallback:item.GetString()!:throw new InvalidOperationException("跨表名称缓存配置必须为文本。");
     /// <summary>只识别现有明确联接标记。</summary>
     private static bool Enabled(ColumnMetadata column)=>column.Extra.TryGetValue("isJoinColumn",out var value)&&(value.ValueKind==JsonValueKind.True||value.ToString()=="1");
 }

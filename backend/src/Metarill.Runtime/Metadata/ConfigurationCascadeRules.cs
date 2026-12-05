@@ -58,8 +58,8 @@ internal static partial class ConfigurationCascadeRules
         {
             if (crossTable)
             {
-                if (string.IsNullOrWhiteSpace(StringValue(target, "key"))) target["key"] = oldName;
-                if (string.IsNullOrWhiteSpace(StringValue(target, "columnPrefix"))) target["columnPrefix"] = oldName;
+                if (JavaWhitespace.IsBlank(StringValue(target, "key"))) target["key"] = oldName;
+                if (JavaWhitespace.IsBlank(StringValue(target, "columnPrefix"))) target["columnPrefix"] = oldName;
             }
             target["table"] = newName;
         }
@@ -749,7 +749,7 @@ internal static partial class ConfigurationCascadeRules
         if (!value.TryGetProperty(key, out var member) || member.ValueKind == JsonValueKind.Null) return fallback;
         if (member.ValueKind != JsonValueKind.String) throw Error(key + " 必须为文本。");
         var text = member.GetString();
-        return string.IsNullOrWhiteSpace(text) ? fallback : text;
+        return JavaWhitespace.IsBlank(text) ? fallback : text!;
     }
 
     private static BusinessRuleException Error(string message) => new("CascadeTree " + message);

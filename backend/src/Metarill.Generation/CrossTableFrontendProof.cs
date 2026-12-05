@@ -79,7 +79,7 @@ internal static class CrossTableFrontendProof
         return true;
 
         static string? LabelText(JsonNode? node) =>
-            node is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text) ? text : null;
+            node is JsonValue value && value.TryGetValue<string>(out var text) && !JavaWhitespace.IsBlank(text) ? text : null;
     }
 
     /// <summary>固定key、前缀、分隔符和显式属性必须与原组件／页面及后端JSON同时一致。</summary>
