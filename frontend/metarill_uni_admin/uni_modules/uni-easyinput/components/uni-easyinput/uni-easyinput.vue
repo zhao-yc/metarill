@@ -605,14 +605,6 @@
 		/* #endif */
 	}
 
-	/* #ifdef H5 */
-	/* Web 运行时给内层输入区域加了白底，由外框统一绘制背景以保留圆角和禁用态底色。 */
-	.uni-easyinput__content-input,
-	.uni-easyinput__content-textarea {
-		background-color: transparent;
-	}
-	/* #endif */
-
 	.input-padding {
 		padding-left: 10px;
 	}
