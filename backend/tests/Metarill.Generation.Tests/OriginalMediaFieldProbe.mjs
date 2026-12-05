@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
 import { mountGenerated, plain } from './GeneratedOriginalVueHarness.mjs'
 
+const { compile } = createRequire(new URL('../../../frontend/metarill_uni_admin/package.json', import.meta.url))('vue')
 const frontend = join(process.argv[2], 'frontend')
 const source = await readFile(join(frontend, 'pages/yzp/customer-detail-101.vue'), 'utf8')
 assert.ok(source.includes("return-type='object'"))
@@ -11,6 +13,53 @@ assert.ok(source.includes("file-mediatype='all'"))
 assert.ok(source.includes("limit='9' v-model='entity.legacyGallery'"))
 assert.ok(source.includes("class='base64img'"))
 const pickerSource = await readFile(join(frontend, 'uni_modules/uni-file-picker/components/uni-file-picker/uni-file-picker.vue'), 'utf8')
+const fileListSource = await readFile(join(frontend, 'uni_modules/uni-file-picker/components/uni-file-picker/upload-file.vue'), 'utf8')
+
+/** 挂载完整包中的原附件列表，按 H5 条件编译并检查实际链接。 */
+async function verifyAttachmentLinks() {
+ const files = [
+  {name:'旧附件.pdf', url:' https://legacy.example.test/old.pdf '},
+  {name:'新附件.pdf', url:'/api/admin/sys/file-library/public-content/9007199254740993', status:'success'},
+  {name:'待上传.pdf', url:'https://legacy.example.test/pending.pdf', status:'ready'},
+  {name:'上传失败.pdf', url:'https://legacy.example.test/error.pdf', status:'error'},
+  {name:'无效地址.pdf', url:'https://'},
+  {name:'脚本.pdf', url:'javascript:void(0)'},
+  {name:'外站地址.pdf', url:'//external.example.test/api/admin/sys/file-library/public-content/1'},
+  {name:'保护文件.pdf', url:'/api/admin/sys/file-library/protected-content/1'}
+ ]
+ const template = fileListSource.match(/<template>([\s\S]*?)<\/template>/)[1]
+ const script = fileListSource.match(/<script>([\s\S]*?)<\/script>/)[1]
+ const wrapper = '<template><attachment-list :files-list="filesList" :readonly="true" /></template><script>export default {props:["filesList"]}</script>'
+ for (const [h5, api, expected] of [
+  [true, '/metarill/api', 'https://app.example.test/metarill/api/admin/sys/file-library/public-content/9007199254740993'],
+  [true, 'http://127.0.0.1:8088/api', 'http://127.0.0.1:8088/api/admin/sys/file-library/public-content/9007199254740993'],
+  [false, '/api', null]
+ ]) {
+  const conditional = (_, inverse, body) => h5 !== Boolean(inverse) ? body : ''
+  const markup = template.replace(/<!-- #if(n?)def H5 -->([\s\S]*?)<!-- #endif -->/g, conditional)
+  const source = script.replace(/^[\t ]*\/\/ #if(n?)def H5\r?\n([\s\S]*?)^[\t ]*\/\/ #endif\r?\n/gm, conditional)
+  const getApp = () => ({globalData:{environment:{base_url:api}}})
+  const window = {location:{href:'https://app.example.test/metarill/#/pages/customer'}}
+  const component = new Function('getApp','window',source.replace('export default','return'))(getApp,window)
+  component.render = compile(markup, {isCustomElement: tag => tag === 'view' || tag === 'text'})
+  const mounted = mountGenerated(wrapper,{filesList:files},null,{components:{'attachment-list':component}})
+  const nodes = function* (root) { yield root; for (const child of root.children) yield* nodes(child) }
+  try {
+   await mounted.flush()
+   const elements = [...nodes(mounted.tree)]
+   const links = elements.filter(node => node.tag === 'a')
+   assert.deepEqual(links.map(link => link.props.href), h5 ? ['https://legacy.example.test/old.pdf',expected] : [])
+   for (const link of links) {
+    assert.equal(link.props.target,'_blank')
+    assert.equal(link.props.rel,'noopener noreferrer')
+   }
+   for (const file of files) assert.ok(mounted.text().includes(file.name), file.name)
+   assert.equal(elements.some(node => String(node.props.class).includes('icon-del-box')), false)
+  } finally { mounted.app.unmount() }
+ }
+}
+
+await verifyAttachmentLinks()
 const picks = []
 const pickers = []
 let fileMetadata = async file => ({ name: file.name })

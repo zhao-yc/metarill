@@ -14,7 +14,15 @@
 					<!-- 	<view class="files__image is-text-image">
 						<image class="header-image" :src="item.logo" mode="aspectFit"></image>
 					</view> -->
-					<view class="files__name">{{item.name}}</view>
+					<view class="files__name">
+						<!-- #ifdef H5 -->
+						<a v-if="attachmentUrls[index]" class="files__link" :href="attachmentUrls[index]" target="_blank" rel="noopener noreferrer">{{ item.name }}</a>
+						<text v-else>{{ item.name }}</text>
+						<!-- #endif -->
+						<!-- #ifndef H5 -->
+						{{ item.name }}
+						<!-- #endif -->
+					</view>
 					<view v-if="delIcon&&!readonly" class="icon-del-box icon-files" @click="delFile(index)">
 						<view class="icon-del icon-files"></view>
 						<view class="icon-del rotate"></view>
@@ -81,6 +89,26 @@
 				})
 				return files
 			},
+			// #ifdef H5
+			// 原已上传附件可点开。兼容没有状态的旧记录和当前 API 返回的公开内容路径。
+			attachmentUrls() {
+				return this.list.map(({ status, url }) => {
+					if (status === 'ready' || status === 'error' || typeof url !== 'string') return ''
+					const address = url.trim()
+					try {
+						if (/^https?:\/\//i.test(address)) return new URL(address).href
+
+						// 只从相对地址取固定的公开文件路径，使用当前应用的 API 基地址。
+						const publicContent = /^\/(?:[^/\\?#\s]+\/)*api(\/admin\/sys\/file-library\/public-content\/[1-9]\d*)$/.exec(address)
+						if (!publicContent) return ''
+						const api = getApp().globalData.environment?.base_url || '/api'
+						return new URL(api.replace(/\/$/, '') + publicContent[1], window.location.href).href
+					} catch {
+						return ''
+					}
+				})
+			},
+			// #endif
 			styles() {
 				let styles = {
 					border: true,
@@ -313,6 +341,11 @@
 	}
 
 	/* #ifdef H5 */
+	.files__link {
+		color: $uni-primary;
+		text-decoration: underline;
+	}
+
 	@media all and (min-width: 768px) {
 		.uni-file-picker__files {
 			max-width: 375px;
