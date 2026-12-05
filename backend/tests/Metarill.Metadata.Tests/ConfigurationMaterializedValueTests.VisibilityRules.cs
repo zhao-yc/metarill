@@ -994,6 +994,82 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>实际发布的独立字段可接手同名回填，撤销最后一个来源时仍保护原表单规则。</summary>
+    [Theory]
+    [InlineData("List", "批量")]
+    [InlineData("SelectPage", "单条")]
+    [InlineData("CascadeTree", "表级")]
+    public async Task Function_form_retains_equivalent_detail_input_when_selection_output_is_removed(string control, string route)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "parent_id"), ("logical_type", "int64"), ("link_config_table_id", 11L)));
+        var selection = f.Get("config_column", 20);
+        selection["column_name"] = "department_id";
+        selection["logical_type"] = "int64";
+        selection["column_type"] = "bigint";
+        selection["is_virtual_column"] = 1;
+        selection["is_join_column"] = 0;
+        selection["link_config_table_id"] = 11L;
+        selection["control_kind"] = control;
+        selection["control_detail"] = control == "CascadeTree"
+            ? """{"sourceMode":"selfTree","selfTree":{"table":"department","parentField":"parent_id"}}"""
+            : """{"tableId":"11","pageId":"32","nameField":"name"}""";
+        AddVisibilityConsumer(f, "departmentName");
+        f.Get("config_page_column", 40)["is_in_edit"] = 1;
+        f.Get("config_page_column", 40)["control_detail"] = null;
+        f.Add("config_column", Row(("id", 22L), ("yz_project_id", 1L), ("config_table_id", 10L),
+            ("column_name", "department_name"), ("logical_type", "string"), ("column_type", "nvarchar"),
+            ("is_virtual_column", 1), ("is_join_column", 0), ("control_kind", "")));
+        f.Get("config_column", 22)["is_auto_post_back"] = 1;
+        f.Add("config_page_column", Row(("id", 42L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("config_column_id", 22L), ("is_in_grid", 1), ("is_in_edit", 1)));
+        var candidate = f.Get("config_column", 21);
+        candidate["column_name"] = "member_ids";
+        candidate["control_kind"] = "MultiCheckBoxDatabase";
+        candidate["is_auto_post_back_query"] = 1;
+        candidate["control_detail"] = """{"tableId":"11","pageId":"32","nameField":"name","whereSql":"name=@formParameters.departmentName"}""";
+        f.Get("config_page", 30)["read_only_condition"] = "department_name === '锁定'";
+        f.Add("config_button", Row(("id", 81L), ("yz_project_id", 1L), ("config_page_id", 30L),
+            ("name", "原功能按钮"), ("place", "Edit"), ("visible_scheme", "AlwaysVisible"),
+            ("visible_rule_json", candidate["visible_condition"])));
+
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        if (route == "批量")
+        {
+            var fields = await workbench.PageFieldsAsync("30");
+            await workbench.SavePageFieldsAsync(JsonSerializer.SerializeToElement(new[]
+                { new { id = "40", isInGrid = 1, isInEdit = 0 } }), fields.Revision);
+        }
+        else if (route == "单条")
+            await WriteRuleConfigurationFixtureAsync(f, "config_page_column", "6218035521716224", 40,
+                RecordMutationOperation.Update, new() { ["control_detail"] = """{"pageId":"32","nameField":"id"}""" });
+        else
+            await WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 20,
+                RecordMutationOperation.Update, new() { ["control_kind"] = "", ["control_detail"] = "" });
+
+        // 独立输入仍在详情，随后撤掉最后一条输入必须失败且保留原配置。
+        Assert.Equal(1L, SqlRowStore.Id(f.Get("config_page_column", 42), "is_in_edit"));
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteRuleConfigurationFixtureAsync(f,
+            "config_page_column", "6218035521716224", 42, RecordMutationOperation.Update, new() { ["is_in_edit"] = 0 }));
+        Assert.Contains("department_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 回滚恢复存储快照。单独保留候选条件时，最后一条来源也不能变成仅列表显示。
+        f.Get("config_page", 30)["read_only_condition"] = "";
+        f.Get("config_column", 21)["visible_condition"] = "";
+        f.Get("config_button", 81)["visible_scheme"] = "Hidden";
+        before = f.Snapshot();
+        var current = await workbench.PageFieldsAsync("30");
+        error = await Assert.ThrowsAsync<BusinessRuleException>(() => workbench.SavePageFieldsAsync(
+            JsonSerializer.SerializeToElement(new[] { new { id = "42", isInGrid = 1, isInEdit = 0 } }), current.Revision));
+        Assert.Contains("正在使用表单字段 department_name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+    }
+
     /// <summary>构造真实配置存储的字段和页面挂载，引用列只设为列表可读。</summary>
     private static void AddVisibilityConsumer(Fixture f, string path)
     {

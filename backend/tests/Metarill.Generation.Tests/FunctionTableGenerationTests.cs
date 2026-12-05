@@ -2003,6 +2003,17 @@ public sealed class FunctionTableGenerationTests : IDisposable
         var error = Assert.Throws<InvalidOperationException>(() => new ApplicationPackager().Create(
             catalog, Path.Combine(output, "invalid"), "Example.FunctionForm", SourceRoot()));
         Assert.Contains("当前页开放的非凭据标量", error.Message);
+
+        // 独立输入沿用原自动回传及候选查询设置，现有条件可继续使用同一个属性。
+        catalog.ConfigColumns.Single(item => item.Id == "397").Extra["isAutoPostBack"] = JsonSerializer.SerializeToElement(1);
+        foreach (var candidate in catalog.ConfigColumns.Where(item => item.Id is "24" or "26"))
+            candidate.Extra["isAutoPostBackQuery"] = JsonSerializer.SerializeToElement(1);
+        catalog.ConfigPageColumns.Add(new() { Id = "102397", ConfigPageId = "102", ConfigColumnId = "397", IsEdit = 1 });
+        catalog.ConfigPages.Single(page => page.Id == "102").Extra["readOnlyCondition"] =
+            JsonSerializer.SerializeToElement(label + " === '锁定输入'");
+        var direct = Path.Combine(output, "direct");
+        new ApplicationPackager().Create(catalog, direct, "Example.FunctionForm", SourceRoot());
+        await VerifyVueAsync(direct, "GeneratedFunctionSelectionCandidatesProbe.mjs", list ? "list-direct" : "single-direct");
     }
 
     /// <summary>只读、显隐、条件必填及原按钮使用真正发布在详情的表单值。</summary>

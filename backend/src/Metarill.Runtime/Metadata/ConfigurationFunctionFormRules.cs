@@ -51,10 +51,10 @@ internal static class ConfigurationFunctionFormRules
         var names = DisplayNames(fields, active).Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
         var removed = lost.Where(fields.ContainsKey).Select(id => fields[id])
             .Where(field => !names.Contains(SqlRowStore.Text(field, "column_name"))).ToArray();
-        var lostNames = DisplayNames(fields, previous).Where(field => !names.Contains(field.Name)).ToArray();
+        var consumers = retained.Where(fields.ContainsKey).Select(id => fields[id]).ToArray();
+        var lostNames = LostDisplayNames(DisplayNames(fields, previous), names, consumers);
         if (removed.Length == 0 && lostNames.Length == 0) return;
 
-        var consumers = retained.Where(fields.ContainsKey).Select(id => fields[id]).ToArray();
         var pageId = SqlRowStore.Id(page);
         var buttons = (await ConfigurationButtonVisibilityRules.ReadAsync(store, project, [pageId], token))[pageId];
         foreach (var field in removed)
@@ -109,9 +109,9 @@ internal static class ConfigurationFunctionFormRules
                 var pageId = SqlRowStore.Id(page);
                 var active = byPage[pageId];
                 var currentNames = DisplayNames(currentFields, active).Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
-                var lost = DisplayNames(originalFields, active).Where(field => !currentNames.Contains(field.Name)).ToArray();
                 var consumers = active.Select(mapping => currentFields.GetValueOrDefault(SqlRowStore.Id(mapping, "config_column_id")))
-                    .OfType<Dictionary<string, object?>>();
+                    .OfType<Dictionary<string, object?>>().ToArray();
+                var lost = LostDisplayNames(DisplayNames(originalFields, active), currentNames, consumers);
                 RequireUnusedNames(page, lost, consumers, buttons[pageId]);
                 await ConfigurationRelationFormReferences.RequireUnusedFunctionInputsAsync(store, project, pageId,
                     SqlRowStore.Text(owner, "table_name"), currentFields, LostControlInputs(lost), active, token);
@@ -170,9 +170,23 @@ internal static class ConfigurationFunctionFormRules
         }
     }
 
+    /// <summary>单值回填和同名的独立详情标量提供同一个表单属性。名称数组仍由实际回填控件提供。</summary>
+    private static ConditionField[] LostDisplayNames(IEnumerable<ConditionField> previous, IReadOnlySet<string> outputs,
+        IEnumerable<IReadOnlyDictionary<string, object?>> published)
+    {
+        var scalars = published.Select(row => new ConditionField(row))
+            .Where(field => !ExactDataManageValues.IsSensitiveField(field.Name) &&
+                !ArrayFieldControl.UsesJsonArray(field.LogicalType, field.Control))
+            .Select(field => field.Name).ToHashSet(StringComparer.Ordinal);
+        return previous.Where(field => !outputs.Contains(field.Name) &&
+            !(IsScalarOutput(field) && scalars.Contains(field.Name))).ToArray();
+    }
+
     /// <summary>候选可使用单值名称或级联标量，名称数组只参与原表单规则。</summary>
     private static IEnumerable<string> LostControlInputs(IEnumerable<ConditionField> lost) =>
-        lost.Where(field => field.Control is "CascadeTree" or "List" or "SelectPage").Select(field => field.Name);
+        lost.Where(IsScalarOutput).Select(field => field.Name);
+
+    private static bool IsScalarOutput(ConditionField field) => field.Control is "CascadeTree" or "List" or "SelectPage";
 
     /// <summary>同一回显可被详情只读、字段显隐或原按钮引用。</summary>
     private static void RequireUnusedNames(IReadOnlyDictionary<string, object?> page, IEnumerable<ConditionField> lost,

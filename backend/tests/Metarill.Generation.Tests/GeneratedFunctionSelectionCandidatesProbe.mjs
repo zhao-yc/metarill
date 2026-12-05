@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { mountGenerated, plain } from './GeneratedOriginalVueHarness.mjs'
 
 const frontend = join(process.argv[2], 'frontend')
-const list = process.argv[3] === 'list'
+const [control, mode] = process.argv[3].split('-')
+const list = control === 'list'
 const field = list ? 'reviewCountryLabel' : 'reviewName'
 const source = await readFile(join(frontend, 'pages/yzp/summary_form-detail-102.vue'), 'utf8')
 const form = mountGenerated(source, {}, {}, { runtimeDirectory: join(frontend, 'common/yzp_runtime') })
@@ -33,7 +34,22 @@ async function selectReview(id, name) {
  await form.flush()
  assert.equal(form.state.entity[field], name)
 }
-try {
+// 发布同名输入后，候选和页面只读规则从当前详情读取它。
+async function verifyDirectInput() {
+ assert.ok(source.includes("v-model='entity." + field + "'"))
+ await form.flush()
+ form.state.entity[field] = '独立输入'
+ await form.flush()
+ form.state.openOriginalRemoteOptions('24')
+ for (const request of [listPages().at(-1), checkboxes().at(-1)])
+  assert.deepEqual(plain(request.options.data.formParameters), expected('独立输入'))
+ assert.equal(form.state.readOnlyCondition, false)
+ form.state.entity[field] = '锁定输入'
+ await form.flush()
+ assert.equal(form.state.readOnlyCondition, true)
+}
+
+async function verifySelection() {
  await form.flush()
  // 同页旧缓存里的名称不能让尚未选择的当前实例发请求。
  form.uni.setStorageSync(form.state.formParametersName, expected('旧名称'))
@@ -84,6 +100,11 @@ try {
  assert.equal(listPages().length, pageCount)
  assert.equal(checkboxes().length, checkboxCount)
  assert.equal(form.state.entity.customerId, candidate.id)
+}
+
+try {
+ if (mode === 'direct') await verifyDirectInput()
+ else await verifySelection()
 } finally {
  form.app.unmount()
 }
