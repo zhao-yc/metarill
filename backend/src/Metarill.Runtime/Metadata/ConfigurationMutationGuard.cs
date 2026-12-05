@@ -374,7 +374,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         }
         if (!deleting && !isVirtual)
         {
-            await ValidateInitializersAsync(validation, project, tableId, token);
+            await ValidateChangedColumnTypeAsync(validation, project, tableId, token);
             await ValidateJoinPlanChangeAsync(validation, project, token);
         }
         if (SqlRowStore.Text(original, "control_kind") is "CascadeTree" or "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase" &&
@@ -479,8 +479,8 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         }
     }
 
-    /// <summary>类型、时间控件、精度或文本宽度变化时，按同事务的归一后快照复核已有初始值。</summary>
-    private Task ValidateInitializersAsync(RecordMutationValidation validation, long project, long tableId, CancellationToken token)
+    /// <summary>按同事务归一后的字段类型复核已有级联引用、初始值和列容量。</summary>
+    private async Task ValidateChangedColumnTypeAsync(RecordMutationValidation validation, long project, long tableId, CancellationToken token)
     {
         var original = validation.OriginalScopeValues;
         var current = validation.ScopeValues;
@@ -491,7 +491,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var decimalShapeSubmitted = validation.SubmittedFields.Contains("precision") || validation.SubmittedFields.Contains("scale");
         var length = SqlRowStore.Text(current, "column_length");
         var lengthChanged = validation.SubmittedFields.Contains("column_length") && length != SqlRowStore.Text(original, "column_length");
-        if (!logicalSubmitted && !physicalSubmitted && !clockChanged && !decimalShapeSubmitted && !lengthChanged) return Task.CompletedTask;
+        if (!logicalSubmitted && !physicalSubmitted && !clockChanged && !decimalShapeSubmitted && !lengthChanged) return;
         if (!original.ContainsKey("logical_type") || !current.ContainsKey("logical_type") ||
             !original.ContainsKey("column_type") || !current.ContainsKey("column_type"))
             throw new InvalidOperationException("缺少同事务的字段类型快照，请重新生成平台服务。");
@@ -501,7 +501,7 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var physical = SqlRowStore.Text(current, "column_type");
         var sameType = !clockChanged && logical == SqlRowStore.Text(original, "logical_type") &&
             physical == SqlRowStore.Text(original, "column_type");
-        if (sameType && !(decimalShapeSubmitted && logical == "decimal") && !(lengthChanged && logical == "string")) return Task.CompletedTask;
+        if (sameType && !(decimalShapeSubmitted && logical == "decimal") && !(lengthChanged && logical == "string")) return;
         var resolved = MetadataColumnTypePolicy.Resolve(name, logical, physical, false, logicalSubmitted,
             physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree");
         var column = new ColumnMetadata { ColumnName = name, LogicalType = resolved, ColumnType = physical, ControlKind = kind, ColumnLength = length };
@@ -514,9 +514,11 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             var oldScale = ReadShape(original, "scale", column.Scale);
             column.Precision = ReadShape(current, "precision", column.Precision);
             column.Scale = ReadShape(current, "scale", column.Scale);
-            if (sameType && oldPrecision == column.Precision && oldScale == column.Scale) return Task.CompletedTask;
+            if (sameType && oldPrecision == column.Precision && oldScale == column.Scale) return;
         }
-        return ConfigurationPageInitialValueRules.RequireCompatibleAsync(store, project, tableId, validation.RecordId, column, token);
+        await ConfigurationCascadeRules.RequireCompatibleTargetTypeAsync(store, project, tableId, name,
+            SqlRowStore.Text(original, "logical_type"), resolved, token);
+        await ConfigurationPageInitialValueRules.RequireCompatibleAsync(store, project, tableId, validation.RecordId, column, token);
 
         static int ReadShape(IReadOnlyDictionary<string, object?> shape, string key, int fallback) =>
             Convert.ToInt32(shape[key] ?? fallback, CultureInfo.InvariantCulture);

@@ -41,8 +41,28 @@ internal static partial class ConfigurationCascadeRules
     }
 
     /// <summary>字典或字段失效前检查仍会存在的级联定义，整表删除排除自身控件。</summary>
-    internal static async Task RequireUnusedTargetAsync(SqlRowStore store, long project, long tableId, CancellationToken token,
-        string? columnName = null, long? deletedColumn = null)
+    internal static Task RequireUnusedTargetAsync(SqlRowStore store, long project, long tableId, CancellationToken token,
+        string? columnName = null, long? deletedColumn = null) =>
+        RequireUnusedTargetAsync(store, project, tableId, token, columnName, deletedColumn, (node, readsParent) =>
+            columnName is null or "id" || ReferencesKeyOrParent(node, readsParent, columnName) ||
+            ReferencesName(node, columnName) ||
+            ConfigurationSortRules.ReferencesField(StringValue(node, "orderBy") ?? "", columnName));
+
+    /// <summary>按字段在级联中的实际用途保护已经支持的类型，允许继续使用合法的标量显示与父键。</summary>
+    internal static Task RequireCompatibleTargetTypeAsync(SqlRowStore store, long project, long tableId,
+        string columnName, string previous, string current, CancellationToken token)
+    {
+        var losesKey = previous is ("string" or "int64") && current is not ("string" or "int64");
+        var losesName = IsDisplayType(previous) && !IsDisplayType(current);
+        if (!losesKey && !losesName) return Task.CompletedTask;
+        return RequireUnusedTargetAsync(store, project, tableId, token, columnName, null, (node, readsParent) =>
+            losesKey && ReferencesKeyOrParent(node, readsParent, columnName) || losesName && ReferencesName(node, columnName));
+
+        static bool IsDisplayType(string type) => type == "string" || MultiValueLabel.IsTyped(type);
+    }
+
+    private static async Task RequireUnusedTargetAsync(SqlRowStore store, long project, long tableId, CancellationToken token,
+        string? columnName, long? deletedColumn, Func<JsonObject, bool, bool> referencesField)
     {
         var tables = (await store.ReadForUpdateAsync("config_table",
             new Dictionary<string, object?> { ["yz_project_id"] = project }, token))
@@ -52,26 +72,29 @@ internal static partial class ConfigurationCascadeRules
         var subject = columnName is null ? $"级联目标表 {tableName}" : $"级联目标字段 {tableName}.{columnName}";
         await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree",
             (source, overlay) => Task.FromResult(activeTables.Contains(source.ConfigTableId) &&
-                ReferencesTarget(overlay ?? source.ControlDetail, source, tableName, columnName) ? subject : null), token,
+                ReferencesTarget(overlay ?? source.ControlDetail, source, tableName, referencesField) ? subject : null), token,
             deletedColumn: deletedColumn, deletedTable: columnName is null ? tableId : null, requireActivePageOwner: true);
     }
 
-    /// <summary>匹配目标及实际列。首层不读取父键，各级都使用物理主键作为稳定排序回退。</summary>
-    private static bool ReferencesTarget(string detail, ColumnMetadata source, string tableName, string? columnName)
+    /// <summary>按实际目标层匹配列的用途，跨表首层的父字段只作展示配置。</summary>
+    private static bool ReferencesTarget(string detail, ColumnMetadata source, string tableName,
+        Func<JsonObject, bool, bool> referencesField)
     {
         if (ReadTargetNodes(detail, source) is not { } parsed) return false;
         for (var index = 0; index < parsed.Nodes.Length; index++)
         {
             var node = parsed.Nodes[index];
-            if (StringValue(node, "table") != tableName) continue;
-            if (columnName is null or "id" || StringValue(node, "idField") == columnName ||
-                (StringValue(node, "nameField") is { } name && !string.IsNullOrWhiteSpace(name) ? name : "name") == columnName ||
-                (!parsed.CrossTable || index > 0) && StringValue(node, "parentField") == columnName ||
-                ConfigurationSortRules.ReferencesField(StringValue(node, "orderBy") ?? "", columnName))
+            if (StringValue(node, "table") == tableName && referencesField(node, !parsed.CrossTable || index > 0))
                 return true;
         }
         return false;
     }
+
+    private static bool ReferencesKeyOrParent(JsonObject node, bool readsParent, string field) =>
+        StringValue(node, "idField") == field || readsParent && StringValue(node, "parentField") == field;
+
+    private static bool ReferencesName(JsonObject node, string field) =>
+        (StringValue(node, "nameField") is { } name && !string.IsNullOrWhiteSpace(name) ? name : "name") == field;
 
     /// <summary>改名及删除保护解析同一套自树和跨表层定义，历史损坏配置仍由原入口报告。</summary>
     private static (JsonObject Definition, bool CrossTable, JsonObject[] Nodes)? ReadTargetNodes(string detail, ColumnMetadata source)

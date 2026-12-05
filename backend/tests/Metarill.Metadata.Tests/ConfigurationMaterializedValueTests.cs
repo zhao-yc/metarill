@@ -4584,6 +4584,105 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>已发布自树和跨表级联使用的目标字段不能改成无法读取的类型。</summary>
+    [Theory]
+    [InlineData(false, "parent_code", false)]
+    [InlineData(false, "label", true)]
+    [InlineData(false, "node_code", false)]
+    [InlineData(true, "parent_code", true)]
+    [InlineData(true, "label", false)]
+    [InlineData(true, "node_code", false)]
+    public async Task Changing_cascade_dictionary_field_preserves_its_supported_type(bool selfTree, string field, bool overlay)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        const string primaryLeaf = "department_id";
+        const string target = "country";
+        var leaf = f.Get("config_column", 20);
+        leaf["control_kind"] = "CascadeTree";
+        leaf["column_name"] = selfTree ? primaryLeaf : "country_id";
+        leaf["control_detail"] = overlay ? Definition("other_dictionary") : Definition(target);
+        if (overlay) f.Get("config_page_column", 40)["control_detail"] = Definition(target);
+        f.Get("config_column", 21)["column_name"] = "parent_selection";
+        f.Get("config_column", 21)["control_kind"] = "Text";
+        foreach (var (id, name, type) in new[] { (63L, "parent_code", "int64"), (64L, "label", "string"), (65L, "node_code", "int64") })
+        {
+            f.Add("config_column", Row(("id", id), ("config_table_id", 11L), ("yz_project_id", 1L), ("column_name", name),
+                ("logical_type", type), ("column_type", type == "string" ? "varchar" : "bigint"), ("control_kind", "Text"), ("is_db_not_null", 1)));
+            AddSelectionProjection(f, id + 20, 32, id);
+        }
+        if (field == "node_code") AddUniqueIndex(f);
+        var idToChange = field switch { "parent_code" => 63L, "label" => 64L, _ => 65L };
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416");
+        var invalidType = field == "label" ? "json" : "int";
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Change(invalidType));
+        Assert.Contains("级联目标字段 country." + field, error.Message);
+        Assert.Contains(overlay ? "页面 30 的字段覆盖" : "字段 " + leaf["column_name"], error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        if (field == "label")
+        {
+            // 整数也是受支持的单值显示类型，修改后可继续使用原字典。
+            await Change("int");
+            Assert.Equal("int32", f.Get("config_column", idToChange)["logical_type"]);
+        }
+        else if (field == "parent_code")
+        {
+            // 主键为整数时仍可使用原来已支持的物理文本父键。
+            await Change("varchar");
+            Assert.Equal("string", f.Get("config_column", idToChange)["logical_type"]);
+        }
+        else
+        {
+            f.Get("config_column", 20)["control_kind"] = "Text";
+            await Change(invalidType);
+            Assert.Equal("int32", f.Get("config_column", idToChange)["logical_type"]);
+        }
+
+        string Definition(string table)
+        {
+            var key = field == "node_code" ? "node_code" : "id";
+            var level = new { table, nameField = "label", idField = key, parentField = "parent_code" };
+            return selfTree
+                ? JsonSerializer.Serialize(new { sourceMode = "selfTree", selfTree = level })
+                : JsonSerializer.Serialize(new
+                {
+                    levels = new[] { new { table = "department", nameField = "name", idField = "id", parentField = "" }, level }
+                });
+        }
+
+        void AddUniqueIndex(Fixture fixture)
+        {
+            fixture.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
+                ("index_name", "uk_node_code"), ("is_unique", 1), ("is_enabled", 1)));
+            fixture.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 65L),
+                ("yz_project_id", 1L), ("sort_no", 10)));
+        }
+
+        Task<bool> Change(string physicalType) => f.Session.InTransactionAsync(async () =>
+        {
+            var actor = f.Authorization.RequireAdministrator();
+            var transaction = f.Session.CurrentTransaction!;
+            var original = new Dictionary<string, object?>(f.Get("config_column", idToChange));
+            original.TryAdd("is_virtual_column", 0);
+            original.TryAdd("is_join_column", 0);
+            var patch = Row(("column_type", physicalType));
+            var current = new Dictionary<string, object?>(original) { ["column_type"] = physicalType };
+            const RecordMutationOperation operation = RecordMutationOperation.Update;
+            await guard.BeforeMutationAsync(new(page.Id, "config_column", operation, actor, transaction));
+            await guard.BeforeWriteAsync(new(page.Id, "config_column", operation, idToChange,
+                actor, original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", idToChange, patch));
+            await f.Observer.BeforeCommitAsync(new(page.Id, "config_column", idToChange, actor.ProjectId, patch, false, transaction));
+            return true;
+        });
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]
