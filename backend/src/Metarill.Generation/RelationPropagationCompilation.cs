@@ -96,7 +96,7 @@ internal static class RelationPropagationCompilation
         {
             var path=cache.Source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
             if(path.Length==2&&(path[0]==level.Prefix||path[0]==level.Prefix+"_id")&&
-                level.Target.Columns.SingleOrDefault(column=>column.Source.ColumnName==path[1]) is{} value)
+                level.Target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,path[1],StringComparison.OrdinalIgnoreCase)) is{} value)
                 yield return(cache,value);
         }
     }

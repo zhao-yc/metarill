@@ -114,8 +114,10 @@ public sealed class CrossTablePackageTests
     [InlineData(true,false)]
     [InlineData(true,true)]
     [InlineData(true,true,true,0)]
+    [InlineData(false,false,false,1,true)]
+    [InlineData(true,true,true,0,true)]
     public async Task Redundant_cross_scalar_reloads_propagation_and_maintenance(bool global,bool shared,
-        bool globalSource=false,int targetStorage=1)
+        bool globalSource=false,int targetStorage=1,bool legacyTerminalCase=false)
     {
         const string prefix="cross_scalar_copy";
         const string projectNamespace="Example.CrossScalarCopy";
@@ -127,10 +129,11 @@ public sealed class CrossTablePackageTests
         if(globalSource)catalog.ConfigTables.Single(table=>table.Id=="2").Extra["scopeKind"]=JsonSerializer.SerializeToElement("global");
         new FrontendPackager().Validate(catalog);
 
+        var projectionPath=legacyTerminalCase?"country.RANK_NO":"country.rank_no";
         catalog.ConfigColumns.Add(new(){Id="9301",ConfigTableId="3",ColumnName="rank_no",LogicalType="int32"});
         catalog.ConfigColumns.Add(new(){Id="9302",ConfigTableId="2",ColumnName="country_rank_no",Name="国家排序",
             LogicalType="int32",Extra=new(){["isJoinColumn"]=JsonSerializer.SerializeToElement(1),
-                ["columnFullName"]=JsonSerializer.SerializeToElement("country.rank_no")}});
+                ["columnFullName"]=JsonSerializer.SerializeToElement(projectionPath)}});
         catalog.ConfigPageColumns.Add(new(){Id="2019302",ConfigPageId="201",ConfigColumnId="9302",IsShow=1,IsEdit=0});
         // 原配置修改与实际生成都要认出同一物理副本和唯一候选页。
         var sourceTable=catalog.ConfigTables.Single(table=>table.Id=="2");
@@ -155,6 +158,7 @@ public sealed class CrossTablePackageTests
             var target=await File.ReadAllTextAsync(Path.Combine(generatorFiles,"CrossScalarCopyCountryService.g.cs"));
             Assert.Contains("relationPatch.ContainsKey(\"country_rank_no\")",source);
             Assert.Contains("AfterMutationAsync",target);
+            Assert.Equal(projectionPath,projection.Extra["columnFullName"].GetString());
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }

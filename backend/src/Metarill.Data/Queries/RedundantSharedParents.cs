@@ -208,7 +208,9 @@ public static class RedundantSharedParents
         var chosen=uses.OrderBy(use=>use.Branch.Control.Id==use.Branch.Ids[use.Index].Id?0:1)
             .ThenBy(use=>use.Branch.Control.Id,StringComparer.Ordinal).First();
         var target=catalog.ConfigTables.Single(table=>table.Id==chosen.Level.TableId);
-        var value=catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&column.ColumnName==field);
+        // 原联接末段采用物理列匹配，实际层角色和生成字段名仍来自目录。
+        var value=catalog.ConfigColumns.Single(column=>column.ConfigTableId==target.Id&&
+            string.Equals(column.ColumnName,field,StringComparison.OrdinalIgnoreCase));
         var definition=CacheDefinition(catalog,source,chosen.Branch,chosen.Index,value.Id,cache.Id) with{CrossTableScalarProjection=true};
         DerivedCrossTableCaches.Validate(catalog,[definition],[]);
         var pages=branches.SelectMany(branch=>branch.Levels).Select(level=>level.PageId).Distinct(StringComparer.Ordinal).ToArray();
