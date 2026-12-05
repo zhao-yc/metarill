@@ -65,7 +65,8 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
         bool IsObjectPath(string field) => paths.Any(path => path.Field == field && !path.ArrayLength);
         bool IsExactField(string field) => field.Contains('.') ||
             !displays.Contains(field) && columns[field].Type is ("long" or "long?" or "decimal?");
-        var numbers = rule.Fields.Any(IsExactField);
+        // 即使页面只读取普通数值或没有字段依赖，高精度阈值也不能先转为 JavaScript Number。
+        var numbers = rule.RequiresExactNumericLiterals || rule.Fields.Any(IsExactField);
         var typedRuntime=temporals.Length>0?"yzp.readOnlyValues":"yzp.readOnlyNumbers";
         var javascript = numbers||temporals.Length>0 ? rule.ToJavaScript(BindField, field =>
         {

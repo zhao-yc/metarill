@@ -15,6 +15,17 @@ public sealed partial class ReadOnlyConditionRule
     private readonly Node root;
     private ReadOnlyConditionRule(Node root,IEnumerable<string> fields){this.root=root;Fields=Array.AsReadOnly(fields.Distinct(StringComparer.Ordinal).ToArray());}
     public IReadOnlyList<string> Fields {get;}
+
+    /// <summary>生成页面时检查数值字面量是否需要精确表示。服务端求值直接使用原十进制值。</summary>
+    public bool RequiresExactNumericLiterals => ContainsExactNumber(root);
+
+    private static bool ContainsExactNumber(Node node) => node switch
+    {
+        Literal literal => literal.RequiresExactNumber,
+        Not not => ContainsExactNumber(not.Value),
+        Binary binary => ContainsExactNumber(binary.Left) || ContainsExactNumber(binary.Right),
+        _ => false
+    };
     /// <summary>完整消费语法并收集固定字段；即使布尔分支将短路，也不能藏入脚本或反射属性。</summary>
     public static ReadOnlyConditionRule Compile(string? source)
     {
@@ -100,7 +111,7 @@ public sealed partial class ReadOnlyConditionRule
         bool ReturnsExact(Node node, bool keepLiteral = false) => node switch
         {
             Field field => bindExactField(field.Name) is not null,
-            Literal { NumberText: not null } => keepLiteral,
+            Literal { NumberText: not null } literal => keepLiteral || literal.RequiresExactNumber,
             Binary { Operation: "&&" or "||" } logical =>
                 ReturnsExact(logical.Left, keepLiteral) || ReturnsExact(logical.Right, keepLiteral),
             _ => false
@@ -110,9 +121,10 @@ public sealed partial class ReadOnlyConditionRule
         {
             switch (node)
             {
-                case Literal { NumberText: { } number }:
+                case Literal { NumberText: { } number } literal:
                     var token = JavaScriptNumber(number);
-                    return keepLiteral ? $"{numberRuntime}.from({JsonSerializer.Serialize(token)})" : token;
+                    return keepLiteral || literal.RequiresExactNumber
+                        ? $"{numberRuntime}.from({JsonSerializer.Serialize(token)})" : token;
                 case Literal literal:
                     return JsonSerializer.Serialize(literal.Value);
                 case Field field:
@@ -149,7 +161,17 @@ public sealed partial class ReadOnlyConditionRule
         var fraction=dot<0?"":"."+(dot+1==text.Length?"0":text[(dot+1)..]);return (negative?"-":"")+integer+fraction;
     }
     private abstract record Node{internal abstract object? Evaluate(IReadOnlyDictionary<string,object?> row);}
-    private sealed record Literal(object? Value,string? NumberText=null):Node{internal override object? Evaluate(IReadOnlyDictionary<string,object?> row)=>Value;}
+    private sealed record Literal(object? Value,string? NumberText=null):Node
+    {
+        /// <summary>超过 Number 精度或范围的词元通过字符串传给精确比较器。</summary>
+        internal bool RequiresExactNumber =>
+            NumberText is { } text && Value is JavaDecimalNumber exact &&
+            (!ExactNumericValue.TryDouble(JavaScriptNumber(text), out var parsed) ||
+                !JavaDecimalNumber.Try(ExactNumericValue.FormatDouble(parsed), out var roundTrip) ||
+                exact.CompareTo(roundTrip) != 0);
+
+        internal override object? Evaluate(IReadOnlyDictionary<string,object?> row)=>Value;
+    }
     private sealed record TimeOperand(string Text,bool Clock,long Nanoseconds);
     private sealed record CalendarOperand(string Text,DateTime Value,bool DateOnly);
     private sealed record Field(string Name):Node

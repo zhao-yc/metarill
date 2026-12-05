@@ -333,6 +333,48 @@ public sealed class GeneratedReadOnlyConditionTests
         }
     }
 
+    /// <summary>原详情与服务端使用同一高精度常量，即使规则没有长整型或十进制字段。</summary>
+    [Theory]
+    [InlineData("floatValue < 0.10000000000000001", """{"floatValue":0.1}""", true)]
+    [InlineData("floatValue >= 0.10000000000000001", """{"floatValue":0.1}""", false)]
+    [InlineData("smallCount === 1.00000000000000001", """{"smallCount":1}""", false)]
+    [InlineData("9007199254740992 !== 9007199254740993", """{"name":"常量比较"}""", true)]
+    [InlineData("(smallCount || 9007199254740993) > 9007199254740992", """{"smallCount":0}""", true)]
+    [InlineData("(smallCount || 9007199254740993) > 9007199254740992", """{"smallCount":null}""", true)]
+    [InlineData("(smallCount || 9007199254740993) > 9007199254740992", """{"smallCount":1}""", false)]
+    public async Task Precise_literals_in_native_number_rules_match_the_server(string expression, string recordJson, bool expected)
+    {
+        var catalog = Catalog();
+        foreach (var (id, name, type) in new[] { ("18", "float_value", "double"), ("19", "small_count", "int32") })
+        {
+            catalog.ConfigColumns.Add(new() { Id = id, ConfigTableId = "1", ColumnName = name, LogicalType = type });
+            catalog.ConfigPageColumns.Add(new() { Id = "1" + id, ConfigPageId = "101", ConfigColumnId = id, IsEdit = 1 });
+        }
+        catalog.ConfigPages.Single().Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement(expression);
+        using var record = JsonDocument.Parse(recordJson);
+        var stored = record.RootElement.EnumerateObject().ToDictionary(item => item.Name, item => item.Name switch
+        {
+            "floatValue" => (object?)item.Value.GetDouble(),
+            "smallCount" => item.Value.ValueKind == JsonValueKind.Null ? null : item.Value.GetInt32(),
+            _ => item.Value.GetString()
+        });
+        Assert.Equal(expected, Metarill.Core.Metadata.ReadOnlyConditionRule.Compile(expression).IsReadOnly(stored));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-readonly-precise-literals");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, output, "Example.ReadonlyPreciseLiterals");
+            await File.WriteAllTextAsync(Path.Combine(output, "numeric-rule-probe.json"),
+                JsonSerializer.Serialize(new { recordJson, expected }));
+            await Probe(output, "numeric-value");
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+    }
+
     /// <summary>原布尔控件回显 0／1，详情只读规则仍按其声明的布尔类型求值。</summary>
     [Theory]
     [InlineData("CheckBox")]
