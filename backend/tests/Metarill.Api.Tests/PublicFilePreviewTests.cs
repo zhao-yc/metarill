@@ -18,6 +18,44 @@ public sealed class PublicFilePreviewTests
     private static readonly DateTimeOffset Modified = new(2026, 10, 1, 8, 0, 0, TimeSpan.Zero);
     private const string Url = "/api/admin/sys/file-library/public-content/17?projectId=19";
 
+    /// <summary>公开读取无法证明文件可见时，沿原入口返回空正文 404。</summary>
+    [Fact]
+    public async Task Public_file_lookup_denial_returns_empty_not_found()
+    {
+        await using var app = CreateApplication(new PublicObject("text/plain",
+            new UnauthorizedAccessException("仅用于确认拒绝原因没有出现在公开响应")));
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+        {
+            using var request = new HttpRequestMessage(method, Url);
+            request.Headers.Range = new RangeHeaderValue(1, 3);
+            using var response = await client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Null(response.Content.Headers.ContentDisposition);
+            Assert.Null(response.Content.Headers.ContentRange);
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+        }
+    }
+
+    /// <summary>无效的数字路径也沿原公开入口返回空正文 404，不发起文件查询。</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Public_file_with_nonpositive_id_returns_empty_not_found(int id)
+    {
+        await using var app = CreateApplication(new PublicObject("text/plain"));
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        using var response = await client.GetAsync($"/api/admin/sys/file-library/public-content/{id}?projectId=19");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+    }
+
     /// <summary>原内容流的缺失和存储故障以空响应回传，不把内部错误当成文件正文。</summary>
     [Theory]
     [InlineData(true, HttpStatusCode.NotFound)]
@@ -176,7 +214,7 @@ public sealed class PublicFilePreviewTests
     }
 
     /// <summary>仅替代存储读取，公开动作仍须把实际文件和项目交给解析器。</summary>
-    private sealed class PublicObject(string contentType, FileObjectReadException? readError = null, byte[]? content = null) : IFileLibraryResolver
+    private sealed class PublicObject(string contentType, Exception? readError = null, byte[]? content = null) : IFileLibraryResolver
     {
         public Stream? LastOpenedStream { get; private set; }
 

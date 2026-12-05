@@ -69,6 +69,7 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
     public Task<IActionResult> PublicContent(long id,CancellationToken token)=>Content(id,true,token);
     private async Task<IActionResult> Content(long id,bool isPublic,CancellationToken token)
     {
+        if (isPublic && id <= 0) return EmptyContentError(StatusCodes.Status404NotFound);
         FileContentHandle handle;
         try
         {
@@ -79,6 +80,11 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
         catch (FileObjectReadException error)
         {
             return EmptyContentError(error.IsMissing ? StatusCodes.Status404NotFound : StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (UnauthorizedAccessException) when (isPublic)
+        {
+            // 公开路径对缺失和不可公开的记录使用同一回应，避免从状态码探测私有文件。
+            return EmptyContentError(StatusCodes.Status404NotFound);
         }
         if (IsInvalidRange(Request.Headers.Range.ToString(), handle.Length))
         {
