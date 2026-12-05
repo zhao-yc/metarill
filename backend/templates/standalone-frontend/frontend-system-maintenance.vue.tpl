@@ -150,7 +150,8 @@
 		border-radius: $uni-border-radius;
 		min-height: 360px;
 		box-sizing: border-box;
-		overflow: hidden;
+		/* 配置表下拉使用绝对定位，允许弹层越过卡片底部。 */
+		overflow: visible;
 	}
 
 	.maintenance-summary {
