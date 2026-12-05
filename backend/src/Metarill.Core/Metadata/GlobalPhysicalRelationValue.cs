@@ -7,7 +7,11 @@ namespace Metarill.Core.Metadata;
 public static class GlobalPhysicalRelationValue
 {
     /// <summary>只认可所属目标表的非凭据物理标量；数组、文件、虚拟值及已有联接缓存均拒绝。</summary>
-    public static bool IsScalar(MetadataStoragePlan storage,TableMetadata target,ColumnMetadata column)=>column.ConfigTableId==target.Id&&storage.IsPhysical(column)&&column.IsVirtualColumn==0&&!(column.Extra.TryGetValue("isJoinColumn",out var cached)&&(cached.ValueKind==JsonValueKind.True||cached.ToString()=="1"))&&!ExactDataManageValues.IsSensitiveField(column.ColumnName)&&column.ControlKind is not("FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList" or "CascadeTree")&&column.LogicalType is not("json" or "binary");
+    public static bool IsScalar(MetadataStoragePlan storage,TableMetadata target,ColumnMetadata column)=>column.ConfigTableId==target.Id&&storage.IsPhysical(column)&&column.IsVirtualColumn==0&&!(column.Extra.TryGetValue("isJoinColumn",out var cached)&&(cached.ValueKind==JsonValueKind.True||cached.ToString()=="1"))&&!ExactDataManageValues.IsSensitiveField(column.ColumnName)&&SupportsScalarControl(column.ControlKind)&&column.LogicalType is not("json" or "binary");
+    /// <summary>字段配置与实际生成共用关系标量的控件限制。</summary>
+    public static bool SupportsScalarControl(string kind) =>
+        kind is not ("FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList" or "CascadeTree");
+
     /// <summary>固定筛选可读取已发布的物理名称副本，账号和父参数仍由各自的真实归属列绑定。</summary>
     public static IReadOnlySet<string> StoredPageConditionFields(MetadataCatalog catalog,TableMetadata target,PageMetadata page)
     {

@@ -374,16 +374,25 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         }
         if (!deleting && !isVirtual)
         {
+            string? nodeRequirement = null;
             if (validation.SubmittedFields.Contains("is_db_not_null"))
             {
-                // 只有当前仍可生成的节点键才受保护，普通显示字段可继续允许空值。
                 if (!original.TryGetValue("is_db_not_null", out var previousNullability) ||
                     !current.TryGetValue("is_db_not_null", out var newNullability))
                     throw new InvalidOperationException("缺少同事务的字段非空快照，请重新生成平台服务。");
                 if (MetadataWorkbenchRules.StoredFlag(previousNullability) == 1 &&
                     MetadataWorkbenchRules.StoredFlag(newNullability) != 1)
-                    await ConfigurationCascadeRules.RequireNonNullableNodeKeyAsync(store, project, tableId, name, token);
+                    nodeRequirement = "非空约束";
             }
+            if (validation.SubmittedFields.Contains("control_kind"))
+            {
+                var kind = SqlRowStore.Text(current, "control_kind");
+                if (kind != SqlRowStore.Text(original, "control_kind") && !GlobalPhysicalRelationValue.SupportsScalarControl(kind))
+                    nodeRequirement ??= "标量控件";
+            }
+            // 同次保存可同时改变非空与控件，只检查一次原本可生成的在用节点键。
+            if (nodeRequirement is not null)
+                await ConfigurationCascadeRules.RequireUsableNodeFieldAsync(store, project, tableId, name, nodeRequirement, token);
             await ValidateChangedColumnTypeAsync(validation, project, tableId, token);
             await ValidateJoinPlanChangeAsync(validation, project, token);
         }

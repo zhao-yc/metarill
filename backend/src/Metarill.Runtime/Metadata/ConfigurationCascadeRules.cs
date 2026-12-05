@@ -68,15 +68,15 @@ internal static partial class ConfigurationCascadeRules
             key => HasProvenNodeKey(previous, target, key) && !HasProvenNodeKey(updated, target, key), token);
 
     /// <summary>字段保存时保护原来可解析的业务节点键，仍在配置中的字段可继续编辑。</summary>
-    internal static async Task RequireNonNullableNodeKeyAsync(SqlRowStore store, long project, long tableId,
-        string field, CancellationToken token)
+    internal static async Task RequireUsableNodeFieldAsync(SqlRowStore store, long project, long tableId,
+        string field, string requirement, CancellationToken token)
     {
         if (field == "id") return;
         var catalog = await ReadConditionCatalogAsync(store, project, token);
         var id = tableId.ToString(CultureInfo.InvariantCulture);
         var target = catalog.ConfigTables.SingleOrDefault(table => table.Id == id);
         if (target is null || !HasProvenNodeKey(catalog, target, field)) return;
-        await RequireRetainedNodeKeyAsync(store, project, target, "非空约束", key => key == field, token);
+        await RequireRetainedNodeKeyAsync(store, project, target, requirement, key => key == field, token);
     }
 
     /// <summary>表级级联和启用的页面覆盖共用节点引用检查。</summary>
