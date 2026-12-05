@@ -257,14 +257,52 @@ public static class CrossTableStorageColumns
     }
 
     /// <summary>页面可配置显示和候选顺序，实际节点与父字段仍使用表级固定定义。</summary>
-    public static bool KeepsDefinition(string tableDetail, string? pageDetail)
+    public static bool KeepsDefinition(string tableDetail, string? pageDetail) =>
+        KeepsDefinition(tableDetail, pageDetail, allowPageRoleAliases: false);
+
+    /// <summary>冗余实体可单独证明页面角色改名，其他用途仍按表级角色比较。</summary>
+    public static bool KeepsDefinition(string tableDetail, string? pageDetail, bool allowPageRoleAliases)
     {
         if (string.IsNullOrWhiteSpace(pageDetail))
             return true;
+        if (allowPageRoleAliases)
+            return PageRoleStorageKeys(tableDetail, pageDetail) is not null;
         if (JsonNode.Parse(tableDetail) is not JsonObject baseline ||
             JsonNode.Parse(pageDetail) is not JsonObject effective)
             return false;
+        return KeepsDefinition(baseline, effective);
+    }
 
+    /// <summary>只有同一物理路径可把页面角色映射到表级角色，节点、父字段与缓存槽都须一致。</summary>
+    public static IReadOnlyDictionary<string, string>? PageRoleStorageKeys(string tableDetail, string pageDetail)
+    {
+        if (JsonNode.Parse(tableDetail) is not JsonObject baseline ||
+            JsonNode.Parse(pageDetail) is not JsonObject effective ||
+            CascadeSourceMode.Read(baseline) != "crossTable" || CascadeSourceMode.Read(effective) != "crossTable" ||
+            baseline["levels"] is not JsonArray storedLevels || effective["levels"] is not JsonArray pageLevels ||
+            storedLevels.Count != pageLevels.Count || storedLevels.Count < 2)
+            return null;
+        ApplyLegacyLevelDefaults(baseline);
+        ApplyLegacyLevelDefaults(effective);
+        var mapping = new Dictionary<string, string>(StringComparer.Ordinal);
+        var storage = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < storedLevels.Count; index++)
+        {
+            if (storedLevels[index] is not JsonObject stored || pageLevels[index] is not JsonObject page ||
+                stored["key"] is not JsonValue storedRole || !storedRole.TryGetValue<string>(out var storedKey) ||
+                page["key"] is not JsonValue pageRole || !pageRole.TryGetValue<string>(out var pageKey) ||
+                string.IsNullOrWhiteSpace(storedKey) || string.IsNullOrWhiteSpace(pageKey) ||
+                !storage.Add(storedKey) || !mapping.TryAdd(pageKey, storedKey))
+                return null;
+            stored.Remove("key");
+            page.Remove("key");
+        }
+        return KeepsDefinition(baseline, effective) ? mapping : null;
+    }
+
+    /// <summary>从解析副本清除约定的展示属性，再比较全部剩余定义。</summary>
+    private static bool KeepsDefinition(JsonObject baseline, JsonObject effective)
+    {
         if (effective["displayJoiner"] is { } joiner && joiner.GetValueKind() != JsonValueKind.String)
             return false;
         baseline.Remove("displayJoiner");

@@ -15,7 +15,9 @@ internal static class CrossTableFrontendProof
 
     /// <summary>页面显示和排序沿原配置，节点、父字段及存储槽与传播定义一致。</summary>
     internal static bool KeepsStorageDefinition(GenerationModel model, PageModel page, ColumnModel source) =>
-        CrossTableStorageColumns.KeepsDefinition(source.Source.ControlDetail, PageOverride(model, page, source));
+        CrossTableStorageColumns.KeepsDefinition(source.Source.ControlDetail, PageOverride(model, page, source),
+            allowPageRoleAliases: model.Tables.Single(table => table.Source.Id == page.Source.ConfigTableId)
+                .Source is { IsRongyu: 1, IsFunctionTable: 0 });
 
     /// <summary>原详情与筛选使用原 Java 的有效模式、缺省层位、标题及分隔符，只改生成时的副本。</summary>
     internal static JsonElement ComponentDefinition(JsonElement definition)

@@ -53,7 +53,7 @@ internal static class RelationPropagationCompilation
                 {
                     if(level.Id.Source.ControlKind=="List")crossLists.Add(level.Id.Source.Id);
                     var recursive=FixedPageConditionCompilation.HasLogicalFields(level.Read.Page);
-                    var nameBinding=new RelationPropagationBinding(table,level.Id,level.Read.Target,level.Read.Name,level.Name,false,plan.Read.Source.Source.Id,level.Read.Key,level.Read.Target.IsGlobal?level.Read.Page.Source.Id:null)
+                    var nameBinding=new RelationPropagationBinding(table,level.Id,level.Read.Target,level.Read.Name,level.Name,false,plan.Read.Source.Source.Id,level.Read.StorageRoleKey,level.Read.Target.IsGlobal?level.Read.Page.Source.Id:null)
                     {
                         CrossTableGlobalPages=globalPages,
                         TargetKey=level.Read.AlternateKey?.Source.ColumnName,
@@ -167,7 +167,7 @@ internal static class RelationPropagationCompilation
     /// <summary>派生级联或共享控制列携带完整全局页映射，供独立维护编译验证同一层链。</summary>
     internal static IReadOnlyDictionary<string,string>? GlobalPages(CrossTableWriteModel plan)
     {
-        var levels=plan.Read.Levels.Where(level=>level.Target.IsGlobal).ToArray();return levels.Length==0?null:levels.ToDictionary(level=>level.Key,level=>level.Page.Source.Id,StringComparer.Ordinal);
+        var levels=plan.Read.Levels.Where(level=>level.Target.IsGlobal).ToArray();return levels.Length==0?null:levels.ToDictionary(level=>level.StorageRoleKey,level=>level.Page.Source.Id,StringComparer.Ordinal);
     }
     /// <summary>保留名称传播实际使用的级联候选页，未使用的页面不进入维护目录。</summary>
     internal static IReadOnlySet<string> PublishedCascadePages(GenerationModel model,IEnumerable<RelationCacheDefinition> definitions,

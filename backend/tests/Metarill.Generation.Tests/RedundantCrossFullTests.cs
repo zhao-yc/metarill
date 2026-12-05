@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Security;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -28,6 +30,116 @@ public sealed class RedundantCrossFullTests
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
+    /// <summary>原页面可使用各自的级联层标识，实体字段、共享槽和传播仍按表级角色编译。</summary>
+    [Theory]
+    [InlineData("independent")]
+    [InlineData("repeat3")]
+    [InlineData("shared")]
+    public async Task Page_role_aliases_publish_with_the_same_storage_and_maintenance(string kind)
+    {
+        const string app = "Example.CrossRoleAliases";
+        var catalog = kind == "shared"
+            ? SharedCrossTableGenerationTests.Catalog("rr_full", "string", "int64")
+            : Catalog(kind, false);
+        var original = catalog.ConfigPages.Single(page => page.Id == "201");
+        var alternate = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(original))!;
+        alternate.Id = "290";
+        catalog.ConfigPages.Add(alternate);
+        var control = catalog.ConfigColumns.Single(column => column.Id == "25");
+        var overlay = JsonNode.Parse(control.ControlDetail)!.AsObject();
+        var levels = overlay["levels"]!.AsArray();
+        var aliases = levels.Select((level, index) => "页面层" + (index + 1)).ToArray();
+        for (var index = 0; index < levels.Count; index++)
+            levels[index]!["key"] = aliases[index];
+        foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == "201").ToArray())
+        {
+            // 来源兼任字典时，原字典页仍是唯一开放实际名称和父键的候选页。
+            if (kind == "repeat3" && field.ConfigColumnId != control.Id) continue;
+            var cloned = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+            cloned.Id = "290_" + field.Id;
+            cloned.ConfigPageId = alternate.Id;
+            if (field.ConfigColumnId == control.Id)
+                cloned.Extra["controlDetail"] = JsonSerializer.SerializeToElement(overlay.ToJsonString());
+            catalog.ConfigPageColumns.Add(cloned);
+        }
+        if (kind != "repeat3")
+        {
+            alternate.IsImport = alternate.IsExport = 1;
+            alternate.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
+            control.Name = "级联路径";
+        }
+        var before = JsonSerializer.Serialize(catalog);
+        var model = GenerationModel.Create(catalog, app);
+        var source = model.Tables.Single(item => item.Source.Id == "2");
+        var basePage = source.Pages.Single(page => page.Source.Id == "201");
+        var aliasPage = source.Pages.Single(page => page.Source.Id == "290");
+        var basePath = CrossTableWriteCompilation.ForService(model, source, basePage).Single(plan => plan.Read.Source.Source.Id == "25");
+        var aliasPath = CrossTableWriteCompilation.ForService(model, source, aliasPage).Single(plan => plan.Read.Source.Source.Id == "25");
+        Assert.Equal(aliases, aliasPath.Read.Levels.Select(level => level.Key));
+        Assert.Equal(basePath.Levels.Select(level => level.Id.Source.Id), aliasPath.Levels.Select(level => level.Id.Source.Id));
+
+        new FrontendPackager().Validate(catalog);
+        var bindings = RelationPropagationCompilation.Bindings(model).Where(binding => binding.Source.Source.Id == "2").ToArray();
+        Assert.Equal(kind == "shared" ? 4 : 3, bindings.Length);
+        Assert.All(basePath.Levels, level => Assert.Equal(level.Read.Key,
+            bindings.Single(binding => binding.Cache.Source.Id == level.Name.Source.Id).CrossTableLevelKey));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-cross-role-aliases");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), app);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            Assert.NotNull(assembly.GetType(app + ".Generated.GeneratedRelationMaintenance", true)!.GetProperty("Catalog")!.GetValue(null));
+            if (kind != "repeat3")
+            {
+                var actor = new RuntimeActor(901, "级联角色测试", false, catalog.YzProjectId, "5");
+                using var runtime = new SharedExcelReadTransport(assembly, app, source.Name,
+                    pageId: "290", actor: actor, authorization: new RoleAliasAuthorization(actor));
+                runtime.Add("RrFullCountry", new Dictionary<string, object?> { ["Id"] = 11L, ["Name"] = "国家甲",
+                    ["YzProjectId"] = catalog.YzProjectId, ["Status"] = 1 });
+                var option = Assert.Single(await runtime.CrossOptions("25", new CascadeTreeOptionsRequest { LevelKey = aliases[0] }));
+                Assert.Equal(("11", "国家甲"), (option.Value, option.Name));
+                await Assert.ThrowsAsync<ArgumentException>(() => runtime.CrossOptions("25",
+                    new CascadeTreeOptionsRequest { LevelKey = basePath.Read.Levels[0].Key }));
+                var parsed = await runtime.Parse(new() { ["级联路径"] = "国家甲//" });
+                Assert.Equal("11", parsed["countryId"].ToString());
+                runtime.Add(source.Name, new Dictionary<string, object?> { ["Id"] = 101L, ["YzProjectId"] = catalog.YzProjectId,
+                    ["CountryId"] = 11L, ["CountryName"] = "国家甲" });
+                var exported = await runtime.Export();
+                var pathIndex = Array.IndexOf(exported.Headers.ToArray(), "级联路径");
+                Assert.InRange(pathIndex, 0, exported.Headers.Count - 1);
+                Assert.Equal("国家甲//", Assert.Single(exported.Rows)[pathIndex]);
+            }
+            if (kind == "shared")
+            {
+                var root = NonRedundantApplicationFixture.Root();
+                var output = Path.Combine(directory, "full");
+                var package = new ApplicationPackager().Create(catalog, output, app, root);
+                Assert.True(package.FrontendIncluded);
+                const string relativeComponent = "components/yzp-cascade-tree/yzp-cascade-tree.vue";
+                Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(root, "frontend/metarill_uni_admin", relativeComponent)),
+                    await File.ReadAllBytesAsync(Path.Combine(output, "frontend", relativeComponent)));
+                var detail = await File.ReadAllTextAsync(Path.Combine(output, "frontend/pages/yzp/rr_full_source-detail-290.vue"));
+                Assert.All(aliases, alias => Assert.True(detail.Contains(alias, StringComparison.Ordinal) ||
+                    detail.Contains(JsonSerializer.Serialize(alias)[1..^1], StringComparison.Ordinal)));
+            }
+            Assert.Equal(before, JsonSerializer.Serialize(catalog));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>验证固定来源与真实字典页权限，不把层标识当作可选的授权对象。</summary>
+    private sealed class RoleAliasAuthorization(RuntimeActor actor) : IRuntimeAuthorization
+    {
+        public RuntimeActor RequireActor() => actor;
+        public void RequirePagePermission(string pageId, string operation)
+        {
+            if (pageId == "290") Assert.Contains(operation, new[] { "list", "import", "export" });
+            else { Assert.Equal("list", operation); Assert.Contains(pageId, new[] { "301", "401", "501", "801" }); }
+        }
+    }
+
     /// <summary>坏定义与未证明用途在任何stage创建前整体拒绝，隐藏字段也不能绕过。</summary>
     [Theory][InlineData("unpublished")][InlineData("foreignRealm")][InlineData("global")][InlineData("invalidR0")][InlineData("badParent")][InlineData("pageOverride")][InlineData("idAlias")][InlineData("nameAlias")][InlineData("emptyPrefix")][InlineData("legacyImport")][InlineData("auxiliaryExport")][InlineData("legacyExport")][InlineData("hiddenBad")][InlineData("virtual")][InlineData("hiddenVirtual")][InlineData("hiddenVirtualR0")][InlineData("badCompanion")][InlineData("sourceParent")]
     public async Task Unproven_use_rejects_full_atomically(string kind)
@@ -53,7 +165,7 @@ public sealed class RedundantCrossFullTests
         if(kind is "virtual" or "hiddenVirtual" or "hiddenVirtualR0")control.IsVirtualColumn=1;if(kind is "hiddenVirtual" or "hiddenVirtualR0")c.ConfigPageColumns.RemoveAll(x=>x.ConfigColumnId=="25");if(kind=="hiddenVirtualR0")c.ConfigTables.Single(x=>x.Id=="2").IsRongyu=0;
         if(kind=="badCompanion"){var other=c.ConfigColumns.Single(x=>x.Id=="80");var second=JsonNode.Parse(other.ControlDetail)!;second["levels"]![1]!["whereSql"]="status=1";other.ControlDetail=second.ToJsonString();c.ConfigPageColumns.RemoveAll(x=>x.ConfigColumnId=="80");}
         if(kind=="sourceParent")c.ConfigPages.Single(x=>x.Id=="201").WhereSql+=" AND id=@parent_id";
-        control.ControlDetail=json.ToJsonString();if(kind=="pageOverride"){json["levels"]![0]!["key"]="changed-root";c.ConfigPageColumns.Single(x=>x.ConfigColumnId=="25").Extra["controlDetail"]=JsonSerializer.SerializeToElement(json.ToJsonString());}
+        control.ControlDetail=json.ToJsonString();if(kind=="pageOverride"){json["levels"]![0]!["columnPrefix"]="changed_country";c.ConfigPageColumns.Single(x=>x.ConfigColumnId=="25").Extra["controlDetail"]=JsonSerializer.SerializeToElement(json.ToJsonString());}
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-redundant-full-reject");var output=Path.Combine(boundary,Guid.NewGuid().ToString("N"));try{Assert.ThrowsAny<Exception>(()=>new ApplicationPackager().Create(c,output,"Example.RedundantFullReject",NonRedundantApplicationFixture.Root()));Assert.False(Directory.Exists(output));if(Directory.Exists(boundary))Assert.Empty(Directory.EnumerateDirectories(boundary,Path.GetFileName(output)+".staging-*"));}finally{if(Directory.Exists(output))await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
     /// <summary>只组合现有真实目录，页面／控制器／菜单明确归属包内项目，不改原组件的属性或交互。</summary>

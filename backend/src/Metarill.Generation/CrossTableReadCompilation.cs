@@ -6,6 +6,8 @@ namespace Metarill.Generation;
 
 internal sealed record CrossTableLevelModel(string Key,string Prefix,TableModel Target,PageModel Page,ColumnModel Name,ColumnModel? Parent,IReadOnlyList<(ColumnModel Column,bool Descending)> Order,bool DerivedName=false,IReadOnlyList<string>? NameDependencies=null,bool DerivedOrder=false,ColumnModel? AlternateKey=null)
 {
+    /// <summary>名称传播与维护只引用表级角色，原候选端点和路径响应使用页面角色。</summary>
+    internal string StorageRoleKey { get; init; } = Key;
     internal string KeyProperty => AlternateKey?.Property ?? "Id";
     internal string KeyColumn => AlternateKey?.Source.ColumnName ?? "id";
     internal bool TextKey => AlternateKey?.Type=="string?";
@@ -40,6 +42,8 @@ internal static class CrossTableReadCompilation
             if(table.Source.IsRongyu is not(0 or 1)||source.Type is not("string?" or "long?")||!source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)||source.IsSystem||GenerationModel.Enabled(source.Source.Extra,"isJoinColumn"))return Gap("来源须为普通实体表的物理_id字段。");
             if(Extra(root))return Gap("额外范围或目标页映射不能忽略。");
             if(!root.TryGetProperty("levels",out var entries)||entries.ValueKind!=JsonValueKind.Array||entries.GetArrayLength()<2)return Gap("至少需要2个固定层级。");
+            var storageRoles = table.Source is { IsRongyu: 1, IsFunctionTable: 0 } && !string.IsNullOrWhiteSpace(overlay)
+                ? CrossTableStorageColumns.PageRoleStorageKeys(source.Source.ControlDetail, overlay) : null;
             var result=new List<CrossTableLevelModel>();var keys=new HashSet<string>(StringComparer.Ordinal);var prefixes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var entry in entries.EnumerateArray())
             {
@@ -92,7 +96,10 @@ internal static class CrossTableReadCompilation
                     ? Metarill.Data.Queries.NonRedundantReads.CompileSourceDependencies(model.Catalog,
                         target.Source.Id,name.Source.ColumnName,pages[0].Source.Id)
                     : null;
-                result.Add(new(key, prefix, target, pages[0], name, parent, order, derived, nameDependencies, joinedOrder.Length > 0,keyColumn));
+                result.Add(new(key, prefix, target, pages[0], name, parent, order, derived, nameDependencies, joinedOrder.Length > 0,keyColumn)
+                {
+                    StorageRoleKey = storageRoles?.GetValueOrDefault(key) ?? key
+                });
             }
             if(result[^1].Prefix+"_id"!=source.Source.ColumnName)return Gap("末级前缀与来源叶子字段不一致。");
             if(!string.IsNullOrWhiteSpace(source.Source.LinkConfigTableId)&&source.Source.LinkConfigTableId!=result[^1].Target.Source.Id)return Gap("叶子关联表与末级不一致。");

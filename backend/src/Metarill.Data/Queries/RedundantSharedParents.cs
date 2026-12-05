@@ -226,7 +226,8 @@ public static class RedundantSharedParents
             throw Unsupported();
         var pageIds=pages.Select(page=>page.Id).ToHashSet(StringComparer.Ordinal);
         if(selected.Any(control=>catalog.ConfigPageColumns.Any(field=>field.ConfigColumnId==control.Id&&pageIds.Contains(field.ConfigPageId)&&
-            !CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,field.Extra.GetValueOrDefault("controlDetail").ToString()))))
+            !CrossTableStorageColumns.KeepsDefinition(control.ControlDetail,field.Extra.GetValueOrDefault("controlDetail").ToString(),
+                allowPageRoleAliases:true))))
             throw Unsupported();
 
         var controls=columns.Where(column=>column.ControlKind=="CascadeTree"&&
@@ -265,7 +266,7 @@ public static class RedundantSharedParents
     {
         var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);if(control.IsVirtualColumn!=0||Join(control)||!sourceStorage.IsPhysical(control)||control.LogicalType is not("string" or "int64"))throw Unsupported();
         var overlay=catalog.ConfigPageColumns.SingleOrDefault(f=>f.ConfigPageId==page.Id&&f.ConfigColumnId==control.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
-        if (!CrossTableStorageColumns.KeepsDefinition(control.ControlDetail, overlay)) throw Unsupported();
+        if (!CrossTableStorageColumns.KeepsDefinition(control.ControlDetail, overlay, allowPageRoleAliases:true)) throw Unsupported();
         using var json=JsonDocument.Parse(control.ControlDetail);var root=json.RootElement;Object(root);if(CascadeSourceMode.Read(root)!="crossTable"||Extra(root)||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)throw Unsupported();
         var result=new List<RedundantSharedParentLevel>();var ids=new List<ColumnMetadata>();var names=new List<ColumnMetadata>();var keys=new HashSet<string>(StringComparer.Ordinal);var prefixes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);TableMetadata? previous=null;
         foreach(var level in levels.EnumerateArray())
