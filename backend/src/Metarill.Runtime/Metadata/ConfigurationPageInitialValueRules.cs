@@ -10,7 +10,7 @@ internal static class ConfigurationPageInitialValueRules
     /// <summary>按原页面规则校验类型、精度和上下文符号，显式清空沿用原合同。</summary>
     internal static void RequireValue(ColumnMetadata column, string value, string? pageId = null)
     {
-        if (string.IsNullOrWhiteSpace(value)) return;
+        if (JavaWhitespace.IsBlank(value)) return;
         try
         {
             _ = MetadataPageInitialValue.Parse(column, value);
@@ -28,7 +28,7 @@ internal static class ConfigurationPageInitialValueRules
     {
         var fields = await store.ReadForUpdateAsync("config_page_column", new Dictionary<string, object?>
             { ["yz_project_id"] = project, ["config_column_id"] = columnId }, token);
-        var initialized = fields.Where(field => !string.IsNullOrWhiteSpace(SqlRowStore.Text(field, "init_value"))).ToArray();
+        var initialized = fields.Where(field => !JavaWhitespace.IsBlank(SqlRowStore.Text(field, "init_value"))).ToArray();
         var filters = new Dictionary<string, object?> { ["yz_project_id"] = project, ["config_table_id"] = tableId };
         var pages = new HashSet<long>();
         foreach (var batch in initialized.Select(field => SqlRowStore.Id(field, "config_page_id")).Where(id => id > 0).Distinct().Chunk(1000))

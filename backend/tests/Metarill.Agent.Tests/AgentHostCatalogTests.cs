@@ -66,8 +66,11 @@ public sealed class AgentHostCatalogTests
     }
 
     /// <summary>发布的创建契约只要求固定必填，不能提前拦截初始值或条件必填。</summary>
-    [Fact]
-    public void Conditional_required_and_page_initial_value_are_left_to_generated_service()
+    [Theory]
+    [InlineData("初始名称", false)]
+    [InlineData("\u2007", false)]
+    [InlineData("\u001f", true)]
+    public void Conditional_required_and_page_initial_value_are_left_to_generated_service(string initialValue,bool required)
     {
         var source = Catalog("100", "31", "21");
         var field = source.ConfigPageColumns[0];
@@ -76,9 +79,10 @@ public sealed class AgentHostCatalogTests
         field.Extra["isMust"] = JsonSerializer.SerializeToElement(1);
         Assert.Equal(new[] { "displayName" }, AgentHostCatalog.ForApplication(source).FindPage("21")!.RequiredCreateFields);
 
-        field.Extra["initValue"] = JsonSerializer.SerializeToElement("初始名称");
+        field.Extra["initValue"] = JsonSerializer.SerializeToElement(initialValue);
         column.Extra["visibleCondition"] = JsonSerializer.SerializeToElement(new { conditions = Array.Empty<object>() });
-        Assert.Empty(AgentHostCatalog.ForApplication(source).FindPage("21")!.RequiredCreateFields);
+        Assert.Equal(required ? new[] { "displayName" } : Array.Empty<string>(),
+            AgentHostCatalog.ForApplication(source).FindPage("21")!.RequiredCreateFields);
 
         field.Extra.Remove("initValue");
         Assert.Equal(new[] { "displayName" }, AgentHostCatalog.ForApplication(source).FindPage("21")!.RequiredCreateFields);

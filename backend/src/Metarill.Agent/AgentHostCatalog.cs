@@ -279,7 +279,7 @@ public sealed class AgentHostCatalog
         if (column.DefaultValue.Length != 0) return false;
         var initial = field.Extra.GetValueOrDefault("initValue");
         if (initial.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False ||
-            initial.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(initial.GetString())) return false;
+            initial.ValueKind == JsonValueKind.String && !JavaWhitespace.IsBlank(initial.GetString())) return false;
         var visible = column.Extra.GetValueOrDefault("visibleCondition");
         try { return ButtonVisibilityRule.Compile(visible.ToString()).Fields.Count == 0; }
         catch (ArgumentException) { return true; }

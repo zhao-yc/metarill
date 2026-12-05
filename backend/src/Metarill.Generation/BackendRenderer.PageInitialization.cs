@@ -35,7 +35,8 @@ internal static partial class BackendRenderer
             JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False=>definition.GetRawText(),
             _=>throw new InvalidOperationException("页面初始值必须为标量。")
         };
-        if(string.IsNullOrWhiteSpace(raw))return null;
+        // 原生成器只跳过 Java 空白，文本初始值的其它字符按原文保存。
+        if(JavaWhitespace.IsBlank(raw))return null;
         // 项目和父键由Audit/真实父范围负责，页面初始化不能覆盖这两个来源。
         if(column.Source.ColumnName=="yz_project_id"&&raw=="current_yz_project_id")return null;
         if(page.Scopes.Any(scope=>scope.Source=="parent"&&scope.Column.Source.Id==column.Source.Id))

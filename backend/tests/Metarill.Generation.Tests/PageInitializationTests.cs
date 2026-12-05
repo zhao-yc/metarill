@@ -7,15 +7,17 @@ namespace Metarill.Generation.Tests;
 public sealed class PageInitializationTests
 {
     /// <summary>覆盖匹配和新增使用同一首列值，重复导入更新同一行，其它初始值仅在新增时执行。</summary>
-    [Fact]
-    public async Task Overwrite_matches_the_same_initialized_first_key_that_create_persists()
+    [Theory]
+    [InlineData("初始键")]
+    [InlineData("\u00a0")]
+    public async Task Overwrite_matches_the_same_initialized_first_key_that_create_persists(string initialKey)
     {
         var catalog = GeneratorTests.Catalog();
         var page = catalog.ConfigPages.Single();
         page.IsImport = 1;
         page.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
         catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "12").Extra["initValue"] =
-            JsonSerializer.SerializeToElement("初始键");
+            JsonSerializer.SerializeToElement(initialKey);
         catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "13").Extra["initValue"] =
             JsonSerializer.SerializeToElement("仅新增");
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-initialized-overwrite");
@@ -44,7 +46,7 @@ public sealed class PageInitializationTests
             Assert.Equal("write:Insert", Assert.Single(run.Trace, item => item.StartsWith("write:", StringComparison.Ordinal)));
             var inserted = run.LastWrittenEntity;
             Assert.NotNull(inserted);
-            Assert.Equal("初始键", Property(inserted, "Name"));
+            Assert.Equal(initialKey, Property(inserted, "Name"));
             Assert.Equal("仅新增", Property(inserted, "Remark"));
             Assert.NotEqual(1L, Property(inserted, "Id"));
 
@@ -67,13 +69,50 @@ public sealed class PageInitializationTests
                 var written = run.LastWrittenEntity;
                 Assert.NotNull(written);
                 Assert.Equal(Property(inserted, "Id"), Property(written, "Id"));
-                Assert.Equal("初始键", Property(written, "Name"));
+                Assert.Equal(initialKey, Property(written, "Name"));
                 Assert.Equal(remark, Property(written, "Remark"));
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
 
         static object? Property(object row, string name) => row.GetType().GetProperty(name)!.GetValue(row);
+    }
+
+    /// <summary>原 Java 的空白规则决定是否应用页面初始值，新增和追加导入保留相同字节。</summary>
+    [Theory]
+    [InlineData("\u202f", "\u202f")]
+    [InlineData("\u001c", "本次备注")]
+    public async Task Original_blank_rule_controls_page_initial_values_on_create_and_append(string initial, string expected)
+    {
+        var catalog=GeneratorTests.Catalog();
+        var page=catalog.ConfigPages.Single();
+        page.IsImport=1;
+        page.Extra["importMethod"]=JsonSerializer.SerializeToElement("OnlyNew");
+        catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId=="13").Extra["initValue"]=JsonSerializer.SerializeToElement(initial);
+        var boundary=Path.Combine(Path.GetTempPath(),"metarill-legacy-blank-initial");
+        var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),"Example.GuardContract");
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var run=new GeneratedMutationGuardRun(assembly);
+            var service=run.Service([]);
+            var create=Metarill.Core.Persistence.RecordMutationOperation.Create;
+            var import=Metarill.Core.Persistence.RecordMutationOperation.Import;
+            await Check(create,"""{"name":"直接新增","remark":"本次备注"}""");
+            await Check(import,"""{"requestJson":[{"名称":"追加导入","备注":"本次备注"}]}""");
+
+            async Task Check(Metarill.Core.Persistence.RecordMutationOperation operation,string payload)
+            {
+                run.Trace.Clear();
+                await run.Invoke(service,operation,run.Request(operation,payload));
+                Assert.Contains("write:Insert",run.Trace);
+                var written=run.LastWrittenEntity;
+                Assert.NotNull(written);
+                Assert.Equal(expected,written.GetType().GetProperty("Remark")!.GetValue(written));
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
     }
 
     /// <summary>项目和账号初始值采用实际认证值，新增与追加导入均在写入前校验物理容量。</summary>
