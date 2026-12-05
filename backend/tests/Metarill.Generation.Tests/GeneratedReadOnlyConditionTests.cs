@@ -333,7 +333,7 @@ public sealed class GeneratedReadOnlyConditionTests
         }
     }
 
-    /// <summary>原详情与服务端使用同一高精度常量，即使规则没有长整型或十进制字段。</summary>
+    /// <summary>原详情与服务端共用精确数值语义，包含普通数值字段、文本阈值和纯常量。</summary>
     [Theory]
     [InlineData("floatValue < 0.10000000000000001", """{"floatValue":0.1}""", true)]
     [InlineData("floatValue >= 0.10000000000000001", """{"floatValue":0.1}""", false)]
@@ -342,7 +342,17 @@ public sealed class GeneratedReadOnlyConditionTests
     [InlineData("(smallCount || 9007199254740993) > 9007199254740992", """{"smallCount":0}""", true)]
     [InlineData("(smallCount || 9007199254740993) > 9007199254740992", """{"smallCount":null}""", true)]
     [InlineData("(smallCount || 9007199254740993) > 9007199254740992", """{"smallCount":1}""", false)]
-    public async Task Precise_literals_in_native_number_rules_match_the_server(string expression, string recordJson, bool expected)
+    [InlineData("smallCount < '1.00000000000000001'", """{"smallCount":1}""", true)]
+    [InlineData("floatValue == name", """{"floatValue":0.1,"name":"0.10000000000000001"}""", false)]
+    [InlineData("smallCount === name", """{"smallCount":1,"name":"1"}""", false)]
+    [InlineData("smallCount == name", """{"smallCount":1,"name":"1"}""", true)]
+    [InlineData("smallCount <= null && smallCount !== null", """{"smallCount":0}""", true)]
+    [InlineData("name < 1", """{"name":"0.99999999999999999999999"}""", true)]
+    [InlineData("name == 1", """{"name":"1.00000000000000001"}""", false)]
+    [InlineData("(locked && smallCount) < name", """{"locked":true,"smallCount":1,"name":"1.00000000000000001"}""", true)]
+    [InlineData("smallCount > name", """{"smallCount":1,"name":"未知"}""", true, true)]
+    public async Task Native_number_rules_match_server_for_decimal_thresholds(
+        string expression, string recordJson, bool expected, bool invalid = false)
     {
         var catalog = Catalog();
         foreach (var (id, name, type) in new[] { ("18", "float_value", "double"), ("19", "small_count", "int32") })
@@ -356,9 +366,11 @@ public sealed class GeneratedReadOnlyConditionTests
         {
             "floatValue" => (object?)item.Value.GetDouble(),
             "smallCount" => item.Value.ValueKind == JsonValueKind.Null ? null : item.Value.GetInt32(),
-            _ => item.Value.GetString()
+            _ => item.Value
         });
-        Assert.Equal(expected, Metarill.Core.Metadata.ReadOnlyConditionRule.Compile(expression).IsReadOnly(stored));
+        var serverRule = Metarill.Core.Metadata.ReadOnlyConditionRule.Compile(expression);
+        if (invalid) Assert.Throws<ArgumentException>(() => serverRule.IsReadOnly(stored));
+        else Assert.Equal(expected, serverRule.IsReadOnly(stored));
 
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-readonly-precise-literals");
         var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));

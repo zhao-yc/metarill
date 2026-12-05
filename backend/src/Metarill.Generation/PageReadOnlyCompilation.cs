@@ -65,15 +65,17 @@ internal sealed partial record PageReadOnlyCompilation(string JavaScript,IReadOn
         bool IsObjectPath(string field) => paths.Any(path => path.Field == field && !path.ArrayLength);
         bool IsExactField(string field) => field.Contains('.') ||
             !displays.Contains(field) && columns[field].Type is ("long" or "long?" or "decimal?");
-        // 即使页面只读取普通数值或没有字段依赖，高精度阈值也不能先转为 JavaScript Number。
-        var numbers = rule.RequiresExactNumericLiterals || rule.Fields.Any(IsExactField);
+        // 普通数值保持原回显类型，比较时使用与服务端相同的十进制转换。
+        bool IsNativeNumberField(string field) => !field.Contains('.') && !displays.Contains(field) &&
+            columns[field].Type is ("int?" or "double?");
+        var numbers = rule.UsesNumericLiterals || rule.Fields.Any(field => IsExactField(field) || IsNativeNumberField(field));
         var typedRuntime=temporals.Length>0?"yzp.readOnlyValues":"yzp.readOnlyNumbers";
         var javascript = numbers||temporals.Length>0 ? rule.ToJavaScript(BindField, field =>
         {
             if (temporalBindings.TryGetValue(field, out var temporal)) return temporal;
             if (IsObjectPath(field)) return BindField(field);
             return IsExactField(field) ? $"{typedRuntime}.from({BindField(field)}{(IsInt64(field) ? ",true" : "")})" : null;
-        }, typedRuntime) : rule.ToJavaScript(BindField);
+        }, typedRuntime, IsNativeNumberField) : rule.ToJavaScript(BindField);
         if(paths.Length>0)
         {
             // 已保存记录缺少条件值时维持只读；新增仍能输入对象，显式 null 保留原比较语义。

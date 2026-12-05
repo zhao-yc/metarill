@@ -16,14 +16,17 @@ public sealed partial class ReadOnlyConditionRule
     private ReadOnlyConditionRule(Node root,IEnumerable<string> fields){this.root=root;Fields=Array.AsReadOnly(fields.Distinct(StringComparer.Ordinal).ToArray());}
     public IReadOnlyList<string> Fields {get;}
 
-    /// <summary>生成页面时检查数值字面量是否需要精确表示。服务端求值直接使用原十进制值。</summary>
-    public bool RequiresExactNumericLiterals => ContainsExactNumber(root);
+    /// <summary>数值词元可与文本或布尔值比较。生成页面按原十进制规则解释这些操作数。</summary>
+    public bool UsesNumericLiterals => ContainsNumericLiteral(root, exactOnly: false);
 
-    private static bool ContainsExactNumber(Node node) => node switch
+    /// <summary>确认是否有无法通过 JavaScript Number 无损往返的数值字面量。</summary>
+    public bool RequiresExactNumericLiterals => ContainsNumericLiteral(root, exactOnly: true);
+
+    private static bool ContainsNumericLiteral(Node node, bool exactOnly) => node switch
     {
-        Literal literal => literal.RequiresExactNumber,
-        Not not => ContainsExactNumber(not.Value),
-        Binary binary => ContainsExactNumber(binary.Left) || ContainsExactNumber(binary.Right),
+        Literal literal => literal.NumberText is not null && (!exactOnly || literal.RequiresExactNumber),
+        Not not => ContainsNumericLiteral(not.Value, exactOnly),
+        Binary binary => ContainsNumericLiteral(binary.Left, exactOnly) || ContainsNumericLiteral(binary.Right, exactOnly),
         _ => false
     };
     /// <summary>完整消费语法并收集固定字段；即使布尔分支将短路，也不能藏入脚本或反射属性。</summary>
@@ -102,18 +105,24 @@ public sealed partial class ReadOnlyConditionRule
         };
     }
 
-    /// <summary>为精确数值、日期和时间保留类型，并让逻辑表达式返回其选中的实际操作数。</summary>
-    public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime)
+    /// <summary>保留已绑定的精确数值、日期和时间类型，并返回逻辑表达式选中的实际操作数。</summary>
+    public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime) =>
+        ToJavaScript(bindField, bindExactField, numberRuntime, null);
+
+    /// <summary>同时识别普通数值列时，比较使用十进制转换，普通字段继续使用原回显。</summary>
+    public string ToJavaScript(Func<string,string> bindField, Func<string,string?> bindExactField, string numberRuntime,
+        Func<string,bool>? isNativeNumberField)
     {
         var expression = Render(root);
-        return ReturnsExact(root) ? $"{numberRuntime}.truth({expression})" : expression;
+        return UsesTypedOperand(root) ? $"{numberRuntime}.truth({expression})" : expression;
 
-        bool ReturnsExact(Node node, bool keepLiteral = false) => node switch
+        bool UsesTypedOperand(Node node, bool keepLiteral = false) => node switch
         {
-            Field field => bindExactField(field.Name) is not null,
+            Field field => bindExactField(field.Name) is not null ||
+                keepLiteral && isNativeNumberField?.Invoke(field.Name) == true,
             Literal { NumberText: not null } literal => keepLiteral || literal.RequiresExactNumber,
             Binary { Operation: "&&" or "||" } logical =>
-                ReturnsExact(logical.Left, keepLiteral) || ReturnsExact(logical.Right, keepLiteral),
+                UsesTypedOperand(logical.Left, keepLiteral) || UsesTypedOperand(logical.Right, keepLiteral),
             _ => false
         };
 
@@ -131,18 +140,19 @@ public sealed partial class ReadOnlyConditionRule
                     return bindExactField(field.Name) ?? bindField(field.Name);
                 case Not not:
                     var operand = Render(not.Value);
-                    return ReturnsExact(not.Value) ? $"(!{numberRuntime}.truth({operand}))" : $"(!{operand})";
+                    return UsesTypedOperand(not.Value) ? $"(!{numberRuntime}.truth({operand}))" : $"(!{operand})";
                 case Binary { Operation: "&&" or "||" } logical:
                     var left = Render(logical.Left, keepLiteral);
                     var right = Render(logical.Right, keepLiteral);
-                    if (ReturnsExact(logical.Left, keepLiteral))
+                    if (UsesTypedOperand(logical.Left, keepLiteral))
                     {
                         // 按数值真假决定是否求右侧，并保留页面原来的短路顺序。
                         var whenTruthy = logical.Operation == "&&" ? "true" : "false";
                         return $"{numberRuntime}.choose({left},() => ({right}),{whenTruthy})";
                     }
                     return $"({left} {logical.Operation} {right})";
-                case Binary comparison when ReturnsExact(comparison.Left) || ReturnsExact(comparison.Right):
+                case Binary comparison when UsesTypedOperand(comparison.Left, isNativeNumberField is not null) ||
+                    UsesTypedOperand(comparison.Right, isNativeNumberField is not null):
                     return $"{numberRuntime}.compare({JsonSerializer.Serialize(comparison.Operation)},{Render(comparison.Left, true)},{Render(comparison.Right, true)})";
                 case Binary comparison:
                     return $"({Render(comparison.Left)} {comparison.Operation} {Render(comparison.Right)})";
