@@ -68,7 +68,10 @@ public sealed partial class LocalGenerationUpdateTests
             var selected=prefix=="frontend/"?frontend:backend;
             Assert.Equal(selected,plan.Files.Any(file=>file.Path.StartsWith(prefix,StringComparison.Ordinal)&&file.Action!="preserve"&&file.Scope!="manifest"));
         }
+        var summary = "frontend/" + FrontendPackager.MultiSelectSummaryComponent;
+        Assert.Equal(frontend, plan.Files.Any(file => file.Path == summary && file.Action == "create" && file.Scope == "sync-runtime"));
         Assert.Equal("committed",updater.Apply(plan,plan.PlanSha256).Status);
+        Assert.Equal(frontend, File.Exists(Path.Combine(target, summary)));
         Assert.Equal("committed",updater.InspectApplicationStatus(target,plan,plan.PlanSha256).Status);
         foreach(var(path,bytes) in old)
         {
@@ -168,6 +171,7 @@ public sealed partial class LocalGenerationUpdateTests
     private (string Target,string Candidate) RuntimePartPackages()
     {
         var(target,candidate)=Packages(Catalog(),Catalog());
+        RuntimePartEntry(target, "frontend/" + FrontendPackager.MultiSelectSummaryComponent, null);
         foreach(var folder in new[]{target,candidate})
             foreach(var prefix in new[]{"frontend/common/yzp_runtime/","src/Metarill.Core/"})
                 RuntimePartEntry(folder,prefix+"PartDeleted."+(prefix.StartsWith("frontend",StringComparison.Ordinal)?"js":"cs"),"// 可选旧运行时\n");

@@ -55,7 +55,14 @@ public sealed class RedundantMultiNameCacheTests
         Assert.Contains(type=="int32"?"int.TryParse(label":"long.TryParse(label",ImportRenderer.Service(model,table,page));
         var export=ExportRenderer.Service(model,table,page);
         Assert.Contains(redundant==0?"multiNames25[entity.Id]":"entity.TargetNames,",export);
-        if(redundant==1)Assert.Contains("row.Name?.ToString(CultureInfo.InvariantCulture)",MultiSelectFieldRenderer.Service(model,table,page));
+        if (redundant == 1)
+        {
+            // 已发布目标的当前读从固定投影取整数，缓存仍保存与 ID 顺序一致的文本数组。
+            var nativeType = type == "int32" ? "int?" : "long?";
+            var service = MultiSelectFieldRenderer.Service(model, table, page);
+            Assert.Contains($"NonRedundantReads.Value<{nativeType}>(row,\"name\")?.ToString(CultureInfo.InvariantCulture)", service);
+            Assert.Contains("selected.Select(id => names[id]).ToArray()", service);
+        }
 
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-integer-multi-labels");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));

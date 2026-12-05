@@ -80,7 +80,8 @@ onPopSelect{{{id}}}(row) { this.permissionVersion++;if(this.{{{ro}}} || !this._s
 """);
             c.Popups.AppendLine($"<yzp-popup ref=\"selectPageDialog{id}\" type=\"center\" @change=\"!$event.show && onPopClose{id}(false)\"><view class=\"select-page-dialog-view\"><{component} v-if=\"originalSelection{id}\" ref='{id}' @onPopSelect=\"onPopSelect{id}\" @onPopClose=\"onPopClose{id}\" :selectedIds=\"entity.{field}\" :selectedNames=\"entity.{display}\" selected-name-field=\"{Html(targetName.JsonName)}\" :parent_id=\"{targetParent}\" :parentReadOnlyCondition=\"{popupReadOnly}\" /></view></yzp-popup>");
         }
-        var buttons=multi ? $"<view style='width: 100%;'><uni-easyinput disabled type='textarea' primaryColor=\"{c.PrimaryColor}\" :model-value='readonlyDisplayText(entity.{display})'/><button v-if='!{ro}' size='mini' @click='openSelect{id}()'>({{{{$yzp.relationArray(entity.{field}).length}}}}){Html(button)}</button></view>"
+        // 原多选摘要只负责展示和打开，弹层继续处理范围校验、完整选中项及回填。
+        var buttons=multi ? $"<yzp-multi-select-summary :selected-ids='entity.{field}' :selected-names='entity.{display}' button-text='{Html(button)}' @select='openSelect{id}()' />"
             : $"<view class='select-page-input-row'><uni-easyinput disabled primaryColor=\"{c.PrimaryColor}\" :model-value='readonlyDisplayText(entity.{display})'/><button v-if='!{ro}' size='mini' @click='openSelect{id}()'>{Html(button)}</button>{(!f.Required?$"<button v-if='entity.{field}' size='mini' @click=\"entity.{field}='';{(display==field?"":$"entity.{display}='';")}\">清除</button>":"")}</view>";
         return $"<uni-easyinput style='display: none;' v-model='entity.{field}' maxlength='{Html(f.Column.Source.ColumnLength)}' /><text v-if='{ro}'>{{{{readonlyDisplayText(entity.{display})}}}}</text><template v-if='!{ro}'>{buttons}</template>";
     }

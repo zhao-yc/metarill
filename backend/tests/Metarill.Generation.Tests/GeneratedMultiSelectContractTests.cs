@@ -27,6 +27,8 @@ public sealed class GeneratedMultiSelectContractTests
             Assert.Contains("entity.TargetNames = JsonSerializer.Serialize(selected.Select(id => names[id]).ToArray())", service);
             Assert.Contains("selected.Distinct().Count() != selected.Length", service); Assert.Contains("if (refreshNames)", service);
             Assert.Contains("selected-name-field=\"name\"", detail); Assert.Contains(":selectedIds=\"entity.targetIds\"", detail); Assert.Contains("@onPopSelect=\"onPopSelect25\"", detail); Assert.Contains("createMultiSelectFieldMixin", detail);
+            Assert.Contains("<yzp-multi-select-summary :selected-ids='entity.targetIds' :selected-names='entity.targetNames' button-text='选择目标' @select='openSelect25()' />", detail);
+            Assert.Contains("readonlyDisplayText(entity.targetNames)", detail);
             using var capabilities = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "generation-capabilities.json")));
             var subset = Assert.Single(capabilities.RootElement.GetProperty("supportedControlSubsets").EnumerateArray()); Assert.Equal("redundant", subset.GetProperty("storageMode").GetString()); Assert.False(subset.GetProperty("nonRedundantSupported").GetBoolean()); Assert.True(subset.GetProperty("renamePropagationSupported").GetBoolean());
         }
