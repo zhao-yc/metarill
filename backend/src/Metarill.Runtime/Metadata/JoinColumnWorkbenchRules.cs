@@ -109,7 +109,7 @@ internal static class JoinColumnWorkbenchRules
         PageMetadata? ProjectionPage()
         {
             if(catalog is null||!declared.Any(ConfigurationReferenceRules.IsJoinColumn)||
-                declared.SingleOrDefault(column=>column.ColumnName==level.NameField) is not{} name)return null;
+                declared.SingleOrDefault(column=>string.Equals(column.ColumnName,level.NameField,StringComparison.OrdinalIgnoreCase)) is not{} name)return null;
             try{return CrossTableStorageColumns.DictionaryListPage(catalog,table,name,level.ParentField);}
             catch(Exception error)when(error is ArgumentException or InvalidOperationException or NotSupportedException or JsonException){return null;}
         }

@@ -166,8 +166,8 @@ public static partial class MySqlNonRedundantReadCompiler
         var keyName=CascadeTreeStorageColumns.NormalizePrimaryField(Value(tree,"idField") is {Length:>0} declaredKey?declaredKey:"id");
         var key=keyName=="id"?members.Single(column=>column.ColumnName=="id"):
             CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
-        var parent=members.Single(column=>column.ColumnName==Value(tree,"parentField"));
-        var name=members.Single(column=>column.ColumnName==CascadeTreeStorageColumns.NormalizePrimaryField(Value(tree,"nameField") is {Length:>0} field?field:"name"));
+        var parent=members.Single(column=>string.Equals(column.ColumnName,Value(tree,"parentField"),StringComparison.OrdinalIgnoreCase));
+        var name=members.Single(column=>string.Equals(column.ColumnName,CascadeTreeStorageColumns.NormalizePrimaryField(Value(tree,"nameField") is {Length:>0} field?field:"name"),StringComparison.OrdinalIgnoreCase));
         if(parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||
             parent.LogicalType is not("string" or "int64")||!GlobalPhysicalRelationValue.IsScalar(storage,target,parent)&&!IsSelfTreeParent(target,storage,parent)||
             parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id||
@@ -215,7 +215,7 @@ public static partial class MySqlNonRedundantReadCompiler
         if(column.ControlKind!="CascadeTree"||!IsPhysicalTreeKey(table,storage,column))return false;
         var definition=Definition(column);
         return CascadeSourceMode.Read(definition)=="selfTree"&&definition.TryGetProperty("selfTree",out var settings)&&
-            Value(settings,"table")==table.TableName&&Value(settings,"parentField")==column.ColumnName&&
+            Value(settings,"table")==table.TableName&&string.Equals(Value(settings,"parentField"),column.ColumnName,StringComparison.OrdinalIgnoreCase)&&
             (column.LinkConfigTableId.Length==0||column.LinkConfigTableId==table.Id);
     }
 

@@ -67,9 +67,11 @@ internal static class ConfigurationReferenceRules
         return new(target.Id, target.ColumnName, target.Name, owner.Id, owner.TableName, catalog.YzProjectId, direct, indexed, controls, coverage);
 
         // 只匹配明确目标表和完整物理字段名，输出映射路径而非控件明细原文。
-        void Add(ColumnMetadata source, PageColumnMetadata? field, TableMetadata? referenced, string path, string? property)
+        void Add(ColumnMetadata source, PageColumnMetadata? field, TableMetadata? referenced, string path, string? property, bool caseInsensitiveColumn = false)
         {
-            if (referenced?.Id != owner.Id || string.IsNullOrWhiteSpace(property) || property != target.ColumnName) return;
+            var comparison = caseInsensitiveColumn ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (referenced?.Id != owner.Id || string.IsNullOrWhiteSpace(property) ||
+                !string.Equals(property, target.ColumnName, comparison)) return;
             var sourceTable = tables[source.ConfigTableId]; var page = field is null ? null : pages[field.ConfigPageId];
             controls.Add(new(field is null ? "column" : "pageColumn", source.Id, source.ColumnName, source.Name, sourceTable.Id, sourceTable.TableName,
                 page?.Id, page?.Name, field?.Id, source.ControlKind, path, property, "结构化映射 " + path + " 引用该字段"));
@@ -185,10 +187,10 @@ internal static class ConfigurationReferenceRules
         void Tree(ColumnMetadata source, PageColumnMetadata? field, JsonObject tree, string prefix)
         {
             var referenced = Table(null, Value(tree, "table"));
-            Add(source, field, referenced, prefix + "idField", CascadeTreeStorageColumns.NormalizePrimaryField(Default(Value(tree, "idField"), "id")));
-            Add(source, field, referenced, prefix + "nameField", CascadeTreeStorageColumns.NormalizePrimaryField(Default(Value(tree, "nameField"), "name")));
-            Add(source, field, referenced, prefix + "parentField", Value(tree, "parentField"));
-            if (ConfigurationSortRules.ReferencesField(Value(tree, "orderBy"), target.ColumnName))
+            Add(source, field, referenced, prefix + "idField", CascadeTreeStorageColumns.NormalizePrimaryField(Default(Value(tree, "idField"), "id")), caseInsensitiveColumn: true);
+            Add(source, field, referenced, prefix + "nameField", CascadeTreeStorageColumns.NormalizePrimaryField(Default(Value(tree, "nameField"), "name")), caseInsensitiveColumn: true);
+            Add(source, field, referenced, prefix + "parentField", Value(tree, "parentField"), caseInsensitiveColumn: true);
+            if (ConfigurationSortRules.ReferencesField(Value(tree, "orderBy"), target.ColumnName, caseInsensitiveColumns: true))
                 Add(source, field, referenced, prefix + "orderBy", target.ColumnName);
         }
     }
@@ -292,7 +294,8 @@ internal static class ConfigurationReferenceRules
                     if (ByName(level.Table) is not { } table) return null;
                     references.Add(new(ConfigurationRelationReferenceKind.Table, table.Id));
                     foreach (var name in new[]{level.IdField, level.NameField, level.ParentField})
-                        if (byName[(table.Id, name)].SingleOrDefault() is { } member)
+                        if (columns.SingleOrDefault(candidate => candidate.ConfigTableId == table.Id &&
+                            string.Equals(candidate.ColumnName, name, StringComparison.OrdinalIgnoreCase)) is { } member)
                             references.Add(new(ConfigurationRelationReferenceKind.Column, member.Id));
                     if (byName[(control.ConfigTableId, level.Prefix + "_id")].SingleOrDefault() is { } slot)
                         references.Add(new(ConfigurationRelationReferenceKind.Column, slot.Id));

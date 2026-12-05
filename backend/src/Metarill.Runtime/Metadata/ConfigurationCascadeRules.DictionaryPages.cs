@@ -258,7 +258,7 @@ internal static partial class ConfigurationCascadeRules
             if (previous.ConfigTables.SingleOrDefault(table => table.TableName == StringValue(node, "table")) is not { } target) continue;
             var nameField = StringValue(node, "nameField");
             var name = previous.ConfigColumns.SingleOrDefault(column => column.ConfigTableId == target.Id &&
-                column.ColumnName == (string.IsNullOrWhiteSpace(nameField) ? "name" : nameField));
+                string.Equals(column.ColumnName, string.IsNullOrWhiteSpace(nameField) ? "name" : nameField, StringComparison.OrdinalIgnoreCase));
             if (name is null || StringValue(node, "parentField") is not { Length: > 0 } parent) continue;
             var direct = changedPage.ConfigTableId == source.Id || changedPage.ConfigTableId == target.Id;
             if (CanMaintain(previous) is not { } original) continue;
@@ -349,7 +349,7 @@ internal static partial class ConfigurationCascadeRules
         if (target.IsFunctionTable == 1) return;
 
         var projectionPages = activatingPage is not null ? candidates.Append(pageId).Distinct().ToArray() : candidates;
-        var columns = new Dictionary<string, ColumnMetadata>(StringComparer.Ordinal);
+        var columns = new Dictionary<string, ColumnMetadata>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in await ConfigurationPageQueryRules.ReadColumnsAsync(store, project, tableId, target, token))
             columns.Add(column.ColumnName, column);
         var projected = projectionPages.ToDictionary(id => id, _ => new HashSet<string>(StringComparer.Ordinal));
@@ -420,13 +420,14 @@ internal static partial class ConfigurationCascadeRules
         }
 
         bool ReadsColumn(HashSet<string> fields, string? name) =>
-            name is null || columns.TryGetValue(name, out var column) && (name == "id" || fields.Contains(column.Id));
+            name is null || columns.TryGetValue(name, out var column) && (column.ColumnName == "id" || fields.Contains(column.Id));
 
         bool RemovesRequiredProjection(JsonObject node, ColumnMetadata column, string name, string? parent)
         {
             var joinedOrder = target.IsRongyu == 0 && target.IsView == 0 && IsJoinColumn(column) &&
-                ConfigurationSortRules.ReferencesField(StringValue(node, "orderBy") ?? "", column.ColumnName);
-            if (column.ColumnName != name && column.ColumnName != parent && !joinedOrder) return false;
+                ConfigurationSortRules.ReferencesField(StringValue(node, "orderBy") ?? "", column.ColumnName, caseInsensitiveColumns: true);
+            if (!string.Equals(column.ColumnName, name, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(column.ColumnName, parent, StringComparison.OrdinalIgnoreCase) && !joinedOrder) return false;
             // 另一可读级联可随原页回执提供自己的层位，不以显式映射断定投影消失。
             return !columns.Values.Any(other => other.Id != column.Id && other.ControlKind == "CascadeTree" &&
                 projected[pageId].Contains(other.Id) && CrossTableStorageColumns.ContainsPathField(other, column.ColumnName));

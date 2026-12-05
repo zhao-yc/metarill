@@ -102,7 +102,10 @@ public sealed class CascadeTreeExcelTests
     [InlineData(1,"string",true)]
     [InlineData(0,"int64",false,true)]
     [InlineData(1,"string",true,true)]
-    public async Task Ordinary_self_tree_uses_its_unique_business_node_key(int targetMode,string sourceType,bool textKey,bool keyAsName=false)
+    [InlineData(0,"int64",false,false,true)]
+    [InlineData(1,"string",true,true,true)]
+    public async Task Ordinary_self_tree_uses_its_unique_business_node_key(
+        int targetMode,string sourceType,bool textKey,bool keyAsName=false,bool legacyCase=false)
     {
         const string ns="Example.TreeBusinessKey";
         var catalog=RedundantMultiNameCacheTests.Published(Catalog("businesskey",sourceType,textKey?"string":"int64"));
@@ -126,6 +129,17 @@ public sealed class CascadeTreeExcelTests
             configColumnId="33",sortNo=10,yzProjectId=catalog.YzProjectId}));
         catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new{id="712",configIndexId="71",configColumnId="38",
             sortNo=20,yzProjectId=catalog.YzProjectId}));
+
+        if (legacyCase)
+        {
+            var definition = JsonNode.Parse(selection.ControlDetail)!;
+            var tree = definition["selfTree"]!.AsObject();
+            tree["idField"] = "Node_Key";
+            tree["parentField"] = tree["parentField"]!.GetValue<string>().ToUpperInvariant();
+            tree["nameField"] = keyAsName ? "NODE_KEY" : "NaMe";
+            tree["orderBy"] = keyAsName ? "NODE_KEY asc" : "NaMe asc";
+            selection.ControlDetail = definition.ToJsonString();
+        }
 
         var model=GenerationModel.Create(catalog,ns);
         var owner=model.Tables.Single(table=>table.Source.Id=="2");

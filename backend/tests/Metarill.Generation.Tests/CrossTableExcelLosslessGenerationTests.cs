@@ -291,8 +291,10 @@ public sealed class CrossTableExcelLosslessGenerationTests
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
     /// <summary>原页面与 Excel 引用业务键，即使根、区、叶的物理主键完全不同也保持路径。</summary>
-    [Fact]
-    public async Task Integer_business_keys_reach_original_excel_and_parent_scope()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Integer_business_keys_reach_original_excel_and_parent_scope(bool legacyCase)
     {
         var catalog=CrossTableExcelImportColumnsTests.Catalog("pathexcel","string");
         var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
@@ -313,6 +315,12 @@ public sealed class CrossTableExcelLosslessGenerationTests
         }
         foreach(var pageId in new[]{"201","202"})
             catalog.ConfigPageColumns.Add(new(){Id=pageId+"28",ConfigPageId=pageId,ConfigColumnId="28",IsShow=0,IsEdit=1,SortNo=30});
+        if (legacyCase)
+        {
+            catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "201" && field.ConfigColumnId == source.Id)
+                .Extra["controlDetail"] = JsonSerializer.SerializeToElement(source.ControlDetail);
+            UseMixedCaseTargetColumns(source);
+        }
         RedundantMultiNameCacheTests.Published(catalog);
         var model=GenerationModel.Create(catalog,"Example.PathExcel");
         var generated = model.Tables.Single(table=>table.Source.Id=="2");
@@ -337,12 +345,15 @@ public sealed class CrossTableExcelLosslessGenerationTests
     }
 
     /// <summary>非冗余行沿业务键还原稀疏层，混用主键时各自匹配，源父及 Excel 使用同一发布定义。</summary>
-    [Fact]
-    public async Task Integer_business_keys_reach_nonredundant_read_and_excel()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Integer_business_keys_reach_nonredundant_read_and_excel(bool legacyCase)
     {
         var catalog=CrossTableExcelPublicationTests.ParentScopedCatalog("country_id","OverWriteByFirstColumn","edit");
         var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
         AddBusinessKeys(catalog,control,primaryLevel:1);
+        if (legacyCase) UseMixedCaseTargetColumns(control);
         catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=0;
         const string ns="Example.NonredundantCrossBusinessKey";
         var model=GenerationModel.Create(catalog,ns);
@@ -365,6 +376,21 @@ public sealed class CrossTableExcelLosslessGenerationTests
             await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>旧 MySQL 列名的大小写由实际目标列决定，配置原文包含三种角色和排序。</summary>
+    private static void UseMixedCaseTargetColumns(ColumnMetadata control)
+    {
+        var definition = JsonNode.Parse(control.ControlDetail)!.AsObject();
+        foreach (var node in definition["levels"]!.AsArray().OfType<JsonObject>())
+        {
+            if (node["idField"] is not null) node["idField"] = "Business_Key";
+            if (node["parentField"] is JsonValue parent && parent.TryGetValue<string>(out var field))
+                node["parentField"] = field.ToUpperInvariant();
+            node["nameField"] = "NaMe";
+            node["orderBy"] = "NaMe asc";
+        }
+        control.ControlDetail = definition.ToJsonString();
     }
 
     /// <summary>没有按项目证明的唯一索引时拒绝整条跨表路径，不能回退到目标主键。</summary>

@@ -101,7 +101,7 @@ public static class CrossTableStorageColumns
     public static PageMetadata? DictionaryListPage(MetadataCatalog catalog,TableMetadata target,ColumnMetadata name,string parentField)
     {
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id)).ToArray();
-        var parent=columns.SingleOrDefault(column=>column.ColumnName==parentField);
+        var parent=columns.SingleOrDefault(column=>string.Equals(column.ColumnName,parentField,StringComparison.OrdinalIgnoreCase));
         if(parentField.Length>0&&parent is null)return null;
         // 实体主键本来就由生成页返回，仍按本层实际父字段确定唯一候选页。
         var primaryLabel = name.ColumnName == "id" && name.LogicalType == "int64" &&
@@ -297,7 +297,7 @@ public static class CrossTableStorageColumns
             if (order is null || order.GetValueKind() == JsonValueKind.String)
                 level.Remove("orderBy");
 
-            CascadeTreeStorageColumns.NormalizePrimaryFields(level);
+            CascadeTreeStorageColumns.NormalizeTargetFields(level);
             RemoveDefaultProperty(level, "idField", "id");
             RemoveDefaultProperty(level, "nameField", "name");
             if (crossTable && level["table"] is JsonValue table && table.TryGetValue<string>(out var tableName) &&
@@ -427,7 +427,7 @@ public static class CrossTableStorageColumns
             var tableName=Text(level,"table","");
             var key=CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"idField","id"));
             if(key!="id"&&catalog.ConfigTables.SingleOrDefault(candidate=>candidate.TableName==tableName) is {} target&&
-                catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&column.ColumnName==key&&column.LogicalType=="string"))
+                catalog.ConfigColumns.Any(column=>column.ConfigTableId==target.Id&&string.Equals(column.ColumnName,key,StringComparison.OrdinalIgnoreCase)&&column.LogicalType=="string"))
                 return true;
         }
         return false;

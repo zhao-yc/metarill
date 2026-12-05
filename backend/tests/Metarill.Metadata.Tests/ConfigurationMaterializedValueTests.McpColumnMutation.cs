@@ -125,7 +125,10 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(false, true, false, false)]
     [InlineData(true, false, true, true)]
     [InlineData(false, true, false, true)]
-    public async Task Cascade_node_key_retains_usable_field_on_column_update(bool selfTree, bool mcp, bool overlay, bool changeControl)
+    [InlineData(true, false, true, true, true)]
+    [InlineData(false, true, false, false, true)]
+    public async Task Cascade_node_key_retains_usable_field_on_column_update(
+        bool selfTree, bool mcp, bool overlay, bool changeControl, bool legacyCase = false)
     {
         using var f = new Fixture();
         AddCascadeRootDictionary(f);
@@ -179,10 +182,10 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         string Detail(string target) => selfTree
             ? JsonSerializer.Serialize(new { sourceMode = "selfTree",
-                selfTree = new { table = target, idField = "node_code", parentField = "parent_code" } })
+                selfTree = new { table = target, idField = legacyCase ? "NODE_CODE" : "node_code", parentField = "parent_code" } })
             : JsonSerializer.Serialize(new
             {
-                levels = new[] { new { table = target, idField = "node_code", parentField = "" },
+                levels = new[] { new { table = target, idField = legacyCase ? "NODE_CODE" : "node_code", parentField = "" },
                     new { table = "department", idField = "id", parentField = "country_id" } }
             });
 

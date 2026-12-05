@@ -58,7 +58,7 @@ internal static class CrossTableCacheProof
             Text(item,"key",Text(item,"table",""))==definition.CrossTableLevelKey&&Text(item,"table","")==target.TableName);
         var name=CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"nameField","name"));
         return RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
-            .Single(column=>column.ColumnName==name);
+            .Single(column=>string.Equals(column.ColumnName,name,StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>用同一已发布层声明确定实际字典页所需的父字段。</summary>
@@ -130,7 +130,7 @@ internal static class CrossTableCacheProof
             var alternate=CrossTableStorageColumns.AlternateLevelKey(catalog,node,level);
             var storage=MetadataStoragePolicy.ForTable(catalog,node);
             var columns=RelationStorageColumns.Expand(node,catalog.ConfigColumns.Where(x=>x.ConfigTableId==node.Id));
-            var name=columns.SingleOrDefault(x=>x.ColumnName==field);
+            var name=columns.SingleOrDefault(x=>string.Equals(x.ColumnName,field,StringComparison.OrdinalIgnoreCase));
             var global=GlobalCrossTableTarget.Declared(node);
             // 全局名称资格由本层实际发布页证明，避免对同一条联接提前执行无页面的证明。
             if(node.IsRongyu is not(0 or 1)||node.IsFunctionTable!=0||node.IsView!=0||name is null||
@@ -190,7 +190,7 @@ internal static class CrossTableCacheProof
                 }
             }
             else if(key==definition.CrossTableLevelKey&&definition.CrossTablePageId is not null)throw new InvalidOperationException("普通跨表层不能冒用全局目标页证明。");
-            if(previous is not null){var parent=columns.SingleOrDefault(x=>x.ColumnName==Text(level,"parentField",""));if(parent is null||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||parent.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList"||parent.LogicalType is not("string" or "int64")||!storage.IsPhysical(parent)||Enabled(parent)||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=previous.Id)throw new InvalidOperationException("跨表名称缓存父键不是已声明物理关系。");}
+            if(previous is not null){var parent=columns.SingleOrDefault(x=>string.Equals(x.ColumnName,Text(level,"parentField",""),StringComparison.OrdinalIgnoreCase));if(parent is null||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||parent.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList"||parent.LogicalType is not("string" or "int64")||!storage.IsPhysical(parent)||Enabled(parent)||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=previous.Id)throw new InvalidOperationException("跨表名称缓存父键不是已声明物理关系。");}
             if(key==definition.CrossTableLevelKey)
             {
                 var sharedList=alternate is null&&foreign.ControlKind=="List"&&

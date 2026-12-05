@@ -19,8 +19,9 @@ internal static class ConfigurationSortRules
         order.Split(',').Select(term => term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0].Trim('`'));
 
     /// <summary>引用查询和字段保护只识别原排序格式及有效列名。</summary>
-    internal static bool ReferencesField(string order, string column) => MetadataValidation.IsSortExpression(order) &&
-        Fields(order).Any(field => MatchesColumnName(column, field));
+    internal static bool ReferencesField(string order, string column, bool caseInsensitiveColumns = false) =>
+        MetadataValidation.IsSortExpression(order) && Fields(order).Any(field =>
+            MatchesColumnName(column, field) || caseInsensitiveColumns && string.Equals(column, field, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>仅报告此次变更导致消失或不再唯一的原排序字段，同时接受物理名和驼峰名。</summary>
     internal static string? FindLostReference(string order, IEnumerable<string> before, IEnumerable<string> after,

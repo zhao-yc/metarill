@@ -50,7 +50,7 @@ internal static class CrossTableReadCompilation
                 var alternate = CrossTableStorageColumns.AlternateLevelKey(model.Catalog,target.Source,entry);
                 var keyColumn = alternate is null ? null : target.Columns.Single(column=>column.Source.Id==alternate.Id);
                 bool Physical(ColumnModel column)=>NonRedundantReadCompilation.Physical(model,target,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")&&!column.IsJsonArray&&!ManagerCredentialCompilation.IsCredential(target,column);
-                var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==CascadeTreeStorageColumns.NormalizePrimaryField(Text(entry,"nameField","name")));
+                var name=target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,CascadeTreeStorageColumns.NormalizePrimaryField(Text(entry,"nameField","name")),StringComparison.OrdinalIgnoreCase));
                 if(name is null||(name.Source.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.Source.LogicalType))||name.IsJsonArray)
                     return Gap("名称必须为固定单值标量。");
                 var derived=!NonRedundantReadCompilation.Physical(model,target,name);
@@ -63,7 +63,7 @@ internal static class CrossTableReadCompilation
                 if(result.Count==0&&!string.IsNullOrWhiteSpace(Text(entry,"parentField","")))Metarill.Core.Metadata.MetadataValidation.RequireIdentifier(Text(entry,"parentField",""));
                 if(result.Count>0)
                 {
-                    parent=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==Text(entry,"parentField",""));if(parent is null||parent.IsSystem||parent.Type is not("string?" or "long?")||!Physical(parent))return Gap("非首层必须有物理字符串/int64父键。");
+                    parent=target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,Text(entry,"parentField",""),StringComparison.OrdinalIgnoreCase));if(parent is null||parent.IsSystem||parent.Type is not("string?" or "long?")||!Physical(parent))return Gap("非首层必须有物理字符串/int64父键。");
                     if(result[^1].TextKey&&parent.Type!="string?")return Gap("文本上级业务键要求真实文本父字段。");
                     if(!string.IsNullOrWhiteSpace(parent.Source.LinkConfigTableId)&&parent.Source.LinkConfigTableId!=result[^1].Target.Source.Id)return Gap("父键未指向上一层。");
                 }
@@ -80,7 +80,7 @@ internal static class CrossTableReadCompilation
                     _=Metarill.Data.Queries.AccountScopedCrossCache.CompileForCrossLevel(model.Catalog,table.Source,target.Source,pages[0].Source);
                 if(target.IsGlobal)
                     NonRedundantCrossTargetsCompilation.RequireGlobal(model,target,pages[0],name);
-                var order = GenerationModel.ValidateOrderBy(Text(entry,"orderBy",name.Source.ColumnName+" asc"),target.Columns,cascadePrimaryAlias:true).ToList();
+                var order = GenerationModel.ValidateOrderBy(Text(entry,"orderBy",name.Source.ColumnName+" asc"),target.Columns,caseInsensitiveColumns:true).ToList();
                 // 本级已落库的单值副本按物理列排序，实时联接仍须由当前候选页开放。
                 var joinedOrder = order.Select(item => item.Column).Where(column => !Physical(column) &&
                     !((derived || storedName) && column.Source.Id == name.Source.Id) &&

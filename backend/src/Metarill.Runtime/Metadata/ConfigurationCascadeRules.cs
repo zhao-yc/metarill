@@ -46,7 +46,7 @@ internal static partial class ConfigurationCascadeRules
         RequireUnusedTargetAsync(store, project, tableId, token, columnName, deletedColumn, (node, readsParent) =>
             columnName is null or "id" || ReferencesKeyOrParent(node, readsParent, columnName) ||
             ReferencesName(node, columnName) ||
-            ConfigurationSortRules.ReferencesField(StringValue(node, "orderBy") ?? "", columnName));
+            ConfigurationSortRules.ReferencesField(StringValue(node, "orderBy") ?? "", columnName, caseInsensitiveColumns: true));
 
     /// <summary>按字段在级联中的实际用途保护已经支持的类型，允许继续使用合法的标量显示与父键。</summary>
     internal static Task RequireCompatibleTargetTypeAsync(SqlRowStore store, long project, long tableId,
@@ -65,7 +65,8 @@ internal static partial class ConfigurationCascadeRules
     internal static Task RequireRetainedNodeIndexesAsync(SqlRowStore store, long project, TableMetadata target,
         MetadataCatalog previous, MetadataCatalog updated, CancellationToken token) =>
         RequireRetainedNodeKeyAsync(store, project, target, "唯一索引",
-            key => HasProvenNodeKey(previous, target, key) && !HasProvenNodeKey(updated, target, key), token);
+            key => ProvenNodeKeyName(previous, target, key) is { } field && ProvenNodeKeyName(updated, target, key) is null ? field : null,
+            token);
 
     /// <summary>字段保存时保护原来可解析的业务节点键，仍在配置中的字段可继续编辑。</summary>
     internal static async Task RequireUsableNodeFieldAsync(SqlRowStore store, long project, long tableId,
@@ -75,36 +76,40 @@ internal static partial class ConfigurationCascadeRules
         var catalog = await ReadConditionCatalogAsync(store, project, token);
         var id = tableId.ToString(CultureInfo.InvariantCulture);
         var target = catalog.ConfigTables.SingleOrDefault(table => table.Id == id);
-        if (target is null || !HasProvenNodeKey(catalog, target, field)) return;
-        await RequireRetainedNodeKeyAsync(store, project, target, requirement, key => key == field, token);
+        if (target is null || ProvenNodeKeyName(catalog, target, field) is null) return;
+        await RequireRetainedNodeKeyAsync(store, project, target, requirement, key => string.Equals(key, field, StringComparison.OrdinalIgnoreCase) ? field : null, token);
     }
 
     /// <summary>表级级联和启用的页面覆盖共用节点引用检查。</summary>
     private static Task RequireRetainedNodeKeyAsync(SqlRowStore store, long project, TableMetadata target,
-        string requirement, Func<string, bool> losesProof, CancellationToken token) =>
+        string requirement, Func<string, string?> lostKeyName, CancellationToken token) =>
         ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree", (source, overlay) =>
-            Task.FromResult(LostNodeKey(source, overlay ?? source.ControlDetail, target, requirement, losesProof)),
+            Task.FromResult(LostNodeKey(source, overlay ?? source.ControlDetail, target, requirement, lostKeyName)),
             token, requireActivePageOwner: true);
 
     private static string? LostNodeKey(ColumnMetadata source, string detail, TableMetadata target,
-        string requirement, Func<string, bool> losesProof)
+        string requirement, Func<string, string?> lostKeyName)
     {
         if (ReadTargetNodes(detail, source) is not { } parsed) return null;
         foreach (var node in parsed.Nodes)
         {
             if (StringValue(node, "table") != target.TableName ||
                 StringValue(node, "idField") is not { Length: > 0 } key || key == "id") continue;
-            if (losesProof(key))
-                return $"级联节点键 {target.TableName}.{key} 的{requirement}";
+            if (lostKeyName(key) is { } field)
+                return $"级联节点键 {target.TableName}.{field} 的{requirement}";
         }
         return null;
     }
 
     /// <summary>沿用生成时对实际存储、非空、类型及唯一索引的完整判断。</summary>
-    private static bool HasProvenNodeKey(MetadataCatalog catalog, TableMetadata target, string key)
+    private static string? ProvenNodeKeyName(MetadataCatalog catalog, TableMetadata target, string key)
     {
-        try { return CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, key).IndexId is not null; }
-        catch (NotSupportedException) { return false; } // 仍在配置中的节点键可按原工作台修复。
+        try
+        {
+            var (column, indexId) = CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, key);
+            return indexId is null ? null : column.ColumnName;
+        }
+        catch (NotSupportedException) { return null; } // 仍在配置中的节点键可按原工作台修复。
     }
 
     private static async Task RequireUnusedTargetAsync(SqlRowStore store, long project, long tableId, CancellationToken token,
@@ -137,10 +142,11 @@ internal static partial class ConfigurationCascadeRules
     }
 
     private static bool ReferencesKeyOrParent(JsonObject node, bool readsParent, string field) =>
-        StringValue(node, "idField") == field || readsParent && StringValue(node, "parentField") == field;
+        string.Equals(StringValue(node, "idField"), field, StringComparison.OrdinalIgnoreCase) ||
+        readsParent && string.Equals(StringValue(node, "parentField"), field, StringComparison.OrdinalIgnoreCase);
 
     private static bool ReferencesName(JsonObject node, string field) =>
-        (StringValue(node, "nameField") is { } name && !string.IsNullOrWhiteSpace(name) ? name : "name") == field;
+        string.Equals(StringValue(node, "nameField") is { } name && !string.IsNullOrWhiteSpace(name) ? name : "name", field, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>改名及删除保护解析同一套自树和跨表层定义，历史损坏配置仍由原入口报告。</summary>
     private static (JsonObject Definition, bool CrossTable, JsonObject[] Nodes)? ReadTargetNodes(string detail, ColumnMetadata source)
@@ -231,7 +237,7 @@ internal static partial class ConfigurationCascadeRules
         try
         {
             var list = await ConfigurationListRules.ValidateAsync(store, project, column, null, token);
-            if (list is null || list.Table.TableName != level.Table || list.NameField != level.NameField ||
+            if (list is null || list.Table.TableName != level.Table || !string.Equals(list.NameField, level.NameField, StringComparison.OrdinalIgnoreCase) ||
                 !list.Columns.Contains(list.Display))
                 throw Conflict();
             var joined = list.Columns.Any(IsJoinColumn);
@@ -255,7 +261,7 @@ internal static partial class ConfigurationCascadeRules
             var target = catalog.ConfigTables.SingleOrDefault(table => table.Id == list.Table.Id) ?? throw Conflict();
             var name = catalog.ConfigColumns.SingleOrDefault(field => field.Id == list.Display.Id && field.ConfigTableId == target.Id)
                 ?? throw Conflict();
-            var parent = list.Columns.SingleOrDefault(field => field.ColumnName == level.ParentField);
+            var parent = list.Columns.SingleOrDefault(field => string.Equals(field.ColumnName, level.ParentField, StringComparison.OrdinalIgnoreCase));
             if (level.ParentField.Length > 0 && (parent is null || parent.IsVirtualColumn != 0 || IsJoinColumn(parent) ||
                 parent.LogicalType is not ("int64" or "string") || !MetadataStoragePolicy.ForTable(catalog, target).IsPhysical(parent)))
                 throw Conflict();

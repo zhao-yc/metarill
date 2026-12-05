@@ -12,13 +12,12 @@ public static class CascadeTreeStorageColumns
     public static string NormalizePrimaryField(string field) =>
         string.Equals(field, "id", StringComparison.OrdinalIgnoreCase) ? "id" : field;
 
-    /// <summary>存储等价比较只在已解析副本上归一节点的主键引用。</summary>
-    internal static void NormalizePrimaryFields(JsonObject node)
+    /// <summary>存储等价比较只归一解析副本中的目标列。表名、层标识和来源前缀保持原文。</summary>
+    internal static void NormalizeTargetFields(JsonObject node)
     {
-        foreach (var key in new[] { "idField", "nameField" })
-            if (node[key] is JsonValue value && value.TryGetValue<string>(out var field) && field != "id" &&
-                NormalizePrimaryField(field) == "id")
-                node[key] = "id";
+        foreach (var key in new[] { "idField", "nameField", "parentField" })
+            if (node[key] is JsonValue value && value.TryGetValue<string>(out var field))
+                node[key] = field.ToLowerInvariant();
     }
 
     /// <summary>页面展示、排序和筛选可以覆盖，父范围、缓存和维护仍沿同一棵实树。</summary>
@@ -45,7 +44,7 @@ public static class CascadeTreeStorageColumns
         var match=tree["filterMatchMode"];
         if(IsDefaultText(match,"selfAndDescendants")||IsDefaultText(match,"exact"))
             tree.Remove("filterMatchMode");
-        NormalizePrimaryFields(tree);
+        NormalizeTargetFields(tree);
         if(IsDefaultText(tree["idField"],"id"))tree.Remove("idField");
         if(IsDefaultText(tree["nameField"],"name"))tree.Remove("nameField");
         if(IsDefaultText(tree["rootMode"],"blank"))tree.Remove("rootMode");
@@ -132,7 +131,7 @@ public static class CascadeTreeStorageColumns
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var field=NormalizePrimaryField(name);
-        var key=storage.PhysicalColumns.SingleOrDefault(column=>column.ColumnName==field);
+        var key=storage.PhysicalColumns.SingleOrDefault(column=>string.Equals(column.ColumnName,field,StringComparison.OrdinalIgnoreCase));
         if(key is not {LogicalType:"int64" or "string",IsDbNotNull:1}||key.ColumnName=="id"&&key.LogicalType!="int64"||
             !GlobalPhysicalRelationValue.IsScalar(storage,table,key))
             throw new NotSupportedException("自树节点键必须为真实非空的整数列或业务文本列。");

@@ -879,8 +879,8 @@ public static partial class MySqlNonRedundantReadCompiler
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
-        var nameColumn=columns.Single(column=>column.ColumnName==name);
-        var parentColumn=parent.Length==0?null:columns.Single(column=>column.ColumnName==parent);
+        var nameColumn=columns.Single(column=>string.Equals(column.ColumnName,name,StringComparison.OrdinalIgnoreCase));
+        var parentColumn=parent.Length==0?null:columns.Single(column=>string.Equals(column.ColumnName,parent,StringComparison.OrdinalIgnoreCase));
         // 主键是业务页已有的投影，级联仍按实际字典核对父字段和发布范围。
         var exposesPrimary = implicitPrimaryLabel && nameColumn.ColumnName == "id" &&
             nameColumn.LogicalType == "int64" && GlobalPhysicalRelationValue.IsScalar(storage, target, nameColumn);
