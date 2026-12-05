@@ -159,27 +159,40 @@ public sealed partial class FileObjectStorage : IDisposable
 
     /// <summary>本地按原路径读取；S3先有界下载并核对实际摘要，再返回可寻址临时流，保留原Range读取能力。</summary>
     public async Task<Stream> OpenAsync(string key, string root, long length, string sha256, CancellationToken token = default)
+        => (await OpenWithMetadataAsync(key, root, length, sha256, token)).Content;
+
+    /// <summary>修改时间从同一个已打开的对象取得，避免把文件库记录或下载暂存的时间当成对象时间。</summary>
+    internal async Task<(Stream Content, DateTimeOffset? LastModified)> OpenWithMetadataAsync(
+        string key, string root, long length, string sha256, CancellationToken token = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (ProviderCode(key) == "local")
         {
             if (length < 0) throw new InvalidOperationException("文件对象大小无效。");
             var local = new FileStream(FileValidation.StoragePath(root, key), FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (local.Length == length) return local;
-            await local.DisposeAsync(); throw new InvalidOperationException("文件对象大小异常。");
+            try
+            {
+                if (local.Length != length) throw new InvalidOperationException("文件对象大小异常。");
+                return (local, File.GetLastWriteTimeUtc(local.SafeFileHandle));
+            }
+            catch
+            {
+                await local.DisposeAsync();
+                throw;
+            }
         }
         RequireBounds(length, sha256);
         var (profile, objectKey) = Resolve(key);
         try
         {
             var read = await ReadS3Async(profile, objectKey, root, length, sha256, null, token);
-            return new ObjectReadStream(read.Content);
+            return (new ObjectReadStream(read.Content), read.LastModified);
         }
         catch (AmazonS3Exception error) { throw new InvalidOperationException("S3对象读取失败。", error); }
     }
 
     /// <summary>读取实际对象并计算摘要，直传封存结果还必须属于本次计划的暂存键。</summary>
-    private async Task<(FileStream Content, string Sha256)> ReadS3Async(Profile profile, string objectKey,
+    private async Task<(FileStream Content, string Sha256, DateTimeOffset? LastModified)> ReadS3Async(Profile profile, string objectKey,
         string root, long length, string? expectedHash, string? directOrigin, CancellationToken token)
     {
         FileValidation.RequireStorageRoot(root); Directory.CreateDirectory(root); FileValidation.RequireStorageRoot(root);
@@ -205,7 +218,9 @@ public sealed partial class FileObjectStorage : IDisposable
             if (actual != length || expectedHash is not null && sha256 != expectedHash)
                 throw new InvalidOperationException("S3对象内容与文件记录不一致。");
             await output.FlushAsync(token); output.Position = 0;
-            var result = output; output = null; return (result, sha256);
+            DateTimeOffset? lastModified = response.LastModified is { } modified && modified != default
+                ? new DateTimeOffset(modified.ToUniversalTime()) : null;
+            var result = output; output = null; return (result, sha256, lastModified);
         }
         finally { if (output is not null) await output.DisposeAsync(); }
     }

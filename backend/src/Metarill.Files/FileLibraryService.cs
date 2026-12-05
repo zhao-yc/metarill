@@ -155,9 +155,12 @@ public sealed partial class FileLibraryService(SqlRowStore store, FileMetadataCo
                 || expectedProjectId is not null && SqlRowStore.Text(row, "yz_project_id") != expectedProjectId) throw new UnauthorizedAccessException("文件不存在或不可公开访问。");
         }
         else await RequireReadableAsync(row, authorization.RequireActor(), cancellationToken);
-        var stream = await Storage.OpenAsync(SqlRowStore.Text(row, "storage_key"), Root, SqlRowStore.Id(row, "size"), SqlRowStore.Text(row, "sha256"), cancellationToken);
+        var (stream, lastModified) = await Storage.OpenWithMetadataAsync(SqlRowStore.Text(row, "storage_key"), Root,
+            SqlRowStore.Id(row, "size"), SqlRowStore.Text(row, "sha256"), cancellationToken);
         if (stream.Length != SqlRowStore.Id(row, "size")) { await stream.DisposeAsync(); throw new InvalidOperationException("文件对象大小异常。"); }
-        return new FileContentHandle(stream, string.IsNullOrWhiteSpace(SqlRowStore.Text(row,"content_type"))?"application/octet-stream":SqlRowStore.Text(row,"content_type"), SqlRowStore.Text(row, "name"), stream.Length, SqlRowStore.Text(row, "sha256"));
+        var contentType = SqlRowStore.Text(row, "content_type");
+        return new FileContentHandle(stream, string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
+            SqlRowStore.Text(row, "name"), stream.Length, SqlRowStore.Text(row, "sha256")) { LastModified = lastModified };
     }
 
     /// <summary>删除前锁定文件并确认无有效引用；数据库先失效，磁盘清理失败明确返回。</summary>

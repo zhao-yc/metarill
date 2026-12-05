@@ -12,6 +12,8 @@ namespace Metarill.Files.Tests;
 /// <summary>实际对象层与SDK请求合同；只替换云端传输，不连接桶或数据库。</summary>
 public sealed class FileObjectStorageTests
 {
+    private static readonly DateTime ObjectModified = new(2026, 10, 1, 8, 0, 0, DateTimeKind.Utc);
+
     /// <summary>使用真实 SDK 签名，验证浏览器表单只写暂存键并绑定精确大小。</summary>
     [Theory]
     [InlineData("notes.txt", "text/plain")]
@@ -92,9 +94,16 @@ public sealed class FileObjectStorageTests
         {
             var fake = new S3Transport(); using var storage = Create(fake);
             var bytes = Encoding.UTF8.GetBytes("原本地文件"); var key = Guid.NewGuid().ToString("N") + ".blob";
-            await File.WriteAllBytesAsync(Path.Combine(root, key), bytes);
-            await using (var read = await storage.OpenAsync(key, root, bytes.Length, ""))
-            { Assert.False(read.CanWrite); Assert.Equal(bytes, await Read(read)); }
+            var path = Path.Combine(root, key);
+            await File.WriteAllBytesAsync(path, bytes);
+            File.SetLastWriteTimeUtc(path, ObjectModified);
+            var (content, modified) = await storage.OpenWithMetadataAsync(key, root, bytes.Length, "");
+            await using (var read = content)
+            {
+                Assert.Equal(new DateTimeOffset(ObjectModified), modified);
+                Assert.False(read.CanWrite);
+                Assert.Equal(bytes, await Read(read));
+            }
             Assert.Equal(0, fake.Gets);
             Assert.True(await storage.DeleteAsync(key, root)); Assert.False(File.Exists(Path.Combine(root, key)));
             await Assert.ThrowsAsync<InvalidOperationException>(() => storage.OpenAsync("../outside", root, 0, ""));
@@ -107,15 +116,19 @@ public sealed class FileObjectStorageTests
     {
         await InRoot(async root =>
         {
-            var fake = new S3Transport(); using var storage = Create(fake);
+            var fake = new S3Transport { LastModified = ObjectModified }; using var storage = Create(fake);
             var bytes = Encoding.UTF8.GetBytes("S3字节%_"); var temporary = Path.Combine(root, "input.part"); await File.WriteAllBytesAsync(temporary, bytes);
             var key = storage.CreateKey(); Assert.InRange(key.Length, 1, 100); Assert.Equal("s3", FileObjectStorage.ProviderCode(key));
             Assert.True(await storage.CommitWithOwnershipAsync(key, temporary, root, bytes.Length, Hash(bytes), CancellationToken.None));
             Assert.NotNull(fake.Put); Assert.Equal("*", fake.Put.IfNoneMatch); Assert.Equal("metarill-test", fake.Put.BucketName);
             Assert.StartsWith("objects/", fake.Put.Key); Assert.Equal(Convert.ToBase64String(SHA256.HashData(bytes)), fake.Put.ChecksumSHA256);
             Assert.True(File.Exists(temporary));
-            await using (var read = await storage.OpenAsync(key, root, bytes.Length, Hash(bytes)))
+            var (content, modified) = await storage.OpenWithMetadataAsync(key, root, bytes.Length, Hash(bytes));
+            await using (var read = content)
             {
+                Assert.Equal(new DateTimeOffset(ObjectModified), modified);
+                Assert.Equal(1, fake.Gets);
+                Assert.Equal(0, fake.MetadataReads);
                 Assert.True(read.CanSeek); Assert.False(read.CanWrite); Assert.Equal(bytes.Length, read.Length);
                 Assert.Equal(bytes, await Read(read)); read.Seek(1, SeekOrigin.Begin); Assert.Equal(bytes[1], read.ReadByte());
                 Assert.Throws<NotSupportedException>(() => read.WriteByte(0));
@@ -323,6 +336,7 @@ public sealed class FileObjectStorageTests
         public PutObjectRequest? Put { get; private set; }
         public byte[]? Bytes { get; set; }
         public long? DeclaredLength { get; set; }
+        public DateTime? LastModified { get; set; }
         public bool FailAfterCommit { get; set; }
         public bool CancelAfterCommit { get; set; }
         public bool FailBeforeCommit { get; set; }
@@ -348,7 +362,7 @@ public sealed class FileObjectStorageTests
         {
             Gets++;
             return Task.FromResult(new GetObjectResponse
-            { HttpStatusCode = HttpStatusCode.OK, ContentLength = DeclaredLength ?? Bytes!.Length, ResponseStream = new MemoryStream(Bytes!, false) });
+            { HttpStatusCode = HttpStatusCode.OK, ContentLength = DeclaredLength ?? Bytes!.Length, LastModified = LastModified, ResponseStream = new MemoryStream(Bytes!, false) });
         }
         public override Task<GetObjectMetadataResponse> GetObjectMetadataAsync(GetObjectMetadataRequest request, CancellationToken token = default)
         {

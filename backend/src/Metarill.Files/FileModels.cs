@@ -38,7 +38,11 @@ public sealed record FileDescriptor(long FileId, string OriginalName, string Mim
     /// <summary>原列表/完成对象使用id，解析对象使用fileId；保留既有构造函数并兼容两种原读取位置。</summary>
     public long Id => FileId;
 }
-public sealed record FileContentHandle(Stream Stream, string ContentType, string Name, long Length, string Sha256);
+public sealed record FileContentHandle(Stream Stream, string ContentType, string Name, long Length, string Sha256)
+{
+    /// <summary>实际存储对象的最后修改时间，独立于文件库记录的改名和移动。</summary>
+    public DateTimeOffset? LastModified { get; init; }
+}
 public sealed record FileDeleteResult(long FileId, bool StorageRemoved);
 public sealed record FileFolder(long Id, string Name, [property:System.Text.Json.Serialization.JsonPropertyName("parentId")] long? ParentFolderId)
 {

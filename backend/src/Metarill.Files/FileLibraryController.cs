@@ -82,6 +82,7 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
             Response.Headers.ContentDisposition = disposition.ToString();
         }
         var response = File(handle.Stream, handle.ContentType, inline ? null : handle.Name, enableRangeProcessing: true);
+        response.LastModified = handle.LastModified;
         // 同一个不可变对象改名或移动后仍可续传。历史记录缺少有效摘要时不生成内容标识。
         if (FileValidation.TryNormalizeDigest(handle.Sha256, out var digest) && digest is not null)
             response.EntityTag = new EntityTagHeaderValue($"\"{digest}\"");

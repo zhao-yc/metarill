@@ -15,6 +15,7 @@ public sealed class PublicFilePreviewTests
 {
     private static readonly byte[] Content = "文件预览测试"u8.ToArray();
     private static readonly string Digest = Convert.ToHexStringLower(SHA256.HashData(Content));
+    private static readonly DateTimeOffset Modified = new(2026, 10, 1, 8, 0, 0, TimeSpan.Zero);
     private const string Url = "/api/admin/sys/file-library/public-content/17?projectId=19";
 
     /// <summary>执行原公开内容动作和实际 MVC 文件结果，核对浏览器预览、原文件名及字节范围。</summary>
@@ -51,6 +52,7 @@ public sealed class PublicFilePreviewTests
             Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
             Assert.True(response.Headers.CacheControl?.NoStore);
             Assert.Equal(tag, response.Headers.ETag);
+            Assert.Equal(Modified, response.Content.Headers.LastModified);
             Assert.Equal(Content.Length, response.Content.Headers.ContentLength);
             Assert.Equal(method == HttpMethod.Head ? [] : Content, await response.Content.ReadAsByteArrayAsync());
         }
@@ -63,6 +65,7 @@ public sealed class PublicFilePreviewTests
         Assert.Equal(new ContentRangeHeaderValue(1, 3, Content.Length), partial.Content.Headers.ContentRange);
         Assert.Equal(inline ? "inline" : "attachment", partial.Content.Headers.ContentDisposition?.DispositionType);
         Assert.Equal(tag, partial.Headers.ETag);
+        Assert.Equal(Modified, partial.Content.Headers.LastModified);
         Assert.Equal(Content[1..4], await partial.Content.ReadAsByteArrayAsync());
 
         using var stale = new HttpRequestMessage(HttpMethod.Get, Url);
@@ -73,6 +76,18 @@ public sealed class PublicFilePreviewTests
         Assert.Null(whole.Content.Headers.ContentRange);
         Assert.Equal(tag, whole.Headers.ETag);
         Assert.Equal(Content, await whole.Content.ReadAsByteArrayAsync());
+
+        // 原浏览器也可用对象时间续传。比对象时间早时必须重新下载整个文件。
+        foreach (var offset in new[] { 0, -1 })
+        {
+            using var dateRange = new HttpRequestMessage(HttpMethod.Get, Url);
+            dateRange.Headers.Range = new RangeHeaderValue(1, 3);
+            dateRange.Headers.IfRange = new RangeConditionHeaderValue(Modified.AddSeconds(offset));
+            using var response = await client.SendAsync(dateRange);
+            Assert.Equal(offset == 0 ? HttpStatusCode.PartialContent : HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(Modified, response.Content.Headers.LastModified);
+            Assert.Equal(offset == 0 ? Content[1..4] : Content, await response.Content.ReadAsByteArrayAsync());
+        }
     }
 
     /// <summary>仅替代存储读取，公开动作仍须把实际文件和项目交给解析器。</summary>
@@ -84,7 +99,10 @@ public sealed class PublicFilePreviewTests
         {
             Assert.Equal(17, id);
             Assert.Equal("19", projectId);
-            return Task.FromResult(new FileContentHandle(new MemoryStream(Content), contentType, "原附件名称", Content.Length, Digest.ToUpperInvariant()));
+            return Task.FromResult(new FileContentHandle(new MemoryStream(Content), contentType, "原附件名称", Content.Length, Digest.ToUpperInvariant())
+            {
+                LastModified = Modified.AddMilliseconds(429)
+            });
         }
     }
 }
