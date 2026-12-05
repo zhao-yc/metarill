@@ -19,12 +19,20 @@ public sealed class OptionalJsonConverterFactory : JsonConverterFactory
 
     private sealed class OptionalJsonConverter<T> : JsonConverter<Optional<T>>
     {
+        private static readonly Type? UnderlyingType = Nullable.GetUnderlyingType(typeof(T));
+        private static readonly bool IsNumeric = UnderlyingType == typeof(int) || UnderlyingType == typeof(long) ||
+            UnderlyingType == typeof(decimal) || UnderlyingType == typeof(double);
+
         public override bool HandleNull => true;
-        /// <summary>旧下拉控件用空白字符串清空可空值，仍标记为明确提交；字符串本身保持原值。</summary>
+        /// <summary>数值清空沿原 Jackson 的 ASCII 空白规则，并保留显式提交。</summary>
         public override Optional<T> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
         {
-            if (reader.TokenType == JsonTokenType.String && Nullable.GetUnderlyingType(typeof(T)) is not null && string.IsNullOrWhiteSpace(reader.GetString()))
-                return new(default);
+            if (reader.TokenType == JsonTokenType.String && UnderlyingType is not null)
+            {
+                var text = reader.GetString()!;
+                var blank = IsNumeric ? text.All(character => character <= ' ') : string.IsNullOrWhiteSpace(text);
+                if (blank) return new(default);
+            }
             return new(JsonSerializer.Deserialize<T>(ref reader, options));
         }
         public override void Write(Utf8JsonWriter writer, Optional<T> value, JsonSerializerOptions options) =>
