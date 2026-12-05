@@ -13,7 +13,7 @@ public static class MetadataColumnTypePolicy
 
     /// <summary>无关编辑保持有效逻辑类型；显式逻辑值严格校验，旧物理类型推导保留原命名规则。</summary>
     public static string Resolve(string columnName,string? logicalType,string? physicalType,bool creating,bool logicalSubmitted,bool physicalSubmitted,
-        bool allowTextCascadeLeaf=false,bool allowInt32FormParameter=false)
+        bool allowTextCascadeLeaf=false,bool allowInt32FormParameter=false,bool allowInt32CascadeParent=false)
     {
         // 即使同时提交逻辑类型，明确提交的未知物理值也不能借逻辑值绕过检查。
         var mapped=physicalSubmitted ? FromPhysical(physicalType) : null;
@@ -24,19 +24,20 @@ public static class MetadataColumnTypePolicy
         else if(inferred) result=FromPhysical(physicalType);
         else result=RequireLogical(logicalType);
         // 原表单只用int表示整数；仅已知物理类型推导时保持原ID/排序归一，不覆盖显式逻辑值或已有错误值。
-        // 功能表的参数没有物理列，其明确选择的 INT 不套用实体外键的 bigint 归一。
-        var int32FormParameter = allowInt32FormParameter && result == "int32" && columnName.EndsWith("_id",StringComparison.Ordinal) &&
+        // 功能表参数和已核对实际节点键的物理父列保留自身 INT 位宽。
+        var int32Identifier = (allowInt32FormParameter || allowInt32CascadeParent) && result == "int32" &&
+            columnName.EndsWith("_id",StringComparison.Ordinal) &&
             (string.IsNullOrEmpty(physicalType) || (mapped ?? FromPhysical(physicalType)) == "int32");
         if(inferred)
         {
-            if(IsIdentifierField(columnName) && !int32FormParameter &&
+            if(IsIdentifierField(columnName) && !int32Identifier &&
                 !(allowTextCascadeLeaf && result == "string" && columnName != "id")) result="int64";
             if(columnName=="sort_no") result="int32";
         }
         // 原级联可选择文本节点键。仅该叶子保留已选文本类型，主键和普通外键继续使用 int64。
         var textCascade = allowTextCascadeLeaf && result == "string" && columnName.EndsWith("_id",StringComparison.Ordinal) &&
             (string.IsNullOrEmpty(physicalType) || (mapped ?? FromPhysical(physicalType)) == "string");
-        if(IsIdentifierField(columnName) && result!="int64" && !textCascade && !int32FormParameter)
+        if(IsIdentifierField(columnName) && result!="int64" && !textCascade && !int32Identifier)
             throw new ArgumentException("标识字段的逻辑类型必须为int64。");
         if(columnName=="sort_no" && result!="int32") throw new ArgumentException("排序字段的逻辑类型必须为int32。");
         RequirePointPhysicalType(result, physicalType);

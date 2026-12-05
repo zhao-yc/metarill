@@ -4873,6 +4873,83 @@ public sealed partial class ConfigurationMaterializedValueTests
             });
     }
 
+    /// <summary>修改已发布的 INT 父列标题或回传原类型时，保持实际字典键的位宽。</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Editing_a_published_int32_cascade_parent_preserves_its_type(bool selfTree, bool mcp)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "CascadeTree";
+        source["control_detail"] = selfTree
+            ? """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"parent_id"}}"""
+            : """{"levels":[{"table":"country","idField":"node_code"},{"table":"department","parentField":"country_id"}]}""";
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "department")));
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", "int32"), ("column_type", "int"),
+            ("control_kind", "Text"), ("is_db_not_null", 1)));
+        f.Add("config_column", Row(("id", 64L), ("config_table_id", selfTree ? 11L : 12L), ("yz_project_id", 1L),
+            ("column_name", selfTree ? "parent_id" : "country_id"), ("name", "级联父级"),
+            ("logical_type", "int32"), ("column_type", "int"), ("control_kind", "Text")));
+        f.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("index_name", "uq_node_code"), ("is_unique", 1), ("is_enabled", 1)));
+        f.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 63L),
+            ("yz_project_id", 1L), ("sort_no", 10)));
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var api = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416");
+
+        await Save("所属上级");
+        Assert.Equal("所属上级", f.Get("config_column", 64)["name"]);
+        Assert.Equal("int32", f.Get("config_column", 64)["logical_type"]);
+        await Save("所属区域", "int");
+        Assert.Equal("int32", f.Get("config_column", 64)["logical_type"]);
+        // 历史快照中若节点键已改成 BIGINT，不能仅凭父列旧值放行。
+        f.Get("config_column", 63)["logical_type"] = "int64";
+        var incompatible = f.Snapshot();
+        await Assert.ThrowsAsync<ArgumentException>(() => Save("不兼容的上级"));
+        Assert.Equal(incompatible, f.Snapshot());
+        f.Get("config_column", 63)["logical_type"] = "int32";
+        await Save("所属区域", "bigint");
+        Assert.Equal("int64", f.Get("config_column", 64)["logical_type"]);
+        // 旧物理类型回传时保留已经明确保存过的 BIGINT，不因界面用 int 表示整数而缩窄。
+        await Save("所属区域重命名", "int");
+        Assert.Equal("int64", f.Get("config_column", 64)["logical_type"]);
+
+        Task Save(string name, string? physicalType = null)
+        {
+            if (mcp)
+                return api.UpdateAsync("64", JsonSerializer.SerializeToElement(physicalType is null
+                    ? Row(("name", name)) : Row(("name", name), ("columnType", physicalType))), null, default);
+            return f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                var transaction = f.Session.CurrentTransaction!;
+                var original = new Dictionary<string, object?>(f.Get("config_column", 64));
+                original.TryAdd("is_virtual_column", 0);
+                original.TryAdd("is_join_column", 0);
+                var patch = Row(("name", name));
+                if (physicalType is not null) patch["column_type"] = physicalType;
+                var current = new Dictionary<string, object?>(original);
+                foreach (var (key, value) in patch) current[key] = value;
+                const RecordMutationOperation operation = RecordMutationOperation.Update;
+                await guard.BeforeMutationAsync(new(page.Id, "config_column", operation, actor, transaction));
+                await guard.BeforeWriteAsync(new(page.Id, "config_column", operation, 64,
+                    actor, original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", 64, patch));
+                await f.Observer.BeforeCommitAsync(new(page.Id, "config_column", 64, actor.ProjectId, patch, false, transaction));
+                return true;
+            });
+        }
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

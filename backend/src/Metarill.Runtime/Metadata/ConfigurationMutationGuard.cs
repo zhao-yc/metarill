@@ -528,8 +528,11 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             {
                 ["id"] = SqlRowStore.Id(current, "config_table_id"), ["yz_project_id"] = project
             }, token)).Any(ConfigurationPageDefaults.IsFunctionTable);
+        var parent = MetadataRepository.DecodeRow<ColumnMetadata>(new Dictionary<string, object?>(current));
+        parent.Id = validation.RecordId.ToString(CultureInfo.InvariantCulture);
         var resolved = MetadataColumnTypePolicy.Resolve(name, logical, physical, false, logicalSubmitted,
-            physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree", allowInt32FormParameter: functionParameter);
+            physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree", allowInt32FormParameter: functionParameter,
+            allowInt32CascadeParent: await ConfigurationCascadeRules.CanKeepInt32ParentAsync(store, project, parent, token));
         var column = new ColumnMetadata { ColumnName = name, LogicalType = resolved, ColumnType = physical, ControlKind = kind, ColumnLength = length };
         if (resolved == "decimal")
         {

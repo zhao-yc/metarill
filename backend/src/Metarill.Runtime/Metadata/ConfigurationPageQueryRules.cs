@@ -121,7 +121,8 @@ internal static class ConfigurationPageQueryRules
             column.LogicalType = MetadataColumnTypePolicy.Resolve(column.ColumnName, column.LogicalType, column.ColumnType,
                 creating: false, logicalSubmitted: change.SubmittedFields.Contains("logical_type"),
                 physicalSubmitted: change.SubmittedFields.Contains("column_type"), allowTextCascadeLeaf: column.ControlKind == "CascadeTree",
-                allowInt32FormParameter: table.IsFunctionTable == 1);
+                allowInt32FormParameter: table.IsFunctionTable == 1,
+                allowInt32CascadeParent: await ConfigurationCascadeRules.CanKeepInt32ParentAsync(store, project, column, token));
             newDeclared[index] = column;
         }
 

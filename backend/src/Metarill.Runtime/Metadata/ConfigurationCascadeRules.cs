@@ -127,6 +127,64 @@ internal static partial class ConfigurationCascadeRules
             !CascadeTreeStorageColumns.CanStoreParentKey(column.LogicalType, current);
     }
 
+    /// <summary>保存现有物理 INT 父列前，锁定实际自树或跨表定义并复核其所有上一级键。</summary>
+    internal static async Task<bool> CanKeepInt32ParentAsync(SqlRowStore store, long project,
+        ColumnMetadata field, CancellationToken token)
+    {
+        // 只保留现有逻辑类型，避免原界面回传的 int 把 BIGINT 外键静默缩窄。
+        if (field.LogicalType != "int32" || !field.ColumnName.EndsWith("_id", StringComparison.Ordinal) ||
+            field.IsVirtualColumn != 0 || IsJoinColumn(field)) return false;
+        var catalog = await ReadConditionCatalogAsync(store, project, token);
+        var owner = catalog.ConfigTables.SingleOrDefault(table => table.Id == field.ConfigTableId);
+        var original = catalog.ConfigColumns.SingleOrDefault(column => column.Id == field.Id &&
+            column.ConfigTableId == field.ConfigTableId);
+        if (owner is not { IsFunctionTable: 0, IsView: 0 } || original is null ||
+            !MetadataStoragePolicy.ForTable(catalog, owner).IsPhysical(original)) return false;
+
+        var tables = catalog.ConfigTables.ToLookup(table => table.TableName, StringComparer.Ordinal);
+        if (tables[owner.TableName].Count() != 1) return false;
+        var pages = catalog.ConfigPages.ToDictionary(page => page.Id, StringComparer.Ordinal);
+        var overrides = catalog.ConfigPageColumns.ToLookup(column => column.ConfigColumnId, StringComparer.Ordinal);
+        var referenced = false;
+        foreach (var source in catalog.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
+        {
+            if (!catalog.ConfigTables.Any(table => table.Id == source.ConfigTableId)) continue;
+            if (!ValidParents(source, source.ControlDetail)) return false;
+            foreach (var overlay in overrides[source.Id])
+            {
+                if (pages.GetValueOrDefault(overlay.ConfigPageId)?.ConfigTableId != source.ConfigTableId) continue;
+                if (!ValidParents(source, overlay.Extra.GetValueOrDefault("controlDetail").ToString())) return false;
+            }
+        }
+        return referenced;
+
+        bool ValidParents(ColumnMetadata source, string detail)
+        {
+            if (ReadTargetNodes(detail, source) is not { } parsed) return true;
+            for (var index = parsed.CrossTable ? 1 : 0; index < parsed.Nodes.Length; index++)
+            {
+                var parent = parsed.Nodes[index];
+                if (StringValue(parent, "table") != owner.TableName ||
+                    !string.Equals(StringValue(parent, "parentField"), field.ColumnName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var node = parsed.CrossTable ? parsed.Nodes[index - 1] : parent;
+                var table = tables[StringValue(node, "table") ?? ""].Take(2).ToArray();
+                if (table.Length != 1 || table[0].IsFunctionTable != 0 || table[0].IsView != 0 ||
+                    field.LinkConfigTableId.Length > 0 && field.LinkConfigTableId != table[0].Id ||
+                    StringValue(node, "idField") is not { Length: > 0 } key || key == "id")
+                    return false;
+                try
+                {
+                    if (CascadeTreeStorageColumns.ResolveNodeKey(catalog, table[0], key).Key.LogicalType != "int32")
+                        return false;
+                }
+                catch (NotSupportedException) { return false; }
+                referenced = true;
+            }
+            return true;
+        }
+    }
+
     /// <summary>索引聚合改动须为原来可解析的业务节点键保留至少一个合格唯一索引。</summary>
     internal static Task RequireRetainedNodeIndexesAsync(SqlRowStore store, long project, TableMetadata target,
         MetadataCatalog previous, MetadataCatalog updated, CancellationToken token) =>

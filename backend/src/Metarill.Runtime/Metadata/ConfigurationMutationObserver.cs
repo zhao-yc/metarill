@@ -170,7 +170,9 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         var physicalType = SqlRowStore.Text(row, "column_type");
         var type = MetadataColumnTypePolicy.Resolve(column, originalType, physicalType, context.IsCreate,
             context.SubmittedFields.ContainsKey("logical_type"), context.SubmittedFields.ContainsKey("column_type"), allowTextCascadeLeaf: cascade,
-            allowInt32FormParameter: ConfigurationPageDefaults.IsFunctionTable(tables[0]));
+            allowInt32FormParameter: ConfigurationPageDefaults.IsFunctionTable(tables[0]),
+            allowInt32CascadeParent: await ConfigurationCascadeRules.CanKeepInt32ParentAsync(
+                store, project, MetadataRepository.DecodeRow<ColumnMetadata>(row), token));
         var normalization = new Dictionary<string, object?>();
         if (string.Equals(physicalType, "decimal", StringComparison.OrdinalIgnoreCase))
         {
