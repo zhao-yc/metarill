@@ -8,6 +8,7 @@ internal static class CustomPageMenuDisplayRenderer
     internal const string PageId = "2062361618137833473";
     internal const string AdminColumnId = "2200000000000101010";
     private const string DirectoryColumnId = "2122976771870691328";
+    private const string MenuTableId = "2200000000000000281", MenuAdminColumnId = "2200000000000000295";
 
     /// <summary>仅恢复原表的固定显示别名，并要求来源权限已开放该字段。</summary>
     internal static bool Applies(TableModel table, PageModel page) =>
@@ -18,6 +19,38 @@ internal static class CustomPageMenuDisplayRenderer
 
     internal static bool Displays(TableModel table, PageModel page, ColumnModel column) =>
         column.Source.Id == DirectoryColumnId && Applies(table, page);
+
+    /// <summary>菜单合表后的后台 ID 没有冗余名称，原一级菜单候选复用同页已发布的后台名称范围。</summary>
+    internal static bool UsesOptionAdminName(GenerationModel model, TableModel owner, PageModel page,
+        ColumnModel source, TableModel target, ColumnModel auxiliary)
+    {
+        if (owner.Source.Id != TableId || page.Source.Id != PageId || source.Source.Id != DirectoryColumnId ||
+            target.Source.Id != MenuTableId || auxiliary.Source.ColumnName != "yz_admin_type_id")
+            return false;
+
+        if (!Displays(owner, page, source) || target.Source.TableName != "config_menu" ||
+            auxiliary.Source.Id != MenuAdminColumnId || auxiliary.Type != "long?" ||
+            FixedRoleAdminNameCompilation.ForPage(model, owner, page) is not { } admin ||
+            admin.Admins.Source.YzProjectId != target.Source.YzProjectId)
+            throw new InvalidOperationException("原一级菜单的所属后台辅助字段缺少已发布的名称范围。");
+
+        return true;
+    }
+
+    /// <summary>原数组、分页和指定记录回读共用一级菜单的名称投影。</summary>
+    internal static string OptionAdminNames(PageModel page, string suffix) => $$"""
+    /// <summary>仅对本次已通过目录范围的候选补当前项目活动后台名称。</summary>
+    private async Task<Dictionary<long, string?>> OptionAdminNames{{suffix}}Async(
+        IEnumerable<long?> ids, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        var adminIds = ids.OfType<long>().Distinct().ToArray();
+        if (adminIds.Length == 0) return [];
+        var admins = await RoleAdminNameScope{{page.Source.Id}}(actor, "list").Where(admin => adminIds.Contains(admin.Id))
+            .ToListAsync(admin => new { admin.Id, admin.Name }, cancellationToken);
+        return admins.ToDictionary(admin => admin.Id, admin => admin.Name);
+    }
+
+""" + "\n";
 
     /// <summary>普通分页和单条回读共用同一个批量投影。</summary>
     internal static string Project(TableModel table, PageModel page, string values, bool single)

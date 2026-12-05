@@ -2,7 +2,7 @@
   "version": 1,
   "projectId": "1608097412978577409",
   "rootNamespace": "Metarill.Platform",
-  "metadataSha256": "981db3206fa8068e4a144b0bff010158075736f2e85a9c1aa140603fb142b576",
+  "metadataSha256": "277a3a24b6401786c04622ca6f9586c513aebc10e5f39262f2118a22c01bb90a",
   "files": [
     {
       "path": "Controllers/ConfigButtonPage1870796062470516738Controller.g.cs",
@@ -26,7 +26,7 @@
     },
     {
       "path": "Controllers/ConfigCustomPagePage2062361618137833473Controller.g.cs",
-      "sha256": "75459b2065109ac7840590d31aae28f5bf60a869d6f81a019b9533d7ca42f11c"
+      "sha256": "f61fc97cd08b52ca523afcb57fabeeda917a048239c8229d7d627a0c97807d04"
     },
     {
       "path": "Controllers/ConfigIndexColumnPage2076977554350190593Controller.g.cs",
@@ -386,7 +386,7 @@
     },
     {
       "path": "Services/ConfigCustomPageService.g.cs",
-      "sha256": "fbedc8c9450ff81544c5887492be4a77f641e0005ae8ef47a3ebe10c263c0268"
+      "sha256": "a10cfcee41cee143f4ba5e7dfdc610b4caa7f7d3da7f69d94769003be8a35047"
     },
     {
       "path": "Services/ConfigIndexColumnService.g.cs",
@@ -606,7 +606,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-detail-2062361618137833473.vue",
-      "sha256": "d6c642347717e86df4290411b939ade7f0aa36234e03ed4a6dc1493b1bdeeb5c"
+      "sha256": "2da4fa54863f88937bba8649a45531e20eef30bcd2aae4990189b32e2459da19"
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-list-2062361618137833473.vue",

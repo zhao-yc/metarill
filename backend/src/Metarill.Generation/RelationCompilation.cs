@@ -403,7 +403,7 @@ internal static class RelationCompilation
                 fixedSourceParent,fixedParent,mixedStoredTextParent||sourceBinding?.LogicalPages.Count>0)
             {
                 OptionDetail = !forExcel && source.Source.ControlKind == "List"
-                    ? ListOptionDetailProjection.Resolve(model, target, field?.Extra.GetValueOrDefault("controlDetail").ToString())
+                    ? ListOptionDetailProjection.Resolve(model, owner, page, source, target, field?.Extra.GetValueOrDefault("controlDetail").ToString())
                     : null,
                 ListPageOverride = listPageOverride,
                 SelectionPageOverride = globalSelectionPageOverride,

@@ -16877,6 +16877,7 @@
       "id": "2122976772110958593",
       "configPageId": "2062361618137833473",
       "configColumnId": "2122976771870691328",
+      "controlDetail": "{\"optionDetailField\":\"yz_admin_type_id\"}",
       "sortNo": 91,
       "isInEdit": 1,
       "isInGrid": 1,

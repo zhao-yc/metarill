@@ -58,10 +58,13 @@ test('切换所属后台同时更新名称和一级菜单候选范围',async()=>
   const current=f.requests.at(-1)
   assert.ok(menuRequest(current))
   assert.equal(current.options.data.formParameters.configCustomPage.yzAdminTypeId,second.id)
-  const selected={id:'22',value:'22',name:'乙目录',text:'乙目录'}
+  assert.equal(current.options.data.includeOptionDetail,true)
+  assert.match(detail, /<zxz-uni-data-select[^>]*='entity\.configFirstMenuId'[^>]*\bshow-option-detail\b/)
+  const selected={id:'22',value:'22',name:'乙目录',text:'乙目录',optionDetail:'所属后台：乙后台'}
   f.respond(current,{records:[selected],pages:'1'})
   f.respond(old,{records:[{id:'11',value:'11',name:'旧目录',text:'旧目录'}],pages:'1'})
   assert.equal(f.state.config_first_menu_list[0].name,selected.name)
+  assert.equal(f.state.config_first_menu_list[0].optionDetail,selected.optionDetail)
   f.setProps({parentReadOnlyCondition:true})
   await f.flush()
   assert.match(f.text(),/乙后台/)

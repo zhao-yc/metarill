@@ -230,11 +230,33 @@ public partial class ConfigCustomPageService
         query = OptionsCondition2062361618137833473_2122976771870691328.Apply(query, session, new Dictionary<string, object?> { ["current_yz_project_id"] = actor.ProjectId, ["formParameters.yzAdminTypeId"] = Metarill.Core.Contracts.FixedConditionFormValue.Require(formValues, "formParameters.yzAdminTypeId") }, "options_2062361618137833473_2122976771870691328");
         return query;
     }
+    /// <summary>仅对本次已通过目录范围的候选补当前项目活动后台名称。</summary>
+    private async Task<Dictionary<long, string?>> OptionAdminNames2062361618137833473_2122976771870691328Async(
+        IEnumerable<long?> ids, RuntimeActor actor, CancellationToken cancellationToken)
+    {
+        var adminIds = ids.OfType<long>().Distinct().ToArray();
+        if (adminIds.Length == 0) return [];
+        var admins = await RoleAdminNameScope2062361618137833473(actor, "list").Where(admin => adminIds.Contains(admin.Id))
+            .ToListAsync(admin => new { admin.Id, admin.Name }, cancellationToken);
+        return admins.ToDictionary(admin => admin.Id, admin => admin.Name);
+    }
+
     /// <summary>旧数组端点最多 5000 项，超限明确要求使用分页，不返回截断结果。</summary>
-    public async Task<IReadOnlyList<GeneratedOption>> Options2062361618137833473_2122976771870691328Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null)
+    public async Task<IReadOnlyList<GeneratedOption>> Options2062361618137833473_2122976771870691328Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null, bool includeOptionDetail = false)
     {
         ArgumentNullException.ThrowIfNull(request);
         var query = await OptionsScope2062361618137833473_2122976771870691328Async(request.ParentId, targetParentId, actor, cancellationToken, formValues: ReadOptionsForm2062361618137833473_2122976771870691328(request.FormParameters));
+        if (includeOptionDetail)
+        {
+            var rows = await query.OrderBy(entity => entity.SortNo).OrderBy(entity => entity.Id).Limit(5001).ToListAsync(entity => new { entity.Id, Name = entity.Name, Detail = entity.YzAdminTypeId }, cancellationToken);
+            if (rows.Count > 5000) throw new InvalidOperationException("\u5173\u8054\u5019\u9009\u8D85\u8FC7 5000 \u6761\uFF0C\u8BF7\u4F7F\u7528 findNameIdConfigMenu2122976771870691328/page \u5206\u9875\u67E5\u8BE2\u3002");
+            var adminNames = await OptionAdminNames2062361618137833473_2122976771870691328Async(rows.Select(row => row.Detail), actor, cancellationToken);
+            var options = rows.Select(row => new GeneratedOption(row.Id, row.Name, row.Id, row.Name)
+            {
+                OptionDetail = global::Metarill.Core.Metadata.ListOptionDetailDefinition.Text("\u6240\u5C5E\u540E\u53F0", "string", row.Detail is long adminId ? adminNames.GetValueOrDefault(adminId) : null)
+            }).ToArray();
+            return options;
+        }
         var entities = await query.OrderBy(entity => entity.SortNo).OrderBy(entity => entity.Id).Limit(5001).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
         if (entities.Count > 5000) throw new InvalidOperationException("\u5173\u8054\u5019\u9009\u8D85\u8FC7 5000 \u6761\uFF0C\u8BF7\u4F7F\u7528 findNameIdConfigMenu2122976771870691328/page \u5206\u9875\u67E5\u8BE2\u3002");
         return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();
@@ -250,15 +272,36 @@ public partial class ConfigCustomPageService
             query = query.Where(entity => entity.Name != null && entity.Name.Contains(keyword));
         }
         var total = await query.CountAsync(cancellationToken);
+        if (request.IncludeOptionDetail)
+        {
+            var rows = await query.OrderBy(entity => entity.SortNo).OrderBy(entity => entity.Id).Page(request.PageNo, request.PageSize).ToListAsync(entity => new { entity.Id, Name = entity.Name, Detail = entity.YzAdminTypeId }, cancellationToken);
+            var adminNames = await OptionAdminNames2062361618137833473_2122976771870691328Async(rows.Select(row => row.Detail), actor, cancellationToken);
+            var options = rows.Select(row => new GeneratedOption(row.Id, row.Name, row.Id, row.Name)
+            {
+                OptionDetail = global::Metarill.Core.Metadata.ListOptionDetailDefinition.Text("\u6240\u5C5E\u540E\u53F0", "string", row.Detail is long adminId ? adminNames.GetValueOrDefault(adminId) : null)
+            }).ToArray();
+            return new(options, total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
+        }
         var entities = await query.OrderBy(entity => entity.SortNo).OrderBy(entity => entity.Id).Page(request.PageNo, request.PageSize).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
         return new(entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray(), total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);
     }
     /// <summary>已选回读忽略当前关键词，但不得扩大项目、页面或控件范围。</summary>
-    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected2062361618137833473_2122976771870691328Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<GeneratedOption>> OptionsSelected2062361618137833473_2122976771870691328Async(RelationOptionsSelectedRequest request, RuntimeActor actor, CancellationToken cancellationToken, bool includeOptionDetail = false)
     {
         ArgumentNullException.ThrowIfNull(request); var selected = request.ParseIds();
         var query = await OptionsScope2062361618137833473_2122976771870691328Async(request.ParentId, request.TargetParentId, actor, cancellationToken, formValues: ReadOptionsForm2062361618137833473_2122976771870691328(request.FormParameters));
         if (selected.Length == 0) return [];
+        if (includeOptionDetail)
+        {
+            var rows = await query.Where(entity => selected.Contains(entity.Id)).OrderBy(entity => entity.SortNo).OrderBy(entity => entity.Id).Limit(200).ToListAsync(entity => new { entity.Id, Name = entity.Name, Detail = entity.YzAdminTypeId }, cancellationToken);
+            if (rows.Count != selected.Length) throw new InvalidOperationException("关联已选项不存在、已删除或不在当前可选范围。");
+            var adminNames = await OptionAdminNames2062361618137833473_2122976771870691328Async(rows.Select(row => row.Detail), actor, cancellationToken);
+            var options = rows.Select(row => new GeneratedOption(row.Id, row.Name, row.Id, row.Name)
+            {
+                OptionDetail = global::Metarill.Core.Metadata.ListOptionDetailDefinition.Text("\u6240\u5C5E\u540E\u53F0", "string", row.Detail is long adminId ? adminNames.GetValueOrDefault(adminId) : null)
+            }).ToArray();
+            return options;
+        }
         var entities = await query.Where(entity => selected.Contains(entity.Id)).OrderBy(entity => entity.SortNo).OrderBy(entity => entity.Id).Limit(200).ToListAsync(entity => new { entity.Id, Name = entity.Name }, cancellationToken);
         if (entities.Count != selected.Length) throw new InvalidOperationException("关联已选项不存在、已删除或不在当前可选范围。");
         return entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray();

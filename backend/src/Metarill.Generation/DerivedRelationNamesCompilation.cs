@@ -380,6 +380,7 @@ internal static class DerivedRelationNamesCompilation
             plan.RequireScalarLabelOrigin(name.Source.ColumnName);
         if (relation.OptionDetail is { } detail)
         {
+            if (detail.MenuAdminName) throw new InvalidOperationException("原一级菜单辅助字段要求平台物理目录候选。");
             var field = detail.Column.Source.ColumnName;
             // 附加联接只加入显式请求使用的计划，普通候选和 Excel 继续复用原计划。
             var detailPlan = Compile(outputs.Append(field).Distinct(StringComparer.Ordinal).ToArray(),

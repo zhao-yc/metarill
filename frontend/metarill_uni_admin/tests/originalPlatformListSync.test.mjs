@@ -107,6 +107,12 @@ test('真实原配置页去掉分页属性后符合冻结和已恢复的原DOM�
    for(const child of node.children||[])visit(child)
   }
   visit(descriptor.template.ast)
+  if(item.page==='config_custom_page-detail-2062361618137833473.vue'){
+   // 原一级菜单恢复辅助字段，仅归一这一项，再核对原页面其它 DOM 和事件。
+   const auxiliary=/(<zxz-uni-data-select[^>]*='entity\.configFirstMenuId'[^>]*?) show-option-detail(?=[\s/])/g
+   assert.equal([...template.matchAll(auxiliary)].length,1)
+   template=template.replace(auxiliary,'$1')
+  }
   if(multilinePages.has(item.page)){
    // C160 仅恢复这两处只读多行文本。归一原已确认片段后，继续核对整页冻结摘要。
    const multiline=/<uni-easyinput (primaryColor="#007aff") v-if='!whereSqlReadOnly' type='textarea' maxlength='-1' v-model='entity\.whereSql' \/>\r?\n<text v-else style='max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere;'>\{\{entity\.whereSql\}\}<\/text>/g

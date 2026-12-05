@@ -1518,12 +1518,14 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
             // 隐藏字段只生成最终值校验所需的私有范围，不新增公开候选方法或Controller路由。
             if (visible is null) continue;
             var detailSignature = relation.OptionDetail is null ? "" : ", bool includeOptionDetail = false";
+            if (relation.OptionDetail?.MenuAdminName == true)
+                result.Append(CustomPageMenuDisplayRenderer.OptionAdminNames(page, suffix));
             var limitError = "关联候选超过 5000 条，请使用 " + relation.Endpoint + "/page 分页查询。";
             result.AppendLine("    /// <summary>旧数组端点最多 5000 项，超限明确要求使用分页，不返回截断结果。</summary>")
                 .AppendLine($"    public async Task<IReadOnlyList<GeneratedOption>> Options{suffix}Async(PageRequest request, RuntimeActor actor, CancellationToken cancellationToken, string? targetParentId = null{detailSignature})")
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request);")
                 .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, targetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(relation,suffix)});")
-                .Append(RenderListOptionDetail(relation, "includeOptionDetail", $"query{optionOrder}.Limit(5001)",
+                .Append(RenderListOptionDetail(relation, suffix, "includeOptionDetail", $"query{optionOrder}.Limit(5001)",
                     $"if (rows.Count > 5000) throw new InvalidOperationException({Literal(limitError)});", "return options;"))
                 .AppendLine($"        var entities = await query{optionOrder}.Limit(5001).ToListAsync(entity => new {{ entity.Id, Name = entity.{relation.NameColumn.Property} }}, cancellationToken);")
                 .AppendLine($"        if (entities.Count > 5000) throw new InvalidOperationException({Literal("关联候选超过 5000 条，请使用 " + relation.Endpoint + "/page 分页查询。")});")
@@ -1536,7 +1538,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine("        if (!string.IsNullOrEmpty(request.Keyword))").AppendLine("        {").AppendLine("            var keyword = request.Keyword;")
                 .AppendLine($"            query = query.Where(entity => entity.{relation.NameColumn.Property} != null && entity.{relation.NameColumn.Property}.Contains(keyword));")
                 .AppendLine("        }").AppendLine("        var total = await query.CountAsync(cancellationToken);")
-                .Append(RenderListOptionDetail(relation, "request.IncludeOptionDetail", $"query{optionOrder}.Page(request.PageNo, request.PageSize)",
+                .Append(RenderListOptionDetail(relation, suffix, "request.IncludeOptionDetail", $"query{optionOrder}.Page(request.PageNo, request.PageSize)",
                     null, "return new(options, total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);"))
                 .AppendLine($"        var entities = await query{optionOrder}.Page(request.PageNo, request.PageSize).ToListAsync(entity => new {{ entity.Id, Name = entity.{relation.NameColumn.Property} }}, cancellationToken);")
                 .AppendLine($"        return new(entities.Select(entity => new GeneratedOption(entity.Id, entity.Name, entity.Id, entity.Name)).ToArray(), total, (total + request.PageSize - 1) / request.PageSize, request.PageNo, request.PageSize);")
@@ -1546,7 +1548,7 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
                 .AppendLine("    {").AppendLine("        ArgumentNullException.ThrowIfNull(request); var selected = request.ParseIds();")
                 .AppendLine($"        var query = await OptionsScope{suffix}Async(request.ParentId, request.TargetParentId, actor, cancellationToken{RelationConditionsCompilation.ReadArgument(relation,suffix)});")
                 .AppendLine("        if (selected.Length == 0) return [];")
-                .Append(RenderListOptionDetail(relation, "includeOptionDetail", $"query.Where(entity => selected.Contains(entity.Id)){optionOrder}.Limit(200)",
+                .Append(RenderListOptionDetail(relation, suffix, "includeOptionDetail", $"query.Where(entity => selected.Contains(entity.Id)){optionOrder}.Limit(200)",
                     "if (rows.Count != selected.Length) throw new InvalidOperationException(\"关联已选项不存在、已删除或不在当前可选范围。\");", "return options;"))
                 .AppendLine($"        var entities = await query.Where(entity => selected.Contains(entity.Id)){optionOrder}.Limit(200).ToListAsync(entity => new {{ entity.Id, Name = entity.{relation.NameColumn.Property} }}, cancellationToken);")
                 .AppendLine("        if (entities.Count != selected.Length) throw new InvalidOperationException(\"关联已选项不存在、已删除或不在当前可选范围。\");")
@@ -1556,17 +1558,22 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
         return result.ToString();
     }
     /// <summary>附加标量仅进入显式候选查询，沿用原权限过滤、排序、分页和行数校验。</summary>
-    private static string RenderListOptionDetail(RelationModel relation, string include, string query, string? guard, string output)
+    private static string RenderListOptionDetail(RelationModel relation, string suffix, string include, string query, string? guard, string output)
     {
         if (relation.OptionDetail is not { } detail) return "";
         var validate = guard is null ? "" : "            " + guard + "\n";
+        var projectNames = detail.MenuAdminName
+            ? $"            var adminNames = await OptionAdminNames{suffix}Async(rows.Select(row => row.Detail), actor, cancellationToken);\n"
+            : "";
+        var type = detail.MenuAdminName ? "string" : detail.Column.Source.LogicalType;
+        var value = detail.MenuAdminName ? "row.Detail is long adminId ? adminNames.GetValueOrDefault(adminId) : null" : "row.Detail";
         return $$"""
         if ({{include}})
         {
             var rows = await {{query}}.ToListAsync(entity => new { entity.Id, Name = entity.{{relation.NameColumn.Property}}, Detail = entity.{{detail.Column.Property}} }, cancellationToken);
-{{validate}}            var options = rows.Select(row => new GeneratedOption(row.Id, row.Name, row.Id, row.Name)
+{{validate}}{{projectNames}}            var options = rows.Select(row => new GeneratedOption(row.Id, row.Name, row.Id, row.Name)
             {
-                OptionDetail = global::Metarill.Core.Metadata.ListOptionDetailDefinition.Text({{Literal(detail.Label)}}, {{Literal(detail.Column.Source.LogicalType)}}, row.Detail)
+                OptionDetail = global::Metarill.Core.Metadata.ListOptionDetailDefinition.Text({{Literal(detail.Label)}}, {{Literal(type)}}, {{value}})
             }).ToArray();
             {{output}}
         }

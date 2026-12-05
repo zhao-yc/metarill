@@ -4,15 +4,19 @@ using Metarill.Core.Security;
 namespace Metarill.Generation;
 
 /// <summary>辅助列从已发布目标目录固定绑定，客户端开关不能改变读取路径。</summary>
-internal sealed record ListOptionDetailProjection(ColumnModel Column, string Label)
+internal sealed record ListOptionDetailProjection(ColumnModel Column, string Label, bool MenuAdminName = false)
 {
-    internal static ListOptionDetailProjection? Resolve(GenerationModel model, TableModel target, string? pageDetail)
+    internal static ListOptionDetailProjection? Resolve(GenerationModel model, TableModel owner, PageModel page,
+        ColumnModel relationSource, TableModel target, string? pageDetail)
     {
         if (ListOptionDetailDefinition.Read(pageDetail) is not { } field) return null;
         if (target.IsGlobal || target.Source.YzProjectId.Length > 0 && target.Source.YzProjectId != model.Catalog.YzProjectId)
             throw new InvalidOperationException("下拉辅助字段必须来自当前项目的目标数据表。");
         var configured = ListOptionDetailDefinition.Require(target.Source, target.Columns.Select(column => column.Source).ToArray(), field);
         var source = target.Columns.Single(column => column.Source.Id == configured.Id);
+        if (CustomPageMenuDisplayRenderer.UsesOptionAdminName(model, owner, page, relationSource, target, source))
+            return new(source, ListOptionDetailDefinition.Label(configured), MenuAdminName: true);
+
         var projection = source;
         if (source.Source.ControlKind is "List" or "SelectPage" && field.EndsWith("_id", StringComparison.Ordinal))
         {

@@ -261,6 +261,7 @@ public sealed class FixedRoleAdminNameTests
     public sealed class OfflineRows
     {
         internal Dictionary<Type,object[]> Data{get;}=new();internal List<string> Commands{get;}=[];internal List<string> Writes{get;}=[];internal IFreeSql TranslationOrm=null!;internal bool AllowWrites;internal int Active,MaxConcurrent,PredicateDepth;
+        internal List<IReadOnlyDictionary<string, object?>> FixedParameters { get; } = [];
         internal async Task<T> Complete<T>(object? value){var active=Interlocked.Increment(ref Active);MaxConcurrent=Math.Max(MaxConcurrent,active);try{await Task.Yield();return (T)value!;}finally{Interlocked.Decrement(ref Active);}}
     }
     /// <summary>仅Select交真实FreeSql规划，写替身必须由回滚案例显式开启。</summary>
@@ -310,6 +311,8 @@ public sealed class FixedRoleAdminNameTests
                 return typeof(OfflineRows).GetMethod(nameof(OfflineRows.Complete),BindingFlags.Instance|BindingFlags.NonPublic)!.MakeGenericMethod(method.ReturnType.GetGenericArguments()[0]).Invoke(rows,[result]);
             }
             if(method.Name=="Where"&&lambda is not null)filters.Add(lambda);
+            if(method.Name=="Where"&&args is [string, IReadOnlyDictionary<string, object?> parameters, ..])
+                rows.FixedParameters.Add(parameters);
             // 翻译使用真实provider，内存谓词仍用原proxy模拟同一SQL中的相关EXISTS；不让ORM反射测试代理私有状态。
             if(lambda is not null){args=(object?[])args.Clone();for(var i=0;i<args.Length;i++)if(ReferenceEquals(args[i],lambda))args[i]=new SqlProviderVisitor(rows.TranslationOrm).Visit(lambda);}
             var value=method.Invoke(real,args);return method.ReturnType.IsInstanceOfType(self)?self:value;
