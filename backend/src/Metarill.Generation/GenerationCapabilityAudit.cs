@@ -16,9 +16,17 @@ internal static class GenerationCapabilityAudit
     internal static IReadOnlyList<GenerationCapabilityGap> Collect(GenerationModel model)
     {
         var gaps=new List<GenerationCapabilityGap>();
+        var pageOnly = new List<GenerationCapabilityGap>();
         foreach(var table in model.Tables)
         foreach(var page in table.Pages)
         {
+            var fields = model.Catalog.ConfigPageColumns.Where(field => field.ConfigPageId == page.Source.Id)
+                .Select(field => (Mapping: field, Column: model.Catalog.ConfigColumns.Single(column =>
+                    column.Id == field.ConfigColumnId && column.ConfigTableId == table.Source.Id))).ToArray();
+            // 覆盖可以曾经保存于隐藏字段，完整包仍要定位到具体页面与字段。
+            foreach (var (field, source) in fields)
+                if (FixedParentRelationCompilation.IsPageOnly(source, field))
+                    pageOnly.Add(new(page.Source.Id, source.ColumnName, "detail", FixedParentRelationCompilation.PageOnlyReason));
             if (table.Source.IsFunctionTable == 1)
             {
                 foreach (var column in page.DetailColumns)
@@ -76,10 +84,8 @@ internal static class GenerationCapabilityAudit
             foreach(var source in model.Catalog.ConfigColumns.Where(column=>column.ConfigTableId==table.Source.Id&&column.IsVirtualColumn!=0&&column.ControlKind=="CascadeTree"))
                 gaps.Add(new(page.Source.Id,source.ColumnName,"runtime","级联完整用途必须使用已声明的真实ID列，虚拟控件不能被静默丢弃。"));
             // 虚拟列在模型物理列过滤前存在；固定目录声明不能因该过滤而从Full门禁静默消失。
-            foreach(var field in model.Catalog.ConfigPageColumns.Where(field=>field.ConfigPageId==page.Source.Id))
+            foreach(var (field, source) in fields)
             {
-                // GenerationModel已验证同页字段的同表归属；这里只审实际声明，不能从其它页借覆盖。
-                var source=model.Catalog.ConfigColumns.Single(column=>column.Id==field.ConfigColumnId && column.ConfigTableId==table.Source.Id);
                 if(source.IsVirtualColumn!=0 && FixedOptionCatalogCompilation.HasDeclaration(source,field))
                     gaps.Add(new(page.Source.Id,source.ColumnName,"detail","固定版本目录必须使用已声明的非联接物理版本字段。"));
                 if(source.IsVirtualColumn!=0 && FixedRoleCheckboxCompilation.Declared(source,field))
@@ -101,6 +107,9 @@ internal static class GenerationCapabilityAudit
                 if(ControlRenderer.RenderFilter(model,page,column).UnsupportedReason is {} reason)
                     gaps.Add(new(page.Source.Id,column.Source.ColumnName,"filter",reason));
         }
+        // 可见控件可能已报同一诊断，隐藏字段的定位应补齐而不重复。
+        foreach (var gap in pageOnly)
+            if (!gaps.Contains(gap)) gaps.Add(gap);
         return gaps;
     }
     /// <summary>完整包的正式权限目录按显式项目发布，不能把生成夹具的空项目当成已授权页面。</summary>

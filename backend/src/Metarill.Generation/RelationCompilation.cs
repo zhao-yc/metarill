@@ -80,7 +80,7 @@ internal static class RelationCompilation
         bool StoredNameWrite(ColumnModel column) => (forService || forExcel) &&
             NonRedundantSelectionCompilation.StoredOverrideBinding(model, owner, page, column) is not null;
         // 系统项目上下文保留既有List等接线，新缓存能力不额外追加隐藏候选或授权依赖。
-        var candidates = forService && !functionForm ? owner.Columns.Where(column=>FixedParentRelationCompilation.HasDeclaration(column)||owner.Source.IsRongyu==0&&column.Source.ControlKind=="SelectPage"||!column.IsSystem&&(DerivedRelationNamesCompilation.DeclaredSource(model,column)||FixedListTarget(model,page,column)||FixedSelectionTarget(model,page,column,includeExact:true)||(column.Source.ControlKind is "List" or "SelectPage")&&ForeignValidationRenderer.Target(model,column)?.IsGlobal==true)||ExcelSelection(column)||StoredNameWrite(column)) : CandidateColumns(model,page);
+        var candidates = forService && !functionForm ? owner.Columns.Where(column=>FixedParentRelationCompilation.HasDeclaration(model,page,column)||owner.Source.IsRongyu==0&&column.Source.ControlKind=="SelectPage"||!column.IsSystem&&(DerivedRelationNamesCompilation.DeclaredSource(model,column)||FixedListTarget(model,page,column)||FixedSelectionTarget(model,page,column,includeExact:true)||(column.Source.ControlKind is "List" or "SelectPage")&&ForeignValidationRenderer.Target(model,column)?.IsGlobal==true)||ExcelSelection(column)||StoredNameWrite(column)) : CandidateColumns(model,page);
         if (scopeSourceId is not null) candidates = owner.Columns.Where(column => column.Source.Id == scopeSourceId);
         foreach (var source in candidates)
         {
@@ -559,7 +559,7 @@ internal static class RelationCompilation
     private static bool UsesProjectListPage(GenerationModel model,TableModel target,PageModel page,ColumnModel source) =>
         source.Source.ControlKind=="List" && !target.IsGlobal && target.Source.IsView==0 && target.Source.IsFunctionTable==0 &&
         (target.Source.IsRongyu==0 || target.Source.IsRongyu==1 && ProjectScopedSingleRelationTarget.UsesFixedListCandidates(model.Catalog)) &&
-        !FixedParentRelationCompilation.HasDeclaration(source) &&
+        !FixedParentRelationCompilation.HasDeclaration(model, page, source) &&
         model.Tables.Any(owner=>owner.Source.Id==page.Source.ConfigTableId && owner.Source.IsFunctionTable==0 &&
             (!owner.IsGlobal||NonRedundantReads.PublishedProjectTreeIntermediate(model.Catalog,owner.Source,page.Source,source.Source,target.Source) is not null));
 

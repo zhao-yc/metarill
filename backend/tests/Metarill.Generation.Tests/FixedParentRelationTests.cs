@@ -72,13 +72,43 @@ public sealed class FixedParentRelationTests
         Assert.Contains(GenerationCapabilityAudit.Collect(model), gap => gap.PageId == page.Source.Id && gap.Column == "config_column_id");
     }
 
+    /// <summary>旧页面专有声明不能作为普通下拉发布，隐藏配置也要指明修复位置。</summary>
+    [Theory]
+    [InlineData(false)] [InlineData(true)]
+    public void Legacy_page_only_binding_is_reported_in_release_validation(bool hidden)
+    {
+        var catalog = Catalog();
+        var field = MoveOwnerDeclarationToPage(catalog);
+        if (hidden)
+        {
+            foreach (var flag in new[] { "isInGrid", "isInEdit", "isInFilter", "isSearch" })
+                field.Extra[flag] = JsonSerializer.SerializeToElement(0);
+            field.IsShow = 0;
+            field.IsEdit = 0;
+        }
+        var model = GenerationModel.Create(catalog, "Example.LegacyParent");
+        var page = model.Tables.SelectMany(table => table.Pages).Single(page => page.Source.Id == field.ConfigPageId);
+        var gap = Assert.Single(GenerationCapabilityAudit.Collect(model), gap =>
+            gap.PageId == field.ConfigPageId && gap.Column == "config_column_id" && gap.Reason.Contains("仅在页面", StringComparison.Ordinal));
+        Assert.Contains("表级", gap.Reason);
+        var failure = Assert.Throws<InvalidOperationException>(() => new FrontendPackager().ValidateForLocalRequest(catalog));
+        Assert.Contains($"{field.ConfigPageId}/config_column_id/detail", failure.Message);
+        Assert.Contains(gap.Reason, failure.Message);
+        var relation = Assert.Single(RelationCompilation.ForPage(model, page, forService: true), relation => relation.SourceColumn.Source.Id == field.ConfigColumnId);
+        Assert.True(relation.ParentBinding!.Declared);
+        Assert.Null(relation.ParentBinding.Binding);
+        if (hidden)
+            Assert.DoesNotContain(RelationCompilation.ForPage(model, page), relation => relation.SourceColumn.Source.Id == field.ConfigColumnId);
+    }
+
     /// <summary>隐藏关联ID仍可保存其他字段；未知声明明确失败且BackendOnly保持可编译，不额外开放隐藏字段候选。</summary>
     [Theory]
-    [InlineData("hidden")] [InlineData("unknown")]
+    [InlineData("hidden")] [InlineData("unknown")] [InlineData("pageOnly")]
     public async Task Hidden_or_unknown_projection_still_compiles_without_broadening_the_api(string scenario)
     {
         var catalog = Catalog();
         if (scenario == "hidden") catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == Sources[1].Page && field.ConfigColumnId == Sources[1].Column);
+        else if (scenario == "pageOnly") MoveOwnerDeclarationToPage(catalog);
         else
         {
             var column = catalog.ConfigColumns.Single(column => column.Id == Sources[1].Column); var json = JsonNode.Parse(column.ControlDetail)!;
@@ -87,7 +117,9 @@ public sealed class FixedParentRelationTests
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-fixed-parent-projection"); var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
         {
-            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.ParentProjection"); var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var generated = new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.ParentProjection");
+            if (scenario == "pageOnly") Assert.Contains(generated.Warnings, warning => warning.Contains("仅在页面", StringComparison.Ordinal));
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             var controller = assembly.GetType("Example.ParentProjection.Generated.Controllers.ConfigPageColumnPage" + Sources[1].Page + "Controller", true)!;
             var service = assembly.GetType("Example.ParentProjection.Generated.Services.ConfigPageColumnService", true)!; var suffix = Sources[1].Page + "_" + Sources[1].Column;
             if (scenario == "hidden")
@@ -102,10 +134,24 @@ public sealed class FixedParentRelationTests
                 // 故意不构造session；未知声明必须在任何数据库或授权对象读取之前作固定失败。
                 var instance = RuntimeHelpers.GetUninitializedObject(service); var method = service.GetMethod("Options" + suffix + "Async")!;
                 var task = (Task)method.Invoke(instance, [new PageRequest { ParentId = "9007199254740993" }, new RuntimeActor(1, "离线", false, catalog.YzProjectId, "1"), CancellationToken.None, null])!;
-                Assert.Contains("固定源父", (await Assert.ThrowsAsync<InvalidOperationException>(() => task)).Message);
+                var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => task);
+                Assert.Contains(scenario == "pageOnly" ? "仅在页面" : "固定源父", failure.Message);
             }
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
+    /// <summary>复现 B1299 前旧页面保存可以把归属只写到覆盖明细。</summary>
+    private static PageColumnMetadata MoveOwnerDeclarationToPage(MetadataCatalog catalog)
+    {
+        var column = catalog.ConfigColumns.Single(column => column.Id == Sources[1].Column);
+        var definition = JsonNode.Parse(column.ControlDetail)!.AsObject();
+        Assert.True(definition.Remove(FixedListParentOwner.PropertyName));
+        column.ControlDetail = definition.ToJsonString();
+        var field = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == Sources[1].Page && field.ConfigColumnId == column.Id);
+        field.Extra["controlDetail"] = JsonSerializer.SerializeToElement(JsonSerializer.Serialize(
+            new Dictionary<string, string> { [FixedListParentOwner.PropertyName] = Sources[1].Owner }));
+        return field;
     }
 
     /// <summary>实际平台整批编译，Service先目标授权，最终关系检查处于写入之前；离线连接工厂禁止任何网络连接。</summary>

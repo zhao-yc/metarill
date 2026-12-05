@@ -18,14 +18,19 @@ internal static class BoundRelationValidationRenderer
     internal static string Call(GenerationModel model, TableModel table, PageModel page, bool creating, bool authorizationOnly)
     {
         var relations = RelationCompilation.ForPage(model, page, true); var result = new StringBuilder();
-        foreach (var column in table.Columns.Where(FixedParentRelationCompilation.HasDeclaration))
+        foreach (var column in table.Columns.Where(column => FixedParentRelationCompilation.HasDeclaration(model, page, column)))
         {
             var relation = relations.SingleOrDefault(candidate => candidate.SourceColumn.Source.Id == column.Source.Id);
             var binding = relation?.ParentBinding?.Binding;
             var trigger = creating ? "true" : "submitted.Contains(" + Literal(column.Source.ColumnName) + ")" + (binding is null ? "" : " || submitted.Contains(" + Literal(binding.SourceParentColumn.Source.ColumnName) + ")");
             var needsValue = !authorizationOnly || binding is null;
             result.AppendLine($"        if (({trigger})" + (needsValue ? $" && entity.{column.Property} is not null" : "") + ")");
-            if (binding is null) result.AppendLine($"            throw new InvalidOperationException({Literal(relation?.ParentBinding?.Reason ?? "固定归属关系缺少已编译目标范围。")});");
+            if (binding is null)
+            {
+                var reason = relation?.ParentBinding?.Reason ?? (FixedParentRelationCompilation.HasDeclaration(column)
+                    ? "固定归属关系缺少已编译目标范围。" : FixedParentRelationCompilation.PageOnlyReason);
+                result.AppendLine($"            throw new InvalidOperationException({Literal(reason)});");
+            }
             else result.AppendLine(authorizationOnly
                 ? $"            AuthorizeBound{Suffix(page, relation!)}(actor, false);"
                 : $"            await ValidateBound{Suffix(page, relation!)}Async(entity, actor, cancellationToken);");
@@ -37,7 +42,7 @@ internal static class BoundRelationValidationRenderer
     internal static string Service(GenerationModel model, TableModel table, PageModel page)
     {
         var result = new StringBuilder();
-        if (table.Columns.Any(FixedParentRelationCompilation.HasDeclaration))
+        if (table.Columns.Any(column => FixedParentRelationCompilation.HasDeclaration(model, page, column)))
             result.AppendLine($"    /// <summary>未知绑定在任何读取之前拒绝，BackendOnly仍保留可编译的明确失败入口。</summary>\n    private static void RejectBound{page.Source.Id}(string reason) => throw new InvalidOperationException(reason);");
         foreach (var relation in Relations(model, page))
         {

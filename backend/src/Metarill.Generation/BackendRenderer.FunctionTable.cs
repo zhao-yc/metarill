@@ -16,7 +16,7 @@ internal static partial class BackendRenderer
     {
         if (HasFunctionOptions(model, table))
         {
-            var options = string.Concat(table.Pages.Select(page => Relations(model, page) +
+            var options = string.Concat(table.Pages.Select(page => Relations(model, page) + BoundRelationValidationRenderer.Service(model, table, page) +
                 DatabaseCheckboxRenderer.Service(model, table, page) + CascadeTreeReadRenderer.Service(model, table, page)));
             var service = CSharpGenerator.Header + $$"""
 using System.Globalization;
