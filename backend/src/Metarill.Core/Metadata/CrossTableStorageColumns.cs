@@ -238,13 +238,15 @@ public static class CrossTableStorageColumns
             {
                 if(!seen.Add(item.Name)||item.Value.ValueKind is not(JsonValueKind.String or JsonValueKind.Null))return false;
                 var value=item.Value.GetString()??"";
-                if(item.Name=="nameField"&&value.Length>0)explicitName=true;
+                // 空白标识沿用普通下拉的继承规则，实际候选页仍由 UsesPage 复核。
+                var declaredValue=!string.IsNullOrWhiteSpace(value);
+                if(item.Name=="nameField"&&declaredValue)explicitName=true;
                 if(item.Name switch
                 {
-                    "tableId"=>value.Length>0&&value!=target.Id,
-                    "table"=>value.Length>0&&value!=target.TableName,
-                    "pageId"=>value.Length>0&&value!=targetPage.Id,
-                    "nameField"=>value.Length>0&&SelectionControlDetail.NormalizeNameField(value)!=name.ColumnName,
+                    "tableId"=>declaredValue&&value!=target.Id,
+                    "table"=>declaredValue&&value!=target.TableName,
+                    "pageId"=>declaredValue&&value!=targetPage.Id,
+                    "nameField"=>declaredValue&&SelectionControlDetail.NormalizeNameField(value)!=name.ColumnName,
                     "whereSql"=>!RepeatsPublishedConditions(value),
                     "orderBy"=>false,
                     _=>true

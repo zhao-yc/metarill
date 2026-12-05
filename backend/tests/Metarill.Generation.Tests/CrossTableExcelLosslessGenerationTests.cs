@@ -165,9 +165,11 @@ public sealed class CrossTableExcelLosslessGenerationTests
 
     /// <summary>只开放原辅助下拉时，候选发布与生成页返回同一个层名称。</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public void Legacy_primary_auxiliary_publishes_only_its_cascade_label(int sourceStorage)
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public void Legacy_primary_auxiliary_publishes_only_its_cascade_label(int sourceStorage, bool blankOverride)
     {
         var catalog = CrossTableExcelImportColumnsTests.Catalog("auxiliaryid", "string");
         var source = catalog.ConfigTables.Single(table => table.Id == "2");
@@ -180,13 +182,22 @@ public sealed class CrossTableExcelLosslessGenerationTests
         cascade.ControlDetail = detail.ToJsonString();
         var targetPage = catalog.ConfigPages.Single(page => page.ConfigTableId == "3");
         catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == page.Id && field.ConfigColumnId == cascade.Id);
-        catalog.ConfigColumns.Add(new()
+        var auxiliary = new ColumnMetadata
         {
             Id = "28", ConfigTableId = source.Id, ColumnName = "country_id", Name = "国家", LogicalType = "int64",
             ControlKind = "List", LinkConfigTableId = "3", ControlDetail = JsonSerializer.Serialize(
                 new { tableId = "3", pageId = targetPage.Id, nameField = " \tID\r " })
-        });
-        catalog.ConfigPageColumns.Add(new() { Id = "20128", ConfigPageId = page.Id, ConfigColumnId = "28", IsShow = 1 });
+        };
+        var mapping = new PageColumnMetadata { Id = "20128", ConfigPageId = page.Id, ConfigColumnId = "28", IsShow = 1 };
+        if (blankOverride)
+        {
+            // 名称沿用表字段，显式空页面沿用实际关联页。
+            auxiliary.Extra["linkConfigPageId"] = JsonSerializer.SerializeToElement(targetPage.Id);
+            mapping.Extra["controlDetail"] = JsonSerializer.SerializeToElement(
+                """{"tableId":" \t ","table":" \r ","pageId":" \t ","nameField":" \n "}""");
+        }
+        catalog.ConfigColumns.Add(auxiliary);
+        catalog.ConfigPageColumns.Add(mapping);
         RedundantMultiNameCacheTests.Published(catalog);
 
         var model = GenerationModel.Create(catalog, "Example.CascadeAuxiliaryName");

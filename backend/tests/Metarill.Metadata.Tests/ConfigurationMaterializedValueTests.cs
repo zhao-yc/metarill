@@ -318,9 +318,13 @@ public sealed partial class ConfigurationMaterializedValueTests
         await Save("config_column", 21, patch);
         Assert.Equal(11L, f.Get("config_column", 21)["link_config_table_id"]);
 
-        const string order = """{"orderBy":"name DESC"}""";
+        const string order = """{"tableId":" \t ","table":" \r ","nameField":" \n ","orderBy":"name DESC"}""";
         await Save("config_page_column", 41, new() { ["control_detail"] = order });
         Assert.Equal(order, f.Get("config_page_column", 41)["control_detail"]);
+        // 表级显示字段填空白时仍用默认 name，页面排序继续独立生效。
+        var defaults = """{"tableId":"11","table":"country","nameField":" \t "}""";
+        await Save("config_column", 21, new() { ["control_detail"] = defaults });
+        Assert.Equal(defaults, f.Get("config_column", 21)["control_detail"]);
         foreach (var incompatible in new[] { """{"whereSql":"status=2"}""", """{"nameField":"id"}""" })
         {
             var before = f.Snapshot();
@@ -331,6 +335,9 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
 
         await Save("config_column", 21, new() { ["link_config_page_id"] = 32L });
+        const string linkedPageFallback = """{"pageId":" \t ","orderBy":"name DESC"}""";
+        await Save("config_page_column", 41, new() { ["control_detail"] = linkedPageFallback });
+        Assert.Equal(linkedPageFallback, f.Get("config_page_column", 41)["control_detail"]);
         f.Add("config_page", Row(("id",35L),("yz_project_id",1L),("config_table_id",11L),("name","另一个页面")));
         // 两页都公开同一个名称，单独核对级联拒绝切换已绑定的字典页。
         AddSelectionProjection(f, 77, 35, 62);
