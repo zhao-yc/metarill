@@ -8,7 +8,8 @@ internal static class DerivedCascadeNamesRenderer
     internal static string Reader(GenerationModel model,TableModel table,PageModel page,CascadeTreeReadModel plan)
     {
         var suffix=page.Source.Id+"_"+plan.Source.Source.Id;var (dependencies,sortDependencies,targets,sortTargets)=DerivedCascadeNamesCompilation.Require(model,table,plan);var scopes=plan.TargetPage.Scopes.Select(scope=>"        bound.Add(new("+Literal(scope.Column.Source.ColumnName)+",FixedReadComparison.Equal,"+(scope.Column.Type=="string?"?"actor.ProjectId":"long.Parse(actor.ProjectId,CultureInfo.InvariantCulture)")+"));");
-        var parent=plan.Parent;var nodeParent=parent.Type=="string?"?"NonRedundantReads.Value<string?>(row,"+Literal(parent.Source.ColumnName)+")":"NonRedundantReads.Value<long?>(row,"+Literal(parent.Source.ColumnName)+")?.ToString(CultureInfo.InvariantCulture)";
+        var parent=plan.Parent;var nodeParent=$"NonRedundantReads.Value<{parent.Type}>(row,{Literal(parent.Source.ColumnName)})"+
+            (parent.Type=="string?"?"":"?.ToString(CultureInfo.InvariantCulture)");
         var condition=plan.ScopedCondition?"null":FixedPageConditionCompilation.Bound(plan.TargetPage,"CascadeCondition"+suffix);
         var separateOrder = sortDependencies.Count > 0;
         var readPlan="DerivedCascadePlan"+suffix+(plan.ScopedCondition||targets.Count>0||
@@ -18,7 +19,7 @@ internal static class DerivedCascadeNamesRenderer
         var start=plan.ScopedCondition?$"{candidateMethod}({Literal(plan.Target.Source.Id)},{Literal(plan.TargetPage.Source.Id)}":
             NonRedundantReadCompilation.RelationPlanStart(plan.Target,plan.TargetPage);
         var label=MultiSelectExcelRenderer.LabelText(plan.Name,$"NonRedundantReads.Value<{plan.Name.Type}>(row,{Literal(plan.Name.Source.ColumnName)})");
-        var parents=parent.Type=="string?"?"var keys=ids.Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray();var rows=await CascadeScope"+suffix+"(actor).Where(row=>keys.Contains(row."+parent.Property+"!)).Distinct().ToListAsync(row=>row."+parent.Property+",ct);return rows.Select(text=>long.Parse(text!,CultureInfo.InvariantCulture)).ToHashSet();":"var keys=ids.ToArray();var rows=await CascadeScope"+suffix+"(actor).Where(row=>row."+parent.Property+"!=null&&keys.Contains(row."+parent.Property+".Value)).Distinct().ToListAsync(row=>row."+parent.Property+",ct);return rows.Select(value=>value!.Value).ToHashSet();";
+        var parents=plan.TextKey?"":CascadeTreeReadRenderer.NumericParentProbe(plan,suffix);
         var parentFilter=ParentFilter(plan);
         var childArgs=plan.TextKey?"parentId,ct":"parentId,_,ct";
         var children = separateOrder ? $"async({childArgs})=>await OrderedCascadeChildren{suffix}Async(parentId,actor,requireSourceList,requireTargetList,ct)" :
@@ -106,7 +107,13 @@ internal static class DerivedCascadeNamesRenderer
     /// <summary>图批量路径和后代筛选共享同一读计划，分页前按原图算法恢复可见祖先。</summary>
     internal static string Graph(PageModel page,CascadeTreeReadModel plan)
     {
-        var suffix=page.Source.Id+"_"+plan.Source.Source.Id;var parents=plan.Parent.Type=="string?"?"parents.Select(id=>(object?)id.ToString(CultureInfo.InvariantCulture)).ToArray()":"parents.Select(id=>(object?)id).ToArray()";
+        var suffix=page.Source.Id+"_"+plan.Source.Source.Id;
+        var parents=plan.Parent.Type switch
+        {
+            "string?" => "parents.Select(id=>(object?)id.ToString(CultureInfo.InvariantCulture)).ToArray()",
+            "int?" => "parents.Select(id=>(object?)checked((int)id)).ToArray()",
+            _ => "parents.Select(id=>(object?)id).ToArray()"
+        };
         var key=Literal(plan.Key.Source.ColumnName);
         var scope=$"CascadeScope{suffix}(actor,false,false)";
         var set=plan.Int32Key?"keys.Cast<object?>().ToArray()":"ids.Select(id=>(object?)id).ToArray()";
@@ -155,7 +162,12 @@ internal static class DerivedCascadeNamesRenderer
     {
         var column=Literal(plan.Parent.Source.ColumnName);
         if(plan.TextKey)return $"parentId is null?FixedReadFilter.ForTextTreeRoot({column}):FixedReadFilter.ForTextTree({column},[parentId])";
-        var value=plan.Parent.Type=="string?"?"parentId.Value.ToString(CultureInfo.InvariantCulture)":"(object)parentId.Value";
+        var value=plan.Parent.Type switch
+        {
+            "string?" => "parentId.Value.ToString(CultureInfo.InvariantCulture)",
+            "int?" => "(object)checked((int)parentId.Value)",
+            _ => "(object)parentId.Value"
+        };
         return $"parentId is null?{Root(plan)}:new({column},FixedReadComparison.Equal,{value})";
     }
 

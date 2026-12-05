@@ -12,7 +12,7 @@ internal static class CascadeTreeTopologyRenderer
         var nodeKey=plan.Key.Property;
         var rowKey=plan.Key.IsId?"row.Id":$"row.{nodeKey}!.Value";
         var projection=$"row=>new {table.EntityType}{{{nodeKey}=row.{nodeKey},{parent.Property}=row.{parent.Property}}}";
-        var keys=parent.Type=="string?"?"parents.Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray()":"parents.ToArray()";
+        var keys=plan.BindNumericParents("parents");
         var predicate=parent.Type=="string?"?$"values.Contains(row.{parent.Property}!)":$"row.{parent.Property}!=null&&values.Contains(row.{parent.Property}.Value)";
         var validate=plan.Int32Key?$"if(id>int.MaxValue){{_=CascadeScope{suffix}(actor,false,false,true);return null;}}\n            ":"";
         var stop=plan.Int32Key?"if(after>=int.MaxValue)return [];\n            ":"";

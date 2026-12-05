@@ -426,16 +426,6 @@ public static class CrossTableStorageColumns
         return key;
     }
 
-    /// <summary>父列必须容纳上一级已证明的完整业务键域，默认主键使用 64 位整数。</summary>
-    public static bool CanStoreParentKey(ColumnMetadata parent, ColumnMetadata? alternateKey) =>
-        parent.LogicalType.ToLowerInvariant() switch
-        {
-            "string" => true,
-            "int64" => alternateKey?.LogicalType != "string",
-            "int32" => alternateKey?.LogicalType == "int32",
-            _ => false
-        };
-
     /// <summary>精简运行时目录保留各层实际引用的业务键索引，由完整计划验证坏定义。</summary>
     public static IReadOnlySet<(string TableId,string IndexId)> RequiredNodeIndexes(MetadataCatalog catalog)
     {

@@ -196,7 +196,7 @@ internal static class CrossTableCacheProof
                 var parent=columns.SingleOrDefault(x=>string.Equals(x.ColumnName,Text(level,"parentField",""),StringComparison.OrdinalIgnoreCase));
                 if(parent is null||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||
                     parent.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList"||
-                    !CrossTableStorageColumns.CanStoreParentKey(parent,previousKey)||!storage.IsPhysical(parent)||Enabled(parent)||
+                    !CascadeTreeStorageColumns.CanStoreParentKey(parent,previousKey)||!storage.IsPhysical(parent)||Enabled(parent)||
                     parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=previous.Id)
                     throw new InvalidOperationException("跨表名称缓存父键不是已声明物理关系。");
             }

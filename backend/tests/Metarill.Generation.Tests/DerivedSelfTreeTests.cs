@@ -192,6 +192,8 @@ public sealed class DerivedSelfTreeTests
     [InlineData("string","string",true)]
     [InlineData("int32","string",false)]
     [InlineData("int32","int64",true)]
+    [InlineData("int32","int32",false)]
+    [InlineData("int32","int32",true)]
     public async Task Derived_tree_names_keep_the_business_key(string keyType,string parentType,bool redundant)
     {
         const string ns="Example.DerivedTreeBusinessKey";
@@ -245,13 +247,13 @@ public sealed class DerivedSelfTreeTests
                     ?"new(\"node_business_key\",FixedReadComparison.Equal,(int)id)"
                     :"new(\"node_business_key\",FixedReadComparison.Equal,id)",generatedSource);
             if(keyType=="int32"&&!redundant)
-                await ExerciseInt32KeyQueries(assembly,service,candidate,ns,catalog.YzProjectId);
+                await ExerciseInt32KeyQueries(assembly,service,candidate,ns,catalog.YzProjectId,parentType=="int32");
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
     }
 
     /// <summary>执行实际生成的派生候选和批量图，确认 SQL 参数类型及越界读取。</summary>
-    private static async Task ExerciseInt32KeyQueries(Assembly assembly,Type serviceType,NonRedundantReadPlan plan,string ns,string project)
+    private static async Task ExerciseInt32KeyQueries(Assembly assembly,Type serviceType,NonRedundantReadPlan plan,string ns,string project,bool int32Parent)
     {
         var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes)
         {
@@ -293,6 +295,35 @@ public sealed class DerivedSelfTreeTests
         Assert.Equal("2147483647",selected.GetString());
         Assert.Contains("FOR SHARE",transport.Commands[^1].Sql,StringComparison.OrdinalIgnoreCase);
         Assert.Contains("根节点",transport.Commands[^1].Values);
+        if(int32Parent)
+        {
+            const string parentColumn="parent_derived_key_tree_id";
+            static object? TreeRow(string field,bool root)=>field switch
+            {
+                "id"=>root?9_007_199_254_740_993L:9_007_199_254_740_994L,
+                "node_business_key"=>root?int.MaxValue:21,
+                parentColumn=>root?null:int.MaxValue,
+                "name"=>root?"根节点":"子节点",
+                _=>null
+            };
+            transport.RowValue=(field,sql)=>TreeRow(field,sql.Contains($"`{parentColumn}` IS NULL",StringComparison.Ordinal));
+            var child=await session.InTransactionAsync(()=>(Task<JsonElement>)import.Invoke(service,
+                [JsonSerializer.SerializeToElement("根节点/子节点"),actor,CancellationToken.None])!);
+            Assert.Equal("21",child.GetString());
+            var command=transport.Commands[^1];
+            Assert.Contains($"`{parentColumn}`=",command.Sql);
+            Assert.Contains(command.Values,value=>value is int key&&key==int.MaxValue);
+
+            // 后代扫描的父批参数也绑定为 INT，最后一次查询空集合结束。
+            var before=transport.Commands.Count;
+            transport.RowValue=(field,sql)=>TreeRow(field,!sql.Contains($"`{parentColumn}` IN (",StringComparison.Ordinal));
+            transport.OnRootRead=()=>{if(transport.Commands.Count==before+2)transport.HasRow=false;};
+            var descendants=await session.InReadSnapshotAsync(()=>graph.FilterIdsAsync(int.MaxValue,false));
+            Assert.Equal(new long[]{21,int.MaxValue},descendants);
+            Assert.Equal(3,transport.Commands.Count-before);
+            Assert.Contains(transport.Commands[before+1].Values,value=>value is int key&&key==int.MaxValue);
+            Assert.Contains(transport.Commands[before+2].Values,value=>value is int key&&key==21);
+        }
     }
 
     private sealed class Int32TreeAuthorization(RuntimeActor actor):IRuntimeAuthorization

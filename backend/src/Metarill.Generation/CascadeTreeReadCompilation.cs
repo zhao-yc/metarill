@@ -19,6 +19,22 @@ internal sealed record CascadeTreeReadModel(ColumnModel Source,TableModel Target
 
     /// <summary>普通图和固定 SQL 批读共用同一节点键范围，两者保持数据库参数类型对应物理列。</summary>
     internal string Int32Keys=>"ids.Where(id=>id is >=1 and <=int.MaxValue).Select(id=>(int)id).ToArray()";
+
+    /// <summary>单父值已经通过上一级节点校验，按实际父列类型绑定并保留空根。</summary>
+    internal string BindNumericParent(string value) => Parent.Type switch
+    {
+        "string?" => value+"?.ToString(CultureInfo.InvariantCulture)",
+        "int?" => value+" is null?(int?)null:checked((int)"+value+".Value)",
+        _ => value
+    };
+
+    /// <summary>当前层探测及子树遍历只接收已验证节点，批量参数沿实际父列类型。</summary>
+    internal string BindNumericParents(string values) => Parent.Type switch
+    {
+        "string?" => values+".Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray()",
+        "int?" => values+".Select(id=>checked((int)id)).ToArray()",
+        _ => values+".ToArray()"
+    };
 }
 internal sealed record CascadeTreeReadResult(CascadeTreeReadModel? Definition,string? Reason);
 
@@ -80,7 +96,11 @@ internal static class CascadeTreeReadCompilation
             var name=target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"nameField","name")),StringComparison.OrdinalIgnoreCase));
             var parent=target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,Text(tree,"parentField"),StringComparison.OrdinalIgnoreCase));
             bool Physical(ColumnModel column)=>NonRedundantReadCompilation.Physical(model,target,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")&&!column.IsJsonArray&&!ManagerCredentialCompilation.IsCredential(target,column);
-            if(name is null || parent is null || name.Source.Id==parent.Source.Id || name.IsJsonArray || name.Source.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.Source.LogicalType) || parent.Type is not("string?" or "long?") || !Physical(parent)||parent.IsSystem)return Gap("名称/父字段必须为非凭据物理标量，父字段为字符串或int64。");
+            if(name is null || parent is null || name.Source.Id==parent.Source.Id || name.IsJsonArray ||
+                name.Source.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.Source.LogicalType)||!Physical(parent)||parent.IsSystem)
+                return Gap("名称和父字段必须为已声明的非凭据标量。");
+            if(!CascadeTreeStorageColumns.CanStoreParentKey(parent.Source,key.Source))
+                return Gap("自树父字段类型必须容纳已发布的节点键。");
             var derived=!NonRedundantReadCompilation.Physical(model,target,name);
             var storedName=!derived&&!Physical(name)&&SelfTreeCache.IsPublishedStoredName(model.Catalog,target.Source,name.Source);
             if(!derived&&!storedName&&!Physical(name))return Gap("物理Join名称仍需独立缓存证明。");

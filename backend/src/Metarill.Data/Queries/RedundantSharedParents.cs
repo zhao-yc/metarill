@@ -281,7 +281,7 @@ public static class RedundantSharedParents
             if(display.ColumnName=="id"||display.IsVirtualColumn!=0||
                 display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType))throw Unsupported();
             var parent=previous is null?null:targetColumns.Single(c=>string.Equals(c.ColumnName,Text(level,"parentField",""),StringComparison.OrdinalIgnoreCase));
-            if(parent is not null&&(!Scalar(ts,target,parent)||!CrossTableStorageColumns.CanStoreParentKey(parent,previousKey)||
+            if(parent is not null&&(!Scalar(ts,target,parent)||!CascadeTreeStorageColumns.CanStoreParentKey(parent,previousKey)||
                 parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=previous!.Id))throw Unsupported();
             var textKey=alternate?.LogicalType=="string";
             var required=new[]{display.Id}.Concat(parent is null?[]:new[]{parent.Id}).ToArray();

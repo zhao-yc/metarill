@@ -169,7 +169,7 @@ public static partial class MySqlNonRedundantReadCompiler
         var parent=members.Single(column=>string.Equals(column.ColumnName,Value(tree,"parentField"),StringComparison.OrdinalIgnoreCase));
         var name=members.Single(column=>string.Equals(column.ColumnName,CascadeTreeStorageColumns.NormalizePrimaryField(Value(tree,"nameField") is {Length:>0} field?field:"name"),StringComparison.OrdinalIgnoreCase));
         if(parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||
-            parent.LogicalType is not("string" or "int64")||!GlobalPhysicalRelationValue.IsScalar(storage,target,parent)&&!IsSelfTreeParent(target,storage,parent)||
+            !CascadeTreeStorageColumns.CanStoreParentKey(parent,key)||!GlobalPhysicalRelationValue.IsScalar(storage,target,parent)&&!IsSelfTreeParent(target,storage,parent)||
             parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id||
             name.Id==parent.Id||name.LogicalType!="string"&&!MultiValueLabel.IsTyped(name.LogicalType)||
             name.IsVirtualColumn!=0||ExactDataManageValues.IsSensitiveField(name.ColumnName)||

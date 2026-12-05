@@ -126,6 +126,16 @@ public static class CascadeTreeStorageColumns
         }
         catch(Exception error)when(error is JsonException or InvalidOperationException or ArgumentException){return false;}
     }
+    /// <summary>父列必须容纳上一级的完整键域，省略业务键时按默认 64 位主键校验。</summary>
+    public static bool CanStoreParentKey(ColumnMetadata parent, ColumnMetadata? key) =>
+        parent.LogicalType.ToLowerInvariant() switch
+        {
+            "string" => true,
+            "int64" => key?.LogicalType != "string",
+            "int32" => key?.LogicalType == "int32",
+            _ => false
+        };
+
     /// <summary>树节点键必须来自目标实体；业务键要求非空整型或文本及与项目范围相符的唯一索引。</summary>
     public static (ColumnMetadata Key,string? IndexId) ResolveNodeKey(MetadataCatalog catalog,TableMetadata table,string name) =>
         ResolveNodeKey(catalog,table,name,allowInt32:true);

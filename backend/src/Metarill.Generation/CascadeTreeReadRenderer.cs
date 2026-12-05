@@ -40,7 +40,6 @@ internal static class CascadeTreeReadRenderer
         foreach(var plan in CascadeTreeReadCompilation.ForService(model,table,page))
         {
             var suffix=page.Source.Id+"_"+plan.Source.Source.Id;var target=plan.Target;var parent=plan.Parent;var name=plan.Name;var sameRow=target.Source.Id==table.Source.Id;
-            string ParentValue(string expression)=>parent.Type=="string?"?expression+"?.ToString(CultureInfo.InvariantCulture)":expression;
             string NodeParent(string expression)=>parent.Type=="string?"?expression:expression+"?.ToString(CultureInfo.InvariantCulture)";
             var key=plan.Key.Property;
             var nodeId=plan.Key.IsId?"row.Id":$"row.{key}!.Value";
@@ -76,10 +75,8 @@ internal static class CascadeTreeReadRenderer
             result.AppendLine("    /// <summary>只投影树结构必需三列，候选有界且不加载整表。</summary>")
                 .AppendLine($"    private Metarill.Core.Cascades.SelfTreeReader CascadeReader{suffix}(RuntimeActor actor,bool locking=false,bool requireSourceList=true,bool requireTargetList=true) => new(")
                 .AppendLine($"        async (id,ct)=>{{{lookup}if(locking)query=query.ForUpdate();var row=await query.FirstAsync({projection},ct);return row is null?null:new Metarill.Core.Cascades.CascadeTreeNode({nodeId},{label},{NodeParent("row."+parent.Property)});}},")
-                .AppendLine($"        async (parentId,_,ct)=>{{var query=CascadeScope{suffix}(actor);var parentKey={ParentValue("parentId")};query=parentId is null?query.Where(row=>row.{parent.Property}==null{(parent.Type=="string?"?$"||row.{parent.Property}==\"\"":"")}):query.Where(row=>row.{parent.Property}==parentKey);var rows=await query{ordering}.ToListAsync({projection},ct);return rows.Select(row=>new Metarill.Core.Cascades.CascadeTreeNode({nodeId},{label},{NodeParent("row."+parent.Property)})).ToArray();}},")
-                .AppendLine(parent.Type=="string?"
-                    ? $"        async (ids,ct)=>{{var keys=ids.Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray();var rows=await CascadeScope{suffix}(actor).Where(row=>keys.Contains(row.{parent.Property}!)).Distinct().ToListAsync(row=>row.{parent.Property},ct);return rows.Select(text=>long.Parse(text!,CultureInfo.InvariantCulture)).ToHashSet();}},"
-                    : $"        async (ids,ct)=>{{var keys=ids.ToArray();var rows=await CascadeScope{suffix}(actor).Where(row=>row.{parent.Property}!=null&&keys.Contains(row.{parent.Property}.Value)).Distinct().ToListAsync(row=>row.{parent.Property},ct);return rows.Select(value=>value!.Value).ToHashSet();}},")
+                .AppendLine($"        async (parentId,_,ct)=>{{var query=CascadeScope{suffix}(actor);var parentKey={plan.BindNumericParent("parentId")};query=parentId is null?query.Where(row=>row.{parent.Property}==null{(parent.Type=="string?"?$"||row.{parent.Property}==\"\"":"")}):query.Where(row=>row.{parent.Property}==parentKey);var rows=await query{ordering}.ToListAsync({projection},ct);return rows.Select(row=>new Metarill.Core.Cascades.CascadeTreeNode({nodeId},{label},{NodeParent("row."+parent.Property)})).ToArray();}},")
+                .AppendLine($"        async (ids,ct)=>{{{NumericParentProbe(plan,suffix)}}},")
                 .AppendLine($"        {Literal(plan.Joiner)});");
             result
                 .AppendLine("    /// <summary>同一读取事务内回读根链及候选，保留原组件请求合同。</summary>")
@@ -95,5 +92,20 @@ internal static class CascadeTreeReadRenderer
                 .AppendLine("    },cancellationToken);");
         }
         return result.Append(CrossTableReadRenderer.Service(model,table,page)).ToString();
+    }
+
+    /// <summary>物理和派生名称候选均在实际父列探测下一层，返回原 64 位图接口集合。</summary>
+    internal static string NumericParentProbe(CascadeTreeReadModel plan,string suffix)
+    {
+        var parent=plan.Parent;
+        var predicate=parent.Type=="string?"?$"keys.Contains(row.{parent.Property}!)":
+            $"row.{parent.Property}!=null&&keys.Contains(row.{parent.Property}.Value)";
+        var value=parent.Type switch
+        {
+            "string?" => "text=>long.Parse(text!,CultureInfo.InvariantCulture)",
+            "int?" => "value=>(long)value!.Value",
+            _ => "value=>value!.Value"
+        };
+        return $"var keys={plan.BindNumericParents("ids")};var rows=await CascadeScope{suffix}(actor).Where(row=>{predicate}).Distinct().ToListAsync(row=>row.{parent.Property},ct);return rows.Select({value}).ToHashSet();";
     }
 }

@@ -235,11 +235,12 @@ public sealed class CascadeTreeExcelTests
     [InlineData(1,"string",true,true,true)]
     [InlineData(0,"int64",false,false,false,true)]
     [InlineData(1,"string",false,true,false,true)]
+    [InlineData(1,"string",false,false,false,true,true)]
     public async Task Ordinary_self_tree_uses_its_unique_business_node_key(
-        int targetMode,string sourceType,bool textKey,bool keyAsName=false,bool legacyCase=false,bool int32Key=false)
+        int targetMode,string sourceType,bool textKey,bool keyAsName=false,bool legacyCase=false,bool int32Key=false,bool int32Parent=false)
     {
         const string ns="Example.TreeBusinessKey";
-        var catalog=RedundantMultiNameCacheTests.Published(Catalog("businesskey",sourceType,textKey?"string":"int64"));
+        var catalog=RedundantMultiNameCacheTests.Published(Catalog("businesskey",sourceType,textKey?"string":int32Parent?"int32":"int64"));
         catalog.ConfigTables.Single(table=>table.Id=="2").IsRongyu=0;
         catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=targetMode;
         foreach(var page in catalog.ConfigPages.Where(page=>page.ConfigTableId=="2"))page.Extra.Remove("type");
@@ -303,6 +304,12 @@ public sealed class CascadeTreeExcelTests
             Assert.Contains("ImportCascade201_25Async",service);
             Assert.Contains("ImportCascade202_25Async",service);
             Assert.Contains("ExcelCascadeTreeId(entity)",service);
+            if(int32Parent)
+            {
+                Assert.Contains("checked((int)parentId.Value)",service);
+                Assert.Contains("parents.Select(id=>checked((int)id))",service);
+                Assert.Contains("rows.Select(value=>(long)value!.Value).ToHashSet()",service);
+            }
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
             const System.Reflection.BindingFlags hidden=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
             var serviceType=assembly.GetType(ns+".Generated.Services.BusinesskeySourceService",true)!;
@@ -321,6 +328,19 @@ public sealed class CascadeTreeExcelTests
             foreach(var operation in new[]{"restore","build"})await NonRedundantApplicationFixture.BuildAsync(app,operation);
         }
         finally { if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+
+        if(int32Parent)
+        {
+            var upperKey=catalog.ConfigColumns.Single(column=>column.Id=="38");
+            upperKey.LogicalType="int64";
+            var wide=GenerationModel.Create(catalog,ns);
+            var wideOwner=wide.Tables.Single(table=>table.Source.Id=="2");
+            var tooNarrow=CascadeTreeReadCompilation.Resolve(wide,wideOwner,wideOwner.Pages.Single(page=>page.Source.Id=="201"),
+                wideOwner.Columns.Single(column=>column.Source.Id=="25"));
+            Assert.Null(tooNarrow.Definition);
+            Assert.Contains("父字段类型",tooNarrow.Reason);
+            upperKey.LogicalType="int32";
+        }
 
         catalog.ConfigIndexes.Clear();
         var missing=GenerationModel.Create(catalog,ns);

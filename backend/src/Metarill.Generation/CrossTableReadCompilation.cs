@@ -71,7 +71,7 @@ internal static class CrossTableReadCompilation
                     parent=target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,Text(entry,"parentField",""),StringComparison.OrdinalIgnoreCase));
                     if(parent is null||parent.IsSystem||!Physical(parent))return Gap("非首层必须有物理父键。");
                     if(result[^1].TextKey&&parent.Type!="string?")return Gap("文本上级业务键要求真实文本父字段。");
-                    if(!CrossTableStorageColumns.CanStoreParentKey(parent.Source,result[^1].AlternateKey?.Source))
+                    if(!CascadeTreeStorageColumns.CanStoreParentKey(parent.Source,result[^1].AlternateKey?.Source))
                         return Gap("跨表父键类型必须容纳上级业务键。");
                     if(!string.IsNullOrWhiteSpace(parent.Source.LinkConfigTableId)&&parent.Source.LinkConfigTableId!=result[^1].Target.Source.Id)return Gap("父键未指向上一层。");
                 }

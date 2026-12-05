@@ -126,7 +126,10 @@ public static class SelfTreeCache
         var columns=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(c=>c.ConfigTableId==target.Id));var storage=MetadataStoragePolicy.ForTable(catalog,target);var value=columns.Single(c=>string.Equals(c.ColumnName,CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"nameField","name")),StringComparison.OrdinalIgnoreCase));var parent=columns.Single(c=>string.Equals(c.ColumnName,Text(tree,"parentField",""),StringComparison.OrdinalIgnoreCase));
         var derived=!storage.IsPhysical(value);
         var storedName=IsPublishedStoredName(catalog,target,value);
-        if(value.Id==parent.Id||value.LogicalType!="string"&&!MultiValueLabel.IsTyped(value.LogicalType)||(!derived&&!storedName&&!Scalar(storage,value))||derived&&(target.IsRongyu!=0||value.IsVirtualColumn!=0||storage.Kind(value)!=MetadataFieldStorage.Join)||parent.LogicalType is not("string" or "int64")||!Scalar(storage,parent)||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id"||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id)throw Invalid();
+        if(value.Id==parent.Id||value.LogicalType!="string"&&!MultiValueLabel.IsTyped(value.LogicalType)||
+            (!derived&&!storedName&&!Scalar(storage,value))||derived&&(target.IsRongyu!=0||value.IsVirtualColumn!=0||storage.Kind(value)!=MetadataFieldStorage.Join)||
+            !Scalar(storage,parent)||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id"||
+            parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=target.Id)throw Invalid();
         // 派生叶子须由同一匹配编译器证明，缓存一律使用原名称文本。
         var global=GlobalCrossTableTarget.Declared(target);
         var globalSource=GlobalCrossTableTarget.Declared(source);
@@ -144,11 +147,12 @@ public static class SelfTreeCache
         var storedNameScope=storedName&&UsesStoredNameScope(catalog,target,value,publishedPageId);
         var nodeScope=HasPublishedTreeNodeScope(catalog,publishedPageId,value.Id);
         var keyName=CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"idField","id"));
-        if(keyName!="id")
+        var key=keyName=="id"?null:CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
+        if(!CascadeTreeStorageColumns.CanStoreParentKey(parent,key))throw Invalid();
+        if(key is not null)
         {
-            var key=CascadeTreeStorageColumns.ResolveNodeKey(catalog,target,keyName).Key;
             if(key.Id==parent.Id)throw Invalid();
-            if(key.LogicalType=="string"&&(foreign.LogicalType!="string"||parent.LogicalType!="string"))throw Invalid();
+            if(key.LogicalType=="string"&&foreign.LogicalType!="string")throw Invalid();
             // 已开放的节点条件由下方真实发布页校验，业务键不重复走仅支持常量的旧叶级证明。
             if(publishedPageId is not null&&!derived&&!scoped&&!stored&&!nodeScope)
             {

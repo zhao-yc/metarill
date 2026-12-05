@@ -55,7 +55,7 @@ internal static class CascadeTreeExcelRenderer
         {
             {{parse}}
             var query={{query}};
-            var parentKey={{(parent.Type=="string?"?"parentId?.ToString(CultureInfo.InvariantCulture)":"parentId")}};
+            var parentKey={{read.BindNumericParent("parentId")}};
             query=parentId is null?query.Where(row=>row.{{parent.Property}}==null{{(parent.Type=="string?"?$"||row.{parent.Property}==\"\"":"")}}):query.Where(row=>row.{{parent.Property}}==parentKey);
             if(currentRead)query=query.ForUpdate();
             var rows=await query.OrderBy(row=>row.{{key}}).Limit(2).ToListAsync({{projection}},ct);
