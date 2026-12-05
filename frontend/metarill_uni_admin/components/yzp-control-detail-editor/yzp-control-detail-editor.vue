@@ -650,11 +650,11 @@ export default {
 		},
 		listOptionFieldsRequestKey() {
 			if (!this.isListControl || !this.resolvedConfigColumnId) return ''
-			const { tableId, table } = this.listForm
-			// 原样传回页级明细中的历史大整数标识，服务端仅取目标页。
+			// 已提交给外层编辑器的表 ID 和物理表名成对查询，避免 v-model 先更新时混用前后两张表。
 			const detail = this.entity?.controlDetail || ''
+			const { tableId, table } = this.parseListForm(detail)
 			const pageControlDetail = Object.prototype.hasOwnProperty.call(readRelationDefinition(detail), 'pageId') ? detail : null
-			return JSON.stringify([this.resolvedConfigColumnId, tableId, tableId ? '' : table, pageControlDetail])
+			return JSON.stringify([this.resolvedConfigColumnId, tableId, table, pageControlDetail])
 		},
 		isSelectPage() {
 			return this.resolvedControlKind === SELECT_PAGE || this.resolvedControlKind === MULTI_SELECT_PAGE
@@ -965,55 +965,38 @@ export default {
 				}
 			})
 		},
-		syncSelectedConfigTableMeta(tableId, shouldEmit = false) {
-			if (!tableId) {
-				return
-			}
+		// 详情请求只补回显。切换记录或目标后，旧回执不能改动当前表单。
+		syncSelectedConfigTableMeta(tableId) {
+			if (!tableId) return
+			const form = this.listForm
+			const entity = this.entity
+			const sourceId = this.resolvedConfigColumnId
 			yzp.request({
 				url: CONFIG_TABLE_DETAIL_URL + tableId,
 				sendSessionId: true,
 				success: (res) => {
-					if (res.code !== 200 || !res.data) {
-						return
-					}
-					if (!this.listForm || this.listForm.tableId !== tableId) {
-						return
-					}
+					if (res.code !== 200 || !res.data || !this.isListControl || this.entity !== entity ||
+						this.resolvedConfigColumnId !== sourceId || this.listForm !== form || form.tableId !== tableId) return
 					const nextTable = res.data.tableName || ''
-					if (this.listForm.table === nextTable) {
-						return
-					}
+					if (form.table === nextTable) return
 					this.isSyncing = true
-					this.listForm.table = nextTable
-					this.$nextTick(() => {
-						this.isSyncing = false
-						if (shouldEmit && this.isListControl) {
-							this.emitEntity(this.buildListPayload(true))
-						}
-					})
+					form.table = nextTable
+					this.$nextTick(() => { this.isSyncing = false })
 				}
 			})
 		},
+		// 原选择器返回同一条候选的 ID 和表名，直接同步这两个值再通知外层编辑器。
 		onListTableChange(event) {
-			const value = event && event.id ? event.id : ''
-			if (value && this.resolvedConfigColumnId && String(value) === this.parseListForm(this.entity?.controlDetail).tableId) return
+			const tableId = event?.id ? String(event.id) : ''
+			if (tableId && this.resolvedConfigColumnId && tableId === this.parseListForm(this.entity?.controlDetail).tableId) return
+			if (tableId && !event.tableName) {
+				this.syncFromEntity()
+				return
+			}
+			this.listForm.tableId = tableId
+			this.listForm.table = event?.tableName || ''
 			this.listForm.optionDetailField = ''
-			if (value) {
-				this.listForm.table = ''
-				this.syncSelectedConfigTableMeta(value, true)
-				return
-			}
-			if (!this.listForm.table) {
-				return
-			}
-			this.isSyncing = true
-			this.listForm.table = ''
-			this.$nextTick(() => {
-				this.isSyncing = false
-				if (this.isListControl) {
-					this.emitEntity(this.buildListPayload(true))
-				}
-			})
+			this.emitEntity(this.buildListPayload(true))
 		},
 		syncFromEntity() {
 			const controlDetail = (this.entity && this.entity.controlDetail) || ''

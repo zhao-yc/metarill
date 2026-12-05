@@ -191,13 +191,35 @@ test('页级下拉显式换表保存目标和配套表名，其他设置继续�
 	assert.equal(requests.length, requestCount)
 	assert.equal(state.listForm.optionDetailField, 'alias')
 	assert.deepEqual(JSON.parse(state.entity.controlDetail), { optionDetailField: 'alias' })
+	const oldTarget = requests.find(request => request.url.endsWith('/detail/300'))
 	state.listForm.tableId = '400'
-	state.onListTableChange({ id: '400' })
+	// v-model 先于原 change 事件更新，候选在完整目标提交前仍应使用旧配置。
+	assert.equal(JSON.parse(state.listOptionFieldsRequestKey)[1], '300')
+	state.onListTableChange({ id: '400', name: '新字典', tableName: 'new_table' })
 	options.watch.listForm.handler.call(state)
-	const target = requests.find(request => request.url.endsWith('/detail/400'))
-	assert.ok(target)
-	target.success({ code: 200, data: { tableName: 'new_table' } })
 	assert.deepEqual(JSON.parse(state.entity.controlDetail), { tableId: '400', table: 'new_table' })
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1).data)), {
+		configColumnId: '字段甲', tableId: '400', table: 'new_table'
+	})
+	assert.equal(requests.some(request => request.url.endsWith('/detail/400')), false)
+	oldTarget.success({ code: 200, data: { tableName: 'stale_table' } })
+	assert.equal(state.listForm.table, 'new_table')
+})
+
+test('页级下拉换表继续提交原目标页声明供服务端校验', () => {
+	const { state, requests } = fixture()
+	state.entity.controlKind = 'List'
+	state.entity.controlDetail = '{"pageId":9007199254740993,"tableId":"300","table":"old_table","optionDetailField":"alias"}'
+	state.$emit = () => {}
+	state.syncFromEntity()
+	state.listForm.tableId = '400'
+	state.onListTableChange({ id: '400', name: '新字典', tableName: 'new_table' })
+	const detail = JSON.parse(state.entity.controlDetail)
+	assert.deepEqual(detail, { pageId: '9007199254740993', tableId: '400', table: 'new_table' })
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	assert.deepEqual(JSON.parse(requests.at(-1).data.pageControlDetail), detail)
+	assert.equal(requests.at(-1).data.table, 'new_table')
 })
 
 test('表字段下拉保持原保存合同并忽略页级辅助显示', () => {

@@ -10,7 +10,12 @@ using Metarill.Runtime.Security;
 
 namespace Metarill.Runtime.Metadata;
 
-public sealed record ConfigurationCandidateOption(string Id, string Name, string Value, string Text);
+public sealed record ConfigurationCandidateOption(string Id, string Name, string Value, string Text)
+{
+    /// <summary>仅字典表候选附带物理表名，让原选择器提交同一条记录的表 ID 和名称。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TableName { get; init; }
+}
 public sealed record ListOptionDetailField(string Value, string Text);
 public sealed record ListOptionDetailFields(bool Supported, IReadOnlyList<ListOptionDetailField> Fields);
 
@@ -72,11 +77,14 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
         return int.TryParse(text,NumberStyles.Integer,CultureInfo.InvariantCulture,out var key)&&pageTypeNames.TryGetValue(key,out var label)?label:text;
     }
 
-    /// <summary>表候选只返回旧选择器所需四字段，项目和连接不能由请求提供。</summary>
+    /// <summary>字典候选仅查当前项目的活动表。保留原选择器字段并提供用于保存的物理表名。</summary>
     public async Task<IReadOnlyList<ConfigurationCandidateOption>> TablesAsync(JsonElement request, CancellationToken token = default)
     {
-        MetadataWorkbenchRules.Object(request); var actor = RequireAdministrator();
-        return (await store.ReadProjectedAsync("config_table", ["id","name"], Project(actor), token)).OrderByDescending(row => SqlRowStore.Id(row)).Select(Option).ToArray();
+        MetadataWorkbenchRules.Object(request);
+        var actor = RequireAdministrator();
+        var rows = await store.ReadProjectedAsync("config_table", ["id", "name", "table_name"], Project(actor), token);
+        return rows.OrderByDescending(row => SqlRowStore.Id(row))
+            .Select(row => Option(row) with { TableName = SqlRowStore.Text(row, "table_name") }).ToArray();
     }
 
     /// <summary>原页级下拉选择器只返回同项目真实目标的可读字段名称和标题。</summary>

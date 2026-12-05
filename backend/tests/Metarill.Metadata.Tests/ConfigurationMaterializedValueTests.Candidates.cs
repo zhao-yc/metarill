@@ -9,20 +9,22 @@ namespace Metarill.Metadata.Tests;
 /// <summary>真实业务与SqlRowStore经既有ADO夹具执行；只模拟传输，SQL列、条件和返回值均实际验证。</summary>
 public sealed partial class ConfigurationMaterializedValueTests
 {
-    /// <summary>大ID、同名排序、墓碑和外项目候选不因窄读取变化；不从数据库拉回隐藏明细。</summary>
+    /// <summary>一次读取字典表的标识、文案和物理表名；保留长 ID、原排序及活动项目范围。</summary>
     [Fact]
-    public async Task Candidate_tables_preserve_original_options_and_order_with_only_id_and_name_reads()
+    public async Task Candidate_tables_preserve_original_options_and_include_the_selected_table_name()
     {
         using var f=new Fixture();
         f.Add("config_table",Row(("id",9007199254740993L),("yz_project_id",1L),("name","同名"),("table_name","second")));
         f.Add("config_table",Row(("id",99L),("yz_project_id",2L),("name","外项目")));
         f.Add("config_table",Row(("id",98L),("yz_project_id",1L),("name","已删除"),("delete_no",DateTime.UtcNow)));
+        f.Get("config_table",10)["table_name"]="first";
         f.Get("config_table",10)["remarks"]="不得作为候选读取的明细";
         var before=f.Snapshot();var options=await CandidateBusiness(f).TablesAsync(JsonSerializer.SerializeToElement(new{}));
         Assert.Equal(new[]{"9007199254740993","10"},options.Select(option=>option.Id));
         Assert.Equal(new[]{"同名","表"},options.Select(option=>option.Name));
+        Assert.Equal(new[]{"second","first"},options.Select(option=>option.TableName));
         Assert.All(options,option=>{Assert.Equal(option.Id,option.Value);Assert.Equal(option.Name,option.Text);});
-        var read=Assert.Single(f.Provider.Reads);Assert.Equal("SELECT "+string.Join(",",new[]{"id","name"}.Select(QuoteCandidate))+" FROM "+QuoteCandidate("config_table")+" WHERE "+QuoteCandidate("delete_no")+" IS NULL AND "+QuoteCandidate("yz_project_id")+"=@p0",read.Sql);
+        var read=Assert.Single(f.Provider.Reads);Assert.Equal("SELECT "+string.Join(",",new[]{"id","name","table_name"}.Select(QuoteCandidate))+" FROM "+QuoteCandidate("config_table")+" WHERE "+QuoteCandidate("delete_no")+" IS NULL AND "+QuoteCandidate("yz_project_id")+"=@p0",read.Sql);
         Assert.Equal(1L,read.Values["p0"]);Assert.Null(read.Transaction);Assert.Equal(before,f.Snapshot());
     }
 
@@ -166,6 +168,44 @@ public sealed partial class ConfigurationMaterializedValueTests
 
         Task<ListOptionDetailFields> Options(string pageControlDetail, string tableId = "") =>
             business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "20", tableId, pageControlDetail }));
+    }
+
+    /// <summary>选择器把候选 ID 与物理表名成对传回，换表仍走原候选及页面保存校验。</summary>
+    [Fact]
+    public async Task Candidate_list_option_detail_switches_the_table_with_its_matching_name()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = """{"tableId":"10","table":"actual_table","nameField":"name"}""";
+        source["link_config_table_id"] = null;
+        var business = CandidateBusiness(f);
+        var target = Assert.Single(await business.TablesAsync(JsonSerializer.SerializeToElement(new { })), row => row.Id == "11");
+        var before = f.Snapshot();
+
+        // 漏传新表名会混入原字段表名，故意传错时继续拒绝。
+        await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() => Options(target.Id, ""));
+        await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() => Options(target.Id, "actual_table"));
+        await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() => Options("10", "actual_table", """{"pageId":"32"}"""));
+
+        var result = await Options(target.Id, target.TableName!);
+        Assert.True(result.Supported);
+        Assert.Contains(result.Fields, field => field.Value == "name");
+        Assert.Equal(before, f.Snapshot());
+
+        var edited = JsonSerializer.Serialize(new { tableId = target.Id, table = target.TableName });
+        var patch = new Dictionary<string, object?> { ["control_detail"] = edited };
+        await f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, patch));
+            return true;
+        });
+        Assert.Equal(edited, SqlRowStore.Text(f.Get("config_page_column", 40), "control_detail"));
+
+        Task<ListOptionDetailFields> Options(string tableId, string table, string pageControlDetail = "{}") =>
+            business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "20", tableId, table, pageControlDetail }));
     }
 
     /// <summary>原页面保存接收编辑器还原的字符串长 ID，并保留未修改的历史配置。</summary>
