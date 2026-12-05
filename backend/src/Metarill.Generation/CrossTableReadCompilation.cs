@@ -68,8 +68,11 @@ internal static class CrossTableReadCompilation
                 if(result.Count==0&&!string.IsNullOrWhiteSpace(Text(entry,"parentField","")))Metarill.Core.Metadata.MetadataValidation.RequireIdentifier(Text(entry,"parentField",""));
                 if(result.Count>0)
                 {
-                    parent=target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,Text(entry,"parentField",""),StringComparison.OrdinalIgnoreCase));if(parent is null||parent.IsSystem||parent.Type is not("string?" or "long?")||!Physical(parent))return Gap("非首层必须有物理字符串/int64父键。");
+                    parent=target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,Text(entry,"parentField",""),StringComparison.OrdinalIgnoreCase));
+                    if(parent is null||parent.IsSystem||!Physical(parent))return Gap("非首层必须有物理父键。");
                     if(result[^1].TextKey&&parent.Type!="string?")return Gap("文本上级业务键要求真实文本父字段。");
+                    if(!CrossTableStorageColumns.CanStoreParentKey(parent.Source,result[^1].AlternateKey?.Source))
+                        return Gap("跨表父键类型必须容纳上级业务键。");
                     if(!string.IsNullOrWhiteSpace(parent.Source.LinkConfigTableId)&&parent.Source.LinkConfigTableId!=result[^1].Target.Source.Id)return Gap("父键未指向上一层。");
                 }
                 if(!target.IsGlobal&&!target.Columns.Any(column=>column.Source.ColumnName=="yz_project_id"))return Gap("目标缺少项目归属或明确全局声明。");

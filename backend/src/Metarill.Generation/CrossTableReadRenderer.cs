@@ -122,10 +122,17 @@ internal static class CrossTableReadRenderer
         if(plan.Levels[index].Parent is not {} parent)return "";
         if(plan.Levels[index-1].TextKey)
             return "query="+TextMatch("query",parent.Source.ColumnName,prefix,"[parent!]")+";";
-        var key=parent.Type=="string?"?(plan.HasTextKeys?"parent":"parent?.ToString(CultureInfo.InvariantCulture)"):
-            plan.HasTextKeys?"parent is null?(long?)null:long.Parse(parent,CultureInfo.InvariantCulture)":"parent";
-        return $"var parentKey={key};query=query.Where(row=>row.{parent.Property}==parentKey);";
+        return $"var parentKey={ParentValue(plan,parent)};query=query.Where(row=>row.{parent.Property}==parentKey);";
     }
+
+    /// <summary>候选与 Excel 均在验证上级节点后，按实际物理父列的类型绑定参数。</summary>
+    internal static string ParentValue(CrossTableReadModel plan,ColumnModel parent) => parent.Type switch
+    {
+        "string?" => plan.HasTextKeys?"parent":"parent?.ToString(CultureInfo.InvariantCulture)",
+        "int?" => plan.HasTextKeys?"parent is null?(int?)null:int.Parse(parent,CultureInfo.InvariantCulture)":
+            "parent is null?(int?)null:checked((int)parent.Value)",
+        _ => plan.HasTextKeys?"parent is null?(long?)null:long.Parse(parent,CultureInfo.InvariantCulture)":"parent"
+    };
 
     /// <summary>复用文本自树的字节匹配，标识符冻结，键值通过数据库参数绑定。</summary>
     internal static string TextMatch(string query,string column,string prefix,string values)=>

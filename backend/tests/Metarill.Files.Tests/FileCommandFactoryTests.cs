@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Metarill.Api.Controllers;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
@@ -4151,13 +4152,15 @@ public sealed class FileCommandFactoryTests
 
     /// <summary>附件父节点复用递归候选 SQL，始终在原快照或写事务内核对实际嵌套范围。</summary>
     [Theory]
-    [InlineData(false,false,"ordinary",false)]
-    [InlineData(true,true,"ordinary",false)]
-    [InlineData(false,true,"row-project",false)]
-    [InlineData(true,false,"without-project",false)]
-    [InlineData(false,true,"ordinary",true)]
-    [InlineData(true,false,"without-project",true)]
-    public async Task Logical_file_parent_checks_recursive_candidate_condition(bool shared,bool locking,string mode,bool redundant)
+    [InlineData(false,false,"ordinary",false,false)]
+    [InlineData(true,true,"ordinary",false,false)]
+    [InlineData(false,true,"row-project",false,false)]
+    [InlineData(true,false,"without-project",false,false)]
+    [InlineData(false,true,"ordinary",true,false)]
+    [InlineData(true,false,"without-project",true,false)]
+    [InlineData(false,false,"ordinary",false,true)]
+    [InlineData(true,true,"ordinary",true,true)]
+    public async Task Logical_file_parent_checks_recursive_candidate_condition(bool shared,bool locking,string mode,bool redundant,bool int32Key)
     {
         const long storeId=9007199254740993L;
         var catalog=shared?FileSharedCrossParentScopeTests.Catalog("string","int64"):
@@ -4165,6 +4168,22 @@ public sealed class FileCommandFactoryTests
         var country=catalog.ConfigTables.Single(item=>item.Id=="2");
         country.IsRongyu=0;
         var candidatePage=catalog.ConfigPages.Single(item=>item.Id=="201");
+        if(int32Key)
+        {
+            const string keyId="295", indexId="296";
+            catalog.ConfigColumns.Add(new(){Id=keyId,ConfigTableId=country.Id,ColumnName="business_key",
+                LogicalType="int32",IsDbNotNull=1});
+            var project=catalog.ConfigColumns.Single(column=>column.ConfigTableId==country.Id&&column.ColumnName=="yz_project_id");
+            catalog.ConfigIndexes.Add(JsonSerializer.SerializeToElement(new{id=indexId,configTableId=country.Id,isUnique=1,indexName="uniq_project_business"}));
+            catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new{id="297",configIndexId=indexId,configColumnId=project.Id,sortNo=1}));
+            catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new{id="298",configIndexId=indexId,configColumnId=keyId,sortNo=2}));
+            foreach(var control in catalog.ConfigColumns.Where(column=>column.ConfigTableId=="1"&&column.ControlKind=="CascadeTree"))
+            {
+                var detail=JsonNode.Parse(control.ControlDetail)!;
+                detail["levels"]![0]!["idField"]="business_key";
+                control.ControlDetail=detail.ToJsonString();
+            }
+        }
         if(mode!="ordinary")
         {
             country.Extra["scopeKind"]=System.Text.Json.JsonSerializer.SerializeToElement("global");
@@ -4242,14 +4261,27 @@ public sealed class FileCommandFactoryTests
             Assert.Contains("cross0.`yz_project_id`=@project_scope_number",command.CommandText);
             Assert.DoesNotContain("排除区域",command.CommandText);
             Assert.Equal(locking,command.CommandText.EndsWith(" FOR SHARE",StringComparison.Ordinal));
-            Assert.Equal(10L,command.Parameters["filter_0"].Value);
+            Assert.Equal(int32Key?(object)10:10L,command.Parameters["filter_0"].Value);
             var data=new DataTable();
             data.Columns.Add("id",typeof(long));
             data.Columns.Add("metarill_cross_valid_0",typeof(int));
-            data.Columns.Add("metarill_cross_input_1",typeof(long));
-            data.Columns.Add("metarill_cross_input_2",typeof(long));
+            // 主键直读和业务键筛选的隐藏投影序号不同，按实际 SQL 回送选中槽。
+            var values=new List<object>{int32Key?9007199254740995L:10L,1};
+            var inputs=System.Text.RegularExpressions.Regex.Matches(command.CommandText,
+                @"`(scope_zone_id|scope_site_id)` AS `(metarill_cross_input_[0-9]+)`");
+            Assert.Equal(2,inputs.Count);
+            foreach(System.Text.RegularExpressions.Match input in inputs)
+            {
+                data.Columns.Add(input.Groups[2].Value,typeof(long));
+                values.Add(input.Groups[1].Value=="scope_site_id"?99L:DBNull.Value);
+            }
+            if(int32Key)
+            {
+                data.Columns.Add("business_key",typeof(int));
+                values.Add(10);
+            }
             if(command.Parameters.Cast<DbParameter>().Any(parameter=>Equals(parameter.Value,storeId)))
-                data.Rows.Add(10L,1,DBNull.Value,99L);
+                data.Rows.Add(values.ToArray());
             return data.CreateDataReader();
         };
         Task<long[]> Read(RuntimeActor identity)=>FileCrossParentScope.ValuesAsync(scope.Crosses,store,stored,identity,locking,default);
@@ -4259,6 +4291,11 @@ public sealed class FileCommandFactoryTests
         {
             Assert.Equal(10L,Assert.Single(await Read(actor)));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Read(actor with{StoreId=31}));
+            if(int32Key)
+            {
+                stored["country_id"]="2147483648";
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(()=>Read(actor));
+            }
             return true;
         }
         if(locking)await session.InTransactionAsync(Verify);

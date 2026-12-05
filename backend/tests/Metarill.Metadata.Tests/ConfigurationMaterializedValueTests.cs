@@ -512,9 +512,11 @@ public sealed partial class ConfigurationMaterializedValueTests
 
     /// <summary>中间层下拉可复用原字典，字典页必须同时开放名称和级联父键。</summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task Cascade_middle_list_saves_only_the_published_dictionary_with_the_parent_key(int redundant)
+    [InlineData(0,false)]
+    [InlineData(1,false)]
+    [InlineData(0,true)]
+    [InlineData(1,true)]
+    public async Task Cascade_middle_list_saves_only_the_published_dictionary_with_the_parent_key(int redundant,bool int32Parent)
     {
         using var f=new Fixture();
         AddCascadeRootDictionary(f);
@@ -523,6 +525,13 @@ public sealed partial class ConfigurationMaterializedValueTests
         leaf["column_name"]="office_id";
         leaf["control_kind"]="CascadeTree";
         leaf["control_detail"]="""{"levels":[{"table":"country"},{"table":"department","parentField":"country_id"},{"table":"office","parentField":"department_id"}]}""";
+        if(int32Parent)
+        {
+            leaf["control_detail"]="""{"levels":[{"table":"country","idField":"business_key"},{"table":"department","parentField":"country_id"},{"table":"office","parentField":"department_id"}]}""";
+            f.Get("config_column",21)["control_kind"]="Text";
+            f.Add("config_column", Row(("id",67L),("config_table_id",11L),("yz_project_id",1L),("column_name","business_key"),
+                ("logical_type","int64"),("is_db_not_null",1)));
+        }
         f.Add("config_column", Row(("id",22L),("config_table_id",10L),("yz_project_id",1L),("column_name","department_id"),
             ("column_type","bigint"),("logical_type","int64")));
         f.Add("config_page_column", Row(("id",42L),("yz_project_id",1L),("config_page_id",30L),("config_column_id",22L)));
@@ -530,7 +539,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Add("config_page", Row(("id",33L),("yz_project_id",1L),("config_table_id",12L),("where_sql","status=1 AND name<>''")));
         f.Add("config_column", Row(("id",63L),("config_table_id",12L),("yz_project_id",1L),("column_name","id"),("logical_type","int64")));
         f.Add("config_column", Row(("id",64L),("config_table_id",12L),("yz_project_id",1L),("column_name","name"),("logical_type","string")));
-        f.Add("config_column", Row(("id",65L),("config_table_id",12L),("yz_project_id",1L),("column_name","country_id"),("logical_type","int64")));
+        f.Add("config_column", Row(("id",65L),("config_table_id",12L),("yz_project_id",1L),("column_name","country_id"),("logical_type",int32Parent?"int32":"int64")));
         f.Add("config_column", Row(("id",66L),("config_table_id",12L),("yz_project_id",1L),("column_name","status"),("logical_type","int32")));
         f.Add("config_page_column", Row(("id",72L),("yz_project_id",1L),("config_page_id",33L),("config_column_id",64L),("is_in_grid",1)));
         f.Add("config_page_column", Row(("id",73L),("yz_project_id",1L),("config_page_id",33L),("config_column_id",65L),("is_in_grid",0)));
@@ -543,6 +552,13 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(before,f.Snapshot());
 
         f.Get("config_page_column",73)["is_in_edit"]=1;
+        if(int32Parent)
+        {
+            var wide=f.Snapshot();
+            await Assert.ThrowsAsync<BusinessRuleException>(()=>Save("config_column",22,patch));
+            Assert.Equal(wide,f.Snapshot());
+            f.Get("config_column",67)["logical_type"]="int32";
+        }
         await Save("config_column",22,patch);
         Assert.Equal(12L,f.Get("config_column",22)["link_config_table_id"]);
         const string repeat="""{"whereSql":"(NAME != '') and (`status` = 1)"}""";

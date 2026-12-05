@@ -77,8 +77,7 @@ internal static class NonRedundantCrossTargetsRenderer
         var column=Literal(parent.Source.ColumnName);
         if(plan.Levels[index-1].TextKey)
             return $"FixedReadFilter.ForTextTree({column},[parent!])";
-        var value=parent.Type=="string?"?(plan.HasTextKeys?"parent":"parent?.ToString(CultureInfo.InvariantCulture)"):
-            plan.HasTextKeys?"parent is null?(long?)null:long.Parse(parent,CultureInfo.InvariantCulture)":"parent";
+        var value=CrossTableReadRenderer.ParentValue(plan,parent);
         return $"new({column},FixedReadComparison.Equal,{value})";
     }
 

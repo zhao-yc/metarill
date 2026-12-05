@@ -31,6 +31,7 @@ public sealed record RedundantSharedParentLevel(string Key,string Prefix,string 
     /// <summary>文本键和普通字符串承载的整数键使用各自的父路径协议。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool TextKey{get;init;}
+    public bool Int32Key{get;init;}
 
     /// <summary>逻辑条件使用已发布非冗余读计划，物理父列仍来自当前来源记录。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -269,6 +270,7 @@ public static class RedundantSharedParents
         if (!CrossTableStorageColumns.KeepsDefinition(control.ControlDetail, overlay, allowPageRoleAliases:true)) throw Unsupported();
         using var json=JsonDocument.Parse(control.ControlDetail);var root=json.RootElement;Object(root);if(CascadeSourceMode.Read(root)!="crossTable"||Extra(root)||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)throw Unsupported();
         var result=new List<RedundantSharedParentLevel>();var ids=new List<ColumnMetadata>();var names=new List<ColumnMetadata>();var keys=new HashSet<string>(StringComparer.Ordinal);var prefixes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);TableMetadata? previous=null;
+        ColumnMetadata? previousKey=null;
         foreach(var level in levels.EnumerateArray())
         {
             Object(level);if(Extra(level))throw Unsupported();var target=catalog.ConfigTables.Single(t=>t.TableName==Text(level,"table",""));if(target.IsRongyu is not(0 or 1)||target.IsView!=0||target.IsFunctionTable!=0)throw Unsupported();var prefix=Text(level,"columnPrefix",target.TableName);var key=Text(level,"key",target.TableName);MetadataValidation.RequireIdentifier(prefix);if(!prefixes.Add(prefix)||!keys.Add(key)||prefix is "yz_project" or "insert_manager" or "update_manager" or "insert_user" or "update_user")throw Unsupported();
@@ -278,9 +280,10 @@ public static class RedundantSharedParents
             // 显示名沿候选及缓存的统一标量合同，父身份仍使用原节点键。
             if(display.ColumnName=="id"||display.IsVirtualColumn!=0||
                 display.LogicalType!="string"&&!MultiValueLabel.IsTyped(display.LogicalType))throw Unsupported();
-            var parent=previous is null?null:targetColumns.Single(c=>string.Equals(c.ColumnName,Text(level,"parentField",""),StringComparison.OrdinalIgnoreCase));if(parent is not null&&(!Scalar(ts,target,parent)||parent.LogicalType is not("string" or "int64")||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=previous!.Id))throw Unsupported();
+            var parent=previous is null?null:targetColumns.Single(c=>string.Equals(c.ColumnName,Text(level,"parentField",""),StringComparison.OrdinalIgnoreCase));
+            if(parent is not null&&(!Scalar(ts,target,parent)||!CrossTableStorageColumns.CanStoreParentKey(parent,previousKey)||
+                parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=previous!.Id))throw Unsupported();
             var textKey=alternate?.LogicalType=="string";
-            if(parent is not null&&result[^1].TextKey&&parent.LogicalType!="string")throw Unsupported();
             var required=new[]{display.Id}.Concat(parent is null?[]:new[]{parent.Id}).ToArray();
             var candidates=catalog.ConfigPages.Where(p=>p.ConfigTableId==target.Id&&required.All(id=>
                     catalog.ConfigPageColumns.Any(f=>f.ConfigPageId==p.Id&&f.ConfigColumnId==id&&Readable(f))))
@@ -328,8 +331,9 @@ public static class RedundantSharedParents
             {
                 AlternateKey=alternate?.ColumnName,
                 TextKey=textKey,
+                Int32Key=alternate?.LogicalType=="int32",
                 RecursiveCandidate=recursive
-            });ids.Add(id);names.Add(name);previous=target;
+            });ids.Add(id);names.Add(name);previous=target;previousKey=alternate;
         }
         if(ids[^1].Id!=control.Id)throw Unsupported();
         // 来源兼任候选时，真实父和名称不能被同一条链的归一化改写。

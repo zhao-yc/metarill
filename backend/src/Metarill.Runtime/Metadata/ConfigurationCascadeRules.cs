@@ -11,7 +11,8 @@ namespace Metarill.Runtime.Metadata;
 /// <summary>校验级联定义及实体受管列，不重写输入或表级绑定。</summary>
 internal static partial class ConfigurationCascadeRules
 {
-    internal sealed record DictionaryLevel(string Table, string NameField, string ParentField);
+    internal sealed record DictionaryLevel(string Table, string NameField, string ParentField,
+        (string Table, string Column)? PreviousBusinessKey);
     internal sealed record ManagedSlot(string Name, bool IsId, DictionaryLevel? Dictionary = null);
     /// <summary>页面可清空覆盖以继承表级定义。显式设置须满足原自树或跨表的字段约束。</summary>
     internal static void ValidatePageOverride(string detail, string columnName, string logicalType)
@@ -57,8 +58,7 @@ internal static partial class ConfigurationCascadeRules
         var losesName = IsDisplayType(previous) && !IsDisplayType(current);
         if (!losesKey && !losesInt32Key && !losesName) return Task.CompletedTask;
         return RequireUnusedTargetAsync(store, project, tableId, token, columnName, null, (node, readsParent) =>
-            losesKey && ReferencesKeyOrParent(node, readsParent, columnName) ||
-            losesInt32Key && string.Equals(StringValue(node, "idField"), columnName, StringComparison.OrdinalIgnoreCase) ||
+            (losesKey || losesInt32Key) && ReferencesKeyOrParent(node, readsParent, columnName) ||
             losesName && ReferencesName(node, columnName));
 
         static bool IsDisplayType(string type) => type == "string" || MultiValueLabel.IsTyped(type);
@@ -268,7 +268,10 @@ internal static partial class ConfigurationCascadeRules
                 ?? throw Conflict();
             var parent = list.Columns.SingleOrDefault(field => string.Equals(field.ColumnName, level.ParentField, StringComparison.OrdinalIgnoreCase));
             if (level.ParentField.Length > 0 && (parent is null || parent.IsVirtualColumn != 0 || IsJoinColumn(parent) ||
-                parent.LogicalType is not ("int64" or "string") || !MetadataStoragePolicy.ForTable(catalog, target).IsPhysical(parent)))
+                parent.LogicalType is not ("int64" or "string" or "int32") || !MetadataStoragePolicy.ForTable(catalog, target).IsPhysical(parent)))
+                throw Conflict();
+            if (parent?.LogicalType == "int32" &&
+                !await HasInt32PreviousKeyAsync(store, catalog, project, level.PreviousBusinessKey, token))
                 throw Conflict();
 
             if (joined)
@@ -307,6 +310,24 @@ internal static partial class ConfigurationCascadeRules
         {
             throw Conflict();
         }
+    }
+
+    /// <summary>辅助下拉允许窄父列时，锁读同项目上一级显式业务键核对其实际类型。</summary>
+    private static async Task<bool> HasInt32PreviousKeyAsync(SqlRowStore store, MetadataCatalog catalog, long project,
+        (string Table, string Column)? previous, CancellationToken token)
+    {
+        if (previous is not { } key ||
+            catalog.ConfigTables.SingleOrDefault(table => table.TableName == key.Table) is not { } parent)
+            return false;
+        var filters = new Dictionary<string, object?>
+        {
+            ["yz_project_id"] = project,
+            ["config_table_id"] = long.Parse(parent.Id, CultureInfo.InvariantCulture)
+        };
+        var field = (await store.ReadForUpdateAsync("config_column", filters, token))
+            .Select(MetadataRepository.DecodeRow<ColumnMetadata>)
+            .SingleOrDefault(column => string.Equals(column.ColumnName, key.Column, StringComparison.OrdinalIgnoreCase));
+        return field is { LogicalType: "int32", IsDbNotNull: 1, IsVirtualColumn: 0 } && !IsJoinColumn(field);
     }
 
     /// <summary>从已校验定义推导同表受管列，避免保存入口分别猜测前缀与用途。</summary>
@@ -385,6 +406,7 @@ internal static partial class ConfigurationCascadeRules
         var slots = new List<(string Prefix, DictionaryLevel? Dictionary)>();
         var seenPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var lastPrefix = "";
+        (string Table, string Column)? previousBusinessKey = null;
         foreach (var level in levels.EnumerateArray())
         {
             RequireObject(level);
@@ -395,10 +417,13 @@ internal static partial class ConfigurationCascadeRules
             if (!seenPrefixes.Add(lastPrefix))
                 throw Error("跨表级联的字段前缀不能重复。");
             var parent = slots.Count == 0 ? "" : Text(level, "parentField");
-            var dictionary = CascadeTreeStorageColumns.NormalizePrimaryField(Text(level, "idField", "id")) == "id"
-                ? new DictionaryLevel(table, CascadeTreeStorageColumns.NormalizePrimaryField(Text(level, "nameField", "name")), parent)
+            var key = CascadeTreeStorageColumns.NormalizePrimaryField(Text(level, "idField", "id"));
+            var dictionary = key == "id"
+                ? new DictionaryLevel(table, CascadeTreeStorageColumns.NormalizePrimaryField(Text(level, "nameField", "name")), parent,
+                    previousBusinessKey)
                 : null;
             slots.Add((lastPrefix, dictionary));
+            previousBusinessKey = key == "id" ? null : (table, key);
         }
 
         if (lastPrefix + "_id" != columnName)

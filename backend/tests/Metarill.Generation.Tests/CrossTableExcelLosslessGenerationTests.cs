@@ -293,15 +293,18 @@ public sealed class CrossTableExcelLosslessGenerationTests
     }
     /// <summary>原页面与 Excel 引用业务键，即使根、区、叶的物理主键完全不同也保持路径。</summary>
     [Theory]
-    [InlineData(false, "int64")]
-    [InlineData(true, "int64")]
-    [InlineData(false, "int32")]
-    public async Task Integer_business_keys_reach_original_excel_and_parent_scope(bool legacyCase, string keyType)
+    [InlineData(false, "int64", false)]
+    [InlineData(true, "int64", false)]
+    [InlineData(false, "int32", false)]
+    [InlineData(false, "int32", true)]
+    public async Task Integer_business_keys_reach_original_excel_and_parent_scope(bool legacyCase, string keyType, bool int32Parent)
     {
         var catalog=CrossTableExcelImportColumnsTests.Catalog("pathexcel","string");
         var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
         AddBusinessKeys(catalog,source);
         foreach(var key in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key")) key.LogicalType=keyType;
+        if(int32Parent)
+            foreach(var parent in catalog.ConfigColumns.Where(column=>column.Id is "45" or "55")) parent.LogicalType="int32";
         catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId==source.Id).IsShow=1;
         var scope = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(catalog.ConfigPages.Single(page=>page.Id=="201")))!;
         scope.Id="202";
@@ -350,10 +353,11 @@ public sealed class CrossTableExcelLosslessGenerationTests
 
     /// <summary>非冗余行沿业务键还原稀疏层，混用主键时各自匹配，源父及 Excel 使用同一发布定义。</summary>
     [Theory]
-    [InlineData(false, "int64")]
-    [InlineData(true, "int64")]
-    [InlineData(false, "int32")]
-    public async Task Integer_business_keys_reach_nonredundant_read_and_excel(bool legacyCase, string keyType)
+    [InlineData(false, "int64", false)]
+    [InlineData(true, "int64", false)]
+    [InlineData(false, "int32", false)]
+    [InlineData(false, "int32", true)]
+    public async Task Integer_business_keys_reach_nonredundant_read_and_excel(bool legacyCase, string keyType, bool int32Parent)
     {
         var catalog=CrossTableExcelPublicationTests.ParentScopedCatalog("country_id","OverWriteByFirstColumn","edit");
         var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
@@ -361,6 +365,11 @@ public sealed class CrossTableExcelLosslessGenerationTests
         foreach(var key in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key")) key.LogicalType=keyType;
         if (legacyCase) UseMixedCaseTargetColumns(control);
         catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=0;
+        if(int32Parent)
+        {
+            catalog.ConfigColumns.Single(column=>column.Id=="45").LogicalType="int32";
+            catalog.ConfigTables.Single(table=>table.Id=="4").IsRongyu=0;
+        }
         const string ns="Example.NonredundantCrossBusinessKey";
         var model=GenerationModel.Create(catalog,ns);
         var source=model.Tables.Single(table=>table.Source.Id=="2");
@@ -380,21 +389,30 @@ public sealed class CrossTableExcelLosslessGenerationTests
         {
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            if(keyType=="int32")await ExerciseInt32SqlReads(assembly,ns,catalog.YzProjectId);
+            if(keyType=="int32")await ExerciseInt32SqlReads(assembly,ns,catalog.YzProjectId,int32Parent);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
-    /// <summary>执行实际生成的单键和批量查询，验证 INT 参数类型及越界时不访问数据库。</summary>
-    private static async Task ExerciseInt32SqlReads(Assembly assembly,string ns,string projectId)
+    /// <summary>执行实际生成的单键、批量和子级候选查询，核对 INT 参数及越界拒绝。</summary>
+    private static async Task ExerciseInt32SqlReads(Assembly assembly,string ns,string projectId,bool int32Parent)
     {
         var type=assembly.GetType(ns+".Generated.Services.CxParentExcelSourceService",true)!;
         var plan=Assert.IsType<NonRedundantReadPlan>(type.GetField("CrossTargetPlan201_25_0",
             BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
-        var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes)
+        var outputs=plan.OutputTypes.ToDictionary(pair=>pair.Key,pair=>pair.Value);
+        if(int32Parent)
+        {
+            var childPlan=Assert.IsType<NonRedundantReadPlan>(type.GetField("CrossTargetPlan201_25_1",
+                BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+            foreach(var pair in childPlan.OutputTypes)outputs.TryAdd(pair.Key,pair.Value);
+        }
+        var transport=new DerivedRuleRecordGenerationTests.Transport(outputs)
         {
             ProjectId=projectId,
-            RowValue=(field,_)=>field switch{"id"=>9_007_199_254_740_993L,"business_key"=>int.MaxValue,"name"=>"根节点",_=>null}
+            RowValue=(field,sql)=>sql.Contains("FROM `cx_parent_excel_area`",StringComparison.Ordinal)
+                ? field switch{"id"=>21L,"name"=>"区甲","cx_parent_excel_country_id"=>int.MaxValue,_=>null}
+                : field switch{"id"=>9_007_199_254_740_993L,"business_key"=>int.MaxValue,"name"=>"根节点",_=>null}
         };
         using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
             ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
@@ -419,6 +437,26 @@ public sealed class CrossTableExcelLosslessGenerationTests
         await Assert.ThrowsAsync<InvalidOperationException>(()=>session.InReadSnapshotAsync(()=>reader.PathAsync(0,outside)));
         await Assert.ThrowsAsync<InvalidOperationException>(()=>session.InReadSnapshotAsync(()=>reader.PathsAsync([(0,outside)])));
         Assert.Equal(2,transport.Commands.Count);
+        if(int32Parent)
+        {
+            var options=await session.InReadSnapshotAsync(()=>reader.OptionsAsync("地区-二",
+                JsonSerializer.SerializeToElement(new{countryId="2147483647"})));
+            Assert.Equal(("21","区甲"),(Assert.Single(options).Value,options[0].Name));
+            var child=Assert.Single(transport.Commands,command=>command.Sql.Contains("FROM `cx_parent_excel_area`",StringComparison.Ordinal));
+            Assert.Contains("`cx_parent_excel_country_id`",child.Sql);
+            Assert.Contains(child.Values,value=>value is int key&&key==int.MaxValue);
+        }
+    }
+
+    /// <summary>32 位父列不能发布为可能溢出的默认 bigint 节点键。</summary>
+    [Fact]
+    public void Int32_parent_requires_an_int32_previous_key()
+    {
+        var catalog=CrossTableExcelImportColumnsTests.Catalog("narrowparent","string");
+        catalog.ConfigColumns.Single(column=>column.Id=="45").LogicalType="int32";
+        var model=GenerationModel.Create(catalog,"Example.NarrowParent");
+        var source=model.Tables.Single(table=>table.Source.Id=="2");
+        Assert.Empty(CrossTableReadCompilation.ForPage(model,source,Assert.Single(source.Pages)));
     }
 
     /// <summary>旧 MySQL 列名的大小写由实际目标列决定，配置原文包含三种角色和排序。</summary>

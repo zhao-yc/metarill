@@ -11,7 +11,7 @@ internal sealed class FileCrossParentScope
 {
     private sealed record Target(string Table,string PageId,string NameId,string? ProjectType,bool SoftDelete,string? Parent,FixedConditionSqlPlan? Condition,
         NonRedundantReadPlan? LogicalPlan=null,string KeyColumn="id",bool TextKey=false,RedundantListParentScope? ListScope=null,
-        RedundantListParentFormScope? FormScope=null,GlobalListParentRecordPlan? ListRecord=null);
+        RedundantListParentFormScope? FormScope=null,GlobalListParentRecordPlan? ListRecord=null,bool Int32Key=false);
     private readonly CrossTableSparseSelection? selection;
     private readonly FileSharedCrossParentScope? shared;
     private readonly RedundantSharedParentPlan? redundant;
@@ -55,7 +55,7 @@ internal sealed class FileCrossParentScope
         Level=plan.Levels.Count-1;
         targets=plan.Levels.Select(level=>new Target(level.TableName,level.PageId,level.NameId,level.ProjectType,
             level.SoftDelete,level.Parent,level.Condition,level.RecursiveCandidate,level.KeyColumn,level.TextKey,
-            level.ListScope,level.FormScope,level.ListRecord)).ToArray();
+            level.ListScope,level.FormScope,level.ListRecord,level.Int32Key)).ToArray();
     }
     /// <summary>只有普通R0固定跨表的ID位可取得逻辑父证明，selfTree及普通外键继续原边界。</summary>
     internal static FileCrossParentScope? Compile(MetadataCatalog catalog,TableMetadata table,PageMetadata page,ColumnMetadata column)
@@ -102,7 +102,8 @@ internal sealed class FileCrossParentScope
             var logical=chosen.Condition.HasLogical?NonRedundantReads.CompileCrossLevelCandidate(catalog,target.Id,chosen.Page.Id,
                 new[]{"id",parent,alternate?.ColumnName}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray(),[]):null;
             targets.Add(new(target.TableName,chosen.Page.Id,display.Id,project?.LogicalType,
-                columns.Any(field=>field.ColumnName=="delete_no"),parent,chosen.Condition.Plan,logical,alternate?.ColumnName??"id",alternate?.LogicalType=="string"));
+                columns.Any(field=>field.ColumnName=="delete_no"),parent,chosen.Condition.Plan,logical,alternate?.ColumnName??"id",
+                alternate?.LogicalType=="string",Int32Key:alternate?.LogicalType=="int32"));
         }
         if(targets.Any(target=>target.TextKey))
         {
@@ -158,7 +159,7 @@ internal sealed class FileCrossParentScope
             if(logical[index] is{} plan)
             {
                 var reader=new NonRedundantReader(session);
-                var key=target.TextKey?FileTextKey(current):(object)FileReferenceScope.CanonicalId(current);
+                var key=NodeValue(target,current);
                 var filters=new FixedReadFilter[]{target.TextKey?FixedReadFilter.ForTextTree(target.KeyColumn,[current]):new(target.KeyColumn,FixedReadComparison.Equal,key)};
                 var rows=target.KeyColumn=="id"?await reader.KeyRowsAsync(plan,[],[(long)key],token,actor.ProjectId,currentRead:locking):
                     locking?await reader.CurrentRowsAsync(plan,filters,[],2,token,actor.ProjectId):
@@ -210,7 +211,7 @@ internal sealed class FileCrossParentScope
 
         var select="SELECT "+provider.QuoteIdentifier(target.KeyColumn)+(target.Parent is null?"":","+provider.QuoteIdentifier(target.Parent));
         var field=provider.QuoteIdentifier(target.KeyColumn);
-        var node=Parameter("node",target.TextKey?FileTextKey(current):(object)FileReferenceScope.CanonicalId(current));
+        var node=Parameter("node",NodeValue(target,current));
         var sql=select+" FROM "+provider.QuoteIdentifier(target.Table)+" WHERE "+
             (target.TextKey?"BINARY "+field+"=BINARY "+node:field+"="+node);
         if(target.ProjectType is not null)
@@ -234,6 +235,17 @@ internal sealed class FileCrossParentScope
     }
     private static string NumberText(long value)=>value.ToString(CultureInfo.InvariantCulture);
     private static string KeyText(object? value,bool textKey)=>textKey?FileTextKey(value):NumberText(FileReferenceScope.CanonicalId(value));
+
+    /// <summary>附件路径按已发布的节点键类型绑定，越界时直接拒绝当前父级。</summary>
+    private static object NodeValue(Target target,string current)
+    {
+        if(target.TextKey)return FileTextKey(current);
+        var id=FileReferenceScope.CanonicalId(current);
+        if(!target.Int32Key)return id;
+        if(id>int.MaxValue)throw new UnauthorizedAccessException("文件跨表父键超出实际字段范围。");
+        return (int)id;
+    }
+
     private static string FileTextKey(object? value)=>value is string key&&!string.IsNullOrWhiteSpace(key)
         ?key:throw new UnauthorizedAccessException("文件跨表实际文本父键无效。");
 

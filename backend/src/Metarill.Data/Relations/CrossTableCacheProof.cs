@@ -122,6 +122,7 @@ internal static class CrossTableCacheProof
         using var json=JsonDocument.Parse(control.ControlDetail);var root=json.RootElement;Object(root);if(CascadeSourceMode.Read(root)!="crossTable"||Extra(root)||!root.TryGetProperty("levels",out var levels)||levels.ValueKind!=JsonValueKind.Array||levels.GetArrayLength()<2)throw new InvalidOperationException("跨表名称缓存必须使用完整固定层级。");
         var globalKeys=new HashSet<string>(StringComparer.Ordinal);if(definition.CrossTableGlobalPages is{} declaredPages&&(declaredPages.Count==0||declaredPages.Any(pair=>string.IsNullOrWhiteSpace(pair.Key)||string.IsNullOrWhiteSpace(pair.Value))))throw new InvalidOperationException("共享全局层页映射不能为空或含空标识。");
         var keys=new HashSet<string>(StringComparer.Ordinal);var prefixes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var found=false;var last="";TableMetadata? previous=null;
+        ColumnMetadata? previousKey=null;
         foreach(var level in levels.EnumerateArray())
         {
             Object(level);if(Extra(level))throw new InvalidOperationException("跨表名称缓存不接受额外查询范围。");var tableName=Text(level,"table","");var prefix=Text(level,"columnPrefix",tableName);var key=Text(level,"key",tableName);var field=CascadeTreeStorageColumns.NormalizePrimaryField(Text(level,"nameField","name"));MetadataValidation.RequireIdentifier(tableName);MetadataValidation.RequireIdentifier(prefix);MetadataValidation.RequireIdentifier(field);if(!keys.Add(key)||!prefixes.Add(prefix)||prefix is "yz_project" or "insert_manager" or "update_manager" or "insert_user" or "update_user")throw new InvalidOperationException("跨表名称缓存层标识或前缀重复。");
@@ -190,7 +191,15 @@ internal static class CrossTableCacheProof
                 }
             }
             else if(key==definition.CrossTableLevelKey&&definition.CrossTablePageId is not null)throw new InvalidOperationException("普通跨表层不能冒用全局目标页证明。");
-            if(previous is not null){var parent=columns.SingleOrDefault(x=>string.Equals(x.ColumnName,Text(level,"parentField",""),StringComparison.OrdinalIgnoreCase));if(parent is null||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||parent.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList"||parent.LogicalType is not("string" or "int64")||!storage.IsPhysical(parent)||Enabled(parent)||parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=previous.Id)throw new InvalidOperationException("跨表名称缓存父键不是已声明物理关系。");}
+            if(previous is not null)
+            {
+                var parent=columns.SingleOrDefault(x=>string.Equals(x.ColumnName,Text(level,"parentField",""),StringComparison.OrdinalIgnoreCase));
+                if(parent is null||parent.ColumnName is "id" or "yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id"||
+                    parent.ControlKind is "FileLibrary" or "MultiSelectPage" or "MultiCheckBoxDatabase" or "CheckBoxList" or "MultiList"||
+                    !CrossTableStorageColumns.CanStoreParentKey(parent,previousKey)||!storage.IsPhysical(parent)||Enabled(parent)||
+                    parent.LinkConfigTableId.Length>0&&parent.LinkConfigTableId!=previous.Id)
+                    throw new InvalidOperationException("跨表名称缓存父键不是已声明物理关系。");
+            }
             if(key==definition.CrossTableLevelKey)
             {
                 var sharedList=alternate is null&&foreign.ControlKind=="List"&&
@@ -204,7 +213,7 @@ internal static class CrossTableCacheProof
                     throw new InvalidOperationException("跨表名称缓存字段与固定层声明不一致。");
                 found=true;
             }
-            previous=node;last=prefix;
+            previous=node;previousKey=alternate;last=prefix;
         }
         if(definition.CrossTableGlobalPages is{} complete&&!globalKeys.SetEquals(complete.Keys))throw new InvalidOperationException("共享全局层页映射必须完整且仅含当前控制列的全局层。");
         if(!found||control.ColumnName!=last+"_id")throw new InvalidOperationException("跨表名称缓存层位或末级列不匹配。");return true;
