@@ -53,10 +53,27 @@ internal static partial class ConfigurationCascadeRules
     /// <summary>字典或字段失效前检查仍会存在的级联定义，整表删除排除自身控件。</summary>
     internal static Task RequireUnusedTargetAsync(SqlRowStore store, long project, long tableId, CancellationToken token,
         string? columnName = null, long? deletedColumn = null) =>
-        RequireUnusedTargetAsync(store, project, tableId, token, columnName, deletedColumn, (node, readsParent) =>
-            columnName is null or "id" || ReferencesKeyOrParent(node, readsParent, columnName) ||
+        RequireUnusedTargetAsync(store, project, tableId, token, columnName, deletedColumn, (node, parentTable) =>
+            columnName is null or "id" || ReferencesKeyOrParent(node, parentTable is not null, columnName) ||
             ReferencesName(node, columnName) ||
             ConfigurationSortRules.ReferencesField(StringValue(node, "orderBy") ?? "", columnName, caseInsensitiveColumns: true));
+
+    /// <summary>父键必须仍是物理列；显式改绑时须指向自树本表或当前跨表层的上一级。</summary>
+    internal static async Task RequireCompatibleParentBindingAsync(SqlRowStore store, long project, long tableId,
+        string field, bool becomesJoined, long changedTargetId, CancellationToken token)
+    {
+        string? linkedTable = null;
+        if (changedTargetId > 0)
+        {
+            var row = (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+                { ["id"] = changedTargetId, ["yz_project_id"] = project }, token)).SingleOrDefault();
+            if (row is not null) linkedTable = SqlRowStore.Text(row, "table_name");
+        }
+
+        await RequireUnusedTargetAsync(store, project, tableId, token, field, null, (node, parentTable) =>
+            parentTable is not null && string.Equals(StringValue(node, "parentField"), field, StringComparison.OrdinalIgnoreCase) &&
+            (becomesJoined || changedTargetId > 0 && linkedTable != parentTable));
+    }
 
     /// <summary>按字段在级联中的实际用途保护已经支持的类型，允许继续使用合法的标量显示与父键。</summary>
     internal static Task RequireCompatibleTargetTypeAsync(SqlRowStore store, long project, long tableId,
@@ -74,8 +91,8 @@ internal static partial class ConfigurationCascadeRules
             return changesKeyRange
                 ? RequireRetainedNodeKeyRangeAsync(store, project, tableId, columnName, previous, current, token)
                 : Task.CompletedTask;
-        return RequireUnusedTargetAsync(store, project, tableId, token, columnName, null, (node, readsParent) =>
-            (losesKey || losesInt32Key) && ReferencesKeyOrParent(node, readsParent, columnName) ||
+        return RequireUnusedTargetAsync(store, project, tableId, token, columnName, null, (node, parentTable) =>
+            (losesKey || losesInt32Key) && ReferencesKeyOrParent(node, parentTable is not null, columnName) ||
             losesName && ReferencesName(node, columnName));
 
         static bool IsDisplayType(string type) => type == "string" || MultiValueLabel.IsTyped(type);
@@ -336,7 +353,7 @@ internal static partial class ConfigurationCascadeRules
     }
 
     private static async Task RequireUnusedTargetAsync(SqlRowStore store, long project, long tableId, CancellationToken token,
-        string? columnName, long? deletedColumn, Func<JsonObject, bool, bool> referencesField)
+        string? columnName, long? deletedColumn, Func<JsonObject, string?, bool> referencesField)
     {
         var tables = (await store.ReadForUpdateAsync("config_table",
             new Dictionary<string, object?> { ["yz_project_id"] = project }, token))
@@ -352,13 +369,15 @@ internal static partial class ConfigurationCascadeRules
 
     /// <summary>按实际目标层匹配列的用途，跨表首层的父字段只作展示配置。</summary>
     private static bool ReferencesTarget(string detail, ColumnMetadata source, string tableName,
-        Func<JsonObject, bool, bool> referencesField)
+        Func<JsonObject, string?, bool> referencesField)
     {
         if (ReadTargetNodes(detail, source) is not { } parsed) return false;
         for (var index = 0; index < parsed.Nodes.Length; index++)
         {
             var node = parsed.Nodes[index];
-            if (StringValue(node, "table") == tableName && referencesField(node, !parsed.CrossTable || index > 0))
+            if (StringValue(node, "table") != tableName) continue;
+            var parentTable = !parsed.CrossTable ? tableName : index == 0 ? null : StringValue(parsed.Nodes[index - 1], "table");
+            if (referencesField(node, parentTable))
                 return true;
         }
         return false;

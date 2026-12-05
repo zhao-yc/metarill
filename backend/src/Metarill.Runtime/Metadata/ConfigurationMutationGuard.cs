@@ -346,9 +346,9 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var deleting = validation.Operation == RecordMutationOperation.Delete;
         var wasVirtual = MetadataWorkbenchRules.StoredFlag(original["is_virtual_column"]) != 0;
         var isVirtual = MetadataWorkbenchRules.StoredFlag(current["is_virtual_column"]) != 0;
-        var changesIndexedStorage = !deleting &&
-            (!wasVirtual && isVirtual ||
-             MetadataWorkbenchRules.StoredFlag(original["is_join_column"]) == 0 && MetadataWorkbenchRules.StoredFlag(current["is_join_column"]) == 1);
+        var becomesJoined = !deleting && MetadataWorkbenchRules.StoredFlag(original["is_join_column"]) == 0 &&
+            MetadataWorkbenchRules.StoredFlag(current["is_join_column"]) == 1;
+        var changesIndexedStorage = !deleting && (!wasVirtual && isVirtual || becomesJoined);
         if ((deleting || changesIndexedStorage) &&
             (await store.ReadForUpdateAsync("config_index_column", new Dictionary<string, object?>
                 { ["config_column_id"] = validation.RecordId }, token)).Count != 0)
@@ -373,12 +373,15 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
             return;
         }
         var previousLinkedTable = SqlRowStore.Id(original, "link_config_table_id");
-        var changesFixedParentTarget = validation.SubmittedFields.Contains("link_config_table_id") &&
-            previousLinkedTable > 0 && SqlRowStore.Id(current, "link_config_table_id") != previousLinkedTable;
-        if (removed || changesIndexedStorage || changesFixedParentTarget)
+        var currentLinkedTable = SqlRowStore.Id(current, "link_config_table_id");
+        var changesLinkedTable = validation.SubmittedFields.Contains("link_config_table_id") && currentLinkedTable != previousLinkedTable;
+        if (removed || changesIndexedStorage || changesLinkedTable && previousLinkedTable > 0)
             await ConfigurationListRules.RequireUnusedFixedParentOwnerAsync(store, project, validation.RecordId, name, token);
         if (!deleting && !isVirtual)
         {
+            if (becomesJoined || changesLinkedTable && currentLinkedTable > 0)
+                await ConfigurationCascadeRules.RequireCompatibleParentBindingAsync(store, project, tableId, name,
+                    becomesJoined, changesLinkedTable ? currentLinkedTable : 0, token);
             string? nodeRequirement = null;
             if (validation.SubmittedFields.Contains("is_db_not_null"))
             {
