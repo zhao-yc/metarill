@@ -127,12 +127,18 @@ public static class CascadeTreeStorageColumns
         catch(Exception error)when(error is JsonException or InvalidOperationException or ArgumentException){return false;}
     }
     /// <summary>树节点键必须来自目标实体；业务键要求非空整型或文本及与项目范围相符的唯一索引。</summary>
-    public static (ColumnMetadata Key,string? IndexId) ResolveNodeKey(MetadataCatalog catalog,TableMetadata table,string name)
+    public static (ColumnMetadata Key,string? IndexId) ResolveNodeKey(MetadataCatalog catalog,TableMetadata table,string name) =>
+        ResolveNodeKey(catalog,table,name,allowInt32:false);
+
+    /// <summary>跨表目标允许以普通整数业务列定位节点，来源 ID 槽和自树合同沿各自的存储规则。</summary>
+    public static (ColumnMetadata Key,string? IndexId) ResolveNodeKey(MetadataCatalog catalog,TableMetadata table,string name,bool allowInt32)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,table);
         var field=NormalizePrimaryField(name);
         var key=storage.PhysicalColumns.SingleOrDefault(column=>string.Equals(column.ColumnName,field,StringComparison.OrdinalIgnoreCase));
-        if(key is not {LogicalType:"int64" or "string",IsDbNotNull:1}||key.ColumnName=="id"&&key.LogicalType!="int64"||
+        if(key is not {IsDbNotNull:1}||
+            (key.LogicalType is not ("int64" or "string") && !(allowInt32 && key.LogicalType=="int32"))||
+            key.ColumnName=="id"&&key.LogicalType!="int64"||
             !GlobalPhysicalRelationValue.IsScalar(storage,table,key))
             throw new NotSupportedException("自树节点键必须为真实非空的整数列或业务文本列。");
         if(key.ColumnName=="id")return(key,null);

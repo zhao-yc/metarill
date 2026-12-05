@@ -89,7 +89,7 @@ internal static class DatabaseCheckboxRenderer
                 }
                 // 冗余来源持久保存的是级联业务键时，继续沿实际发布父路径验证及锁定。
                 var businessPaths=def.GlobalParent?[]:SharedRedundantParentCompilation.ForColumn(model,table,page,def.SourceParent)
-                    .Where(path=>path.Level.AlternateKey?.Source.LogicalType=="int64").ToArray();
+                    .Where(path=>path.Level.AlternateKey?.Source.LogicalType is "int32" or "int64").ToArray();
                 foreach(var path in businessPaths)
                     result.Append(SharedRedundantParentCompilation.Call(path,page,"locking"));
                 foreach(var parent in def.SourceParents.Where(parent=>!def.GlobalParent&&

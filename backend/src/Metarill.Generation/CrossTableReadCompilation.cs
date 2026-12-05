@@ -11,9 +11,10 @@ internal sealed record CrossTableLevelModel(string Key,string Prefix,TableModel 
     internal string KeyProperty => AlternateKey?.Property ?? "Id";
     internal string KeyColumn => AlternateKey?.Source.ColumnName ?? "id";
     internal bool TextKey => AlternateKey?.Type=="string?";
+    internal bool Int32Key => AlternateKey?.Type=="int?";
 
     /// <summary>业务列在实体上可空，实际发布结构必须有非空约束。</summary>
-    internal string KeyValue(string row) => row+"."+KeyProperty+(AlternateKey?.Type=="long?"?"!.Value":"");
+    internal string KeyValue(string row) => row+"."+KeyProperty+(AlternateKey?.Type is "long?" or "int?"?"!.Value":"");
 }
 internal sealed record CrossTableReadModel(ColumnModel Source,IReadOnlyList<CrossTableLevelModel> Levels,string Joiner)
 {
@@ -160,7 +161,7 @@ internal static class CrossTableReadCompilation
                     scope.LogicalAlternateKey(model.Catalog,table.Source) is null&&
                     scope.AdditionalTargets.All(target=>!target.Logical||target.LogicalAlternateKey(model.Catalog,table.Source) is null))continue;
                 if(scope is not {Logical:true,AdditionalTargets.Count:>0}||
-                    scope.LogicalAlternateKey(model.Catalog,table.Source) is {LogicalType:not "int64"}||
+                    scope.LogicalAlternateKey(model.Catalog,table.Source) is {LogicalType:not ("int32" or "int64")}||
                     !scope.HasSameLogicalKey(model.Catalog,table.Source))return false;
                 continue;
             }

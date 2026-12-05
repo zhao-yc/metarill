@@ -422,7 +422,7 @@ public static class CrossTableStorageColumns
         var name = CascadeTreeStorageColumns.NormalizePrimaryField(Text(level, "idField", "id"));
         if (name == "id")
             return null;
-        var (key, _) = CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, name);
+        var (key, _) = CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, name, allowInt32: true);
         return key;
     }
 
@@ -443,7 +443,7 @@ public static class CrossTableStorageColumns
                 try
                 {
                     if (AlternateLevelKey(catalog, target, level) is { } alternate &&
-                        CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, alternate.ColumnName).IndexId is { } index)
+                        CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, alternate.ColumnName, allowInt32: true).IndexId is { } index)
                         result.Add((target.Id,index));
                 }
                 catch (NotSupportedException)

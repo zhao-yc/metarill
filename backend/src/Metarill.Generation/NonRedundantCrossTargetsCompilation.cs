@@ -63,7 +63,8 @@ internal static class NonRedundantCrossTargetsCompilation
             ?NonRedundantReads.CompileGlobalCandidate(model.Catalog,target.Source.Id,level.Page.Source.Id,outputs,dependencies,targets)
             :targets.Count>0?NonRedundantReads.CompileProjectRelation(model.Catalog,target.Source.Id,outputs,dependencies,targets)
             :NonRedundantReads.Compile(model.Catalog,target.Source.Id,outputs,dependencies);
-        if(read.OutputTypes[level.KeyColumn]!=(level.TextKey?"string":"int64")||read.OutputTypes[level.Name.Source.ColumnName]!=level.Name.Source.LogicalType)
+        if(read.OutputTypes[level.KeyColumn]!=(level.AlternateKey?.Source.LogicalType??"int64")||
+            read.OutputTypes[level.Name.Source.ColumnName]!=level.Name.Source.LogicalType)
             throw new InvalidOperationException("跨表名称必须落到同类型的固定单值。");
         return (dependencies, [], targets, []);
     }

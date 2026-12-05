@@ -1044,8 +1044,9 @@ public sealed class FunctionTableGenerationTests : IDisposable
     [InlineData("logicalGlobalText")]
     [InlineData("logicalGlobalTextPlain")]
     [InlineData("logicalGlobalIntegerBusiness")]
+    [InlineData("logicalGlobalIntegerBusiness", true)]
     [InlineData("logicalGlobalIntegerBusinessPlain")]
-    public async Task Function_original_list_uses_one_candidate_scope(string scenario)
+    public async Task Function_original_list_uses_one_candidate_scope(string scenario, bool int32Parent = false)
     {
         var localParent=scenario.StartsWith("local_",StringComparison.Ordinal);
         if(localParent)scenario=scenario[6..];
@@ -1067,6 +1068,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
         var businessText=variant is "logicalText" or "logicalGlobalText";
         var catalog = WithFunctionList(Catalog(), businessParent||variant=="treeExact"?"logical":variant);
         if(businessParent)ConfigureBusinessSelectionParent(catalog,businessText);
+        if(int32Parent)catalog.ConfigColumns.Single(column=>column.Id=="business_4").LogicalType="int32";
         if(globalBusinessParent)PublishGlobalBusinessSelectionParent(catalog);
         if(localParent)
         {
@@ -1206,7 +1208,7 @@ public sealed class FunctionTableGenerationTests : IDisposable
             Assert.Contains("CompileGlobalCandidate",service);
             Assert.Contains("DerivedOptionsPlan102_39.BindAccount(actor)",service);
         }
-        await VerifyVueAsync(output, "GeneratedFunctionListProbe.mjs", compound?"global":scenario);
+        await VerifyVueAsync(output, "GeneratedFunctionListProbe.mjs", int32Parent?"logicalGlobalInt32Business":compound?"global":scenario);
         if(globalBusinessParent)
         {
             Assert.Contains("""CompileMultiGlobalParent("1","103")""",service);
@@ -1214,7 +1216,10 @@ public sealed class FunctionTableGenerationTests : IDisposable
             Assert.Contains(".BusinessKeyRowsAsync(OptionsGlobalParent102_39.BindAccount(actor)",service);
             Assert.Contains(businessText
                 ?"""FixedReadFilter.ForTextParent("business_key",targetParentId!,businessKey:true)"""
-                :"""new FixedReadFilter("business_key",FixedReadComparison.Equal,targetParentKey)""",service);
+                :int32Parent
+                    ?"""new FixedReadFilter("business_key",FixedReadComparison.Equal,(int)(targetParentKey))"""
+                    :"""new FixedReadFilter("business_key",FixedReadComparison.Equal,targetParentKey)""",service);
+            if(int32Parent)Assert.Contains("(targetParentKey) is <1 or >int.MaxValue",service);
         }
         else if(businessParent)
         {
@@ -1248,12 +1253,13 @@ public sealed class FunctionTableGenerationTests : IDisposable
                 Assert.Equal("country_id", mysql.GetType().GetProperty("RequiredMultiParent", hidden)!.GetValue(mysql));
                 var parentFilter = businessText
                     ? Metarill.Data.Queries.FixedReadFilter.ForTextParent("country_id", "0007-Ab", businessKey: true)
-                    : new Metarill.Data.Queries.FixedReadFilter("country_id", Metarill.Data.Queries.FixedReadComparison.Equal, 9007199254742000L);
+                    : new Metarill.Data.Queries.FixedReadFilter("country_id", Metarill.Data.Queries.FixedReadComparison.Equal,
+                        int32Parent ? (object)int.MaxValue : 9007199254742000L);
                 var render = typeof(Metarill.Data.Queries.MySqlNonRedundantReader)
                     .GetMethod("Filter", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
                 var sql = Assert.IsType<string>(render.Invoke(null, [mysql, parentFilter, 0]));
                 Assert.Contains(businessText ? "=BINARY @filter_0" : "@filter_0", sql);
-                Assert.DoesNotContain(businessText ? "0007-Ab" : "9007199254742000", sql);
+                Assert.DoesNotContain(parentFilter.Value!.ToString()!, sql);
                 if(globalBusinessParent)
                     CheckGlobalBusinessParentPlan(runtime,"OptionsGlobalParent102_39",parentFilter);
             }

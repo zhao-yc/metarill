@@ -44,10 +44,12 @@ internal static class MultiGlobalParentCompilation
     internal static string CheckBusinessKey(string plan,ColumnModel key,string value,string currentRead)
     {
         var field=Literal(key.Source.ColumnName);
+        var int32=key.Type=="int?";
         var filter=key.Type=="string?"
             ?$"FixedReadFilter.ForTextParent({field},{value},businessKey:true)"
-            :$"new FixedReadFilter({field},FixedReadComparison.Equal,{value})";
-        return $"        if((await new NonRedundantReader(session).BusinessKeyRowsAsync({plan}.BindAccount(actor),{filter},cancellationToken,actor.ProjectId,currentRead:{currentRead})).Count!=1)throw new InvalidOperationException(\"全局父记录不存在、已删除或不在固定父范围。\");";
+            :$"new FixedReadFilter({field},FixedReadComparison.Equal,{(int32?$"(int)({value})":value)})";
+        var outside=int32?$"({value}) is <1 or >int.MaxValue || ":"";
+        return $"        if({outside}(await new NonRedundantReader(session).BusinessKeyRowsAsync({plan}.BindAccount(actor),{filter},cancellationToken,actor.ProjectId,currentRead:{currentRead})).Count!=1)throw new InvalidOperationException(\"全局父记录不存在、已删除或不在固定父范围。\");";
     }
 
     /// <summary>逐个核对来源及字典的已发布层位，防止同一表的 bigint 主键与业务键混用。</summary>
@@ -60,8 +62,8 @@ internal static class MultiGlobalParentCompilation
                 ?sparse.Read.Levels[sparse.Index].AlternateKey
                 :SharedRedundantParentCompilation.ForColumn(model,source,page,column).SingleOrDefault()?.Level.AlternateKey);
         return targetKey is null
-            ?sourceKeys.All(key=>key?.Source.LogicalType!="int64")&&
-                scope.AdditionalTargets.All(other=>other.LogicalAlternateKey(model.Catalog,target.Source)?.LogicalType!="int64")
+            ?sourceKeys.All(key=>key?.Source.LogicalType is not ("int32" or "int64"))&&
+                scope.AdditionalTargets.All(other=>other.LogicalAlternateKey(model.Catalog,target.Source)?.LogicalType is not ("int32" or "int64"))
             :scope.HasSameLogicalKey(model.Catalog,target.Source)&&sourceKeys.All(key=>key?.Source.Id==targetKey.Id);
     }
 

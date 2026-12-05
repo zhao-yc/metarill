@@ -599,10 +599,10 @@ internal static class DatabaseCheckboxCompilation
                     var key=binding.LogicalAlternateKey(model.Catalog,target.Source);
                     if(key?.LogicalType=="string"&&sharedTextParent is null)
                         return Gap("全局复选的来源与目标父范围必须使用同一个已发布文本业务键。");
-                    if(key?.LogicalType is null or "int64"&&
+                    if(key?.LogicalType is null or "int32" or "int64"&&
                         !MultiGlobalParentCompilation.MatchesIntegerParentKey(model,table,page,target,owner,binding,key))
                         return Gap("全局复选的来源与目标父范围必须使用同一个已发布业务键。");
-                    if(key is {LogicalType:"int64"})
+                    if(key is {LogicalType:"int32" or "int64"})
                         logicalParentBusinessKey=model.Tables.Single(parent=>parent.Source.Id==binding.Parent.Id)
                             .Columns.Single(column=>column.Source.Id==key.Id);
                     _=Metarill.Data.Queries.NonRedundantReads.CompileMultiGlobalParent(model.Catalog,target.Source.Id,scopedPage.Source.Id);
@@ -629,7 +629,7 @@ internal static class DatabaseCheckboxCompilation
             // 控件另加的普通物理父范围也使用主键，即使发布字典页本身使用级联业务键。
             if(explicitGlobalPath&&physicalParents.Any(scope=>logicalPage is null||
                 !NonRedundantCrossParentCompilation.Managed(model,target,logicalPage,scope.Column))&&
-                logicalBindings.Any(binding=>binding.Path is {} path&&path.Read.Levels[path.Index].AlternateKey?.Source.LogicalType=="int64"))
+                logicalBindings.Any(binding=>binding.Path is {} path&&path.Read.Levels[path.Index].AlternateKey?.Source.LogicalType is "int32" or "int64"))
                 return Gap("全局复选的来源与目标父范围必须使用同一个已发布业务键。");
             if(parents.Any(parent=>Protected(parent)||!(parent.IsGlobal&&(globalParentPage is not null||explicitGlobalPath||independentSourceParent))&&!HasIdentity(model,parent)))
                 return Gap("来源父须具有普通业务项目归属或实际全局层位证明。");

@@ -122,7 +122,8 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("mcpDisable", false, false)]
     [InlineData("delete", true, false)]
     [InlineData("delete", false, true)]
-    public async Task Cascade_node_key_keeps_a_qualifying_unique_index(string entry, bool selfTree, bool overlay)
+    [InlineData("workbench", false, true, true)]
+    public async Task Cascade_node_key_keeps_a_qualifying_unique_index(string entry, bool selfTree, bool overlay, bool int32Key = false)
     {
         using var f = new Fixture();
         AddCascadeRootDictionary(f);
@@ -134,7 +135,8 @@ public sealed partial class ConfigurationMaterializedValueTests
         f.Get("config_column", 21)["control_kind"] = "Text";
         f.Get("config_table", 11)["name"] = "节点字典";
         f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
-            ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", "int64"), ("column_type", "bigint"), ("is_db_not_null", 1)));
+            ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", int32Key ? "int32" : "int64"),
+            ("column_type", int32Key ? "int" : "bigint"), ("is_db_not_null", 1)));
         f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
             ("column_name", "parent_code"), ("name", "父编码"), ("logical_type", "int64"), ("column_type", "bigint")));
         AddIndex(101, 102, "yzp_uk_nodes");

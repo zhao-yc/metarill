@@ -58,10 +58,11 @@ internal static class NonRedundantCrossTargetsRenderer
     internal static string Find(PageModel page,CrossTableReadModel plan,int index,string overlay="")
     {
         var level=plan.Levels[index];var column=Literal(level.KeyColumn);
-        var value=plan.HasTextKeys?"long.Parse(id,CultureInfo.InvariantCulture)":"id";
+        var value=level.Int32Key?"key":plan.HasTextKeys?"long.Parse(id,CultureInfo.InvariantCulture)":"id";
         var filter=level.TextKey?$"FixedReadFilter.ForTextTree({column},[id])":$"new({column},FixedReadComparison.Equal,{value})";
         var read="return(await CrossTargetRows"+page.Source.Id+"_"+plan.Source.Source.Id+"_"+index+"Async(actor,["+filter+"],1,currentRead,ct)).SingleOrDefault();";
-        return "        case "+index+":"+(overlay.Length==0?read:"{"+overlay+read+"}");
+        var setup=overlay+(level.Int32Key?CrossTableReadRenderer.PrepareInt32Key(plan):"");
+        return "        case "+index+":"+(setup.Length==0?read:"{"+setup+read+"}");
     }
     /// <summary>候选保持原完整数组，无COUNT／分页截断；父值仍按声明类型参数化。</summary>
     internal static string Children(PageModel page,CrossTableReadModel plan,int index)
@@ -87,6 +88,7 @@ internal static class NonRedundantCrossTargetsRenderer
         var level=plan.Levels[index];
         var column=Literal(level.KeyColumn);
         if(level.TextKey)return $"FixedReadFilter.ForTextTree({column},ids)";
+        if(level.Int32Key)return $"new({column},FixedReadComparison.In,keys.Cast<object?>().ToArray())";
         var key=plan.HasTextKeys?"long.Parse(id,CultureInfo.InvariantCulture)":"id";
         return $"new({column},FixedReadComparison.In,ids.Select(id=>(object?){key}).ToArray())";
     }

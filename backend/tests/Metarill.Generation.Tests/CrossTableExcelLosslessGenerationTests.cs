@@ -12,6 +12,7 @@ using FreeSql;
 using Metarill.Core.Contracts;
 using Metarill.Core.Security;
 using Metarill.Data;
+using Metarill.Data.Queries;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -292,13 +293,15 @@ public sealed class CrossTableExcelLosslessGenerationTests
     }
     /// <summary>原页面与 Excel 引用业务键，即使根、区、叶的物理主键完全不同也保持路径。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Integer_business_keys_reach_original_excel_and_parent_scope(bool legacyCase)
+    [InlineData(false, "int64")]
+    [InlineData(true, "int64")]
+    [InlineData(false, "int32")]
+    public async Task Integer_business_keys_reach_original_excel_and_parent_scope(bool legacyCase, string keyType)
     {
         var catalog=CrossTableExcelImportColumnsTests.Catalog("pathexcel","string");
         var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
         AddBusinessKeys(catalog,source);
+        foreach(var key in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key")) key.LogicalType=keyType;
         catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId==source.Id).IsShow=1;
         var scope = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(catalog.ConfigPages.Single(page=>page.Id=="201")))!;
         scope.Id="202";
@@ -339,20 +342,23 @@ public sealed class CrossTableExcelLosslessGenerationTests
         try
         {
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);
-            await ExerciseParser(await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory), businessKeys:true);
+            await ExerciseParser(await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory), businessKeys:true,
+                int32BusinessKeys:keyType=="int32");
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }
 
     /// <summary>非冗余行沿业务键还原稀疏层，混用主键时各自匹配，源父及 Excel 使用同一发布定义。</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Integer_business_keys_reach_nonredundant_read_and_excel(bool legacyCase)
+    [InlineData(false, "int64")]
+    [InlineData(true, "int64")]
+    [InlineData(false, "int32")]
+    public async Task Integer_business_keys_reach_nonredundant_read_and_excel(bool legacyCase, string keyType)
     {
         var catalog=CrossTableExcelPublicationTests.ParentScopedCatalog("country_id","OverWriteByFirstColumn","edit");
         var control=catalog.ConfigColumns.Single(column=>column.Id=="25");
         AddBusinessKeys(catalog,control,primaryLevel:1);
+        foreach(var key in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key")) key.LogicalType=keyType;
         if (legacyCase) UseMixedCaseTargetColumns(control);
         catalog.ConfigTables.Single(table=>table.Id=="3").IsRongyu=0;
         const string ns="Example.NonredundantCrossBusinessKey";
@@ -373,9 +379,46 @@ public sealed class CrossTableExcelLosslessGenerationTests
         try
         {
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),ns);
-            await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            if(keyType=="int32")await ExerciseInt32SqlReads(assembly,ns,catalog.YzProjectId);
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>执行实际生成的单键和批量查询，验证 INT 参数类型及越界时不访问数据库。</summary>
+    private static async Task ExerciseInt32SqlReads(Assembly assembly,string ns,string projectId)
+    {
+        var type=assembly.GetType(ns+".Generated.Services.CxParentExcelSourceService",true)!;
+        var plan=Assert.IsType<NonRedundantReadPlan>(type.GetField("CrossTargetPlan201_25_0",
+            BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null));
+        var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes)
+        {
+            ProjectId=projectId,
+            RowValue=(field,_)=>field switch{"id"=>9_007_199_254_740_993L,"business_key"=>int.MaxValue,"name"=>"根节点",_=>null}
+        };
+        using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+            ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+        var actor=new RuntimeActor(901,"普通整数业务键",false,projectId,"5");
+        var mapper=Activator.CreateInstance(assembly.GetType(ns+".Generated.Mappers.CxParentExcelSourceMapper",true)!,session)!;
+        var service=Activator.CreateInstance(type,session,mapper,new SnowflakeIdGenerator(949),
+            Array.Empty<Metarill.Core.Persistence.IRecordMutationObserver>(),Array.Empty<Metarill.Core.Persistence.IRecordMutationGuard>(),
+            new ImportOnly(actor,true))!;
+        var reader=Assert.IsType<CrossTableReader>(type.GetMethod("CrossReader201_25",BindingFlags.Instance|BindingFlags.NonPublic)!
+            .Invoke(service,[actor,false,true]));
+        var path=await session.InReadSnapshotAsync(()=>reader.PathAsync(0,int.MaxValue));
+        Assert.Equal(("2147483647","根节点"),(path.Path[0].Id,path.Path[0].Name));
+        var batch=await session.InReadSnapshotAsync(()=>reader.PathsAsync([(0,(long)int.MaxValue)]));
+        Assert.Equal("2147483647",batch[(0,int.MaxValue)].Path[0].Id);
+        Assert.Equal(2,transport.Commands.Count);
+        Assert.All(transport.Commands,command=>
+        {
+            Assert.Contains("`business_key`",command.Sql);
+            Assert.Contains(command.Values,value=>value is int key&&key==int.MaxValue);
+        });
+        var outside=(long)int.MaxValue+1;
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>session.InReadSnapshotAsync(()=>reader.PathAsync(0,outside)));
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>session.InReadSnapshotAsync(()=>reader.PathsAsync([(0,outside)])));
+        Assert.Equal(2,transport.Commands.Count);
     }
 
     /// <summary>旧 MySQL 列名的大小写由实际目标列决定，配置原文包含三种角色和排序。</summary>
@@ -394,11 +437,14 @@ public sealed class CrossTableExcelLosslessGenerationTests
     }
 
     /// <summary>没有按项目证明的唯一索引时拒绝整条跨表路径，不能回退到目标主键。</summary>
-    [Fact]
-    public void Integer_business_keys_require_a_unique_index()
+    [Theory]
+    [InlineData("int64")]
+    [InlineData("int32")]
+    public void Integer_business_keys_require_a_unique_index(string keyType)
     {
         var catalog=CrossTableReadTests.Catalog();
         AddBusinessKeys(catalog,catalog.ConfigColumns.Single(column=>column.Id=="25"));
+        foreach(var key in catalog.ConfigColumns.Where(column=>column.ColumnName=="business_key")) key.LogicalType=keyType;
         catalog.ConfigIndexes.Clear();
         var model=GenerationModel.Create(catalog,"Example.InvalidCrossBusinessKey");
         var table=model.Tables.Single(table=>table.Source.Id=="2");
@@ -561,7 +607,7 @@ public sealed class CrossTableExcelLosslessGenerationTests
 
     /// <summary>真实私有解析器在原DatabaseSession事务中运行；按父/项目/状态过滤，不返回预设成功ID。</summary>
     private static async Task ExerciseParser(Assembly assembly,bool businessKeys=false,bool textKeys=false,bool sparse=false,
-        string? parentColumn=null,int globalLevel=-1,bool ordinalNames=false)
+        string? parentColumn=null,int globalLevel=-1,bool ordinalNames=false,bool int32BusinessKeys=false)
     {
         DatabaseSession? currentSession=null;var transport=new TrustedSecurityMemoryProvider();var rows=new Dictionary<Type,List<object>>();var reads=new List<string>();
         object Select(Type type)
@@ -680,8 +726,10 @@ public sealed class CrossTableExcelLosslessGenerationTests
         Assert.Contains("scope:status",reads);Assert.Contains(reads,value=>value.StartsWith("lock:",StringComparison.Ordinal));Assert.Empty(transport.Commands);Assert.Equal(7,transport.Rollbacks);
         if(businessKeys)
         {
-            Add("Country",9_007_199_254_740_995L,"高位业务键");
-            Assert.Equal("9007199254740995",Text((await Parse(new Dictionary<string,object?>{{"级联","高位业务键//"}}))["countryId"]));
+            var largeKey = int32BusinessKeys ? int.MaxValue : 9_007_199_254_740_995L;
+            Add("Country",largeKey,"高位业务键");
+            Assert.Equal(largeKey.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Text((await Parse(new Dictionary<string,object?>{{"级联","高位业务键//"}}))["countryId"]));
         }
         return;
 

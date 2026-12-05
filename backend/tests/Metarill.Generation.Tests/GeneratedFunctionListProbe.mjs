@@ -6,12 +6,14 @@ import { mountGenerated, plain } from './GeneratedOriginalVueHarness.mjs'
 const frontend = join(process.argv[2], 'frontend')
 const global = process.argv[3] === 'global'
 const businessText = ['logicalText', 'logicalGlobalText'].includes(process.argv[3])
-const businessParent = businessText || ['logicalIntegerBusiness', 'logicalGlobalIntegerBusiness'].includes(process.argv[3])
+const int32Parent = process.argv[3] === 'logicalGlobalInt32Business'
+const businessParent = businessText || int32Parent || ['logicalIntegerBusiness', 'logicalGlobalIntegerBusiness'].includes(process.argv[3])
 const label = process.argv[3] === 'derived' ? 'reviewCountryLabel' : 'reviewName'
 const source = await readFile(join(frontend, 'pages/yzp/summary_form-detail-102.vue'), 'utf8')
 assert.match(source, /<zxz-uni-data-select v-model='entity.reviewId'/)
 const form = mountGenerated(source, {}, {}, { runtimeDirectory: join(frontend, 'common/yzp_runtime') })
-const [parentA, parentB] = businessText ? ['0007-Ab', '0008-aB'] : ['9007199254742000', '9007199254742001']
+const [parentA, parentB] = businessText ? ['0007-Ab', '0008-aB'] :
+ int32Parent ? ['2147483646', '2147483647'] : ['9007199254742000', '9007199254742001']
 const id = '9007199254740997'
 const endpoint = '/admin/auto/summary_form/102/findNameIdReview39'
 const pages = () => form.requests.filter(request => request.options.url === endpoint + '/page')

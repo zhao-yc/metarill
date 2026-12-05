@@ -127,8 +127,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(false, true, false, true)]
     [InlineData(true, false, true, true, true)]
     [InlineData(false, true, false, false, true)]
+    [InlineData(false, true, true, false, false, true)]
     public async Task Cascade_node_key_retains_usable_field_on_column_update(
-        bool selfTree, bool mcp, bool overlay, bool changeControl, bool legacyCase = false)
+        bool selfTree, bool mcp, bool overlay, bool changeControl, bool legacyCase = false, bool int32Key = false)
     {
         using var f = new Fixture();
         AddCascadeRootDictionary(f);
@@ -138,7 +139,8 @@ public sealed partial class ConfigurationMaterializedValueTests
         if (overlay) f.Get("config_page_column", 40)["control_detail"] = Detail("country");
         f.Get("config_column", 21)["control_kind"] = "Text";
         f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
-            ("column_name", "node_code"), ("name", "节点编码"), ("column_type", changeControl ? "varchar" : "bigint"), ("logical_type", changeControl ? "string" : "int64"),
+            ("column_name", "node_code"), ("name", "节点编码"), ("column_type", changeControl ? "varchar" : int32Key ? "int" : "bigint"),
+            ("logical_type", changeControl ? "string" : int32Key ? "int32" : "int64"),
             ("control_kind", "Text"), ("is_db_not_null", 1)));
         f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
             ("column_name", "parent_code"), ("logical_type", changeControl ? "string" : "int64"), ("column_type", changeControl ? "varchar" : "bigint")));

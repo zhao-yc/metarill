@@ -54,9 +54,11 @@ internal static class CrossTableReadRenderer
                 // 派生名称写前不读IsIgnore属性；R0不缓存名称，正常DML后必须用真实FK重新锁读完整路径。
                 if(level.Target.Source.IsRongyu==0){output.AppendLine(NonRedundantCrossTargetsRenderer.Find(page,plan,index,overlay));continue;}
                 var scopeQuery=$"CrossScope{suffix}_{index}(actor,false)";
+                var setup=level.Int32Key?PrepareInt32Key(plan):"";
+                var key=level.Int32Key?"key":NumericKey(plan,"id");
                 var lookup=level.TextKey?TextMatch(scopeQuery,level.KeyColumn,"mt_cross_key_"+suffix+"_"+index,"[id]"):
-                    scopeQuery+$".Where(row=>row.{level.KeyProperty}=={(plan.HasTextKeys?"long.Parse(id,CultureInfo.InvariantCulture)":"id")})";
-                output.AppendLine($"        case {index}:{{{overlay}var query={lookup};if(currentRead)query=query.ForUpdate();var row=await query.FirstAsync({projection},ct);return row is null?null:{Node(plan,level,"row")};}}");
+                    scopeQuery+$".Where(row=>row.{level.KeyProperty}=={key})";
+                output.AppendLine($"        case {index}:{{{overlay}{setup}var query={lookup};if(currentRead)query=query.ForUpdate();var row=await query.FirstAsync({projection},ct);return row is null?null:{Node(plan,level,"row")};}}");
             }
             output.AppendLine("        default:throw new ArgumentException(\"跨表层号无效。\");}},async(index,parent,ct)=>{switch(index){");
             for(var index=0;index<plan.Levels.Count;index++)
@@ -70,15 +72,18 @@ internal static class CrossTableReadRenderer
             for(var index=0;index<plan.Levels.Count;index++)
             {
                 var level=plan.Levels[index];
+                var setup=level.Int32Key?PrepareInt32Batch(plan):"";
                 if(level.Target.Source.IsRongyu==0)
                 {
-                    output.AppendLine($"        case {index}:return await CrossTargetRows{suffix}_{index}Async(actor,[{NonRedundantCrossTargetsRenderer.BatchFilter(plan,index)}],ids.Count,currentRead,ct);");continue;
+                    var read=$"return await CrossTargetRows{suffix}_{index}Async(actor,[{NonRedundantCrossTargetsRenderer.BatchFilter(plan,index)}],ids.Count,currentRead,ct);";
+                    output.AppendLine(setup.Length==0?$"        case {index}:{read}":$"        case {index}:{{{setup}{read}}}");
+                    continue;
                 }
                 var batchScope=$"CrossScope{suffix}_{index}(actor,false)";
                 var keys=plan.HasTextKeys?"ids.Select(id=>"+(level.AlternateKey?.Type=="long?"?"(long?)":"")+"long.Parse(id,CultureInfo.InvariantCulture)).ToArray()":
                     level.AlternateKey?.Type=="long?"?"ids.Select(id=>(long?)id).ToArray()":"ids.ToArray()";
                 var query=level.TextKey?"var query="+TextMatch(batchScope,level.KeyColumn,"mt_cross_batch_"+suffix+"_"+index,"ids")+";":
-                    $"var keys={keys};var query={batchScope}.Where(row=>keys.Contains(row.{level.KeyProperty}));";
+                    $"{(level.Int32Key?setup:$"var keys={keys};")}var query={batchScope}.Where(row=>keys.Contains(row.{level.KeyProperty}));";
                 output.AppendLine($"        case {index}:{{{query}if(currentRead)query=query.ForUpdate();var rows=await query.ToListAsync({Projection(level)},ct);return rows.Select(row=>{Node(plan,level,"row")}).ToArray();}}");
             }
             output.AppendLine("        default:throw new ArgumentException(\"跨表层号无效。\");}});")
@@ -89,6 +94,17 @@ internal static class CrossTableReadRenderer
         }
         return output.ToString();
     }
+
+    /// <summary>保持客户端整数 ID 协议，窄化到已发布的物理键。越界值等同于没有匹配节点。</summary>
+    internal static string PrepareInt32Key(CrossTableReadModel plan) =>
+        $"var numericKey={NumericKey(plan,"id")};if(numericKey is <1 or >int.MaxValue)return null;var key=(int)numericKey;";
+
+    /// <summary>按 32 位物理列绑定批量键，过滤无法匹配的值，空集不查数据库。</summary>
+    private static string PrepareInt32Batch(CrossTableReadModel plan) =>
+        $"var keys=ids.Select(id=>{NumericKey(plan,"id")}).Where(id=>id is >=1 and <=int.MaxValue).Select(id=>(int?)id).ToArray();if(keys.Length==0)return [];";
+
+    private static string NumericKey(CrossTableReadModel plan,string id) =>
+        plan.HasTextKeys?$"long.Parse({id},CultureInfo.InvariantCulture)":id;
     /// <summary>候选、路径与 Excel 共用同一节点投影及字符串 ID 协议。</summary>
     internal static string Node(CrossTableReadModel plan,CrossTableLevelModel level,string row,string? pendingLabel=null)
     {
