@@ -423,6 +423,7 @@
 
 <script>
 import yzp from "@/common/yzp_runtime/yzp-runtime";
+import { parseJsonWithExactNumbers } from "@/common/yzp_runtime/buttonVisibleRule";
 
 const CASCADE_TREE = 'CascadeTree'
 const LIST = 'List'
@@ -507,7 +508,14 @@ function createDefaultListForm() {
 function readListDefinition(detail) {
 	try {
 		const value = JSON.parse(detail)
-		return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+		if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+		// 历史目标 ID 可能是 JSON 数字。只将这两个顶层标识按原数字词元转成字符串。
+		const numberIds = ['pageId', 'tableId'].filter(key => typeof value[key] === 'number')
+		if (numberIds.length) {
+			const exact = parseJsonWithExactNumbers(detail)
+			for (const key of numberIds) value[key] = exact[key]
+		}
+		return value
 	} catch (error) {
 		return {}
 	}

@@ -4,11 +4,14 @@ import vm from 'node:vm'
 import { readFile } from 'node:fs/promises'
 
 const source = await readFile(new URL('../components/yzp-control-detail-editor/yzp-control-detail-editor.vue', import.meta.url), 'utf8')
+const ruleSource = await readFile(new URL('../common/yzp_runtime/buttonVisibleRule.js', import.meta.url), 'utf8')
+const ruleScript = ruleSource.replace(/^import .*$/m, '').replace(/export\s*\{([\s\S]*?)\}/, 'globalThis.ruleExports = {$1}')
+const { parseJsonWithExactNumbers } = vm.runInNewContext(ruleScript)
 
 /** 执行真实组件方法与 computed，仅替换 uni 宿主和 HTTP 回调，不另造字段继承实现。 */
 function fixture() {
 	const requests = []
-	const context = { yzp: { request: options => requests.push(options) } }
+	const context = { parseJsonWithExactNumbers, yzp: { request: options => requests.push(options) } }
 	const script = source.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/^import .*;\s*$/gm, '').replace('export default', 'globalThis.options=')
 	vm.runInNewContext(script, context)
 	const options = context.options
@@ -112,6 +115,42 @@ test('下拉辅助候选按页级目标隔离，显式空页和历史数字 ID �
 	state.entity.controlDetail = '{}'
 	state.loadListOptionFields(state.listOptionFieldsRequestKey)
 	assert.equal(Object.hasOwn(requests.at(-1).data, 'pageControlDetail'), false)
+})
+
+test('编辑原下拉辅助字段时按字符串保存历史长 ID，保留未知字段和显式空值', () => {
+	const { state, requests } = fixture()
+	state.entity.controlKind = 'List'
+	state.entity.controlDetail = '{"pa\\u0067eId":9007199254740993,"tableId":9223372036854775807,"whereSql":"","orderBy":null,"future":{"pageId":7,"description":"\\"pageId\\":9007199254740995"}}'
+	state.syncFromEntity()
+	const received = []
+	state.$emit = (event, entity) => received.push({ event, detail: entity.controlDetail })
+	state.listForm.optionDetailField = 'code'
+	state.emitEntity(state.serializedControlDetail)
+
+	assert.equal(received.length, 1)
+	assert.equal(received[0].event, 'receive')
+	assert.deepEqual(JSON.parse(received[0].detail), {
+		pageId: '9007199254740993', tableId: '9223372036854775807', whereSql: '', orderBy: null,
+		future: { pageId: 7, description: '"pageId":9007199254740995' }, optionDetailField: 'code'
+	})
+	state.syncFromEntity()
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	assert.equal(requests.at(-1).data.tableId, '9223372036854775807')
+	assert.equal(JSON.parse(requests.at(-1).data.pageControlDetail).pageId, '9007199254740993')
+})
+
+test('继承的历史数字表 ID 用完整字符串查询，辅助字段编辑不复制目标声明', () => {
+	const { state, requests } = fixture()
+	state.entity.controlDetail = '{"pageId":null}'
+	state.ensureConfigColumnMeta('字段甲')
+	requests[0].success({ code: 200, data: {
+		controlKind: 'List', controlDetail: '{"tableId":9007199254740993,"pageId":32}'
+	} })
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	assert.equal(requests.at(-1).data.tableId, '9007199254740993')
+	assert.equal(requests.at(-1).data.pageControlDetail, '{"pageId":null}')
+	state.listForm.optionDetailField = 'code'
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: null, optionDetailField: 'code' })
 })
 
 test('迟到及失败响应不污染新字段，显式控件类型继续使用当前实体', () => {

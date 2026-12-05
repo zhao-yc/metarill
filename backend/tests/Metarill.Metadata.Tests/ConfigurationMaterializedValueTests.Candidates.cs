@@ -146,6 +146,34 @@ public sealed partial class ConfigurationMaterializedValueTests
             business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "20", tableId, pageControlDetail }));
     }
 
+    /// <summary>原页面保存接收编辑器还原的字符串长 ID，并保留未修改的历史配置。</summary>
+    [Fact]
+    public async Task Page_list_detail_accepts_exact_legacy_identifiers_as_strings()
+    {
+        using var f = new Fixture();
+        const long tableId = long.MaxValue, pageId = 9007199254740993L;
+        f.Add("config_table", Row(("id", tableId), ("yz_project_id", 1L), ("table_name", "department")));
+        f.Add("config_page", Row(("id", pageId), ("yz_project_id", 1L), ("config_table_id", tableId), ("type", 1)));
+        f.Add("config_column", Row(("id", 62L), ("yz_project_id", 1L), ("config_table_id", tableId),
+            ("column_name", "name"), ("logical_type", "string")));
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", tableId),
+            ("column_name", "code"), ("logical_type", "string")));
+        AddSelectionProjection(f, 70, pageId, 62);
+        f.Get("config_column", 20)["control_kind"] = "List";
+        const string original = """{"pageId":9007199254740993,"tableId":9223372036854775807,"orderBy":null,"future":{"pageId":7}}""";
+        f.Get("config_page_column", 40)["control_detail"] = original;
+        const string edited = """{"pageId":"9007199254740993","tableId":"9223372036854775807","orderBy":null,"future":{"pageId":7},"optionDetailField":"code"}""";
+        var patch = new Dictionary<string, object?> { ["control_detail"] = edited };
+        await f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, patch));
+            return true;
+        });
+
+        Assert.Equal(edited, SqlRowStore.Text(f.Get("config_page_column", 40), "control_detail"));
+    }
+
     /// <summary>投影不允许省略父级归属检查，跨项目、墓碑或缺失父表仍整体拒绝。</summary>
     [Theory]
     [InlineData("foreign")][InlineData("deleted")][InlineData("missing")]
