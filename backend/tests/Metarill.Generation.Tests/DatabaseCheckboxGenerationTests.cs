@@ -19,7 +19,10 @@ public sealed class DatabaseCheckboxGenerationTests
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(false, true, true)]
-    public async Task Checkbox_id_only_page_does_not_remove_the_sibling_name_projection(bool nonRedundant, bool automatic, bool derived = false)
+    [InlineData(false, false, false, true)]
+    [InlineData(false, true, false, true)]
+    [InlineData(false, true, true, true)]
+    public async Task Checkbox_id_only_page_keeps_the_table_name_projection(bool nonRedundant, bool automatic, bool derived = false, bool onlyIdPage = false)
     {
         var catalog = derived ? DerivedCheckboxNamesTests.Catalog("relation", automatic) : Published(Catalog(nonRedundant, automatic));
         if (derived)
@@ -51,13 +54,27 @@ public sealed class DatabaseCheckboxGenerationTests
             cache.Extra["isJoinColumn"] = JsonSerializer.SerializeToElement(1);
             cache.Extra["columnFullName"] = JsonSerializer.SerializeToElement("target.name");
         }
+        if (onlyIdPage)
+        {
+            // 发布区只有主键页面，表级名称仍通过原保存和维护入口持久化。
+            catalog.ConfigPages.RemoveAll(page => page.Id == "201");
+            catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "201");
+            foreach (var menu in catalog.ConfigMenus.Where(menu => menu.ConfigPageId == "201")) menu.ConfigPageId = idPage.Id;
+            if (derived)
+            {
+                catalog.ConfigPages.RemoveAll(page => page.Id == "202");
+                catalog.ConfigPageColumns.RemoveAll(field => field.ConfigPageId == "202");
+            }
+        }
 
         const string ns = "Example.CheckboxIdSibling";
         var model = GenerationModel.Create(catalog, ns);
         var table = model.Tables.Single(table => table.Source.Id == "2");
         var source = table.Columns.Single(column => column.Source.Id == "25");
-        var name = DatabaseCheckboxCompilation.Resolve(model, table, table.Pages.Single(page => page.Source.Id == "201"), source);
-        var id = DatabaseCheckboxCompilation.Resolve(model, table, table.Pages.Single(page => page.Source.Id == "203"), source);
+        var primaryPage = table.Pages.Single(page => page.Source.Id == "203");
+        var name = DatabaseCheckboxCompilation.Resolve(model, table,
+            onlyIdPage ? primaryPage : table.Pages.Single(page => page.Source.Id == "201"), source, rootDefinition: onlyIdPage);
+        var id = DatabaseCheckboxCompilation.Resolve(model, table, primaryPage, source);
         Assert.True(name.Definition?.Names?.JsonName == "targetNames", name.Reason);
         Assert.True(id.Definition?.Name.IsId == true, id.Reason);
         Assert.Null(id.Definition!.Names);
@@ -77,7 +94,8 @@ public sealed class DatabaseCheckboxGenerationTests
             var output = Path.Combine(root, "generated");
             new CSharpGenerator().Generate(catalog, output, ns);
             var detail = Path.Combine(output, "frontend/pages/yzp");
-            Assert.Contains("readonlyDisplayText(entity.targetNames)", File.ReadAllText(Path.Combine(detail, "relation_source-detail-201.vue")));
+            if (!onlyIdPage)
+                Assert.Contains("readonlyDisplayText(entity.targetNames)", File.ReadAllText(Path.Combine(detail, "relation_source-detail-201.vue")));
             Assert.Contains("readonlyDisplayText(entity.targetIds)", File.ReadAllText(Path.Combine(detail, "relation_source-detail-203.vue")));
             if (!nonRedundant)
             {
@@ -90,14 +108,27 @@ public sealed class DatabaseCheckboxGenerationTests
                 Assert.Contains("entity.TargetNames=", write);
             }
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
-            Assert.NotNull(assembly.GetTypes().Single(type => type.Name == "RelationSourcePage201Vo").GetProperty("TargetNames"));
+            if (!onlyIdPage)
+                Assert.NotNull(assembly.GetTypes().Single(type => type.Name == "RelationSourcePage201Vo").GetProperty("TargetNames"));
             Assert.Null(assembly.GetTypes().Single(type => type.Name == "RelationSourcePage203Vo").GetProperty("TargetNames"));
             var service = assembly.GetTypes().Single(type => type.Name == "RelationSourceService");
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
             if (derived)
                 Assert.Contains("name", Assert.IsAssignableFrom<NonRedundantReadPlan>(service.GetField("DerivedCheckboxPlan203_25",
                     BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)).OutputTypes.Keys);
-            foreach (var pageId in new[] { "201", "203" })
+            if (onlyIdPage)
+            {
+                var maintenance = assembly.GetTypes().Single(type => type.Name == "GeneratedRelationMaintenance")
+                    .GetProperty("Catalog")!.GetValue(null)!;
+                var plans = (System.Collections.IDictionary)maintenance.GetType()
+                    .GetProperty("Plans", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(maintenance)!;
+                var plan = plans["2"]!;
+                Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                Assert.NotNull(plan.GetType().GetProperty("Read")!.GetValue(plan));
+                var fields = (System.Collections.IEnumerable)plan.GetType().GetProperty("Fields")!.GetValue(plan)!;
+                Assert.Contains(fields.Cast<object>(), field => Equals("target_names", field.GetType().GetProperty("Name")!.GetValue(field)));
+            }
+            foreach (var pageId in table.Pages.Where(page => page.Source.Id != "202").Select(page => page.Source.Id))
             {
                 Assert.NotNull(service.GetMethod("Import" + pageId + "Async"));
                 Assert.NotNull(service.GetMethod("Export" + pageId + "Async"));
@@ -105,7 +136,7 @@ public sealed class DatabaseCheckboxGenerationTests
         }
         finally { await TestDirectoryCleanup.DeleteAsync(root, boundary); }
 
-        if (!nonRedundant && !automatic)
+        if (!nonRedundant && !automatic && !onlyIdPage)
         {
             // 改显示字段不能让主键页采用与名称副本不同的字典范围。
             var settings = catalog.ConfigPageColumns.Single(field => field.ConfigPageId == "203" && field.ConfigColumnId == "25");

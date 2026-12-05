@@ -17,7 +17,14 @@ public sealed class MultiPageNameCacheTests
         {
             var model=GenerationModel.Create(catalog,"Example.MultiPageCache");var table=model.Tables.Single(table=>table.Source.Id=="2");Assert.Equal(idOnly?1:2,MultiNameWriteCompilation.ForTable(model,table).Count);var idPage=table.Pages.Single(page=>page.Source.Id=="203");Assert.Null(Assert.Single(MultiSelectCompilation.ForPage(model,table,idPage)).Names);Assert.Empty(MultiNameStorageCompilation.ImplicitNames(model,table,idPage));
             var output=Path.Combine(directory,"generated");new CSharpGenerator().Generate(catalog,output,model.Namespace);var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);await Probe(output,idOnly);var vo=assembly.GetTypes().Single(type=>type.Name=="RelationSourcePage203Vo");Assert.Null(vo.GetProperty("TargetNames"));Assert.Null(vo.GetProperty("TargetTitles"));var request=assembly.GetTypes().Single(type=>type.Name=="RelationSourcePage203UpdateRequest");Assert.Null(request.GetProperty("TargetNames"));Assert.Null(request.GetProperty("TargetTitles"));
-            var entity=assembly.GetTypes().Single(type=>type.Name=="RelationSource");Assert.False(entity.GetProperty("TargetNames")!.GetCustomAttribute<FreeSql.DataAnnotations.ColumnAttribute>()!.IsIgnore);var service=File.ReadAllText(Path.Combine(output,"Services/RelationSourceService.g.cs"));Assert.Contains("ValidateMulti203_25Async",service);Assert.Contains("query=query.ForUpdate();",service);Assert.Equal(saved,JsonSerializer.Serialize(catalog));Assert.Empty(GenerationCapabilityAudit.Collect(GenerationModel.Create(RedundantMultiNameCacheTests.Published(catalog),model.Namespace)));
+            var entity = assembly.GetTypes().Single(type => type.Name == "RelationSource");
+            Assert.False(entity.GetProperty("TargetNames")!.GetCustomAttribute<FreeSql.DataAnnotations.ColumnAttribute>()!.IsIgnore);
+            var service = File.ReadAllText(Path.Combine(output, "Services/RelationSourceService.g.cs"));
+            Assert.Contains("ValidateMulti203_25Async", service);
+            // 固定字典页通过带账号的当前读计划锁定目标，而非普通实体查询。
+            Assert.Contains("CurrentRowsAsync(MultiCachePlan203_25_0.BindAccount(actor)", service);
+            Assert.Equal(saved, JsonSerializer.Serialize(catalog));
+            Assert.Empty(GenerationCapabilityAudit.Collect(GenerationModel.Create(RedundantMultiNameCacheTests.Published(catalog), model.Namespace)));
         }
         finally{await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
     }

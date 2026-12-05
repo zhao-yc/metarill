@@ -784,14 +784,23 @@ internal static class DatabaseCheckboxCompilation
     internal static IReadOnlyList<MultiNameWriteBinding> Caches(GenerationModel model,TableModel table)
     {
         if(table.Source.IsRongyu!=1||table.Source.IsFunctionTable==1)return [];
-        var definitions=table.Pages.SelectMany(page=>ForService(model,table,page).Where(definition=>definition.Names is not null)
+        var definitions=table.Pages.SelectMany(page=>ForService(model,table,page)
             .Select(definition=>(Page:page,Definition:definition))).ToArray();
         var bindings=new List<MultiNameWriteBinding>();
         foreach(var relation in definitions.GroupBy(item=>item.Definition.Source.Source.Id))
         {
-            var actual=relation.Select(item=>item.Definition).ToList();
-            var alternate=relation.FirstOrDefault(item=>item.Definition.UsesNameOverride);
-            if(alternate.Definition is null)alternate=relation.FirstOrDefault(item=>item.Definition.ProjectFormScope||item.Definition.HasProjectJoinedScope);
+            var named=relation.Where(item=>item.Definition.Names is not null).ToArray();
+            if(named.Length==0)
+            {
+                // 所有页面都只显示主键时，表级名称仍是已声明的物理副本，按各页证明原关系。
+                named=relation.Select(item=>(item.Page,Definition:Resolve(model,table,item.Page,
+                        item.Definition.Source,forService:true,rootDefinition:true).Definition))
+                    .Where(item=>item.Definition?.Names is not null)
+                    .Select(item=>(item.Page,Definition:item.Definition!)).ToArray();
+            }
+            var actual=named.Select(item=>item.Definition).ToList();
+            var alternate=named.FirstOrDefault(item=>item.Definition.UsesNameOverride);
+            if(alternate.Definition is null)alternate=named.FirstOrDefault(item=>item.Definition.ProjectFormScope||item.Definition.HasProjectJoinedScope);
             string? fixedPage=null;
             string? fixedParent=null;
             if(alternate.Definition is {} changed)
