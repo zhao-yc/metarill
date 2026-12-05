@@ -29,7 +29,7 @@ public sealed partial class FrontendPackager
         "common/yzp_runtime/appearanceDefault.mjs", "common/yzp_runtime/appearanceRuntime.js",
         "common/yzp_runtime/appearance.scss", "common/yzp_runtime/appearanceTheme.mjs"
     ];
-    private static readonly string[] RuntimeModules = ["accountMenuActions", "buttonVisibleRule", "detailLayoutRuntime", "exportDownload", "fileLibraryFolderTree", "fileLibraryThumbnailPan", "generationDownload", "h5DocumentTitleSync", "imageUploadCropper", "listPageRuntime", "menuRuntime", "menuRuntimeBridge", "multiSelectFieldMixin", "originalListOptionsMixin", "originalRemoteOptionsMixin", "originalSelectionPageMixin", "pageWritePayload", "relationOptionsMixin", "relationReadValues", "remoteRelationOptions", "runtimeConfig", "selectionPageMixin", "spreadsheetDecimalImport", "tinyCloudEditor", "yzp-runtime"];
+    private static readonly string[] RuntimeModules = ["accountMenuActions", "buttonVisibleRule", "detailLayoutRuntime", "exportDownload", "fileLibraryFolderTree", "fileLibraryThumbnailPan", "generationDownload", "h5DocumentTitleSync", "imageUploadCropper", "listPageRuntime", "menuRuntime", "menuRuntimeBridge", "multiSelectFieldMixin", "originalListOptionsMixin", "originalRemoteOptionsMixin", "originalSelectionPageMixin", "pageWritePayload", "relationOptionsMixin", "relationReadValues", "remoteRelationOptions", "runtimeConfig", "selectionPageMixin", "spreadsheetDecimalImport", "systemMaintenance", "tinyCloudEditor", "yzp-runtime"];
     // 生成包和定向同步共用明确的模块清单。
     internal static IEnumerable<string> RuntimeModulePaths => RuntimeModules.Select(module => "common/yzp_runtime/" + module + ".js");
     // 仅原工程明确核对的logo/六张tab素材与用户授权新生成的默认头像；来源不等于额外商标或第三方分发授权。

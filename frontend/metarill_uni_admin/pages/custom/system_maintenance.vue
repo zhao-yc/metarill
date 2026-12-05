@@ -53,26 +53,13 @@
 
 <script>
 	import yzp from "@/common/yzp_runtime/yzp-runtime";
+	import systemMaintenance from "@/common/yzp_runtime/systemMaintenance";
 	import YzpMenuWorkbench from "@/components/yzp-menu-workbench/yzp-menu-workbench.vue";
 
 	export default {
 		components: { YzpMenuWorkbench },
-		data() {
-			return {
-				activeTab: "data",
-				tablesLoaded: false,
-				configTableId: "",
-				tableList: [],
-				selectedTable: null,
-				result: null,
-				backfilling: false
-			}
-		},
-		computed: {
-			resultDetails() {
-				return this.result && this.result.details ? this.result.details : [];
-			}
-		},
+		mixins: [systemMaintenance],
+		data() { return { activeTab: "data" }; },
 		onLoad(options) {
 			this.activeTab = options && options.tab === 'menus' ? 'menus' : 'data';
 			if (this.activeTab === 'data') this.loadTables();
@@ -87,71 +74,6 @@
 				if (tab === this.activeTab || !await this.canLeaveMenus()) return;
 				this.activeTab = tab;
 				if (tab === 'data' && !this.tablesLoaded) this.loadTables();
-			},
-			// 加载当前项目的冗余表，作为可筛选下拉的数据源。
-			loadTables() {
-				var that = this;
-				yzp.request({
-					url: "/admin/sys/system_maintenance/tables",
-					sendSessionId: true,
-					method: "POST",
-					success: function(res) {
-						if (res.code == 200) {
-							that.tableList = res.data || [];
-							that.tablesLoaded = true;
-						} else {
-							yzp.showErrorModal(res.msg);
-						}
-					}
-				});
-			},
-			handleTableChange(item) {
-				this.selectedTable = item || null;
-				this.result = null;
-			},
-			confirmBackfill() {
-				if (!this.configTableId) {
-					uni.showToast({
-						title: "请选择配置表",
-						icon: "none"
-					});
-					return;
-				}
-
-				var that = this;
-				uni.showModal({
-					title: "确认回填",
-					content: "将重算并覆盖当前表已有联接字段值",
-					success: function(modalRes) {
-						if (modalRes.confirm) {
-							that.backfillJoinColumns();
-						}
-					}
-				});
-			},
-			// 只触发元数据对应的物理字段回填，不修改表结构和配置。
-			backfillJoinColumns() {
-				var that = this;
-				this.backfilling = true;
-				yzp.request({
-					url: "/admin/sys/system_maintenance/backfill_join_columns",
-					sendSessionId: true,
-					method: "POST",
-					data: {
-						configTableId: this.configTableId
-					},
-					success: function(res) {
-						if (res.code == 200) {
-							that.result = res.data || {};
-							yzp.showSuccessToast();
-						} else {
-							yzp.showErrorModal(res.msg);
-						}
-					},
-					complete: function() {
-						that.backfilling = false;
-					}
-				});
 			}
 		}
 	}

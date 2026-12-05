@@ -191,8 +191,11 @@ public sealed class RelationMaintenanceGenerationTests
             var pageText = System.Text.Encoding.UTF8.GetString(defaultPage);
             Assert.Contains("回填联接字段值", pageText);
             Assert.Contains("<zxz-uni-data-select", pageText);
-            Assert.Contains("/admin/sys/system_maintenance/tables", pageText);
-            Assert.Contains("/admin/sys/system_maintenance/backfill_join_columns", pageText);
+            Assert.Contains("@/common/yzp_runtime/systemMaintenance", pageText);
+            const string runtimePath = "frontend/common/yzp_runtime/systemMaintenance.js";
+            var runtime = await File.ReadAllTextAsync(Path.Combine(candidate, runtimePath));
+            Assert.Contains("/admin/sys/system_maintenance/tables", runtime);
+            Assert.Contains("/admin/sys/system_maintenance/backfill_join_columns", runtime);
             using var pages = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(candidate, "frontend/pages.json")));
             var page = Assert.Single(pages.RootElement.GetProperty("pages").EnumerateArray(), item => item.GetProperty("path").GetString() == route);
             Assert.False(page.GetProperty("style").GetProperty("leftWindow").GetBoolean());
@@ -205,6 +208,7 @@ public sealed class RelationMaintenanceGenerationTests
             Assert.True(plan.CanApply);
             Assert.Contains(plan.Files, file => file.Path == relative && file.Action == "create" && file.Scope == "sync-runtime");
             updater.Apply(plan, plan.PlanSha256);
+            Assert.Equal(runtime, await File.ReadAllTextAsync(Path.Combine(target, runtimePath)));
             var installed = Path.Combine(target, relative);
             Assert.Equal(defaultPage, await File.ReadAllBytesAsync(installed));
 

@@ -47,92 +47,11 @@
 </template>
 
 <script>
-	import yzp from "@/common/yzp_runtime/yzp-runtime";
+	import systemMaintenance from "@/common/yzp_runtime/systemMaintenance";
 
 	export default {
-		data() {
-			return {
-				configTableId: "",
-				tableList: [],
-				selectedTable: null,
-				result: null,
-				backfilling: false
-			}
-		},
-		computed: {
-			resultDetails() {
-				return this.result && this.result.details ? this.result.details : [];
-			}
-		},
-		onLoad() {
-			this.loadTables();
-		},
-		methods: {
-			// 加载当前项目的冗余表，作为可筛选下拉的数据源。
-			loadTables() {
-				var that = this;
-				yzp.request({
-					url: "/admin/sys/system_maintenance/tables",
-					sendSessionId: true,
-					method: "POST",
-					success: function(res) {
-						if (res.code == 200) {
-							that.tableList = res.data || [];
-						} else {
-							yzp.showErrorModal(res.msg);
-						}
-					}
-				});
-			},
-			handleTableChange(item) {
-				this.selectedTable = item || null;
-				this.result = null;
-			},
-			confirmBackfill() {
-				if (!this.configTableId) {
-					uni.showToast({
-						title: "请选择配置表",
-						icon: "none"
-					});
-					return;
-				}
-
-				var that = this;
-				uni.showModal({
-					title: "确认回填",
-					content: "将重算并覆盖当前表已有联接字段值",
-					success: function(modalRes) {
-						if (modalRes.confirm) {
-							that.backfillJoinColumns();
-						}
-					}
-				});
-			},
-			// 只触发元数据对应的物理字段回填，不修改表结构和配置。
-			backfillJoinColumns() {
-				var that = this;
-				this.backfilling = true;
-				yzp.request({
-					url: "/admin/sys/system_maintenance/backfill_join_columns",
-					sendSessionId: true,
-					method: "POST",
-					data: {
-						configTableId: this.configTableId
-					},
-					success: function(res) {
-						if (res.code == 200) {
-							that.result = res.data || {};
-							yzp.showSuccessToast();
-						} else {
-							yzp.showErrorModal(res.msg);
-						}
-					},
-					complete: function() {
-						that.backfilling = false;
-					}
-				});
-			}
-		}
+		mixins: [systemMaintenance],
+		onLoad() { this.loadTables(); }
 	}
 </script>
 
