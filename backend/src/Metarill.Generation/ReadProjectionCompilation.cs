@@ -432,10 +432,12 @@ internal static class ReadProjectionCompilation
                 !NonRedundantReadCompilation.Physical(model, table, cache))
                 return false;
 
-            var path = cache.Source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
+            var path = RelationStorageColumns.ReadJoinPath(cache.Source).Split('.');
             if (path.Length != 2 || path.Any(string.IsNullOrWhiteSpace)) return false;
-            var source = page.Readable.SingleOrDefault(column => column.Source.ColumnName == path[0] + "_id");
+            var source = table.Columns.SingleOrDefault(column => column.Source.ColumnName.Equals(path[0] + "_id", StringComparison.OrdinalIgnoreCase))
+                ?? table.Columns.SingleOrDefault(column => column.Source.ColumnName.Equals(path[0], StringComparison.OrdinalIgnoreCase));
             if (source is null || source.Source.ControlKind is not ("List" or "SelectPage") ||
+                !page.Readable.Any(column => column.Source.Id == source.Source.Id) ||
                 !SelectionDisplayFieldCompilation.NameField(table, source).Equals(path[1],
                     SelectionControlDetail.DisplayComparison(source.Source.ControlKind)) ||
                 SelectionDisplayFieldCompilation.Resolve(table, source).Source.Id != cache.Source.Id ||

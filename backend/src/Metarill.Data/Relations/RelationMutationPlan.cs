@@ -143,9 +143,12 @@ public sealed class RelationMutationPlan
             if((!cross&&!selfTree&&!cache.ColumnName.Equals(expected,comparison))||cache.ControlKind is not("" or "TextArea")||cache.LinkConfigTableId.Length>0||cache.Extra.GetValueOrDefault("joinTable").ToString().Length>0||cache.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0)throw new InvalidOperationException("传播字段不是同一关系的名称辅助列。");
             if(Enabled(cache))
             {
-                var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();
-                if(!(selfTree&&path.Length==0)&&!path.Equals(stem+"."+value.ColumnName,comparison)&&
-                    !path.Equals(foreign.ColumnName+"."+value.ColumnName,comparison))
+                var path = cache.Extra.GetValueOrDefault("columnFullName").ToString();
+                var matches = !definition.Multiple && !selfTree && !cross
+                    ? RelationStorageColumns.MatchesSingleJoinPath(cache, foreign.ColumnName, value.ColumnName)
+                    : selfTree && path.Length == 0 || path.Equals(stem+"."+value.ColumnName, comparison) ||
+                        path.Equals(foreign.ColumnName+"."+value.ColumnName, comparison);
+                if(!matches)
                     throw new InvalidOperationException("传播缓存的联接路径不一致。");
             }
             foreach(var field in new[]{foreign,value,cache})if(field.YzProjectId.Length>0&&field.YzProjectId!=catalog.YzProjectId)throw new InvalidOperationException("传播字段超出发布项目。");

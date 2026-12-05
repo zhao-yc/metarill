@@ -225,14 +225,14 @@ public static class ProjectScopedSingleRelationTarget
             !column.Extra.TryGetValue("isJoinColumn",out var flag)||
             !(flag.ValueKind==JsonValueKind.True||flag.ToString()=="1"))
             return false;
-        var path=Text(column,"columnFullName").Split('.');
-        if(path.Length is <2 or >17||path.Any(string.IsNullOrWhiteSpace))return false;
+        var path=RelationStorageColumns.ReadJoinPath(column).Split('.');
+        if(path.Length is <2 or >17||path.Any(segment=>!MetadataValidation.IsIdentifier(segment)))return false;
         var current=target;
         foreach(var segment in path[..^1])
         {
             var members=catalog.ConfigColumns.Where(field=>field.ConfigTableId==current.Id);
-            var foreign=members.SingleOrDefault(field=>field.ColumnName==segment+"_id")??
-                members.SingleOrDefault(field=>field.ColumnName==segment);
+            var foreign=members.SingleOrDefault(field=>field.ColumnName.Equals(segment+"_id",StringComparison.OrdinalIgnoreCase))??
+                members.SingleOrDefault(field=>field.ColumnName.Equals(segment,StringComparison.OrdinalIgnoreCase));
             if(foreign is null||foreign.ControlKind is not ("List" or "SelectPage")||
                 !foreign.ColumnName.EndsWith("_id",StringComparison.Ordinal)||foreign.LogicalType is not ("int64" or "string")||
                 !GlobalPhysicalRelationValue.IsScalar(MetadataStoragePolicy.ForTable(catalog,current),current,foreign))
@@ -241,7 +241,7 @@ public static class ProjectScopedSingleRelationTarget
             if(!ProjectTable(current))return false;
         }
         var storage=MetadataStoragePolicy.ForTable(catalog,current);
-        var terminal=storage.PhysicalColumns.SingleOrDefault(field=>field.ColumnName==path[^1]);
+        var terminal=storage.PhysicalColumns.SingleOrDefault(field=>field.ColumnName.Equals(path[^1],StringComparison.OrdinalIgnoreCase));
         return terminal is not null&&terminal.LogicalType==column.LogicalType&&
             terminal is not {ColumnName:"salt"}&&GlobalPhysicalRelationValue.IsScalar(storage,current,terminal);
 
@@ -289,8 +289,7 @@ public static class ProjectScopedSingleRelationTarget
             (joined.ValueKind==JsonValueKind.True||joined.ToString()=="1");
         var managedNamePath=managedCache&&nameCache is not null&&
             MetadataStoragePolicy.ForTable(catalog,owner).IsPhysical(nameCache)&&
-            nameCache.Extra.GetValueOrDefault("columnFullName").ToString() is {} path&&
-            (path==foreign.ColumnName[..^3]+"."+nameField||path==foreign.ColumnName+"."+nameField)&&
+            RelationStorageColumns.MatchesSingleJoinPath(nameCache,foreign.ColumnName,nameField)&&
             !ExactDataManageValues.IsSensitiveField(nameCache.ColumnName);
         var typedCache=managedNamePath&&nameCache is not null&&MultiValueLabel.IsTyped(nameCache.LogicalType)&&
             nameCache.LogicalType==originalName?.LogicalType;
@@ -570,7 +569,7 @@ public static class ProjectScopedSingleRelationTarget
             if(!active.Add((table.Id,column.Id)))throw new InvalidOperationException("非冗余字段存在循环依赖。");
             try
             {
-                var route=Text(column,"columnFullName").Split('.');
+                var route=RelationStorageColumns.ReadJoinPath(column).Split('.');
                 return route.Length>=2&&route.All(segment=>segment.Length>0)&&NamePathHasScope(catalog,table,page,route,active);
             }
             finally{active.Remove((table.Id,column.Id));}

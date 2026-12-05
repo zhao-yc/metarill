@@ -200,7 +200,6 @@ public static class DerivedCrossTableCaches
     {
         var stem=foreign.ColumnName[..^3];
         var storage=MetadataStoragePolicy.ForTable(catalog,source);
-        var path=cache.Extra.GetValueOrDefault("columnFullName").ToString();
         if(page.Id!=definition.ScopedSinglePageId||name.Id!=definition.ValueColumnId||
             cache.Id==foreign.Id||cache.ColumnName!=stem+"_"+name.ColumnName||cache.LogicalType!=name.LogicalType||
             !storage.IsPhysical(cache)||!Enabled(cache)||cache.IsVirtualColumn!=0||cache.ControlKind is not("" or "TextArea")||
@@ -208,7 +207,7 @@ public static class DerivedCrossTableCaches
             cache.Extra.GetValueOrDefault("linkConfigPageId").ToString().Length>0||
             new[]{foreign,cache,name}.Any(column=>column.YzProjectId.Length>0&&column.YzProjectId!=catalog.YzProjectId)||
             ExactDataManageValues.IsSensitiveField(cache.ColumnName)||
-            path!=stem+"."+name.ColumnName&&path!=foreign.ColumnName+"."+name.ColumnName)
+            !RelationStorageColumns.MatchesSingleJoinPath(cache,foreign.ColumnName,name.ColumnName))
             throw new InvalidOperationException("固定单值缓存与实际目标页或名称声明不一致。");
         if(GlobalCrossTableTarget.Declared(source))
         {

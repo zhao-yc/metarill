@@ -155,8 +155,7 @@ internal static class NonRedundantSelectionCompilation
         (storage.Type=="string?" || DerivedRelationNamesCompilation.IsTypedLabel(storage) &&
             storage.Type==original.Type && storage.Source.LogicalType==original.Source.LogicalType) && !storage.IsJsonArray &&
         GenerationModel.Enabled(storage.Source.Extra,"isJoinColumn") &&
-        (IsDisplay(source,storage,original) || storage.Source.Extra.GetValueOrDefault("columnFullName").ToString()==
-            source.Source.ColumnName+"."+original.Source.ColumnName) &&
+        IsDisplay(source,storage,original) &&
         !ManagerCredentialCompilation.IsCredential(table,storage) &&
         !Metarill.Core.Security.ExactDataManageValues.IsSensitiveField(storage.Source.ColumnName) &&
         NonRedundantReadCompilation.Physical(model,table,storage) &&
@@ -242,11 +241,9 @@ internal static class NonRedundantSelectionCompilation
     /// <summary>原名称筛选键只接受指向同一外键/名称的显式联接列，避免借别的派生列改变筛选含义。</summary>
     internal static bool IsDisplay(ColumnModel source, ColumnModel storage, ColumnModel name)
     {
-        var path=storage.Source.Extra.GetValueOrDefault("columnFullName").ToString();
-        return source.Source.ColumnName.EndsWith("_id", StringComparison.Ordinal) &&
-            storage.Type == name.Type && (storage.Type != "DateTime?" || storage.Source.LogicalType == name.Source.LogicalType) &&
+        return storage.Type == name.Type && (storage.Type != "DateTime?" || storage.Source.LogicalType == name.Source.LogicalType) &&
             !storage.IsJsonArray && storage.Source.IsVirtualColumn == 0 &&
             GenerationModel.Enabled(storage.Source.Extra, "isJoinColumn") &&
-            path.Equals(source.Source.ColumnName[..^3] + "." + name.Source.ColumnName, StringComparison.OrdinalIgnoreCase);
+            RelationStorageColumns.MatchesSingleJoinPath(storage.Source, source.Source.ColumnName, name.Source.ColumnName);
     }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Metadata;
 using Metarill.Data.Queries;
 
 namespace Metarill.Generation;
@@ -33,7 +34,7 @@ internal static partial class NonRedundantReadCompilation
             if(!active.Add((table.Source.Id,column.Source.Id)))throw new InvalidOperationException("非冗余字段存在循环依赖。");
             try
             {
-                var declared=column.Source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
+                var declared=RelationStorageColumns.ReadJoinPath(column.Source).Split('.');
                 return declared.Length<2?null:ProjectPathTarget(model,table,page,declared,active,multiValuePath,includeStoredNameScope,conditionPath);
             }
             finally{active.Remove((table.Source.Id,column.Source.Id));}

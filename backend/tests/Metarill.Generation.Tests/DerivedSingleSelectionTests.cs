@@ -29,11 +29,13 @@ public sealed class DerivedSingleSelectionTests
     }
     /// <summary>冗余来源打开非冗余字典时，物理和联接文本都可按同页配置交换显示用途。</summary>
     [Theory]
-    [InlineData(false,false)]
-    [InlineData(false,true)]
-    [InlineData(true,false)]
-    [InlineData(true,true)]
-    public async Task Stored_source_page_label_can_switch_between_physical_and_joined_dictionary_text(bool parent,bool canonicalDerived)
+    [InlineData(false,false,false)]
+    [InlineData(false,true,false)]
+    [InlineData(true,false,false)]
+    [InlineData(true,true,false)]
+    [InlineData(false,true,true)]
+    [InlineData(true,false,true)]
+    public async Task Stored_source_page_label_can_switch_between_physical_and_joined_dictionary_text(bool parent,bool canonicalDerived,bool legacyPath)
     {
         const string ns="Example.StoredMixedPageLabel";
         const string prefix="mixed_page_label";
@@ -46,7 +48,9 @@ public sealed class DerivedSingleSelectionTests
         var canonical=canonicalDerived?"company_name":"name";
         var alternate=canonicalDerived?"name":"company_name";
         cache.ColumnName="customer_"+canonical;
-        cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement("customer."+canonical);
+        var stem=parent?"CuStOmEr_ID":"CuStOmEr";
+        var path=legacyPath?"\t "+stem+"."+canonical.ToUpperInvariant()+" \r\n":"customer."+canonical;
+        cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement(path);
         if(!canonicalDerived)
             foreign.ControlDetail=foreign.ControlDetail.Replace("\"company_name\"","\"name\"",StringComparison.Ordinal);
         var overlay=JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new {nameField=alternate}));

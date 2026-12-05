@@ -9,6 +9,19 @@ public static class RelationStorageColumns
 {
     public const string JoinDisplayIdPrefix = "__mt_auto_join_display_";
 
+    /// <summary>沿用原维护对联接路径的解析，只去掉外围空白，保留每段标识符供后续校验。</summary>
+    public static string ReadJoinPath(ColumnMetadata column) =>
+        JavaWhitespace.TrimToEmpty(column.Extra.GetValueOrDefault("columnFullName").ToString());
+
+    /// <summary>普通单值路径的简写和完整外键写法须指向同一声明字段。</summary>
+    public static bool MatchesSingleJoinPath(ColumnMetadata column, string foreign, string member)
+    {
+        if (!foreign.EndsWith("_id", StringComparison.Ordinal)) return false;
+        var path = ReadJoinPath(column);
+        return path.Equals(foreign[..^3] + "." + member, StringComparison.OrdinalIgnoreCase) ||
+            path.Equals(foreign + "." + member, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>级联包含跨表派生，再补普通冗余多值缓存；所有扩展只返回新集合。</summary>
     public static IReadOnlyList<ColumnMetadata> Expand(TableMetadata table,IEnumerable<ColumnMetadata> declared)=>MultiNameStorageColumns.Expand(table,CascadeTreeStorageColumns.Expand(table,declared));
 
@@ -52,8 +65,8 @@ public static class RelationStorageColumns
             while (visited.Add(source.Id))
             {
                 var global = GlobalCrossTableTarget.Declared(table);
-                var path = source.Extra.GetValueOrDefault("columnFullName").ToString().Split('.');
-                if (path.Length < 2 || !path[^1].EndsWith("_id", StringComparison.Ordinal) ||
+                var path = ReadJoinPath(source).Split('.');
+                if (path.Length < 2 || !path[^1].EndsWith("_id", StringComparison.OrdinalIgnoreCase) ||
                     path.Any(segment => !MetadataValidation.IsIdentifier(segment)) || global && path.Length > 3) return null;
                 var throughTree = false;
                 foreach (var segment in path[..^1])

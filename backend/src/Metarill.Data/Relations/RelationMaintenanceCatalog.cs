@@ -61,7 +61,7 @@ public sealed class RelationMaintenanceCatalog
                     var auxiliary = SelectionControlDetail.BindDisplayField(field.ControlKind,
                         MetadataStoragePolicy.Auxiliary(field), all.Keys);
                     if (!all.ContainsKey(auxiliary) || fields.Any(item => item.ColumnName == auxiliary)) continue;
-                    companionIdPaths.Add(auxiliary, field.Extra.GetValueOrDefault("columnFullName").ToString());
+                    companionIdPaths.Add(auxiliary, RelationStorageColumns.ReadJoinPath(field));
                     companions.Add(auxiliary, field.ColumnName);
                 }
                 var companionPaths = MySqlNonRedundantReadCompiler.ResolveRefreshDisplayPaths(catalog, table.Id, companionIdPaths);
@@ -89,8 +89,19 @@ public sealed class RelationMaintenanceCatalog
                 foreach(var field in fields)
                 {
                     if(!read.Origins.TryGetValue(field.ColumnName,out var origin)||read.Types[field.ColumnName]!=field.LogicalType)throw new NotSupportedException("回填列与最终派生标量类型不一致。");
-                    var binding=bindings.SingleOrDefault(item=>item.CacheColumnId==field.Id);var foreign=binding is null?"":all.Values.Single(column=>column.Id==binding.ForeignColumnId).ColumnName;var path=binding is null?companionPaths.GetValueOrDefault(field.ColumnName)??field.Extra.GetValueOrDefault("columnFullName").ToString():foreign+"."+origin.Column;
-                    if(foreign.Length==0){var segment=path.Split('.')[0];foreign=all.ContainsKey(segment+"_id")?segment+"_id":segment;}
+                    var binding = bindings.SingleOrDefault(item => item.CacheColumnId == field.Id);
+                    var foreign = binding is null ? "" : all.Values.Single(column => column.Id == binding.ForeignColumnId).ColumnName;
+                    var path = binding is null
+                        ? companionPaths.GetValueOrDefault(field.ColumnName) ?? field.Extra.GetValueOrDefault("columnFullName").ToString()
+                        : foreign + "." + origin.Column;
+                    if (foreign.Length == 0)
+                    {
+                        // 回执保留配置路径，来源列名与 SQL 实际解析出的外键一致。
+                        var segment = JavaWhitespace.TrimToEmpty(path).Split('.')[0];
+                        foreign = all.Values.SingleOrDefault(column => column.ColumnName.Equals(segment + "_id", StringComparison.OrdinalIgnoreCase))?.ColumnName
+                            ?? all.Values.SingleOrDefault(column => column.ColumnName.Equals(segment, StringComparison.OrdinalIgnoreCase))?.ColumnName
+                            ?? segment;
+                    }
                     results.Add(new(field.ColumnName,path,foreign,origin.Table,origin.Column,companions.GetValueOrDefault(field.ColumnName)));
                 }
                 var required=read.PhysicalReferences.Concat(fields.Select(field=>new MySqlPhysicalReference(table.TableName,MySqlSchemaPlanner.CompileColumn(field)))).DistinctBy(item=>(item.Table,item.Column.Name)).ToArray();

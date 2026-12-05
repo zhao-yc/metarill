@@ -10,9 +10,11 @@ public sealed class RelationMaintenanceGenerationTests
 {
     /// <summary>发布后的独立维护目录仍按目标列配置读取简称，并将回填接到生成的 Service。</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Generated_maintenance_compiles_companion_from_target_display(bool explicitCompanion)
+    [InlineData(true, "customer.group_id")]
+    [InlineData(false, "customer.group_id")]
+    [InlineData(true, "\t CuStOmEr.GrOuP_ID \r\n")]
+    [InlineData(false, "\t CuStOmEr.GrOuP_ID \r\n")]
+    public async Task Generated_maintenance_compiles_companion_from_target_display(bool explicitCompanion, string path)
     {
         const string prefix = "mt_joined_companion";
         const string projectNamespace = "Example.JoinedCompanion";
@@ -22,7 +24,7 @@ public sealed class RelationMaintenanceGenerationTests
         metadata.ConfigColumns.AddRange([
             new() { Id = "112", ConfigTableId = "1", ColumnName = "customer_group_id", LogicalType = "int64",
                 ControlKind = "List", LinkConfigTableId = "3", ControlDetail = """{"nameField":"name"}""",
-                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement("customer.group_id") } },
+                Extra = new() { ["isJoinColumn"] = JsonSerializer.SerializeToElement(1), ["columnFullName"] = JsonSerializer.SerializeToElement(path) } },
             new() { Id = "113", ConfigTableId = "1", ColumnName = "customer_group_name", LogicalType = "string", ColumnLength = "100" },
             new() { Id = "27", ConfigTableId = "2", ColumnName = "group_id", LogicalType = "int64",
                 ControlKind = "List", LinkConfigTableId = "3", ControlDetail = """{"nameField":"caption"}""" },

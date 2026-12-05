@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Metarill.Core.Metadata;
+using Metarill.Data.Queries;
 using Metarill.Data.Relations;
 using Metarill.Data.Schema;
 using Xunit;
@@ -20,6 +21,68 @@ public sealed class RelationMaintenanceCatalogTests
     {
         var model=Catalog();if(intermediate){model.ConfigTables[1].IsRongyu=0;var name=model.ConfigColumns.Single(column=>column.Id=="target_name");name.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);name.Extra["columnFullName"]=JsonSerializer.SerializeToElement("company.name");model.ConfigTables.Add(new(){Id="company",TableName="maintenance_company",IsRongyu=1});AddBasics(model,"company");model.ConfigColumns.Add(new(){Id="target_company",ConfigTableId="target",ColumnName="company_id",LogicalType="int64",LinkConfigTableId="company"});model.ConfigColumns.Add(new(){Id="company_name",ConfigTableId="company",ColumnName="name",LogicalType="string",ColumnLength="100"});}
         var plan=RelationMaintenanceCatalog.Compile(model);using var database=Offline();using var cancellation=new CancellationTokenSource();cancellation.Cancel();await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>new RelationMaintenanceExecutor(database).BackfillAsync(plan,"source",cancellation.Token));
+    }
+
+    /// <summary>原路径保存过首尾空白及大小写混写，查询和回填仍须绑定实际配置的列。</summary>
+    [Theory]
+    [InlineData("\t TaRgEt.NaMe \r\n")]
+    [InlineData(" TaRgEt_Id.NaMe\t")]
+    public void Ordinary_join_path_uses_legacy_outer_trim_and_declared_columns(string path)
+    {
+        var model = Catalog();
+        model.ConfigColumns.Single(column => column.Id == "cache").Extra["columnFullName"] =
+            JsonSerializer.SerializeToElement(path);
+
+        var maintenance = RelationMaintenanceCatalog.Compile(model);
+        var refresh = maintenance.Plans["source"];
+        Assert.Null(refresh.Error);
+        var field = Assert.Single(refresh.Fields);
+        Assert.Equal(path, field.Path);
+        Assert.Equal("target_id", field.Relation);
+        Assert.Equal("maintenance_target", field.TargetTable);
+        Assert.Equal("name", field.TargetColumn);
+        Assert.Contains("target_name", maintenance.MixedSourceColumns["maintenance_source"]);
+        Assert.Contains("maintenance_target", maintenance.MixedTargets);
+
+        model.ConfigTables.Single(table => table.Id == "source").IsRongyu = 0;
+        var read = MySqlNonRedundantReadCompiler.Compile(model, "source", ["target_name"]);
+        Assert.Equal("name", read.Origins["target_name"].Column);
+    }
+
+    /// <summary>只接受路径外围空白，内部空白及未声明的字段仍拒绝发布。</summary>
+    [Theory]
+    [InlineData(" target .name ")]
+    [InlineData(" target. name ")]
+    [InlineData(" target.missing ")]
+    public void Ordinary_join_path_rejects_invalid_members(string path)
+    {
+        var model = Catalog();
+        model.ConfigColumns.Single(column => column.Id == "cache").Extra["columnFullName"] =
+            JsonSerializer.SerializeToElement(path);
+        var refresh = RelationMaintenanceCatalog.Compile(model).Plans["source"];
+        Assert.NotNull(refresh.Error);
+        Assert.Null(refresh.Read);
+    }
+
+    /// <summary>固定字典条件引用持久联接副本时，仍逐层核对实际字段、归属和敏感终点。</summary>
+    [Theory]
+    [InlineData("\t TaRgEt.NaMe \r\n", "name", true)]
+    [InlineData(" TaRgEt.PaSsWoRd ", "password", false)]
+    [InlineData(" TaRgEt. NaMe ", "name", false)]
+    public void Stored_dictionary_condition_resolves_declared_path_without_exposing_sensitive_fields(
+        string path, string terminal, bool allowed)
+    {
+        var model = Catalog();
+        foreach (var table in model.ConfigTables) table.YzProjectId = model.YzProjectId;
+        var foreign = model.ConfigColumns.Single(column => column.Id == "foreign");
+        foreign.ControlKind = "List";
+        foreign.ControlDetail = """{"tableId":"target","nameField":"name"}""";
+        model.ConfigColumns.Single(column => column.Id == "target_name").ColumnName = terminal;
+        var cache = model.ConfigColumns.Single(column => column.Id == "cache");
+        cache.Extra["columnFullName"] = JsonSerializer.SerializeToElement(path);
+
+        Assert.Equal(allowed, ProjectScopedSingleRelationTarget.IsStoredConditionCache(model,
+            model.ConfigTables.Single(table => table.Id == "source"), cache));
     }
 
     /// <summary>联接 ID 两端分别配置显示列。目标的同名旧列不能被误读为当前标签。</summary>

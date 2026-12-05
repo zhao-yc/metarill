@@ -19,6 +19,34 @@ public sealed class RelationMutationPlanTests
     {
         var catalog=Catalog();var cache=catalog.ConfigColumns.Single(column=>column.Id=="cache");if(kind!="plain"){cache.Extra["isJoinColumn"]=JsonSerializer.SerializeToElement(1);cache.Extra["columnFullName"]=JsonSerializer.SerializeToElement(kind=="short"?"target.name":"target_ids.name");}Assert.Equal(64,RelationMutationPlan.Compile(catalog,[Definition()]).Fingerprint.Length);
     }
+
+    /// <summary>绑定仍以同一组表及字段 ID 为准，普通单值副本允许原路径的外围空白和大小写。</summary>
+    [Theory]
+    [InlineData("\t TaRgEt.NaMe \r\n", true)]
+    [InlineData(" TaRgEt_ID.NaMe\t", true)]
+    [InlineData(" target. name ", false)]
+    [InlineData(" other.name ", false)]
+    public void Ordinary_scalar_propagation_checks_the_normalized_path(string path, bool valid)
+    {
+        var catalog = RelationMaintenanceCatalogTests.Catalog();
+        var foreign = catalog.ConfigColumns.Single(column => column.Id == "foreign");
+        foreign.ControlKind = "List";
+        foreign.ControlDetail = """{"tableId":"target","nameField":"name"}""";
+        catalog.ConfigColumns.Single(column => column.Id == "cache").Extra["columnFullName"] =
+            JsonSerializer.SerializeToElement(path);
+        var definition = new RelationCacheDefinition("source", "foreign", "target", "target_name", "cache", false);
+
+        if (!valid)
+        {
+            Assert.Throws<InvalidOperationException>(() => RelationMutationPlan.Compile(catalog, [definition]));
+            return;
+        }
+
+        var binding = Assert.Single(RelationMutationPlan.Compile(catalog, [definition]).Bindings);
+        Assert.Equal("target_id", binding.Foreign);
+        Assert.Equal("name", binding.Value);
+    }
+
     /// <summary>归属、物理结构和类型不成立时整个计划拒绝，不能部分下发或静默跳过。</summary>
     [Theory][InlineData("sourceRealm")][InlineData("fieldRealm")][InlineData("global")][InlineData("view")][InlineData("idType")][InlineData("projectType")][InlineData("projectJoin")][InlineData("cacheVirtual")][InlineData("cacheType")][InlineData("foreignJoin")][InlineData("foreignType")][InlineData("targetVirtual")][InlineData("targetJson")][InlineData("cacheAlias")][InlineData("cachePath")][InlineData("differentTarget")][InlineData("softDelete")][InlineData("provider")][InlineData("targetArray")][InlineData("cacheTable")][InlineData("cachePage")]
     public void Invalid_definition_is_rejected_before_any_execution(string kind)

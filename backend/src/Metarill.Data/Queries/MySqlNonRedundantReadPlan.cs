@@ -517,7 +517,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var auxiliary = MetadataStoragePolicy.Auxiliary(source);
             if (!columns[root.Id].TryGetValue(auxiliary, out var candidate) ||
                 !storage[root.Id].IsPhysical(candidate) || CrossFlag(candidate, "isJoinColumn") ||
-                RefreshDisplayPath(Text(source, "columnFullName")) is not { } path) return;
+                RefreshDisplayPath(RelationStorageColumns.ReadJoinPath(source)) is not { } path) return;
 
             // 与整表维护一致，只补未单独声明派生来源的物理辅助列。
             companion = candidate;
@@ -541,7 +541,10 @@ public static partial class MySqlNonRedundantReadCompiler
             this.candidateParents=System.Array.AsReadOnly(candidateParents?.ToArray()??[]);
             this.rootAlias=rootAlias;this.aliasPrefix=aliasPrefix;this.candidatePage=candidatePage;this.multiLabel=multiLabel;this.cascadeLabelField=cascadeLabelField;this.cascadeCacheOwner=cascadeCacheOwner;
             this.crossTables=(crossTables??[]).ToDictionary(scope=>scope.SourceColumnId,StringComparer.Ordinal);
-            this.catalog=catalog;this.matching=matching;this.trackReverse=trackReverse||refreshFields is not null;this.deferCascadeNames=deferCascadeNames;this.refreshFields=refreshFields;this.refreshMultiples=refreshMultiples??[];this.refreshPaths=refreshPaths??new Dictionary<string,string>();
+            this.catalog=catalog;this.matching=matching;this.trackReverse=trackReverse||refreshFields is not null;this.deferCascadeNames=deferCascadeNames;this.refreshFields=refreshFields;this.refreshMultiples=refreshMultiples??[];
+            // 混合传播可复用回执保存的原路径，编译前和直接读取使用同一空白规则。
+            this.refreshPaths=refreshPaths?.ToDictionary(path=>path.Key,path=>JavaWhitespace.TrimToEmpty(path.Value),StringComparer.Ordinal)
+                ??new Dictionary<string,string>();
             tables=catalog.ConfigTables.Where(table=>(table.YzProjectId.Length==0?catalog.YzProjectId:table.YzProjectId)==catalog.YzProjectId).ToDictionary(table=>table.Id,StringComparer.Ordinal);
             root=tables.GetValueOrDefault(tableId)??throw new InvalidOperationException("源表不属于当前项目。");
             var physicalCandidate = candidatePage is not null && refreshFields is null && root.IsRongyu == 1;
@@ -1002,7 +1005,7 @@ public static partial class MySqlNonRedundantReadCompiler
                     }
                     if(kind==MetadataFieldStorage.Join)
                     {
-                        var publishedPath=Text(column,"columnFullName");
+                        var publishedPath=RelationStorageColumns.ReadJoinPath(column);
                         var resolvedPath=alias==rootAlias&&table.Id==root.Id&&refreshPaths.TryGetValue(column.ColumnName,out var refreshPath)?refreshPath:publishedPath;
                         var path=resolvedPath.Split('.');if(path.Length<2||path.Any(string.IsNullOrWhiteSpace))throw new InvalidOperationException("联接字段缺少有效来源路径。");
                         var current=table;var currentAlias=alias;
@@ -1200,7 +1203,7 @@ public static partial class MySqlNonRedundantReadCompiler
         internal string? RefreshDisplayPath(string idPath)
         {
             var path = idPath.Split('.');
-            if (path.Length < 2 || !path[^1].EndsWith("_id", StringComparison.Ordinal))
+            if (path.Length < 2 || !path[^1].EndsWith("_id", StringComparison.OrdinalIgnoreCase))
                 throw new NotSupportedException("联接ID的辅助显示列缺少明确来源。");
             var target = root;
             for (var index = 0; index < path.Length - 1; index++)
@@ -1222,7 +1225,7 @@ public static partial class MySqlNonRedundantReadCompiler
                 cascadeLabelPages.UnionWith(cascade.Pages);
                 return [cascade.Definition];
             }
-            var path = Text(column, "columnFullName").Split('.');
+            var path = RelationStorageColumns.ReadJoinPath(column).Split('.');
             var pathForeign = path.Length >= 2 ? JoinForeign(root, path[0]) : null;
             var bindings = new List<RelationCacheDefinition>();
             foreach (var foreign in columns[root.Id].Values.Where(candidate =>
