@@ -206,7 +206,17 @@
 							:localdata="listOptionFields"
 							filterable
 							placeholder="可选，仅在下拉展开时显示"
+							@change="onListOptionDetailChange"
 						/>
+						<text v-if="resolvedConfigColumnId && !listForm.optionDetailOverride && listForm.optionDetailField"
+							class="editor-tip-inline">继承列配置</text>
+					</view>
+					<view v-if="listOptionFieldsSupported && !resolvedConfigColumnId && listForm.optionDetailField" class="editor-row">
+						<text class="editor-label">列表筛选也显示辅助字段</text>
+						<view class="switch-row">
+							<switch :checked="listForm.optionDetailInFilter" color="#007aff" @change="listForm.optionDetailInFilter = $event.detail.value" />
+							<text class="editor-static-inline">{{ listForm.optionDetailInFilter ? '开启' : '关闭' }}</text>
+						</view>
 					</view>
 				</view>
 
@@ -500,7 +510,9 @@ function createDefaultListForm() {
 		nameField: 'name',
 		whereSql: '',
 		orderBy: '',
-		optionDetailField: ''
+		optionDetailField: '',
+		optionDetailOverride: false,
+		optionDetailInFilter: false
 	}
 }
 
@@ -649,12 +661,14 @@ export default {
 			return this.resolvedControlKind === LIST
 		},
 		listOptionFieldsRequestKey() {
-			if (!this.isListControl || !this.resolvedConfigColumnId) return ''
+			if (!this.isListControl) return ''
 			// 已提交给外层编辑器的表 ID 和物理表名成对查询，避免 v-model 先更新时混用前后两张表。
 			const detail = this.entity?.controlDetail || ''
 			const { tableId, table } = this.parseListForm(detail)
 			const pageControlDetail = Object.prototype.hasOwnProperty.call(readRelationDefinition(detail), 'pageId') ? detail : null
-			return JSON.stringify([this.resolvedConfigColumnId, tableId, table, pageControlDetail])
+			const columnForm = !this.resolvedConfigColumnId
+			if (columnForm && !tableId && !table && pageControlDetail == null) return ''
+			return JSON.stringify([this.resolvedConfigColumnId || this.recordId || this.entity?.id || '', tableId, table, pageControlDetail, columnForm])
 		},
 		isSelectPage() {
 			return this.resolvedControlKind === SELECT_PAGE || this.resolvedControlKind === MULTI_SELECT_PAGE
@@ -952,10 +966,11 @@ export default {
 			this.listOptionFields = []
 			this.listOptionFieldsSupported = false
 			if (!key) return
-			const [configColumnId, tableId, table, pageControlDetail] = JSON.parse(key)
+			const [configColumnId, tableId, table, pageControlDetail, columnForm] = JSON.parse(key)
 			yzp.request({
 				url: LIST_OPTION_FIELDS_URL,
-				data: { configColumnId, tableId, table, ...(pageControlDetail != null ? { pageControlDetail } : {}) },
+				data: { configColumnId, tableId, table, ...(columnForm ? { columnForm } : {}),
+					...(pageControlDetail != null ? { pageControlDetail } : {}) },
 				sendSessionId: true,
 				method: 'POST',
 				success: res => {
@@ -964,6 +979,11 @@ export default {
 					this.listOptionFieldsSupported = res.data.supported === true
 				}
 			})
+		},
+		// 页面主动清空时保留空值，防止再次从表字段继承。
+		onListOptionDetailChange() {
+			if (this.resolvedConfigColumnId) this.listForm.optionDetailOverride = true
+			if (!this.listForm.optionDetailField) this.listForm.optionDetailInFilter = false
 		},
 		// 详情请求只补回显。切换记录或目标后，旧回执不能改动当前表单。
 		syncSelectedConfigTableMeta(tableId) {
@@ -996,6 +1016,8 @@ export default {
 			this.listForm.tableId = tableId
 			this.listForm.table = event?.tableName || ''
 			this.listForm.optionDetailField = ''
+			this.listForm.optionDetailOverride = false
+			this.listForm.optionDetailInFilter = false
 			this.emitEntity(this.buildListPayload(true))
 		},
 		syncFromEntity() {
@@ -1104,13 +1126,21 @@ export default {
 			const inherited = this.lastFetchedConfigColumnId === this.resolvedConfigColumnId ? this.fetchedColumnMeta.controlDetail : ''
 			const base = readRelationDefinition(inherited)
 			const effective = { ...base, ...page }
+			const pageField = !!this.resolvedConfigColumnId
+			const optionDetailOverride = pageField && Object.prototype.hasOwnProperty.call(page, 'optionDetailField')
+			const sameTarget = (!page.tableId || !base.tableId || page.tableId === base.tableId) &&
+				(!page.table || !base.table || page.table === base.table)
+			const optionDetailField = !pageField || optionDetailOverride ? page.optionDetailField || '' :
+				sameTarget ? base.optionDetailField || '' : ''
 			return {
 				tableId: page.tableId || base.tableId || '',
 				table: page.table || (page.tableId ? '' : base.table) || '',
 				nameField: page.nameField || base.nameField || 'name',
 				whereSql: effective.whereSql || '',
 				orderBy: effective.orderBy || '',
-				optionDetailField: this.resolvedConfigColumnId ? page.optionDetailField || '' : ''
+				optionDetailField,
+				optionDetailOverride,
+				optionDetailInFilter: !pageField && !!optionDetailField && page.optionDetailInFilter === true
 			}
 		},
 		serializeListFormForCompare(form) {
@@ -1124,8 +1154,8 @@ export default {
 				whereSql: form.whereSql || '',
 				orderBy: form.orderBy || ''
 			}
-			if (form.optionDetailField) payload.optionDetailField = form.optionDetailField
-			return JSON.stringify(payload)
+			return JSON.stringify({ ...payload, optionDetailField: form.optionDetailField || '',
+				optionDetailOverride: form.optionDetailOverride === true, optionDetailInFilter: form.optionDetailInFilter === true })
 		},
 		parseSelectPageForm(controlDetail) {
 			const form = createDefaultSelectPageForm()
@@ -1280,9 +1310,13 @@ export default {
 		buildListPayload(targetTableChanged = false) {
 			const current = this.entity?.controlDetail
 			const payload = readRelationDefinition(current)
-			const { optionDetailField, ...nextOptions } = JSON.parse(this.serializeListFormForCompare(this.listForm))
+			const { optionDetailField, optionDetailOverride, optionDetailInFilter, ...nextOptions } =
+				JSON.parse(this.serializeListFormForCompare(this.listForm))
 			if (!this.resolvedConfigColumnId) {
 				delete payload.optionDetailField
+				delete payload.optionDetailInFilter
+				if (optionDetailField) payload.optionDetailField = optionDetailField
+				if (optionDetailField && optionDetailInFilter) payload.optionDetailInFilter = true
 				return JSON.stringify({ ...payload, ...nextOptions })
 			}
 			// 页面只保存实际改动，保留原覆盖值以及仍从表字段继承的配置。
@@ -1292,10 +1326,9 @@ export default {
 				// 仅在换表时保存配套表名，普通回显查询不产生页面覆盖。
 				if ((key !== 'table' || saveTableName) && value !== existing[key]) payload[key] = value
 			}
-			if ((optionDetailField || '') !== existing.optionDetailField) {
-				if (optionDetailField) payload.optionDetailField = optionDetailField
-				else delete payload.optionDetailField
-			}
+			if (targetTableChanged) delete payload.optionDetailField
+			else if (optionDetailField !== existing.optionDetailField || optionDetailOverride !== existing.optionDetailOverride)
+				payload.optionDetailField = optionDetailField
 			return JSON.stringify(payload)
 		},
 		buildSelectPagePayload() {

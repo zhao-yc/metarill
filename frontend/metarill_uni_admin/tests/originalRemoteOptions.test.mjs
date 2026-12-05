@@ -8,12 +8,12 @@ const { createRemoteRelationOptions }=await import('data:text/javascript;base64,
 const id='9007199254750011',parent='9007199254742001',otherParent='9007199254742002',endpoint='/admin/auto/source/201/findNameIdTarget25'
 const row=(id,name='候选'+id)=>({id:String(id),value:String(id),name,text:name})
 /** 挂载真实共享mixin与分页状态机，只替换uni宿主和HTTP传输，不复制生产控制逻辑。 */
-function fixture(owner='entity',readonly=false,originalHost=false,formFields) {
+function fixture(owner='entity',readonly=false,originalHost=false,formFields,includeOptionDetail=false) {
  const requests=[],dialogs=[],events=new Map(),storage={loginStateId:'合成会话',sysParams:{yzProjectId:'100'}}
  const uni={getStorageSync:key=>storage[key],showModal:options=>dialogs.push(options),$on(name,fn){if(!events.has(name))events.set(name,new Set());events.get(name).add(fn)},$off(name,fn){events.get(name)?.delete(fn)}}
  const yzp={request(options){const request={options,aborted:false};requests.push(request);return{abort(){request.aborted=true;options.fail?.();options.complete?.()}}}}
  const factory=new Function('uni','yzp','createRemoteRelationOptions',source.replace(/^import .*;\s*$/gm,'').replace('export function','function')+';return createOriginalRemoteOptionsMixin')(uni,yzp,createRemoteRelationOptions)
- const definition={id:'25',field:'targetId',list:'target_list',endpoint,requireParent:true,requireTargetParent:true,sameParent:false,targetParentField:'ownerId',readonlyField:owner==='entity'?'targetIdReadOnly':null,...(formFields?{formFields}:{})}
+ const definition={id:'25',field:'targetId',list:'target_list',endpoint,requireParent:true,requireTargetParent:true,sameParent:false,targetParentField:'ownerId',readonlyField:owner==='entity'?'targetIdReadOnly':null,...(formFields?{formFields}:{}),...(includeOptionDetail?{includeOptionDetail}:{})}
  const node=()=>({children:[],parent:null}),renderer=createRenderer({createElement:node,createText:node,createComment:node,setElementText(){},setText(){},patchProp(){},insert(n,p){n.parent=p;p.children.push(n)},remove(n){if(n.parent)n.parent.children.splice(n.parent.children.indexOf(n),1)},parentNode:n=>n.parent,nextSibling:()=>null})
  const app=renderer.createApp({mixins:[factory([definition],owner,{originalHost})],data(){return{entity:{targetId:id,ownerId:parent},filters:{targetId:id,ownerId:parent},target_list:[],id:'9007199254741000',parent_id:parent,formParametersName:'dynamic-form',permissionsReady:false,recordReady:false,loadEntitySuccess:false,targetIdReadOnly:readonly}},created(){this._alive=true;this._detailEpoch=1},render(){return h('view')}})
  const vm=app.mount(node())
@@ -50,6 +50,23 @@ test('原筛选独立接回分页，换目标父即清旧标签但保留筛选�
  assert.equal(f.value(),id);assert.match(f.vm.originalRemoteOptions['25'].message,/已保留原值/)
  f.vm.openOriginalRemoteOptions('25');const next=f.pages().at(-1);assert.equal(next.options.data.targetParentId,otherParent);assert.equal(f.dialogs.length,0)
  f.respond(next,null,500);assert(f.dialogs.some(dialog=>/读取失败/.test(dialog.content)));assert.equal(f.value(),id)
+ }finally{f.app.unmount()}
+})
+
+test('原筛选启用辅助展示时只在展开候选请求辅助字段，已选回读保持原协议',()=>{
+ const f=fixture('filters',false,false,undefined,true)
+ try{
+  f.vm.loadOriginalRemoteOptions('25')
+  const selected=f.selected().at(-1)
+  assert.equal(Object.hasOwn(selected.options.data,'includeOptionDetail'),false)
+  f.respond(selected,[row(id,'原名称')])
+  f.vm.openOriginalRemoteOptions('25')
+  const pending=f.pages().at(-1)
+  assert.equal(pending.options.data.includeOptionDetail,true)
+  f.respond(pending,{records:[{...row(id,'原名称'),optionDetail:'编号：22'}],pages:'1'})
+  assert.equal(f.vm.target_list[0].optionDetail,'编号：22')
+  assert.equal(f.vm.originalRemoteOptions['25'].selected[0].name,'原名称')
+  assert.equal(f.value(),id)
  }finally{f.app.unmount()}
 })
 

@@ -4,16 +4,45 @@ using Metarill.Core.Security;
 
 namespace Metarill.Core.Metadata;
 
-/// <summary>详情下拉的候选辅助字段由页面级配置发布，表级定义和筛选仍使用原候选字段。</summary>
+/// <summary>原下拉候选辅助字段沿表字段定义、页面覆盖及当前字典确定。</summary>
 public static class ListOptionDetailDefinition
 {
     public const string Key = "optionDetailField";
+    public const string FilterKey = "optionDetailInFilter";
 
-    public static string? Read(string? pageDetail)
+    /// <summary>沿原下拉规则，页面可明确留空；换字典时不继承旧字典的字段及筛选开关。</summary>
+    public static (string? Field, bool InFilter) Resolve(string? columnDetail, string? pageDetail)
     {
-        if (pageDetail?.TrimStart().StartsWith('{') != true) return null;
-        using var document = JsonDocument.Parse(pageDetail);
-        if (!document.RootElement.TryGetProperty(Key, out var value) || value.ValueKind == JsonValueKind.Null) return null;
+        using var baseline = JsonDocument.Parse(ObjectOrEmpty(columnDetail));
+        using var overlay = JsonDocument.Parse(ObjectOrEmpty(pageDetail));
+        return Resolve(baseline.RootElement, overlay.RootElement);
+    }
+
+    public static (string? Field, bool InFilter) Resolve(JsonElement baseline, JsonElement overlay)
+    {
+        var changed = ChangesTarget(baseline, overlay, "tableId") || ChangesTarget(baseline, overlay, "table");
+        var field = overlay.TryGetProperty(Key, out _) ? Read(overlay) : changed ? null : Read(baseline);
+        return (field, field is not null && !changed &&
+            baseline.TryGetProperty(FilterKey, out var flag) && flag.ValueKind == JsonValueKind.True);
+    }
+
+    public static string? Read(string? detail)
+    {
+        using var document = JsonDocument.Parse(ObjectOrEmpty(detail));
+        return Read(document.RootElement);
+    }
+
+    private static string ObjectOrEmpty(string? detail) => detail?.TrimStart().StartsWith('{') == true ? detail : "{}";
+
+    // 按原数字词元比较标识，旧数字型长 ID 和等值字符串指向同一目标。
+    private static bool ChangesTarget(JsonElement baseline, JsonElement overlay, string key) =>
+        baseline.TryGetProperty(key, out var previous) && overlay.TryGetProperty(key, out var next) &&
+        !JavaWhitespace.IsBlank(previous.ToString()) && !JavaWhitespace.IsBlank(next.ToString()) &&
+        previous.ToString() != next.ToString();
+
+    private static string? Read(JsonElement detail)
+    {
+        if (!detail.TryGetProperty(Key, out var value) || value.ValueKind == JsonValueKind.Null) return null;
         if (value.ValueKind != JsonValueKind.String) throw new InvalidOperationException("下拉辅助字段必须为字段名文本。");
         var field = value.GetString()!.Trim();
         if (field.Length == 0) return null;

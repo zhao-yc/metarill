@@ -127,9 +127,7 @@ internal static class OriginalUniappDetailFields
             case "List":
                 var list = Stem(column) + "_list"; var handler = FixedOptionCatalogCompilation.Resolve(c.Model,c.Page,column).Definition is not null ? Stem(column) + "SelectChange" : name + "DetailChange"; var display = ListDisplayField(c.Model, c.Table, c.Page, column, f.Detail);
                 c.Data.Append(list).Append(":[],");
-                var remote = OriginalRemoteOptionsCompilation.Definition(c.Model,c.Page,column,list,false);
-                var optionDetail = ListOptionDetailDefinition.Read(c.Model.Catalog.ConfigPageColumns.SingleOrDefault(setting => setting.ConfigPageId == c.Page.Source.Id && setting.ConfigColumnId == column.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString()) is not null;
-                if (optionDetail && remote is null) throw new InvalidOperationException("下拉辅助字段需要可读取的已发布候选范围。");
+                var remote = OriginalRemoteOptionsCompilation.Definition(c.Model, c.Page, column, list, false, out var optionDetail);
                 if(remote is null)InitList(c,f,list,false);
                 else
                 {

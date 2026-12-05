@@ -1880,6 +1880,57 @@ public sealed partial class ConfigurationMaterializedValueTests
             RecordMutationOperation.Update, new() { ["column_name"] = "new_code" });
     }
 
+    /// <summary>页面的清空只取消本页继承，仍使用辅助列的表字段继续保护该列。</summary>
+    [Fact]
+    public async Task List_option_detail_validates_and_preserves_the_column_default()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["link_config_table_id"] = 11L;
+        const string baseline = """{"tableId":"11","nameField":"name"}""";
+        source["control_detail"] = baseline;
+        f.Add("config_column", Row(("id", 63L), ("yz_project_id", 1L), ("config_table_id", 11L),
+            ("column_name", "department_code"), ("column_type", "nvarchar"), ("logical_type", "string"),
+            ("is_virtual_column", 0), ("is_join_column", 0), ("control_kind", "")));
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() =>
+            SaveDefault("""{"tableId":"11","optionDetailField":"missing"}"""));
+        Assert.Contains("下拉辅助字段", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        const string configured = """{"tableId":"11","optionDetailField":"department_code","optionDetailInFilter":true}""";
+        await SaveDefault(configured);
+        Assert.Equal(configured, SqlRowStore.Text(f.Get("config_column", 20), "control_detail"));
+        await f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = """{"optionDetailField":""}""" };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, patch));
+            return true;
+        });
+        var current = f.Snapshot();
+        var rename = await Assert.ThrowsAsync<BusinessRuleException>(() => Rename());
+        Assert.Contains("下拉辅助展示字段 department_code", rename.Message);
+        Assert.Equal(current, f.Snapshot());
+
+        await SaveDefault(baseline);
+        await Rename();
+        Assert.Equal("new_code", SqlRowStore.Text(f.Get("config_column", 63), "column_name"));
+
+        Task<bool> SaveDefault(string detail) => f.Session.InTransactionAsync(async () =>
+        {
+            var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
+            Assert.Equal(1, await f.Store.UpdateAsync("config_column", 20, patch));
+            await f.Observer.BeforeCommitAsync(f.Context("config_column", 20, patch));
+            return true;
+        });
+        Task<bool> Rename() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416",
+            63, RecordMutationOperation.Update, new() { ["column_name"] = "new_code" });
+    }
+
     /// <summary>真实 Web 和 MCP 字段写入口保护现有辅助字段，清除配置后可正常更换用途。</summary>
     [Theory]
     [InlineData(false, false, "controlKind", "control_kind", "Password")]

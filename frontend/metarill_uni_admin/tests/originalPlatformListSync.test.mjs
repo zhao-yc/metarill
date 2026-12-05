@@ -64,6 +64,19 @@ test('原配置页只随生成定义同步详情辅助字段开关，往返保�
  assert.throws(()=>planOriginalPlatformLists(enabled,generated.replace('"includeOptionDetail":true','"includeOptionDetail":false')),/辅助字段开关无效/)
 })
 
+test('原列表同步筛选辅助展示时保留筛选绑定和原页面样式',()=>{
+ const f=fixture()
+ const original=f.original.replaceAll('entity.targetId','filters.targetId').replace('entity:{targetId:', 'filters:{targetId:')
+ const generated=f.generated.replace('entity.targetId','filters.targetId').replace(' remote ',' show-option-detail remote ')
+  .replace('"readonlyField":"targetIdReadOnly"', '"readonlyField":null,"includeOptionDetail":true').replace('}])', '}],"filters")')
+ const enabled=planOriginalPlatformLists(original,generated).content
+ assert.match(enabled,/v-model="filters.targetId"/)
+ assert.match(enabled,/"filters",\{originalHost:true\}/)
+ assert.match(enabled,/show-option-detail/)
+ assert.equal(planOriginalPlatformLists(enabled,generated).content,enabled)
+ assert.equal(parse(enabled).descriptor.styles[0].content,parse(original).descriptor.styles[0].content)
+})
+
 test('专用组件不改成List；导入冲突、手工改远程属性和伪造mixin描述拒绝',()=>{
  const custom=fixture({tag:'yzp-platform-editor'});assert.equal(planOriginalPlatformLists(custom.original,custom.generated).content,custom.original)
  const f=fixture(),planned=planOriginalPlatformLists(f.original,f.generated).content

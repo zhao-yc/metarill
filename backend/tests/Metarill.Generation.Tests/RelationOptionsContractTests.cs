@@ -106,6 +106,48 @@ public sealed class RelationOptionsContractTests
         finally { await TestDirectoryCleanup.DeleteAsync(root, boundary); }
     }
 
+    /// <summary>表字段辅助展示、页面覆盖和清空通过实际原详情与筛选模板发布。</summary>
+    [Theory]
+    [InlineData("{}", true, "alias", true)]
+    [InlineData("""{"optionDetailField":"name"}""", true, "name", true)]
+    [InlineData("""{"optionDetailField":""}""", true, null, false)]
+    [InlineData("""{"optionDetailField":null}""", true, null, false)]
+    [InlineData("{}", false, "alias", false)]
+    public void List_option_detail_publishes_the_inherited_field_and_the_filter_switch(string overlay, bool includeInFilter,
+        string? field, bool filterVisible)
+    {
+        var catalog = Catalog();
+        var source = catalog.ConfigColumns.Single(item => item.Id == "25");
+        var detail = System.Text.Json.Nodes.JsonNode.Parse(source.ControlDetail)!.AsObject();
+        detail[ListOptionDetailDefinition.Key] = "alias";
+        detail[ListOptionDetailDefinition.FilterKey] = includeInFilter;
+        source.ControlDetail = detail.ToJsonString();
+        var setting = catalog.ConfigPageColumns.Single(item => item.Id == "2002");
+        setting.IsEdit = 1;
+        setting.Extra["isSearch"] = JsonSerializer.SerializeToElement(1);
+        setting.Extra["controlDetail"] = JsonSerializer.SerializeToElement(overlay);
+
+        var model = GenerationModel.Create(catalog, "Example.ListOptionDefaults");
+        var table = model.Tables.Single(item => item.Source.Id == "2");
+        var page = table.Pages.Single();
+        var published = Assert.Single(RelationCompilation.ForPage(model, page), relation => relation.SourceColumn.Source.Id == "25");
+        Assert.Equal(field, published.OptionDetail?.Column.Source.ColumnName);
+        Assert.Equal(field is not null, OriginalUniappDetailRenderer.Render(model, table, page, []).Contains("show-option-detail"));
+        var list = OriginalUniappListRenderer.Render(model, table, page);
+        Assert.Equal(filterVisible, list.Contains("show-option-detail"));
+        Assert.Equal(filterVisible, list.Contains("\"includeOptionDetail\":true"));
+    }
+
+    [Fact]
+    public void List_option_detail_disables_inheritance_when_the_page_changes_dictionary()
+    {
+        const string baseline = """{"tableId":9007199254740993,"table":"origin","optionDetailField":"alias","optionDetailInFilter":true}""";
+        Assert.Equal(("alias", true), ListOptionDetailDefinition.Resolve(baseline, """{"tableId":"9007199254740993"}"""));
+        Assert.Equal(((string?)null, false), ListOptionDetailDefinition.Resolve(baseline, """{"tableId":"9007199254740994","table":"alternate"}"""));
+        Assert.Equal(("reference", false), ListOptionDetailDefinition.Resolve(baseline,
+            """{"tableId":"9007199254740994","table":"alternate","optionDetailField":"reference"}"""));
+    }
+
     [Fact]
     public void Page_overlay_and_explicit_target_page_compile_without_mutating_the_original_definition()
     {

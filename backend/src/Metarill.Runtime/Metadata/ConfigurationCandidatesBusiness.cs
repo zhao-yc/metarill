@@ -87,11 +87,16 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
             .Select(row => Option(row) with { TableName = SqlRowStore.Text(row, "table_name") }).ToArray();
     }
 
-    /// <summary>原页级下拉选择器只返回同项目真实目标的可读字段名称和标题。</summary>
+    /// <summary>原表字段与页面字段共用候选，未保存的列也只能查询管理员当前项目的目标表。</summary>
     public Task<ListOptionDetailFields> OptionDetailFieldsAsync(JsonElement request, CancellationToken token = default)
     {
-        MetadataWorkbenchRules.Object(request, "configColumnId", "tableId", "table", "pageControlDetail");
-        var sourceId = MetadataWorkbenchRules.Id(request, "configColumnId");
+        MetadataWorkbenchRules.Object(request, "configColumnId", "tableId", "table", "pageControlDetail", "columnForm");
+        var columnForm = request.TryGetProperty("columnForm", out var form) && form.ValueKind == JsonValueKind.True;
+        if (form.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.True or JsonValueKind.False))
+            throw new ArgumentException("表字段编辑标志必须为布尔值。");
+        var hasSource = request.TryGetProperty("configColumnId", out var id);
+        var sourceId = columnForm && (!hasSource || id.ValueKind == JsonValueKind.String && id.GetString() == "")
+            ? (long?)null : MetadataWorkbenchRules.Id(request, "configColumnId");
         var actor = RequireAdministrator();
         var overlay = new Dictionary<string, string>();
         foreach (var key in new[] { "tableId", "table" })
@@ -109,15 +114,22 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
         return store.Session.InReadSnapshotAsync(async () =>
         {
             var filters = Project(actor);
-            filters["id"] = sourceId;
-            var row = (await store.ReadAsync("config_column", filters, token)).SingleOrDefault();
-            if (row is null || SqlRowStore.Text(row, "control_kind") != "List")
-                return new ListOptionDetailFields(false, []);
-            filters["id"] = SqlRowStore.Id(row, "config_table_id");
-            if ((await store.ReadProjectedAsync("config_table", ["id"], filters, token)).Count != 1)
-                throw new UnauthorizedAccessException("字段或所属配置不存在或不属于当前项目。");
+            var source = new ColumnMetadata { ControlKind = "List" };
+            if (sourceId is { } existingId)
+            {
+                filters["id"] = existingId;
+                var row = (await store.ReadAsync("config_column", filters, token)).SingleOrDefault();
+                if (row is null) return new ListOptionDetailFields(false, []);
+                var savedList = SqlRowStore.Text(row, "control_kind") == "List";
+                if (!savedList && !columnForm) return new ListOptionDetailFields(false, []);
+                filters["id"] = SqlRowStore.Id(row, "config_table_id");
+                if ((await store.ReadProjectedAsync("config_table", ["id"], filters, token)).Count != 1)
+                    throw new UnauthorizedAccessException("字段或所属配置不存在或不属于当前项目。");
+                // 改控件类型时不把另一种控件的旧明细当作下拉定义。
+                if (savedList) source = MetadataRepository.DecodeRow<ColumnMetadata>(row);
+            }
+            else if (overlay.Count == 0) return new ListOptionDetailFields(false, []);
 
-            var source = MetadataRepository.DecodeRow<ColumnMetadata>(row);
             if (ConfigurationListRules.ReadDefinition(source, JsonSerializer.Serialize(overlay)) is not { } definition)
                 return new ListOptionDetailFields(false, []);
             var target = await ConfigurationListRules.ResolveTargetAsync(store, MetadataWorkbenchRules.ParseId(actor.ProjectId),

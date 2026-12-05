@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Metarill.Core.Metadata;
 
 namespace Metarill.Generation;
 
@@ -6,12 +7,24 @@ namespace Metarill.Generation;
 internal static class OriginalRemoteOptionsCompilation
 {
     /// <summary>固定字段、路由、表单依赖和可证明父来源；请求不能自行选择目标、表或SQL。</summary>
-    internal static string? Definition(GenerationModel model, PageModel page, ColumnModel column, string list, bool filter)
+    internal static string? Definition(GenerationModel model, PageModel page, ColumnModel column, string list, bool filter,
+        out bool showOptionDetail)
     {
-        var relation=RelationCompilation.ForPage(model,page).SingleOrDefault(item=>item.SourceColumn.Source.Id==column.Source.Id);
-        if(relation is null)return null;
-        var context=ControlRenderer.RelationContext(page,relation,filter);
-        if(context.UnresolvedTarget)return null;
+        var relation = RelationCompilation.ForPage(model, page).SingleOrDefault(item => item.SourceColumn.Source.Id == column.Source.Id);
+        showOptionDetail = relation?.OptionDetail is { } detail && (!filter || detail.InFilter);
+        var context = relation is null ? null : ControlRenderer.RelationContext(page, relation, filter);
+        if (relation is null || context is null || context.UnresolvedTarget)
+        {
+            if (column.Source.ControlKind == "List")
+            {
+                var pageDetail = model.Catalog.ConfigPageColumns.SingleOrDefault(field =>
+                    field.ConfigPageId == page.Source.Id && field.ConfigColumnId == column.Source.Id)?.Extra.GetValueOrDefault("controlDetail").ToString();
+                var configured = ListOptionDetailDefinition.Resolve(column.Source.ControlDetail, pageDetail);
+                if (configured.Field is not null && (!filter || configured.InFilter))
+                    throw new InvalidOperationException("下拉辅助字段需要可读取的已发布候选范围。");
+            }
+            return null;
+        }
         var source=model.Tables.Single(table=>table.Source.Id==page.Source.ConfigTableId);
         // 无表单条件时维持原九项描述与输出字节；只有发布依赖才下发窄槽。
         var definition=new Dictionary<string,object?>
@@ -21,7 +34,7 @@ internal static class OriginalRemoteOptionsCompilation
             ["requireParent"]=relation.SourceParents.Count>0,["requireTargetParent"]=relation.TargetParents.Count>0&&!context.ServerDerivedTargetParent,
             ["sameParent"]=context.SameParent,["targetParentField"]=context.TargetParentField,["readonlyField"]=filter?null:column.JsonName+"ReadOnly"
         };
-        if (!filter && relation.OptionDetail is not null) definition["includeOptionDetail"] = true;
+        if (showOptionDetail) definition["includeOptionDetail"] = true;
         // 来源与目标分别取已发布键；独立字典无需接收来源的文本业务键作为自己的父参数。
         if (relation.SourceParents.Count > 0 && CrossTableReadCompilation.TextSourceParent(model,source,page) is not null)
             definition["textParent"] = true;

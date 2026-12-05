@@ -110,8 +110,9 @@ internal static partial class OriginalUniappListRenderer
                 case "ConstDownList": markup.Append($"<zxz-uni-data-select v-model='filters.{key}' :localdata='{key}Range' filterable />"); break;
                 case "List": case "MultiCheckBoxDatabase":
                     var name = column.Source.ColumnName.Length >= 3 ? column.Source.ColumnName[..^3] : column.Source.ColumnName;
-                    var remote=kind=="List"?OriginalRemoteOptionsCompilation.Definition(model,page,column,name+"_list",true):null;
-                    markup.Append($"<zxz-uni-data-select v-model='filters.{key}' :localdata='{name}_list' filterable dataKey='name' dataValue='id'{(remote is null?"":OriginalRemoteOptionsCompilation.Attributes(column))} />");
+                    var optionDetail = false;
+                    var remote = kind == "List" ? OriginalRemoteOptionsCompilation.Definition(model, page, column, name + "_list", true, out optionDetail) : null;
+                    markup.Append($"<zxz-uni-data-select v-model='filters.{key}' :localdata='{name}_list' filterable dataKey='name' dataValue='id'{(remote is null ? "" : OriginalRemoteOptionsCompilation.Attributes(column))}{(optionDetail ? " show-option-detail" : "")} />");
                     data.Append(name).Append("_list:[],");
                     // 原下拉仍提交单个 ID。表单、门店或父范围变化后，旧候选与已选值同时失效。
                     if(kind=="MultiCheckBoxDatabase"&&DatabaseCheckboxCompilation.Resolve(model,table,page,column).Definition is {} checkbox&&

@@ -131,6 +131,32 @@ public sealed partial class ConfigurationMaterializedValueTests
                 ("delete_no", deleted ? DateTime.UtcNow : null)));
     }
 
+    /// <summary>新建列可先选字典辅助字段，依然校验项目、活动目标、已有列归属及请求类型。</summary>
+    [Fact]
+    public async Task Candidate_list_option_detail_supports_a_new_column_form()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 2L), ("table_name", "foreign_table")));
+        f.Add("config_table", Row(("id", 13L), ("yz_project_id", 1L), ("delete_no", DateTime.UtcNow)));
+        var business = CandidateBusiness(f);
+        var before = f.Snapshot();
+        var draft = await Options("", "11");
+        Assert.True(draft.Supported);
+        Assert.Contains(draft.Fields, field => field.Value == "name");
+        Assert.False((await Options("999", "11")).Supported);
+        await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() => Options("", "12"));
+        await Assert.ThrowsAsync<Metarill.Core.Contracts.BusinessRuleException>(() => Options("", "13"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "", tableId = "11" })));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId = "", tableId = "11", columnForm = "true" })));
+        Assert.Equal(before, f.Snapshot());
+
+        Task<ListOptionDetailFields> Options(string configColumnId, string tableId) =>
+            business.OptionDetailFieldsAsync(JsonSerializer.SerializeToElement(new { configColumnId, tableId, columnForm = true }));
+    }
+
     /// <summary>页级辅助字段候选与配置保存解析同一个目标页，并保留旧数字 ID 的精度。</summary>
     [Fact]
     public async Task Candidate_list_option_detail_resolves_the_actual_page_override()

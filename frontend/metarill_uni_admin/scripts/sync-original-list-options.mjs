@@ -59,7 +59,7 @@ function definitions(doc) {
  const known=new Set(['id','field','list','endpoint','requireParent','requireTargetParent','sameParent','targetParentField','readonlyField'])
  const optional=new Set(['formFields','formFromEntity','includeOptionDetail'])
  for(const item of items)if([...known].some(key=>!Object.hasOwn(item,key))||Object.keys(item).some(key=>!known.has(key)&&!optional.has(key))||!['list'].every(key=>typeof item[key]==='string'&&/^[A-Za-z_][A-Za-z0-9_]*$/.test(item[key]))||['targetParentField','readonlyField'].some(key=>item[key]!==null&&(typeof item[key]!=='string'||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(item[key])))||['requireParent','requireTargetParent','sameParent'].some(key=>typeof item[key]!=='boolean'))throw Error('生成页描述属性不完整或未知')
- for(const item of items)if(Object.hasOwn(item,'includeOptionDetail')&&(owner!=='entity'||item.includeOptionDetail!==true))throw Error('生成页辅助字段开关无效')
+ for(const item of items)if(Object.hasOwn(item,'includeOptionDetail')&&item.includeOptionDetail!==true)throw Error('生成页辅助字段开关无效')
  for(const item of items)if(Object.hasOwn(item,'formFromEntity')&&(owner!=='entity'||item.formFromEntity!==true||!Object.hasOwn(item,'formFields')))throw Error('生成页实时表单依赖无效')
  // 联动槽只接受当前生成器发布的两个标识，不能将未知缓存或任意路径加入请求。
  for(const item of items)if(Object.hasOwn(item,'formFields')){

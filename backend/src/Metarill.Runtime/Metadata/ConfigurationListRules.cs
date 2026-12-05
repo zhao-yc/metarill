@@ -282,13 +282,13 @@ internal static class ConfigurationListRules
         if (!MetadataValidation.IsSortExpression(order))
             throw new BusinessRuleException("下拉列表排序只能填写字段名及可选的 ASC 或 DESC。");
         return new(tableId, tableName, pageId, nameField, order, where, fixedWhere,
-            FixedListParentOwner.Read(original), FixedListParentOwner.Read(overlay), ReadOptionDetail(pageDetail));
+            FixedListParentOwner.Read(original), FixedListParentOwner.Read(overlay), ReadOptionDetail(original, overlay));
     }
 
-    /// <summary>辅助字段只读取页面覆盖，非法标识沿原配置错误回执返回。</summary>
-    private static string? ReadOptionDetail(string? pageDetail)
+    /// <summary>页面覆盖和表字段默认值走同一辅助字段校验及引用保护。</summary>
+    private static string? ReadOptionDetail(JsonElement original, JsonElement overlay)
     {
-        try { return ListOptionDetailDefinition.Read(pageDetail); }
+        try { return ListOptionDetailDefinition.Resolve(original, overlay).Field; }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException)
         { throw new BusinessRuleException("下拉辅助字段须为有效的数据库字段名。"); }
     }

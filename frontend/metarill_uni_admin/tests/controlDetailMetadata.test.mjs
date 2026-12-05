@@ -67,7 +67,7 @@ test('页级下拉辅助字段继承目标、可保存和清除，并隔离旧�
 	assert.equal(state.listForm.optionDetailField, 'alias')
 	assert.deepEqual(JSON.parse(state.buildListPayload()), { optionDetailField: 'alias', pageId: '301', orderBy: '' })
 	state.listForm.optionDetailField = ''
-	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '301', orderBy: '' })
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '301', orderBy: '', optionDetailField: '' })
 	state.entity.controlDetail = '{"pageId":"301","orderBy":""}'
 	state.listForm.optionDetailField = 'alias'
 	assert.deepEqual(JSON.parse(state.buildListPayload()), { pageId: '301', orderBy: '', optionDetailField: 'alias' })
@@ -82,7 +82,7 @@ test('页级下拉辅助字段继承目标、可保存和清除，并隔离旧�
 	state.entity = { id: '300', controlKind: 'List', controlDetail: '{"optionDetailField":"alias"}' }
 	state.syncFromEntity()
 	assert.equal(state.listOptionFieldsRequestKey, '')
-	assert.equal(Object.hasOwn(JSON.parse(state.buildListPayload()), 'optionDetailField'), false)
+	assert.equal(JSON.parse(state.buildListPayload()).optionDetailField, 'alias')
 })
 
 test('下拉辅助候选按页级目标隔离，显式空页和历史数字 ID 原样传回', () => {
@@ -222,14 +222,58 @@ test('页级下拉换表继续提交原目标页声明供服务端校验', () =>
 	assert.equal(requests.at(-1).data.table, 'new_table')
 })
 
-test('表字段下拉保持原保存合同并忽略页级辅助显示', () => {
-	const { state } = fixture()
-	state.entity = { id: '300', controlKind: 'List', controlDetail: '{"tableId":"800","table":"dict","nameField":"name","whereSql":"flag=1","orderBy":"id asc","optionDetailField":"obsolete","future":{"keep":true}}' }
+test('表字段可保存辅助默认值和筛选开关，删除辅助值时同时关闭开关', () => {
+	const { state, requests } = fixture()
+	state.entity = { id: '300', controlKind: 'List', controlDetail: '{"tableId":"800","table":"dict","nameField":"name","whereSql":"flag=1","orderBy":"id asc","optionDetailField":"alias","future":{"keep":true}}' }
 	state.syncFromEntity()
-	state.listForm.nameField = 'title'
-	assert.deepEqual(JSON.parse(state.buildListPayload()), {
-		tableId: '800', table: 'dict', nameField: 'title', whereSql: 'flag=1', orderBy: 'id asc', future: { keep: true }
+	state.loadListOptionFields(state.listOptionFieldsRequestKey)
+	assert.deepEqual(JSON.parse(JSON.stringify(requests.at(-1).data)), {
+		configColumnId: '300', tableId: '800', table: 'dict', columnForm: true
 	})
+	state.listForm.nameField = 'title'
+	state.listForm.optionDetailInFilter = true
+	const withoutDetail = {
+		tableId: '800', table: 'dict', nameField: 'title', whereSql: 'flag=1', orderBy: 'id asc', future: { keep: true }
+	}
+	assert.deepEqual(JSON.parse(state.buildListPayload()), {
+		...withoutDetail, optionDetailField: 'alias', optionDetailInFilter: true
+	})
+	state.listForm.optionDetailField = ''
+	state.onListOptionDetailChange()
+	assert.equal(state.listForm.optionDetailInFilter, false)
+	assert.deepEqual(JSON.parse(state.buildListPayload()), withoutDetail)
+})
+
+test('页级辅助字段继承、覆盖、显式清空三个状态各自保存，换表后不携带旧辅助字段', () => {
+	const { state, requests } = fixture()
+	state.$emit = () => {}
+	state.entity.controlDetail = '{"future":{"keep":true}}'
+	state.ensureConfigColumnMeta('字段甲')
+	requests[0].success({ code: 200, data: {
+		controlKind: 'List', controlDetail: '{"tableId":"300","table":"old_table","optionDetailField":"alias","optionDetailInFilter":true}'
+	} })
+	assert.equal(state.listForm.optionDetailField, 'alias')
+	assert.equal(state.listForm.optionDetailOverride, false)
+	assert.equal(state.listForm.optionDetailInFilter, false)
+	assert.deepEqual(JSON.parse(state.buildListPayload()), { future: { keep: true } })
+
+	state.listForm.optionDetailField = 'code'
+	state.onListOptionDetailChange()
+	state.emitEntity(state.buildListPayload())
+	assert.deepEqual(JSON.parse(state.entity.controlDetail), { future: { keep: true }, optionDetailField: 'code' })
+
+	state.listForm.optionDetailField = ''
+	state.onListOptionDetailChange()
+	state.emitEntity(state.buildListPayload())
+	state.syncFromEntity()
+	assert.equal(state.listForm.optionDetailField, '')
+	assert.deepEqual(JSON.parse(state.entity.controlDetail), { future: { keep: true }, optionDetailField: '' })
+
+	state.onListTableChange({ id: '400', tableName: 'new_table' })
+	state.syncFromEntity()
+	assert.equal(state.listForm.optionDetailField, '')
+	assert.equal(state.listForm.optionDetailOverride, false)
+	assert.deepEqual(JSON.parse(state.entity.controlDetail), { future: { keep: true }, tableId: '400', table: 'new_table' })
 })
 
 test('修改页级显示字段时保留其他明确覆盖及缺省继承', () => {

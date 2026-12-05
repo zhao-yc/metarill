@@ -83,7 +83,7 @@ export function createOriginalRemoteOptionsMixin(definitions = [], owner = 'enti
      const value = this[owner]?.[field]
      return value == null || typeof value === 'string' && !value.trim()
     })
-    const optionDetail = owner === 'entity' && definition.includeOptionDetail === true ? { includeOptionDetail: true } : {}
+    const optionDetail = definition.includeOptionDetail === true ? { includeOptionDetail: true } : {}
     return { ...form, ...optionDetail, ...(missingFormOutput ? { missingFormOutput } : {}), endpoint: definition.endpoint, parentId: this.parent_id || null, targetParentId: definition.targetParentField ? this[owner]?.[definition.targetParentField] ?? '' : definition.sameParent ? this.parent_id || null : undefined, requireParent: definition.requireParent, requireTargetParent: definition.requireTargetParent, textParent: definition.textParent, textTargetParent: definition.textTargetParent, sameParent: definition.sameParent, readonly: !!(definition.readonlyField && this[definition.readonlyField]), authenticated: !!login && ready && this._originalRemoteAlive, identity: JSON.stringify([login || '', uni.getStorageSync('sysParams') || {}, this.parent_id || '', owner === 'entity' ? [this.id || '', this._detailEpoch || 0, ready] : !!this.is_son_page]) }
    },
    /** 初始化只回读已选；展开后才分页，不预先拉完整候选集合。 */

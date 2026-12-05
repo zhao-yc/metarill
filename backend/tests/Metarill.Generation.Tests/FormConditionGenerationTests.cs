@@ -194,7 +194,7 @@ public sealed class FormConditionGenerationTests
         var model = GenerationModel.Create(catalog, "Example.Scope");
         var page = model.Tables.Single(table => table.Source.Id == "2").Pages.Single();
         var column = page.DetailColumns.Single(field => field.Source.Id == "25");
-        var descriptor = OriginalRemoteOptionsCompilation.Definition(model, page, column, "target_list", false);
+        var descriptor = OriginalRemoteOptionsCompilation.Definition(model, page, column, "target_list", false, out _);
         Assert.NotNull(descriptor);
         Assert.Contains("\"formFields\"", descriptor);
         Assert.DoesNotContain("\"formFromEntity\"", descriptor);
