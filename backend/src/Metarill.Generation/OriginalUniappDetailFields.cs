@@ -68,7 +68,8 @@ internal static class OriginalUniappDetailFields
         if (f.Column.Type is "long" or "long?" or "int?" && !string.IsNullOrWhiteSpace(f.Default))
         {
             var value = BackendRenderer.ReadIntegerDefault(f.Column, f.Default, formDefault: true);
-            return f.Column.Type is "long" or "long?" ? Js(value) : value;
+            // 级联默认值和用户选中的值使用同一种字符串 ID，首次路径回读也沿用原协议。
+            return f.Column.Type is "long" or "long?" || f.Column.Source.ControlKind == "CascadeTree" ? Js(value) : value;
         }
         if (f.Column.IsMonthDate && DateTime.TryParseExact(f.Default, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
             return Js(month.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));

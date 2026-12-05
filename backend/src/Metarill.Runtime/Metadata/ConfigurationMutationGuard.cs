@@ -521,8 +521,15 @@ public sealed class ConfigurationMutationGuard(SqlRowStore store, MetadataRegist
         var sameType = !clockChanged && logical == SqlRowStore.Text(original, "logical_type") &&
             physical == SqlRowStore.Text(original, "column_type");
         if (sameType && !(decimalShapeSubmitted && logical == "decimal") && !(lengthChanged && logical == "string")) return;
+        // 功能表判定从当前所属表锁读，不能由提交的字段值授予参数类型例外。
+        var functionParameter = name.EndsWith("_id", StringComparison.Ordinal) &&
+            (logical == "int32" || physicalSubmitted) &&
+            (await store.ReadForUpdateAsync("config_table", new Dictionary<string, object?>
+            {
+                ["id"] = SqlRowStore.Id(current, "config_table_id"), ["yz_project_id"] = project
+            }, token)).Any(ConfigurationPageDefaults.IsFunctionTable);
         var resolved = MetadataColumnTypePolicy.Resolve(name, logical, physical, false, logicalSubmitted,
-            physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree");
+            physicalSubmitted, allowTextCascadeLeaf: kind == "CascadeTree", allowInt32FormParameter: functionParameter);
         var column = new ColumnMetadata { ColumnName = name, LogicalType = resolved, ColumnType = physical, ControlKind = kind, ColumnLength = length };
         if (resolved == "decimal")
         {

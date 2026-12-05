@@ -44,15 +44,15 @@ public sealed class McpColumnMutationBusiness(SqlRowStore store, HttpRuntimeAuth
             var original = await ReadOwnedAsync(Table, id, project, token) ??
                 throw new UnauthorizedAccessException("字段配置不存在或不属于当前项目。");
             var table = SqlRowStore.Id(original, "config_table_id");
-            if (await ReadOwnedAsync("config_table", table, project, token) is null)
-                throw new UnauthorizedAccessException("字段所属表不存在或不属于当前项目。");
+            var owner = await ReadOwnedAsync("config_table", table, project, token)
+                ?? throw new UnauthorizedAccessException("字段所属表不存在或不属于当前项目。");
 
             var deleting = operation == RecordMutationOperation.Delete;
             if (!deleting && patch.Count == 0) return id;
             var merged = new Dictionary<string, object?>(original, StringComparer.Ordinal);
             if (!deleting)
             {
-                NormalizePatch(original, merged, patch);
+                NormalizePatch(original, merged, patch, ConfigurationPageDefaults.IsFunctionTable(owner));
                 await ValidateLinksAsync(project, merged, patch, token);
             }
             var submitted = patch.Keys.ToHashSet(StringComparer.Ordinal);
@@ -78,7 +78,7 @@ public sealed class McpColumnMutationBusiness(SqlRowStore store, HttpRuntimeAuth
 
     /// <summary>先归一物理类型和小数定义，再将可用于生成的同事务快照交给原守卫。</summary>
     private static void NormalizePatch(IReadOnlyDictionary<string, object?> original, Dictionary<string, object?> merged,
-        Dictionary<string, object?> patch)
+        Dictionary<string, object?> patch, bool functionForm)
     {
         foreach (var (key, value) in patch) merged[key] = value;
         if (string.IsNullOrWhiteSpace(SqlRowStore.Text(merged, "name")))
@@ -93,7 +93,8 @@ public sealed class McpColumnMutationBusiness(SqlRowStore store, HttpRuntimeAuth
         var explicitDouble = physicalSubmitted && physical.Equals("double", StringComparison.OrdinalIgnoreCase);
         var newLogical = MetadataColumnTypePolicy.Resolve(name, explicitDouble ? "double" : logical, physical,
             creating: false, logicalSubmitted: explicitDouble,
-            physicalSubmitted, allowTextCascadeLeaf: SqlRowStore.Text(merged, "control_kind") == "CascadeTree");
+            physicalSubmitted, allowTextCascadeLeaf: SqlRowStore.Text(merged, "control_kind") == "CascadeTree",
+            allowInt32FormParameter: functionForm);
         MetadataColumnTypePolicy.RequirePointDefault(newLogical, SqlRowStore.Text(merged, "default_value"));
         if (DecimalColumnShape.FromSubmission(physical, SqlRowStore.Text(merged, "column_length"), null, null,
             creating: false, lengthSubmitted: lengthSubmitted || physicalSubmitted, precisionSubmitted: false, scaleSubmitted: false) is { } shape)

@@ -23,10 +23,13 @@ const form = mountGenerated(source, {}, {}, {
  components: { 'yzp-cascade-tree': cascade, 'uni-icons': Stub, 'uni-load-more': Stub, 'scroll-view': Stub }
 })
 const crossText = process.argv[3] === 'crossText'
-const tree = crossText ? '9007199254740993' : process.argv[3] ?? '9007199254740993'
-const country = crossText ? '001' : '9007199254740994'
-const area = '9007199254740995', place = crossText ? 'Ab-A' : '9007199254740996'
-const country2 = crossText ? '1' : '9007199254740997', area2 = '9007199254740998'
+const int32Path = process.argv[3] === 'int32Path'
+const tree = int32Path ? '101' : crossText ? '9007199254740993' : process.argv[3] ?? '9007199254740993'
+const country = int32Path ? '201' : crossText ? '001' : '9007199254740994'
+const area = int32Path ? '301' : '9007199254740995'
+const place = int32Path ? '2147483647' : crossText ? 'Ab-A' : '9007199254740996'
+const country2 = int32Path ? '202' : crossText ? '1' : '9007199254740997'
+const area2 = int32Path ? '302' : '9007199254740998'
 const answered = new Set()
 
 /** 只应答固定原接口。路径、全字段交接和共享变更运行原组件。 */
@@ -81,14 +84,14 @@ try {
  await pump()
  assert.equal(form.state.entity.placeId, place)
  assert.equal(short.internalValue.areaId, area)
- if (crossText) {
+ if (crossText || int32Path) {
   assert.ok(calls.some(call => call.data.selectedPath?.countryId === country))
   form.state.customerButtonHandler63()
   form.dialogs.at(-1).success({ confirm: true })
   await form.flush()
   const initial = form.requests.find(entry => entry.options.url === '/admin/sys/config_button/execute')
-  assert.equal(plain(initial.options.data.entity).countryId, '001')
-  assert.equal(plain(initial.options.data.entity).placeId, 'Ab-A')
+  assert.equal(plain(initial.options.data.entity).countryId, country)
+  assert.equal(plain(initial.options.data.entity).placeId, place)
  }
  short.activeLevelIndex = 0
  short.handleOptionSelect({ id: country2, name: '乙国' }, 1)

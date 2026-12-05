@@ -88,7 +88,8 @@ public sealed partial class MetadataWorkbenchBusiness
     private async Task<(BatchColumnPreview Preview, int MaximumSortNo)> PrepareColumnsAsync(
         TableScope scope, string content, CancellationToken cancellationToken)
     {
-        var rows = BatchColumnParser.Parse(SqlRowStore.Id(scope.Table), content, HasPhysicalSchema(scope));
+        var rows = BatchColumnParser.Parse(SqlRowStore.Id(scope.Table), content, HasPhysicalSchema(scope),
+            ConfigurationPageDefaults.IsFunctionTable(scope.Table));
         return await PrepareColumnsAsync(scope, rows, appendSortNumbers: true, cancellationToken);
     }
 

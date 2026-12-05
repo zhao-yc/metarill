@@ -40,7 +40,11 @@ internal static class CrossTableReadCompilation
         {
             var overlay=CrossTableFrontendProof.PageOverride(model,page,source);using var json=JsonDocument.Parse(string.IsNullOrWhiteSpace(overlay)?source.Source.ControlDetail:overlay);var root=json.RootElement;Object(root);
             if(CascadeSourceMode.Read(root)!="crossTable")return Gap("不是crossTable模式。");
-            if(table.Source.IsRongyu is not(0 or 1)||source.Type is not("string?" or "long?")||!source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)||source.IsSystem||GenerationModel.Enabled(source.Source.Extra,"isJoinColumn"))return Gap("来源须为普通实体表的物理_id字段。");
+            var functionForm=table.Source.IsFunctionTable==1;
+            var formInt32=functionForm&&source.Type=="int?";
+            if(table.Source.IsRongyu is not(0 or 1)||(source.Type is not("string?" or "long?")&&!formInt32)||
+                !source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal)||source.IsSystem||GenerationModel.Enabled(source.Source.Extra,"isJoinColumn"))
+                return Gap("来源须为普通实体表的物理_id字段或功能表 ID 参数。");
             if(Extra(root))return Gap("额外范围或目标页映射不能忽略。");
             if(!root.TryGetProperty("levels",out var entries)||entries.ValueKind!=JsonValueKind.Array||entries.GetArrayLength()<2)return Gap("至少需要2个固定层级。");
             var storageRoles = table.Source is { IsRongyu: 0 or 1, IsFunctionTable: 0 } && !string.IsNullOrWhiteSpace(overlay)
@@ -106,10 +110,10 @@ internal static class CrossTableReadCompilation
                 });
             }
             if(result[^1].Prefix+"_id"!=source.Source.ColumnName)return Gap("末级前缀与来源叶子字段不一致。");
+            if(formInt32&&!result[^1].Int32Key)return Gap("功能表 INT 叶字段必须引用 INT 节点键。");
             if(!string.IsNullOrWhiteSpace(source.Source.LinkConfigTableId)&&source.Source.LinkConfigTableId!=result[^1].Target.Source.Id)return Gap("叶子关联表与末级不一致。");
             if(result.Select(level=>GenerationModel.Camel(level.Prefix+"_id")).Distinct(StringComparer.Ordinal).Count()!=result.Count)return Gap("层级JSON字段名冲突。");
             var plan=new CrossTableReadModel(source,result.ToArray(),CascadeDisplayJoiner.Read(root));
-            var functionForm=table.Source.IsFunctionTable==1;
             // 全局字典沿实际发布路径使用文本键。普通业务字典须显式限定真实项目。
             var globalTextDictionary=table.Source.IsRongyu==0&&(SelectionPageRenderer.Enabled(page)||
                 table.IsGlobal&&GlobalCrossTableTarget.HasExactPageProjectScope(model.Catalog,table.Source,page.Source));

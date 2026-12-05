@@ -351,6 +351,72 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.Contains("功能表级联字段 country_id",Assert.Throws<InvalidOperationException>(()=>new FrontendPackager().Validate(catalog)).Message);
     }
 
+    /// <summary>原功能表接收 INT 自树与共享跨表业务键，不创建来源物理表。</summary>
+    [Fact]
+    public async Task Function_form_preserves_int32_cascade_keys_in_options_and_button_payload()
+    {
+        const string ns = "Example.FunctionForm";
+        var catalog = WithCascades(Catalog());
+        var self = catalog.ConfigColumns.Single(column => column.Id == "27");
+        var shortPath = catalog.ConfigColumns.Single(column => column.Id == "28");
+        var longPath = catalog.ConfigColumns.Single(column => column.Id == "29");
+        self.LogicalType = shortPath.LogicalType = longPath.LogicalType = "int32";
+        self.DefaultValue = "101";
+        NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog, "3", "27", "int32");
+        CrossTableExcelLosslessGenerationTests.AddBusinessKeys(catalog, longPath);
+
+        // 短链与长链共享同一国家和地区键，表单还显式配置国家参数。
+        var shortDefinition = System.Text.Json.Nodes.JsonNode.Parse(shortPath.ControlDetail)!;
+        foreach (var level in shortDefinition["levels"]!.AsArray())
+            level!["idField"] = "business_key";
+        shortPath.ControlDetail = shortDefinition.ToJsonString();
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "form_country_parameter", ConfigTableId = "2", ColumnName = "country_id",
+            LogicalType = "int32", IsVirtualColumn = 1, LinkConfigTableId = "4"
+        });
+        foreach (var column in catalog.ConfigColumns.Where(column =>
+            column.ColumnName == "business_key" || column.Id is "306" or "506" or "606"))
+            column.LogicalType = "int32";
+
+        var model = GenerationModel.Create(catalog, ns);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+        Assert.Contains("alternate_tree_index", CascadeTreeStorageColumns.RequiredNodeIndexes(catalog));
+        Assert.Equal(3, CrossTableStorageColumns.RequiredNodeIndexes(catalog).Count);
+        new ApplicationPackager().Create(catalog, output, ns, SourceRoot());
+        var generated = Path.Combine(output, "backend/generated");
+        var service = await File.ReadAllTextAsync(Path.Combine(generated, "Services/SummaryFormService.g.cs"));
+        Assert.Contains("row.NodeBusinessKey==(int)id", service);
+        Assert.Contains("row.BusinessKey==key", service);
+        Assert.Contains("relationAuthorization.RequirePagePermission(\"201\",\"list\")", service);
+        Assert.Contains("relationAuthorization.RequirePagePermission(\"301\",\"list\")", service);
+        Assert.False(File.Exists(Path.Combine(generated, "Entities/SummaryForm.g.cs")));
+        Assert.DoesNotContain(MySqlSchemaPlanner.Compile(catalog, "form_test").Tables, item => item.Name == "summary_form");
+        await VerifyVueAsync(output, "GeneratedFunctionFormCascadeProbe.mjs", "int32Path");
+        await BuildFullAsync(output);
+
+        // 不能把 BIGINT 候选装入 INT 表单参数，或借页级覆盖退回实体主键。
+        var originalKey = catalog.ConfigColumns.Single(column => column.Id == "alternate_tree_key");
+        originalKey.LogicalType = "int64";
+        catalog.ConfigColumns.Single(column => column.Id == "306").LogicalType = "int64";
+        Assert.Contains("INT", Assert.Throws<InvalidOperationException>(() => new FrontendPackager().Validate(catalog)).Message);
+        originalKey.LogicalType = "int32";
+        catalog.ConfigColumns.Single(column => column.Id == "306").LogicalType = "int32";
+        var overrideField = catalog.ConfigPageColumns.Single(column => column.ConfigPageId == "102" && column.ConfigColumnId == "27");
+        var primaryKeyOverlay = System.Text.Json.Nodes.JsonNode.Parse(self.ControlDetail)!;
+        primaryKeyOverlay["selfTree"]!["idField"] = "id";
+        overrideField.Extra["controlDetail"] = JsonSerializer.SerializeToElement(primaryKeyOverlay);
+        Assert.Contains("页级配置不能替换表级业务节点键",
+            Assert.Throws<InvalidOperationException>(() => new FrontendPackager().Validate(catalog)).Message);
+        overrideField.Extra.Remove("controlDetail");
+
+        // 共享虚拟上级是 INT，也必须匹配该层键的完整值域。
+        catalog.ConfigColumns.Single(column => column.Id == "business_4").LogicalType = "int64";
+        catalog.ConfigColumns.Single(column => column.Id == "506").LogicalType = "int64";
+        Assert.Contains("功能表级联字段 country_id",
+            Assert.Throws<InvalidOperationException>(() => new FrontendPackager().Validate(catalog)).Message);
+    }
+
     /// <summary>实际生成的 type=2 目标在列表和已选回读中使用同一精确权限和父范围。</summary>
     [Theory]
     [InlineData("physical")]

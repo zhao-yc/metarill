@@ -204,6 +204,81 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(detail,saved["control_detail"]);
     }
 
+    /// <summary>原功能表的列与页面覆盖可保存 INT 级联，普通实体存储边界保持。</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Int32_cascade_configuration_is_allowed_for_function_parameters(bool function, bool selfTree)
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_function_table"] = function ? 1 : 0;
+        var field = f.Get("config_column", 20);
+        field["column_name"] = "department_id";
+        field["column_type"] = function ? "bigint" : "int";
+        field["logical_type"] = function ? "int64" : "int32";
+        field["is_virtual_column"] = function ? 1 : 0;
+        var detail = selfTree
+            ? """{"sourceMode":"selfTree","selfTree":{"table":"department","idField":"department_code","parentField":"parent_code"}}"""
+            : """{"levels":[{"table":"country","idField":"country_code"},{"table":"department","idField":"department_code","parentField":"country_code"}]}""";
+        var fieldPatch = new Dictionary<string, object?> { ["control_kind"] = "CascadeTree", ["control_detail"] = detail };
+        if (function) fieldPatch["column_type"] = "int";
+        var pagePatch = new Dictionary<string, object?> { ["control_detail"] = detail };
+        var before = f.Snapshot();
+        if (!function)
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() => Save("config_column", 20, fieldPatch));
+            Assert.Equal(before, f.Snapshot());
+            // 旧数据中的不支持字段也不能通过页面覆盖作为普通实体的叶子发布。
+            field = f.Get("config_column", 20);
+            field["control_kind"] = "CascadeTree";
+            before = f.Snapshot();
+            await Assert.ThrowsAsync<BusinessRuleException>(() => Save("config_page_column", 40, pagePatch));
+            Assert.Equal(before, f.Snapshot());
+            return;
+        }
+        await Save("config_column", 20, fieldPatch);
+        await Save("config_page_column", 40, pagePatch);
+        var api = new McpColumnMutationBusiness(f.Store, f.Authorization, [], [f.Observer]);
+        await api.UpdateAsync("20", JsonSerializer.SerializeToElement(new { columnType = "int", controlDetail = detail }),
+            null, CancellationToken.None);
+        Assert.Equal("int32", f.Get("config_column", 20)["logical_type"]);
+        Assert.Equal(detail, f.Get("config_column", 20)["control_detail"]);
+        Assert.Equal(detail, f.Get("config_page_column", 40)["control_detail"]);
+
+        Task Save(string table, long id, Dictionary<string, object?> patch) => f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, patch));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, patch));
+            return true;
+        });
+    }
+
+    /// <summary>批量预检和实际保存从已锁定的功能表取得参数类型范围。</summary>
+    [Fact]
+    public async Task Int32_cascade_batch_keeps_the_parameter_type_in_both_original_entrances()
+    {
+        using var f = new Fixture();
+        f.Get("config_table", 10)["is_function_table"] = 1;
+        var workbench = new MetadataWorkbenchBusiness(f.Store, f.Authorization, f.Registry, f.Ids, f.Observer);
+        const string content = """
+            [{"name":"备选部门","columnName":"alternate_department_id","columnType":"int","controlKind":"CascadeTree",
+              "controlDetail":{"sourceMode":"selfTree","selfTree":{"table":"department","idField":"department_code","parentField":"parent_code"}}}]
+            """;
+        var body = JsonSerializer.SerializeToElement(new { config_table_id = "10", content });
+        var web = Assert.Single((await workbench.PreviewBatchColumnsAsync(body)).Rows);
+        Assert.Empty(web.Errors);
+        Assert.Equal("int32", web.LogicalType);
+        var mcp = Assert.Single((await workbench.PreviewMcpColumnsAsync("10", content, CancellationToken.None)).Rows);
+        Assert.Empty(mcp.Errors);
+        Assert.Equal("int32", mcp.LogicalType);
+        await workbench.SaveMcpColumnsAsync("10", content, CancellationToken.None);
+        var created = Assert.Single(f.Provider.Rows["config_column"], row =>
+            SqlRowStore.Text(row, "column_name") == "alternate_department_id");
+        Assert.Equal("int32", created["logical_type"]);
+    }
+
     [Fact]
     public async Task Batch_cascade_previews_same_batch_conflicts_and_saves_text_leaf_with_explicit_name()
     {

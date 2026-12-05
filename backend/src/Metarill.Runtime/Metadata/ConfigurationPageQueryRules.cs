@@ -120,7 +120,8 @@ internal static class ConfigurationPageQueryRules
             var column = MetadataRepository.DecodeRow<ColumnMetadata>(replacement);
             column.LogicalType = MetadataColumnTypePolicy.Resolve(column.ColumnName, column.LogicalType, column.ColumnType,
                 creating: false, logicalSubmitted: change.SubmittedFields.Contains("logical_type"),
-                physicalSubmitted: change.SubmittedFields.Contains("column_type"), allowTextCascadeLeaf: column.ControlKind == "CascadeTree");
+                physicalSubmitted: change.SubmittedFields.Contains("column_type"), allowTextCascadeLeaf: column.ControlKind == "CascadeTree",
+                allowInt32FormParameter: table.IsFunctionTable == 1);
             newDeclared[index] = column;
         }
 

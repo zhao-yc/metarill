@@ -15,9 +15,9 @@ internal static partial class ConfigurationCascadeRules
         (string Table, string Column)? PreviousBusinessKey);
     internal sealed record ManagedSlot(string Name, bool IsId, DictionaryLevel? Dictionary = null);
     /// <summary>页面可清空覆盖以继承表级定义。显式设置须满足原自树或跨表的字段约束。</summary>
-    internal static void ValidatePageOverride(string detail, string columnName, string logicalType)
+    internal static void ValidatePageOverride(string detail, string columnName, string logicalType, bool functionForm)
     {
-        if (!string.IsNullOrWhiteSpace(detail)) ValidateDefinition(detail, columnName, logicalType);
+        if (!string.IsNullOrWhiteSpace(detail)) ValidateDefinition(detail, columnName, logicalType, allowInt32: functionForm);
     }
 
     /// <summary>只替换自树或跨表层的真实目标名，并保留按旧表名默认的层标识和存储前缀。</summary>
@@ -37,7 +37,7 @@ internal static partial class ConfigurationCascadeRules
             target["table"] = newName;
         }
         var updated = definition.ToJsonString();
-        ValidateDefinition(updated, source.ColumnName, source.LogicalType);
+        ValidateDefinition(updated, source.ColumnName, source.LogicalType, allowInt32: true);
         return updated;
     }
 
@@ -166,7 +166,8 @@ internal static partial class ConfigurationCascadeRules
                 ? levels.OfType<JsonObject>().ToArray()
                 : mode == "selfTree" && definition["selfTree"] is JsonObject tree ? [tree] : [];
             if (targets.Length == 0) return null;
-            ValidateDefinition(detail, source.ColumnName, source.LogicalType);
+            // 解析既有引用时须识别功能表参数，保存资格仍由所属表决定。
+            ValidateDefinition(detail, source.ColumnName, source.LogicalType, allowInt32: true);
             return (definition, crossTable, targets);
         }
         catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException) { return null; }
@@ -181,7 +182,7 @@ internal static partial class ConfigurationCascadeRules
     internal static async Task ValidateTableFieldAsync(string detail, string columnName, string logicalType,
         IEnumerable<ColumnMetadata> declaredColumns, SqlRowStore store, TableMetadata owner, bool persistLink, CancellationToken token)
     {
-        var slots = ManagedColumns(detail, columnName, logicalType);
+        var slots = ManagedColumns(detail, columnName, logicalType, allowInt32: owner.IsFunctionTable == 1);
         foreach (var column in declaredColumns)
             await ValidateManagedColumnAsync(column, slots, store, owner, persistLink, token);
     }
@@ -331,10 +332,10 @@ internal static partial class ConfigurationCascadeRules
     }
 
     /// <summary>从已校验定义推导同表受管列，避免保存入口分别猜测前缀与用途。</summary>
-    private static Dictionary<string, ManagedSlot> ManagedColumns(string detail, string columnName, string logicalType)
+    private static Dictionary<string, ManagedSlot> ManagedColumns(string detail, string columnName, string logicalType, bool allowInt32 = false)
     {
         if (string.IsNullOrWhiteSpace(detail)) throw Error("控件明细不能为空。");
-        var levels = ValidateDefinition(detail, columnName, logicalType);
+        var levels = ValidateDefinition(detail, columnName, logicalType, allowInt32);
         var slots = new Dictionary<string, ManagedSlot>(StringComparer.OrdinalIgnoreCase);
         foreach (var (prefix, dictionary) in levels)
         {
@@ -359,10 +360,12 @@ internal static partial class ConfigurationCascadeRules
         column.Extra.TryGetValue("isJoinColumn", out var join) && (join.ValueKind == JsonValueKind.True || join.ToString() == "1");
 
     /// <summary>保存与批量预检共用定义解析，返回用于核对实体辅助列的前缀。</summary>
-    private static IReadOnlyList<(string Prefix, DictionaryLevel? Dictionary)> ValidateDefinition(string detail, string columnName, string logicalType)
+    private static IReadOnlyList<(string Prefix, DictionaryLevel? Dictionary)> ValidateDefinition(
+        string detail, string columnName, string logicalType, bool allowInt32 = false)
     {
-        if (logicalType is not ("string" or "int64") || !columnName.EndsWith("_id", StringComparison.Ordinal))
-            throw Error("叶子必须为字符串或 int64 的 _id 字段。");
+        if ((logicalType is not ("string" or "int64") && !(allowInt32 && logicalType == "int32")) ||
+            !columnName.EndsWith("_id", StringComparison.Ordinal))
+            throw Error(allowInt32 ? "功能表叶子必须为字符串或整数的 _id 字段。" : "叶子必须为字符串或 int64 的 _id 字段。");
 
         try
         {

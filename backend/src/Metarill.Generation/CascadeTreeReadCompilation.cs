@@ -88,11 +88,17 @@ internal static class CascadeTreeReadCompilation
                 _=CascadeTreeStorageColumns.ResolveNodeKey(model.Catalog,target.Source,keyName);
             }
             if(Text(tree,"filterMatchMode","selfAndDescendants") is not("exact" or "selfAndDescendants"))return Gap("未知筛选模式。");
-            if(table.Source.IsFunctionTable==1&&(source.Type is not("string?" or "long?") ||
-                !source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal) || source.IsSystem ||
-                GenerationModel.Enabled(source.Source.Extra,"isJoinColumn") ||
-                source.Source.LinkConfigTableId.Length>0&&source.Source.LinkConfigTableId!=target.Source.Id))
-                return Gap("功能表叶字段须为已声明的目标字符串或int64 ID。");
+            if(table.Source.IsFunctionTable==1)
+            {
+                if(source.Type is not("string?" or "long?" or "int?") ||
+                    !source.Source.ColumnName.EndsWith("_id",StringComparison.Ordinal) || source.IsSystem ||
+                    GenerationModel.Enabled(source.Source.Extra,"isJoinColumn") ||
+                    source.Source.LinkConfigTableId.Length>0&&source.Source.LinkConfigTableId!=target.Source.Id)
+                    return Gap("功能表叶字段须为已声明的目标字符串或整数 ID。");
+                // INT 表单参数只承接实际 INT 节点键，避免把实体主键或文本业务键缩窄。
+                if(source.Type=="int?"&&key.Type!="int?")
+                    return Gap("功能表 INT 叶字段必须引用 INT 节点键。");
+            }
             var name=target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,CascadeTreeStorageColumns.NormalizePrimaryField(Text(tree,"nameField","name")),StringComparison.OrdinalIgnoreCase));
             var parent=target.Columns.SingleOrDefault(column=>string.Equals(column.Source.ColumnName,Text(tree,"parentField"),StringComparison.OrdinalIgnoreCase));
             bool Physical(ColumnModel column)=>NonRedundantReadCompilation.Physical(model,target,column)&&!GenerationModel.Enabled(column.Source.Extra,"isJoinColumn")&&!column.IsJsonArray&&!ManagerCredentialCompilation.IsCredential(target,column);

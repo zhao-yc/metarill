@@ -107,7 +107,9 @@ public static class CascadeTreeStorageColumns
 
     private static bool IsPhysicalSelfTreeKey(ColumnMetadata column,bool allowAlternate,bool formParameter=false)=>
         column.ControlKind=="CascadeTree"&&(column.IsVirtualColumn==0||formParameter&&column.IsVirtualColumn==1)&&!Enabled(column,"isJoinColumn")&&
-        (string.Equals(column.LogicalType,"string",StringComparison.OrdinalIgnoreCase)||string.Equals(column.LogicalType,"int64",StringComparison.OrdinalIgnoreCase))&&
+        (string.Equals(column.LogicalType,"string",StringComparison.OrdinalIgnoreCase)||
+            string.Equals(column.LogicalType,"int64",StringComparison.OrdinalIgnoreCase)||
+            formParameter&&string.Equals(column.LogicalType,"int32",StringComparison.OrdinalIgnoreCase))&&
         column.ColumnName.EndsWith("_id",StringComparison.Ordinal)&&
         column.ColumnName is not("yz_project_id" or "insert_manager_id" or "update_manager_id" or "insert_user_id" or "update_user_id")&&
         SelfTree(column.ControlDetail,allowAlternate);
