@@ -143,6 +143,70 @@ public sealed class CascadeTreeExcelTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>真实生成服务在数据库排序规则忽略大小写时，仍按原名称读取每级节点。</summary>
+    [Theory]
+    [InlineData(false, "list")]
+    [InlineData(true, "edit")]
+    public async Task Physical_self_tree_excel_matches_text_names_before_limiting_candidates(bool textKey, string exportMethod)
+    {
+        const string application = "Example.OrdinalSelfTree";
+        var catalog = Catalog("ordinaltree", textKey ? "string" : "int64", textKey ? "string" : "int64");
+        var page = catalog.ConfigPages.Single(page => page.Id == "201");
+        page.IsExport = 1;
+        page.Extra["exportMethod"] = JsonSerializer.SerializeToElement(exportMethod);
+        if (textKey)
+            NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog, "3", "25", "string");
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-self-tree-ordinal-label");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), application);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var runtime = new SharedExcelReadTransport(assembly, application, "OrdinaltreeSource") { CaseInsensitiveNameEquality = true };
+            using var overwrite = new SharedExcelReadTransport(assembly, application, "OrdinaltreeSource", pageId: "202")
+                { CaseInsensitiveNameEquality = true };
+            Seed(1, "North", "Root-A", null);
+            Seed(2, "north", "Root-B", null);
+            Seed(11, "Cafe", "Leaf-A", textKey ? "Root-A" : 1L);
+            Seed(12, "cafe", "Leaf-B", textKey ? "Root-A" : 1L);
+            Seed(21, "Cafe", "Leaf-C", textKey ? "Root-B" : 2L);
+            foreach (var transport in new[] { runtime, overwrite })
+            {
+                transport.Add("OrdinaltreeSource", new Dictionary<string, object?> { ["Id"] = 101L, ["Name"] = "来源",
+                    ["YzProjectId"] = catalog.YzProjectId, ["TreeId"] = textKey ? "Leaf-A" : 11L });
+                Assert.Equal(textKey ? "Leaf-A" : "11", (await transport.Parse(Row("North/Cafe")))["treeId"].ToString());
+                Assert.Equal(textKey ? "Leaf-B" : "12", (await transport.Parse(Row("North/cafe")))["treeId"].ToString());
+                Assert.Equal(textKey ? "Leaf-C" : "21", (await transport.Parse(Row("north/Cafe")))["treeId"].ToString());
+                var error = await Assert.ThrowsAsync<PageImportException>(() => transport.Import([Row("north/CAFE")]));
+                Assert.Equal(PageImportError.Relation, error.Code);
+                Assert.Contains("binary:Name", transport.Reads);
+            }
+            var importLockCount = runtime.Reads.Count(read => read.StartsWith("lock:", StringComparison.Ordinal));
+            Assert.Contains("North/Cafe", Assert.Single((await runtime.Export()).Rows));
+            Assert.Equal(importLockCount, runtime.ExportLockCount);
+
+            Seed(13, "Cafe", "Leaf-D", textKey ? "Root-A" : 1L);
+            foreach (var transport in new[] { runtime, overwrite })
+            {
+                var error = await Assert.ThrowsAsync<PageImportException>(() => transport.Import([Row("North/Cafe")]));
+                Assert.Equal(PageImportError.Relation, error.Code);
+            }
+            await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.Export());
+
+            static Dictionary<string, object?> Row(string path) => new() { ["记录名"] = "来源", ["树路径"] = path };
+            void Seed(long id, string name, string key, object? parent)
+            {
+                var values = new Dictionary<string, object?> { ["Id"] = id, ["Name"] = name,
+                    ["YzProjectId"] = catalog.YzProjectId, ["Status"] = 1, ["ParentOrdinaltreeTreeId"] = parent };
+                if (textKey) values["NodeBusinessKey"] = key;
+                runtime.Add("OrdinaltreeTree", values);
+                overwrite.Add("OrdinaltreeTree", values);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>追加/覆盖均编译内部导入动作，普通写入继续检查目标list，不接受客户端动作选择。</summary>
     [Theory]
     [InlineData("string","string")]

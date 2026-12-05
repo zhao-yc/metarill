@@ -59,13 +59,8 @@ internal static class TextCascadeTreeRenderer
     {
         var suffix=page.Source.Id+"_"+source.Source.Id;
         var name=plan.Name;
-        var lookup=name.Type=="string?"?"text":"key";
         var parse=name.Type=="string?"?"":MultiSelectExcelRenderer.ParseLabel(name,"text","key");
-        // 显示名就是业务键时，沿同一字节匹配读取该节点。
-        var scope = $"CascadeScope{suffix}(actor,false,false)";
-        var labelQuery = name == plan.Key
-            ? $"TextCascadeTreeSql.Match({scope},session,{Literal(plan.Key.Source.ColumnName)},{Literal("mt_tree_excel_name_"+suffix)},[text])"
-            : $"{scope}.Where(row=>row.{name.Property}=={lookup})";
+        var labelQuery=CascadeTreeExcelRenderer.LabelQuery($"CascadeScope{suffix}(actor,false,false)",name,suffix);
         var parent=Literal(plan.Parent.Source.ColumnName);
         return $$"""
     /// <summary>以原 Excel 路径逐层查找，父上下文按完整文本键匹配。</summary>

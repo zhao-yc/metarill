@@ -117,11 +117,11 @@ internal static class DerivedCascadeNamesRenderer
     internal static string ExcelPath(PageModel page,ColumnModel source,CascadeTreeReadModel plan)
     {
         var suffix=page.Source.Id+"_"+source.Source.Id;
-        var lookup=plan.Name.Type=="string?"?"text":"key";
-        // 文本业务键作显示名时，Excel 遵循同一节点键的精确匹配。
-        var labelFilter = plan.TextKey && plan.Name == plan.Key
-            ? $"FixedReadFilter.ForTextTree({Literal(plan.Key.Source.ColumnName)},[text])"
-            : $"new({Literal(plan.Name.Source.ColumnName)},FixedReadComparison.Equal,{lookup})";
+        // 固定联接的文本结果也先按原文字节筛选，再限制候选数。
+        var nameColumn=Literal(plan.Name.Source.ColumnName);
+        var labelFilter=plan.Name.Type=="string?"
+            ? $"FixedReadFilter.ForTextTree({nameColumn},[text])"
+            : $"new({nameColumn},FixedReadComparison.Equal,key)";
         var rows=$"await DerivedCascadeRows{suffix}Async(actor,[{labelFilter},{ParentFilter(plan)}],[new(\"id\")],2,currentRead,ct)";
         var read=plan.Name.Type=="string?"?rows:"{"+MultiSelectExcelRenderer.ParseLabel(plan.Name,"text","key")+" return "+rows+";}";
         return $$"""

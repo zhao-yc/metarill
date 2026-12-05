@@ -10,6 +10,53 @@ namespace Metarill.Generation.Tests;
 [Collection(StandaloneProcessBudgetCollection.Name)]
 public sealed class DerivedSelfTreeTests
 {
+    /// <summary>用实际生成的解析服务验证联接显示名在取两条候选前按原文字节匹配。</summary>
+    [Fact]
+    public async Task Derived_tree_excel_applies_exact_text_filter_to_joined_name()
+    {
+        const string application = "Example.OrdinalDerivedTree";
+        var catalog = Catalog("ordinalderived", "string", "int64", automatic: true);
+        catalog.ConfigColumns.Single(column => column.Id == "25").Name = "树路径";
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-derived-tree-ordinal-label");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), application);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var runtime = new SharedExcelReadTransport(assembly, application, "OrdinalderivedSource");
+            var nodes = new List<(long Id, string Name, long? Parent)> { (1, "North", null), (2, "north", null),
+                (11, "Cafe", 1), (12, "cafe", 1), (21, "Cafe", 2) };
+            runtime.Transport.QueryRows = (sql, parameters) =>
+            {
+                Assert.Contains("JOIN `ordinalderived_company`", sql);
+                Assert.Contains("LIMIT @page_limit", sql);
+                Assert.Equal(2, Convert.ToInt32(parameters["page_limit"].Value));
+                var exact = sql.Contains(" IN (BINARY @filter_0_0)", StringComparison.Ordinal);
+                var label = Assert.IsType<string>(parameters[exact ? "filter_0_0" : "filter_0"].Value);
+                var parent = parameters.Contains("filter_1") ? Convert.ToInt64(parameters["filter_1"].Value) : (long?)null;
+                var comparison = exact ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+                var rows = new System.Data.DataTable();
+                rows.Columns.Add("id", typeof(long));
+                rows.Columns.Add("name", typeof(string));
+                rows.Columns.Add("parent_ordinalderived_tree_id", typeof(long));
+                foreach (var node in nodes.Where(node => node.Parent == parent && node.Name.Equals(label, comparison)).Take(2))
+                    rows.Rows.Add(node.Id, node.Name, (object?)node.Parent ?? DBNull.Value);
+                return rows;
+            };
+
+            Assert.Equal("11", (await runtime.Parse(Row("North/Cafe")))["treeId"].ToString());
+            Assert.Equal("12", (await runtime.Parse(Row("North/cafe")))["treeId"].ToString());
+            Assert.Equal("21", (await runtime.Parse(Row("north/Cafe")))["treeId"].ToString());
+            await Assert.ThrowsAsync<Metarill.Core.Contracts.PageImportException>(() => runtime.Parse(Row("north/CAFE")));
+            nodes.Add((13, "Cafe", 1));
+            await Assert.ThrowsAsync<Metarill.Core.Contracts.PageImportException>(() => runtime.Parse(Row("North/Cafe")));
+            Assert.All(runtime.Transport.Commands, command => Assert.Contains(" IN (BINARY @filter_0_0)", command));
+
+            static Dictionary<string, object?> Row(string path) => new() { ["树路径"] = path };
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>自树整数名称沿原路径与回填保存文本，查找按真实整数和父节点执行。</summary>
     [Theory]
     [InlineData(0, "physical", "int32")]

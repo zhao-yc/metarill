@@ -42,7 +42,7 @@ internal static class CascadeTreeExcelRenderer
         var projection=CascadeTreeReadRenderer.NodeProjection(read);
         var parentOutput=parent.Type=="string?"?"row."+parent.Property:"row."+parent.Property+"?.ToString(CultureInfo.InvariantCulture)";
         var label=MultiSelectExcelRenderer.LabelText(name,"row."+name.Property);
-        var lookup=name.Type=="string?"?"text":"key";
+        var query=LabelQuery($"CascadeScope{suffix}(actor,false,false)",name,suffix);
         var parse=name.Type=="string?"?"":MultiSelectExcelRenderer.ParseLabel(name,"text","key");
         return $$"""
     /// <summary>逐层唯一反查。导入时锁定名称和归属，导出时沿用只读快照。</summary>
@@ -54,7 +54,7 @@ internal static class CascadeTreeExcelRenderer
         var id=await Metarill.Core.Cascades.CascadeTreeExcelPath.ResolveAsync(cell.ToString(),{{Literal(read.Joiner)}},async(text,parentId,ct)=>
         {
             {{parse}}
-            var query=CascadeScope{{suffix}}(actor,false,false).Where(row=>row.{{name.Property}}=={{lookup}});
+            var query={{query}};
             var parentKey={{(parent.Type=="string?"?"parentId?.ToString(CultureInfo.InvariantCulture)":"parentId")}};
             query=parentId is null?query.Where(row=>row.{{parent.Property}}==null{{(parent.Type=="string?"?$"||row.{parent.Property}==\"\"":"")}}):query.Where(row=>row.{{parent.Property}}==parentKey);
             if(currentRead)query=query.ForUpdate();
@@ -66,6 +66,12 @@ internal static class CascadeTreeExcelRenderer
 
 """;
     }
+
+    /// <summary>文本先按原文字节匹配再限制候选数，已声明的数值和时间名称继续按原类型比较。</summary>
+    internal static string LabelQuery(string scope,ColumnModel name,string suffix)=>name.Type=="string?"
+        ? $"Metarill.Data.Queries.TextCascadeTreeSql.Match({scope},session,{Literal(name.Source.ColumnName)},{Literal("mt_tree_excel_name_"+suffix)},[text])"
+        : $"{scope}.Where(row=>row.{name.Property}==key)";
+
     /// <summary>名称单独导出时同样需要原所选ID和完整祖先证明，隐藏依赖不增添表头。</summary>
     internal static IReadOnlyList<CascadeTreeReadModel> ExportPlans(GenerationModel model,TableModel table,PageModel page,IReadOnlyList<ColumnModel> columns)=>CascadeTreeReadCompilation.ForService(model,table,page).Where(plan=>columns.Any(column=>column.Source.Id==plan.Source.Source.Id||table.Source.IsRongyu==0&&column.Source.Id==CascadeTreeViewRenderer.Name(table,plan.Source)?.Source.Id)).ToArray();
     /// <summary>复用批量祖先缓存，在同一导出快照生成原完整路径，坏关联不伪装为空值。</summary>

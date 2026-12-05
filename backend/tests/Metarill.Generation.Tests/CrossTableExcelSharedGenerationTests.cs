@@ -1858,6 +1858,7 @@ internal sealed class SharedExcelReadTransport:IDisposable
     internal Exception? FindFailure{get;set;}
     internal Action<string,int>? AfterRead{get;set;}
     internal Func<Type,string,IReadOnlyDictionary<string,object?>,Func<object,bool>?>? AdditionalFixedPredicate{get;set;}
+    internal bool CaseInsensitiveNameEquality{get;set;}
     internal int ExportLockCount{get;private set;}
     /// <summary>仅用实际生成Mapper与Service；额外目标list授权、ADO写入和网络访问均拒绝。</summary>
     internal SharedExcelReadTransport(Assembly assembly,string rootNamespace,string serviceName,bool sourceCondition=false,string pageId="201",RuntimeActor? actor=null,IRuntimeAuthorization? authorization=null,IRecordMutationGuard? guard=null,bool mysqlDialect=true)
@@ -1984,7 +1985,18 @@ internal sealed class SharedExcelReadTransport:IDisposable
             if(method.Name is "WithTransaction" or "As")return query;
             if(method.Name=="Where")
             {
-                if(args.OfType<LambdaExpression>().SingleOrDefault() is{} expression){var compiled=expression.Compile();predicates.Add(row=>(bool)compiled.DynamicInvoke(row)!);}
+                if(args.OfType<LambdaExpression>().SingleOrDefault() is{} expression)
+                {
+                    if(CaseInsensitiveNameEquality&&expression.Body is BinaryExpression
+                        {NodeType:ExpressionType.Equal,Left:MemberExpression {Member.Name:"Name"} name,Right:{Type:var labelType} value}&&labelType==typeof(string))
+                    {
+                        // 普通等值模拟 MySQL 的不区分大小写排序规则，固定字节谓词仍走 FixedWhere。
+                        var expected=Expression.Lambda<Func<string?>>(value).Compile()();
+                        var property=type.GetProperty(name.Member.Name)!;
+                        predicates.Add(row=>StringComparer.OrdinalIgnoreCase.Equals((string?)property.GetValue(row),expected));
+                    }
+                    else{var compiled=expression.Compile();predicates.Add(row=>(bool)compiled.DynamicInvoke(row)!);}
+                }
                 else
                 {
                     var sql=Assert.IsType<string>(args[0]);var parameters=args[1] is null
