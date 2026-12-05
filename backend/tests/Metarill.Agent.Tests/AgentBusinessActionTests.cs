@@ -280,13 +280,19 @@ namespace Metarill.Agent.Tests
             await executor.ExecuteAsync(request with{Entity=JsonSerializer.SerializeToElement(new{id="7",realName="拒绝"}),VisibleRuleJson="{\"conditions\":[{\"value\":\"拒绝\"}]}"},context);
             Assert.Equal(1,handler.Calls);Assert.Equal(1,fixture.Guard.Calls);Assert.Equal(1,fixture.Guard.Released);
         }
-        /// <summary>原附件和复选按真实数组判空，普通文本中的方括号保持文字。</summary>
+        /// <summary>原 Web 与 Agent 按钮按真实附件和复选数组判空或比较长度。</summary>
         [Theory]
-        [InlineData("galleryImages")]
-        [InlineData("selected_ids")]
-        public async Task Original_button_rules_use_persisted_array_values(string field)
+        [InlineData("galleryImages", false)]
+        [InlineData("selected_ids", false)]
+        [InlineData("galleryImages", true)]
+        [InlineData("selected_ids", true)]
+        public async Task Original_button_rules_use_persisted_array_values(string field, bool count)
         {
-            var rule=JsonSerializer.Serialize(new {conditions=new[]{new{field,@operator="isBlank"}}});
+            var conditionField = count ? field + ".length" : field;
+            var rule = JsonSerializer.Serialize(new
+            {
+                conditions = new[] { new { field = conditionField, @operator = count ? "eq" : "isBlank", value = 0 } }
+            });
             using var fixture=new Fixture(rule:rule);
             var context=fixture.Context("Preview");
             var handler=new WebHandler();
@@ -315,6 +321,18 @@ namespace Metarill.Agent.Tests
             plain.Reader.Row.RealName="[]";
             await Assert.ThrowsAsync<BusinessRuleException>(()=>plain.Catalog.ValidateActionInvocationAsync(
                 "action:fixture.preview",plain.Context("Preview"),body));
+        }
+
+        /// <summary>按钮目录仅允许原页发布的数组长度，数组元素和未发布附件仍拒绝。</summary>
+        [Theory]
+        [InlineData("", "galleryImages.0.name")]
+        [InlineData("", "realName.length")]
+        [InlineData("hidden-array", "galleryImages.length")]
+        public void Button_array_length_requires_published_array(string variant, string field)
+        {
+            using var fixture = new Fixture(variant: variant,
+                rule: JsonSerializer.Serialize(new { conditions = new[] { new { field, @operator = "isBlank" } } }));
+            Assert.Null(fixture.Resources.AgentCatalog.FindButton("31"));
         }
 
         /// <summary>服务端按原回显识别 null 附件，已经只读的记录不能调用可写按钮。</summary>
@@ -532,7 +550,8 @@ namespace Metarill.Agent.Tests
                     if(visible)Metadata.ConfigColumns.Add(new(){Id="44",ConfigTableId="11",ColumnName="status_show",YzProjectId="100"});
                 }
                 Metadata.ConfigPageColumns.Add(new(){Id="2142",ConfigPageId="21",ConfigColumnId="42",IsShow=1,YzProjectId="100"});
-                Metadata.ConfigPageColumns.Add(new(){Id="2140",ConfigPageId="21",ConfigColumnId="40",IsShow=1,YzProjectId="100"});
+                if (variant != "hidden-array")
+                    Metadata.ConfigPageColumns.Add(new(){Id="2140",ConfigPageId="21",ConfigColumnId="40",IsShow=1,YzProjectId="100"});
                 Metadata.ConfigPageColumns.Add(new(){Id="2141",ConfigPageId="21",ConfigColumnId="41",IsShow=1,YzProjectId="100"});
                 if (variant != "hidden-json")
                     Metadata.ConfigPageColumns.Add(new(){Id="17",ConfigPageId="21",ConfigColumnId="16",IsEdit=1,YzProjectId="100"});

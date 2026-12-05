@@ -34,6 +34,7 @@ public sealed record AgentPublishedPage(string ProjectId, string Id, string Name
         FrozenDictionary<string,GeneratedRuleAliasAttribute>.Empty;
     internal IReadOnlySet<string> UnpublishedRelationAliases { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlySet<string> ButtonJsonColumns { get; init; } = FrozenSet<string>.Empty;
+    internal IReadOnlySet<string> ButtonArrayColumns { get; init; } = FrozenSet<string>.Empty;
     internal IReadOnlyDictionary<string,bool> RecordCalendarFields { get; init; } = FrozenDictionary<string,bool>.Empty;
     internal IReadOnlyDictionary<string,bool> RecordTimeFields { get; init; } = FrozenDictionary<string,bool>.Empty;
 
@@ -120,6 +121,8 @@ public sealed class AgentHostCatalog
                 RecordMonthColumns = tableColumns.Where(column => column.ControlKind is "month" or "Month")
                     .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
                 RecordArrayColumns = arrayColumns,
+                ButtonArrayColumns = visibleColumns.Select(column => column.ColumnName).Where(arrayColumns.ContainsKey)
+                    .ToFrozenSet(StringComparer.Ordinal),
                 RecordConstantDisplays = constantDisplays,
                 RecordRelationAliases = pageAliases,
                 UnpublishedRelationAliases = unavailableAliases,
@@ -193,10 +196,14 @@ public sealed class AgentHostCatalog
             .Select(column => GeneratedRecordJsonName(column.ColumnName)+"Show")
             .Where(field => !names.ContainsKey(field) && !page.RecordConstantDisplays.ContainsKey(field)).ToHashSet(StringComparer.Ordinal);
         if(rule.Fields.Any(field=>unavailableDisplays.Contains(field)||page.UnpublishedRelationAliases.Contains(field.Split('.')[0])))return null;
-        // Web 和 Agent 使用同一发布绑定，只按实际页面开放的 JSON 列解释点路径。
+        // 记录按钮可读取本页已发布数组的长度，只解码确实声明为 JSON 对象的根。
         var jsonFields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in rule.Fields.Where(value => value.Contains('.')))
         {
+            if (!page.IsFunctionTable && ButtonVisibilityRule.ArrayLengthRoot(field) is { } arrayRoot &&
+                (page.RecordRelationAliases.GetValueOrDefault(arrayRoot)?.IsArray == true ||
+                 names.TryGetValue(arrayRoot, out var arrayColumn) && page.ButtonArrayColumns.Contains(arrayColumn)))
+                continue;
             var root = ButtonVisibilityRule.JsonPathRoot(field);
             if (root is null || !names.TryGetValue(root, out var physical) || !page.ButtonJsonColumns.Contains(physical))
                 return null;

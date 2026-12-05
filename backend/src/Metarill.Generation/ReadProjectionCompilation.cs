@@ -609,7 +609,8 @@ internal static class ReadProjectionCompilation
                     if (detail ? place is not ("Edit" or "EditAndGrid") : place != "EditAndGrid") continue;
                     var scheme = Text(button, "visibleScheme", "Normal");
                     if (scheme is not ("Normal" or "AlwaysVisible" or "VisibleWhenWritable")) continue;
-                    if (button.TryGetProperty("visibleRuleJson", out var rule)) Rule(rule, "按钮可见条件：" + Text(button, "id"), "");
+                    if (button.TryGetProperty("visibleRuleJson", out var rule))
+                        Rule(rule, "按钮可见条件：" + Text(button, "id"), "", allowArrayLength: table.Source.IsFunctionTable == 0);
                 }
                 catch (InvalidOperationException error) { Gap("", "按钮固定归属或显示配置无法编译：" + error.Message); }
             }
@@ -651,7 +652,9 @@ internal static class ReadProjectionCompilation
                                     continue;
                                 }
                                 var root = VisibilityJsonRoot(page, key);
-                                if (root is null) throw new InvalidOperationException("JSON点路径必须绑定本页可读的 JSON 对象：" + key);
+                                if (root is null) throw new InvalidOperationException(allowArrayLength
+                                    ? "规则点路径必须绑定本页可读的 JSON 对象或数组长度：" + key
+                                    : "JSON点路径必须绑定本页可读的 JSON 对象：" + key);
                                 Add(root, reason, false);
                                 continue;
                             }

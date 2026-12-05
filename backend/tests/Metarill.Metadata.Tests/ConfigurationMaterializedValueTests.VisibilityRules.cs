@@ -442,6 +442,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     /// <summary>原行按钮依赖已发布字段，普通配置及工作台都保护直接或隐式投影。</summary>
     [Theory]
     [InlineData("direct", "Edit")]
+    [InlineData("array-length", "EditAndGrid")]
     [InlineData("multiple", "EditAndGrid")]
     [InlineData("cross", "EditAndGrid")]
     [InlineData("single", "Edit")]
@@ -477,6 +478,12 @@ public sealed partial class ConfigurationMaterializedValueTests
             source["control_detail"] = """{"pageId":"32","tableId":"11","nameField":"name"}""";
         }
         var definition = f.Get("config_column", sourceId);
+        if (kind == "array-length")
+        {
+            definition["control_kind"] = "MultiImage";
+            definition["logical_type"] = "string";
+            ruleField += ".length";
+        }
         definition.TryAdd("control_kind", "Input");
         definition["is_virtual_column"] = 0;
         definition["is_join_column"] = 0;

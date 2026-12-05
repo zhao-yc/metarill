@@ -93,7 +93,8 @@ for (const fixture of [detail, list]) {
   fixture.yzp.isButtonVisible = real.isButtonVisible
 }
 const hasRemark = node => node.props.id === 'yzp-detail-field-remark' || node.children.some(hasRemark)
-if (['array-length', 'nested-array-length'].includes(process.argv[3])) {
+if (['array-length', 'nested-array-length', 'button-array-length'].includes(process.argv[3])) {
+  const button = process.argv[3] === 'button-array-length'
   const nested = process.argv[3] === 'nested-array-length'
   const field = nested ? 'reviewPayload' : 'attachmentItems'
   try {
@@ -114,6 +115,10 @@ if (['array-length', 'nested-array-length'].includes(process.argv[3])) {
       await detail.flush()
       assert.equal(hasRemark(detail.tree), visible, '附件数量和字段显隐同步')
       assert.deepEqual(detail.state.visibleDetailGroups.map(group => group.key), visible ? ['review'] : [])
+      if (button) {
+        assert.equal(detail.state.customerButtonShow900, visible, '详情按钮使用当前附件数量')
+        assert.equal(list.state.customerButtonShow900({ id: '7', [field]: value }), visible, '列表行按钮使用当前附件数量')
+      }
     }
   } finally {
     detail.app.unmount()

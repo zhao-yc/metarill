@@ -14,6 +14,20 @@ public sealed class OriginalVisibilityGenerationTests
     public Task Original_field_and_group_follow_the_current_array_length() =>
         Probe(ArrayLengthCatalog(), "array-length");
 
+    /// <summary>列表行与详情按钮读取同一个已发布的数组，并兼容旧字段名。</summary>
+    [Fact]
+    public Task Original_row_and_detail_buttons_follow_published_array_length()
+    {
+        var catalog = ArrayLengthCatalog();
+        var condition = """{"conditions":[{"field":"attachment_items.length","operator":"gte","value":2}]}""";
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "900", name = "复核附件", configPageId = catalog.ConfigPages.Single().Id, place = "EditAndGrid",
+            visibleScheme = "Normal", visibleRuleJson = condition, actionType = 1, saveOption = "NotSave"
+        }));
+        return Probe(catalog, "button-array-length");
+    }
+
     /// <summary>修改省略附件时读取旧记录，替换附件后统一按实际数量判断必填。</summary>
     [Fact]
     public async Task Array_length_controls_real_generated_required_writes()

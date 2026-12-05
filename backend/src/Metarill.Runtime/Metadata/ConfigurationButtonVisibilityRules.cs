@@ -28,8 +28,8 @@ internal static class ConfigurationButtonVisibilityRules
     internal static Definition? FindUse(IEnumerable<Definition> rules, ConditionField before, ConditionField? after = null)
     {
         if (before.Name == "id") return null;
-        return rules.FirstOrDefault(rule => rule.Fields.Any(path => before.Matches(path) && Supports(before, path) &&
-            (after is null || !after.Value.Matches(path) || !Supports(after.Value, path))));
+        return rules.FirstOrDefault(rule => rule.Fields.Any(path => before.Matches(path) && before.SupportsPath(path) &&
+            (after is null || !after.Value.Matches(path) || !after.Value.SupportsPath(path))));
     }
 
     internal static void RequireUnused(IEnumerable<Definition> rules, ConditionField field)
@@ -39,10 +39,6 @@ internal static class ConfigurationButtonVisibilityRules
 
     internal static BusinessRuleException InUse(Definition button, ConditionField field) =>
         new($"页面 {button.PageId} 的按钮 {button.Name} 的显示条件正在使用字段 {field.Name}，请先调整条件。");
-
-    /// <summary>原按钮可依赖发布的标量、数组值及 JSON 对象子路径。</summary>
-    private static bool Supports(ConditionField field, string path) =>
-        !path.Contains('.') || !ArrayFieldControl.UsesJsonArray(field.LogicalType, field.Control) && field.SupportsPath(path);
 
     private static Definition? ActiveRule(Dictionary<string, object?> row)
     {

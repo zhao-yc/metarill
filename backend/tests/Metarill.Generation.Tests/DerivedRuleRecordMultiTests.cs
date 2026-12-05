@@ -54,9 +54,16 @@ public sealed partial class DerivedRuleRecordGenerationTests
         {
             // 原中央入口的无父页面经本行已声明外键取得字典父级，避免离线传输替代 FreeSql 父页验证。
             page.WhereSql="yz_project_id=@current_yz_project_id";
+            page.YzProjectId = catalog.YzProjectId;
+            catalog.ConfigTables.Single(table => table.Id == page.ConfigTableId).YzProjectId = catalog.YzProjectId;
             catalog.ConfigPageColumns.Add(new(){Id="20126",ConfigPageId="201",ConfigColumnId="26",IsShow=1,IsEdit=1});
-            catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new{id="86000",configPageId=page.Id,
-                yzProjectId=catalog.YzProjectId,actionType=1,name="按当前记录执行",sql="/admin/custom/derived-rule/probe",visibleScheme="VisibleWhenWritable"}));
+            catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+            {
+                id = "86000", configPageId = page.Id, yzProjectId = catalog.YzProjectId, actionType = 1,
+                name = "按当前记录执行", sql = "/admin/custom/derived-rule/probe", place = "EditAndGrid",
+                visibleScheme = "VisibleWhenWritable",
+                visibleRuleJson = """{"conditions":[{"field":"targetNames.length","operator":"gte","value":2}]}"""
+            }));
         }
         var model=GenerationModel.Create(catalog,"Example.DerivedMultiRule");var table=model.Tables.Single(table=>table.Source.Id=="2");
         if(scenario!="plain")
@@ -73,6 +80,13 @@ public sealed partial class DerivedRuleRecordGenerationTests
             new CSharpGenerator().Generate(catalog,Path.Combine(directory,"generated"),model.Namespace);
             await File.WriteAllTextAsync(Path.Combine(directory,"Directory.Build.props"),"<Project><PropertyGroup><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup></Project>");
             var assembly=await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);var serviceType=assembly.GetType(model.Namespace+".Generated.Services."+table.Name+"Service",true)!;
+            if (button)
+            {
+                Assert.Contains(assembly.GetCustomAttributes<GeneratedRuleAliasAttribute>(), alias =>
+                    alias.PageId == page.Id && alias.Alias == "targetNames" && alias.Storage == "target_names" &&
+                    alias.IsArray && alias.Snapshot);
+                Assert.NotNull(Metarill.Runtime.Agent.AgentHostCatalog.ForApplication(catalog, assembly).FindButton("86000"));
+            }
             var plan=(NonRedundantReadPlan)serviceType.GetField("RuleRecordPlan201",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null)!;var transport=new Transport(plan.OutputTypes){ProjectId=catalog.YzProjectId};
             transport.OnRootRead=()=>transport.TargetNames=["稍后甲","稍后乙"];
             using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
