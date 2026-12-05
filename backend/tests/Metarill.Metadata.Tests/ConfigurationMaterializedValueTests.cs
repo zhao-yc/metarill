@@ -6647,6 +6647,73 @@ public sealed partial class ConfigurationMaterializedValueTests
         foreach(var(id,name,type)in new[]{(21L,"sort_no","int32"),(22L,"joined_name","string"),(23L,"id","int64"),(24L,"insert_time","datetime")})
         {var values=CreationValues("config_column",id);values["column_name"]=name;values["sort_no"]=null;values["logical_type"]=type;values["is_join_column"]=id==22?1:0;f.Add("config_column",values);}
     }
+    /// <summary>原复制表按目标所属表重绑固定父级归属字段，缺失或歧义时整笔回滚。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Copy_table_rebinds_the_fixed_source_parent_owner_and_requires_unique_destination(bool ambiguous)
+    {
+        using var f = new Fixture();
+        f.Add("yz_project", Row(("id", 2L), ("name", "目标项目")));
+        f.Add("yz_admin_type", Row(("id", 92L), ("yz_project_id", 2L), ("name", "目标后台")));
+        f.Add("config_menu", Row(("id", 101L), ("yz_project_id", 2L), ("kind", "DIRECTORY"),
+            ("name", "目标目录"), ("yz_admin_type_id", 92L)));
+        f.Add("config_table", Row(("id", 11L), ("yz_project_id", 1L), ("table_name", "source_parent"), ("name", "来源父表")));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "column_dictionary"), ("name", "来源字典")));
+        f.Add("config_table", Row(("id", 211L), ("yz_project_id", 2L), ("table_name", "source_parent"), ("name", "目标父表")));
+        f.Add("config_table", Row(("id", 212L), ("yz_project_id", 2L), ("table_name", "column_dictionary"), ("name", "目标字典")));
+        f.Add("config_page", Row(("id", 32L), ("yz_project_id", 1L), ("config_table_id", 12L), ("name", "选择字段"), ("type", 0)));
+        f.Add("config_page", Row(("id", 213L), ("yz_project_id", 2L), ("config_table_id", 212L), ("name", "选择字段"), ("type", 0)));
+        f.Add("config_column", OwnerColumn(61, 1, 11));
+        // 目标字典可有同名列，固定归属只能匹配目标项目中实际对应的来源父表。
+        f.Add("config_column", OwnerColumn(214, 2, 212));
+        const long targetOwner = 9007199254740993L;
+        if (ambiguous)
+        {
+            f.Add("config_column", OwnerColumn(targetOwner, 2, 211));
+            f.Add("config_column", OwnerColumn(targetOwner + 1, 2, 211));
+        }
+
+        const string where = "name='61'";
+        const string detail = """{"table":"column_dictionary","tableId":"12","pageId":"32","nameField":"name","whereSql":"name='61'","sourceParentOwnerColumnId":"61"}""";
+        var original = f.Get("config_column", 20);
+        original["column_name"] = "related_column_id";
+        original["logical_type"] = "int64";
+        original["column_type"] = "bigint";
+        original["control_kind"] = "List";
+        original["control_detail"] = detail;
+        original["link_config_table_id"] = 12L;
+        original["link_config_page_id"] = 32L;
+        var form = new ConfigurationCopyTableRequest("1", "10", "2", "101");
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Actions(f).CopyTableAsync(form));
+        Assert.Contains("source_parent.dictionary_id", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        if (ambiguous)
+            f.Get("config_column", targetOwner + 1)["delete_no"] = new DateTime(2026, 12, 5);
+        else
+            f.Add("config_column", OwnerColumn(targetOwner, 2, 211));
+        await Actions(f).CopyTableAsync(form);
+        var table = Assert.Single(f.Provider.Rows["config_table"], row =>
+            SqlRowStore.Id(row, "yz_project_id") == 2 && SqlRowStore.Text(row, "table_name") == "actual_table");
+        var copied = Assert.Single(f.Provider.Rows["config_column"], row =>
+            SqlRowStore.Id(row, "config_table_id") == SqlRowStore.Id(table));
+        Assert.Equal(92L, SqlRowStore.Id(table, "yz_admin_type_id"));
+        Assert.Equal(212L, SqlRowStore.Id(copied, "link_config_table_id"));
+        Assert.Equal(213L, SqlRowStore.Id(copied, "link_config_page_id"));
+        using var json = JsonDocument.Parse(SqlRowStore.Text(copied, "control_detail"));
+        Assert.Equal(targetOwner.ToString(CultureInfo.InvariantCulture), json.RootElement.GetProperty("sourceParentOwnerColumnId").GetString());
+        Assert.Equal("212", json.RootElement.GetProperty("tableId").GetString());
+        Assert.Equal("213", json.RootElement.GetProperty("pageId").GetString());
+        Assert.Equal(where, json.RootElement.GetProperty("whereSql").GetString());
+        Assert.Equal(detail, f.Get("config_column", 20)["control_detail"]);
+
+        static Dictionary<string, object?> OwnerColumn(long id, long project, long table) =>
+            Row(("id", id), ("yz_project_id", project), ("config_table_id", table), ("column_name", "dictionary_id"),
+                ("name", "父级字典"), ("logical_type", "int64"), ("column_type", "bigint"));
+    }
+
     private static ConfigurationActionsBusiness Actions(Fixture f)=>new(f.Store,f.Registry,new MetadataRepository(f.Store,f.Registry),f.Authorization,f.Ids,f.Observer);
     /// <summary>断言原字段覆盖值，不用渲染后真假转换掩盖原始null与0的区别。</summary>
     private static void AssertOriginalFieldDefaults(IReadOnlyDictionary<string,object?> field,bool show,bool join,bool sort)
