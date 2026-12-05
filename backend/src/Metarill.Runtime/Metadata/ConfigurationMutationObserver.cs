@@ -271,12 +271,14 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
     /// <summary>字段归一化后，所有引用入口共用当前事务中同一份实际字段。</summary>
     private async Task RequireConditionTypesAsync(long project, long tableId, TableMetadata table, string name, CancellationToken token)
     {
-        var columns = (await ConfigurationPageQueryRules.ReadColumnsAsync(store, project, tableId, table, token))
+        var declared = await ConfigurationPageQueryRules.ReadDeclaredColumnsAsync(store, project, tableId, token);
+        var columns = ConfigurationPageQueryRules.QueryableColumns(table, declared)
             .ToDictionary(column => column.ColumnName, StringComparer.Ordinal);
         if (!columns.ContainsKey(name)) return;
         if (table.IsFunctionTable == 0)
             await ConfigurationPageQueryRules.RequireValidAfterColumnShapeChangeAsync(store, project, tableId, columns, name, token);
-        await new ConfigurationRelationConditionChange(store, project, table, columns, name, token).RequireCompatibleAsync();
+        await new ConfigurationRelationConditionChange(store, project, table, columns, name, token,
+            declaredColumns: declared).RequireCompatibleAsync();
     }
 
     /// <summary>验证变更后的表级配置和同事务锁定的活动覆盖，保留每页原始明细。</summary>

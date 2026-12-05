@@ -1681,11 +1681,12 @@ public sealed partial class ConfigurationMaterializedValueTests
     }
 
     /// <summary>同项目目标、跨项目目标及软删目标分别保留独立记录，测试只使用本机内存事务。</summary>
-    private static void AddSelectionTargets(Fixture fixture)
+    private static void AddSelectionTargets(Fixture fixture, bool includeCrossProjectPage = true)
     {
         fixture.Add("config_table",Row(("id",11L),("yz_project_id",1L),("table_name","department")));
         fixture.Add("config_page",Row(("id",32L),("yz_project_id",1L),("config_table_id",11L),("type",1)));
-        fixture.Add("config_page",Row(("id",33L),("yz_project_id",2L),("config_table_id",11L)));
+        if (includeCrossProjectPage)
+            fixture.Add("config_page",Row(("id",33L),("yz_project_id",2L),("config_table_id",11L)));
         fixture.Add("config_page",Row(("id",34L),("yz_project_id",1L),("config_table_id",11L),("delete_no",DateTime.UtcNow)));
         fixture.Add("config_column",Row(("id",61L),("yz_project_id",1L),("config_table_id",11L),("column_name","id"),("logical_type","int64")));
         fixture.Add("config_column",Row(("id",62L),("yz_project_id",1L),("config_table_id",11L),("column_name","name"),("logical_type","string")));
@@ -1877,6 +1878,80 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
         Task Rename() => WriteRuleConfigurationFixtureAsync(f, "config_column", "6217714881724416", 63,
             RecordMutationOperation.Update, new() { ["column_name"] = "new_code" });
+    }
+
+    /// <summary>真实 Web 和 MCP 字段写入口保护现有辅助字段，清除配置后可正常更换用途。</summary>
+    [Theory]
+    [InlineData(false, false, "controlKind", "control_kind", "Password")]
+    [InlineData(false, true, "columnType", "column_type", "json")]
+    [InlineData(true, false, "columnType", "column_type", "json")]
+    [InlineData(true, true, "controlKind", "control_kind", "Password")]
+    public async Task List_option_detail_rejects_incompatible_changes_to_its_bound_field(bool mcp, bool global,
+        string property, string storageField, string invalidValue)
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f, includeCrossProjectPage: false);
+        if (global) f.Get("config_table", 11)["scope_kind"] = "global";
+        var source = f.Get("config_column", 20);
+        source["control_kind"] = "List";
+        source["control_detail"] = """{"tableId":"11","nameField":"name"}""";
+        source["link_config_table_id"] = 11L;
+        f.Get("config_page_column", 40)["control_detail"] = """{"optionDetailField":"department_code"}""";
+        AddField(63, 11);
+        AddField(66, 10);
+
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var fields = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var actor = f.Authorization.RequireAdministrator();
+        var configPage = f.Registry.Platform.ConfigPages.First(page => page.ConfigTableId == "6217714881724416").Id;
+
+        // 其它表的同名字段以及仍属合法标量的改动可以保存。
+        await Update(66, property, storageField, invalidValue);
+        await Update(63, "controlKind", "control_kind", "TextArea");
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Update(63, property, storageField, invalidValue));
+        Assert.Contains("下拉辅助展示字段 department_code", error.Message);
+        Assert.Contains("页面 30", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        await f.Session.InTransactionAsync(async () =>
+        {
+            var clear = Row(("control_detail", """{"optionDetailField":""}"""));
+            Assert.Equal(1, await f.Store.UpdateAsync("config_page_column", 40, clear));
+            await f.Observer.BeforeCommitAsync(f.Context("config_page_column", 40, clear));
+            return true;
+        });
+        await Update(63, property, storageField, invalidValue);
+        Assert.Equal(invalidValue, SqlRowStore.Text(f.Get("config_column", 63), storageField));
+
+        void AddField(long id, long table) => f.Add("config_column",
+            Row(("id", id), ("yz_project_id", 1L), ("config_table_id", table), ("column_name", "department_code"),
+                ("name", "部门编号"), ("column_type", "nvarchar"), ("logical_type", "string"), ("control_kind", "Text"),
+                ("is_virtual_column", 0), ("is_join_column", 0)));
+
+        Task Update(long id, string key, string field, string value)
+        {
+            if (mcp)
+                return fields.UpdateAsync(id.ToString(CultureInfo.InvariantCulture),
+                    JsonSerializer.SerializeToElement(new Dictionary<string, string> { [key] = value }), null, default);
+            return f.Session.InTransactionAsync(async () =>
+            {
+                var original = f.Get("config_column", id);
+                var current = new Dictionary<string, object?>(original) { [field] = value };
+                var patch = Row((field, value));
+                const RecordMutationOperation operation = RecordMutationOperation.Update;
+                var transaction = f.Session.CurrentTransaction!;
+                await guard.BeforeMutationAsync(new(configPage, "config_column", operation, actor, transaction));
+                await guard.BeforeWriteAsync(new(configPage, "config_column", operation, id, actor, original, current,
+                    patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", id, patch));
+                await f.Observer.BeforeCommitAsync(new(configPage, "config_column", id, actor.ProjectId, patch, false, transaction));
+                return true;
+            });
+        }
     }
 
     /// <summary>同表其他页的可见字段不能替代实际下拉目标页。</summary>

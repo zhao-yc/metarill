@@ -242,11 +242,16 @@ internal static class ConfigurationPageQueryRules
 
     /// <summary>沿同表元数据派生逻辑列，排除生成模型不可查询的虚拟及纯布局字段。</summary>
     internal static async Task<ColumnMetadata[]> ReadColumnsAsync(SqlRowStore store, long project, long tableId,
-        TableMetadata table, CancellationToken token)
+        TableMetadata table, CancellationToken token) =>
+        QueryableColumns(table, await ReadDeclaredColumnsAsync(store, project, tableId, token));
+
+    /// <summary>原物理字段与自动查询投影使用同一份当前读。</summary>
+    internal static async Task<ColumnMetadata[]> ReadDeclaredColumnsAsync(SqlRowStore store, long project, long tableId,
+        CancellationToken token)
     {
         var rows = await store.ReadForUpdateAsync("config_column", new Dictionary<string, object?>
             { ["config_table_id"] = tableId, ["yz_project_id"] = project }, token);
-        return QueryableColumns(table, rows.Select(MetadataRepository.DecodeRow<ColumnMetadata>));
+        return rows.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
     }
 
     /// <summary>页面与下拉条件复用生成模型可引用的表字段定义。</summary>

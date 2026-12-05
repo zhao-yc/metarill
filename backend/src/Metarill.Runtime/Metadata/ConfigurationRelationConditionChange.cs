@@ -11,11 +11,13 @@ internal sealed record DerivedConditionTargets(IReadOnlyCollection<string> Previ
 /// <summary>按当前事务中已经归一化的字段检查候选比较的两端，所有控件共用已读取的表和字段。</summary>
 internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, long project, TableMetadata table,
     IReadOnlyDictionary<string, ColumnMetadata> columns, string? name, CancellationToken token,
-    DerivedConditionTargets? derived = null)
+    DerivedConditionTargets? derived = null, IReadOnlyList<ColumnMetadata>? declaredColumns = null)
 {
     private readonly Dictionary<string, TableMetadata?> tables = new(StringComparer.Ordinal) { [table.Id] = table };
     private readonly Dictionary<string, IReadOnlyDictionary<string, ColumnMetadata>> fields = new(StringComparer.Ordinal)
         { [table.Id] = columns };
+    private readonly Lazy<MetadataStoragePlan>? storage = declaredColumns is null ? null :
+        new(() => MetadataStoragePolicy.Compile(table, declaredColumns));
 
     internal string TableId => table.Id;
 
@@ -44,6 +46,15 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
         var lost = ConfigurationSortRules.FindLostReference(order, derived.PreviousFields,
             columns.Values.Select(column => column.ColumnName), derived.ChangedFields, caseInsensitiveColumns: controlKind is "List" or "MultiCheckBoxDatabase");
         return lost is null ? null : $"{label}排序自动字段 {lost}，变更后不可读取或无法唯一确定";
+    }
+
+    /// <summary>辅助展示须继续使用字典物理单值，按保存配置时的同一规则核对改型结果。</summary>
+    internal string? FindUnavailableOptionDetail(string? field)
+    {
+        if (field is null || field != name || storage is null) return null;
+        return columns.TryGetValue(field, out var column) &&
+            ListOptionDetailDefinition.IsSelectable(table, column, storage.Value)
+            ? null : $"下拉辅助展示字段 {field}，改动后不再是可选的物理单值";
     }
 
     /// <summary>按同项目活动表读取实际候选或表单归属。</summary>
