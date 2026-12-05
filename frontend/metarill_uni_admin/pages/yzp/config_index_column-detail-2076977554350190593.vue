@@ -54,6 +54,7 @@ export default {
   props: ['is_props', 'props_id', 'props_parent_id', 'props_parent_page_sn', 'parentReadOnlyCondition'],
   data() {
     return {
+      routeReadOnly: false,
       id: '',
       parent_id: '',
       page_sn: '2076977554350190593',
@@ -78,7 +79,9 @@ export default {
 
   },
   computed: {
-    readOnlyCondition() {    if (this.page_is_function_table) {        if (!this.page_is_update || this.parentReadOnlyCondition) {            return true;        }        return false;    }    var pageAllowsWrite = this.id ? this.page_is_update : this.page_is_new;    if (!pageAllowsWrite || this.parentReadOnlyCondition) {        return true;    }    return false;},configIndexIdReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.configIndexId;},configColumnIdReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.configColumnId;},columnNameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.columnName;},sortNoReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sortNo;},sortDirectionReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sortDirection;},
+    readOnlyCondition() {
+      if (this.routeReadOnly) return true;
+      if (this.page_is_function_table) {        if (!this.page_is_update || this.parentReadOnlyCondition) {            return true;        }        return false;    }    var pageAllowsWrite = this.id ? this.page_is_update : this.page_is_new;    if (!pageAllowsWrite || this.parentReadOnlyCondition) {        return true;    }    return false;},configIndexIdReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.configIndexId;},configColumnIdReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.configColumnId;},columnNameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.columnName;},sortNoReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sortNo;},sortDirectionReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sortDirection;},
     hasVisibleCustomerButtons() {this.permissionVersion;return false;},
   },
   mounted: function () {
@@ -102,6 +105,7 @@ export default {
       this.id = this.page_is_function_table ? '' : e.id;
       this.parent_id = e.parent_id;
       this.parent_page_sn = e.parent_page_sn;
+      this.routeReadOnly = e.parentReadOnly === '1';
 
       //全局只读
       if (getApp().globalData.readOnly) {

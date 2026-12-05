@@ -239,7 +239,7 @@ if (id === '' && !this.page_is_new) {    return;}if (id !== '' && !this.page_is_
         return;
       }
       uni.navigateTo({
-        url: '/pages/yzp/config_page-detail-1868973685063311361?id=' + id + '&parent_id=' + this.parent_id + '&parent_page_sn=' + this.parent_page_sn + '&yzpMenuId=' + encodeURIComponent(this.yzpMenuId || ''),
+        url: '/pages/yzp/config_page-detail-1868973685063311361?id=' + id + '&parent_id=' + this.parent_id + '&parent_page_sn=' + this.parent_page_sn + '&yzpMenuId=' + encodeURIComponent(this.yzpMenuId || '') + (this.is_son_page && this.parentReadOnlyCondition ? '&parentReadOnly=1' : ''),
         events: {
           onChange: function (change) {
             that.handleDetailChange(change);

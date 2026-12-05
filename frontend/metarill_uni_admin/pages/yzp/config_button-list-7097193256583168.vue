@@ -186,7 +186,7 @@ if (id === '' && !this.page_is_new) {    return;}if (id !== '' && !this.page_is_
         return;
       }
       uni.navigateTo({
-        url: '/pages/yzp/config_button-detail-7097193256583168?id=' + id + '&parent_id=' + this.parent_id + '&parent_page_sn=' + this.parent_page_sn,
+        url: '/pages/yzp/config_button-detail-7097193256583168?id=' + id + '&parent_id=' + this.parent_id + '&parent_page_sn=' + this.parent_page_sn + (this.is_son_page && this.parentReadOnlyCondition ? '&parentReadOnly=1' : ''),
         events: {
           onChange: function (change) {
             that.handleDetailChange(change);

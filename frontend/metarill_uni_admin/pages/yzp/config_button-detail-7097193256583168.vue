@@ -102,6 +102,7 @@ export default {
   props: ['is_props', 'props_id', 'props_parent_id', 'props_parent_page_sn', 'parentReadOnlyCondition'],
   data() {
     return {
+      routeReadOnly: false,
       id: '',
       parent_id: '',
       page_sn: '7097193256583168',
@@ -130,7 +131,9 @@ export default {
   },
   computed: {
     configCustomPageIdReadOnly(){ return this.readOnlyCondition || this.entity_column_readonly.configCustomPageId; },
-    readOnlyCondition() {    if (this.page_is_function_table) {        if (!this.page_is_update || this.parentReadOnlyCondition) {            return true;        }        return false;    }    var pageAllowsWrite = this.id ? this.page_is_update : this.page_is_new;    if (!pageAllowsWrite || this.parentReadOnlyCondition) {        return true;    }    return false;},idReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.id;},nameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.name;},actionTypeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.actionType;},sqlReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sql;},insertTimeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.insertTime;},placeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.place;},visibleSchemeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.visibleScheme;},visibleRuleJsonReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.visibleRuleJson;},sortNoReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sortNo;},saveOptionReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.saveOption;},isNeedConfirmReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isNeedConfirm;},confirmMsgReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.confirmMsg;},typeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.type;},isBatchSelectButtonReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isBatchSelectButton;},isAutoCloseAfterActionReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isAutoCloseAfterAction;},
+    readOnlyCondition() {
+      if (this.routeReadOnly) return true;
+      if (this.page_is_function_table) {        if (!this.page_is_update || this.parentReadOnlyCondition) {            return true;        }        return false;    }    var pageAllowsWrite = this.id ? this.page_is_update : this.page_is_new;    if (!pageAllowsWrite || this.parentReadOnlyCondition) {        return true;    }    return false;},idReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.id;},nameReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.name;},actionTypeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.actionType;},sqlReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sql;},insertTimeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.insertTime;},placeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.place;},visibleSchemeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.visibleScheme;},visibleRuleJsonReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.visibleRuleJson;},sortNoReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.sortNo;},saveOptionReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.saveOption;},isNeedConfirmReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isNeedConfirm;},confirmMsgReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.confirmMsg;},typeReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.type;},isBatchSelectButtonReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isBatchSelectButton;},isAutoCloseAfterActionReadOnly(){    return this.readOnlyCondition || this.entity_column_readonly.isAutoCloseAfterAction;},
     hasVisibleCustomerButtons() {this.permissionVersion;return false;},
   },
   mounted: function () {
@@ -154,6 +157,7 @@ export default {
       this.id = this.page_is_function_table ? '' : e.id;
       this.parent_id = e.parent_id;
       this.parent_page_sn = e.parent_page_sn;
+      this.routeReadOnly = e.parentReadOnly === '1';
 
       //全局只读
       if (getApp().globalData.readOnly) {

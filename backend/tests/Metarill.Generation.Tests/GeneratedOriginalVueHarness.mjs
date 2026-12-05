@@ -36,11 +36,14 @@ export function mountGenerated(source,props={},route,{components={},runtimeDirec
  const yzp={decimalFormValue,readOnlyInteger,compareReadOnlyNumbers,readOnlyNumbers,readOnlyValues,request(options){const entry={options,aborted:false};requests.push(entry);return{abort(){entry.aborted=true}}},hasPagePermission:()=>permission,hasButtonPermission:()=>permission,isButtonVisible:()=>permission,refreshCurrentPermissions:ready=>ready(),isColumnVisible:()=>true,back(){},showDetailPageSuccessToast(){},relationArray(value){if(value==null||value==='')return[];return typeof value==='string'?JSON.parse(value):value},relationDisplayText(value){if(value==null)return'';try{return(typeof value==='string'?JSON.parse(value):value).map(v=>v==null?'':String(v)).join('，')}catch{return String(value)}},chooseImportFile(){},importSuccessAction(){},customButtonHandler(){}}
  const utils={isBlank:value=>value===null||value===undefined||value==='',getTodayDateAry:()=>['2026-10-20','2026-10-20'],openUrl:url=>navigations.push(url)}
  const exported=(name,symbol,globals={})=>new Function(...Object.keys(globals),readFileSync(path.join(runtime,name),'utf8').replace(/^import .*;?\s*$/gm,'').replace(/^export (?=(?:async )?function )/gm,'')+';return '+symbol)(...Object.values(globals))
- const detailRequests=exported('pageWritePayload.js','{ resetOriginalDetailRequests, captureOriginalDetailContext, validateOriginalDetail }')
+ const detailRequests=exported('pageWritePayload.js','{ resetOriginalDetailRequests, captureOriginalDetailContext, validateOriginalDetail, requestOriginalDetail, confirmOriginalDetailAction }')
  const detailIdentity=()=>JSON.stringify([storage.loginStateId,storage.sysParams])
  yzp.resetOriginalDetailRequests=detailRequests.resetOriginalDetailRequests
  yzp.captureOriginalDetailContext=page=>detailRequests.captureOriginalDetailContext(page,detailIdentity)
  yzp.validateOriginalDetail=(page,valid,failed)=>detailRequests.validateOriginalDetail(page,valid,failed,detailIdentity)
+ yzp.requestOriginalDetail=(page,options)=>detailRequests.requestOriginalDetail(page,options,{request:yzp.request,getIdentity:detailIdentity})
+ yzp.confirmOriginalDetailAction=(page,options)=>detailRequests.confirmOriginalDetailAction(page,options,
+  {request:yzp.request,getIdentity:detailIdentity,showModal:uni.showModal,hasPagePermission:yzp.hasPagePermission})
  const createListPageMixin=exported('listPageRuntime.js','createListPageMixin',{uni})
  const createOriginalListOptionsMixin=exported('originalListOptionsMixin.js','createOriginalListOptionsMixin',{uni,yzp})
  const createRemoteRelationOptions=exported('remoteRelationOptions.js','createRemoteRelationOptions')

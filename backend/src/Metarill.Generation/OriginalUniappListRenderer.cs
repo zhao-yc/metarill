@@ -86,6 +86,8 @@ internal static partial class OriginalUniappListRenderer
             ["//##init_lists##"] = filter.Requests,
             ["//##reset_columns##"] = filter.Reset,
             ["table_name"] = table.Source.TableName, ["page_sn"] = page.Source.Id, ["page_id"] = page.Source.Id,
+            // 父级只读提示随子详情的新页面导航传递，弹窗和行内详情仍通过原属性继承。
+            ["parent_read_only_query"] = child ? " + (this.is_son_page && this.parentReadOnlyCondition ? '&parentReadOnly=1' : '')" : "",
             ["toDetailNewGuard"] = child ? "if (id === '' && (this.readOnlyCondition || !this.page_is_new)) {" : "if (id === '' && (this.readOnlyCondition || !this.page_is_new || !yzp.hasPagePermission(this.page_sn, 'is_new'))) {",
             ["toDetailQueryGuard"] = child ? "if (id !== '' && !this.page_is_edit) {" : "if (id !== '' && (!this.page_is_edit || !yzp.hasPagePermission(this.page_sn, 'is_query'))) {"
         };

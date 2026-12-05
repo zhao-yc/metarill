@@ -87,6 +87,48 @@ const childList=(parent,extra={})=>mountGenerated(listSource,{parent_id:parent.s
  console.log('通过：移动端保持原新页路由、筛选快照和URL编码、换父后旧返回事件失效')
 }
 {
+ const parent=await createParent()
+ try{
+  parent.state.entity.locked=true
+  await parent.flush()
+  assert.equal(parent.state.readOnlyCondition,true)
+  for(const [desktop,openType] of [[true,1],[false,1],[false,2]]){
+   const child=childList(parent,{child_page_open_type:openType})
+   let detail,writable
+   try{
+    child.state.$deviceInfo.is_pc=desktop
+    finishPage(child)
+    child.state.toDetail('')
+    assert.equal(child.navigations.length,0)
+    child.state.toDetail(childId)
+    const params=new URL('https://example.test'+child.navigations.at(-1).url).searchParams
+    assert.equal(params.get('parentReadOnly'),'1','打开新页面须携带父页只读状态')
+    assert.equal(params.get('parent_id'),parentId)
+    detail=mountGenerated(detailSource,{},Object.fromEntries(params))
+    detail.respond(detail.requests.at(-1),{id:childId,name:'只读子项',customerId:parentId})
+    await detail.flush()
+    assert.equal(detail.state.readOnlyCondition,true)
+    const requestCount=detail.requests.length
+    detail.state.change('name','不应写入');detail.state.saveEntity();detail.state.deleteEntity()
+    await detail.flush()
+    assert.equal(detail.requests.length,requestCount)
+    assert.equal(detail.dialogs.length,0)
+    assert.equal(detail.state.entity.name,'只读子项')
+
+    child.setProps({parentReadOnlyCondition:false});await child.flush()
+    child.state.toDetail(childId)
+    const editableParams=new URL('https://example.test'+child.navigations.at(-1).url).searchParams
+    assert.equal(editableParams.has('parentReadOnly'),false)
+    writable=mountGenerated(detailSource,{},Object.fromEntries(editableParams))
+    writable.respond(writable.requests.at(-1),{id:childId,name:'可修改子项',customerId:parentId})
+    await writable.flush()
+    assert.equal(writable.state.readOnlyCondition,false)
+   }finally{writable?.app.unmount();detail?.app.unmount();child.app.unmount()}
+  }
+ }finally{parent.app.unmount()}
+ console.log('通过：桌面独立页与移动子详情继承父页只读，重新从可写父页进入可编辑')
+}
+{
  const detail=mountGenerated(detailSource,{is_props:true,props_id:childId,props_parent_id:parentId,props_parent_page_sn:'101',parentReadOnlyCondition:true})
  try{
   detail.respond(detail.requests.at(-1),{id:childId,name:'只读子项',remark:'<p>原文</p>'});await detail.flush();assert.equal(detail.state.readOnlyCondition,true)

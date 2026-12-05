@@ -170,7 +170,7 @@ if (id === '' && !this.page_is_new) {    return;}if (id !== '' && !this.page_is_
         return;
       }
       uni.navigateTo({
-        url: '/pages/yzp/yz_manager_devices_project-detail-6220608155484160?id=' + id + '&parent_id=' + this.parent_id + '&parent_page_sn=' + this.parent_page_sn,
+        url: '/pages/yzp/yz_manager_devices_project-detail-6220608155484160?id=' + id + '&parent_id=' + this.parent_id + '&parent_page_sn=' + this.parent_page_sn + (this.is_son_page && this.parentReadOnlyCondition ? '&parentReadOnly=1' : ''),
         events: {
           onChange: function (change) {
             that.handleDetailChange(change);

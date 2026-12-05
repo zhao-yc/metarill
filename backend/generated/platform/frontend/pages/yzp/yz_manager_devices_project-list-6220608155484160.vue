@@ -211,7 +211,7 @@ if (id === '' && (this.readOnlyCondition || !this.page_is_new)) {    return;}if 
         return;
       }
       uni.navigateTo({
-        url: '/pages/yzp/yz_manager_devices_project-detail-6220608155484160?id=' + encodeURIComponent(id) + '&parent_id=' + encodeURIComponent(this.parent_id || '') + '&parent_page_sn=' + encodeURIComponent(this.parent_page_sn || '') + '&yzpMenuId=' + encodeURIComponent(this.yzpMenuId || ''),
+        url: '/pages/yzp/yz_manager_devices_project-detail-6220608155484160?id=' + encodeURIComponent(id) + '&parent_id=' + encodeURIComponent(this.parent_id || '') + '&parent_page_sn=' + encodeURIComponent(this.parent_page_sn || '') + '&yzpMenuId=' + encodeURIComponent(this.yzpMenuId || '') + (this.is_son_page && this.parentReadOnlyCondition ? '&parentReadOnly=1' : ''),
         events: {
           onChange: function (change) {
             if (detailCurrent()) that.handleDetailChange(change);

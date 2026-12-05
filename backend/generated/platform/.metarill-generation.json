@@ -582,11 +582,11 @@
     },
     {
       "path": "frontend/pages/yzp/config_button-list-2123324900609867777.vue",
-      "sha256": "3080ff24c83318ad8c2f1ae83ed9bde391f43c8bc6adb4a209c566095018d52a"
+      "sha256": "5843e88b92728608e6decbb3cf2467070e5895639a31ec0b7e7fd947cc7df822"
     },
     {
       "path": "frontend/pages/yzp/config_button-list-7097193256583168.vue",
-      "sha256": "fbeb3aa654c7e816d2641668b59179b56bf4a0a40a8617ce2c6fc97332d99436"
+      "sha256": "a82e38efc4fffd8539fe38f8d8c42e86c5131177ce1bf24b6ad6f47b7f8d52e9"
     },
     {
       "path": "frontend/pages/yzp/config_child-detail-1679390851298631682.vue",
@@ -602,7 +602,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_column-list-6217715532627968.vue",
-      "sha256": "e31eb6c45edd23046fad174db6a198ff58daa8cd68ff466d153954ff16e710b5"
+      "sha256": "33a9b9576b461119b8f52342c00abc9556dff463a4139a573fffc55c076bb48d"
     },
     {
       "path": "frontend/pages/yzp/config_custom_page-detail-2062361618137833473.vue",
@@ -626,7 +626,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_index_column-list-2076977554350190593.vue",
-      "sha256": "2bc5c9cc735d07f8ce0b3e70d2fff214c69717d81864aed323e442afb5c61ad3"
+      "sha256": "3805fe5000e6cea3656a5b68b1e58ffbc73cd7ada817fb494320633fb4b7aeed"
     },
     {
       "path": "frontend/pages/yzp/config_menu-detail-2200000000000099000.vue",
@@ -654,7 +654,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_page-list-1868973685063311361.vue",
-      "sha256": "1ab72bc519e3df323984ce1364b5245dbb487206428cefac4c7047cd7d478657"
+      "sha256": "16a1e1b114d82dc2614e635ff5f1c9fb3f32b1f4422a908433a6b2a6ca2a1e8e"
     },
     {
       "path": "frontend/pages/yzp/config_page-list-1869016706289577986.vue",
@@ -670,7 +670,7 @@
     },
     {
       "path": "frontend/pages/yzp/config_page_column-list-6218036784398336.vue",
-      "sha256": "d3f54f1037053d15dca9c713ba8b7694031ff3bd0175f854463cd7a75651b060"
+      "sha256": "bb859b8afb228d6c7634c14edc35513fa25831f0133bc8dda805a895a50f39e3"
     },
     {
       "path": "frontend/pages/yzp/config_table-detail-6191083005411328.vue",
@@ -714,7 +714,7 @@
     },
     {
       "path": "frontend/pages/yzp/yz_manager_devices_project-list-6220608155484160.vue",
-      "sha256": "748159253c70f402cf1de5824887baaac2996ec9e3bee76a77bdd73957afa123"
+      "sha256": "7ac410948d5807dcba63c492de52c2ab7e8b55cc77925d2d84c3f8840c8bb1bf"
     },
     {
       "path": "frontend/pages/yzp/yz_project-detail-6186303424888832.vue",
