@@ -181,7 +181,7 @@ internal static class ConfigurationListRules
         ConfigurationRelationConditionChange change, CancellationToken token) =>
         RequireUnreferencedAsync(store, project, async (source, definition) =>
         {
-            var unavailable = change.FindUnavailableProjection(definition.NameField, definition.Order, "下拉", caseInsensitiveColumns: true);
+            var unavailable = change.FindUnavailableProjection(definition.NameField, definition.Order, "下拉", source.ControlKind);
             if (definition.Where.Length == 0 && definition.FixedWhere.Length == 0 && unavailable is null) return null;
             if (definition.TableId.Length > 0 && definition.TableId != change.TableId &&
                 !change.MayUseSource(source, definition.Where) && !change.MayUseSource(source, definition.FixedWhere)) return null;

@@ -480,7 +480,8 @@ internal static class ReadProjectionCompilation
                     field.ConfigPageId == page.Source.Id && field.ConfigColumnId == source.Source.Id);
                 var (definition, target, targetPage, name) = SelectionControlDefinition.ResolveTarget(model, source, settings);
                 if(table.Source.IsRongyu==0&&source.Source.ControlKind=="SelectPage"&&
-                    definition.NameField!=SelectionControlDefinition.Resolve(source,null).NameField)
+                    !definition.NameField.Equals(SelectionControlDefinition.Resolve(source,null).NameField,
+                        SelectionControlDetail.DisplayComparison(source.Source.ControlKind)))
                 {
                     var selection=NonRedundantSelectionCompilation.Resolve(model,table,page,source);
                     var relation=RelationCompilation.ForPage(model,page,scopeSourceId:source.Source.Id).Single();

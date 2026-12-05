@@ -18,7 +18,7 @@ internal static class NonRedundantSelectionCompilation
     internal static ColumnModel[] ScalarReceiptFields(GenerationModel model,TableModel target,PageModel targetPage)
     {
         if(targetPage.Source.Extra.GetValueOrDefault("type").ToString()!="1")return [];
-        var labels=targetPage.Readable.Where(RequiresScalarReceipt).ToDictionary(column=>column.Source.ColumnName);
+        var labels=targetPage.Readable.Where(RequiresScalarReceipt).ToDictionary(column=>column.Source.ColumnName,StringComparer.OrdinalIgnoreCase);
         if(labels.Count==0)return [];
         var fields=new HashSet<ColumnModel>();
         foreach(var owner in model.Tables.Where(table=>table.Source.IsRongyu is 0 or 1&&
@@ -53,14 +53,14 @@ internal static class NonRedundantSelectionCompilation
             NonRedundantReads.PublishedProjectTreeIntermediate(model.Catalog,table.Source,page.Source,source.Source,target.Source)?.Id!=targetPage.Source.Id)
             throw new InvalidOperationException("冗余单选需要已证明的原单值名称范围。");
         if(!targetPage.Source.Extra.TryGetValue("type",out var type)||type.ToString()!="1")throw new InvalidOperationException("非冗余SelectPage目标必须是原type=1单选页。");
-        var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==definition.NameField);
+        var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(definition.NameField,StringComparison.OrdinalIgnoreCase));
         if (name is null || name.IsJsonArray || !targetPage.Readable.Any(column => column.Source.Id == name.Source.Id) ||
             ManagerCredentialCompilation.IsCredential(target, name))
             throw new InvalidOperationException("非冗余单选目标名称必须是已开放的非凭据标量。");
         var idLabel=name.IsId&&name.Type=="long"&&NonRedundantReadCompilation.Physical(model,target,name)&&
             (!table.IsGlobal||target.IsGlobal&&(table.Source.IsRongyu==0||globalCached));
         // 主键展示沿来源外键协议；即使覆盖表级名称也无需新的辅助名称列。
-        var displayOverride=idLabel||definition.NameField==baseline.NameField?null:
+        var displayOverride=idLabel||name.Source.ColumnName.Equals(baseline.NameField,StringComparison.OrdinalIgnoreCase)?null:
             PageDisplayOverride(model,table,page,source,field,target,name,baseline)??
             throw new InvalidOperationException("单选页级名称须是同一目标已开放且可证明的标量，沿用原辅助属性。");
         var typedName = DerivedRelationNamesCompilation.IsTypedName(model, table, target, name);
@@ -86,7 +86,7 @@ internal static class NonRedundantSelectionCompilation
             // 原弹窗直接使用目标页，只有名称导入叠加来源控件的额外筛选。
             importCondition=RelationConditionsCompilation.SelectionImport(model,table,page,query,definition.WhereSql);
         }
-        var selection=new NonRedundantSelectionModel(target,targetPage,name,definition,importCondition,displayOverride);
+        var selection=new NonRedundantSelectionModel(target,targetPage,name,definition with{ NameField=name.Source.ColumnName },importCondition,displayOverride);
         var display=SelectionDisplayFieldCompilation.AutomaticSingle(table,source,name)??SelectionDisplayFieldCompilation.Resolve(table,source);
         if (!idLabel && displayOverride is null && (typedName || display.Source.Id != source.Source.Id) &&
             !IsDisplay(source,display,name) && !UsesOrdinaryStoredName(model,table,source,display,target,name))
@@ -200,9 +200,9 @@ internal static class NonRedundantSelectionCompilation
         }
         var baseline = SelectionControlDefinition.Resolve(source, null);
         var effective = SelectionControlDefinition.Resolve(source, settings);
-        if (effective.NameField == baseline.NameField ||
+        if (effective.NameField.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase) ||
             ForeignValidationRenderer.Target(model, source) is not { } target ||
-            target.Columns.SingleOrDefault(column => column.Source.ColumnName == effective.NameField) is not { } name)
+            target.Columns.SingleOrDefault(column => column.Source.ColumnName.Equals(effective.NameField, StringComparison.OrdinalIgnoreCase)) is not { } name)
             return null;
         return StoredPageNameOverride(model, table, page, source, settings, target, name, baseline);
     }

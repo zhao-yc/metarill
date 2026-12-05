@@ -155,7 +155,7 @@ internal static class ConfigurationReferenceRules
                     var referenced = PageTable(effective.PageId);
                     if (referenced is not { IsFunctionTable: 0 } || !baseline.MatchesTarget(source, effective, referenced) ||
                         baseline.PageId.Length > 0 && PageTable(baseline.PageId)?.Id != referenced.Id) return;
-                    Add(source, field, referenced, "nameField", effective.NameField);
+                    Add(source, field, referenced, "nameField", effective.NameField, caseInsensitiveColumn: source.ControlKind == "SelectPage");
                     Add(source, field, referenced, "idField", "id");
                     if (int.TryParse(Extra(pages[effective.PageId], "type"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pageType) &&
                         pageType == SelectionControlDetail.TargetPageType(source.ControlKind))

@@ -137,7 +137,7 @@ internal static class ConfigurationCheckboxRules
         ConfigurationRelationConditionChange change, CancellationToken token) =>
         RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
         {
-            var unavailable = change.FindUnavailableProjection(effective.NameField, effective.OrderBy, "数据库复选");
+            var unavailable = change.FindUnavailableProjection(effective.NameField, effective.OrderBy, "数据库复选", source.ControlKind);
             if (string.IsNullOrWhiteSpace(effective.WhereSql) && unavailable is null) return null;
             var current = TargetReferences(effective, source);
             if (current.TableIds.Length > 0 && !current.TableIds.Contains(change.TableId, StringComparer.Ordinal) &&

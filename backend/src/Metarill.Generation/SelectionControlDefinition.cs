@@ -39,7 +39,8 @@ internal sealed record SelectionControlDefinition(string PageId,string NameField
         if (targetPage.Source.Extra.GetValueOrDefault("type").ToString() != mode.ToString(CultureInfo.InvariantCulture))
             throw new InvalidOperationException(mode == 1 ? "单选控件的目标页面必须是单选页。" : "多选控件的目标页面必须是多选页。");
         var name = targetPage.Readable.SingleOrDefault(column =>
-            column.Source.ColumnName == effective.NameField || column.JsonName == effective.NameField)
+            column.Source.ColumnName.Equals(effective.NameField, SelectionControlDetail.DisplayComparison(source.ControlKind)) ||
+            column.JsonName == effective.NameField)
             ?? throw new InvalidOperationException("选择页目标页面未开放读取显示字段：" + effective.NameField);
         return (FromDetail(effective), target, targetPage, name);
     }

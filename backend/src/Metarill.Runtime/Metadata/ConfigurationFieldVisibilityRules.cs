@@ -139,7 +139,7 @@ internal static class ConfigurationFieldVisibilityRules
                 var target = await ConfigurationSelectionRules.ValidateAsync(store, project, source, null, token);
                 (label, _) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
                     MetadataWorkbenchRules.ParseId(target.Id), SelectionControlDetail.DeclaredNameField(source.ControlDetail),
-                    "选择页", token);
+                    "选择页", token, SelectionControlDetail.DisplayComparison(source.ControlKind));
             }
             return label is not null && !ExactDataManageValues.IsSensitiveField(label.ColumnName) &&
                 !ArrayFieldControl.UsesJsonArray(label.LogicalType, label.ControlKind) &&

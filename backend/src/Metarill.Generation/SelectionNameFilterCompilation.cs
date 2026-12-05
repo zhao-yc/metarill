@@ -48,7 +48,8 @@ internal static class SelectionNameFilterCompilation
                 }
                 var settings=model.Catalog.ConfigPageColumns.Single(field=>field.ConfigPageId==page.Source.Id&&field.ConfigColumnId==source.Source.Id);
                 var definition=SelectionControlDefinition.Resolve(source,settings);var baseline=SelectionControlDefinition.Resolve(source,null);
-                var changedName=definition.NameField!=baseline.NameField;
+                var comparison=SelectionControlDetail.DisplayComparison(source.Source.ControlKind);
+                var changedName=!definition.NameField.Equals(baseline.NameField,comparison);
                 var multiple=source.Source.ControlKind=="MultiSelectPage";
                 var filterOnly=!page.Readable.Any(column=>column.Source.Id==source.Source.Id);
                 if(multiple)
@@ -64,7 +65,7 @@ internal static class SelectionNameFilterCompilation
                 var targetPage=target?.Pages.Single(candidatePage=>candidatePage.Source.Id==definition.PageId);
                 if(target is null||targetPage is null||!string.IsNullOrWhiteSpace(source.Source.LinkConfigTableId)&&source.Source.LinkConfigTableId!=target.Source.Id){Gap("目标页不存在或不属于声明目标表。");continue;}
                 if(!target.IsGlobal&&!target.Columns.Any(column=>column.Source.ColumnName=="yz_project_id")){Gap("目标没有明确项目归属或全局声明。");continue;}
-                var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName==definition.NameField);
+                var name=target.Columns.SingleOrDefault(column=>column.Source.ColumnName.Equals(definition.NameField,comparison));
                 if(name is null||name.Type!="string?"&&
                     !(source.Source.ControlKind=="SelectPage"&&DerivedRelationNamesCompilation.IsTypedName(model,table,target,name))&&
                     !MultiSelectCompilation.SupportsTypedLabel(model,table,source,target,name)||

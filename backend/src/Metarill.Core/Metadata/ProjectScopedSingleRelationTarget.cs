@@ -350,8 +350,9 @@ public static class ProjectScopedSingleRelationTarget
     {
         if(targetPage.Extra.GetValueOrDefault("type").ToString()!="1"||foreign.LogicalType!="int64")
             return false;
-        var original=columns.SingleOrDefault(column=>column.ColumnName==originalName);
-        var alternate=columns.SingleOrDefault(column=>column.ColumnName==alternateName);
+        var comparison=SelectionControlDetail.DisplayComparison(foreign.ControlKind);
+        var original=columns.SingleOrDefault(column=>column.ColumnName.Equals(originalName,comparison));
+        var alternate=columns.SingleOrDefault(column=>column.ColumnName.Equals(alternateName,comparison));
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         if(original is null||alternate is null||
                 !(original.LogicalType=="string"?PublishedText(original):allowTypedOriginal&&PublishedScalar(original))||
@@ -362,7 +363,7 @@ public static class ProjectScopedSingleRelationTarget
         var baseline=SelectionControlDetail.Resolve(foreign.ControlDetail,null,Text(foreign,"linkConfigPageId"));
         var effective=SelectionControlDetail.Resolve(foreign.ControlDetail,overlay?.RootElement.GetRawText(),Text(foreign,"linkConfigPageId"));
         return effective.PageId==targetPage.Id&&(!samePage||baseline.PageId==effective.PageId)&&
-            effective.NameField==alternateName&&baseline.MatchesTarget(foreign,effective,target);
+            effective.NameField.Equals(alternate.ColumnName,comparison)&&baseline.MatchesTarget(foreign,effective,target);
 
         // 非冗余字典的联接文本由实际页和回填编译器分别验证路径。这里只保留原列和简称的用途边界。
         bool PublishedText(ColumnMetadata column)=>GlobalPhysicalRelationValue.IsScalar(storage,target,column)||
@@ -462,7 +463,7 @@ public static class ProjectScopedSingleRelationTarget
         using var definition=Definition(foreign);
         var original=NameField(definition.RootElement);
         var columns=catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id).ToArray();
-        return original!=display.ColumnName&&PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,
+        return !original.Equals(display.ColumnName,StringComparison.OrdinalIgnoreCase)&&PublishedSelectionOverride(catalog,sourcePage,foreign,target,page,
             columns,original,display.ColumnName,samePage:false,allowScalar:allowScalar,allowTypedOriginal:true);
     }
 

@@ -112,11 +112,12 @@ internal static class GlobalCachedSourceCompilation
 
             // 单选的附加条件只用于来源页 Excel，编译时仍逐页证明字段、值及父范围。
             var displaysId=binding.Target.IsGlobal&&binding.ScopedSingle&&foreign.Type=="long?"&&effective.NameField=="id";
-            var displaysAlternate=binding.Target.IsGlobal&&binding.ScopedSingle&&effective.NameField!=baseline.NameField&&
+            var sameName=effective.NameField.Equals(baseline.NameField,StringComparison.OrdinalIgnoreCase);
+            var displaysAlternate=binding.Target.IsGlobal&&binding.ScopedSingle&&!sameName&&
                 effective.NameField!="id"&&GlobalSingleRelationTarget.RequireCachedForPage(model.Catalog,binding.Source.Source,
                     foreign.Source,binding.Target.Source,binding.Source.Pages.Single(page=>page.Source.Id==field.ConfigPageId).Source)
-                .Name.ColumnName==effective.NameField;
-            var display=displaysId||displaysAlternate?baseline.NameField:effective.NameField;
+                .Name.ColumnName.Equals(effective.NameField,StringComparison.OrdinalIgnoreCase);
+            var display=sameName||displaysId||displaysAlternate?baseline.NameField:effective.NameField;
             if(baseline==(effective with{ButtonText=baseline.ButtonText,WhereSql=baseline.WhereSql,NameField=display})&&
                 Matches("tableId",binding.Target.Source.Id)&&Matches("table",binding.Target.Source.TableName))return;
         }

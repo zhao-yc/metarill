@@ -32,18 +32,17 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
         name is not null && source.ConfigTableId == TableId && definition.Contains(RelationConditionForm.Prefix, StringComparison.Ordinal);
 
     /// <summary>先定位可能失效的显示或排序字段，再按控件解析后的实际目标验证引用。</summary>
-    internal string? FindUnavailableProjection(string nameField, string order, string label, bool caseInsensitiveColumns = false)
+    internal string? FindUnavailableProjection(string nameField, string order, string label, string controlKind)
     {
         if (derived is null) return null;
-        var comparison = caseInsensitiveColumns ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (caseInsensitiveColumns)
-            nameField = SelectionControlDetail.BindDisplayField("List", nameField, columns.Keys);
+        var comparison = SelectionControlDetail.DisplayComparison(controlKind);
+        nameField = SelectionControlDetail.BindDisplayField(controlKind, nameField, columns.Keys);
         if (derived.ChangedFields.Any(field => field.Equals(nameField, comparison)) &&
             (!columns.TryGetValue(nameField, out var column) || !column.ColumnName.Equals(nameField, comparison) ||
                 ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind)))
             return $"{label}显示自动字段 {nameField}，变更后没有可读的标量";
         var lost = ConfigurationSortRules.FindLostReference(order, derived.PreviousFields,
-            columns.Values.Select(column => column.ColumnName), derived.ChangedFields, caseInsensitiveColumns);
+            columns.Values.Select(column => column.ColumnName), derived.ChangedFields, caseInsensitiveColumns: controlKind == "List");
         return lost is null ? null : $"{label}排序自动字段 {lost}，变更后不可读取或无法唯一确定";
     }
 

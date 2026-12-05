@@ -1176,6 +1176,20 @@ public sealed class SelectionNameFilterCompilationTests
         AssertListNameOverlayAsync(storage, alternateType, true, nameType, catalog =>
             ConfigureSelectionOverlayPages(catalog, false, globalTarget, targetStorage));
 
+    /// <summary>原单选显示列的大写声明使用实际发布的全称和简称。</summary>
+    [Theory]
+    [InlineData("joined", false, 0)]
+    [InlineData("stored-cache", true, 1)]
+    public Task Selection_page_overlay_binds_legacy_column_case(string storage, bool globalTarget, int targetStorage) =>
+        AssertListNameOverlayAsync(storage, "string", true, "int64", catalog =>
+        {
+            ConfigureSelectionOverlayPages(catalog, false, globalTarget, targetStorage);
+            var source = catalog.ConfigColumns.Single(field => field.Id == "21");
+            source.ControlDetail = """{"tableId":"2","pageId":"201","nameField":"NAME"}""";
+            var mapping = catalog.ConfigPageColumns.Single(field => field.Id == "10221");
+            mapping.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"SHORT_NAME"}""");
+        });
+
     /// <summary>冗余单选用本页简称回执，已存标量名称仍是列表和维护的真实值。</summary>
     [Theory]
     [InlineData("int64", "string", false, false, 0)]

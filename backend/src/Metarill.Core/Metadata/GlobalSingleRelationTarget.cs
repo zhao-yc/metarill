@@ -253,9 +253,9 @@ public static class GlobalSingleRelationTarget
             resolving??new HashSet<string>(StringComparer.Ordinal),page,out _)?display:null;
     }
 
-    /// <summary>原下拉绑定实际物理或派生字段，继续由调用入口证明该名称已公开。</summary>
+    /// <summary>原单值控件绑定实际字段，继续由调用入口证明该名称已公开。</summary>
     private static string BindName(TableMetadata table,ColumnMetadata[] columns,string kind,string name)=>
-        kind=="List"&&name.Length>0
+        SelectionControlDetail.DisplayComparison(kind)==StringComparison.OrdinalIgnoreCase&&name.Length>0
             ?SelectionControlDetail.BindDisplayField(kind,name,RelationStorageColumns.Expand(table,columns).Select(column=>column.ColumnName))
             :name;
 

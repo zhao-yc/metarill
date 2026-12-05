@@ -1126,7 +1126,9 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("SelectPage", 1, "hidden")]
     [InlineData("MultiSelectPage", 2, "deleted")]
     [InlineData("MultiSelectPage", 2, "virtual")]
-    public async Task Selection_configuration_requires_readable_target_labels(string kind, int pageType, string shape)
+    [InlineData("SelectPage", 1, "hidden", true)]
+    public async Task Selection_configuration_requires_readable_target_labels(string kind, int pageType, string shape,
+        bool legacyDisplayCase = false)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
@@ -1149,7 +1151,8 @@ public sealed partial class ConfigurationMaterializedValueTests
             projection["is_show"] = 1;
             if (shape == "deleted") projection["delete_no"] = DateTime.UtcNow;
         }
-        const string detail = """{"pageId":"32","nameField":"short_name"}""";
+        var requested = legacyDisplayCase ? "SHORT_NAME" : "short_name";
+        var detail = JsonSerializer.Serialize(new { pageId = "32", nameField = requested });
         var patch = new Dictionary<string, object?> { ["control_detail"] = detail };
         Task<bool> Save(string table, long id) => f.Session.InTransactionAsync(async () =>
         {
@@ -1172,7 +1175,7 @@ public sealed partial class ConfigurationMaterializedValueTests
             content = JsonSerializer.Serialize(new[] { new
             {
                 name = "部门", columnName = multi ? "selected_ids" : "selected_id", columnType = multi ? "nvarchar" : "bigint",
-                columnLength = multi ? "500" : "", controlKind = kind, controlDetail = new { pageId = "32", nameField = "short_name" }
+                columnLength = multi ? "500" : "", controlKind = kind, controlDetail = new { pageId = "32", nameField = requested }
             } })
         });
         var invalid = await workbench.PreviewBatchColumnsAsync(request);
@@ -1485,15 +1488,20 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("List", 0, false, false)]
     [InlineData("List", 0, true, false)]
     [InlineData("List", 0, false, true)]
-    public async Task Selection_display_projection_cannot_be_removed_while_referenced(string kind, int mode, bool overlay, bool linkedPage)
+    [InlineData("SelectPage", 1, false, false, true)]
+    [InlineData("SelectPage", 1, true, false, true)]
+    public async Task Selection_display_projection_cannot_be_removed_while_referenced(string kind, int mode, bool overlay, bool linkedPage,
+        bool legacyDisplayCase = false)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
         f.Get("config_page", 32)["type"] = mode;
         var column = f.Get("config_column", 20);
         column["control_kind"] = kind;
-        column["control_detail"] = overlay ? """{"pageId":"32","nameField":"id"}""" : """{"pageId":"32"}""";
-        if (overlay) f.Get("config_page_column", 40)["control_detail"] = """{"nameField":"name"}""";
+        var nameField = legacyDisplayCase ? "NAME" : "name";
+        column["control_detail"] = overlay ? """{"pageId":"32","nameField":"id"}"""
+            : JsonSerializer.Serialize(new { pageId = "32", nameField });
+        if (overlay) f.Get("config_page_column", 40)["control_detail"] = JsonSerializer.Serialize(new { nameField });
         if (linkedPage)
         {
             column["control_detail"] = """{"tableId":"11"}""";

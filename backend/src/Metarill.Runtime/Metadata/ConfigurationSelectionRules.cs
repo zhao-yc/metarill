@@ -29,7 +29,9 @@ internal static class ConfigurationSelectionRules
         IReadOnlySet<string> names, CancellationToken token) => type is 1 or 2
         ? RequireUnreferencedPagesAsync(store, project, [pageId], [type == 1 ? "SelectPage" : "MultiSelectPage"],
             deleting: false, deletedTable: null, displayName: null, token,
-            queryReference: definition => names.Contains(definition.NameField) ? $"该选择页的显示字段 {definition.NameField}" : null)
+            queryReference: definition => (type == 1
+                ? names.Contains(definition.NameField, StringComparer.OrdinalIgnoreCase)
+                : names.Contains(definition.NameField)) ? $"该选择页的显示字段 {definition.NameField}" : null)
         : Task.CompletedTask;
 
     /// <summary>合并实际提交标志，普通保存和字段工作台共用目标页可读判定。</summary>
@@ -129,7 +131,7 @@ internal static class ConfigurationSelectionRules
                 effective = JavaWhitespace.IsBlank(overlay) ? baseline : SelectionControlDetail.Resolve(source.ControlDetail, overlay, linked);
             }
             catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
-            var unavailable = change.FindUnavailableProjection(effective.NameField, effective.OrderBy, "该选择页的");
+            var unavailable = change.FindUnavailableProjection(effective.NameField, effective.OrderBy, "该选择页的", source.ControlKind);
             if (effective.WhereSql.Length == 0 && unavailable is null) return null;
             if (!targetPages.TryGetValue(effective.PageId, out var page))
             {
@@ -173,8 +175,9 @@ internal static class ConfigurationSelectionRules
         {
             if (SelectionDefinition(column, overlay) is not { } definition || !targets.Contains(definition.PageId)) return null;
             if (displayName is null) return queryReference is null ? "该选择页" : queryReference(definition);
+            var comparison = SelectionControlDetail.DisplayComparison(SqlRowStore.Text(column, "control_kind"));
             if (displayPages?.Contains(definition.PageId) != false &&
-                (definition.NameField == displayName || definition.NameField == MetadataNames.Camel(displayName)))
+                (definition.NameField.Equals(displayName, comparison) || definition.NameField == MetadataNames.Camel(displayName)))
                 return $"该选择页的显示字段 {displayName}";
             return queryReference?.Invoke(definition);
         }
@@ -263,7 +266,8 @@ internal static class ConfigurationSelectionRules
 
         if (target.IsFunctionTable == 1)
             throw new BusinessRuleException("功能表没有可选择的记录。");
-        var (display, columns) = await ReadDisplayFieldAsync(store, project, target, tableId, detail.NameField, "选择页", token);
+        var (display, columns) = await ReadDisplayFieldAsync(store, project, target, tableId, detail.NameField, "选择页", token,
+            SelectionControlDetail.DisplayComparison(source.ControlKind));
         await RequireProjectedDisplayFieldAsync(store, project, target, pageId, display, columns, token);
         if (detail.WhereSql.Length > 0 || detail.OrderBy.Length > 0)
         {

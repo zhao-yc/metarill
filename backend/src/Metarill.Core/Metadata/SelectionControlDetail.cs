@@ -20,13 +20,13 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
     public static string NormalizeNameField(string name) =>
         JavaWhitespace.TrimToEmpty(name).Equals("id", StringComparison.OrdinalIgnoreCase) ? "id" : name;
 
-    /// <summary>原下拉以物理名称绑定列，沿用 Java getter 对字母大小写的处理。</summary>
+    /// <summary>原单值控件按 Java 属性名读取物理列，列名匹配不区分字母大小写。</summary>
     public static StringComparison DisplayComparison(string kind) =>
-        kind == "List" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        kind is "List" or "SelectPage" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>绑定目录中的实际名称。未声明名称留给调用方按原入口拒绝。</summary>
     public static string BindDisplayField(string kind, string requested, IEnumerable<string> declared) =>
-        kind == "List" && requested.Length > 0
+        DisplayComparison(kind) == StringComparison.OrdinalIgnoreCase && requested.Length > 0
             ? declared.SingleOrDefault(field => field.Equals(requested, StringComparison.OrdinalIgnoreCase)) ?? requested
             : requested;
 
