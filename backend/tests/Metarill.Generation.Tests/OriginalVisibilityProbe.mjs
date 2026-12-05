@@ -93,17 +93,24 @@ for (const fixture of [detail, list]) {
   fixture.yzp.isButtonVisible = real.isButtonVisible
 }
 const hasRemark = node => node.props.id === 'yzp-detail-field-remark' || node.children.some(hasRemark)
-if (process.argv[3] === 'array-length') {
+if (['array-length', 'nested-array-length'].includes(process.argv[3])) {
+  const nested = process.argv[3] === 'nested-array-length'
+  const field = nested ? 'reviewPayload' : 'attachmentItems'
   try {
     await detail.flush()
     const attachments = [{ name: '甲', url: 'https://example.test/a.txt' }, { name: '乙', url: 'https://example.test/b.txt' }]
     detail.respond(detail.requests.find(item => item.options.url.includes('/detail/7')),
-      { id: '7', name: '记录', attachmentItems: attachments.slice(0, 1) })
+      { id: '7', name: '记录', [field]: nested ? '{"items":[true]}' : attachments.slice(0, 1) })
     await new Promise(resolve => setTimeout(resolve, 320))
     await detail.flush()
     assert.equal(detail.state.loadEntitySuccess, true)
-    for (const [value, visible] of [[null, false], [[], false], [attachments.slice(0, 1), false], [attachments, true], [[], false]]) {
-      detail.state.entity.attachmentItems = value
+    const cases = nested
+      ? [[null, false], ['{"items":[]}', false], [{ items: [true, null] }, true],
+        ['{"items":[true,null]}', true], ['{"items":{"length":2}}', true],
+        ['{"items":"文字说明"}', false], ['[{"items":[1,2]}]', false]]
+      : [[null, false], [[], false], [attachments.slice(0, 1), false], [attachments, true], [[], false]]
+    for (const [value, visible] of cases) {
+      detail.state.entity[field] = value
       await detail.flush()
       assert.equal(hasRemark(detail.tree), visible, '附件数量和字段显隐同步')
       assert.deepEqual(detail.state.visibleDetailGroups.map(group => group.key), visible ? ['review'] : [])

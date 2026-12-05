@@ -140,7 +140,8 @@ public sealed partial class ButtonVisibilityRule
         var segments=path.Split('.');
         var name=segments[0];
         object? current=record.GetValueOrDefault(name);
-        if(segments.Length>1&&jsonObjectFields?.Contains(name)==true)
+        var declaredObject = jsonObjectFields?.Contains(name) == true;
+        if (segments.Length > 1 && declaredObject)
         {
             current=current switch
             {
@@ -149,10 +150,11 @@ public sealed partial class ButtonVisibilityRule
                 _=>current
             };
         }
-        foreach(var part in segments.Skip(1))
+        for (var index = 1; index < segments.Length; index++)
         {
-            // 显式按 JSON 对象发布的字段保留原对象路径语义，历史数组不冒充对象的 length 属性。
-            if (segments.Length == 2 && part == "length" && jsonObjectFields?.Contains(name) != true)
+            var part = segments[index];
+            // 只读取末段数组长度。声明为对象的根仍按对象读取，其子属性可包含数组。
+            if (part == "length" && index == segments.Length - 1 && (index > 1 || !declaredObject))
             {
                 if (current is JsonElement { ValueKind: JsonValueKind.Array } array) return array.GetArrayLength();
                 if (current is IList list) return list.Count;

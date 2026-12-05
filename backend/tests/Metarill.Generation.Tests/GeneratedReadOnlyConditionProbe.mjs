@@ -241,7 +241,8 @@ if (process.argv[3] === 'int64') {
  } finally {fixture.app.unmount()}
  process.exit(0)
 }
-if (process.argv[3] === 'json-precision') {
+if (['json-precision', 'nested-array-length'].includes(process.argv[3])) {
+ const nested = process.argv[3] === 'nested-array-length'
  const cases = JSON.parse(await readFile(join(process.argv[2], 'json-readonly-probe.json'), 'utf8'))
  const fixture = mountGenerated(source, {}, {id:'7'})
  try {
@@ -255,13 +256,16 @@ if (process.argv[3] === 'json-precision') {
   }
   await fixture.state.saveEntity()
   assert.equal(fixture.writes().length, 0)
-  for (const payload of [null, '坏 JSON', '{"account":{}}', {account:[],amount:0,locked:false},
-    {account:{id:Number.MAX_SAFE_INTEGER + 1},amount:0,locked:false}]) {
+  const invalidPayloads = nested
+    ? [null, '坏 JSON', '{"items":"文字说明"}', { items: null }, [], [{ items: [1, 2] }]]
+    : [null, '坏 JSON', '{"account":{}}', {account:[],amount:0,locked:false},
+      {account:{id:Number.MAX_SAFE_INTEGER + 1},amount:0,locked:false}]
+  for (const payload of invalidPayloads) {
    fixture.state.entity.payload = payload
    await fixture.flush()
    assert.equal(fixture.state.readOnlyCondition, true, '无法可靠取值的已保存记录保持只读')
   }
-  fixture.state.entity.payload = {account:{id:1},amount:0.25,locked:false}
+  fixture.state.entity.payload = nested ? { items: [] } : {account:{id:1},amount:0.25,locked:false}
   await fixture.flush()
   assert.equal(fixture.state.readOnlyCondition, false)
  } finally { fixture.app.unmount() }

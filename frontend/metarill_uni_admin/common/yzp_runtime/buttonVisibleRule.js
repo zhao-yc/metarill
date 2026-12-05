@@ -328,9 +328,13 @@ function readDeclaredJsonMember(value, path) {
 }
 
 function readObjectMember(value, path, missing = null) {
-	for (const segment of path) {
+	for (const [index, segment] of path.entries()) {
+		// JSON 根必须是对象。已读到的子数组只开放末段长度，与 C# 规则使用同一语义。
+		if (Array.isArray(value)) {
+			return index > 0 && index === path.length - 1 && segment === 'length' ? value.length : missing
+		}
 		if (['__proto__', 'prototype', 'constructor'].includes(segment) ||
-			!value || typeof value !== 'object' || Array.isArray(value) ||
+			!value || typeof value !== 'object' ||
 			!Object.prototype.hasOwnProperty.call(value, segment)) {
 			return missing
 		}

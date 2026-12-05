@@ -60,6 +60,50 @@ public sealed class OriginalVisibilityGenerationTests
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }
 
+    /// <summary>已发布 JSON 对象内的数组计数同时驱动详情显隐及生成服务的实际必填校验。</summary>
+    [Fact]
+    public async Task Nested_json_array_length_controls_visibility_and_required_writes()
+    {
+        var catalog = ArrayLengthCatalog();
+        var table = catalog.ConfigTables.Single();
+        var page = catalog.ConfigPages.Single();
+        catalog.ConfigColumns.RemoveAll(column => column.Id == "16");
+        catalog.ConfigColumns.Add(new() { Id = "16", ConfigTableId = table.Id, ColumnName = "review_payload", Name = "审核数据", LogicalType = "json" });
+        var condition = """{"conditions":[{"field":"review_payload.items.length","operator":"gte","value":2},{"field":"reviewPayload.items.length","operator":"in","valueList":[2,3,4]}]}""";
+        catalog.ConfigColumns.Single(column => column.Id == "13").Extra["visibleCondition"] = JsonSerializer.SerializeToElement(condition);
+
+        await Probe(catalog, "nested-array-length");
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-required-nested-array-length");
+        var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        const string two = """{"items":[true,null]}""";
+        try
+        {
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), "Example.GuardContract");
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
+            using var run = new GeneratedMutationGuardRun(assembly);
+            var service = run.Service([]);
+            run.SeedRow = row => row.GetType().GetProperty("ReviewPayload")!.SetValue(row, two);
+            var create = RecordMutationOperation.Create;
+            var update = RecordMutationOperation.Update;
+
+            var created = await Assert.ThrowsAsync<BusinessRuleException>(() => Run(create, new { name = "需备注", reviewPayload = two }));
+            Assert.Equal("备注", created.RequiredFieldName);
+            var updated = await Assert.ThrowsAsync<BusinessRuleException>(() => Run(update, new { id = "1" }));
+            Assert.Equal("备注", updated.RequiredFieldName);
+            Assert.DoesNotContain(run.Trace, item => item.StartsWith("write:", StringComparison.Ordinal));
+
+            await Run(update, new { id = "1", reviewPayload = """{"items":[]}""" });
+            await Run(create, new { name = "有备注", reviewPayload = two, remark = "已核对" });
+            await Run(create, new { name = "文本没有数组长度", reviewPayload = """{"items":"文字说明"}""" });
+            Assert.Equal(3, run.Trace.Count(item => item is "write:Insert" or "write:Update"));
+
+            Task Run(RecordMutationOperation operation, object body) =>
+                run.Invoke(service, operation, run.Request(operation, JsonSerializer.Serialize(body)));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
+    }
+
     /// <summary>同一配置覆盖详情显隐、分组和保存时的必填判断。</summary>
     private static MetadataCatalog ArrayLengthCatalog()
     {

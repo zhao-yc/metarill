@@ -205,14 +205,16 @@ public sealed partial class ReadOnlyConditionRule
         {
             object? value=row;
             var path = Name.Split('.');
-            foreach(var part in path)
+            for (var index = 0; index < path.Length; index++)
             {
+                var part = path[index];
                 value=Unwrap(value);
                 if(value is IReadOnlyDictionary<string,object?> fields){if(!fields.TryGetValue(part,out value))throw Invalid();}
                 else if(value is IDictionary dictionary){if(!dictionary.Contains(part))throw Invalid();value=dictionary[part];}
                 else if(value is JsonElement json&&json.ValueKind==JsonValueKind.Object){if(!json.TryGetProperty(part,out var child))throw Invalid();value=child;}
-                // 只取已装载根数组的长度，不读取元素、字符串属性或任意对象成员。
-                else if(path.Length==2&&part=="length"&&value is JsonElement {ValueKind:JsonValueKind.Array} array)value=array.GetArrayLength();
+                // 已装载数组只开放末段 length，包含 JSON 对象里的子数组。
+                else if (index == path.Length - 1 && part == "length" &&
+                    value is JsonElement { ValueKind: JsonValueKind.Array } array) value = array.GetArrayLength();
                 else throw Invalid();
             }
             return Unwrap(value);

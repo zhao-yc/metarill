@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Metarill.Core.Metadata;
 using Xunit;
 namespace Metarill.Generation.Tests;
 
@@ -186,6 +187,48 @@ public sealed class GeneratedReadOnlyConditionTests
             var browserCases = cases.Select(item => new { json = item.Json, readOnly = item.ReadOnly });
             await File.WriteAllTextAsync(Path.Combine(output, "json-readonly-probe.json"), JsonSerializer.Serialize(browserCases));
             await Probe(output, "json-precision");
+        }
+        finally
+        {
+            if (Directory.Exists(output)) await TestDirectoryCleanup.DeleteAsync(output, boundary);
+        }
+    }
+
+    /// <summary>当前详情及持久记录都把 JSON 对象内的数组长度与普通 length 属性按实际类型比较。</summary>
+    [Fact]
+    public async Task Nested_json_array_length_controls_generated_detail_readonly()
+    {
+        var catalog = Catalog();
+        catalog.ConfigColumns.Add(new() { Id = "18", ConfigTableId = "1", ColumnName = "payload", LogicalType = "json" });
+        catalog.ConfigPageColumns.Add(new() { Id = "118", ConfigPageId = "101", ConfigColumnId = "18", IsEdit = 1 });
+        const string expression = "payload.items.length === 2";
+        catalog.ConfigPages.Single().Extra["readOnlyCondition"] = JsonSerializer.SerializeToElement(expression);
+        var cases = new (string Json, bool ReadOnly)[]
+        {
+            ("""{"items":[]}""", false),
+            ("""{"items":[true,null]}""", true),
+            ("""{"items":{"length":2}}""", true),
+            ("""{"items":{"length":"2"}}""", false),
+            ("""{"items":[2,3,4]}""", false),
+            ("""{"items":[9,8]}""", true)
+        };
+        var server = ReadOnlyConditionRule.Compile(expression);
+        foreach (var (json, expected) in cases)
+        {
+            using var document = JsonDocument.Parse(json);
+            Assert.Equal(expected, server.IsReadOnly(new Dictionary<string, object?> { ["payload"] = document.RootElement }));
+        }
+        using var invalid = JsonDocument.Parse("""{"items":"文字说明"}""");
+        Assert.Throws<ArgumentException>(() => server.IsReadOnly(new Dictionary<string, object?> { ["payload"] = invalid.RootElement }));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-json-length-readonly");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            new CSharpGenerator().Generate(catalog, output, "Example.JsonLengthReadonly");
+            await File.WriteAllTextAsync(Path.Combine(output, "json-readonly-probe.json"),
+                JsonSerializer.Serialize(cases.Select(item => new { json = item.Json, readOnly = item.ReadOnly })));
+            await Probe(output, "nested-array-length");
         }
         finally
         {
