@@ -84,6 +84,62 @@ public sealed partial class AgentBusinessActionTests
         Assert.Equal(1, handler.ExecuteCalls);
     }
 
+
+    /// <summary>原弹窗混合字段使用已发布选项，校验失败不进入手写业务。</summary>
+    [Fact]
+    public async Task Mixed_input_dialog_dispatches_only_published_text_and_choices()
+    {
+        var fields = JsonSerializer.Deserialize<JsonElement[]>("""
+            [{"key":"flags","label":"项目","type":"checkbox","options":[{"label":"甲","value":"A"},{"label":"乙","value":"B"}]},
+             {"key":"memo","label":"说明","type":"textarea","maxLength":2},
+             {"key":"optional","label":"补充","type":"checkbox","required":false,"options":[{"label":"丙","value":"C"}]}]
+            """)!;
+        using var fixture = new Fixture("dialog-parent", dialogFields: fields);
+        fixture.Authorization.AllowPage = true;
+        var handler = new InputHandler();
+        var executor = InputExecutor(fixture, handler, [handler]);
+        var context = fixture.Context("Preview");
+        var request = new OriginalBusinessButtonRequest("31", "9007199254740993", ParentId: "901");
+
+        var result = Assert.IsType<OkObjectResult>(await executor.PrepareInputAsync(request, context));
+        var prepared = JsonSerializer.SerializeToElement(result.Value, JsonDefaults.Options).GetProperty("data");
+        var published = prepared.GetProperty("dialog").GetProperty("fields");
+        Assert.Equal(new[] { "flags", "memo", "optional" }, published.EnumerateArray().Select(field => field.GetProperty("key").GetString()));
+        Assert.Equal("A", published[0].GetProperty("options")[0].GetProperty("value").GetString());
+        Assert.False(published[1].TryGetProperty("options", out _));
+
+        foreach (var (json, message) in new[]
+        {
+            ("""{"memo":"甲"}""", "请选择项目"),
+            ("""{"flags":null,"memo":"甲"}""", "项目须为选项数组"),
+            ("""{"flags":[7],"memo":"甲"}""", "项目包含未配置的选项值"),
+            ("""{"flags":["a"],"memo":"甲"}""", "项目包含未配置的选项值"),
+            ("""{"flags":["A","A"],"memo":"甲"}""", "项目包含重复的选项值"),
+            ("""{"flags":["A"],"flags":["B"],"memo":"甲"}""", "请通过输入弹窗提交已配置的字段"),
+            ("""{"flags":["A"],"memo":"甲","extra":true}""", "请通过输入弹窗提交已配置的字段"),
+            ("""{"flags":["A"],"memo":"甲乙丙"}""", "说明最多 2 字"),
+            ("""{"flags":["A"],"memo":"甲"}""", "请先预览并确认操作")
+        })
+        {
+            using var values = JsonDocument.Parse(json);
+            var error = await Assert.ThrowsAsync<BusinessRuleException>(() => executor.ExecuteAsync(request with { Values = values.RootElement }, context));
+            Assert.Equal(message, error.Message);
+        }
+        Assert.Equal(0, handler.ExecuteCalls);
+        Assert.Equal(0, fixture.Guard.Calls);
+
+        using var valid = JsonDocument.Parse("""{"flags":["B","A"],"memo":" 甲😀 "}""");
+        var reply = Assert.IsType<OkObjectResult>(await executor.ExecuteAsync(
+            request with { Values = valid.RootElement, PreviewToken = "v1" }, context));
+        Assert.Equal(200, Assert.IsType<R<object>>(reply.Value).Code);
+        var received = handler.Request!.Values!.Value;
+        Assert.Equal(new[] { "B", "A" }, received.GetProperty("flags").EnumerateArray().Select(item => item.GetString()));
+        Assert.Equal("甲😀", received.GetProperty("memo").GetString());
+        Assert.Empty(received.GetProperty("optional").EnumerateArray());
+        Assert.Equal("901", handler.Request.ParentId);
+        Assert.Equal(1, fixture.Guard.Released);
+    }
+
     /// <summary>先按原字段协议提示输入错误，字段合法后才提示用户重新预览。</summary>
     [Theory]
     [InlineData("{}", "请填写说明")]

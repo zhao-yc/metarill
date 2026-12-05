@@ -38,15 +38,19 @@ public sealed class OriginalUniappDetailTests
     }
 
     /// <summary>实际详情模板挂载原输入弹窗，并通过准备、重试和提交只传发布字段及父上下文。</summary>
-    [Fact]
-    public async Task Original_detail_input_button_mounts_the_dialog_and_keeps_record_context()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Original_detail_input_button_mounts_the_dialog_and_keeps_record_context(bool mixed)
     {
         var catalog = Catalog();
         catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
         {
             id = "903", name = "填写说明", configPageId = catalog.ConfigPages.Single().Id, place = "Edit",
             visibleScheme = "Normal", actionType = 1, saveOption = "NotSave", type = 2,
-            sql = """{"path":"/admin/custom/sample/commit","inputDialog":{"previewPath":"/admin/custom/sample/preview","fields":[{"key":"memo","label":"说明","type":"textarea","maxLength":2}]}}"""
+            sql = mixed
+                ? """{"path":"/admin/custom/sample/commit","inputDialog":{"previewPath":"/admin/custom/sample/preview","fields":[{"key":"flags","label":"项目","type":"checkbox","options":[{"label":"甲","value":"A"},{"label":"乙","value":"B"}]},{"key":"memo","label":"说明","type":"textarea","maxLength":2}]}}"""
+                : """{"path":"/admin/custom/sample/commit","inputDialog":{"previewPath":"/admin/custom/sample/preview","fields":[{"key":"memo","label":"说明","type":"textarea","maxLength":2}]}}"""
         }));
         MetadataValidation.Validate(catalog);
         var model = GenerationModel.Create(catalog, "Example.ButtonDialog");
@@ -54,7 +58,7 @@ public sealed class OriginalUniappDetailTests
         var detail = OriginalUniappDetailRenderer.Render(model, table, table.Pages.Single(), []);
         Assert.Contains("ref='buttonInputDialog'", detail);
         Assert.DoesNotContain("/admin/custom/sample/commit", detail);
-        await Probe(detail, "button-dialog");
+        await Probe(detail, mixed ? "button-dialog-mixed" : "button-dialog");
     }
 
     /// <summary>详情字段和只含该字段的分组共同使用 JSON 子属性，原表单状态保持字符串。</summary>

@@ -18,7 +18,7 @@ public sealed partial class ConfigurationMetadataMcpTools
 
     /// <summary>原生成页按钮的完整命名参数由配置业务统一校验。</summary>
     [McpServerTool(Name = "createButton", ReadOnly = false, Destructive = false),
-     Description("在当前项目的生成页面保存按钮定义、位置和显示规则。")]
+     Description("在当前项目的生成页面保存按钮定义、位置和显示规则。详情页输入弹窗的 sql 支持 textarea 和 checkbox 固定选项。")]
     public static Task<CallToolResult> CreateButton(string pageId, string name, string place, int actionType, McpButtonConfigurationBusiness buttons,
         HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
         int? sortNo = null, int? type = null, int? isNeedConfirm = null, string? confirmMsg = null, string? sql = null,
@@ -30,7 +30,7 @@ public sealed partial class ConfigurationMetadataMcpTools
 
     /// <summary>标准页与自定义页都使用原按钮更新入口。</summary>
     [McpServerTool(Name = "updateButton", ReadOnly = false, Destructive = false),
-     Description("局部更新按钮配置，已绑定的页面保持原归属。")]
+     Description("局部更新按钮配置，已绑定的页面保持原归属。详情页输入弹窗的 sql 支持 textarea 和 checkbox 固定选项。")]
     public static Task<CallToolResult> UpdateButton(string buttonId, McpButtonConfigurationBusiness buttons,
         HttpRuntimeAuthorization auth, ILogger<ConfigurationMetadataMcpTools> logger, CancellationToken token,
         string? name = null, string? place = null, int? actionType = null, int? sortNo = null, int? type = null,

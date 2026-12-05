@@ -8,12 +8,17 @@
           <text v-for="(line, index) in lines" :key="index">{{ line }}</text>
         </view>
         <text v-if="confirmMsg" class="yzp-button-input-confirmation">{{ confirmMsg }}</text>
-        <template v-if="field">
+        <view v-for="field in fields" :key="field.key" class="yzp-button-input-field">
           <text class="yzp-button-input-label">{{ field.label }}{{ field.required ? '（必填）' : '' }}</text>
-          <uni-easyinput v-model="value" type="textarea" :disabled="busy" :maxlength="-1"
-            :clearable="false" :placeholder="field.placeholder || ''" @input="clearFieldError" />
-          <text class="yzp-button-input-count">{{ length }} / {{ field.maxLength }}</text>
-        </template>
+          <uni-data-checkbox v-if="field.type === 'checkbox'" v-model="values[field.key]" multiple mode="list"
+            :localdata="field.options" :map="{ text: 'label', value: 'value' }"
+            :disabled="busy" @change="clearFieldError" />
+          <template v-else>
+            <uni-easyinput v-model="values[field.key]" type="textarea" :disabled="busy" :maxlength="-1"
+              :clearable="false" :placeholder="field.placeholder || ''" @input="clearFieldError" />
+            <text class="yzp-button-input-count">{{ textLength(values[field.key]) }} / {{ field.maxLength }}</text>
+          </template>
+        </view>
         <text v-if="error" class="yzp-button-input-error" role="alert">{{ error }}</text>
       </scroll-view>
       <view class="yzp-button-input-actions">
@@ -35,13 +40,13 @@ const gateway = '/admin/sys/config_button/';
 export default {
   data() {
     return {
-      request: null, finish: null, isCurrent: null, send: null, dialog: {}, field: null, value: '', lines: [], confirmMsg: '',
+      request: null, finish: null, isCurrent: null, send: null, dialog: {}, values: {}, lines: [], confirmMsg: '',
       previewToken: '', needsPreview: false, error: '', buttonType: 'primary', busy: false
     };
   },
   computed: {
-    length() {
-      return Array.from(this.value.trim()).length;
+    fields() {
+      return this.dialog.fields || [];
     },
     hasCurrentRequest() {
       return Boolean(this.request && this.isCurrent?.());
@@ -89,10 +94,9 @@ export default {
             this.showPrepareError('按钮弹窗配置无效');
             return;
           }
-          this.dialog = res.data.dialog;
+          this.setDialog(res.data.dialog);
           this.lines = res.data.lines || [];
           this.confirmMsg = res.data.confirmMsg;
-          this.field = this.dialog.fields[0];
           this.previewToken = res.data.previewToken || '';
           this.needsPreview = false;
           this.$nextTick(() => { if (active()) this.$refs.popup?.open(); });
@@ -101,8 +105,29 @@ export default {
         complete: () => { if (active()) this.busy = false; }
       });
     },
+    /** 重新预览保留同一字段的输入，已撤下的选项从草稿移除。 */
+    setDialog(dialog) {
+      let removedChoice = false;
+      const values = {};
+      for (const field of dialog.fields) {
+        const previous = this.values[field.key];
+        if (field.type === 'checkbox') {
+          const selected = Array.isArray(previous) ? previous : [];
+          values[field.key] = selected.filter(value => field.options.some(option => option.value === value));
+          removedChoice ||= selected.length !== values[field.key].length;
+        } else {
+          values[field.key] = typeof previous === 'string' ? previous : '';
+        }
+      }
+      this.dialog = dialog;
+      this.values = values;
+      if (removedChoice) this.error = '可选项已更新，请重新确认勾选内容';
+    },
+    textLength(value) {
+      return Array.from(value.trim()).length;
+    },
     showPrepareError(message) {
-      if (this.field) {
+      if (this.fields.length) {
         this.error = message;
       } else {
         this.reset();
@@ -113,19 +138,33 @@ export default {
       if (!this.needsPreview) this.error = '';
     },
     submit() {
-      if (this.busy || this.needsPreview || !this.field) return;
+      if (this.busy || this.needsPreview || !this.fields.length) return;
       if (!this.isCurrent()) { this.reset(); return; }
-      if (this.field.required && !this.value.trim()) {
-        this.error = '请填写' + this.field.label;
-        return;
-      }
-      if (this.length > this.field.maxLength) {
-        this.error = this.field.label + '最多 ' + this.field.maxLength + ' 字';
-        return;
+      const values = {};
+      for (const field of this.fields) {
+        const value = this.values[field.key];
+        if (field.type === 'checkbox') {
+          if (field.required && !value.length) {
+            this.error = '请选择' + field.label;
+            return;
+          }
+          values[field.key] = [...value];
+          continue;
+        }
+        const text = value.trim();
+        if (field.required && !text) {
+          this.error = '请填写' + field.label;
+          return;
+        }
+        if (this.textLength(text) > field.maxLength) {
+          this.error = field.label + '最多 ' + field.maxLength + ' 字';
+          return;
+        }
+        values[field.key] = text;
       }
       this.busy = true;
       this.error = '';
-      const data = { ...this.request, values: { [this.field.key]: this.value.trim() } };
+      const data = { ...this.request, values };
       if (this.previewToken) data.previewToken = this.previewToken;
       const request = this.request;
       const active = () => this.request === request && this.isCurrent();
@@ -168,8 +207,7 @@ export default {
       this.send = null;
       this.busy = false;
       this.dialog = {};
-      this.field = null;
-      this.value = '';
+      this.values = {};
       this.lines = [];
       this.confirmMsg = '';
       this.previewToken = '';
@@ -201,6 +239,9 @@ export default {
 .yzp-button-input-body {
   max-height: 57vh;
   min-height: 120px;
+}
+.yzp-button-input-field + .yzp-button-input-field {
+  margin-top: $uni-spacing-base;
 }
 .yzp-button-input-preview {
   display: flex;

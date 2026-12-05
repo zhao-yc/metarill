@@ -10,7 +10,7 @@ const multiSource=await readFile(new URL('../../../frontend/metarill_uni_admin/c
 const visibleRuleSource=scenario==='json-visibility'
  ? await readFile(new URL('../../../frontend/metarill_uni_admin/common/yzp_runtime/buttonVisibleRule.js',import.meta.url),'utf8')
  : null
-const buttonSource=scenario==='button-dialog'
+const buttonSource=scenario.startsWith('button-dialog')
  ? await readFile(new URL('../../../frontend/metarill_uni_admin/components/yzp-button-input-dialog/yzp-button-input-dialog.vue',import.meta.url),'utf8')
  : null
 const source=await readFile(join(process.argv[2],'detail.vue'),'utf8')
@@ -37,8 +37,9 @@ function fixture(loadOptions={id,parent_id:'9007199254742000'}){
  const linked=Object.fromEntries([...descriptor.script.content.matchAll(/^import (\w+) from [^\n]*pages\/yzp[^\n]*$/gm)].map(match=>[match[1],{props:['parent_id','parentReadOnlyCondition','parent_page_sn','is_son_page','child_page_open_type','selectedIds','selectedNames','selectedNameField'],emits:['onPopSelect','onPopClose'],methods:{refreshData(){childRefreshes++}},render(){return h('linked-page')}}]))
  if(descriptor.script.content.includes('import YzpRtfPreview '))linked.YzpRtfPreview={props:['html'],render(){return h('rtf-preview')}}
  if(buttonSource){
-  const original=parse(buttonSource).descriptor.script.content.replace(/^import[^\n]*\n/gm,'').replace('export default','return')
-  linked.YzpButtonInputDialog={...new Function('yzp',original)(yzp),render(){return h('button-input-dialog')}}
+  const dialog = parse(buttonSource).descriptor
+  const original = dialog.script.content.replace(/^import[^\n]*\n/gm,'').replace('export default','return')
+  linked.YzpButtonInputDialog = {...new Function('yzp',original)(yzp),render:compile(dialog.template.content)}
  }
  const script=descriptor.script.content.replace(/^import[^\n]*\n/gm,'').replace('export default','return')
  const project={customerButtonHandler904:entity=>linkedActions.push(entity)}
@@ -292,15 +293,15 @@ if(scenario==='button-dialog'){
   const dialog=f.state.$refs.buttonInputDialog
   const prepared={dialog:{title:'填写说明',fields:[{key:'memo',label:'说明',type:'textarea',required:true,maxLength:2}]},confirmMsg:'请确认',lines:['影响一条'],previewToken:'v1'}
   f.respond(prepare,prepared);await f.flush()
-  assert.equal(dialog.field.label,'说明');assert.deepEqual(plain(dialog.lines),['影响一条'])
+  assert.equal(dialog.fields[0].label,'说明');assert.deepEqual(plain(dialog.lines),['影响一条'])
   dialog.submit();assert.equal(dialog.error,'请填写说明');assert.equal(f.requests.at(-1),prepare)
-  dialog.value=' 甲😀 ';assert.equal(dialog.length,2);dialog.submit()
+  dialog.values.memo=' 甲😀 ';assert.equal(dialog.textLength(dialog.values.memo),2);dialog.submit()
   const execute=f.requests.at(-1)
   assert.equal(execute.url,'/admin/sys/config_button/execute')
   assert.deepEqual(plain(execute.data),{...plain(prepare.data),values:{memo:'甲😀'},previewToken:'v1'})
   execute.success({code:500,msg:'业务状态已变化'});execute.complete({});assert.equal(dialog.needsPreview,true)
   dialog.prepare();const retry=f.requests.at(-1);assert.equal(retry.url,'/admin/sys/config_button/prepare_input')
-  f.respond(retry,{...prepared,previewToken:'v2'});assert.equal(dialog.value,' 甲😀 ')
+  f.respond(retry,{...prepared,previewToken:'v2'});assert.equal(dialog.values.memo,' 甲😀 ')
   dialog.submit();assert.equal(f.requests.at(-1).data.previewToken,'v2');f.respond(f.requests.at(-1),{})
   assert.equal(dialog.request,null)
   const current=f.buttonReceipts.at(-1)[4]
@@ -320,10 +321,10 @@ if(scenario==='button-dialog'){
   assert.notEqual(newPrepare,stalePrepare)
   assert.deepEqual(plain(newPrepare.data),plain(prepare.data))
   f.respond(stalePrepare,{...prepared,previewToken:'旧准备'})
-  assert.equal(dialog.field,null)
+  assert.equal(dialog.fields.length,0)
   assert.equal(dialog.busy,true)
   f.respond(newPrepare,{...prepared,previewToken:'v3'});await f.flush()
-  dialog.value='甲';dialog.submit()
+  dialog.values.memo='甲';dialog.submit()
   const staleSubmit=f.requests.at(-1)
   const receipts=f.buttonReceipts.length
   f.setPermission(false);f.state.permissionVersion++;await f.flush()
@@ -343,4 +344,53 @@ if(scenario==='button-dialog'){
   f.respond(late,prepared);assert.equal(f.state.$refs.buttonInputDialog==null,true)
  }finally{f.app.unmount()}
  console.log('通过：原输入弹窗使用父记录范围、Unicode 长度、失败后预览、迟到响应隔离')
+}
+
+if (scenario === 'button-dialog-mixed') {
+ const f = fixture()
+ try {
+  await f.loaded()
+  f.state.customerButtonHandler903()
+  const dialog = f.state.$refs.buttonInputDialog
+  const prepare = f.requests.at(-1)
+  const options = [{label:'甲',value:'A'},{label:'乙',value:'B'}]
+  const field = {key:'flags',label:'项目',type:'checkbox',required:true,options}
+  const memo = {key:'memo',label:'说明',type:'textarea',required:true,maxLength:2,placeholder:'输入说明'}
+  const prepared = {dialog:{title:'混合字段',fields:[field,memo]},lines:['影响一条'],previewToken:'v1'}
+  f.respond(prepare, prepared)
+  await f.flush()
+  const find = (node, check) => check(node) ? node : node.children.map(child => find(child,check)).find(Boolean)
+  const popup = find(f.tree, node => node.props.class === 'yzp-button-input-dialog')
+  const choice = find(popup, node => node.props.mode === 'list')
+  const text = find(popup, node => node.props.type === 'textarea')
+  assert.deepEqual(plain(choice.props.localdata), options)
+  assert.deepEqual(plain(choice.props.map), {text:'label',value:'value'})
+  assert.equal(text.props.placeholder, '输入说明')
+  dialog.submit()
+  assert.equal(dialog.error, '请选择项目')
+  assert.equal(f.requests.at(-1), prepare)
+  choice.props['onUpdate:modelValue'](['B','A'])
+  text.props['onUpdate:modelValue'](' 甲😀 ')
+  dialog.submit()
+  const execute = f.requests.at(-1)
+  assert.equal(execute.url, '/admin/sys/config_button/execute')
+  assert.deepEqual(plain(execute.data), {...plain(prepare.data),values:{flags:['B','A'],memo:'甲😀'},previewToken:'v1'})
+  execute.success({code:500,msg:'原预览已失效'})
+  execute.complete()
+  dialog.prepare()
+  const retry = f.requests.at(-1)
+  assert.equal(retry.url, '/admin/sys/config_button/prepare_input')
+  assert.deepEqual(plain(retry.data), plain(prepare.data))
+  f.respond(retry, {...prepared,previewToken:'v2',dialog:{...prepared.dialog,fields:[{...field,options:[options[0]]},memo]}})
+  await f.flush()
+  assert.deepEqual(plain(dialog.values.flags), ['A'])
+  assert.equal(dialog.values.memo, ' 甲😀 ')
+  assert.equal(dialog.error, '可选项已更新，请重新确认勾选内容')
+  dialog.submit()
+  const finalRequest = f.requests.at(-1)
+  assert.deepEqual(plain(finalRequest.data.values), {flags:['A'],memo:'甲😀'})
+  assert.equal(finalRequest.data.previewToken, 'v2')
+  f.respond(finalRequest,{})
+  assert.equal(dialog.request,null)
+ } finally { f.app.unmount() }
 }

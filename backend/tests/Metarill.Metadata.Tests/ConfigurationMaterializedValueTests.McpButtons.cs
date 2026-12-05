@@ -93,7 +93,7 @@ public sealed partial class ConfigurationMaterializedValueTests
         var writer = McpButtonWriter(fixture);
         var sql = "{" + new string(' ', 525) +
             """
-            "path":"/admin/custom/billing/complete","inputDialog":{"fields":[{"key":"memo","label":"业务说明","type":"textarea"}]}}
+            "path":"/admin/custom/billing/complete","inputDialog":{"fields":[{"key":"memo","label":"业务说明","type":"textarea"},{"key":"flags","label":"范围","type":"checkbox","options":[{"label":"甲","value":"A"},{"label":"乙","value":"B"}]}]}}
             """;
         var options = new McpButtonOptions("原弹窗", "Edit", 1, null, null, null, null, sql, null, null, "NotSave", null);
         var before = fixture.Snapshot();
@@ -103,8 +103,12 @@ public sealed partial class ConfigurationMaterializedValueTests
         var normalized = Assert.IsType<string>(record["sql"]);
         Assert.InRange(normalized.Length, 1, 500);
         Assert.Contains("业务说明", normalized);
+        Assert.Contains("\"type\":\"checkbox\"", normalized);
         var id = SqlRowStore.Id(record).ToString(CultureInfo.InvariantCulture);
         before = fixture.Snapshot();
+        var invalid = options with { Sql = normalized.Replace("\"value\":\"B\"", "\"value\":\"A\"", StringComparison.Ordinal) };
+        await Assert.ThrowsAsync<BusinessRuleException>(() => writer.UpdateAsync(id, invalid, default));
+        Assert.Equal(before, fixture.Snapshot());
         var patch = new McpButtonOptions(null, "Grid", null, null, null, null, null, null, null, null, null, null);
         await Assert.ThrowsAsync<BusinessRuleException>(() => writer.UpdateAsync(id, patch, default));
         Assert.Equal(before, fixture.Snapshot());

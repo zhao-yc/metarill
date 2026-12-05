@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Metarill.Core.Contracts;
 
@@ -50,26 +51,59 @@ public sealed record ButtonInputAction(string Path, ButtonInputDialog Dialog)
         var path = ApplicationPath(Text(root, "path", required: true)!);
         if (!root.TryGetProperty("inputDialog", out var dialog)) throw Invalid("缺少 inputDialog。");
         RequireObject(dialog);
-        if (!dialog.TryGetProperty("fields", out var fields) || fields.ValueKind != JsonValueKind.Array || fields.GetArrayLength() != 1)
-            throw Invalid("输入弹窗须配置一个字段。");
-        var field = fields[0];
-        RequireObject(field);
-        var key = Text(field, "key", required: true)!;
-        if (!FieldKey.IsMatch(key) || Text(field, "type", required: true) != "textarea")
-            throw Invalid("字段 key 须为英文标识，字段类型须为 textarea。");
+        if (!dialog.TryGetProperty("fields", out var fields) || fields.ValueKind != JsonValueKind.Array || fields.GetArrayLength() == 0)
+            throw Invalid("输入弹窗须配置至少一个字段。");
+        var inputs = new List<ButtonInputField>(fields.GetArrayLength());
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in fields.EnumerateArray())
+        {
+            RequireObject(field);
+            var key = Text(field, "key", required: true)!;
+            if (!FieldKey.IsMatch(key)) throw Invalid("字段 key 须为英文标识。");
+            if (!keys.Add(key)) throw Invalid("字段 key 重复：" + key);
+            inputs.Add(ParseField(field, key));
+        }
+        var preview = Text(dialog, "previewPath") is { } previewPath ? ApplicationPath(previewPath) : null;
+        return new(path, new(Text(dialog, "title") ?? name ?? "", preview, inputs.AsReadOnly()));
+    }
+
+    /// <summary>按原发布配置保留字段顺序和各自的数据类型。</summary>
+    private static ButtonInputField ParseField(JsonElement field, string key)
+    {
+        var type = Text(field, "type", required: true)!;
+        var label = Text(field, "label", required: true)!;
         var required = !field.TryGetProperty("required", out var requiredValue) ? true : requiredValue.ValueKind switch
         {
             JsonValueKind.False => false,
             JsonValueKind.True or JsonValueKind.Null => true,
             _ => throw Invalid("required 须为布尔值。")
         };
+        if (type == "checkbox")
+            return new(key, type, label, null, required, null, ParseOptions(field));
+        if (type != "textarea") throw Invalid("字段类型须为 textarea 或 checkbox。");
+
         var maximum = 500;
         if (field.TryGetProperty("maxLength", out var length) && length.ValueKind != JsonValueKind.Null &&
             (length.ValueKind != JsonValueKind.Number || !length.TryGetInt32(out maximum) || maximum < 1))
             throw Invalid("maxLength 须为正整数。");
-        var input = new ButtonInputField(key, "textarea", Text(field, "label", required: true)!, Text(field, "placeholder"), required, maximum);
-        var preview = Text(dialog, "previewPath") is { } previewPath ? ApplicationPath(previewPath) : null;
-        return new(path, new(Text(dialog, "title") ?? name ?? "", preview, Array.AsReadOnly(new[] { input })));
+        return new(key, type, label, Text(field, "placeholder"), required, maximum);
+    }
+
+    /// <summary>固定选项由发布配置提供，业务值按原字符串精确区分。</summary>
+    private static IReadOnlyList<ButtonInputOption> ParseOptions(JsonElement field)
+    {
+        if (!field.TryGetProperty("options", out var options) || options.ValueKind != JsonValueKind.Array || options.GetArrayLength() == 0)
+            throw Invalid("多选字段须配置至少一个选项。");
+        var result = new List<ButtonInputOption>(options.GetArrayLength());
+        var values = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var option in options.EnumerateArray())
+        {
+            RequireObject(option);
+            var value = Text(option, "value", required: true)!;
+            if (!values.Add(value)) throw Invalid("多选选项 value 重复：" + value);
+            result.Add(new(Text(option, "label", required: true)!, value));
+        }
+        return result.AsReadOnly();
     }
 
     private static JsonDocument Read(string json)
@@ -102,26 +136,70 @@ public sealed record ButtonInputAction(string Path, ButtonInputDialog Dialog)
     private static ArgumentException Invalid(string message) => new("按钮配置错误：" + message);
 }
 
-public sealed record ButtonInputField(string Key, string Type, string Label, string? Placeholder, bool Required, int MaxLength);
+public sealed record ButtonInputField(string Key, string Type, string Label, string? Placeholder, bool Required,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxLength,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ButtonInputOption>? Options = null);
+
+public sealed record ButtonInputOption(string Label, string Value);
 
 public sealed record ButtonInputDialog(string Title, string? PreviewPath, IReadOnlyList<ButtonInputField> Fields)
 {
-    /// <summary>仅接受发布字段的文本，长度按 Unicode 码点计，与原弹窗一致。</summary>
+    /// <summary>只交付发布字段，文本和选项数组保留各自的原业务类型。</summary>
     public JsonElement ValidateValues(JsonElement? values)
     {
-        var field = Fields[0];
         if (values is not { ValueKind: JsonValueKind.Object } body)
             throw new BusinessRuleException("请通过输入弹窗提交已配置的字段");
-        var entries = body.EnumerateObject().Take(2).ToArray();
-        if (entries.Length > 1 || entries.Length == 1 && !entries[0].NameEquals(field.Key))
-            throw new BusinessRuleException("请通过输入弹窗提交已配置的字段");
-        if (entries.Length == 1 && entries[0].Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+        var submitted = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var entry in body.EnumerateObject())
+        {
+            if (!Fields.Any(field => entry.NameEquals(field.Key)) || !submitted.TryAdd(entry.Name, entry.Value))
+                throw new BusinessRuleException("请通过输入弹窗提交已配置的字段");
+        }
+
+        var result = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var field in Fields)
+        {
+            var value = submitted.GetValueOrDefault(field.Key);
+            result[field.Key] = field.Type == "checkbox" ? ValidateChoices(field, value) : ValidateText(field, value);
+        }
+        return JsonSerializer.SerializeToElement(result);
+    }
+
+    /// <summary>文本沿用原空白和 Unicode 码点规则。</summary>
+    private static string ValidateText(ButtonInputField field, JsonElement value)
+    {
+        if (value.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.String or JsonValueKind.Null))
             throw new BusinessRuleException(field.Label + "须为文本");
-        var text = entries.Length == 0 ? "" : entries[0].Value.GetString() ?? "";
-        var input = JavaWhitespace.Strip(text);
+        var input = value.ValueKind == JsonValueKind.String ? JavaWhitespace.Strip(value.GetString()!) : "";
         if (field.Required && input.Length == 0) throw new BusinessRuleException("请填写" + field.Label);
-        if (input.EnumerateRunes().Count() > field.MaxLength)
-            throw new BusinessRuleException(field.Label + "最多 " + field.MaxLength + " 字");
-        return JsonSerializer.SerializeToElement(new Dictionary<string, string> { [field.Key] = input });
+        var maximum = field.MaxLength ?? 500;
+        if (input.EnumerateRunes().Count() > maximum)
+            throw new BusinessRuleException(field.Label + "最多 " + maximum + " 字");
+        return input;
+    }
+
+    /// <summary>原多选只接受发布值，保留用户的选择次序。</summary>
+    private static IReadOnlyList<string> ValidateChoices(ButtonInputField field, JsonElement value)
+    {
+        if (value.ValueKind is not (JsonValueKind.Array or JsonValueKind.Undefined))
+            throw new BusinessRuleException(field.Label + "须为选项数组");
+        var count = value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : 0;
+        if (count == 0)
+        {
+            if (field.Required) throw new BusinessRuleException("请选择" + field.Label);
+            return [];
+        }
+
+        var selected = new List<string>(count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var choice in value.EnumerateArray())
+        {
+            if (choice.ValueKind != JsonValueKind.String || choice.GetString() is not { } item ||
+                field.Options?.Any(option => option.Value == item) != true)
+                throw new BusinessRuleException(field.Label + "包含未配置的选项值");
+            if (!seen.Add(item)) throw new BusinessRuleException(field.Label + "包含重复的选项值");
+            selected.Add(item);
+        }
+        return selected;
     }
 }
