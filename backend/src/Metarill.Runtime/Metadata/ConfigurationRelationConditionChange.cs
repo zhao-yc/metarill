@@ -42,7 +42,7 @@ internal sealed class ConfigurationRelationConditionChange(SqlRowStore store, lo
                 ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind)))
             return $"{label}显示自动字段 {nameField}，变更后没有可读的标量";
         var lost = ConfigurationSortRules.FindLostReference(order, derived.PreviousFields,
-            columns.Values.Select(column => column.ColumnName), derived.ChangedFields, caseInsensitiveColumns: controlKind == "List");
+            columns.Values.Select(column => column.ColumnName), derived.ChangedFields, caseInsensitiveColumns: controlKind is "List" or "MultiCheckBoxDatabase");
         return lost is null ? null : $"{label}排序自动字段 {lost}，变更后不可读取或无法唯一确定";
     }
 

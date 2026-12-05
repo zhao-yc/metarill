@@ -839,7 +839,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var selected=catalog.ConfigPages.SingleOrDefault(page=>page.ConfigTableId==target.Id&&page.Id==pageId&&
                 (page.YzProjectId.Length==0||page.YzProjectId==catalog.YzProjectId));
             if(selected is null)return null;
-            if(nameOverride.Length==0||nameOverride==name)return (selected,name);
+            if(nameOverride.Length==0||nameOverride.Equals(name,StringComparison.OrdinalIgnoreCase))return (selected,name);
             var checkboxOwner=catalog.ConfigTables.Single(table=>table.Id==relation.ConfigTableId);
             return ProjectCheckboxDisplayOverride(catalog,checkboxOwner,relation,target,selected,checkboxBase,checkboxEffective) is {} displayName
                 ?(selected,displayName):null;

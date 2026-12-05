@@ -260,12 +260,38 @@ public sealed class DatabaseCheckboxGenerationTests
 
     /// <summary>冗余及显式／自动非冗余名称均生成同一原候选路由，不写手工业务或新弹层。</summary>
     [Theory][InlineData(false,false)][InlineData(true,false)][InlineData(true,true)]
-    public async Task Generates_checkbox_contracts_and_protects_handwritten_partial(bool nonRedundant,bool automatic)
+    [InlineData(false,false,true)][InlineData(true,true,true)]
+    public async Task Generates_checkbox_contracts_and_protects_handwritten_partial(bool nonRedundant,bool automatic,bool legacyNameCase=false)
     {
-        var catalog=Catalog(nonRedundant,automatic);var page=catalog.ConfigPages.Single(item=>item.Id=="201");page.IsImport=1;page.IsExport=1;var boundary=Path.Combine(Path.GetTempPath(),"metarill-checkbox-generation");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
+        var catalog=Catalog(nonRedundant,automatic);
+        if(legacyNameCase)
+        {
+            catalog.ConfigColumns.Single(column=>column.ConfigTableId=="3"&&column.ColumnName=="name").ColumnName="Name";
+            catalog.ConfigColumns.Single(column=>column.Id=="25").ControlDetail="旧第一段;旧第二段;parent_id=@parentId;NAME desc";
+            catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId=="25").Extra["controlDetail"]=
+                JsonSerializer.SerializeToElement("""{"nameField":"nAME"}""");
+        }
+        var page=catalog.ConfigPages.Single(item=>item.Id=="201");page.IsImport=1;page.IsExport=1;var boundary=Path.Combine(Path.GetTempPath(),"metarill-checkbox-generation");var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
         try
         {
             var output=Path.Combine(directory,"generated");new CSharpGenerator().Generate(catalog,output,"Example.Checkbox");
+            if (legacyNameCase)
+            {
+                var model = GenerationModel.Create(catalog, "Example.Checkbox");
+                var owner = model.Tables.Single(table => table.Source.Id == "2");
+                var binding = Assert.Single(DatabaseCheckboxCompilation.ForPage(model, owner, owner.Pages.Single()));
+                Assert.Equal("Name", binding.Name.Source.ColumnName);
+                Assert.Equal("Name", binding.Order[0].Column.Source.ColumnName);
+                Assert.Equal("targetNames", binding.Names!.JsonName);
+                Assert.False(binding.UsesNameOverride);
+                if (!nonRedundant)
+                {
+                    var propagated = RelationPropagationCompilation.Bindings(model);
+                    Assert.Contains(propagated, item => item.Foreign.Source.Id == "25" && item.Value.Source.ColumnName == "Name" &&
+                        item.Cache.Source.ColumnName == "target_names");
+                    _ = Metarill.Data.Relations.RelationMutationPlan.Compile(catalog, RelationPropagationCompilation.Definitions(propagated));
+                }
+            }
             var source=File.ReadAllText(Path.Combine(output,"Services/RelationSourceService.g.cs"));
             Assert.Contains("CheckboxScope201_25Async",source);Assert.Contains("DatabaseCheckboxValue.Parse",source);Assert.Contains("query.ForUpdate()",source);Assert.DoesNotContain("RequirePagePermission(\"301\", \"list\")",source);
             var controller=File.ReadAllText(Path.Combine(output,"Controllers/RelationSourcePage201Controller.g.cs"));Assert.Contains("findNameIdTarget25",controller);Assert.Contains("RelationOptionAuthorization.Require",controller);
@@ -305,8 +331,9 @@ public sealed class DatabaseCheckboxGenerationTests
     [InlineData(true,1,true,"text-both","","","compound-owner")]
     [InlineData(false,0,true,"","","ordinary-compound","compound-owner")]
     [InlineData(true,1,true,"","","ordinary-compound","compound-owner-numeric")]
+    [InlineData(false,1,true,"","","","",true)]
     public async Task Checkbox_page_label_override_reuses_candidate_range_and_name_array(bool automatic,int targetStorage,bool explicitPage,
-        string textParents="",string parentMode="",string targetParentMode="",string sourceParentMode="")
+        string textParents="",string parentMode="",string targetParentMode="",string sourceParentMode="",bool mixedCaseName=false)
     {
         var catalog=Published(Catalog(true,automatic));
         var target=catalog.ConfigTables.Single(table=>table.Id=="3");target.IsRongyu=targetStorage;
@@ -316,7 +343,8 @@ public sealed class DatabaseCheckboxGenerationTests
         var source=catalog.ConfigColumns.Single(column=>column.Id=="25");
         if(!explicitPage)source.Extra.Remove("linkConfigPageId");
         var settings=catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId==source.Id);
-        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement("""{"nameField":"short_name"}""");
+        settings.Extra["controlDetail"]=JsonSerializer.SerializeToElement(mixedCaseName
+            ? """{"nameField":"SHORT_Name"}""" : """{"nameField":"short_name"}""");
         var page=catalog.ConfigPages.Single(page=>page.Id=="201");page.IsImport=1;page.IsExport=1;
         var formParent=parentMode.Length>0;
         if(formParent)

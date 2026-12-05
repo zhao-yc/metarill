@@ -224,7 +224,7 @@ internal static partial class BackendRenderer
         {
             if(checkbox.SharedDerivedPageScope||!NonRedundantReadCompilation.Physical(model,checkbox.Target,checkbox.Name))return true;
             var baseline=DatabaseCheckboxDefinition.Parse(checkbox.Source.Source.ControlDetail).NameField;
-            return checkbox.Target.Columns.Any(column=>column.Source.ColumnName==baseline&&
+            return checkbox.Target.Columns.Any(column=>column.Source.ColumnName.Equals(baseline,StringComparison.OrdinalIgnoreCase)&&
                 !NonRedundantReadCompilation.Physical(model,checkbox.Target,column));
         }))
         {

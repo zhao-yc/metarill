@@ -39,8 +39,13 @@ public static class MultiNameStorageColumns
     /// <summary>表级值继续沿原辅助名，实际页面额外维护的简称使用目标列名。</summary>
     public static string CacheColumn(ColumnMetadata source,string actualLabel)
     {
-        var declared=source.ControlKind=="MultiSelectPage" ? SelectionControlDetail.DeclaredNameField(source.ControlDetail) : actualLabel;
-        return NameColumn(source,declared.Equals(actualLabel,StringComparison.OrdinalIgnoreCase)?declared:actualLabel);
+        var declared = source.ControlKind switch
+        {
+            "MultiSelectPage" => SelectionControlDetail.DeclaredNameField(source.ControlDetail),
+            "MultiCheckBoxDatabase" => Label(source) ?? actualLabel,
+            _ => actualLabel
+        };
+        return NameColumn(source, declared.Equals(actualLabel, StringComparison.OrdinalIgnoreCase) ? declared : actualLabel);
     }
 
     /// <summary>功能表的名称随详情控件生成。按有效名称计算回显属性，主键显示直接使用 ID 数组。</summary>

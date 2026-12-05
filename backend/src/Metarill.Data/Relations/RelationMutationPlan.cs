@@ -130,7 +130,7 @@ public sealed class RelationMutationPlan
             if(foreign.LinkConfigTableId.Length>0&&foreign.LinkConfigTableId!=target.Id)throw new InvalidOperationException("传播外键目标与发布关系不一致。");
             var stem=foreign.ColumnName[..^suffix.Length];
             var expected=definition.Multiple?MultiNameStorageColumns.CacheColumn(foreign,value.ColumnName):stem+"_"+value.ColumnName;
-            var comparison=foreign.ControlKind=="MultiSelectPage"?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
+            var comparison=definition.Multiple?SelectionControlDetail.DisplayComparison(foreign.ControlKind):StringComparison.Ordinal;
             var cross=CrossTableCacheProof.Require(catalog,source,foreign,target,value,cache,definition,definitions);
             var selfTree=SelfTreeCache.Require(catalog,source,foreign,target,value,cache,definition,cross);
             if(foreign.LogicalType=="int32"&&!selfTree)

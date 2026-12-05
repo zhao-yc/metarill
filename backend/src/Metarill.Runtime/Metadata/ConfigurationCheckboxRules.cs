@@ -29,28 +29,29 @@ internal static class ConfigurationCheckboxRules
 
         var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
         var (display, columns) = await ConfigurationSelectionRules.ReadDisplayFieldAsync(store, project, target,
-            Id(target.Id, "目标表"), effective.NameField, "数据库复选", token);
+            Id(target.Id, "目标表"), effective.NameField, "数据库复选", token, StringComparison.OrdinalIgnoreCase);
+        var displayName = display.ColumnName;
         var queryable = ConfigurationPageQueryRules.QueryableColumns(target, columns);
         if (!queryable.Any(column => column.Id == display.Id) || ArrayFieldControl.UsesJsonArray(display.LogicalType, display.ControlKind))
             throw Error("显示字段必须为实际可读取的单值字段：" + effective.NameField);
         // 页级简称在生成时必须从实际字典页读取，保存时先核对直接映射或级联投影。
         var dictionaryId = DictionaryPageId(source, effective);
-        if (GlobalCrossTableTarget.IsLogicalCrossName(target, columns, effective.NameField))
+        if (GlobalCrossTableTarget.IsLogicalCrossName(target, columns, displayName))
             await ConfigurationCascadeRules.RequirePublishedGlobalCrossNameAsync(store, project,
-                dictionaryId.Length == 0 ? null : Id(dictionaryId, "目标页"), target, columns, effective.NameField,
-                "数据库复选目标页面未开放读取显示字段：" + effective.NameField, token);
-        else if (effective.NameField != baseline.NameField && dictionaryId.Length > 0 &&
+                dictionaryId.Length == 0 ? null : Id(dictionaryId, "目标页"), target, columns, displayName,
+                "数据库复选目标页面未开放读取显示字段：" + displayName, token);
+        else if (!displayName.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase) && dictionaryId.Length > 0 &&
             SupportsCrossTableAlias(owner) && SupportsCrossTableAlias(target) &&
-            ConfigurationCascadeRules.CrossTableNames(columns).Contains(effective.NameField, StringComparer.Ordinal))
+            ConfigurationCascadeRules.CrossTableNames(columns).Contains(displayName, StringComparer.Ordinal))
         {
             var pageId = Id(dictionaryId, "目标页");
             if (!await ConfigurationCascadeRules.PublishesCrossTableFieldAsync(store, project, pageId, target, columns,
-                    effective.NameField, token))
+                    displayName, token))
                 await ConfigurationSelectionRules.RequirePageDisplayProjectionAsync(store, project, pageId, display,
-                    "数据库复选目标页面未开放读取显示字段：" + effective.NameField, token);
+                    "数据库复选目标页面未开放读取显示字段：" + displayName, token);
         }
 
-        ConfigurationSortRules.RequireFields(queryable, effective.OrderBy, "数据库复选");
+        ConfigurationSortRules.RequireFields(queryable, effective.OrderBy, "数据库复选", caseInsensitiveColumns: true);
         await ConfigurationRelationConditions.RequireValidAsync(store, project, target, queryable, source, "数据库复选",
             effective.WhereSql, token, formScope);
         return target;
@@ -94,7 +95,8 @@ internal static class ConfigurationCheckboxRules
         return RequireUnreferencedAsync(store, project, async (source, baseline, effective) =>
         {
             var selectedPage = DictionaryPageId(source, effective);
-            if ((!global && effective.NameField == baseline.NameField) || !names.Contains(effective.NameField) ||
+            if ((!global && effective.NameField.Equals(baseline.NameField, StringComparison.OrdinalIgnoreCase)) ||
+                !names.Contains(effective.NameField, StringComparer.OrdinalIgnoreCase) ||
                 (selectedPage != pageKey && !(implicitPage && selectedPage.Length == 0))) return null;
             var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
             if (target.Id != dictionary.Id) return null;
@@ -115,8 +117,8 @@ internal static class ConfigurationCheckboxRules
         {
             var current = TargetReferences(effective, source);
             if (current.TableIds.Length > 0 && !current.TableIds.Contains(key, StringComparer.Ordinal)) return null;
-            var usage = effective.NameField == name ? "显示" :
-                ConfigurationSortRules.ReferencesField(effective.OrderBy, name) ? "排序" : null;
+            var usage = effective.NameField.Equals(name, StringComparison.OrdinalIgnoreCase) ? "显示" :
+                ConfigurationSortRules.ReferencesField(effective.OrderBy, name, caseInsensitiveColumns: true) ? "排序" : null;
             if (usage is null && string.IsNullOrWhiteSpace(effective.WhereSql)) return null;
             var target = await ResolveEffectiveAsync(store, project, source, baseline, effective, token);
             if (target.Id != key) return null;

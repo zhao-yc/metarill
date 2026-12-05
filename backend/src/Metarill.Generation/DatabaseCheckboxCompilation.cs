@@ -137,6 +137,10 @@ internal static class DatabaseCheckboxCompilation
             var definition=rootDefinition?baseline:baseline.WithPageOverride(field?.Extra.GetValueOrDefault("controlDetail").ToString());
             var target=Target(model,source,definition);if(target.Source.Id!=Target(model,source,baseline).Source.Id)return Gap("页级目标覆盖未绑定同一物理关系，不能错读名称。");
             if(Protected(target)||target.Source.IsFunctionTable==1)return Gap("目标必须是有记录的业务表。");
+            // 大小写变体属于同一目标字段，不能误当成需额外持久化的页级简称。
+            var targetNames = target.Columns.Select(column => column.Source.ColumnName).ToArray();
+            baseline = baseline.BindName(targetNames);
+            definition = definition.BindName(targetNames);
             // 仅有页面和表级条件差异时按目标字段类型复核，沿用实际字典页的固定条件。
             IReadOnlyDictionary<string,string>? conditionTypes=null;
             bool SameConditions(string? first,string? second,PageModel? dictionary)=>
@@ -241,7 +245,7 @@ internal static class DatabaseCheckboxCompilation
             var pageNames=table.Source.IsRongyu==1&&!functionForm&&namePage is not null&&namePage.Source.Id==fixedPage
                 ?model.Catalog.ConfigPageColumns.Where(setting=>setting.ConfigColumnId==source.Source.Id&&
                     table.Pages.Any(candidate=>candidate.Source.Id==setting.ConfigPageId))
-                    .Select(setting=>baseline.WithPageOverride(setting.Extra.GetValueOrDefault("controlDetail").ToString()).NameField)
+                    .Select(setting=>baseline.WithPageOverride(setting.Extra.GetValueOrDefault("controlDetail").ToString()).BindName(targetNames).NameField)
                     .Where(field=>field!="id")
                     .ToHashSet(StringComparer.Ordinal):[];
             var hasPageNameOverride=pageNames.Any(field=>field!=baseline.NameField);
@@ -638,7 +642,7 @@ internal static class DatabaseCheckboxCompilation
             var orderBy=definition.OrderBy;
             if(string.IsNullOrWhiteSpace(orderBy)&&table.Source.IsRongyu==0)
                 orderBy=namePage?.Source.OrderBy??"";
-            var order=GenerationModel.ValidateOrderBy(string.IsNullOrWhiteSpace(orderBy)?definition.NameField+" asc":orderBy,target.Columns).ToList();
+            var order=GenerationModel.ValidateOrderBy(string.IsNullOrWhiteSpace(orderBy)?definition.NameField+" asc":orderBy,target.Columns,caseInsensitiveColumns:true).ToList();
             if (order.Any(item => item.Column.IsJsonArray || ManagerCredentialCompilation.IsCredential(target, item.Column)))
                 return Gap("候选排序须为非凭据标量。");
             var joinedOrder = order.Select(item => item.Column).Where(column =>

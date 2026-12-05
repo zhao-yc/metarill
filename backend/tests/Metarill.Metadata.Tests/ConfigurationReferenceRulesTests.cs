@@ -126,12 +126,13 @@ public sealed class ConfigurationReferenceRulesTests
 
     /// <summary>复选旧字面值和四段配置沿生成器的同一目标绑定及默认名称。</summary>
     [Theory]
-    [InlineData("target_table")]
-    [InlineData("原标题;原值;active=1;id DESC")]
-    public void Database_checkbox_legacy_target_references_keep_default_name(string detail)
+    [InlineData("target_table", "name")]
+    [InlineData("原标题;原值;active=1;id DESC", "name")]
+    [InlineData("target_table", "Name")]
+    public void Database_checkbox_legacy_target_references_keep_default_name(string detail, string actualName)
     {
         var catalog = Catalog();
-        catalog.ConfigColumns.Single(column => column.Id == "11").ColumnName = "name";
+        catalog.ConfigColumns.Single(column => column.Id == "11").ColumnName = actualName;
         var source = catalog.ConfigColumns.Single(column => column.Id == "21");
         source.ControlKind = "MultiCheckBoxDatabase";
         source.ColumnName = "target_table_ids";

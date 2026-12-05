@@ -55,7 +55,8 @@ internal static class SelectionDisplayFieldCompilation
         var declared = table.Columns.SingleOrDefault(column => column.JsonName == GenerationModel.Camel(alias));
         if (declared is not null)
         {
-            if (declared.Source.ColumnName != alias || declared.Type != "string?" || declared.IsSystem ||
+            if (!declared.Source.ColumnName.Equals(alias, SelectionControlDetail.DisplayComparison(source.Source.ControlKind)) ||
+                declared.Type != "string?" || declared.IsSystem ||
                 declared.Source.ControlKind is "FileLibrary" or "MultiCheckBoxDatabase" or "MultiSelectPage")
                 throw new InvalidOperationException("功能表的多值名称辅助字段须为同名字符串字段。");
             return declared;

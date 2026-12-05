@@ -5807,6 +5807,45 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal("", effective.OrderBy);
     }
 
+    /// <summary>旧复选沿实际显示列校验，页级仅改大小写仍是同一个依赖。</summary>
+    [Fact]
+    public async Task Database_checkbox_resolves_the_actual_case_of_its_label_in_configuration()
+    {
+        using var f = new Fixture();
+        AddSelectionTargets(f);
+        var source = f.Get("config_column", 20);
+        source["column_name"] = "department_ids";
+        source["logical_type"] = "string";
+        source["column_type"] = "nvarchar";
+        source["is_virtual_column"] = 0;
+        source["is_join_column"] = 0;
+        source["link_config_table_id"] = 11L;
+        var target = f.Get("config_column", 62);
+        target["column_name"] = "Name";
+        target["is_virtual_column"] = 0;
+        target["is_join_column"] = 0;
+        target["control_kind"] = "";
+        const string legacy = "department";
+        const string overlay = """{"nameField":"nAME"}""";
+        await Save("config_column", 20, new() { ["control_kind"] = "MultiCheckBoxDatabase", ["control_detail"] = legacy });
+        await Save("config_page_column", 40, new() { ["control_detail"] = overlay });
+        Assert.Equal(legacy, f.Get("config_column", 20)["control_detail"]);
+        Assert.Equal(overlay, f.Get("config_page_column", 40)["control_detail"]);
+
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => WriteRuleConfigurationFixtureAsync(f,
+            "config_column", "6217714881724416", 62, RecordMutationOperation.Update, new() { ["column_name"] = "other_name" }));
+        Assert.Contains("数据库复选显示字段 Name", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        Task<bool> Save(string table, long id, Dictionary<string, object?> change) => f.Session.InTransactionAsync(async () =>
+        {
+            Assert.Equal(1, await f.Store.UpdateAsync(table, id, change));
+            await f.Observer.BeforeCommitAsync(f.Context(table, id, change));
+            return true;
+        });
+    }
+
     [Theory]
     [InlineData("department_id","int64")]
     [InlineData("department_ids","int64")]

@@ -48,6 +48,13 @@ public sealed record DatabaseCheckboxDefinition(string TableId,string Table,stri
         }
         catch(JsonException error){throw new InvalidOperationException("数据库复选配置不是有效JSON。",error);}
     }
+    /// <summary>只在已核对的目标目录中选择实际列名，原始控件明细继续原样保存。</summary>
+    public DatabaseCheckboxDefinition BindName(IEnumerable<string> columns)
+    {
+        var actual = SelectionControlDetail.BindDisplayField("MultiCheckBoxDatabase", NameField, columns);
+        return actual == NameField ? this : this with { NameField = actual };
+    }
+
     /// <summary>不同页面可以改变名称和排序，持久名称副本须沿用同一候选条件。</summary>
     public bool HasSameCondition(DatabaseCheckboxDefinition other,IEnumerable<string> fields)
     {

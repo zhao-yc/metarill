@@ -171,9 +171,9 @@ internal static class ConfigurationReferenceRules
                     var referenced = CheckboxTarget(source, baseline);
                     if (referenced is null) return;
                     if (effective != baseline && CheckboxTarget(source, effective)?.Id != referenced.Id) return;
-                    Add(source, field, referenced, "nameField", effective.NameField);
+                    Add(source, field, referenced, "nameField", effective.NameField, caseInsensitiveColumn: true);
                     Add(source, field, referenced, "idField", "id");
-                    AddDictionaryQuery(source, field, referenced, effective.WhereSql, effective.OrderBy);
+                    AddDictionaryQuery(source, field, referenced, effective.WhereSql, effective.OrderBy, caseInsensitiveOrder: true);
                     return;
                 }
                 var detail = Definition(string.IsNullOrWhiteSpace(overrideText) ? source.ControlDetail : overrideText);

@@ -34,7 +34,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
         var page=sourceParentId is null?global?.Page??RequireProjectCheckboxPage(catalog,source,relation,target,pageId):
             RequireProjectCheckboxParent(catalog,source,relation,target,pageId,sourceParentId).Page;
         var original=global?.Name??RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id))
-            .Single(column=>column.ColumnName==baseline.NameField);
+            .Single(column=>column.ColumnName.Equals(baseline.NameField,StringComparison.OrdinalIgnoreCase));
         var storage=MetadataStoragePolicy.ForTable(catalog,target);
         var exactNonRedundant=global is {UsesNonRedundantExactCheckboxPage:true};
         var globalScalarNames=global is {AllowsCheckboxScalarNameOverrides:true};
@@ -117,7 +117,7 @@ internal sealed record MySqlPublishedRelationCondition(string Definition,IReadOn
             throw new InvalidOperationException("复选名称副本各来源页须使用同一附加条件。");
         if(value.Id==original.Id)return page;
         if((!CheckboxLabelPublished(catalog,pageId,value.Id)&&!PublishedCrossName(value))||
-            !overrides.Any(definition=>definition.NameField==value.ColumnName&&SameRange(definition)))
+            !overrides.Any(definition=>definition.NameField.Equals(value.ColumnName,StringComparison.OrdinalIgnoreCase)&&SameRange(definition)))
             throw new InvalidOperationException("复选名称副本缺少已发布的来源覆盖或目标显示字段。");
         return page;
     }

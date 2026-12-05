@@ -28,9 +28,10 @@ public sealed record SelectionControlDetail(string PageId, string NameField, str
         return stem + "_" + label;
     }
 
-    /// <summary>原下拉和弹窗选择按 Java 属性名读取物理列，列名匹配不区分字母大小写。</summary>
+    /// <summary>原选择类控件按 Java 属性名读取物理列，列名匹配不区分字母大小写。</summary>
     public static StringComparison DisplayComparison(string kind) =>
-        kind is "List" or "SelectPage" or "MultiSelectPage" ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        kind is "List" or "SelectPage" or "MultiSelectPage" or "MultiCheckBoxDatabase"
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     /// <summary>绑定目录中的实际名称。未声明名称留给调用方按原入口拒绝。</summary>
     public static string BindDisplayField(string kind, string requested, IEnumerable<string> declared) =>

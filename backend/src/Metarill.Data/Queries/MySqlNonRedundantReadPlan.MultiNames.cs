@@ -34,8 +34,8 @@ public static partial class MySqlNonRedundantReadCompiler
             effective.TableId.Length>0&&effective.TableId!=target.Id||effective.Table.Length>0&&effective.Table!=target.TableName||
             !IsProjectFixedMultiPage(catalog,target,page,checkboxAccount:true))return null;
         var labels=RelationStorageColumns.Expand(target,catalog.ConfigColumns.Where(column=>column.ConfigTableId==target.Id));
-        var original=labels.SingleOrDefault(column=>column.ColumnName==baseline.NameField);
-        var display=labels.SingleOrDefault(column=>column.ColumnName==effective.NameField);
+        var original=labels.SingleOrDefault(column=>column.ColumnName.Equals(baseline.NameField,StringComparison.OrdinalIgnoreCase));
+        var display=labels.SingleOrDefault(column=>column.ColumnName.Equals(effective.NameField,StringComparison.OrdinalIgnoreCase));
         if(original is null||display is null)return null;
 
         // 自动名称没有独立字段映射，默认名称和简称各按其实际字典页证明。
@@ -106,8 +106,9 @@ public static partial class MySqlNonRedundantReadCompiler
             var globalProjectPage=false;
             if(relation.ControlKind=="MultiCheckBoxDatabase")
             {
-                var baseline=DatabaseCheckboxDefinition.Parse(relation.ControlDetail);
-                var definition=baseline.WithPageOverride(overlay);
+                var names = columns[target.Id].Keys;
+                var baseline=DatabaseCheckboxDefinition.Parse(relation.ControlDetail).BindName(names);
+                var definition=baseline.WithPageOverride(overlay).BindName(names);
                 pageId=definition.PageId;
                 string? globalPageId=null;
                 PageMetadata? defaultGlobalPage=null;

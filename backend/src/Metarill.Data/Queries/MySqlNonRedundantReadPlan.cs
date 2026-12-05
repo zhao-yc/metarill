@@ -1099,7 +1099,7 @@ public static partial class MySqlNonRedundantReadCompiler
             var (sourcePage,overridden,applyPageScope,control,nameOverride)=ProjectMultiTarget(table,owner,relation,target);
             display=nameOverride??display;
             var value=Column(target,display);
-            if(relation.ControlKind=="MultiSelectPage")display=value.ColumnName;
+            display=value.ColumnName;
             if(checkboxSourceParentId is not null)
             {
                 var (page,targetParent,sourceParent)=MySqlPublishedRelationCondition.RequireProjectCheckboxParent(
