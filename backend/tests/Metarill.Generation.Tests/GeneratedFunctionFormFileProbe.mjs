@@ -9,6 +9,7 @@ const Vue = require('vue')
 const { parse } = require('@vue/compiler-sfc')
 const frontend = join(process.argv[2], 'frontend')
 const source = await readFile(join(frontend, 'pages/yzp/summary_form-detail-102.vue'), 'utf8')
+const arrayRule = process.argv[3] === 'array-rule'
 const librarySource = await readFile(join(frontend, 'components/yzp-file-library/yzp-file-library.vue'), 'utf8')
 const treeSource = await readFile(join(frontend, 'common/yzp_runtime/fileLibraryFolderTree.js'), 'utf8')
 const { descriptor, errors } = parse(librarySource)
@@ -60,7 +61,25 @@ const form = mountGenerated(source, {}, {}, {
 })
 let failure
 try {
+ if (arrayRule) {
+  const runtime = join(frontend, 'common/yzp_runtime')
+  const utils = { isBlank: value => value == null || typeof value === 'string' && !value.trim() }
+  const rules = (await readFile(join(runtime, 'buttonVisibleRule.js'), 'utf8'))
+   .replace(/^import .*$/m, '').replace(/^export\s*\{[\s\S]*?\}\s*$/m, '')
+  const evaluate = new Function('utils', rules + ';return evaluateRule')(utils)
+  const source = await readFile(join(runtime, 'yzp-runtime.js'), 'utf8')
+  const buttonStart = source.indexOf('\tisButtonVisible(')
+  const buttonEnd = source.indexOf('\n\tisColumnVisible(', buttonStart)
+  assert(buttonStart >= 0 && buttonEnd > buttonStart)
+  form.yzp.isButtonVisible = new Function('utils', 'evaluateButtonVisibleRuleCore',
+   'return ({' + source.slice(buttonStart, buttonEnd) + '}).isButtonVisible')(utils, evaluate)
+  form.state.entity.customerIds = [selectedId, uploadedId]
+  form.state.entity.approvedIds = [selectedId]
+  form.state.entity.rulePayload = '{"items":["项目"]}'
+  form.state.permissionVersion++
+ }
  await form.flush()
+ if (arrayRule) assert.equal(form.state.customerButtonShow63, false)
  const file = controls.at(-1)
  assert.ok(file)
  assert.equal(file.pageId, '102')
@@ -87,6 +106,20 @@ try {
 
  file.confirmManagerDialog()
  await form.flush()
+ if (arrayRule) {
+  assert.equal(form.state.customerButtonShow63, true, '原附件确认后公开可用动作')
+  for (const [field, value] of [['rulePayload', '{"items":[]}'], ['customerIds', [selectedId]], ['approvedIds', []]]) {
+   const previous = form.state.entity[field]
+   form.state.entity[field] = value
+   await form.flush()
+   assert.equal(form.state.customerButtonShow63, false, field)
+   form.state.customerButtonHandler63()
+   assert(!form.requests.some(item => item.options.url === '/admin/sys/config_button/execute'))
+   form.state.entity[field] = previous
+   await form.flush()
+   assert.equal(form.state.customerButtonShow63, true, field)
+  }
+ }
  form.state.customerButtonHandler63()
  form.dialogs.at(-1).success({ confirm: true })
  await form.flush()

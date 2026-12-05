@@ -102,6 +102,15 @@ public sealed class AgentHostCatalog
             var jsonColumns = tableColumns.Where(column =>
                 column.LogicalType.Equals("json", StringComparison.OrdinalIgnoreCase) &&
                 column.ControlKind is not ("FileLibrary" or "MultiCheckBoxDatabase" or "MultiSelectPage")).ToArray();
+            // 功能表的按钮读取当前表单。虚拟字段可用，只有列表勾选的字段不会进入表单绑定。
+            var functionForm = table.IsFunctionTable == 1;
+            var buttonFieldIds = functionForm
+                ? fields.Where(field => field.IsVisibleInEdit()).Select(field => field.ConfigColumnId).ToHashSet(StringComparer.Ordinal)
+                : visibleFieldIds;
+            var buttonColumns = tableColumns.Where(column => buttonFieldIds.Contains(column.Id) &&
+                (functionForm ? !MetadataNames.IsSystemColumn(column.ColumnName) : column.IsVirtualColumn == 0)).ToArray();
+            var buttonArrays = buttonColumns.Where(column => ArrayFieldControl.UsesJsonArray(column.LogicalType, column.ControlKind))
+                .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal);
             var required = fields.Where(DeclaresRequiredInput)
                 .Select(field => (Field: field, Column: catalog.ConfigColumns.Single(column => column.Id == field.ConfigColumnId)))
                 .Where(entry => RequiresCreateInput(entry.Field, entry.Column))
@@ -116,13 +125,12 @@ public sealed class AgentHostCatalog
             return new AgentPublishedPage(catalog.YzProjectId, page.Id, page.Name, table.TableName,
                 RequiresParent(page.WhereSql,table,catalog), Array.AsReadOnly(required))
             {
-                TableId = table.Id, IsFunctionTable = table.IsFunctionTable == 1, RecordNames=recordNames,
+                TableId = table.Id, IsFunctionTable = functionForm, RecordNames=recordNames,
                 RecordJsonColumns = jsonColumns.Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
                 RecordMonthColumns = tableColumns.Where(column => column.ControlKind is "month" or "Month")
                     .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
                 RecordArrayColumns = arrayColumns,
-                ButtonArrayColumns = visibleColumns.Select(column => column.ColumnName).Where(arrayColumns.ContainsKey)
-                    .ToFrozenSet(StringComparer.Ordinal),
+                ButtonArrayColumns = buttonArrays,
                 RecordConstantDisplays = constantDisplays,
                 RecordRelationAliases = pageAliases,
                 UnpublishedRelationAliases = unavailableAliases,
@@ -132,8 +140,8 @@ public sealed class AgentHostCatalog
                 RecordTimeFields = CompileRuleFieldModes(visibleColumns,recordNames,pageAliases,
                     column=>ClockTimeValue.RuleIsClock(column.LogicalType,column.ControlKind),
                     relation=>relation.TimeType switch{"clock"=>true,"duration"=>false,_=>null}),
-                ButtonJsonColumns = jsonColumns.Where(column => visibleFieldIds.Contains(column.Id) && column.IsVirtualColumn == 0 &&
-                        column.ControlKind is not ("Image" or "MultiImage" or "Upload" or "Video"))
+                ButtonJsonColumns = buttonColumns.Where(column => column.LogicalType.Equals("json", StringComparison.OrdinalIgnoreCase) &&
+                        !buttonArrays.Contains(column.ColumnName))
                     .Select(column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal),
                 CanUpdate = PageUpdatePolicy.CanUpdate(page),
                 ReadOnlyCondition = page.Extra.GetValueOrDefault("readOnlyCondition").ToString(),
@@ -196,11 +204,11 @@ public sealed class AgentHostCatalog
             .Select(column => GeneratedRecordJsonName(column.ColumnName)+"Show")
             .Where(field => !names.ContainsKey(field) && !page.RecordConstantDisplays.ContainsKey(field)).ToHashSet(StringComparer.Ordinal);
         if(rule.Fields.Any(field=>unavailableDisplays.Contains(field)||page.UnpublishedRelationAliases.Contains(field.Split('.')[0])))return null;
-        // 记录按钮可读取本页已发布数组的长度，只解码确实声明为 JSON 对象的根。
+        // 按钮的数组及 JSON 路径仅绑定当前页按用途发布的字段。
         var jsonFields = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in rule.Fields.Where(value => value.Contains('.')))
         {
-            if (!page.IsFunctionTable && ButtonVisibilityRule.ArrayLengthRoot(field) is { } arrayRoot &&
+            if (ButtonVisibilityRule.ArrayLengthRoot(field) is { } arrayRoot &&
                 (page.RecordRelationAliases.GetValueOrDefault(arrayRoot)?.IsArray == true ||
                  names.TryGetValue(arrayRoot, out var arrayColumn) && page.ButtonArrayColumns.Contains(arrayColumn)))
                 continue;

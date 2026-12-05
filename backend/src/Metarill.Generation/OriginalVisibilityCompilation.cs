@@ -60,7 +60,7 @@ internal static class OriginalVisibilityCompilation
 
     /// <summary>只发布规则实际引用的别名、布尔控件、日期时间及已声明 JSON 对象。</summary>
     private static Dictionary<string, object> Options(PageModel page, string rule, bool forDetail = false,
-        Func<string,ColumnModel?>? implicitName = null, bool requireBoundFields = false, bool allowArrayLength = false)
+        Func<string,ColumnModel?>? implicitName = null, bool requireBoundFields = false)
     {
         var options = new Dictionary<string, object>(StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(rule)) return options;
@@ -81,7 +81,7 @@ internal static class OriginalVisibilityCompilation
             var nested = names.Length == 2;
             var jsonRoot = nested ? ReadProjectionCompilation.VisibilityJsonRoot(page, path) : null;
             var column = nested
-                ? jsonRoot ?? (allowArrayLength ? ResolveArrayLengthField(page, path, implicitName) : null)
+                ? jsonRoot ?? ResolveArrayLengthField(page, path, implicitName)
                 : ResolveField(page, names[0]);
             if (column is null && !nested && forDetail && ResolveConstantDisplayField(page, names[0]) is { } constant)
             {
@@ -122,7 +122,7 @@ internal static class OriginalVisibilityCompilation
     /// <summary>字段与分组使用同一已发布的详情别名。</summary>
     internal static Dictionary<string,object> DetailOptions(GenerationModel model,TableModel table,PageModel page,string rule) =>
         Options(page,rule,forDetail:true,implicitName:name=>ImplicitDetailName(model,table,page,name),
-            requireBoundFields:table.Source.IsFunctionTable==1,allowArrayLength:true);
+            requireBoundFields:table.Source.IsFunctionTable==1);
 
     /// <summary>列表与详情按钮共用原规则参数，记录授权继续由原入口执行。</summary>
     internal static Dictionary<string, object> Button(GenerationModel model,TableModel table,PageModel page, string id, string scheme, string rule)
@@ -130,8 +130,7 @@ internal static class OriginalVisibilityCompilation
         var config = new Dictionary<string, object> { ["buttonId"] = id, ["visibleScheme"] = scheme, ["visibleRuleJson"] = rule };
         // OnlyDeve 由原运行时直接隐藏，保留其暂未启用的规则配置。
         foreach (var (key, value) in Options(page,rule,implicitName:name=>ImplicitDetailName(model,table,page,name),
-            requireBoundFields:table.Source.IsFunctionTable==1&&scheme is ("" or "Normal" or "AlwaysVisible" or "VisibleWhenWritable"),
-            allowArrayLength:table.Source.IsFunctionTable==0))
+            requireBoundFields:table.Source.IsFunctionTable==1&&scheme is ("" or "Normal" or "AlwaysVisible" or "VisibleWhenWritable")))
             config.Add(key, value);
         return config;
     }

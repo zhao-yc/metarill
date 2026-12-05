@@ -1737,6 +1737,46 @@ public sealed class FunctionTableGenerationTests : IDisposable
         Assert.False(Directory.Exists(output));
     }
 
+    /// <summary>功能表的原按钮可以按实际附件、选择和 JSON 输入决定显示。</summary>
+    [Fact]
+    public async Task Function_form_buttons_use_virtual_detail_array_lengths()
+    {
+        var catalog = Catalog();
+        catalog.ConfigColumns.Single(column => column.Id == "26").ControlDetail = """{"pageId":"101","nameField":"name"}""";
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "93", ConfigTableId = "2", YzProjectId = "100", ColumnName = "rule_payload",
+            Name = "规则数据", LogicalType = "json", IsVirtualColumn = 1
+        });
+        catalog.ConfigPageColumns.Add(new() { Id = "193", ConfigPageId = "102", ConfigColumnId = "93", IsEdit = 1 });
+        catalog.ConfigButtons.Clear();
+        catalog.ConfigButtons.Add(JsonSerializer.SerializeToElement(new
+        {
+            id = "63", configPageId = "102", configTableId = "2", yzProjectId = "100",
+            name = "汇总", place = "Edit", actionType = 1, sql = "/admin/custom/report/preview",
+            visibleScheme = "AlwaysVisible", saveOption = "Save", isNeedConfirm = 1,
+            visibleRuleJson = """
+                {"conditions":[{"field":"attachments.length","operator":"gte","value":2},
+                {"field":"customer_ids.length","operator":"eq","value":2},{"field":"approvedIds.length","operator":"eq","value":1},
+                {"field":"rulePayload.items.length","operator":"eq","value":1}]}
+                """
+        }));
+
+        new ApplicationPackager().Create(catalog, output, "Example.FunctionForm", SourceRoot());
+        Assert.NotNull(Metarill.Runtime.Agent.AgentHostCatalog.ForApplication(catalog).FindButton("63"));
+        await VerifyVueAsync(output, "GeneratedFunctionFormFileProbe.mjs", "array-rule");
+        await BuildFullAsync(output);
+
+        // 功能表无列表回显，保留配置页的列表勾选并不能让已撤下的输入继续参加按钮规则。
+        var mapping = catalog.ConfigPageColumns.Single(field => field.ConfigColumnId == "37");
+        mapping.Extra["isInEdit"] = JsonSerializer.SerializeToElement(0);
+        mapping.Extra["isInGrid"] = JsonSerializer.SerializeToElement(1);
+        Assert.Null(Metarill.Runtime.Agent.AgentHostCatalog.ForApplication(catalog).FindButton("63"));
+        var error = Assert.Throws<InvalidOperationException>(() => new CSharpGenerator().Generate(catalog,
+            Path.Combine(output, "hidden"), "Example.FunctionForm"));
+        Assert.Contains("attachments.length", error.Message);
+    }
+
     /// <summary>只读、显隐、条件必填及原按钮使用真正发布在详情的表单值。</summary>
     [Theory]
     [InlineData("只读")]
