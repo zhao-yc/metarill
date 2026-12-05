@@ -103,6 +103,114 @@ public sealed partial class GlobalScopedCandidateTests
         }
     }
 
+    /// <summary>同项目发布的全局字典允许候选附加物理编号或已有联接名称。</summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    public async Task Global_list_option_detail_reuses_the_published_candidate_scope(int targetStorage, bool joinedDetail)
+    {
+        var catalog = GlobalDerivedTargetGenerationTests.Catalog(0, "int64", "int64");
+        catalog.ConfigTables.Single(table => table.Id == "1").IsRongyu = targetStorage;
+        catalog.ConfigColumns.Add(new()
+        {
+            Id = "16", ConfigTableId = "1", YzProjectId = "100",
+            ColumnName = "reference_code", LogicalType = "int64", Name = "参考编号"
+        });
+        var detailField = "reference_code";
+        var publishedOutput = detailField;
+        if (joinedDetail)
+        {
+            // 主名称改为当前字典自己的物理名称，辅助文字才使用已发布的内层字典名称。
+            detailField = "global_target_id";
+            publishedOutput = "global_target_name";
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = "17", ConfigTableId = "1", YzProjectId = "100",
+                ColumnName = "title", LogicalType = "string", ColumnLength = "100", Name = "主名称"
+            });
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = "1017", ConfigPageId = "10", ConfigColumnId = "17", YzProjectId = "100", IsShow = 1
+            });
+            foreach (var relation in catalog.ConfigColumns.Where(column => column.Id is "34" or "38"))
+                relation.ControlDetail = relation.ControlDetail.Replace("global_target_name", "title", StringComparison.Ordinal);
+            foreach (var display in catalog.ConfigColumns.Where(column => column.Id is "35" or "40"))
+            {
+                display.ColumnName = display.ColumnName.Replace("_global_target_name", "_title", StringComparison.Ordinal);
+                display.Extra["columnFullName"] = JsonSerializer.SerializeToElement(
+                    display.Id == "35" ? "global_source.title" : "selected_global_source.title");
+            }
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = "18", ConfigTableId = "1", YzProjectId = "100", ColumnName = "store_id", LogicalType = "int64"
+            });
+            catalog.ConfigPages.Single(page => page.Id == "10").WhereSql += " AND store_id=@current_store_id";
+        }
+        var mapping = catalog.ConfigPageColumns.Single(field => field.Id == "3034");
+        mapping.Extra["controlDetail"] = JsonSerializer.SerializeToElement(
+            JsonSerializer.Serialize(new { optionDetailField = detailField }));
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-global-option-detail");
+        var root = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        const string ns = "Example.GlobalOptionDetail";
+        try
+        {
+            var generated = Path.Combine(root, "generated");
+            new CSharpGenerator().Generate(catalog, generated, ns);
+            var vue = await File.ReadAllTextAsync(Path.Combine(generated, "frontend/pages/yzp/cached_consumer-detail-30.vue"));
+            var list = await File.ReadAllTextAsync(Path.Combine(generated, "frontend/pages/yzp/cached_consumer-list-30.vue"));
+            Assert.Contains("show-option-detail", vue);
+            Assert.DoesNotContain("show-option-detail", list);
+            var code = await File.ReadAllTextAsync(Path.Combine(generated, "Services/CachedConsumerService.g.cs"));
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var service = assembly.GetType(ns + ".Generated.Services.CachedConsumerService", true)!;
+            if (!joinedDetail)
+            {
+                Assert.Contains("if (request.IncludeOptionDetail)", code);
+                Assert.Contains("Detail = entity.ReferenceCode", code);
+                Assert.Contains("OptionsPageCondition30_34.ApplyConstants", code);
+                Assert.NotNull(service.GetMethod("OptionsPage30_34Async"));
+                return;
+            }
+
+            Assert.Contains("request.IncludeOptionDetail?", code);
+            Assert.Contains("""CompileGlobalCandidate("1","10",""", code);
+            const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.NonPublic;
+            var normal = Plan("DerivedOptionsPlan30_34");
+            var detail = Plan("DerivedOptionsDetailPlan30_34");
+            Assert.False(normal.OutputTypes.ContainsKey(publishedOutput));
+            Assert.Equal("string", detail.OutputTypes[publishedOutput]);
+            var actor = new Metarill.Core.Security.RuntimeActor(8, "字典查看人", false, "100", "9") { StoreId = 51 };
+            var normalScope = Scope(normal.BindAccount(actor));
+            var detailScope = Scope(detail.BindAccount(actor));
+            Assert.Equal(normalScope, detailScope);
+            Assert.Contains("status", detailScope);
+            Assert.Contains("delete_no", detailScope);
+            Assert.Contains("store_id", detailScope);
+            Assert.Throws<UnauthorizedAccessException>(() => detail.BindAccount(actor with { StoreId = null }));
+
+            var format = service.GetMethod("ReadDerivedOptionDetail30_34", hidden | System.Reflection.BindingFlags.Static)!;
+            var input = new Dictionary<string, object?> { ["id"] = 1L, ["title"] = "原主名称", [publishedOutput] = "上游字典名" };
+            var option = format.Invoke(null, [input])!;
+            using var json = JsonDocument.Parse(JsonSerializer.Serialize(option, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            Assert.Equal("原主名称", json.RootElement.GetProperty("name").GetString());
+            Assert.Equal("上游字典：上游字典名", json.RootElement.GetProperty("optionDetail").GetString());
+
+            NonRedundantReadPlan Plan(string member) => Assert.IsType<NonRedundantReadPlan>(
+                service.GetField(member, hidden | System.Reflection.BindingFlags.Static)!.GetValue(null));
+
+            static string Scope(NonRedundantReadPlan read)
+            {
+                const System.Reflection.BindingFlags property = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                var sql = typeof(NonRedundantReadPlan).GetProperty("MySql", property)!.GetValue(read)!;
+                return Assert.IsType<string>(sql.GetType().GetProperty("Scope", property)!.GetValue(sql));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root)) await TestDirectoryCleanup.DeleteAsync(root, boundary);
+        }
+    }
+
     /// <summary>全局逻辑编号沿原 List 和 SelectPage 发布，同项目普通 CRUD 保留项目约束。</summary>
     [Theory]
     [InlineData("int32", false, 0)]

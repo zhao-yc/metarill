@@ -67,11 +67,14 @@ public sealed partial class ConfigurationMaterializedValueTests
     }
 
     /// <summary>辅助字段编辑器使用同一发布表和存储规则，只返回活动物理字段的名称与标题。</summary>
-    [Fact]
-    public async Task Candidate_list_option_detail_fields_keep_target_and_storage_boundaries()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Candidate_list_option_detail_fields_keep_target_and_storage_boundaries(bool global)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
+        if (global) f.Get("config_table", 11)["scope_kind"] = "global";
         var source = f.Get("config_column", 20);
         source["control_kind"] = "List";
         source["control_detail"] = """{"tableId":"11","nameField":"name"}""";

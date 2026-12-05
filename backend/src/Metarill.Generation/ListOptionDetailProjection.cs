@@ -10,7 +10,8 @@ internal sealed record ListOptionDetailProjection(ColumnModel Column, string Lab
         ColumnModel relationSource, TableModel target, string? pageDetail)
     {
         if (ListOptionDetailDefinition.Read(pageDetail) is not { } field) return null;
-        if (target.IsGlobal || target.Source.YzProjectId.Length > 0 && target.Source.YzProjectId != model.Catalog.YzProjectId)
+        // 全局描述候选行的范围，表配置仍必须属于当前发布项目。
+        if (target.Source.YzProjectId.Length > 0 && target.Source.YzProjectId != model.Catalog.YzProjectId)
             throw new InvalidOperationException("下拉辅助字段必须来自当前项目的目标数据表。");
         var configured = ListOptionDetailDefinition.Require(target.Source, target.Columns.Select(column => column.Source).ToArray(), field);
         var source = target.Columns.Single(column => column.Source.Id == configured.Id);

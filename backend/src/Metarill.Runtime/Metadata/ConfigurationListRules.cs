@@ -52,8 +52,7 @@ internal static class ConfigurationListRules
             Id(target.Id, "目标数据表"), definition.NameField, "下拉列表", token, StringComparison.OrdinalIgnoreCase);
         if (definition.OptionDetailField is { } detail)
         {
-            if (target.Extra.GetValueOrDefault("scopeKind").ToString() == "global")
-                throw new BusinessRuleException("下拉辅助字段必须来自当前项目的目标数据表。");
+            // 目标表已按当前项目解析，辅助字段不改变候选行的发布范围。
             try { _ = ListOptionDetailDefinition.Require(target, columns, detail); }
             catch (InvalidOperationException error) { throw new BusinessRuleException(error.Message); }
         }

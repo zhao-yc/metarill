@@ -1823,11 +1823,14 @@ public sealed partial class ConfigurationMaterializedValueTests
 
 
     /// <summary>页面辅助字段只绑定实际字典的物理单值，并保护仍在使用的字段名。</summary>
-    [Fact]
-    public async Task List_option_detail_validates_and_preserves_a_published_auxiliary_field()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task List_option_detail_validates_and_preserves_a_published_auxiliary_field(bool global)
     {
         using var f = new Fixture();
         AddSelectionTargets(f);
+        if (global) f.Get("config_table", 11)["scope_kind"] = "global";
         var source = f.Get("config_column", 20);
         source["control_kind"] = "List";
         source["control_detail"] = """{"tableId":"11","nameField":"name"}""";

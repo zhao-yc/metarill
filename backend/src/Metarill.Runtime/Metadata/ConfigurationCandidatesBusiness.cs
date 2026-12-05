@@ -103,7 +103,6 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
                 return new ListOptionDetailFields(false, []);
             var target = await ConfigurationListRules.ResolveTargetAsync(store, MetadataWorkbenchRules.ParseId(actor.ProjectId),
                 source, definition, token, locking: false);
-            if (target.Extra.GetValueOrDefault("scopeKind").ToString() == "global") return new ListOptionDetailFields(true, []);
             filters.Remove("id");
             filters["config_table_id"] = MetadataWorkbenchRules.ParseId(target.Id);
             var columns = (await store.ReadAsync("config_column", filters, token)).Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToArray();
