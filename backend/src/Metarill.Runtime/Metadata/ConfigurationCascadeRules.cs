@@ -61,6 +61,32 @@ internal static partial class ConfigurationCascadeRules
         static bool IsDisplayType(string type) => type == "string" || MultiValueLabel.IsTyped(type);
     }
 
+    /// <summary>索引聚合改动须为原来可解析的业务节点键保留至少一个合格唯一索引。</summary>
+    internal static Task RequireRetainedNodeIndexesAsync(SqlRowStore store, long project, TableMetadata target,
+        MetadataCatalog previous, MetadataCatalog updated, CancellationToken token) =>
+        ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree", (source, overlay) =>
+            Task.FromResult(LostNodeIndex(source, overlay ?? source.ControlDetail, target, previous, updated)), token, requireActivePageOwner: true);
+
+    private static string? LostNodeIndex(ColumnMetadata source, string detail, TableMetadata target,
+        MetadataCatalog previous, MetadataCatalog updated)
+    {
+        if (ReadTargetNodes(detail, source) is not { } parsed) return null;
+        foreach (var node in parsed.Nodes)
+        {
+            if (StringValue(node, "table") != target.TableName ||
+                StringValue(node, "idField") is not { Length: > 0 } key || key == "id") continue;
+            if (HasIndex(previous, key) && !HasIndex(updated, key))
+                return $"级联节点键 {target.TableName}.{key} 的唯一索引";
+        }
+        return null;
+
+        bool HasIndex(MetadataCatalog catalog, string key)
+        {
+            try { return CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, key).IndexId is not null; }
+            catch (NotSupportedException) { return false; } // 仍在配置中的节点键可按原工作台修复。
+        }
+    }
+
     private static async Task RequireUnusedTargetAsync(SqlRowStore store, long project, long tableId, CancellationToken token,
         string? columnName, long? deletedColumn, Func<JsonObject, bool, bool> referencesField)
     {

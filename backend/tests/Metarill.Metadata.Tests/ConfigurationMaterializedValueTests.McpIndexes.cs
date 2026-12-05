@@ -113,6 +113,96 @@ public sealed partial class ConfigurationMaterializedValueTests
         Assert.Equal(before, f.Snapshot());
     }
 
+    /// <summary>原索引入口保护树节点键最后一个有效索引，同次提交可用另一组唯一字段承接。</summary>
+    [Theory]
+    [InlineData("workbench", true, false)]
+    [InlineData("workbench", false, false)]
+    [InlineData("mcp", true, true)]
+    [InlineData("mcp", false, false)]
+    [InlineData("mcpDisable", false, false)]
+    [InlineData("delete", true, false)]
+    [InlineData("delete", false, true)]
+    public async Task Cascade_node_key_keeps_a_qualifying_unique_index(string entry, bool selfTree, bool overlay)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        var cascade = f.Get("config_column", 20);
+        cascade["control_kind"] = "CascadeTree";
+        cascade["column_name"] = "department_id";
+        cascade["control_detail"] = Detail(overlay ? "other_dictionary" : "country");
+        if (overlay) f.Get("config_page_column", 40)["control_detail"] = Detail("country");
+        f.Get("config_column", 21)["control_kind"] = "Text";
+        f.Get("config_table", 11)["name"] = "节点字典";
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", "int64"), ("column_type", "bigint"), ("is_db_not_null", 1)));
+        f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "parent_code"), ("name", "父编码"), ("logical_type", "int64"), ("column_type", "bigint")));
+        AddIndex(101, 102, "yzp_uk_nodes");
+        var reader = new ConfigurationMetadataReader(f.Store, f.Authorization);
+        var writer = new IndexWorkbenchBusiness(f.Store, f.Authorization, f.Ids);
+        var table = JsonSerializer.SerializeToElement(new { configTableId = "11" });
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => LoseIndex());
+        Assert.Contains("country.node_code", error.Message);
+        Assert.Contains("唯一索引", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        if (entry == "workbench")
+        {
+            // 整批替换原索引，只要最终仍有合格的唯一索引即可保存。
+            var after = await ReplaceIndexes(true);
+            var replacement = Assert.Single(after.Indexes);
+            Assert.Equal("yzp_uk_replacement", replacement.IndexName);
+            Assert.Equal("UNIQUE", replacement.IndexType);
+            Assert.NotEqual("101", replacement.Id);
+        }
+        else
+        {
+            AddIndex(103, 104, "yzp_uk_backup");
+            await LoseIndex();
+            Assert.Equal(1, f.Get("config_index", 103)["is_unique"]);
+        }
+
+        string Detail(string target) => selfTree
+            ? JsonSerializer.Serialize(new { sourceMode = "selfTree",
+                selfTree = new { table = target, idField = "node_code", parentField = "parent_code" } })
+            : JsonSerializer.Serialize(new
+            {
+                levels = new[] { new { table = target, idField = "node_code", parentField = "" },
+                    new { table = "department", idField = "id", parentField = "country_id" } }
+            });
+
+        void AddIndex(long id, long child, string name)
+        {
+            var row = IndexRow(id, 1, 11, name);
+            row["index_type"] = "UNIQUE";
+            row["is_unique"] = 1;
+            f.Add("config_index", row);
+            var member = IndexChild(child, id);
+            member["column_name"] = "node_code";
+            member["config_column_id"] = 63L;
+            f.Add("config_index_column", member);
+        }
+
+        async Task<IndexWorkbenchSnapshot> ReplaceIndexes(bool retainUnique)
+        {
+            var snapshot = await writer.SnapshotAsync(table);
+            var indexes = retainUnique
+                ? new[] { new { indexName = "yzp_uk_replacement", indexType = "UNIQUE", isEnabled = 1,
+                    columns = new[] { new { configColumnId = "63", columnName = "node_code", sortNo = 10, sortDirection = "ASC" } } } }
+                : [];
+            return await writer.SaveAsync(JsonSerializer.SerializeToElement(new { configTableId = "11", revision = snapshot.Revision, indexes }));
+        }
+
+        Task LoseIndex() => entry switch
+        {
+            "workbench" => ReplaceIndexes(false),
+            "mcp" => writer.SaveMcpAsync("11", "yzp_uk_nodes", "UNIQUE", [new(ConfigColumnId: "64")], "101", 1, reader, default),
+            "mcpDisable" => writer.SaveMcpAsync("11", "yzp_uk_nodes", "UNIQUE", [new(ConfigColumnId: "63")], "101", 0, reader, default),
+            _ => writer.DeleteIndexAsync("101", default)
+        };
+    }
+
     private static Dictionary<string, object?> IndexRow(long id, long project, long table, string name) =>
         Row(("id", id), ("yz_project_id", project), ("config_table_id", table), ("index_name", name),
             ("index_type", "NORMAL"), ("is_enabled", 1), ("is_unique", 0));

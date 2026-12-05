@@ -29,6 +29,7 @@ public sealed partial class IndexWorkbenchBusiness
             var scope = await ReadLockedScopeAsync(table, project, token);
             if (index.Id is long existingId) RequireManagedTarget(scope, existingId);
             var saved = await ApplyLockedAsync(scope, [index], replaceAll: false, actor, token);
+            await RequireRetainedNodeIndexesAsync(scope, token);
             var receipt = await reader.ReadStructureWriteReceiptAsync(ConfigurationMetadataKind.Index, saved.Single(), SqlRowStore.Id(project), token);
             if (SqlRowStore.Text(receipt, "indexName") != index.Name || SqlRowStore.Text(receipt, "indexType") != index.Type ||
                 SqlRowStore.Id(receipt, "isEnabled") != index.Enabled ||

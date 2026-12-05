@@ -42,7 +42,9 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
             var scope = await ReadScopeAsync(input.TableId, cancellationToken);
             if (input.Revision != Revision(scope)) throw new MetadataRevisionConflictException();
             await ApplyLockedAsync(scope, input.Indexes, replaceAll: true, actor, cancellationToken);
-            return Snapshot(await ReadScopeAsync(input.TableId, cancellationToken));
+            var updated = await ReadLockedScopeAsync(input.TableId, scope.Project, cancellationToken);
+            await RequireRetainedNodeIndexesAsync(scope, cancellationToken, updated);
+            return Snapshot(updated);
         }, cancellationToken);
     }
 
@@ -62,8 +64,28 @@ public sealed partial class IndexWorkbenchBusiness(SqlRowStore store, HttpRuntim
             foreach (var column in scope.IndexColumns.Where(column => SqlRowStore.Id(column, "config_index_id") == id))
                 await MarkDeletedAsync("config_index_column", SqlRowStore.Id(column), actor, token);
             await MarkDeletedAsync("config_index", id, actor, token);
+            await RequireRetainedNodeIndexesAsync(scope, token);
             return id;
         }, token);
+    }
+
+    /// <summary>用项目锁下的索引最终状态复核业务键，同批替换唯一索引时按最终集合判断。</summary>
+    private async Task RequireRetainedNodeIndexesAsync(Scope previous, CancellationToken token, Scope? updated = null)
+    {
+        if (!previous.Indexes.Any(index => Flag(index, "is_unique"))) return;
+        var table = MetadataRepository.DecodeRow<TableMetadata>(previous.Table);
+        updated ??= await ReadLockedScopeAsync(SqlRowStore.Id(previous.Table), previous.Project, token);
+        await ConfigurationCascadeRules.RequireRetainedNodeIndexesAsync(store, SqlRowStore.Id(previous.Project), table,
+            Catalog(previous), Catalog(updated), token);
+
+        MetadataCatalog Catalog(Scope scope) => new()
+        {
+            YzProjectId = table.YzProjectId,
+            ConfigTables = [table],
+            ConfigColumns = scope.Columns.Select(MetadataRepository.DecodeRow<ColumnMetadata>).ToList(),
+            ConfigIndexes = scope.Indexes.Select(MetadataRepository.DecodeRow<JsonElement>).ToList(),
+            ConfigIndexColumns = scope.IndexColumns.Select(MetadataRepository.DecodeRow<JsonElement>).ToList()
+        };
     }
 
     /// <summary>实际目标必须在锁住的当前表内且属于业务托管索引。</summary>
