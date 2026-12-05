@@ -4432,6 +4432,79 @@ public sealed partial class ConfigurationMaterializedValueTests
         }
     }
 
+    /// <summary>按主键显示的根字典无需显式字段映射，新页面本身可让唯一候选失效。</summary>
+    [Theory]
+    [InlineData("web")]
+    [InlineData("mcp")]
+    [InlineData("copy")]
+    [InlineData("fromTable")]
+    public async Task Cascade_primary_label_protects_existing_dictionary_when_creating_pages(string entry)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        var root = f.Get("config_column", 20);
+        root["control_kind"] = "CascadeTree";
+        root["control_detail"] = """{"levels":[{"table":"country","nameField":"id"},{"table":"department","parentField":"country_id"}]}""";
+        f.Get("config_column", 21)["control_kind"] = "Text";
+        f.Get("config_table", 11)["name"] = "国家";
+        f.Get("config_table", 11)["yz_admin_type_id"] = 90L;
+        f.Get("config_page", 32)["name"] = "按主键显示的原字典";
+        f.Get("config_page", 32)["yz_admin_type_id"] = 90L;
+        f.Get("config_page_column", 71)["is_in_grid"] = 0;
+        f.Add("config_column", Row(("id", 65L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "yz_project_id"), ("logical_type", "int64"), ("column_type", "bigint")));
+        f.Add("config_column", Row(("id", 66L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "region_id"), ("logical_type", "int64"), ("column_type", "bigint")));
+        var metadata = new MetadataRepository(f.Store, f.Registry);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, metadata), new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var mcp = new McpPageConfigurationBusiness(f.Store, f.Authorization, f.Ids, [guard], [f.Observer]);
+        var actions = new ConfigurationActionsBusiness(f.Store, f.Registry, metadata, f.Authorization, f.Ids, f.Observer);
+        var before = f.Snapshot();
+        var error = await Assert.ThrowsAsync<BusinessRuleException>(() => Save(entry));
+        Assert.Contains("级联候选页 32", error.Message);
+        Assert.Contains("会造成多个候选页", error.Message);
+        Assert.Equal(before, f.Snapshot());
+
+        // 仍可保存只依赖请求父参数的业务子页。原字典引用保持有效。
+        await Save("mcp", "region_id=@parentId");
+        Assert.Equal("32", (await metadata.LoadProjectAsync("1")).ConfigPages
+            .Single(page => page.ConfigTableId == "11" && page.WhereSql.Length == 0).Id);
+        // 解除级联后，同一张表可以继续增加普通页面。
+        root = f.Get("config_column", 20);
+        root["control_kind"] = "Text";
+        await Save(entry);
+
+        async Task Save(string mode, string whereSql = "")
+        {
+            switch (mode)
+            {
+                case "mcp":
+                    await mcp.CreateAsync("11", null, null,
+                        JsonSerializer.SerializeToElement(new { name = "备用字典", whereSql }), default);
+                    break;
+                case "copy":
+                    await actions.CopyPageAsync("32");
+                    break;
+                case "fromTable":
+                    await actions.CreatePageAsync("11");
+                    break;
+                default:
+                    await f.Session.InTransactionAsync(async () =>
+                    {
+                        var values = Row(("id", 34L), ("config_table_id", 11L), ("yz_project_id", 1L),
+                            ("name", "备用字典"), ("config_table_table_name", "country"),
+                            ("yz_admin_type_id", 90L), ("where_sql", whereSql));
+                        await f.Store.InsertAsync("config_page", values);
+                        await f.Observer.BeforeCommitAsync(f.Context("config_page", 34, values, creating: true));
+                        return true;
+                    });
+                    break;
+            }
+        }
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

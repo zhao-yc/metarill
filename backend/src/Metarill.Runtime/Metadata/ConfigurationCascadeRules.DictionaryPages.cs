@@ -309,6 +309,10 @@ internal static partial class ConfigurationCascadeRules
         CancellationToken token, long? removedColumnId = null, bool deletingPage = false) =>
         RequireSafeDictionaryTransitionAsync(store, project, pageId, token, removedColumnId, deletingPage);
 
+    /// <summary>新增和复制按完成后的页面核对字典，即使空页也可能发布实体主键。</summary>
+    internal static Task RequireNewDictionaryPageAsync(SqlRowStore store, long project, long pageId, CancellationToken token) =>
+        RequireSafeDictionaryTransitionAsync(store, project, pageId, token, newPage: true);
+
     /// <summary>以保存后的整组可读字段核对级联资格，避免多列同时开放绕过唯一候选检查。</summary>
     internal static Task RequireUniqueDictionaryProjectionAsync(SqlRowStore store, long project, long pageId,
         IReadOnlySet<long> publishing, CancellationToken token, IReadOnlySet<long>? hiding = null) =>
@@ -319,14 +323,14 @@ internal static partial class ConfigurationCascadeRules
     private static async Task RequireSafeDictionaryTransitionAsync(SqlRowStore store, long project, long pageId,
         CancellationToken token, long? removedColumnId = null, bool deletingPage = false,
         IReadOnlyDictionary<string, object?>? activatingPage = null, IReadOnlySet<long>? publishing = null,
-        IReadOnlySet<long>? hiding = null)
+        IReadOnlySet<long>? hiding = null, bool newPage = false)
     {
         var scope = new Dictionary<string, object?> { ["yz_project_id"] = project };
         var pages = await store.ReadForUpdateAsync("config_page", scope, token);
         var page = pages.SingleOrDefault(row => SqlRowStore.Id(row) == pageId);
         if (page is null || activatingPage is null && !IsDictionaryPage(page)) return;
         var tableId = SqlRowStore.Id(page, "config_table_id");
-        var introducingCandidate = activatingPage is not null || publishing is not null;
+        var introducingCandidate = newPage || activatingPage is not null || publishing is not null;
         var candidates = pages.Where(row => SqlRowStore.Id(row, "config_table_id") == tableId && IsDictionaryPage(row))
             .Select(row => SqlRowStore.Id(row)).ToArray();
         var tables = await store.ReadForUpdateAsync("config_table", scope, token);
@@ -364,7 +368,7 @@ internal static partial class ConfigurationCascadeRules
             (source, overlay) => Task.FromResult(survivingOwners.Contains(source.ConfigTableId)
                 ? Conflict(overlay ?? source.ControlDetail, source) : null), token,
             deletedPages: deletedPages, requireActivePageOwner: true);
-        if (activatingPage is not null || publishing is not null && !effectiveProjection.SetEquals(projected[pageId]))
+        if (newPage || activatingPage is not null || publishing is not null && !effectiveProjection.SetEquals(projected[pageId]))
         {
             var updatedPage = new Dictionary<string, object?>(page);
             if (activatingPage is not null)
@@ -373,7 +377,7 @@ internal static partial class ConfigurationCascadeRules
                 updatedPage["exact_data_manage_match_field"] = activatingPage["exact_data_manage_match_field"];
             }
             await RequireNewPublishedCacheOwnershipAsync(store, project, updatedPage, pageMappings, effectiveProjection,
-                columns.Values, token);
+                columns.Values, newPage, token);
         }
 
         string? Conflict(string detail, ColumnMetadata source)
@@ -389,7 +393,7 @@ internal static partial class ConfigurationCascadeRules
                 if (introducingCandidate)
                 {
                     if (!ReadsColumn(effectiveProjection, name) || !ReadsColumn(effectiveProjection, parent) ||
-                        activatingPage is null && ReadsColumn(projected[pageId], name) && ReadsColumn(projected[pageId], parent)) continue;
+                        !newPage && activatingPage is null && ReadsColumn(projected[pageId], name) && ReadsColumn(projected[pageId], parent)) continue;
                     var originals = candidates.Where(candidate => candidate != pageId &&
                         ReadsColumn(projected[candidate], name) && ReadsColumn(projected[candidate], parent)).Take(2).ToArray();
                     if (originals is [var existing])
@@ -422,7 +426,7 @@ internal static partial class ConfigurationCascadeRules
     /// <summary>比较保存前和本次完整投影，只拦截新出现的归属问题，原有草稿仍可分步补齐。</summary>
     private static async Task RequireNewPublishedCacheOwnershipAsync(SqlRowStore store, long project,
         Dictionary<string, object?> page, IReadOnlyList<Dictionary<string, object?>> pageMappings,
-        IReadOnlySet<string> projection, IEnumerable<ColumnMetadata> columns, CancellationToken token)
+        IReadOnlySet<string> projection, IEnumerable<ColumnMetadata> columns, bool newPage, CancellationToken token)
     {
         var previous = await ReadConditionCatalogAsync(store, project, token);
         var sources = previous.ConfigTables.Where(table => table.IsRongyu == 1 && table.IsView == 0 && table.IsFunctionTable == 0)
@@ -449,6 +453,10 @@ internal static partial class ConfigurationCascadeRules
                 Id = "draft-projection-" + column.Id, YzProjectId = updated.YzProjectId, ConfigPageId = changedPage.Id,
                 ConfigColumnId = column.Id, ColumnName = column.ColumnName, IsShow = 1, IsEdit = 0
             });
+
+        // 新页和复制的映射已写入当前事务，旧发布状态须排除本次新增页。
+        if (newPage)
+            previous = WithPages(previous, previous.ConfigPages.Where(candidate => candidate.Id != changedPage.Id));
 
         foreach (var control in previous.ConfigColumns.Where(column => column.ControlKind == "CascadeTree"))
         {

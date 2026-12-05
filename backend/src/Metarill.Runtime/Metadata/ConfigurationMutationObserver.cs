@@ -92,8 +92,10 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         if(context.TableName=="config_page")
         {
             var page=(await store.ReadAsync("config_page",new Dictionary<string,object?>{{"id",context.RecordId}},cancellationToken)).Single();
-            // 普通新增页与复制页仅校验；从表初始化必须由明确的内部入口单独调用，不能复活源页遗漏字段。
+            // 普通新增页和复制页按已提交的映射校验，从表建页在全部字段初始化后校验。
             await ValidateAndCreatePageFields(SqlRowStore.Id(page,"config_table_id"),project,false,cancellationToken,pageId:context.RecordId);
+            if(context.IsCreate&&!fromTable)
+                await ConfigurationCascadeRules.RequireNewDictionaryPageAsync(store,project,context.RecordId,cancellationToken);
         }
     }
     /// <summary>对象规则在生成写入的同一事务里校验；失败回滚刚写入的记录。</summary>
@@ -461,7 +463,9 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
         await LockProjectAsync(project,cancellationToken);
         var page=await OwnedRowAsync("config_page",pageId,project,cancellationToken);
         var table=await OwnedRowAsync("config_table",SqlRowStore.Id(page,"config_table_id"),project,cancellationToken);
-        return await ValidateAndCreatePageFields(SqlRowStore.Id(table),project,true,cancellationToken,pageId:pageId);
+        var created=await ValidateAndCreatePageFields(SqlRowStore.Id(table),project,true,cancellationToken,pageId:pageId);
+        await ConfigurationCascadeRules.RequireNewDictionaryPageAsync(store,project,pageId,cancellationToken);
+        return created;
     }
     /// <summary>保留归属校验；新列仅创建自己的映射，普通页与Update不补历史洞；显式初始化固定show=true。</summary>
     private async Task<IReadOnlyList<long>> ValidateAndCreatePageFields(long tableId,long project,bool createMissing,CancellationToken cancellationToken,long? pageId=null,long? newColumnId=null)
@@ -488,10 +492,6 @@ public sealed partial class ConfigurationMutationObserver(SqlRowStore store,Meta
             var configured=existing.Select(field=>SqlRowStore.Id(field,"config_column_id")).ToHashSet();
             var missing=columnsToCreate.Where(column=>!configured.Contains(SqlRowStore.Id(column))).ToArray();
             var show=newColumnId is null||pages.Count<=2;
-            // 一次创建全字段时，以该页即将公开的完整投影自检原字典引用。
-            if(newColumnId is null)
-                await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store,project,SqlRowStore.Id(page),
-                    missing.Select(column=>SqlRowStore.Id(column)).ToHashSet(),cancellationToken);
             foreach(var column in missing)
             {
                 var fieldId=ids.NextId();var values=ConfigurationPageFieldDefaults.BuildPageField(fieldId,page,column,project,show);

@@ -53,10 +53,6 @@ public sealed partial class ConfigurationActionsBusiness(SqlRowStore store, Meta
         var copy = CopyValues(source,pageId,actor); copy["name"]=name;
         ConfigurationMaterializedValues.Page(copy,scope.Table);
         await store.InsertAsync("config_page",copy,cancellationToken);
-        var publishedFields = fields.Where(field => ConfigurationSelectionRules.PublishesDisplay(field))
-            .Select(field => SqlRowStore.Id(field, "config_column_id")).ToHashSet();
-        await ConfigurationCascadeRules.RequireUniqueDictionaryProjectionAsync(store, Parse(actor.ProjectId), pageId,
-            publishedFields, cancellationToken);
         var mapping = new Dictionary<string,string>(StringComparer.Ordinal);
         foreach(var field in fields)
         {
