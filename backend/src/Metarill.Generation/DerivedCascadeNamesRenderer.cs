@@ -27,7 +27,8 @@ internal static class DerivedCascadeNamesRenderer
         var readerType=plan.TextKey?"TextSelfTreeReader":"SelfTreeReader";
         var primaryKey=plan.Key.Source.ColumnName;
         var key=Literal(primaryKey);
-        var keyOutput=plan.Key.IsId?"":","+key;
+        var outputFields = new[] { "id", plan.Name.Source.ColumnName, parent.Source.ColumnName, primaryKey }
+            .Distinct(StringComparer.Ordinal).Select(Literal);
         var orderCursor=plan.TextKey?"id":primaryKey;
         var orderProjection=Literal(orderCursor);
         var keyValue=plan.TextKey?$"NonRedundantReads.Value<string>(row,{key})!,NonRedundantReads.Value<long>(row,\"id\")":
@@ -52,7 +53,7 @@ internal static class DerivedCascadeNamesRenderer
 
         return $$"""
     /// <summary>目标三列与依赖只从发布定义编译，不读取忽略持久化的实体名称。</summary>
-    private static readonly NonRedundantReadPlan DerivedCascadePlan{{suffix}}=global::{{model.Namespace}}.Generated.GeneratedNonRedundantReadCatalog.{{start}},new string[]{"id",{{Literal(plan.Name.Source.ColumnName)}},{{Literal(parent.Source.ColumnName)}}{{keyOutput}}},new string[]{ {{string.Join(",",dependencies.Select(Literal))}} }{{bindings}});
+    private static readonly NonRedundantReadPlan DerivedCascadePlan{{suffix}}=global::{{model.Namespace}}.Generated.GeneratedNonRedundantReadCatalog.{{start}},new string[]{ {{string.Join(",", outputFields)}} },new string[]{ {{string.Join(",",dependencies.Select(Literal))}} }{{bindings}});
     private static readonly FixedReadOrder[] DerivedCascadeOrder{{suffix}}=[{{Orders(plan)}}];
     /// <summary>授权与固定条件沿原树范围；当前读要求真实事务并锁住根及名称联接。</summary>
     private async Task<IReadOnlyList<Metarill.Core.Cascades.{{node}}>> DerivedCascadeRows{{suffix}}Async(RuntimeActor actor,IReadOnlyList<FixedReadFilter> filters,IReadOnlyList<FixedReadOrder> order,int? limit,bool locking,CancellationToken ct,bool requireSourceList=false,bool requireTargetList=false)
@@ -117,7 +118,11 @@ internal static class DerivedCascadeNamesRenderer
     {
         var suffix=page.Source.Id+"_"+source.Source.Id;
         var lookup=plan.Name.Type=="string?"?"text":"key";
-        var rows=$"await DerivedCascadeRows{suffix}Async(actor,[new({Literal(plan.Name.Source.ColumnName)},FixedReadComparison.Equal,{lookup}),{ParentFilter(plan)}],[new(\"id\")],2,currentRead,ct)";
+        // 文本业务键作显示名时，Excel 遵循同一节点键的精确匹配。
+        var labelFilter = plan.TextKey && plan.Name == plan.Key
+            ? $"FixedReadFilter.ForTextTree({Literal(plan.Key.Source.ColumnName)},[text])"
+            : $"new({Literal(plan.Name.Source.ColumnName)},FixedReadComparison.Equal,{lookup})";
+        var rows=$"await DerivedCascadeRows{suffix}Async(actor,[{labelFilter},{ParentFilter(plan)}],[new(\"id\")],2,currentRead,ct)";
         var read=plan.Name.Type=="string?"?rows:"{"+MultiSelectExcelRenderer.ParseLabel(plan.Name,"text","key")+" return "+rows+";}";
         return $$"""
     /// <summary>名称与原父范围同一固定SQL内匹配，不退回IsIgnore属性或宽表查询。</summary>

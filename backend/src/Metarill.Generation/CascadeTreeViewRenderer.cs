@@ -51,11 +51,11 @@ internal static class CascadeTreeViewRenderer
         foreach(var plan in CascadeTreeReadCompilation.ForService(model,table,page))
         {
             if(plan.TextKey)continue;
-            var suffix=page.Source.Id+"_"+plan.Source.Source.Id;var target=plan.Target;var parent=plan.Parent;var name=plan.Name;
+            var suffix=page.Source.Id+"_"+plan.Source.Source.Id;var parent=plan.Parent;var name=plan.Name;
             if(plan.UsesFixedRead){result.Append(DerivedCascadeNamesRenderer.Graph(page,plan));continue;}
             var key=plan.Key.Property;
             var nodeId=plan.Key.IsId?"row.Id":$"row.{key}!.Value";
-            var projection=$"row=>new {target.EntityType}{{{key}=row.{key},{name.Property}=row.{name.Property},{parent.Property}=row.{parent.Property}}}";
+            var projection=CascadeTreeReadRenderer.NodeProjection(plan);
             var parentValue=parent.Type=="string?"?"row."+parent.Property:"row."+parent.Property+"?.ToString(CultureInfo.InvariantCulture)";
             var label=MultiSelectExcelRenderer.LabelText(name,"row."+name.Property);
             var map=$"rows.Select(row=>new Metarill.Core.Cascades.CascadeTreeNode({nodeId},{label},{parentValue})).ToArray()";

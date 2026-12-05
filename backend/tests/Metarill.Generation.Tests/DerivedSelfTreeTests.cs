@@ -299,10 +299,11 @@ public sealed class DerivedSelfTreeTests
     [InlineData(1, false, true)]
     [InlineData(0, true, true)]
     [InlineData(1, true, true)]
-    public async Task Self_tree_uses_a_published_scalar_join_for_candidate_order(int storage, bool derivedName, bool scopedDictionary = false)
+    [InlineData(1, false, true, true)]
+    public async Task Self_tree_uses_a_published_scalar_join_for_candidate_order(int storage, bool derivedName, bool scopedDictionary = false, bool keyAsName = false)
     {
         const string ns = "Example.SortedSelfTree";
-        var catalog = Catalog("sort_tree", "string", "int64", true);
+        var catalog = Catalog("sort_tree", "string", keyAsName ? "string" : "int64", true);
         catalog.ConfigTables.Single(table => table.Id == "2").IsRongyu = storage;
         if (!derivedName)
         {
@@ -325,7 +326,13 @@ public sealed class DerivedSelfTreeTests
         });
         catalog.ConfigPageColumns.Add(new() { Id = "30139", ConfigPageId = "301", ConfigColumnId = "39", IsShow = 1 });
         var control = catalog.ConfigColumns.Single(column => column.Id == "25");
+        if (keyAsName)
+        {
+            NonRedundantSelfTreeTests.AddBusinessTreeKey(catalog, "3", control.Id, "string");
+            catalog.ConfigPageColumns.Add(new() { Id = "301business", ConfigPageId = "301", ConfigColumnId = "alternate_tree_key", IsShow = 1 });
+        }
         var settings = System.Text.Json.Nodes.JsonNode.Parse(control.ControlDetail)!;
+        if (keyAsName) settings["selfTree"]!["nameField"] = "node_business_key";
         settings["selfTree"]!["orderBy"] = "other_label desc, id asc";
         control.ControlDetail = settings.ToJsonString();
         catalog = RedundantMultiNameCacheTests.Published(catalog);
@@ -384,6 +391,12 @@ public sealed class DerivedSelfTreeTests
                 var actor = new Metarill.Core.Security.RuntimeActor(9, "自树排序", false, catalog.YzProjectId, page.Source.YzAdminTypeId);
                 await AccountParentCandidateProbe.VerifySelfTreeOrderAsync(service,
                     assembly.GetType(ns + ".Generated.Mappers.SortTreeSourceMapper", true)!, actor);
+            }
+            if (keyAsName)
+            {
+                Assert.Equal("string", labels.OutputTypes["node_business_key"]);
+                var code = await File.ReadAllTextAsync(Path.Combine(output, "Services/SortTreeSourceService.g.cs"));
+                Assert.Contains("FixedReadFilter.ForTextTree(\"node_business_key\",[text])", code);
             }
             Assert.NotNull(service.GetMethod("CascadeOptions201_25Async"));
             Assert.NotNull(service.GetMethod("CascadePath201_25Async"));

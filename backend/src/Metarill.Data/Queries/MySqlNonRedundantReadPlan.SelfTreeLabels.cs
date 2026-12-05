@@ -193,8 +193,8 @@ public static partial class MySqlNonRedundantReadCompiler
         if(keyName!="id")
         {
             var source=catalog.ConfigTables.Single(table=>table.Id==control.ConfigTableId);
-            if(source.IsRongyu is not(0 or 1)||key.Id==parent.Id||key.Id==name.Id)
-                throw new NotSupportedException("业务节点键要求普通实体，且与名称、父字段分别声明。");
+            if(source.IsRongyu is not(0 or 1)||key.Id==parent.Id)
+                throw new NotSupportedException("业务节点键要求普通实体，且与父字段分别声明。");
             if(GlobalCrossTableTarget.Declared(source)&&!GlobalCrossTableTarget.Declared(target))
             {
                 var sourceStorage=MetadataStoragePolicy.ForTable(catalog,source);

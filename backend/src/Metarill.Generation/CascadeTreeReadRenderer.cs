@@ -24,6 +24,15 @@ internal static class CascadeTreeReadRenderer
         }
         return result.Append(CrossTableReadRenderer.Controller(model,table,page)).ToString();
     }
+    /// <summary>节点键和名称可用同一列，生成投影只初始化一次，文本树另需实际行主键作游标。</summary>
+    internal static string NodeProjection(CascadeTreeReadModel plan, bool includeRowId = false)
+    {
+        var properties = new[] { plan.Key.Property, plan.Name.Property, plan.Parent.Property };
+        var fields = (includeRowId ? properties.Prepend("Id") : properties)
+            .Distinct(StringComparer.Ordinal).Select(property => $"{property}=row.{property}");
+        return $"row=>new {plan.Target.EntityType}{{{string.Join(",", fields)}}}";
+    }
+
     /// <summary>编译固定范围与最小投影，完整候选和分批子层标记使用同一读快照。</summary>
     internal static string Service(GenerationModel model,TableModel table,PageModel page)
     {
@@ -35,7 +44,7 @@ internal static class CascadeTreeReadRenderer
             string NodeParent(string expression)=>parent.Type=="string?"?expression:expression+"?.ToString(CultureInfo.InvariantCulture)";
             var key=plan.Key.Property;
             var nodeId=plan.Key.IsId?"row.Id":$"row.{key}!.Value";
-            var projection=$"row => new {target.EntityType} {{ {key}=row.{key},{name.Property}=row.{name.Property},{parent.Property}=row.{parent.Property} }}";
+            var projection=NodeProjection(plan);
             var label=MultiSelectExcelRenderer.LabelText(name,"row."+name.Property);
             var ordering=string.Join("",plan.Order.Select(item=>$".{(item.Descending?"OrderByDescending":"OrderBy")}(row=>row.{item.Column.Property})"));
             if(!plan.ScopedCondition)result.Append(FixedPageConditionCompilation.Declaration(plan.TargetPage,"CascadeCondition"+suffix));

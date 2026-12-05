@@ -16,7 +16,7 @@ internal static class TextCascadeTreeRenderer
         var order=string.Concat(plan.Order.Select(item=>$".{(item.Descending?"OrderByDescending":"OrderBy")}(row=>row.{item.Column.Property})"));
         var parent=Literal(plan.Parent.Source.ColumnName);
         var key=Literal(plan.Key.Source.ColumnName);
-        var project=Projection(plan);
+        var project=CascadeTreeReadRenderer.NodeProjection(plan, includeRowId: true);
         var map=Map(plan);
         return $$"""
     /// <summary>按精确文本键读取，真实主键仅用于后代游标。</summary>
@@ -61,6 +61,11 @@ internal static class TextCascadeTreeRenderer
         var name=plan.Name;
         var lookup=name.Type=="string?"?"text":"key";
         var parse=name.Type=="string?"?"":MultiSelectExcelRenderer.ParseLabel(name,"text","key");
+        // 显示名就是业务键时，沿同一字节匹配读取该节点。
+        var scope = $"CascadeScope{suffix}(actor,false,false)";
+        var labelQuery = name == plan.Key
+            ? $"TextCascadeTreeSql.Match({scope},session,{Literal(plan.Key.Source.ColumnName)},{Literal("mt_tree_excel_name_"+suffix)},[text])"
+            : $"{scope}.Where(row=>row.{name.Property}=={lookup})";
         var parent=Literal(plan.Parent.Source.ColumnName);
         return $$"""
     /// <summary>以原 Excel 路径逐层查找，父上下文按完整文本键匹配。</summary>
@@ -72,10 +77,10 @@ internal static class TextCascadeTreeRenderer
         var id=await Metarill.Core.Cascades.CascadeTreeExcelPath.ResolveTextAsync(cell.ToString(),{{Literal(plan.Joiner)}},async(text,parentId,ct)=>
         {
             {{parse}}
-            var scope=CascadeScope{{suffix}}(actor,false,false).Where(row=>row.{{name.Property}}=={{lookup}});
+            var scope={{labelQuery}};
             var query=parentId is null?TextCascadeTreeSql.Root(scope,session,{{parent}}):TextCascadeTreeSql.Match(scope,session,{{parent}},{{Literal("mt_tree_excel_"+suffix)}},[parentId]);
             if(currentRead)query=query.ForUpdate();
-            var rows=await query.OrderBy(row=>row.Id).Limit(2).ToListAsync({{Projection(plan)}},ct);
+            var rows=await query.OrderBy(row=>row.Id).Limit(2).ToListAsync({{CascadeTreeReadRenderer.NodeProjection(plan, includeRowId: true)}},ct);
             return {{Map(plan)}};
         },cancellationToken);
         return JsonSerializer.SerializeToElement(id,JsonOptions);
@@ -115,12 +120,6 @@ internal static class TextCascadeTreeRenderer
 """;
     }
 
-    private static string Projection(CascadeTreeReadModel plan)
-    {
-        var fields=new[]{"Id",plan.Key.Property,plan.Name.Property,plan.Parent.Property}.Distinct(StringComparer.Ordinal)
-            .Select(property=>$"{property}=row.{property}");
-        return $"row=>new {plan.Target.EntityType}{{{string.Join(",",fields)}}}";
-    }
 
     private static string Map(CascadeTreeReadModel plan)
     {

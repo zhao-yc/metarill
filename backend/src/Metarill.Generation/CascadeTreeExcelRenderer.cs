@@ -36,10 +36,10 @@ internal static class CascadeTreeExcelRenderer
         var source=read.Source;
         if(read.UsesFixedRead)return DerivedCascadeNamesRenderer.ExcelPath(page,source,read);
         if(read.TextKey)return TextCascadeTreeRenderer.ExcelPath(page,source,read);
-        var suffix=page.Source.Id+"_"+source.Source.Id;var target=read.Target;var parent=read.Parent;var name=read.Name;
+        var suffix=page.Source.Id+"_"+source.Source.Id;var parent=read.Parent;var name=read.Name;
         var key=read.Key.Property;
         var nodeId=read.Key.IsId?"row.Id":$"row.{key}!.Value";
-        var projection=$"row=>new {target.EntityType}{{{key}=row.{key},{name.Property}=row.{name.Property},{parent.Property}=row.{parent.Property}}}";
+        var projection=CascadeTreeReadRenderer.NodeProjection(read);
         var parentOutput=parent.Type=="string?"?"row."+parent.Property:"row."+parent.Property+"?.ToString(CultureInfo.InvariantCulture)";
         var label=MultiSelectExcelRenderer.LabelText(name,"row."+name.Property);
         var lookup=name.Type=="string?"?"text":"key";

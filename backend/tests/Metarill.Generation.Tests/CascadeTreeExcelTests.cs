@@ -99,7 +99,9 @@ public sealed class CascadeTreeExcelTests
     [InlineData(1,"string",false)]
     [InlineData(0,"string",true)]
     [InlineData(1,"string",true)]
-    public async Task Ordinary_self_tree_uses_its_unique_business_node_key(int targetMode,string sourceType,bool textKey)
+    [InlineData(0,"int64",false,true)]
+    [InlineData(1,"string",true,true)]
+    public async Task Ordinary_self_tree_uses_its_unique_business_node_key(int targetMode,string sourceType,bool textKey,bool keyAsName=false)
     {
         const string ns="Example.TreeBusinessKey";
         var catalog=RedundantMultiNameCacheTests.Published(Catalog("businesskey",sourceType,textKey?"string":"int64"));
@@ -112,6 +114,11 @@ public sealed class CascadeTreeExcelTests
         selection.ControlDetail=selection.ControlDetail.Replace("\"idField\":\"id\"","\"idField\":\"node_key\"",StringComparison.Ordinal);
         catalog.ConfigColumns.Add(new(){Id="38",ConfigTableId="3",YzProjectId=catalog.YzProjectId,
             ColumnName="node_key",LogicalType=textKey?"string":"int64",ColumnLength="48",IsDbNotNull=1});
+        if(keyAsName)
+        {
+            catalog.ConfigPageColumns.Add(new(){Id="30138",ConfigPageId="301",ConfigColumnId="38",IsEdit=1});
+            UseBusinessKeyAsLabel(catalog);
+        }
         catalog.ConfigIndexes.Add(JsonSerializer.SerializeToElement(new{id="71",configTableId="3",indexName="uq_tree_node_key",
             isUnique=1,isEnabled=1,yzProjectId=catalog.YzProjectId}));
         if(targetMode==0)catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new{id="711",configIndexId="71",
@@ -124,6 +131,7 @@ public sealed class CascadeTreeExcelTests
         var pageModel=owner.Pages.Single(page=>page.Source.Id=="201");
         var read=CascadeTreeReadCompilation.Resolve(model,owner,pageModel,owner.Columns.Single(column=>column.Source.Id=="25"));
         Assert.True(read.Definition is not null,read.Reason);
+        if (keyAsName) Assert.Equal(read.Definition!.Key, read.Definition.Name);
         Assert.Empty(GenerationCapabilityAudit.Collect(model));
         var boundary=Path.Combine(Path.GetTempPath(),"metarill-self-tree-business-key");
         var directory=Path.Combine(boundary,Guid.NewGuid().ToString("N"));
@@ -137,6 +145,7 @@ public sealed class CascadeTreeExcelTests
                 Assert.Contains(".Where(row=>row.Id>after)",service);
                 Assert.Contains("FixedReadFilter.ForTextTree(\"tree_id\",ids)",service);
                 Assert.Contains("CascadeTreeExcelPath.ResolveTextAsync",service);
+                if (keyAsName) Assert.Contains("\"mt_tree_excel_name_201_25\",[text]", service);
             }
             else
             {
@@ -158,6 +167,7 @@ public sealed class CascadeTreeExcelTests
                 var mysql=plan.GetType().GetProperty("MySql",hidden)!.GetValue(plan)!;
                 var leaf=Assert.IsType<string>(mysql.GetType().GetMethod("Expression",hidden)!.Invoke(mysql,["tree_name"]));
                 Assert.Contains("`node_key`",leaf);
+                if (keyAsName) Assert.Contains(".`node_key`", leaf);
                 if(textKey)Assert.Contains("REGEXP '^[[:space:]]*$'",leaf);
             }
             var app=Path.Combine(directory,"app");
@@ -180,7 +190,9 @@ public sealed class CascadeTreeExcelTests
     [InlineData(1,"string",false)]
     [InlineData(0,"string",true)]
     [InlineData(1,"string",true)]
-    public async Task Redundant_self_tree_business_key_builds_with_maintenance_and_old_key_snapshot(int targetMode,string sourceType,bool textKey)
+    [InlineData(0,"int64",false,true)]
+    [InlineData(1,"string",true,true)]
+    public async Task Redundant_self_tree_business_key_builds_with_maintenance_and_old_key_snapshot(int targetMode,string sourceType,bool textKey,bool keyAsName=false)
     {
         const string ns="Example.RedundantTreeBusinessKey";
         var catalog=RedundantMultiNameCacheTests.Published(Catalog("cachekey",sourceType,textKey?"string":"int64"));
@@ -194,6 +206,7 @@ public sealed class CascadeTreeExcelTests
         catalog.ConfigColumns.Add(new(){Id="38",ConfigTableId="3",YzProjectId=catalog.YzProjectId,
             ColumnName="node_key",LogicalType=textKey?"string":"int64",ColumnLength="48",IsDbNotNull=1});
         catalog.ConfigPageColumns.Add(new(){Id="30138",ConfigPageId="301",ConfigColumnId="38",IsEdit=1});
+        if(keyAsName)UseBusinessKeyAsLabel(catalog);
         catalog.ConfigIndexes.Add(JsonSerializer.SerializeToElement(new{id="71",configTableId="3",indexName="uq_tree_node_key",
             isUnique=1,isEnabled=1,yzProjectId=catalog.YzProjectId}));
         if(targetMode==0)catalog.ConfigIndexColumns.Add(JsonSerializer.SerializeToElement(new{id="711",configIndexId="71",
@@ -227,6 +240,14 @@ public sealed class CascadeTreeExcelTests
             Assert.Null(sourcePlan.GetType().GetProperty("Error")!.GetValue(sourcePlan));
         }
         finally{if(Directory.Exists(directory))await TestDirectoryCleanup.DeleteAsync(directory,boundary);}
+    }
+
+    /// <summary>原控件使用同一个物理字段作节点键和显示名，父键仍独立。</summary>
+    private static void UseBusinessKeyAsLabel(Metarill.Core.Metadata.MetadataCatalog catalog)
+    {
+        var field = catalog.ConfigColumns.Single(column => column.Id == "25");
+        Assert.Contains("\"nameField\":\"name\"", field.ControlDetail);
+        field.ControlDetail = field.ControlDetail.Replace("\"nameField\":\"name\"", "\"nameField\":\"node_key\"", StringComparison.Ordinal);
     }
 
     /// <summary>原字节键贯通父对象、候选、后代、回显和 Excel，前导零、字母大小写及空格保留。</summary>
