@@ -56,12 +56,75 @@ internal static partial class ConfigurationCascadeRules
         var losesKey = previous is ("string" or "int64") && current is not ("string" or "int64");
         var losesInt32Key = previous == "int32" && current is not ("string" or "int64" or "int32");
         var losesName = IsDisplayType(previous) && !IsDisplayType(current);
-        if (!losesKey && !losesInt32Key && !losesName) return Task.CompletedTask;
+        var changesKeyRange = previous == "int32" && current is ("int64" or "string") ||
+            previous == "int64" && current == "string";
+        if (!losesKey && !losesInt32Key && !losesName)
+            return changesKeyRange
+                ? RequireRetainedNodeKeyRangeAsync(store, project, tableId, columnName, previous, current, token)
+                : Task.CompletedTask;
         return RequireUnusedTargetAsync(store, project, tableId, token, columnName, null, (node, readsParent) =>
             (losesKey || losesInt32Key) && ReferencesKeyOrParent(node, readsParent, columnName) ||
             losesName && ReferencesName(node, columnName));
 
         static bool IsDisplayType(string type) => type == "string" || MultiValueLabel.IsTyped(type);
+    }
+
+    /// <summary>数值节点键改型前，按原定义保护已能容纳该键的父列、存储槽及功能表参数。</summary>
+    private static async Task RequireRetainedNodeKeyRangeAsync(SqlRowStore store, long project, long tableId,
+        string field, string previous, string current, CancellationToken token)
+    {
+        var catalog = await ReadConditionCatalogAsync(store, project, token);
+        var id = tableId.ToString(CultureInfo.InvariantCulture);
+        var target = catalog.ConfigTables.SingleOrDefault(table => table.Id == id);
+        if (target is null || ProvenNodeKeyName(catalog, target, field) is null) return;
+
+        var owners = catalog.ConfigTables.ToDictionary(table => table.Id, StringComparer.Ordinal);
+        var tables = catalog.ConfigTables.ToLookup(table => table.TableName, StringComparer.Ordinal);
+        var columns = catalog.ConfigColumns.ToLookup(column => column.ConfigTableId, StringComparer.Ordinal);
+        if (tables[target.TableName].Count() != 1) return;
+        var subject = $"级联节点键 {target.TableName}.{field}（仍有不能容纳新类型的整数引用）";
+        await ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree", (source, overlay) =>
+            Task.FromResult(LosesKeyRange(source, overlay ?? source.ControlDetail) ? subject : null),
+            token, requireActivePageOwner: true);
+
+        bool LosesKeyRange(ColumnMetadata source, string detail)
+        {
+            if (!owners.TryGetValue(source.ConfigTableId, out var owner) ||
+                ReadTargetNodes(detail, source) is not { } parsed) return false;
+            for (var index = 0; index < parsed.Nodes.Length; index++)
+            {
+                var node = parsed.Nodes[index];
+                if (StringValue(node, "table") != target.TableName ||
+                    !string.Equals(StringValue(node, "idField"), field, StringComparison.OrdinalIgnoreCase)) continue;
+                // 自树的父列在同一级定义，跨表须检查下一层引用该节点的实际父列。
+                var child = parsed.CrossTable ? parsed.Nodes.ElementAtOrDefault(index + 1) : node;
+                if (child is not null && LosesParentKeyRange(child)) return true;
+                var prefix = StringValue(node, "columnPrefix");
+                var slot = parsed.CrossTable
+                    ? (string.IsNullOrWhiteSpace(prefix) ? target.TableName : prefix) + "_id"
+                    : source.ColumnName;
+                if (columns[owner.Id].Any(column => column.ColumnName == slot && Incompatible(column) &&
+                    (owner.IsFunctionTable == 1 || MetadataStoragePolicy.ForTable(catalog, owner).IsPhysical(column))))
+                    return true;
+            }
+            return false;
+        }
+
+        bool LosesParentKeyRange(JsonObject node)
+        {
+            if (StringValue(node, "table") is not { Length: > 0 } tableName ||
+                StringValue(node, "parentField") is not { Length: > 0 } parent || tables[tableName].Count() != 1)
+                return false;
+            var table = tables[tableName].Single();
+            if (table.IsFunctionTable != 0 || table.IsView != 0) return false;
+            var column = columns[table.Id].FirstOrDefault(candidate =>
+                string.Equals(candidate.ColumnName, parent, StringComparison.OrdinalIgnoreCase));
+            return column is not null && Incompatible(column) && MetadataStoragePolicy.ForTable(catalog, table).IsPhysical(column);
+        }
+
+        bool Incompatible(ColumnMetadata column) =>
+            CascadeTreeStorageColumns.CanStoreParentKey(column.LogicalType, previous) &&
+            !CascadeTreeStorageColumns.CanStoreParentKey(column.LogicalType, current);
     }
 
     /// <summary>索引聚合改动须为原来可解析的业务节点键保留至少一个合格唯一索引。</summary>

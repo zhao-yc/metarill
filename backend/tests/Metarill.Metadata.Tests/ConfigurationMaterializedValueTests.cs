@@ -4774,6 +4774,105 @@ public sealed partial class ConfigurationMaterializedValueTests
         });
     }
 
+    /// <summary>仍有 INT 父列或功能表参数时，节点键改型必须整体回滚。</summary>
+    [Theory]
+    [InlineData("self-parent", false)]
+    [InlineData("cross-parent", true)]
+    [InlineData("form-leaf", true)]
+    [InlineData("form-ancestor", false)]
+    public async Task Widening_an_int32_cascade_key_preserves_narrow_consumers(string usage, bool mcp)
+    {
+        using var f = new Fixture();
+        AddCascadeRootDictionary(f);
+        var selfTree = usage is "self-parent" or "form-leaf";
+        var function = usage.StartsWith("form-", StringComparison.Ordinal);
+        f.Get("config_table", 10)["is_function_table"] = function ? 1 : 0;
+        var leaf = f.Get("config_column", 20);
+        leaf["control_kind"] = "CascadeTree";
+        leaf["control_detail"] = selfTree
+            ? """{"sourceMode":"selfTree","selfTree":{"table":"country","idField":"node_code","parentField":"parent_code"}}"""
+            : """{"levels":[{"table":"country","idField":"node_code"},{"table":"department","parentField":"country_code"}]}""";
+        if (function) leaf["is_virtual_column"] = 1;
+        var root = f.Get("config_column", 21);
+        root["control_kind"] = "Text";
+        root["control_detail"] = "";
+        if (function) root["is_virtual_column"] = 1;
+        f.Add("config_column", Row(("id", 63L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "parent_code"), ("name", "上级编码"), ("logical_type", "int64"), ("column_type", "bigint")));
+        f.Add("config_column", Row(("id", 64L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("column_name", "node_code"), ("name", "节点编码"), ("logical_type", "int32"), ("column_type", "int"),
+            ("column_length", "50"), ("control_kind", "Text"), ("is_db_not_null", 1)));
+        f.Add("config_index", Row(("id", 101L), ("config_table_id", 11L), ("yz_project_id", 1L),
+            ("index_name", "uq_node_code"), ("is_unique", 1), ("is_enabled", 1)));
+        f.Add("config_index_column", Row(("id", 102L), ("config_index_id", 101L), ("config_column_id", 64L),
+            ("yz_project_id", 1L), ("sort_no", 10)));
+        f.Add("config_table", Row(("id", 12L), ("yz_project_id", 1L), ("table_name", "department")));
+        // 使用原配置中已有的非外键命名，校验物理 INT 父列而非通用 bigint 外键归一。
+        f.Add("config_column", Row(("id", 66L), ("config_table_id", 12L), ("yz_project_id", 1L),
+            ("column_name", "country_code"), ("name", "国家编码"), ("logical_type", "int64"), ("column_type", "bigint")));
+        var dependent = usage switch { "self-parent" => 63L, "cross-parent" => 66L, "form-leaf" => 20L, _ => 21L };
+        f.Get("config_column", dependent)["logical_type"] = "int32";
+        f.Get("config_column", dependent)["column_type"] = "int";
+
+        var catalog = await new MetadataRepository(f.Store, f.Registry).LoadProjectAsync("1");
+        var country = catalog.ConfigTables.Single(table => table.Id == "11");
+        Assert.Equal("101", CascadeTreeStorageColumns.ResolveNodeKey(catalog, country, "node_code").IndexId);
+        var security = new SecurityRealmMutationGuard(f.Store, f.Registry, f.Authorization,
+            new(f.Store, f.Registry, new PlatformSecurityCurrentResources(f.Store, new MetadataRepository(f.Store, f.Registry)),
+                new PlatformSecurityCurrentSessionPolicy(f.Store)));
+        var guard = new ConfigurationMutationGuard(f.Store, f.Registry, f.Authorization, security);
+        var api = new McpColumnMutationBusiness(f.Store, f.Authorization, [guard], [f.Observer]);
+        var page = f.Registry.Platform.ConfigPages.First(item => item.ConfigTableId == "6217714881724416");
+        var before = f.Snapshot();
+        foreach (var newType in new[] { "bigint", "varchar" })
+        {
+            var rejected = await Assert.ThrowsAsync<BusinessRuleException>(() => Change(64, newType));
+            Assert.Contains("country.node_code", rejected.Message);
+            Assert.Contains("整数引用", rejected.Message);
+            Assert.Equal(before, f.Snapshot());
+        }
+
+        await Change(dependent, "bigint");
+        await Change(64, "bigint");
+        Assert.Equal("int64", f.Get("config_column", dependent)["logical_type"]);
+        Assert.Equal("int64", f.Get("config_column", 64)["logical_type"]);
+        Assert.Equal(64L, SqlRowStore.Id(f.Get("config_index_column", 102), "config_column_id"));
+        // 父列扩展为 BIGINT 后可以使用新整数键，但数字范围扩大并不会使它能保存文本键。
+        var widened = f.Snapshot();
+        var textRejected = await Assert.ThrowsAsync<BusinessRuleException>(() => Change(64, "varchar"));
+        Assert.Contains("country.node_code", textRejected.Message);
+        Assert.Equal(widened, f.Snapshot());
+        if (usage == "form-leaf")
+        {
+            await Change(63, "varchar");
+            await Change(20, "varchar");
+            await Change(64, "varchar");
+            Assert.Equal("string", f.Get("config_column", 64)["logical_type"]);
+        }
+
+        Task Change(long id, string physicalType) => mcp
+            ? api.UpdateAsync(id.ToString(CultureInfo.InvariantCulture),
+                JsonSerializer.SerializeToElement(new { columnType = physicalType }), null, default)
+            : f.Session.InTransactionAsync(async () =>
+            {
+                var actor = f.Authorization.RequireAdministrator();
+                var transaction = f.Session.CurrentTransaction!;
+                var original = new Dictionary<string, object?>(f.Get("config_column", id));
+                original.TryAdd("control_kind", "Text");
+                original.TryAdd("is_virtual_column", 0);
+                original.TryAdd("is_join_column", 0);
+                var patch = Row(("column_type", physicalType));
+                var current = new Dictionary<string, object?>(original) { ["column_type"] = physicalType };
+                const RecordMutationOperation operation = RecordMutationOperation.Update;
+                await guard.BeforeMutationAsync(new(page.Id, "config_column", operation, actor, transaction));
+                await guard.BeforeWriteAsync(new(page.Id, "config_column", operation, id,
+                    actor, original, current, patch.Keys.ToHashSet(StringComparer.Ordinal), transaction));
+                Assert.Equal(1, await f.Store.UpdateAsync("config_column", id, patch));
+                await f.Observer.BeforeCommitAsync(new(page.Id, "config_column", id, actor.ProjectId, patch, false, transaction));
+                return true;
+            });
+    }
+
     /// <summary>目标字段失效前保护活动下拉、默认排序及页面条件，取消引用后可继续编辑。</summary>
     [Theory]
     [InlineData("table", false)]

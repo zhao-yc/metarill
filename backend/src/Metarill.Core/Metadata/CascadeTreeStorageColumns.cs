@@ -130,11 +130,15 @@ public static class CascadeTreeStorageColumns
     }
     /// <summary>父列必须容纳上一级的完整键域，省略业务键时按默认 64 位主键校验。</summary>
     public static bool CanStoreParentKey(ColumnMetadata parent, ColumnMetadata? key) =>
-        parent.LogicalType.ToLowerInvariant() switch
+        CanStoreParentKey(parent.LogicalType, key?.LogicalType);
+
+    /// <summary>字段改型预检与实际生成共用同一键域规则。</summary>
+    public static bool CanStoreParentKey(string parentType, string? keyType) =>
+        parentType.ToLowerInvariant() switch
         {
             "string" => true,
-            "int64" => key?.LogicalType != "string",
-            "int32" => key?.LogicalType == "int32",
+            "int64" => keyType != "string",
+            "int32" => keyType == "int32",
             _ => false
         };
 
