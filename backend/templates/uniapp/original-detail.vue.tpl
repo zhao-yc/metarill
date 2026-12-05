@@ -2,8 +2,15 @@
   <view class='detail-page' :class="{ ispc: $deviceInfo.is_pc, ismobile: !$deviceInfo.is_pc }" :style="$deviceInfo.is_pc ? {'--detail-grid-columns': detailGridColumns} : null">
     ##mobile_nav_bar##
     <view class="base-info" type='line'>
-      <view class='section-view'>
-        <uni-forms ref='entityForm' :modelValue='entity' :rules="entity_rules" label-width="96px">
+      <view class='section-view yzp-detail-section##detail_group_class##' :aria-busy="detailLoadState === 'loading' ? 'true' : undefined">
+        <view v-if="detailLoadState === 'loading'" class="yzp-detail-skeleton" role="status" aria-label="正在加载详情">
+          ##detail_skeleton##
+        </view>
+        <view v-else-if="detailLoadState === 'error'" class="yzp-detail-load-error" role="alert">
+          <text>{{ detailLoadError }}</text>
+          <button type="default" size="mini" @click="retryDetailLoad">重新加载</button>
+        </view>
+        <uni-forms ref='entityForm' v-show="detailLoadState === 'ready'" :modelValue='entity' :rules="entity_rules" label-width="96px">
           ##edit_columns##
         </uni-forms>
       </view>
@@ -35,6 +42,9 @@ export default {
       parent_page_sn: '',
       formParametersName: 'formParameters##page_sn##',
       loadEntitySuccess: false,
+      detailLoadState: 'loading',
+      detailLoadError: '',
+      detailLoadOptions: null,
       //##other_return_data##
       //##lists_list_and_index##
       //##const_list_column_ranges##
@@ -83,6 +93,7 @@ export default {
     },
     initPage(e = {}) {
       this.beginOriginalDetail(e);
+      this.detailLoadOptions = {...e};
       var that = this;
       // 功能表没有物理业务表，不能把菜单或 URL 参数当作实体 ID 使用。
       this.id = this.page_is_function_table ? '' : originalRecordId(e.id);
@@ -101,23 +112,43 @@ export default {
       formParameters.##table_camel_name## = {};
       uni.setStorageSync(this.formParametersName, formParameters);
 
-      // 先刷新权限快照，再加载详情和候选项，避免只读判断使用空权限快照。
+      // 权限和记录共享当前详情上下文，重试只在当前记录重新发起读取。
+      let settled = false;
       const current = this.originalContext();
-      this.refreshCurrentPermissions(function() {
-        if (!current()) return;
+      const fail = res => {
+        if (settled || !current()) return;
+        settled = true;
+        that.failDetailLoad(res, '无法读取详情权限');
+      };
+      const task = this.refreshCurrentPermissions(() => {
+        if (settled || !current()) return;
+        settled = true;
         that.permissionsReady = true;
         that.initPageAfterPermissions();
-      });
+      }, fail, {showLoading: false, showError: false, timeout: 25000, complete: fail});
+      if (!task) fail();
     },
     initPageAfterPermissions: function () {
-      // 功能表只作为工具表单承载自定义按钮，不查询标准实体详情。
-      if (this.page_is_function_table) {
-        this.initLists();
-        setTimeout(() => this.loadEntitySuccess = true, 300);
-      } else if (!utils.isBlank(this.id)) {
+      if (!this.page_is_function_table && !utils.isBlank(this.id)) {
         this.getEntity();
+        return;
+      }
+      this.detailLoadState = 'ready';
+      // 功能表无物理详情，仅启用原控件与当前表单候选。
+      if (this.page_is_function_table) this.markOriginalRecordReady();
+      this.initLists();
+    },
+    retryDetailLoad() {
+      if (this.detailLoadState === 'error' && this.detailLoadOptions) this.initPage(this.detailLoadOptions);
+    },
+    failDetailLoad(res, fallback) {
+      const message = /timeout/i.test(res?.errMsg || '') ? '读取超时，请重试' : (res?.msg || res?.message || fallback);
+      if (this.detailLoadState === 'ready') {
+        // 已加载记录刷新失败时保留最近一次成功的表单。
+        uni.showModal({showCancel: false, content: message});
       } else {
-        this.initLists();
+        this.detailLoadError = message;
+        this.detailLoadState = 'error';
       }
     },
     buildParentIdQuery: function () {
@@ -223,39 +254,44 @@ export default {
     getEntity: function () {
       if (this.page_is_function_table) {
         // 功能表没有物理业务表，刷新时只重载候选数据，避免访问标准详情接口。
+        this.markOriginalRecordReady();
         this.initLists();
-        setTimeout(() => this.loadEntitySuccess = true, 300);
         return;
       }
-      var that = this;
-      that.originalRequest({
+      const that = this;
+      const context = this.originalContext(), read = this._detailRead + 1;
+      const current = () => context() && read === that._detailRead;
+      let settled = false;
+      // 业务失败、请求超时和无有效正文完成时统一收口，旧轮次不改变当前表单。
+      const fail = res => {
+        if (settled || !current()) return;
+        settled = true;
+        that.failDetailLoad(res, '无法读取详情数据');
+      };
+      const task = this.originalRequest({
         url: '/admin/auto/##table_name##/##page_sn##/detail/' + that.id + that.buildParentIdQuery(),
         sendSessionId: true,
-        success: function (res) {
-          if (res.code == 200) {
-            // 既有记录必须由当前请求回读同一字符串ID，错误VO不能成为下一次整entity写入对象。
-            if (!res.data || Array.isArray(res.data) || originalRecordId(res.data.id) !== that.id) {
-              that.recordReady = false;
-              that.loadEntitySuccess = false;
-              uni.showModal({ showCancel: false, content: '详情返回记录与当前页面不一致，请刷新后重试' });
-              return;
-            }
-            that.applyOriginalServerForm(res.data);
-            //##get_entity_img_to_ary##
-            that.markOriginalRecordReady();
-            that.initLists();
-          } else {
-            const current = that.originalContext(), read = that._detailRead;
-            uni.showModal({
-              showCancel: false,
-              content: res.msg,
-              success(modalRes) {
-                  if (modalRes.confirm && current() && read === that._detailRead) uni.navigateBack();
-              }
-            })
+        showLoading: false,
+        showError: false,
+        timeout: 25000,
+        success(res) {
+          if (settled || !current()) return;
+          if (res.code != 200) { fail(res); return; }
+          // 既有记录必须由当前请求回读同一字符串 ID，再进入原表单及写入口。
+          if (!res.data || Array.isArray(res.data) || originalRecordId(res.data.id) !== that.id) {
+            fail({msg: '详情返回记录与当前页面不一致，请刷新后重试'});
+            return;
           }
+          settled = true;
+          that.applyOriginalServerForm(res.data);
+          that.markOriginalRecordReady();
+          that.detailLoadState = 'ready';
+          that.initLists();
         },
-      })
+        fail,
+        complete: fail
+      });
+      if (!task) fail();
     },
     // 校验阶段只保留第一次保存。切换记录或会话时，新表单可以独立开始校验。
     async validateOriginalSave(onValid) {

@@ -35,7 +35,8 @@ internal static class OriginalUniappDetailButtons
             var gate = input is null ? "" : "this.recordReady && Boolean(this.id) && ";
             var buttonType = style == 1 ? "primary" : style == 2 ? "warn" : "default";
             var closeAfterAction = button.TryGetProperty("isAutoCloseAfterAction", out var close) && Integer(close, 0) == 1;
-            c.Computed.AppendLine($"customerButtonShow{id}() {{ this.permissionVersion;return {gate}yzp.isButtonVisible({Js(config)},this.entity,this.readOnlyCondition); }},");
+            // 记录首屏未成功加载时，原自定义动作不能读取空表单或上一轮权限。
+            c.Computed.AppendLine($"customerButtonShow{id}() {{ this.permissionVersion;return this.detailLoadState==='ready' && {gate}yzp.isButtonVisible({Js(config)},this.entity,this.readOnlyCondition); }},");
             output.AppendLine($"<button size='mini' type='{buttonType}' v-if='customerButtonShow{id}' @click='customerButtonHandler{id}'>{Html(name)}</button>");
             if (input is null) c.Methods.AppendLine($"customerButtonHandler{id}() {{ this.runOriginalButton({Js(id)}); }},");
             else

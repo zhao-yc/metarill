@@ -20,9 +20,13 @@ const pageId='2200000000000100020',id='9007199254740993',plain=value=>JSON.parse
 const element=(tag,text='')=>({tag,text,props:{},style:{},addEventListener(){},removeEventListener(){},setAttribute(){},removeAttribute(){},parent:null,children:[]})
 /** 真实Vue3挂载原模板，网络与表单结果通过组件公开协议控制，不宣称浏览器或后端已验收。 */
 function fixture(loadOptions={id,parent_id:'9007199254742000'}){
+ const permissionReads=[]
  const requests=[],modals=[],navigations=[],events=[],buttonReceipts=[],linkedActions=[],storage={loginStateId:'当前会话',sysParams:{yzProjectId:'2200000000000100000'}};let valid=true,permission=true,validations=0,backs=0,childRefreshes=0
  const uni={getStorageSync:key=>storage[key],setStorageSync:(key,value)=>storage[key]=value,$on(){},$off(){},$emit:(...args)=>events.push(args),navigateTo:options=>navigations.push(options),showModal:options=>modals.push(options),showToast(){},showActionSheet:options=>modals.push(options),navigateBack(){backs++}}
  const yzp={back(){backs++},refreshCurrentPermissions:done=>done(),hasPagePermission:()=>permission,isColumnVisible:()=>true,isButtonVisible:()=>permission,relationArray:value=>value==null||value===''?[]:typeof value==='string'?JSON.parse(value):value,request:options=>{requests.push(options);return{abort(){}}},uploadSelectedFiles(e,options,done){done([{url:'测试上传结果'}])},customButtonHandler(...args){buttonReceipts.push(args)}}
+ if(scenario==='load-retry') yzp.refreshCurrentPermissions=(success,fail,options={})=>{
+  permissionReads.push({success,fail,options});return{abort(){}}
+ }
  const utils={isBlank:value=>value===null||value===undefined||value===''}
  if(visibleRuleSource){
   const evaluate=new Function('utils',visibleRuleSource.replace(/^import .*$/m,'').replace(/^export\s*\{[\s\S]*?\}\s*$/m,'')+';return evaluateRule')(utils)
@@ -51,7 +55,74 @@ function fixture(loadOptions={id,parent_id:'9007199254742000'}){
  const loads=()=>requests.filter(request=>request.url.includes('/detail/'))
  const respond=(request,data)=>{request.success({code:200,data});request.complete?.({})}
  const row={id,name:'原记录',notes:null,amount:0,isEnabled:0,rtf:null,constant:'a',constantShow:'甲',dropdown:'b',dropdownShow:'乙',relationId:null,readOnlyEcho:'服务端只读回显',protectedFiles:null}
- return{state,app,tree,requests,modals,navigations,events,buttonReceipts,linkedActions,storage,options,row,loads,respond,setValid:value=>valid=value,setPermission:value=>permission=value,setParentReadonly:value=>inputProps.parentReadOnlyCondition=value,validations:()=>validations,backs:()=>backs,childRefreshes:()=>childRefreshes,async loaded(){respond(loads().at(-1),plain(row));await new Promise(resolve=>setTimeout(resolve,310));await nextTick()},async flush(){await nextTick();await Promise.resolve();await nextTick()}}
+ return{state,app,tree,requests,permissionReads,modals,navigations,events,buttonReceipts,linkedActions,storage,options,row,loads,respond,setValid:value=>valid=value,setPermission:value=>permission=value,setParentReadonly:value=>inputProps.parentReadOnlyCondition=value,validations:()=>validations,backs:()=>backs,childRefreshes:()=>childRefreshes,async loaded(){respond(loads().at(-1),plain(row));await new Promise(resolve=>setTimeout(resolve,310));await nextTick()},async flush(){await nextTick();await Promise.resolve();await nextTick()}}
+}
+if (scenario === 'load-retry') {
+ const f = fixture()
+ const [permission] = f.permissionReads
+ try {
+  await f.flush()
+  assert.equal(f.state.detailLoadState, 'loading')
+  assert.ok(find(f.tree, node => node.props.class === 'yzp-detail-skeleton'))
+  assert.equal(f.loads().length, 0)
+  f.state.customerButtonHandler900()
+  assert.equal(f.modals.length, 0)
+  assert.equal(f.requests.length, 0)
+  permission.fail({ errMsg: 'request:fail timeout' })
+  permission.options.complete?.({})
+  await f.flush()
+  assert.equal(f.state.detailLoadError, '读取超时，请重试')
+  assert.equal(f.state.detailLoadState, 'error')
+  assert.equal(f.state.permissionsReady, false)
+  assert.equal(f.loads().length, 0)
+
+  await retry()
+  f.permissionReads.at(-1).success({})
+  const missing = f.loads().at(-1)
+  assert.ok(missing.url.endsWith('/' + id + '?parentId=9007199254742000'))
+  missing.success({code: 500, msg: '读取记录失败'})
+  missing.complete?.({})
+  await f.flush()
+  assert.equal(f.state.detailLoadState, 'error')
+  assert.equal(f.state.detailLoadError, '读取记录失败')
+  assert.equal(f.backs(), 0)
+
+  await retry()
+  f.permissionReads.at(-1).success({})
+  const outdated = f.loads().at(-1)
+  const nextId = '9007199254740994'
+  f.options.onLoad.call(f.state, { id: nextId, parent_id: '9007199254742001' })
+  f.permissionReads.at(-1).success({})
+  f.respond(outdated, f.row)
+  assert.equal(f.state.detailLoadState, 'loading')
+  f.respond(f.loads().at(-1), {...f.row, id: nextId, name: '当前记录'})
+  await f.flush()
+  assert.equal(f.state.detailLoadState, 'ready')
+  assert.equal(f.state.entity.name, '当前记录')
+  assert.equal(f.state.recordReady, true)
+  assert.equal(find(f.tree, node => node.props.class === 'yzp-detail-skeleton'), undefined)
+
+  f.state.getEntity()
+  f.loads().at(-1).fail({errMsg: 'request:fail timeout'})
+  await f.flush()
+  assert.equal(f.state.detailLoadState, 'ready')
+  assert.equal(f.state.entity.name, '当前记录')
+  assert.equal(f.modals.at(-1).content, '读取超时，请重试')
+ } finally {
+  f.app.unmount()
+ }
+ process.exit(0)
+ function find(node, predicate) {
+  return predicate(node) ? node : node.children.map(child => find(child, predicate)).find(Boolean)
+ }
+ async function retry() {
+  const button = find(f.tree, node => node.props.onClick &&
+   (node.text === '重新加载' || node.children.some(child => child.text === '重新加载')))
+  assert.ok(button)
+  button.props.onClick()
+  await f.flush()
+  assert.equal(f.state.detailLoadState, 'loading')
+ }
 }
 if(scenario==='integer-defaults'){
  const f=fixture({})
@@ -155,8 +226,8 @@ if(!['selection','json-visibility','button-dialog'].includes(scenario)){
   f.loads().at(-1).success({code:500,msg:'当前记录读取失败'})
   const error=f.modals.at(-1)
   f.state.initPage({id,parent_id:'9007199254742000'})
-  error.success({confirm:true})
-  assert.equal(f.backs(),0,'上一条详情的错误确认不能关闭新详情')
+  error.success?.({confirm:true})
+  assert.equal(f.backs(),0,'同记录的刷新错误提示不能关闭新详情')
  } finally { f.app.unmount() }
 }
 {

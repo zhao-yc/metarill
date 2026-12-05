@@ -58,10 +58,11 @@ test('自定义页面动作走原新增和更新，明确的关闭值也随原�
   const original = readFileSync(file, 'utf8')
   const source = original.match(/<script>([\s\S]+?)<\/script>/)[1]
   const requests = []
-  const { submitOriginalDetailSave, captureOriginalDetailContext, filterPageWriteData } = await loadOriginalDetailSave(path.join(root, 'frontend/metarill_uni_admin'))
+  const { submitOriginalDetailSave, captureOriginalDetailContext, validateOriginalDetail, filterPageWriteData } = await loadOriginalDetailSave(path.join(root, 'frontend/metarill_uni_admin'))
   const component = definition(source, parser, {
     yzp: {
       captureOriginalDetailContext: page => captureOriginalDetailContext(page, () => '当前会话'),
+      validateOriginalDetail: (page, onValid, onError) => validateOriginalDetail(page, onValid, onError, () => '当前会话'),
       saveOriginalDetail: (page, options) => submitOriginalDetailSave(page, options, {
         request: options => { requests.push(options); return {} },
         filterPageWriteData, getIdentity: () => '当前会话',
@@ -70,21 +71,20 @@ test('自定义页面动作走原新增和更新，明确的关闭值也随原�
     },
     utils: {isBlank: value => !value}
   }, file)
-  const page = {...component.data(), ...component.methods, emitDetailChange() {}, refreshSonsData() {}, $refs:{entityForm:{validate: async () => {}}}}
+  const page = {...component.data(), ...component.methods, emitDetailChange() {}, refreshSonsData() {},
+    $nextTick: async () => {}, $refs:{entityForm:{validate: async () => {}}}}
   const names = ['isQuery','isNew','isUpdate','isDelete','isExport']
   for (const field of names) {
     assert.ok(original.includes("v-model='entity."+field+"'"))
     assert.equal(page.entity[field], 0)
   }
   page.entity.isQuery = 1
-  page.saveEntity()
-  await Promise.resolve()
+  await page.saveEntity()
   assert.equal(requests[0].url, '/admin/auto/config_custom_page/2062361618137833473/add')
   requests[0].success({code: 200, data: {...requests[0].data, id: '9007199254740993'}})
   requests[0].complete()
   page.entity = {...page.entity, id:page.id, isQuery:0, isNew:1, isUpdate:0, isDelete:1, isExport:1}
-  page.saveEntity()
-  await Promise.resolve()
+  await page.saveEntity()
   assert.equal(requests[1].url, '/admin/auto/config_custom_page/2062361618137833473/update')
   assert.equal(requests[1].data.id, page.id)
   assert.deepEqual(names.map(name => requests[1].data[name]), [0,1,0,1,1])

@@ -1,6 +1,6 @@
 /** 页面/弹层进入使用同一实例边界，旧回调不能写到下一条记录。 */
 beginOriginalDetail(options) {
- this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={##defaults##};this.changes={};this.loadEntitySuccess=false;this.recordReady=false;##reset_child_parent_keys##this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
+ this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={##defaults##};this.changes={};this.loadEntitySuccess=false;this.detailLoadState='loading';this.detailLoadError='';this.recordReady=false;##reset_child_parent_keys##this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
 },
 /** 卸载只取消本详情的任务与订阅，不触发保存或父表刷新。 */
 disposeOriginalDetail() {this._alive=false;this._detailEpoch=(this._detailEpoch||0)+1;(this._detailTasks||[]).forEach(task=>task?.abort?.());this._detailTasks=[];this.disposeMultiSelections?.();},
@@ -35,8 +35,16 @@ applyOriginalServerForm(entity) {
 markOriginalRecordReady() {this.recordReady=Boolean(this.id&&originalRecordId(this.entity.id)===this.id);##read_child_parent_keys##const current=this.originalContext();setTimeout(()=>{if(current())this.loadEntitySuccess=true;},300);},
 /** 已验证多选桥接使用原实体；changes仅用于内部选择状态，不替换整entity请求。 */
 change(field,value) {if(this.readOnlyCondition||!##writable##.includes(field))return;this.entity[field]=value;this.changes[field]=value;},
-/** 原权限刷新始终完成回调；子页复用快照仍由readOnlyCondition核对自身操作。 */
-refreshCurrentPermissions(done) {const epoch=this._detailEpoch,identity=this.currentIdentity();const finish=()=>{if(this._alive&&epoch===this._detailEpoch&&identity===this.currentIdentity()){this.permissionVersion++;done?.();}};yzp.refreshCurrentPermissions(finish,finish);},
+/** 当前详情区分权限读取成功和失败，离开或重试会取消旧轮次。 */
+refreshCurrentPermissions(done, fail = done, options = {}) {
+ const current = this.originalContext();
+ const finish = callback => value => {
+  if (current()) { this.permissionVersion++; callback?.(value); }
+ };
+ const task = yzp.refreshCurrentPermissions(finish(done), finish(fail), {...options, isCurrent: current});
+ if (task) this._detailTasks.push(task);
+ return task;
+},
 copyEntity() { this.confirmOriginalRecordAction('copy'); },
 deleteEntity() { this.confirmOriginalRecordAction('delete'); },
 /** 删除和复制的确认、权限复核及回执都归属打开弹窗时的详情。 */

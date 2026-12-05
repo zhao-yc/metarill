@@ -193,6 +193,23 @@ test('页面单独刷新权限遇到身份切换，不覆盖菜单已经提交�
 	assert.equal(f.dialogs.length, 0)
 })
 
+test('详情权限请求静默读取，旧轮次结束后不覆盖已切换的权限', () => {
+	const f = createFixture(), writes = []
+	f.uni.setStorageSync = (key, value) => writes.push({ key, value })
+	let current = true, complete = 0
+	const task = f.runtime.refreshCurrentPermissions(
+		() => assert.fail('旧详情不能发布权限'), () => assert.fail('旧详情不能提示失败'),
+		{isCurrent: () => current, showLoading: false, showError: false, timeout: 25000, complete: () => complete++})
+	assert.equal(typeof task.abort, 'function')
+	assert.equal(f.requests[0].options.timeout, 25000)
+	f.advance(200)
+	assert.equal(f.ui.shows, 0)
+	current = false
+	f.finish(0, 'success', {data: {code: 200, data: {isSuper: true}}})
+	assert.equal(writes.length, 0)
+	assert.equal(complete, 1)
+})
+
 test('并发请求只显示一次，全部结束后才关闭', () => {
 	const f = createFixture()
 	f.runtime.request({ url: '/详情' })

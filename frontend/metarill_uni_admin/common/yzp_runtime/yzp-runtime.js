@@ -567,16 +567,20 @@ var yzp = {
 	getCurrentPermissions() {
 		return this.normalizeCurrentPermissions(uni.getStorageSync(CURRENT_PERMISSIONS_KEY));
 	},
-	refreshCurrentPermissions(success, fail) {
-		// 刷新失败时清空快照，避免接口异常时放开需授权按钮。
+	refreshCurrentPermissions(success, fail, { isCurrent, showLoading, showError, timeout, complete } = {}) {
+		// 刷新失败时清空快照，详情可用当前轮次保护权限快照和页面状态。
 		var that = this;
 		// 页面自身也会刷新权限；账号或项目已切换时不得覆盖新菜单提交的权限快照。
 		const readContext = () => JSON.stringify([uni.getStorageSync('loginStateId'), uni.getStorageSync('userInfo'), uni.getStorageSync('sysParams')]);
 		const context = readContext();
-		this.request({
+		return this.request({
 			url: '/admin/sys/yz_manager/getCurrentPermissions',
 			sendSessionId: true,
-			isCurrent: () => context === readContext(),
+			showLoading,
+			showError,
+			timeout,
+			complete,
+			isCurrent: () => context === readContext() && (typeof isCurrent !== 'function' || isCurrent()),
 			success: function(res) {
 				if (res.code == 200) {
 					const permissions = that.saveCurrentPermissions(res.data);

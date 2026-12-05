@@ -2,8 +2,15 @@
   <view class='detail-page' :class="{ ispc: $deviceInfo.is_pc, ismobile: !$deviceInfo.is_pc }" :style="$deviceInfo.is_pc ? {'--detail-grid-columns': detailGridColumns} : null">
     <view v-if="!is_props"><uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar v-if='!readOnlyCondition' :border="false" title="列" @clickRight="showCustomerButtons" :rightIcon="hasVisibleCustomerButtons ? 'more-filled' : ''"></uni-nav-bar><uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar v-else :border="false" title="列"></uni-nav-bar></view>
     <view class="base-info" type='line'>
-      <view class='section-view'>
-        <uni-forms ref='entityForm' :modelValue='entity' :rules="entity_rules" label-width="96px">
+      <view class='section-view yzp-detail-section' :aria-busy="detailLoadState === 'loading' ? 'true' : undefined">
+        <view v-if="detailLoadState === 'loading'" class="yzp-detail-skeleton" role="status" aria-label="正在加载详情">
+          <view v-for='(span, index) in [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]' :key='index' class='yzp-detail-skeleton__field' :style="$deviceInfo.is_pc ? {gridColumn: 'span ' + span} : null" aria-hidden='true'><view class='yzp-detail-skeleton__bar' /><view class='yzp-detail-skeleton__bar' /></view>
+        </view>
+        <view v-else-if="detailLoadState === 'error'" class="yzp-detail-load-error" role="alert">
+          <text>{{ detailLoadError }}</text>
+          <button type="default" size="mini" @click="retryDetailLoad">重新加载</button>
+        </view>
+        <uni-forms ref='entityForm' v-show="detailLoadState === 'ready'" :modelValue='entity' :rules="entity_rules" label-width="96px">
           <uni-forms-item label='名称' name='name' required v-if='!loadEntitySuccess || $yzp.isColumnVisible({visibleCondition: &quot;&quot;}, entity)'>
 <uni-easyinput primaryColor="#0ab3ad" v-if='!nameReadOnly' v-model='entity.name' maxlength='50'   /><text v-if='nameReadOnly'>{{entity.name}}</text>
 </uni-forms-item>
@@ -189,6 +196,9 @@ export default {
       parent_page_sn: '',
       formParametersName: 'formParameters6217715532627968',
       loadEntitySuccess: false,
+      detailLoadState: 'loading',
+      detailLoadError: '',
+      detailLoadOptions: null,
       columnTypeRange:[{"text":"\u5B57\u7B26","value":"nvarchar"},{"text":"\u6574\u6570","value":"int"},{"text":"\u5C0F\u6570","value":"decimal"},{"text":"\u65E5\u671F\u65F6\u95F4","value":"datetime"},{"text":"\u4E8C\u8FDB\u5236\u6570\u636E","value":"varbinary"},{"text":"Point","value":"point"}],matchTypeRange:[{"text":"\u7CBE\u786E","value":"P"},{"text":"\u524D\u5339\u914D","value":"L"},{"text":"\u540E\u5339\u914D","value":"R"},{"text":"\u8303\u56F4","value":"B"},{"text":"\u591A\u884C","value":"M"},{"text":"\u5217\u8868\u8F93\u5165\u67E5\u8BE2","value":"ListToText"}],controlKindRange:[{"text":"--","value":""},{"text":"\u4E0B\u62C9\u5217\u8868","value":"List"},{"text":"\u5E38\u91CF\u5217\u8868","value":"ConstList"},{"text":"\u5E38\u91CF\u4E0B\u62C9\u5217\u8868","value":"ConstDownList"},{"text":"\u590D\u9009\u6846","value":"CheckBox"},{"text":"\u590D\u9009\u6846-\u6570\u636E\u5E93","value":"MultiCheckBoxDatabase"},{"text":"\u591A\u884C\u8F93\u5165\u6846","value":"TextArea"},{"text":"\u5BCC\u6587\u672C","value":"RTF"},{"text":"\u6587\u4EF6\u4E0A\u4F20","value":"Upload"},{"text":"\u89C6\u9891","value":"Video"},{"text":"\u56FE\u7247","value":"Image"},{"text":"Base64\u56FE\u7247","value":"Base64Image"},{"text":"\u591A\u56FE\u7247","value":"MultiImage"},{"text":"\u7F51\u7EDC\u56FE\u7247","value":"IntenetImage"},{"text":"\u9009\u62E9\u9875","value":"SelectPage"},{"text":"\u591A\u9009\u62E9\u9875","value":"MultiSelectPage"},{"text":"\u65E5\u671F","value":"date"},{"text":"\u5E74\u6708","value":"month"},{"text":"\u65F6\u95F4","value":"time"},{"text":"\u65E5\u671F\u65F6\u95F4","value":"date_time"},{"text":"\u5B9A\u5236\u63A7\u4EF6","value":"CustomControl"},{"text":"\u7EA7\u8FDE\u9009\u62E9","value":"CascadeTree"},{"text":"\u6587\u4EF6\u5E93","value":"FileLibrary"}],filterControlKindRange:[{"text":"--","value":""},{"text":"\u4E0B\u62C9\u5217\u8868","value":"List"},{"text":"\u590D\u9009\u6846","value":"CheckBox"}],mobileListPageColSpanRange:[{"text":"1","value":1},{"text":"2","value":2}],originalButtons:[{"id":"1764267649526751234","name":"\u5F80\u6570\u636E\u5E93\u521B\u5EFA\u5B57\u6BB5","action":1,"save":"NotSave","confirm":false,"confirmMsg":"","target":"/admin/custom/config_column/add_column_to_db","close":false},{"id":"1764274114228662273","name":"\u4ECE\u6570\u636E\u5E93\u5220\u9664\u5B57\u6BB5","action":1,"save":"NotSave","confirm":false,"confirmMsg":"","target":"/admin/custom/config_column/drop_column_to_db","close":false},{"id":"2040725488384864258","name":"\u6E05\u7A7A\u89C6\u56FE\u63A7\u4EF6\u660E\u7EC6\u914D\u7F6E","action":1,"save":"Save","confirm":true,"confirmMsg":"","target":"/admin/custom/config_column/clear_view_control_detail","close":false}],page_is_update:true,page_is_save:true,page_is_delete:true,page_is_new:false,page_is_copy:false,page_is_function_table:false,detailGridColumns:2,permissionVersion:0,permissionsReady:false,recordReady:false,saving:false,routeReadOnly:false,changes:{},
       
       
@@ -259,9 +269,9 @@ mobileListPageColSpanReadOnly() { return this.readOnlyCondition || this.entity_c
 precisionReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.precision; },
 isDbNotNullReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.isDbNotNull; },
 scaleReadOnly() { return this.readOnlyCondition || this.entity_column_readonly.scale; },
-customerButtonShow1764267649526751234() { this.permissionVersion;return yzp.isButtonVisible({"buttonId":"1764267649526751234","visibleScheme":"Normal","visibleRuleJson":""},this.entity,this.readOnlyCondition); },
-customerButtonShow1764274114228662273() { this.permissionVersion;return yzp.isButtonVisible({"buttonId":"1764274114228662273","visibleScheme":"Normal","visibleRuleJson":""},this.entity,this.readOnlyCondition); },
-customerButtonShow2040725488384864258() { this.permissionVersion;return yzp.isButtonVisible({"buttonId":"2040725488384864258","visibleScheme":"Normal","visibleRuleJson":"null"},this.entity,this.readOnlyCondition); },
+customerButtonShow1764267649526751234() { this.permissionVersion;return this.detailLoadState==='ready' && yzp.isButtonVisible({"buttonId":"1764267649526751234","visibleScheme":"Normal","visibleRuleJson":""},this.entity,this.readOnlyCondition); },
+customerButtonShow1764274114228662273() { this.permissionVersion;return this.detailLoadState==='ready' && yzp.isButtonVisible({"buttonId":"1764274114228662273","visibleScheme":"Normal","visibleRuleJson":""},this.entity,this.readOnlyCondition); },
+customerButtonShow2040725488384864258() { this.permissionVersion;return this.detailLoadState==='ready' && yzp.isButtonVisible({"buttonId":"2040725488384864258","visibleScheme":"Normal","visibleRuleJson":"null"},this.entity,this.readOnlyCondition); },
 hasVisibleCustomerButtons() { this.permissionVersion;return this.originalButtons.some(button=>this['customerButtonShow'+button.id]); },
 parentId() { return this.parent_id || ''; },
 originalChildrenReady() { return this.recordReady && this.permissionsReady && Boolean(this.id) && originalRecordId(this.entity.id)===this.id; },
@@ -294,6 +304,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
     },
     initPage(e = {}) {
       this.beginOriginalDetail(e);
+      this.detailLoadOptions = {...e};
       var that = this;
       // 功能表没有物理业务表，不能把菜单或 URL 参数当作实体 ID 使用。
       this.id = this.page_is_function_table ? '' : originalRecordId(e.id);
@@ -312,23 +323,43 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
       formParameters.configColumn = {};
       uni.setStorageSync(this.formParametersName, formParameters);
 
-      // 先刷新权限快照，再加载详情和候选项，避免只读判断使用空权限快照。
+      // 权限和记录共享当前详情上下文，重试只在当前记录重新发起读取。
+      let settled = false;
       const current = this.originalContext();
-      this.refreshCurrentPermissions(function() {
-        if (!current()) return;
+      const fail = res => {
+        if (settled || !current()) return;
+        settled = true;
+        that.failDetailLoad(res, '无法读取详情权限');
+      };
+      const task = this.refreshCurrentPermissions(() => {
+        if (settled || !current()) return;
+        settled = true;
         that.permissionsReady = true;
         that.initPageAfterPermissions();
-      });
+      }, fail, {showLoading: false, showError: false, timeout: 25000, complete: fail});
+      if (!task) fail();
     },
     initPageAfterPermissions: function () {
-      // 功能表只作为工具表单承载自定义按钮，不查询标准实体详情。
-      if (this.page_is_function_table) {
-        this.initLists();
-        setTimeout(() => this.loadEntitySuccess = true, 300);
-      } else if (!utils.isBlank(this.id)) {
+      if (!this.page_is_function_table && !utils.isBlank(this.id)) {
         this.getEntity();
+        return;
+      }
+      this.detailLoadState = 'ready';
+      // 功能表无物理详情，仅启用原控件与当前表单候选。
+      if (this.page_is_function_table) this.markOriginalRecordReady();
+      this.initLists();
+    },
+    retryDetailLoad() {
+      if (this.detailLoadState === 'error' && this.detailLoadOptions) this.initPage(this.detailLoadOptions);
+    },
+    failDetailLoad(res, fallback) {
+      const message = /timeout/i.test(res?.errMsg || '') ? '读取超时，请重试' : (res?.msg || res?.message || fallback);
+      if (this.detailLoadState === 'ready') {
+        // 已加载记录刷新失败时保留最近一次成功的表单。
+        uni.showModal({showCancel: false, content: message});
       } else {
-        this.initLists();
+        this.detailLoadError = message;
+        this.detailLoadState = 'error';
       }
     },
     buildParentIdQuery: function () {
@@ -380,7 +411,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
     },
     /** 页面/弹层进入使用同一实例边界，旧回调不能写到下一条记录。 */
 beginOriginalDetail(options) {
- this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={name:"",joinTable:"",isHideSelectGrid:"",isJoinColumn:"",columnType:"",columnConstrain:"",columnLength:"",columnFullName:"",isAutoPostBackQuery:"",saveOption:"",displayOption:"",description:"",developerRemarks:"",isAutoUpdate:"",isCopy:"",queryDefaultValue:"",columnName:"",matchType:"",width:"",configTableName:"",isInGrid:"",isInFilter:"",isInEdit:"",controlKind:"",isReadOnly:"",controlDetail:"",isMust:"",filterControlKind:"",linkConfigTableName:"",linkConfigPageName:"",sortNo:"",defaultValue:"",yzProjectId:"",initValue:"",yzProjectName:"",isPrint:"",importNo:"",controlWidth:"",colSpan:1,align:"",isAutoPostBack:"",visibleCondition:"",isSort:"",sumKind:"",isVirtualColumn:0,logicalType:"string",mobileListPageColSpan:"",precision:"",isDbNotNull:0,scale:"",};this.changes={};this.loadEntitySuccess=false;this.recordReady=false;this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
+ this.disposeOriginalDetail();this._alive=true;this._detailTasks=[];this._detailRead=0;this.entity={name:"",joinTable:"",isHideSelectGrid:"",isJoinColumn:"",columnType:"",columnConstrain:"",columnLength:"",columnFullName:"",isAutoPostBackQuery:"",saveOption:"",displayOption:"",description:"",developerRemarks:"",isAutoUpdate:"",isCopy:"",queryDefaultValue:"",columnName:"",matchType:"",width:"",configTableName:"",isInGrid:"",isInFilter:"",isInEdit:"",controlKind:"",isReadOnly:"",controlDetail:"",isMust:"",filterControlKind:"",linkConfigTableName:"",linkConfigPageName:"",sortNo:"",defaultValue:"",yzProjectId:"",initValue:"",yzProjectName:"",isPrint:"",importNo:"",controlWidth:"",colSpan:1,align:"",isAutoPostBack:"",visibleCondition:"",isSort:"",sumKind:"",isVirtualColumn:0,logicalType:"string",mobileListPageColSpan:"",precision:"",isDbNotNull:0,scale:"",};this.changes={};this.loadEntitySuccess=false;this.detailLoadState='loading';this.detailLoadError='';this.recordReady=false;this.permissionsReady=false;this.saving=false;this._applyingServerForm=false;this.routeReadOnly=options.parentReadOnly==='1';this.initializeMultiSelections?.();
 },
 /** 卸载只取消本详情的任务与订阅，不触发保存或父表刷新。 */
 disposeOriginalDetail() {this._alive=false;this._detailEpoch=(this._detailEpoch||0)+1;(this._detailTasks||[]).forEach(task=>task?.abort?.());this._detailTasks=[];this.disposeMultiSelections?.();},
@@ -415,8 +446,16 @@ applyOriginalServerForm(entity) {
 markOriginalRecordReady() {this.recordReady=Boolean(this.id&&originalRecordId(this.entity.id)===this.id);const current=this.originalContext();setTimeout(()=>{if(current())this.loadEntitySuccess=true;},300);},
 /** 已验证多选桥接使用原实体；changes仅用于内部选择状态，不替换整entity请求。 */
 change(field,value) {if(this.readOnlyCondition||!["name","joinTable","isHideSelectGrid","isJoinColumn","columnType","columnConstrain","columnLength","columnFullName","isAutoPostBackQuery","saveOption","displayOption","description","developerRemarks","isAutoUpdate","isCopy","queryDefaultValue","columnName","matchType","width","configTableName","isInGrid","isInFilter","isInEdit","controlKind","isReadOnly","controlDetail","isMust","filterControlKind","linkConfigTableName","linkConfigPageName","sortNo","defaultValue","initValue","isPrint","importNo","controlWidth","colSpan","align","isAutoPostBack","visibleCondition","isSort","sumKind","isVirtualColumn","logicalType","mobileListPageColSpan","precision","isDbNotNull","scale"].includes(field))return;this.entity[field]=value;this.changes[field]=value;},
-/** 原权限刷新始终完成回调；子页复用快照仍由readOnlyCondition核对自身操作。 */
-refreshCurrentPermissions(done) {const epoch=this._detailEpoch,identity=this.currentIdentity();const finish=()=>{if(this._alive&&epoch===this._detailEpoch&&identity===this.currentIdentity()){this.permissionVersion++;done?.();}};yzp.refreshCurrentPermissions(finish,finish);},
+/** 当前详情区分权限读取成功和失败，离开或重试会取消旧轮次。 */
+refreshCurrentPermissions(done, fail = done, options = {}) {
+ const current = this.originalContext();
+ const finish = callback => value => {
+  if (current()) { this.permissionVersion++; callback?.(value); }
+ };
+ const task = yzp.refreshCurrentPermissions(finish(done), finish(fail), {...options, isCurrent: current});
+ if (task) this._detailTasks.push(task);
+ return task;
+},
 copyEntity() { this.confirmOriginalRecordAction('copy'); },
 deleteEntity() { this.confirmOriginalRecordAction('delete'); },
 /** 删除和复制的确认、权限复核及回执都归属打开弹窗时的详情。 */
@@ -533,39 +572,44 @@ showCustomerButtons() { const current=this.originalContext(),actions=this.origin
     getEntity: function () {
       if (this.page_is_function_table) {
         // 功能表没有物理业务表，刷新时只重载候选数据，避免访问标准详情接口。
+        this.markOriginalRecordReady();
         this.initLists();
-        setTimeout(() => this.loadEntitySuccess = true, 300);
         return;
       }
-      var that = this;
-      that.originalRequest({
+      const that = this;
+      const context = this.originalContext(), read = this._detailRead + 1;
+      const current = () => context() && read === that._detailRead;
+      let settled = false;
+      // 业务失败、请求超时和无有效正文完成时统一收口，旧轮次不改变当前表单。
+      const fail = res => {
+        if (settled || !current()) return;
+        settled = true;
+        that.failDetailLoad(res, '无法读取详情数据');
+      };
+      const task = this.originalRequest({
         url: '/admin/auto/config_column/6217715532627968/detail/' + that.id + that.buildParentIdQuery(),
         sendSessionId: true,
-        success: function (res) {
-          if (res.code == 200) {
-            // 既有记录必须由当前请求回读同一字符串ID，错误VO不能成为下一次整entity写入对象。
-            if (!res.data || Array.isArray(res.data) || originalRecordId(res.data.id) !== that.id) {
-              that.recordReady = false;
-              that.loadEntitySuccess = false;
-              uni.showModal({ showCancel: false, content: '详情返回记录与当前页面不一致，请刷新后重试' });
-              return;
-            }
-            that.applyOriginalServerForm(res.data);
-            
-            that.markOriginalRecordReady();
-            that.initLists();
-          } else {
-            const current = that.originalContext(), read = that._detailRead;
-            uni.showModal({
-              showCancel: false,
-              content: res.msg,
-              success(modalRes) {
-                  if (modalRes.confirm && current() && read === that._detailRead) uni.navigateBack();
-              }
-            })
+        showLoading: false,
+        showError: false,
+        timeout: 25000,
+        success(res) {
+          if (settled || !current()) return;
+          if (res.code != 200) { fail(res); return; }
+          // 既有记录必须由当前请求回读同一字符串 ID，再进入原表单及写入口。
+          if (!res.data || Array.isArray(res.data) || originalRecordId(res.data.id) !== that.id) {
+            fail({msg: '详情返回记录与当前页面不一致，请刷新后重试'});
+            return;
           }
+          settled = true;
+          that.applyOriginalServerForm(res.data);
+          that.markOriginalRecordReady();
+          that.detailLoadState = 'ready';
+          that.initLists();
         },
-      })
+        fail,
+        complete: fail
+      });
+      if (!task) fail();
     },
     // 校验阶段只保留第一次保存。切换记录或会话时，新表单可以独立开始校验。
     async validateOriginalSave(onValid) {

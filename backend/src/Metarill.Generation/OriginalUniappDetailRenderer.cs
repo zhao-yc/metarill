@@ -108,6 +108,8 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
         var childMarkup=Children(c);var values=new Dictionary<string,string>
         {
             ["##mobile_nav_bar##"]=$"<view v-if=\"!is_props\"><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-if='!readOnlyCondition' :border=\"false\" title=\"{Html(page.Source.Name)}\" @clickRight=\"showCustomerButtons\" :rightIcon=\"hasVisibleCustomerButtons ? 'more-filled' : ''\"></uni-nav-bar><uni-nav-bar left-icon=\"left\" @clickLeft=\"$yzp.back\" fixed statusBar v-else :border=\"false\" title=\"{Html(page.Source.Name)}\"></uni-nav-bar></view>",
+            ["##detail_skeleton##"]=DetailSkeleton(c.FieldsMetadata),
+            ["##detail_group_class##"]=tabs?" yzp-detail-section--grouped":"",
             ["##edit_columns##"]=c.Fields.ToString(),["##child_tables##"]=c.Popups+childMarkup,
             ["##detail_page_top_buttons##"]=position==1?OriginalUniappDetailButtons.Container(custom,true,"!is_props"):"",
             ["##detail_page_embedded_top_buttons##"]=position==1?"<view v-if=\"is_props\">"+OriginalUniappDetailButtons.Container(custom,true)+"</view>":"",
@@ -119,7 +121,7 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
             ["//##entity_columns##"]=c.Defaults.ToString(),["//##entity_column_readonly##"]=c.Readonly.ToString(),["//##entity_rules##"]=c.Rules.ToString(),
             ["//##watch_columns##"]=c.Watches.ToString(),["//##original_option_watchers##"]=c.OptionWatchers.ToString(),["//##computed_columns##"]=c.Computed.ToString(),["//##computed_buttons##"]="",
             ["//##customer_button_handlers##"]=c.Methods.ToString(),["//##rtf_edit_function##"]="",["//##img_component_events##"]="",["//##lists_select_change##"]="",
-            ["//##init_lists##"]=c.Init.ToString(),["//##init_dynamic_lists##"]=c.DynamicInit.ToString(),["//##get_entity_img_to_ary##"]="",
+            ["//##init_lists##"]=c.Init.ToString(),["//##init_dynamic_lists##"]=c.DynamicInit.ToString(),
             ["//##refresh_child_tables##"]=RefreshChildren(children),
             ["//##insert_parent_id_value##"]=string.Join("\n",page.Scopes.Where(scope=>scope.Source=="parent").Select(scope=>$"that.entity.{scope.Column.JsonName}=that.parent_id;")),
             ["##save_layout_error##"]=tabs?"            this.revealDetailValidationError(err);\n":"",
@@ -141,6 +143,21 @@ readOnlyCondition() { this.permissionVersion;return !this.permissionsReady || Bo
         var result=Template("original-detail.vue.tpl");foreach(var (marker,value)in values)result=result.Replace(marker,value,StringComparison.Ordinal);
         if(Regex.IsMatch(result,"##[A-Za-z_$][A-Za-z0-9_$]*##"))throw new InvalidOperationException("原详情模板仍有未填充占位符。");return result;
     }
+    /// <summary>原占位使用常显字段和第一个非空分组，跨列沿用详情字段设置。</summary>
+    private static string DetailSkeleton(IReadOnlyList<OriginalDetailField> fields)
+    {
+        var groups = fields.Where(field => field.GroupKey.Length > 0).GroupBy(field => field.GroupKey).ToArray();
+        var common = SkeletonFields(fields.Where(field => field.GroupKey.Length == 0));
+        if (groups.Length == 0) return common;
+        return common +
+            $"<view class='yzp-detail-skeleton__tabs' aria-hidden='true'><view v-for='index in {groups.Length}' :key='index' class='yzp-detail-skeleton__bar' /></view>" +
+            SkeletonFields(groups[0]);
+
+        static string SkeletonFields(IEnumerable<OriginalDetailField> fields) => $$"""
+<view v-for='(span, index) in {{Js(fields.Select(field => field.Span).ToArray())}}' :key='index' class='yzp-detail-skeleton__field' :style="$deviceInfo.is_pc ? {gridColumn: 'span ' + span} : null" aria-hidden='true'><view class='yzp-detail-skeleton__bar' /><view class='yzp-detail-skeleton__bar' /></view>
+""";
+    }
+
     /// <summary>原业务详情共用在途草稿。自动保存、再次失焦和保存后动作沿用原续发规则。</summary>
     private static void AddInFlightSaveRecovery(OriginalDetailContext context, Dictionary<string,string> replacements)
     {

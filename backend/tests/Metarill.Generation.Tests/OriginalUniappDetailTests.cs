@@ -19,7 +19,7 @@ public sealed class OriginalUniappDetailTests
         var catalog=Catalog();catalog.ConfigPages[0].Extra["detailPageButtonsPosition"]=JsonSerializer.SerializeToElement(buttonsPosition);
         var model=GenerationModel.Create(catalog,"Example.OriginalDetail");var table=model.Tables.Single();var page=table.Pages.Single();var detail=OriginalUniappDetailRenderer.Render(model,table,page,[]);
         Assert.Single(Regex.Matches(detail,"<uni-forms ").Cast<Match>());Assert.Contains("ref='entityForm'",detail);Assert.Contains(":rules=\"entity_rules\"",detail);Assert.Contains("await form.validate()",detail);
-        Assert.Contains("class='detail-page'",detail);Assert.Contains("class=\"base-info\"",detail);Assert.Contains("class='section-view'",detail);Assert.Contains("--detail-grid-columns",detail);Assert.Contains("grid-column: span 2",detail);
+        Assert.Contains("class='detail-page'",detail);Assert.Contains("class=\"base-info\"",detail);Assert.Contains("class='section-view yzp-detail-section",detail);Assert.Contains("--detail-grid-columns",detail);Assert.Contains("grid-column: span 2",detail);
         Assert.Contains("createDetailLayoutMixin",detail);Assert.Contains("v-show='activeDetailGroupKey ===",detail);Assert.Contains("revealDetailValidationError(err)",detail);Assert.Contains("class='bottom-buttons",detail);Assert.Contains(">关闭</button>",detail);
         Assert.Contains("<uni-data-checkbox",detail);Assert.Contains("<zxz-uni-data-select",detail);Assert.DoesNotContain("<yzp-relation-select",detail);Assert.DoesNotContain("<uni-data-select",detail);
         Assert.Contains("<uni-file-picker",detail);Assert.Contains("<yzp-file-library v-model=",detail);Assert.Contains("access-mode='PROTECTED'",detail);Assert.Contains("<yzp-cascade-tree",detail);Assert.Contains("cascadeTreeOptions",detail);Assert.Contains("<yzp-rtf-preview :html='entity.rtf' />",detail);Assert.DoesNotContain("v-html='entity.rtf'",detail);
@@ -28,6 +28,15 @@ public sealed class OriginalUniappDetailTests
         try {await File.WriteAllTextAsync(Path.Combine(output,"detail.vue"),detail);await RunProbe(output);}
         finally {await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
+    /// <summary>首屏权限或详情读取失败后，沿原按钮重试并丢弃切换记录前的响应。</summary>
+    [Fact]
+    public async Task Original_detail_retries_failed_initial_reads_in_the_current_record()
+    {
+        var model = GenerationModel.Create(Catalog(), "Example.DetailRetry");
+        var table = model.Tables.Single();
+        await Probe(OriginalUniappDetailRenderer.Render(model, table, table.Pages.Single(), []), "load-retry");
+    }
+
     /// <summary>实际详情模板挂载原输入弹窗，并通过准备、重试和提交只传发布字段及父上下文。</summary>
     [Fact]
     public async Task Original_detail_input_button_mounts_the_dialog_and_keeps_record_context()
