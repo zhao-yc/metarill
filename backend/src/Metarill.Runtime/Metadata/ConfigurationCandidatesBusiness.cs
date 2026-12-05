@@ -2,6 +2,7 @@ using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Metarill.Core.Persistence;
 using Metarill.Core.Security;
 using Metarill.Runtime.Persistence;
@@ -14,7 +15,12 @@ public sealed record ListOptionDetailField(string Value, string Text);
 public sealed record ListOptionDetailFields(bool Supported, IReadOnlyList<ListOptionDetailField> Fields);
 
 /// <summary>仅供管理员控件编辑器继承字段配置；明细保持原值，不附带其它实体或页级 SQL。</summary>
-public sealed record ConfigurationControlMetadata(string ControlKind, string ColumnName, string ColumnType, string Name, string ControlDetail);
+public sealed record ConfigurationControlMetadata(string ControlKind, string ColumnName, string ColumnType, string Name, string ControlDetail)
+{
+    /// <summary>旧单选、多选在明细缺目标页时使用的字段关联，沿用字符串 ID。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LinkConfigPageId { get; init; }
+}
 
 /// <summary>控件配置候选和字段引用只读取真实管理员当前项目；清空明细复用平台事务准备规则。</summary>
 public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataRepository metadata, MetadataRegistry registry,
@@ -138,14 +144,20 @@ public sealed class ConfigurationCandidatesBusiness(SqlRowStore store, MetadataR
         return store.Session.InTransactionAsync(async () =>
         {
             var filters = Project(actor); filters["id"] = id;
-            var column = (await store.ReadProjectedAsync("config_column", ["config_table_id","control_kind","column_name","column_type","name","control_detail"], filters, token)).SingleOrDefault()
+            var column = (await store.ReadProjectedAsync("config_column", ["config_table_id","control_kind","column_name","column_type","name","control_detail","link_config_page_id"], filters, token)).SingleOrDefault()
                 ?? throw new UnauthorizedAccessException("字段或所属配置不存在或不属于当前项目。");
             filters["id"] = SqlRowStore.Id(column, "config_table_id");
             if ((await store.ReadProjectedAsync("config_table", ["id"], filters, token)).Count != 1)
                 throw new UnauthorizedAccessException("字段或所属配置不存在或不属于当前项目。");
             // 保持包括 whereSql/orderBy 在内的原明细，避免继承编辑后丢失已保存条件；此接口不执行任何配置。
-            return new ConfigurationControlMetadata(SqlRowStore.Text(column, "control_kind"), SqlRowStore.Text(column, "column_name"),
-                SqlRowStore.Text(column, "column_type"), SqlRowStore.Text(column, "name"), SqlRowStore.Text(column, "control_detail"));
+            var kind = SqlRowStore.Text(column, "control_kind");
+            var linked = SqlRowStore.Text(column, "link_config_page_id");
+            return new ConfigurationControlMetadata(kind, SqlRowStore.Text(column, "column_name"),
+                SqlRowStore.Text(column, "column_type"), SqlRowStore.Text(column, "name"), SqlRowStore.Text(column, "control_detail"))
+            {
+                LinkConfigPageId = SelectionControlDetail.TargetPageType(kind) is not null &&
+                    long.TryParse(linked, NumberStyles.None, CultureInfo.InvariantCulture, out var pageId) && pageId > 0 ? linked : null
+            };
         }, token);
     }
 

@@ -57,13 +57,35 @@ public sealed partial class ConfigurationMaterializedValueTests
     {
         using var f=new Fixture();var detail="{\"whereSql\":\"status=1\",\"orderBy\":\"sort_no\"}";
         f.Get("config_column",20)["control_kind"]="List";f.Get("config_column",20)["control_detail"]=detail;
+        f.Get("config_column",20)["link_config_page_id"]=32L;
         var before=f.Snapshot();var result=await CandidateBusiness(f).ControlMetadataAsync(JsonSerializer.SerializeToElement(new{id="20"}));
         Assert.Equal(new ConfigurationControlMetadata("List","source_column","nvarchar","源字段",detail),result);
         Assert.Equal(2,f.Provider.Reads.Count);
-        Assert.StartsWith("SELECT "+string.Join(",",new[]{"config_table_id","control_kind","column_name","column_type","name","control_detail"}.Select(QuoteCandidate))+" FROM "+QuoteCandidate("config_column"),f.Provider.Reads[0].Sql);
+        Assert.StartsWith("SELECT "+string.Join(",",new[]{"config_table_id","control_kind","column_name","column_type","name","control_detail","link_config_page_id"}.Select(QuoteCandidate))+" FROM "+QuoteCandidate("config_column"),f.Provider.Reads[0].Sql);
         Assert.StartsWith("SELECT "+QuoteCandidate("id")+" FROM "+QuoteCandidate("config_table"),f.Provider.Reads[1].Sql);
         var transaction=f.Provider.Reads[0].Transaction;Assert.NotNull(transaction);Assert.All(f.Provider.Reads,read=>{Assert.Same(transaction,read.Transaction);Assert.DoesNotContain("FOR UPDATE",read.Sql);});
         Assert.Equal(before,f.Snapshot());
+    }
+
+    /// <summary>原选择控件的关联页原样返回，前端可继承完整 ID，明细仍是原保存文本。</summary>
+    [Theory]
+    [InlineData("SelectPage")]
+    [InlineData("MultiSelectPage")]
+    public async Task Candidate_control_metadata_returns_the_legacy_selection_page_id_as_text(string kind)
+    {
+        using var f = new Fixture();
+        const string detail = """{"nameField":"name","orderBy":"name ASC"}""";
+        var column = f.Get("config_column", 20);
+        column["control_kind"] = kind;
+        column["control_detail"] = detail;
+        column["link_config_page_id"] = long.MaxValue;
+        var before = f.Snapshot();
+
+        var result = await CandidateBusiness(f).ControlMetadataAsync(JsonSerializer.SerializeToElement(new { id = "20" }));
+        var json = JsonSerializer.SerializeToElement(result, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("9223372036854775807", json.GetProperty("linkConfigPageId").GetString());
+        Assert.Equal(detail, json.GetProperty("controlDetail").GetString());
+        Assert.Equal(before, f.Snapshot());
     }
 
     /// <summary>辅助字段编辑器使用同一发布表和存储规则，只返回活动物理字段的名称与标题。</summary>

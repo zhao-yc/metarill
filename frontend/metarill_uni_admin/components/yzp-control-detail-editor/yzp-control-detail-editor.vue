@@ -553,6 +553,10 @@ export default {
 			type: Object,
 			default: () => ({})
 		},
+		recordId: {
+			type: String,
+			default: ''
+		},
 		controlKind: {
 			type: String,
 			default: ''
@@ -581,7 +585,8 @@ export default {
 				columnName: '',
 				columnType: '',
 				name: '',
-				controlDetail: ''
+				controlDetail: '',
+				linkConfigPageId: ''
 			},
 			lastFetchedConfigColumnId: '',
 			configTableOptions: [{
@@ -707,6 +712,12 @@ export default {
 				return this.entity.configColumnId
 			}
 			return ''
+		},
+		controlMetadataColumnId() {
+			const kind = this.controlKind || this.entity?.controlKind
+			if (!kind) return this.resolvedConfigColumnId
+			// 表字段使用原详情页的记录 ID，页面字段沿用 configColumnId。
+			return (kind === SELECT_PAGE || kind === MULTI_SELECT_PAGE) && /^[1-9]\d*$/.test(this.recordId) ? this.recordId : ''
 		}
 	},
 	watch: {
@@ -724,7 +735,7 @@ export default {
 				this.syncFromEntity()
 			}
 		},
-		resolvedConfigColumnId: {
+		controlMetadataColumnId: {
 			immediate: true,
 			handler(configColumnId) {
 				this.ensureConfigColumnMeta(configColumnId)
@@ -830,9 +841,7 @@ export default {
 		},
 		/** 从真实项目字段读取继承配置，专用接口验证父表，不依赖当前页面的 parentId。 */
 		ensureConfigColumnMeta(configColumnId) {
-			if (this.controlKind || (this.entity && this.entity.controlKind)) {
-				return
-			}
+			if (configColumnId !== this.controlMetadataColumnId) return
 			if (!configColumnId) {
 				this.lastFetchedConfigColumnId = ''
 				this.fetchedColumnMeta = {
@@ -840,7 +849,8 @@ export default {
 					columnName: '',
 					columnType: '',
 					name: '',
-					controlDetail: ''
+					controlDetail: '',
+					linkConfigPageId: ''
 				}
 				return
 			}
@@ -857,7 +867,7 @@ export default {
 					if (res.code !== 200 || !res.data) {
 						return
 					}
-					if (that.resolvedConfigColumnId !== configColumnId) {
+					if (that.controlMetadataColumnId !== configColumnId) {
 						return
 					}
 					that.lastFetchedConfigColumnId = configColumnId
@@ -866,7 +876,8 @@ export default {
 						columnName: res.data.columnName || '',
 						columnType: res.data.columnType || '',
 						name: res.data.name || '',
-						controlDetail: res.data.controlDetail || ''
+						controlDetail: res.data.controlDetail || '',
+						linkConfigPageId: res.data.linkConfigPageId || ''
 					}
 					// 同控件类型换字段时，类型监听不会触发，依然要读回当前继承定义。
 					if (that.isCascadeTree || that.isListControl || that.isSelectPage) {
@@ -1135,14 +1146,16 @@ export default {
 		parseSelectPageForm(controlDetail) {
 			const form = createDefaultSelectPageForm()
 			const page = readRelationDefinition(controlDetail)
-			// 部分覆盖沿服务端规则逐项继承，只读取当前字段的回执。
-			const inherited = this.resolvedConfigColumnId && this.resolvedConfigColumnId === this.lastFetchedConfigColumnId
-				? readRelationDefinition(this.fetchedColumnMeta.controlDetail) : {}
+			// 回执必须对应当前字段和类型。编辑表字段时只取旧关联，不继承该记录之前的明细。
+			const metadata = this.controlMetadataColumnId === this.lastFetchedConfigColumnId &&
+				this.resolvedControlKind === this.fetchedColumnMeta.controlKind ? this.fetchedColumnMeta : null
+			const inherited = this.resolvedConfigColumnId && metadata ? readRelationDefinition(metadata.controlDetail) : {}
 			for (const key of Object.keys(form)) {
 				const value = [page[key], inherited[key]].find(item =>
 					(typeof item === 'string' || typeof item === 'number') && !isBlankValue(item))
 				if (value !== undefined) form[key] = String(value)
 			}
+			if (!form.pageId && metadata?.linkConfigPageId) form.pageId = metadata.linkConfigPageId
 			return form
 		},
 		serializeSelectPageFormForCompare(form) {

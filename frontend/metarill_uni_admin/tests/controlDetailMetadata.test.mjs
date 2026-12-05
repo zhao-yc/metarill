@@ -193,6 +193,42 @@ test('单选字段原明细的长整数目标及未知声明在编辑时保留',
 	})
 })
 
+test('页面单选只有原字段关联时回显长页 ID，编辑文案保持原继承', () => {
+	const { state, requests } = fixture()
+	state.entity.controlDetail = '{"buttonText":"打开","pageId":null}'
+	state.ensureConfigColumnMeta('字段甲')
+	requests[0].success({ code: 200, data: {
+		controlKind: 'SelectPage', controlDetail: '{"nameField":"short_name"}', linkConfigPageId: '9223372036854775807'
+	} })
+	assert.equal(state.selectPageForm.pageId, '9223372036854775807')
+	assert.equal(state.selectPageForm.nameField, 'short_name')
+	state.selectPageForm.buttonText = '选择联系人'
+	assert.deepEqual(JSON.parse(state.buildSelectPagePayload()), { buttonText: '选择联系人', pageId: null })
+
+	state.entity.controlDetail = '{"pageId":"502"}'
+	state.syncFromEntity()
+	assert.equal(state.selectPageForm.pageId, '502')
+})
+
+test('编辑多选字段读取本记录的旧关联，切换记录后不接收前一字段回执', () => {
+	const { state, requests } = fixture()
+	state.recordId = '9007199254740993'
+	state.entity = { controlKind: 'MultiSelectPage', controlDetail: '{"nameField":"title"}' }
+	state.ensureConfigColumnMeta(state.recordId)
+	assert.equal(requests[0].data.id, state.recordId)
+
+	state.recordId = '9007199254740995'
+	state.ensureConfigColumnMeta(state.recordId)
+	requests[0].success({ code: 200, data: { controlKind: 'MultiSelectPage', linkConfigPageId: '600' } })
+	assert.equal(state.selectPageForm.pageId, '')
+	requests[1].success({ code: 200, data: {
+		controlKind: 'MultiSelectPage', controlDetail: '{"pageId":"601"}', linkConfigPageId: '9007199254740997'
+	} })
+	assert.equal(state.selectPageForm.pageId, '9007199254740997')
+	state.selectPageForm.buttonText = '选择多项'
+	assert.deepEqual(JSON.parse(state.buildSelectPagePayload()), { nameField: 'title', buttonText: '选择多项' })
+})
+
 test('迟到及失败响应不污染新字段，显式控件类型继续使用当前实体', () => {
 	const { state, requests } = fixture()
 	state.ensureConfigColumnMeta('字段甲')
