@@ -106,7 +106,32 @@ public sealed class FileObjectStorageTests
             }
             Assert.Equal(0, fake.Gets);
             Assert.True(await storage.DeleteAsync(key, root)); Assert.False(File.Exists(Path.Combine(root, key)));
+            var missing = await Assert.ThrowsAsync<FileObjectReadException>(() => storage.OpenWithMetadataAsync(key, root, bytes.Length, ""));
+            Assert.True(missing.IsMissing);
+            await Assert.ThrowsAsync<FileNotFoundException>(() => storage.OpenAsync(key, root, bytes.Length, ""));
             await Assert.ThrowsAsync<InvalidOperationException>(() => storage.OpenAsync("../outside", root, 0, ""));
+        });
+    }
+
+    /// <summary>同次 S3 内容请求的 404 表示对象缺失，其余存储故障交给原下载返回 503。</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, true)]
+    [InlineData(HttpStatusCode.Forbidden, false)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, false)]
+    public async Task S3_content_read_translates_object_failure_without_changing_completion(HttpStatusCode upstreamStatus, bool missing)
+    {
+        await InRoot(async root =>
+        {
+            var transport = new S3Transport { GetError = upstreamStatus };
+            using var storage = Create(transport);
+            var key = storage.CreateKey();
+            var sha256 = Hash([1, 2, 3]);
+            var failure = await Assert.ThrowsAsync<FileObjectReadException>(() => storage.OpenWithMetadataAsync(key, root, 3, sha256));
+            Assert.Equal(missing, failure.IsMissing);
+            Assert.Equal(upstreamStatus, Assert.IsType<AmazonS3Exception>(failure.InnerException).StatusCode);
+            var ordinary = await Assert.ThrowsAsync<InvalidOperationException>(() => storage.OpenAsync(key, root, 3, sha256));
+            Assert.Equal("S3对象读取失败。", ordinary.Message);
+            Assert.Empty(Directory.GetFiles(root, "*.blob"));
         });
     }
 
@@ -337,6 +362,7 @@ public sealed class FileObjectStorageTests
         public byte[]? Bytes { get; set; }
         public long? DeclaredLength { get; set; }
         public DateTime? LastModified { get; set; }
+        public HttpStatusCode? GetError { get; set; }
         public bool FailAfterCommit { get; set; }
         public bool CancelAfterCommit { get; set; }
         public bool FailBeforeCommit { get; set; }
@@ -361,6 +387,7 @@ public sealed class FileObjectStorageTests
         public override Task<GetObjectResponse> GetObjectAsync(GetObjectRequest request, CancellationToken token = default)
         {
             Gets++;
+            if (GetError is { } error) throw new AmazonS3Exception("合成存储故障") { StatusCode = error };
             return Task.FromResult(new GetObjectResponse
             { HttpStatusCode = HttpStatusCode.OK, ContentLength = DeclaredLength ?? Bytes!.Length, LastModified = LastModified, ResponseStream = new MemoryStream(Bytes!, false) });
         }

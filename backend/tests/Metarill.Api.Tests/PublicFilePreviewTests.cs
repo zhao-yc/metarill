@@ -18,6 +18,36 @@ public sealed class PublicFilePreviewTests
     private static readonly DateTimeOffset Modified = new(2026, 10, 1, 8, 0, 0, TimeSpan.Zero);
     private const string Url = "/api/admin/sys/file-library/public-content/17?projectId=19";
 
+    /// <summary>原内容流的缺失和存储故障以空响应回传，不把内部错误当成文件正文。</summary>
+    [Theory]
+    [InlineData(true, HttpStatusCode.NotFound)]
+    [InlineData(false, HttpStatusCode.ServiceUnavailable)]
+    public async Task Public_file_read_failure_returns_the_original_empty_status(bool missing, HttpStatusCode status)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddControllers().AddApplicationPart(typeof(FileLibraryController).Assembly);
+        builder.Services.AddSingleton<IFileLibraryResolver>(new PublicObject("text/plain",
+            new FileObjectReadException(missing, new IOException("仅存储端诊断信息"))));
+        await using var app = builder.Build();
+        app.MapControllers();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Head })
+        {
+            using var request = new HttpRequestMessage(method, Url);
+            request.Headers.Range = new RangeHeaderValue(1, 3);
+            using var response = await client.SendAsync(request);
+            Assert.Equal(status, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Null(response.Content.Headers.ContentDisposition);
+            Assert.Null(response.Content.Headers.ContentRange);
+            Assert.Empty(await response.Content.ReadAsByteArrayAsync());
+        }
+    }
+
     /// <summary>执行原公开内容动作和实际 MVC 文件结果，核对浏览器预览、原文件名及字节范围。</summary>
     [Theory]
     [InlineData("application/pdf", true)]
@@ -91,7 +121,7 @@ public sealed class PublicFilePreviewTests
     }
 
     /// <summary>仅替代存储读取，公开动作仍须把实际文件和项目交给解析器。</summary>
-    private sealed class PublicObject(string contentType) : IFileLibraryResolver
+    private sealed class PublicObject(string contentType, FileObjectReadException? readError = null) : IFileLibraryResolver
     {
         public FileLibraryService RequireCurrent() => throw new InvalidOperationException("公开预览不能依赖登录项目。");
 
@@ -99,6 +129,7 @@ public sealed class PublicFilePreviewTests
         {
             Assert.Equal(17, id);
             Assert.Equal("19", projectId);
+            if (readError is not null) throw readError;
             return Task.FromResult(new FileContentHandle(new MemoryStream(Content), contentType, "原附件名称", Content.Length, Digest.ToUpperInvariant())
             {
                 LastModified = Modified.AddMilliseconds(429)

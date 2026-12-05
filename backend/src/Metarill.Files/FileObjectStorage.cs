@@ -159,11 +159,28 @@ public sealed partial class FileObjectStorage : IDisposable
 
     /// <summary>本地按原路径读取；S3先有界下载并核对实际摘要，再返回可寻址临时流，保留原Range读取能力。</summary>
     public async Task<Stream> OpenAsync(string key, string root, long length, string sha256, CancellationToken token = default)
-        => (await OpenWithMetadataAsync(key, root, length, sha256, token)).Content;
+    {
+        try { return (await ReadWithMetadataAsync(key, root, length, sha256, token)).Content; }
+        catch (AmazonS3Exception error) { throw new InvalidOperationException("S3对象读取失败。", error); }
+    }
 
-    /// <summary>修改时间从同一个已打开的对象取得，避免把文件库记录或下载暂存的时间当成对象时间。</summary>
+    /// <summary>附件流区分对象缺失和暂时不可用。S3 下载缓存路径缺失属于存储故障。</summary>
     internal async Task<(Stream Content, DateTimeOffset? LastModified)> OpenWithMetadataAsync(
         string key, string root, long length, string sha256, CancellationToken token = default)
+    {
+        try { return await ReadWithMetadataAsync(key, root, length, sha256, token); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or
+            AmazonServiceException or AmazonClientException or HttpRequestException)
+        {
+            var missing = error is AmazonS3Exception { StatusCode: HttpStatusCode.NotFound } ||
+                (ProviderCode(key) == "local" && error is FileNotFoundException or DirectoryNotFoundException);
+            throw new FileObjectReadException(missing, error);
+        }
+    }
+
+    /// <summary>修改时间从同一个已打开的对象取得，避免把文件库记录或下载暂存的时间当成对象时间。</summary>
+    private async Task<(Stream Content, DateTimeOffset? LastModified)> ReadWithMetadataAsync(
+        string key, string root, long length, string sha256, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (ProviderCode(key) == "local")
@@ -183,12 +200,8 @@ public sealed partial class FileObjectStorage : IDisposable
         }
         RequireBounds(length, sha256);
         var (profile, objectKey) = Resolve(key);
-        try
-        {
-            var read = await ReadS3Async(profile, objectKey, root, length, sha256, null, token);
-            return (new ObjectReadStream(read.Content), read.LastModified);
-        }
-        catch (AmazonS3Exception error) { throw new InvalidOperationException("S3对象读取失败。", error); }
+        var read = await ReadS3Async(profile, objectKey, root, length, sha256, null, token);
+        return (new ObjectReadStream(read.Content), read.LastModified);
     }
 
     /// <summary>读取实际对象并计算摘要，直传封存结果还必须属于本次计划的暂存键。</summary>

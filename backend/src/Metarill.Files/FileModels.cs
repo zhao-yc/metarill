@@ -25,6 +25,13 @@ public sealed record FileLibraryOptions
 /// <summary>已建立真实文件访问身份后的读取拒绝；保留UnauthorizedAccessException继承以兼容现有拒权处理，宿主须映射403。</summary>
 public sealed class AuthenticatedFileReadDeniedException(string message) : UnauthorizedAccessException(message) { }
 
+/// <summary>已通过访问校验的内容流无法打开。对外只传递缺失或暂时不可用，底层错误保留在异常链。</summary>
+public sealed class FileObjectReadException(bool isMissing, Exception innerException)
+    : IOException(isMissing ? "文件对象不存在。" : "文件存储暂时不可用。", innerException)
+{
+    public bool IsMissing { get; } = isMissing;
+}
+
 public sealed record FileUploadRequest(string? OriginalName, string? MimeType, long SizeBytes, string? ConfigColumnId = null, long? FolderId = null, string? Sha256 = null);
 public sealed record LocalUploadPlan(string ProviderCode, string UploadMode, string UploadUrl, IReadOnlyDictionary<string, string> Headers, IReadOnlyDictionary<string, string> FormData, DateTimeOffset ExpireAt);
 public sealed record FileUploadPlan(long FileId, LocalUploadPlan Plan);

@@ -1,5 +1,6 @@
 using Metarill.Core.Contracts;
 using Metarill.Runtime.Files;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
 
@@ -68,9 +69,20 @@ public sealed class FileLibraryController(IFileLibraryResolver resolver):Control
     public Task<IActionResult> PublicContent(long id,CancellationToken token)=>Content(id,true,token);
     private async Task<IActionResult> Content(long id,bool isPublic,CancellationToken token)
     {
-        var handle=isPublic
-            ?await resolver.OpenPublicAsync(id,Request.Query.TryGetValue("projectId",out var project)?project.ToString():null,token)
-            :await Files.OpenContentAsync(id,cancellationToken:token);
+        FileContentHandle handle;
+        try
+        {
+            handle = isPublic
+                ? await resolver.OpenPublicAsync(id, Request.Query.TryGetValue("projectId", out var project) ? project.ToString() : null, token)
+                : await Files.OpenContentAsync(id, cancellationToken: token);
+        }
+        catch (FileObjectReadException error)
+        {
+            // 内容动作沿用原裸状态码，避免 MVC 为读取故障生成 JSON 正文。
+            Response.Headers.CacheControl = "private, no-store";
+            Response.StatusCode = error.IsMissing ? StatusCodes.Status404NotFound : StatusCodes.Status503ServiceUnavailable;
+            return new EmptyResult();
+        }
         Response.Headers["X-Content-Type-Options"]="nosniff";
         Response.Headers.CacheControl="private, no-store";
         var inline = isPublic && CanPreviewInline(handle.ContentType);
