@@ -96,6 +96,90 @@ public sealed class GlobalMultipleDerivedTargetGenerationTests
         }
         finally { if(Directory.Exists(root)) Directory.Delete(root,true); }
     }
+    /// <summary>同一全局字典的主键页与派生名称页必须保留各自的读取合同和原 Excel 入口。</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task Global_array_name_page_can_override_table_primary_key(int mode, bool automatic)
+    {
+        var catalog = Catalog(mode, automatic, "int64");
+        var namedPage = catalog.ConfigPages.Single(page => page.Id == "30");
+        namedPage.IsImport = namedPage.IsExport = 1;
+        // 首列覆盖使用业务名称匹配，多选和复选是随行导入的数组字段。
+        catalog.ConfigColumns.Single(column => column.Id == "36").SortNo = -10;
+        catalog.ConfigPageColumns.Single(field => field.ConfigPageId == namedPage.Id && field.ConfigColumnId == "36").SortNo = -10;
+        var idPage = JsonSerializer.Deserialize<PageMetadata>(JsonSerializer.Serialize(namedPage))!;
+        idPage.Id = "31";
+        idPage.Extra["importMethod"] = JsonSerializer.SerializeToElement("OverWriteByFirstColumn");
+        idPage.Extra["exportMethod"] = JsonSerializer.SerializeToElement("edit");
+        catalog.ConfigPages.Add(idPage);
+        foreach (var field in catalog.ConfigPageColumns.Where(field => field.ConfigPageId == namedPage.Id).ToArray())
+        {
+            var copy = JsonSerializer.Deserialize<PageColumnMetadata>(JsonSerializer.Serialize(field))!;
+            copy.Id = "31_" + field.Id;
+            copy.ConfigPageId = idPage.Id;
+            catalog.ConfigPageColumns.Add(copy);
+            if (field.ConfigColumnId is not ("34" or "38")) continue;
+            var relation = catalog.ConfigColumns.Single(column => column.Id == field.ConfigColumnId);
+            relation.ControlDetail = relation.ControlDetail.Replace("global_target_name", "id", StringComparison.Ordinal);
+            field.Extra["controlDetail"] = JsonSerializer.SerializeToElement("""{"nameField":"global_target_name"}""");
+            copy.Extra.Remove("controlDetail");
+        }
+
+        const string projectNamespace = "Example.GlobalArrayNamePage";
+        var model = GenerationModel.Create(catalog, projectNamespace);
+        var table = model.Tables.Single(table => table.Source.Id == "3");
+        var names = table.Pages.Single(page => page.Source.Id == namedPage.Id);
+        var ids = table.Pages.Single(page => page.Source.Id == idPage.Id);
+        var multi = table.Columns.Single(column => column.Source.Id == "34");
+        var checkbox = table.Columns.Single(column => column.Source.Id == "38");
+        var nameMulti = MultiSelectCompilation.Resolve(model, table, names, multi);
+        var nameCheckbox = DatabaseCheckboxCompilation.Resolve(model, table, names, checkbox);
+        Assert.True(nameMulti.Definition?.Names?.JsonName == "globalSourceGlobalTargetNames", nameMulti.Reason);
+        Assert.True(nameCheckbox.Definition?.Names?.JsonName == "selectedGlobalSourceGlobalTargetNames", nameCheckbox.Reason);
+        Assert.True(MultiSelectCompilation.Resolve(model, table, ids, multi).Definition?.Name.IsId);
+        Assert.True(DatabaseCheckboxCompilation.Resolve(model, table, ids, checkbox).Definition?.Name.IsId);
+        Assert.Empty(GenerationCapabilityAudit.Collect(model));
+
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-global-array-name-page");
+        var root = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var output = Path.Combine(root, "generated");
+            new CSharpGenerator().Generate(catalog, output, projectNamespace);
+            var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(root);
+            var nameVo = assembly.GetTypes().Single(type => type.Name == "CachedConsumerPage30Vo");
+            var idVo = assembly.GetTypes().Single(type => type.Name == "CachedConsumerPage31Vo");
+            Assert.NotNull(nameVo.GetProperty("GlobalSourceGlobalTargetNames"));
+            Assert.NotNull(nameVo.GetProperty("SelectedGlobalSourceGlobalTargetNames"));
+            Assert.Null(idVo.GetProperty("GlobalSourceGlobalTargetNames"));
+            Assert.Null(idVo.GetProperty("SelectedGlobalSourceGlobalTargetNames"));
+            var service = assembly.GetTypes().Single(type => type.Name == "CachedConsumerService");
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(service.TypeHandle);
+            foreach (var suffix in new[] { "30Async", "31Async" })
+            {
+                Assert.NotNull(service.GetMethod("Import" + suffix));
+                Assert.NotNull(service.GetMethod("Export" + suffix));
+            }
+            if (mode == 1)
+            {
+                var maintenance = assembly.GetTypes().Single(type => type.Name == "GeneratedRelationMaintenance")
+                    .GetProperty("Catalog")!.GetValue(null)!;
+                var plans = (System.Collections.IDictionary)maintenance.GetType()
+                    .GetProperty("Plans", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .GetValue(maintenance)!;
+                var plan = plans["3"]!;
+                Assert.Null(plan.GetType().GetProperty("Error")!.GetValue(plan));
+                var fields = (System.Collections.IEnumerable)plan.GetType().GetProperty("Fields")!.GetValue(plan)!;
+                var targetFields = fields.Cast<object>().Select(field => field.GetType().GetProperty("Name")!.GetValue(field)).ToArray();
+                Assert.Contains("global_source_global_target_names", targetFields);
+                Assert.Contains("selected_global_source_global_target_names", targetFields);
+            }
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(root, boundary); }
+    }
+
     /// <summary>显式全局 R0 目标的整数别名同时接入原多选、数据库复选、Excel 和缓存依赖。</summary>
     [Theory]
     [InlineData(0,false,"int64","int32",false)]
