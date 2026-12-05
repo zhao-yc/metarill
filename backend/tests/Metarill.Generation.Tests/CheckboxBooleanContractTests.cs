@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
+using Metarill.Core.Persistence;
 using Xunit;
 
 namespace Metarill.Generation.Tests;
@@ -42,15 +43,24 @@ public sealed class CheckboxBooleanContractTests
         Assert.Null(JsonSerializer.Deserialize<Response>("{\"Flag\":null}")!.Flag);
     }
 
-    [Fact]
-    public async Task Actual_generated_dto_vo_and_original_component_preserve_checkbox_numeric_contract()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Actual_generated_dto_vo_and_original_component_preserve_checkbox_numeric_contract(int redundant)
     {
+        const string ns="Example.GuardContract";
         var boundary = Path.Combine(Path.GetTempPath(), "metarill-checkbox-contract"); var directory = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
         try
         {
-            new CSharpGenerator().Generate(Catalog(), Path.Combine(directory, "generated"), "Example.Checkbox");
+            var catalog=Catalog();
+            catalog.ConfigTables.Single().IsRongyu=redundant;
+            catalog.ConfigPages.Single().IsNew=1;
+            catalog.ConfigColumns.Single(column=>column.Id=="16").DefaultValue="1";
+            catalog.ConfigColumns.Single(column=>column.Id=="18").DefaultValue="true";
+            catalog.ConfigPageColumns.Single(field=>field.ConfigColumnId=="18").Extra["defaultValue"]=JsonSerializer.SerializeToElement(false);
+            new CSharpGenerator().Generate(catalog, Path.Combine(directory, "generated"), ns);
             var assembly = await GeneratedRelationOptionsMySqlTests.BuildGenerated(directory);
-            var dto = assembly.GetType("Example.Checkbox.Generated.DTOs.CustomerPage101UpdateRequest", true)!;
+            var dto = assembly.GetType(ns+".Generated.DTOs.CustomerPage101UpdateRequest", true)!;
             var options = new JsonSerializerOptions(JsonSerializerDefaults.Web); options.Converters.Add(new StringLongJsonConverter());
             var omitted = JsonSerializer.Deserialize("{\"id\":\"7\"}", dto, options)!;
             Assert.False(ReadFlag(dto, omitted, "Flag").IsSpecified);
@@ -61,10 +71,10 @@ public sealed class CheckboxBooleanContractTests
             }
             Assert.Throws<JsonException>(() => JsonSerializer.Deserialize("{\"id\":\"7\",\"normalFlag\":1}", dto, options));
             Assert.NotNull(dto.GetProperty("Flag")!.GetCustomAttribute<JsonConverterAttribute>()); Assert.Null(dto.GetProperty("NormalFlag")!.GetCustomAttribute<JsonConverterAttribute>());
-            var entityType = assembly.GetType("Example.Checkbox.Generated.Entities.Customer", true)!; var entity = Activator.CreateInstance(entityType)!;
+            var entityType = assembly.GetType(ns+".Generated.Entities.Customer", true)!; var entity = Activator.CreateInstance(entityType)!;
             entityType.GetProperty("Id")!.SetValue(entity, 7L); entityType.GetProperty("Name")!.SetValue(entity, "原复选框");
             entityType.GetProperty("Flag")!.SetValue(entity, true); entityType.GetProperty("OverlayFlag")!.SetValue(entity, false); entityType.GetProperty("NormalFlag")!.SetValue(entity, true);
-            var voType = assembly.GetType("Example.Checkbox.Generated.VOs.CustomerPage101Vo", true)!;
+            var voType = assembly.GetType(ns+".Generated.VOs.CustomerPage101Vo", true)!;
             var vo = voType.GetMethod("FromEntity")!.Invoke(null, [entity])!; var response = JsonSerializer.SerializeToElement(vo, voType, options);
             Assert.Equal(1, response.GetProperty("flag").GetInt32()); Assert.Equal(0, response.GetProperty("overlayFlag").GetInt32()); Assert.True(response.GetProperty("normalFlag").GetBoolean());
             var repository = Repository();
@@ -75,6 +85,24 @@ public sealed class CheckboxBooleanContractTests
             using var process = Process.Start(start)!; var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)); try { await process.WaitForExitAsync(timeout.Token); } catch { process.Kill(true); throw; }
             Assert.True(process.ExitCode == 0, await stdout + await stderr);
+
+            using var run=new GeneratedMutationGuardRun(assembly);
+            var service=run.Service([]);
+            foreach(var (raw,expected) in new[]
+            {
+                ("""{"name":"省略布尔字段"}""",(1,(int?)1)),
+                ("""{"name":"明确清空","flag":0,"overlayFlag":null}""",(0,(int?)null))
+            })
+            {
+                var created=await run.Invoke(service,RecordMutationOperation.Create,run.Request(RecordMutationOperation.Create,raw));
+                Assert.NotNull(created);
+                var actual=JsonSerializer.SerializeToElement(created,voType,options);
+                Assert.Equal(expected.Item1,actual.GetProperty("flag").GetInt32());
+                var overlay=actual.GetProperty("overlayFlag");
+                Assert.Equal(expected.Item2,overlay.ValueKind==JsonValueKind.Null?(int?)null:overlay.GetInt32());
+                Assert.Equal(JsonValueKind.Null,actual.GetProperty("normalFlag").ValueKind);
+            }
+            Assert.Equal(2,run.Trace.Count(operation=>operation=="write:Insert"));
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory, boundary); }
     }

@@ -1114,7 +1114,8 @@ public sealed partial class {{table.Name}}Mapper(DatabaseSession session)
     private static string DefaultExpression(ColumnModel column,string raw)
     {
         if (column.Type == "string?") return Literal(raw);
-        if (column.IsBooleanConstant) return ReadBooleanConstant(column, raw) ? "true" : "false";
+        // 元数据允许原 0／1 和布尔字面量，省略请求字段时直接写入相应的可空布尔值。
+        if (column.Type == "bool?") return raw.Trim() == "null" ? "null" : ReadBooleanConstant(column, raw) ? "true" : "false";
         // 每次创建重新分配默认字节，不能共享可变数组；SQL形式仍只由数据库适配器生成。
         if(column.Type=="byte[]?")return "global::System.Convert.FromBase64String("+Literal(Convert.ToBase64String(global::Metarill.Core.Contracts.BinaryFieldValue.DefaultBytes(raw,column.Source.ColumnLength)!))+")";
         try

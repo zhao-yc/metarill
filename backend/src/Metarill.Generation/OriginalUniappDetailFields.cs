@@ -45,8 +45,15 @@ internal static class OriginalUniappDetailFields
         if (f.Column.Source.ControlKind is "Image" or "MultiImage" or "Upload" or "Video" or "FileLibrary" or "MultiCheckBoxDatabase" or "MultiSelectPage") return "[]";
         // 配置中的零字节字面量转换为原表单与请求使用的空 Base64 文本。
         if (f.Column.Type == "byte[]?" && f.Default == Metarill.Core.Contracts.BinaryFieldValue.EmptyDefault) return Js("");
-        if (f.Column.IsBooleanConstant && !string.IsNullOrWhiteSpace(f.Default))
-            return BackendRenderer.ReadBooleanConstant(f.Column, f.Default) ? "1" : "0";
+        // 原布尔选项严格按数字 0／1 选中；普通布尔字段按 JSON 布尔值提交。
+        if (f.Column.Type == "bool?")
+        {
+            if (string.IsNullOrWhiteSpace(f.Default) || f.Default.Trim() == "null") return "null";
+            var flag = BackendRenderer.ReadBooleanConstant(f.Column, f.Default);
+            return BackendRenderer.UsesBooleanOptionWireFormat(f.Column)
+                ? (flag ? "1" : "0")
+                : (flag ? "true" : "false");
+        }
         if (f.Column.Type == "decimal?" && !string.IsNullOrWhiteSpace(f.Default))
         {
             var text = Js(DecimalText(f.Column, f.Default));
