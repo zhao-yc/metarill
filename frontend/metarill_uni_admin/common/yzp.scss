@@ -848,6 +848,36 @@ uni-page-body > .detail-page.ispc > .yzp-child-content > * > .list-page.main-pag
 	border-bottom: 1px solid $uni-border-2;
 }
 
+/* 普通列表保持表头和原列宽，窄屏沿用原列表卡片占位。 */
+.yzp-list-skeleton__cards {
+	display: grid;
+	gap: $uni-spacing-sm;
+	padding: $uni-spacing-sm $uni-spacing-base;
+}
+
+.yzp-list-skeleton__card {
+	display: grid;
+	align-content: center;
+	gap: $uni-spacing-sm;
+	box-sizing: border-box;
+	min-height: 60px;
+	padding: $uni-spacing-sm $uni-spacing-base;
+	background: $uni-white;
+	border: 1px solid $uni-border-2;
+	border-radius: $uni-border-radius;
+}
+
+.yzp-list-skeleton__card > .yzp-list-skeleton__bar:first-child {
+	width: 38%;
+}
+
+.yzp-list-skeleton__row .yzp-list-skeleton__bar {
+	max-width: 112px;
+	min-width: 24px;
+	margin: 0 auto;
+}
+
+.yzp-list-skeleton__bar,
 .yzp-detail-skeleton__bar {
 	width: 70%;
 	height: 12px;
@@ -877,6 +907,7 @@ uni-page-body > .detail-page.ispc > .yzp-child-content > * > .list-page.main-pag
 }
 
 @media (prefers-reduced-motion: reduce) {
+	.yzp-list-skeleton__bar,
 	.yzp-detail-skeleton__bar { animation: none; }
 }
 

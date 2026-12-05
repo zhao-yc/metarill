@@ -4,7 +4,7 @@
     
     <view v-if='$deviceInfo.is_pc' class='list-page-pc'>
       <uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar :border="false" title="角色权限"></uni-nav-bar>
-      <view class="list-page-pc-body">
+      <view class="list-page-pc-body" :aria-busy="load_more_status === 'loading' ? 'true' : undefined" :aria-label="showListSkeleton ? '正在加载列表' : undefined">
           <uni-forms label-width="auto" class="pc-filters" :modelValue='filters' v-if="page_is_filter">
             
             <view class="pc-filters-buttons">
@@ -33,6 +33,12 @@
 <uni-th >角色</uni-th>
 <uni-th >权限值</uni-th>
 </uni-tr>
+<template v-if="showListSkeleton">
+  <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
+    <uni-td v-if="page_is_edit"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 14" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+  </uni-tr>
+</template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="page_is_edit" class="buttons"><view><view class='list-action-link' v-if="permissionVersion &gt;= 0 &amp;&amp; page_is_edit &amp;&amp; $yzp.hasPagePermission(page_sn, &apos;is_query&apos;)" @click='toDetail(item.id)'>查看</view></view></uni-td><uni-td><text >{{item.insertTime}}</text></uni-td>
 <uni-td><text >{{item.updateTime}}</text></uni-td>
 <uni-td><text >{{item.insertManagerId}}</text></uni-td>
@@ -64,13 +70,19 @@
           <view class='sort-view'></view>
           <view class="filter-btn" @click="openFilterPopup('bottom')" v-if="page_is_filter">筛选</view>
       </view>-->
+<view v-if="showListSkeleton" class="yzp-list-skeleton__cards" role="status" aria-label="正在加载列表">
+  <view v-for="row in listSkeletonRowCount" :key="row" class="yzp-list-skeleton__card" aria-hidden="true">
+    <view class="yzp-list-skeleton__bar" />
+    <view class="yzp-list-skeleton__bar" />
+  </view>
+</view>
       <view class="yz-row-container">
             <view class='yz-row' v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
               <view class='row-item'><text>创建时间</text><text >{{item.insertTime}}</text></view><view class='row-item'><text>修改时间</text><text >{{item.updateTime}}</text></view><view class='row-item'><text>创建账号</text><text >{{item.insertManagerId}}</text></view><view class='row-item'><text>修改账号</text><text >{{item.updateManagerId}}</text></view><view class='row-item'><text>创建账号名</text><text >{{item.insertUserName}}</text></view><view class='row-item'><text>修改账号名</text><text >{{item.updateUserName}}</text></view><view class='row-item'><text>创建姓名</text><text >{{item.insertManagerRealName}}</text></view><view class='row-item'><text>修改姓名</text><text >{{item.updateManagerRealName}}</text></view><view class='row-item'><text>项目</text><text >{{item.yzProjectId}}</text></view><view class='row-item'><text>页面</text><text >{{item.configPageId}}</text></view><view class='row-item'><text>按钮</text><text >{{item.configButtonId}}</text></view><view class='row-item'><text>二级菜单</text><text>{{$yzp.relationDisplayText(item.configMenuId)}}</text></view><view class='row-item'><text>角色</text><text>{{$yzp.relationDisplayText(item.yzRoleId)}}</text></view><view class='row-item'><text>权限值</text><text >{{item.permissionValues}}</text></view>
             </view>
       </view>
 
-      <uni-load-more @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
+      <uni-load-more v-if="!showListSkeleton" @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
       <view class='bottom-buttons' v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')">
         <button type="primary" @click="toDetail('')">新增</button>
       </view>
@@ -99,7 +111,7 @@ import { menuBoolean } from '@/common/yzp_runtime/menuRuntime';
 import { createListPageMixin } from '@/common/yzp_runtime/listPageRuntime';
 import { createOriginalListOptionsMixin } from '@/common/yzp_runtime/originalListOptionsMixin';
 import yz_role_permission_detail_2063264600601714690 from '@/pages/yzp/yz_role_permission-detail-2063264600601714690.vue';
-export default {mixins:[createOriginalListOptionsMixin({targetParentFields:[],optionFields:[]}),createListPageMixin({canLoad(){return !!uni.getStorageSync('loginStateId');},url:"/admin/auto/yz_role_permission/2063264600601714690/page",pageSize:20,request(options){return yzp.request(options);},onParentChanged(){if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}if(this.closeChildDetailPopup)this.closeChildDetailPopup();},onLoaded(){if(this.syncOriginalSelectionRows)this.syncOriginalSelectionRows();else if(this.selectedList){for(const item of this.list)item.isSelect=this.selectedList.some(row=>String(row.id)===String(item.id));this.checkIsAllSelect();}}}),],props:{parent_id:{type:String},parent_page_sn:{type:String},is_son_page:{type:Boolean,default:false},child_page_open_type:{type:Number,default:1},parentReadOnlyCondition:{type:Boolean,default:false}},components:{yz_role_permission_detail_2063264600601714690},
+export default {mixins:[createOriginalListOptionsMixin({targetParentFields:[],optionFields:[]}),createListPageMixin({skeleton:true,canLoad(){return !!uni.getStorageSync('loginStateId');},url:"/admin/auto/yz_role_permission/2063264600601714690/page",pageSize:20,request(options){return yzp.request(options);},onParentChanged(){if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}if(this.closeChildDetailPopup)this.closeChildDetailPopup();},onLoaded(){if(this.syncOriginalSelectionRows)this.syncOriginalSelectionRows();else if(this.selectedList){for(const item of this.list)item.isSelect=this.selectedList.some(row=>String(row.id)===String(item.id));this.checkIsAllSelect();}}}),],props:{parent_id:{type:String},parent_page_sn:{type:String},is_son_page:{type:Boolean,default:false},child_page_open_type:{type:Number,default:1},parentReadOnlyCondition:{type:Boolean,default:false}},components:{yz_role_permission_detail_2063264600601714690},
   data() {
     return {
       page_sn:"2063264600601714690",page_is_new:false,page_is_update:false,page_is_edit:true,page_is_filter:false,permissionVersion:0,childDetailPopupVisible:false,childDetailPopupId:'',childDetailPopupKey:0,

@@ -63,6 +63,9 @@ internal static partial class OriginalUniappListRenderer
                 """ : "",
             ["list_buttons"] = buttons.Markup,
             ["list_main"] = desktop,
+            ["list_body_aria"] = kind == 0 ? " :aria-busy=\"load_more_status === 'loading' ? 'true' : undefined\" :aria-label=\"showListSkeleton ? '正在加载列表' : undefined\"" : "",
+            ["mobile_list_skeleton"] = kind == 0 ? ListSkeletonCards + "\n" : "",
+            ["mobile_load_more_condition"] = kind == 0 ? "v-if=\"!showListSkeleton\" " : "",
             ["mobile_list"] = Template("original-list-mobile-" + layout + ".vue.tpl")
                 .Replace("##list_columns##", mobile, StringComparison.Ordinal)
                 .Replace("##row_clickable##", mobileRowAction.Length > 0 ? " clickable" : "", StringComparison.Ordinal)
@@ -98,14 +101,16 @@ internal static partial class OriginalUniappListRenderer
     /// <summary>原PC操作列和三种移动单元格使用同一已发布字段集合，字段跨度和重点样式保持原配置。</summary>
     private static (string Desktop, string Mobile) Rows(GenerationModel model, TableModel table, PageModel page, IReadOnlyList<ColumnModel> fields, int layout, int kind, string action, string queryVisible, ListButtons buttons, string detail, bool listEdit, bool emitsDetail)
     {
-        if (listEdit) return ($"<template v-for=\"item in list\" :key=\"item.id\"><{detail} :is_props='true' :parentReadOnlyCondition='readOnlyCondition' :props_id='item.id' :props_parent_id='parent_id' :props_parent_page_sn='parent_page_sn' ref='{detail}'></{detail}></template>", MobileCells(model, table, page, fields, layout));
+        if (listEdit) return ((kind == 0 ? ListSkeletonCards + "\n" : "") + $"<template v-for=\"item in list\" :key=\"item.id\"><{detail} :is_props='true' :parentReadOnlyCondition='readOnlyCondition' :props_id='item.id' :props_parent_id='parent_id' :props_parent_page_sn='parent_page_sn' ref='{detail}'></{detail}></template>", MobileCells(model, table, page, fields, layout));
         var result = new StringBuilder("<uni-table class=\"list-page-pc-body-table\" border  stripe emptyText=\"暂无更多数据\"><uni-tr>\n<!-- 操作列可见性与默认查看权限分离，行内按钮按自身规则显示。 -->");
         result.Append("<uni-th align=\"center\" v-if=\"").Append(action).Append("\" width=\"").Append(buttons.HasGrid ? "" : "90").Append("\">");
         if (kind != 2) result.Append("操作");
         if (buttons.Batch) result.Append("<checkbox " + (kind != 2 ? "style='margin-left:10px;' " : "") + ":checked=\"isSelectAll\" @click=\"selectAll\" />");
         result.AppendLine("</uni-th>");
         foreach (var column in fields) result.Append("<uni-th ").Append(page.Sortable.Contains(column) ? "sortable @sort-change=\"" + column.JsonName + "SortChange\"" : "").Append('>').Append(Html(column.Source.Name)).AppendLine("</uni-th>");
-        result.Append("</uni-tr>\n<uni-tr :class=\"clicked_id == item.id ? 'uni-table-tr-clicked' : ''\" v-for='(item, index) in list' :key='item.id'><uni-td v-if=\"").Append(action).Append("\" class=\"buttons\"><view>");
+        result.Append("</uni-tr>\n");
+        if (kind == 0) result.Append(ListSkeletonRows(fields.Count, action)).Append('\n');
+        result.Append("<uni-tr :class=\"clicked_id == item.id ? 'uni-table-tr-clicked' : ''\" v-for='(item, index) in list' :key='item.id'><uni-td v-if=\"").Append(action).Append("\" class=\"buttons\"><view>");
         if (kind == 1) result.Append(Link("选择", "", "selectThis(item)", "default"));
         else
         {
@@ -117,7 +122,10 @@ internal static partial class OriginalUniappListRenderer
         result.Append("</uni-tr>");
         if (Flag(page.Source.Extra, "isSum"))
         {
-            result.Append(emitsDetail || action != "false" ? "<uni-tr><uni-td></uni-td>" : "<uni-tr>");
+            if (kind == 0)
+                result.Append("<uni-tr v-if=\"!showListSkeleton && (list.length > 0 || rows_qty > 0)\"><uni-td v-if=\"").Append(action).Append("\"></uni-td>");
+            else
+                result.Append(emitsDetail || action != "false" ? "<uni-tr><uni-td></uni-td>" : "<uni-tr>");
             foreach (var column in fields)
             {
                 var field = Field(model, page, column); var sum = Integer(field.Extra, "sumKind", 0);
@@ -130,6 +138,26 @@ internal static partial class OriginalUniappListRenderer
         }
         return (result.Append("</uni-table>").ToString(), MobileCells(model, table, page, fields, layout));
     }
+
+    /// <summary>原桌面占位沿用实际字段数和操作列条件，加载时保持表头。</summary>
+    private static string ListSkeletonRows(int columns, string action) => $$"""
+<template v-if="showListSkeleton">
+  <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
+    <uni-td v-if="{{action}}"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in {{columns}}" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+  </uni-tr>
+</template>
+""";
+
+    /// <summary>原移动列表及桌面行内编辑使用相同卡片占位。</summary>
+    private const string ListSkeletonCards = """
+<view v-if="showListSkeleton" class="yzp-list-skeleton__cards" role="status" aria-label="正在加载列表">
+  <view v-for="row in listSkeletonRowCount" :key="row" class="yzp-list-skeleton__card" aria-hidden="true">
+    <view class="yzp-list-skeleton__bar" />
+    <view class="yzp-list-skeleton__bar" />
+  </view>
+</view>
+""";
 
     /// <summary>按原移动端字段顺序展开，不把移动卡片替换成PC表格。</summary>
     private static string MobileCells(GenerationModel model, TableModel table, PageModel page, IReadOnlyList<ColumnModel> fields, int layout)

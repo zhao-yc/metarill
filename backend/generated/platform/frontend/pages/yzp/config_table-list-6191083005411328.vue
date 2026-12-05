@@ -4,7 +4,7 @@
     
     <view v-if='$deviceInfo.is_pc' class='list-page-pc'>
       <uni-nav-bar left-icon="left" @clickLeft="$yzp.back" fixed statusBar :border="false" title="表"></uni-nav-bar>
-      <view class="list-page-pc-body">
+      <view class="list-page-pc-body" :aria-busy="load_more_status === 'loading' ? 'true' : undefined" :aria-label="showListSkeleton ? '正在加载列表' : undefined">
           <uni-forms label-width="auto" class="pc-filters" :modelValue='filters' v-if="page_is_filter">
             <uni-forms-item label='名称'>
 <uni-easyinput primaryColor="#0ab3ad" v-model='filters.name' confirm-type='search' @confirm='filterList'  /></uni-forms-item>
@@ -105,6 +105,12 @@
 <uni-th >所属后台</uni-th>
 <uni-th >数据归属模式</uni-th>
 </uni-tr>
+<template v-if="showListSkeleton">
+  <uni-tr v-for="row in listSkeletonRowCount" :key="'skeleton-' + row" class="yzp-list-skeleton__row" aria-hidden="true">
+    <uni-td v-if="true"><view class="yzp-list-skeleton__bar" /></uni-td>
+    <uni-td v-for="column in 80" :key="column"><view class="yzp-list-skeleton__bar" /></uni-td>
+  </uni-tr>
+</template>
 <uni-tr :class="clicked_id == item.id ? 'uni-table-tr-clicked' : ''" v-for='(item, index) in list' :key='item.id'><uni-td v-if="true" class="buttons"><view><view class='list-action-link' v-if="permissionVersion &gt;= 0 &amp;&amp; page_is_edit &amp;&amp; $yzp.hasPagePermission(page_sn, &apos;is_query&apos;)" @click='toDetail(item.id)'>查看</view>
 <view class='list-action-link' v-if="customerButtonShow1676828142707372033(item)" @click='customerButtonHandler1676828142707372033(item)'>列排序</view>
 <view class='list-action-link' v-if="customerButtonShow2076978804953321472(item)" @click='customerButtonHandler2076978804953321472(item)'>索引管理</view>
@@ -205,6 +211,12 @@
           <view class='sort-view'></view>
           <view class="filter-btn" @click="openFilterPopup('bottom')" v-if="page_is_filter">筛选</view>
       </view>-->
+<view v-if="showListSkeleton" class="yzp-list-skeleton__cards" role="status" aria-label="正在加载列表">
+  <view v-for="row in listSkeletonRowCount" :key="row" class="yzp-list-skeleton__card" aria-hidden="true">
+    <view class="yzp-list-skeleton__bar" />
+    <view class="yzp-list-skeleton__bar" />
+  </view>
+</view>
       <uni-list>
         <uni-list-item clickable v-for='(item, index) in list' :key='item.id' @click='toDetail(item.id)'>
           <template v-slot:body>
@@ -215,7 +227,7 @@
         </uni-list-item>
       </uni-list>
 
-      <uni-load-more @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
+      <uni-load-more v-if="!showListSkeleton" @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
       <view class='bottom-buttons' v-if="permissionVersion >= 0 && !readOnlyCondition && page_is_new && $yzp.hasPagePermission(page_sn, 'is_new')">
         <button type="primary" @click="toDetail('')">新增</button>
       </view>
@@ -250,7 +262,7 @@ import { menuBoolean } from '@/common/yzp_runtime/menuRuntime';
 import { createListPageMixin } from '@/common/yzp_runtime/listPageRuntime';
 import { createOriginalListOptionsMixin } from '@/common/yzp_runtime/originalListOptionsMixin';
 import config_table_detail_6191083005411328 from '@/pages/yzp/config_table-detail-6191083005411328.vue';
-export default {mixins:[createOriginalListOptionsMixin({targetParentFields:[],optionFields:[]}),createListPageMixin({canLoad(){return !!uni.getStorageSync('loginStateId');},url:"/admin/auto/config_table/6191083005411328/page",pageSize:14,request(options){return yzp.request(options);},onParentChanged(){if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}if(this.closeChildDetailPopup)this.closeChildDetailPopup();},onLoaded(){if(this.syncOriginalSelectionRows)this.syncOriginalSelectionRows();else if(this.selectedList){for(const item of this.list)item.isSelect=this.selectedList.some(row=>String(row.id)===String(item.id));this.checkIsAllSelect();}}}),],props:{parent_id:{type:String},parent_page_sn:{type:String},is_son_page:{type:Boolean,default:false},child_page_open_type:{type:Number,default:1},parentReadOnlyCondition:{type:Boolean,default:false}},components:{config_table_detail_6191083005411328},
+export default {mixins:[createOriginalListOptionsMixin({targetParentFields:[],optionFields:[]}),createListPageMixin({skeleton:true,canLoad(){return !!uni.getStorageSync('loginStateId');},url:"/admin/auto/config_table/6191083005411328/page",pageSize:14,request(options){return yzp.request(options);},onParentChanged(){if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}if(this.closeChildDetailPopup)this.closeChildDetailPopup();},onLoaded(){if(this.syncOriginalSelectionRows)this.syncOriginalSelectionRows();else if(this.selectedList){for(const item of this.list)item.isSelect=this.selectedList.some(row=>String(row.id)===String(item.id));this.checkIsAllSelect();}}}),],props:{parent_id:{type:String},parent_page_sn:{type:String},is_son_page:{type:Boolean,default:false},child_page_open_type:{type:Number,default:1},parentReadOnlyCondition:{type:Boolean,default:false}},components:{config_table_detail_6191083005411328},
   data() {
     return {
       page_sn:"6191083005411328",page_is_new:true,page_is_update:true,page_is_edit:true,page_is_filter:true,permissionVersion:0,childDetailPopupVisible:false,childDetailPopupId:'',childDetailPopupKey:0,

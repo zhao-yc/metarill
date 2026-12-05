@@ -29,7 +29,9 @@ internal static partial class OriginalUniappListRenderer
         // 缺少本机会话的自动加载只清空；真正的项目/页面权限仍由服务端核验。
         var checkboxScopes = checkboxOptions.Count == 0 ? "" : ",checkboxOptionScopes:" + J(checkboxOptions.Select(scope =>
             new { field = scope.Field, parentScoped = scope.ParentScoped, formFields = scope.FormFields }));
-        result.Append("export default {mixins:[createOriginalListOptionsMixin({targetParentFields:").Append(J(optionParents)).Append(",optionFields:").Append(J(optionFields)).Append(checkboxScopes).Append("}),").Append(remoteOptions.Count==0?"":"createOriginalRemoteOptionsMixin(["+string.Join(',',remoteOptions)+"],'filters'),").Append("createListPageMixin({canLoad(){return !!uni.getStorageSync('loginStateId');},url:").Append(J(pageEndpoint)).Append(",pageSize:").Append(page.Source.PageSize).Append(",request(options){return yzp.request(").Append(listRequest).Append(");},onParentChanged(){");
+        result.Append("export default {mixins:[createOriginalListOptionsMixin({targetParentFields:").Append(J(optionParents)).Append(",optionFields:").Append(J(optionFields)).Append(checkboxScopes).Append("}),").Append(remoteOptions.Count==0?"":"createOriginalRemoteOptionsMixin(["+string.Join(',',remoteOptions)+"],'filters'),").Append("createListPageMixin({")
+            .Append(Integer(page.Source.Extra, "type", 0) == 0 ? "skeleton:true," : "")
+            .Append("canLoad(){return !!uni.getStorageSync('loginStateId');},url:").Append(J(pageEndpoint)).Append(",pageSize:").Append(page.Source.PageSize).Append(",request(options){return yzp.request(").Append(listRequest).Append(");},onParentChanged(){");
         if (!selection) result.Append("if(Array.isArray(this.selectedList)){this.selectedList=[];this.isSelectAll=false;}");
         if (importDetail) result.Append("if(this.closeChildDetailPopup)this.closeChildDetailPopup();");
         if(NonRedundantSelectionCompilation.ScalarReceiptFields(model,table,page).Length>0)

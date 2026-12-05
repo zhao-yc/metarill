@@ -32,7 +32,7 @@ export function mergeListRowAfterSave(row, entity) {
 }
 
 /** 创建普通列表与子表共用的状态机；页面仍负责首次加载和自己的交互。 */
-export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onParentChanged, additionalData, emptyResult, canLoad, showNetworkError = false } = {}) {
+export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onParentChanged, additionalData, emptyResult, canLoad, showNetworkError = false, skeleton = false } = {}) {
 	// 请求任务、代次和查询快照不进入 Vue 响应式对象，也不在不同组件间共享。
 	const instances = new WeakMap()
 
@@ -178,6 +178,8 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 			filters: scope.filters, parentId: scope.parentId })
 		try {
 			const task = request({ url, data, sendSessionId: true, method: 'POST',
+				// 无记录使用原占位，追加页使用原列表尾部状态。
+				showLoading: skeleton ? !append && page.list.length > 0 : undefined,
 				isCurrent: () => current(page, pending),
 				success(res) {
 					if (!current(page, pending) || pending.handled) return
@@ -270,6 +272,11 @@ export function createListPageMixin({ url, pageSize = 15, request, onLoaded, onP
 				statistics: {}, load_more_status: 'more', list_error: '' }
 		},
 		computed: {
+			showListSkeleton() { return skeleton && this.load_more_status === 'loading' && this.list.length === 0 },
+			listSkeletonRowCount() {
+				const size = Math.floor(Number(this.page_size))
+				return size > 0 ? Math.min(size, 6) : 6
+			},
 			/** 失败提示同时提供首屏和追加重试入口。 */
 			loadMoreText() {
 				const summary = '共' + this.rows_qty + '条数据，当前' + this.page_no + '/' + this.pages_qty + '页'

@@ -32,6 +32,9 @@ function fixture(page, props = {}, isPc = true) {
  const sourcePath=path.isAbsolute(page)?page:path.join(output,`frontend/pages/yzp/customer-list-${page}.vue`)
  const source=readFileSync(sourcePath,'utf8'), {descriptor,errors}=parse(source)
  assert.deepEqual(errors,[])
+ // 行内详情作为真实 Vue 子组件挂载，只替换详情内部渲染。
+ for (const match of descriptor.script.content.matchAll(/from\s+['"](@\/pages\/yzp\/[^'"]+\.vue)['"]/g))
+  imports[match[1]] = {render(){return Vue.h('inline-detail')}}
  const template=compile(descriptor.template.content,{mode:'function',onError:error=>{throw error}})
  let script=descriptor.script.content.replace(/import\s+(.+?)\s+from\s+(['"])([^'"]+)\2\s*;/g,(_,name,q,id)=>`const ${name}=imports[${JSON.stringify(id)}]||{};`).replace('export default','return')
  const component=new Function('imports','uni','getApp',`'use strict';\n${script}`)(imports,uni,()=>({globalData:{readOnly:false}}))
@@ -47,6 +50,77 @@ function fixture(page, props = {}, isPc = true) {
 const success=(request,data)=>{request.options.success({code:200,data,map:{}});request.options.complete?.()}
 const pageRequests=f=>f.requests.filter(r=>r.options.url.endsWith('/page'))
 const findElement=(node,match)=>match(node)?node:node.children.map(child=>findElement(child,match)).find(Boolean)
+
+/** 使用原桌面表格和原移动操作，确认列表只在没有已确认记录时显示占位。 */
+async function verifyLoading(isPc, kind) {
+ const f = fixture('101', {}, isPc)
+ const find = match => findElement(f.host, match)
+ const skeletonClass = isPc && kind === 'table' ? 'yzp-list-skeleton__row' : 'yzp-list-skeleton__card'
+ const skeleton = () => find(node => node.props.class === skeletonClass)
+ const loadMore = () => find(node => node.tag === 'uni-load-more')
+ try {
+  await Vue.nextTick()
+  const first = pageRequests(f)[0]
+  assert.equal(first.options.showLoading, false)
+  assert.equal(f.vm.listSkeletonRowCount, 2)
+  assert.ok(skeleton())
+  if (isPc && kind === 'table') {
+   const header = find(node => node.tag === 'uni-tr' && node.children.some(child => child.tag === 'uni-th'))
+   assert.equal(skeleton().children.filter(node => node.tag === 'uni-td').length,
+    header.children.filter(node => node.tag === 'uni-th').length)
+   assert.equal(find(node => node.text.includes('合计:')), undefined)
+  }
+  if (!isPc) assert.equal(loadMore(), undefined)
+
+  first.options.success({code: 500, msg: '原列表读取失败'})
+  first.options.complete()
+  await Vue.nextTick()
+  assert.equal(skeleton(), undefined)
+  assert.equal(f.vm.list_error, '原列表读取失败')
+  if (isPc) {
+   const retry = find(node => node.tag === 'button' && (node.text === '重试加载' ||
+    node.children.some(child => child.text === '重试加载')))
+   assert.ok(retry)
+   retry.props.onClick()
+  } else loadMore().props.onClickLoadMore()
+  const retry = pageRequests(f).at(-1)
+  assert.deepEqual(plain(retry.options.data), plain(first.options.data))
+  await Vue.nextTick()
+  assert.ok(skeleton())
+  success(retry, {records: [], total: 0, pages: 0})
+  await Vue.nextTick()
+  assert.equal(f.vm.list_error, '')
+  assert.equal(f.vm.load_more_status, 'no-more')
+  assert.equal(skeleton(), undefined)
+
+  f.vm.refreshData()
+  const loaded = pageRequests(f).at(-1)
+  loaded.options.success({code: 200, data: {records: [{id: longId, name: '已确认记录'}], total: 3, pages: 2},
+   map: {statistics: {totalAmount: {total: '12'}}}})
+  loaded.options.complete()
+  await Vue.nextTick()
+  if (isPc && kind === 'table') assert.ok(find(node => node.text.includes('合计:')))
+  if (isPc) f.vm.paginationChange({current: 2})
+  else loadMore().props.onClickLoadMore()
+  const next = pageRequests(f).at(-1)
+  assert.equal(next.options.data.pageNo, 2)
+  assert.equal(next.options.showLoading, isPc)
+  await Vue.nextTick()
+  assert.equal(skeleton(), undefined)
+  assert.equal(f.vm.list[0].name, '已确认记录')
+ } finally { f.app.unmount() }
+}
+if (typeof expectedFilters === 'string') {
+ await verifyLoading(true, expectedFilters)
+ await verifyLoading(false, expectedFilters)
+ const selection = fixture('103')
+ try {
+  await Vue.nextTick()
+  assert.equal(pageRequests(selection)[0].options.showLoading, undefined)
+  assert.equal(findElement(selection.host, node => node.props.class === 'yzp-list-skeleton__row'), undefined)
+ } finally { selection.app.unmount() }
+ process.exit(0)
+}
 
 const normal=fixture('101')
 try{

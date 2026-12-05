@@ -4,7 +4,7 @@
     ##pc_top_uni_section##
     <view v-if='$deviceInfo.is_pc' class='list-page-pc'>
       ##pc_nav_bar##
-      <view class="list-page-pc-body">
+      <view class="list-page-pc-body"##list_body_aria##>
           <uni-forms label-width="auto" class="pc-filters" :modelValue='filters' v-if="page_is_filter">
             ##filter_columns##
             <view class="pc-filters-buttons">
@@ -33,8 +33,8 @@
           <view class='sort-view'></view>
           <view class="filter-btn" @click="openFilterPopup('bottom')" v-if="page_is_filter">筛选</view>
       </view>-->
-##mobile_list##
-      <uni-load-more @clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
+##mobile_list_skeleton####mobile_list##
+      <uni-load-more ##mobile_load_more_condition##@clickLoadMore='loadNextPage()' :status='load_more_status' :contentText="loadMoreText"></uni-load-more>
       ##mobile_new_button##
     </view>
     ##child_detail_popup##

@@ -32,6 +32,36 @@ public sealed class OriginalUniappListTests
         finally{await TestDirectoryCleanup.DeleteAsync(output,boundary);}
     }
 
+    /// <summary>普通列表与行内编辑沿用原占位、重试和已有数据刷新交互。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Original_list_keeps_loading_feedback_for_desktop_and_mobile(bool listEdit)
+    {
+        var boundary = Path.Combine(Path.GetTempPath(), "metarill-original-list");
+        var output = Path.Combine(boundary, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var catalog = Catalog(2);
+            var page = catalog.ConfigPages[0];
+            page.PageSize = 2;
+            page.Extra["isListEdit"] = JsonSerializer.SerializeToElement(listEdit ? 1 : 0);
+            page.Extra["isSum"] = JsonSerializer.SerializeToElement(1);
+            catalog.ConfigColumns.Add(new()
+            {
+                Id = "total_amount", ConfigTableId = "1", ColumnName = "total_amount", LogicalType = "decimal", Name = "金额"
+            });
+            catalog.ConfigPageColumns.Add(new()
+            {
+                Id = "amount_sum", ConfigPageId = page.Id, ConfigColumnId = "total_amount", IsShow = 1,
+                Extra = new() { ["sumKind"] = JsonSerializer.SerializeToElement(1) }
+            });
+            new CSharpGenerator().Generate(catalog, output, "Example.OriginalListLoading");
+            await Probe(output, JsonSerializer.Serialize(listEdit ? "editing" : "table"));
+        }
+        finally { await TestDirectoryCleanup.DeleteAsync(output, boundary); }
+    }
+
     /// <summary>整数筛选和单值常量筛选应按原数字类型进入首次请求。</summary>
     [Fact]
     public async Task Integer_filter_defaults_keep_their_numeric_value_in_the_first_request()
