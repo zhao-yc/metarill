@@ -59,10 +59,14 @@ internal static class CascadeTreeViewRenderer
             var parentValue=parent.Type=="string?"?"row."+parent.Property:"row."+parent.Property+"?.ToString(CultureInfo.InvariantCulture)";
             var label=MultiSelectExcelRenderer.LabelText(name,"row."+name.Property);
             var map=$"rows.Select(row=>new Metarill.Core.Cascades.CascadeTreeNode({nodeId},{label},{parentValue})).ToArray()";
+            var scope=$"CascadeScope{suffix}(actor,false,false)";
+            var fetch=plan.Int32Key?$"var keys={plan.Int32Keys};if(keys.Length==0){{_={scope};return [];}}":"var keys=ids.ToArray();";
+            var boundedCursor=plan.BindNumericKey("after");
+            var stop=plan.Int32Key?"if(after>=int.MaxValue)return [];":"";
             result.AppendLine("    /// <summary>只有来源页已授权读取或筛选可以进入此私有固定图，不暴露动态查询网关。</summary>")
                 .AppendLine($"    private Metarill.Core.Cascades.CascadeTreeGraphReader CascadeGraph{suffix}(RuntimeActor actor,bool currentRead=false)=>new(CascadeReader{suffix}(actor,currentRead,false,false),")
-                .AppendLine($"        async(ids,ct)=>{{var keys=ids.ToArray();var query=CascadeScope{suffix}(actor,false,false).Where(row=>keys.Contains({nodeId}));if(currentRead)query=query.ForUpdate();var rows=await query.ToListAsync({projection},ct);return {map};}},")
-                .AppendLine(parent.Type=="string?"?$"        async(parents,after,take,ct)=>{{var keys=parents.Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray();var rows=await CascadeScope{suffix}(actor,false,false).Where(row=>row.{key}>after&&keys.Contains(row.{parent.Property}!)).OrderBy(row=>row.{key}).Limit(take).ToListAsync({projection},ct);return {map};}},":$"        async(parents,after,take,ct)=>{{var keys=parents.ToArray();var rows=await CascadeScope{suffix}(actor,false,false).Where(row=>row.{key}>after&&row.{parent.Property}!=null&&keys.Contains(row.{parent.Property}.Value)).OrderBy(row=>row.{key}).Limit(take).ToListAsync({projection},ct);return {map};}},")
+                .AppendLine($"        async(ids,ct)=>{{{fetch}var query={scope}.Where(row=>keys.Contains({nodeId}));if(currentRead)query=query.ForUpdate();var rows=await query.ToListAsync({projection},ct);return {map};}},")
+                .AppendLine(parent.Type=="string?"?$"        async(parents,after,take,ct)=>{{{stop}var keys=parents.Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray();var rows=await {scope}.Where(row=>row.{key}>{boundedCursor}&&keys.Contains(row.{parent.Property}!)).OrderBy(row=>row.{key}).Limit(take).ToListAsync({projection},ct);return {map};}},":$"        async(parents,after,take,ct)=>{{{stop}var keys=parents.ToArray();var rows=await {scope}.Where(row=>row.{key}>{boundedCursor}&&row.{parent.Property}!=null&&keys.Contains(row.{parent.Property}.Value)).OrderBy(row=>row.{key}).Limit(take).ToListAsync({projection},ct);return {map};}},")
                 .AppendLine($"        {Literal(plan.Joiner)});");
         }
         var plans=ForPage(model,table,page);if(plans.Count==0)return result.ToString();

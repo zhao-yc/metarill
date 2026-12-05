@@ -35,7 +35,7 @@ internal static class CascadeTreeMergedWriteRenderer
         var keyProperty=plan.Read.Key.Property;
         if(!plan.Read.Key.IsId)identity+=$"||stored.{keyProperty}!=entity.{keyProperty}";
         var nodeScope=$"CascadeScope{suffix}(actor,false,requireTargetList)";
-        var byKey=plan.Read.TextKey?$"TextCascadeTreeSql.Match({nodeScope},session,{Literal(plan.Read.Key.Source.ColumnName)},{Literal("mt_tree_prepare_"+suffix)},[id])":$"{nodeScope}.Where(row=>row.{keyProperty}==id)";
+        var byKey=plan.Read.TextKey?$"TextCascadeTreeSql.Match({nodeScope},session,{Literal(plan.Read.Key.Source.ColumnName)},{Literal("mt_tree_prepare_"+suffix)},[id])":$"{nodeScope}.Where(row=>row.{keyProperty}=={plan.Read.BindNumericKey("id")})";
         var submittedLabel=MultiSelectExcelRenderer.LabelText(label,$"entity.{label.Property}");
         var storedLabel=MultiSelectExcelRenderer.LabelText(label,$"leaf.{label.Property}");
         // R0自指的逻辑名称只在正常DML后按实际外键读取；不能把IsIgnore属性当作当前名称。

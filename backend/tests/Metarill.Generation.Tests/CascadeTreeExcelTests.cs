@@ -233,8 +233,10 @@ public sealed class CascadeTreeExcelTests
     [InlineData(1,"string",true,true)]
     [InlineData(0,"int64",false,false,true)]
     [InlineData(1,"string",true,true,true)]
+    [InlineData(0,"int64",false,false,false,true)]
+    [InlineData(1,"string",false,true,false,true)]
     public async Task Ordinary_self_tree_uses_its_unique_business_node_key(
-        int targetMode,string sourceType,bool textKey,bool keyAsName=false,bool legacyCase=false)
+        int targetMode,string sourceType,bool textKey,bool keyAsName=false,bool legacyCase=false,bool int32Key=false)
     {
         const string ns="Example.TreeBusinessKey";
         var catalog=RedundantMultiNameCacheTests.Published(Catalog("businesskey",sourceType,textKey?"string":"int64"));
@@ -246,7 +248,7 @@ public sealed class CascadeTreeExcelTests
         var selection=catalog.ConfigColumns.Single(column=>column.Id=="25");
         selection.ControlDetail=selection.ControlDetail.Replace("\"idField\":\"id\"","\"idField\":\"node_key\"",StringComparison.Ordinal);
         catalog.ConfigColumns.Add(new(){Id="38",ConfigTableId="3",YzProjectId=catalog.YzProjectId,
-            ColumnName="node_key",LogicalType=textKey?"string":"int64",ColumnLength="48",IsDbNotNull=1});
+            ColumnName="node_key",LogicalType=textKey?"string":int32Key?"int32":"int64",ColumnLength="48",IsDbNotNull=1});
         if(keyAsName)
         {
             catalog.ConfigPageColumns.Add(new(){Id="30138",ConfigPageId="301",ConfigColumnId="38",IsEdit=1});
@@ -293,8 +295,8 @@ public sealed class CascadeTreeExcelTests
             }
             else
             {
-                Assert.Contains("Where(row=>row.NodeKey==id)",service);
-                Assert.Contains("row.NodeKey>after",service);
+                Assert.Contains(int32Key?"Where(row=>row.NodeKey==(int)id)":"Where(row=>row.NodeKey==id)",service);
+                Assert.Contains(int32Key?"row.NodeKey>(int)after":"row.NodeKey>after",service);
                 Assert.Contains("keys.Contains(row.NodeKey!.Value)",service);
             }
             Assert.Contains("await CascadeReader201_25(actor,true,false,requireTargetList).PathAsync",service);

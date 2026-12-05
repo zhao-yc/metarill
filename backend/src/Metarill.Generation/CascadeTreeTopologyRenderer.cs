@@ -14,18 +14,20 @@ internal static class CascadeTreeTopologyRenderer
         var projection=$"row=>new {table.EntityType}{{{nodeKey}=row.{nodeKey},{parent.Property}=row.{parent.Property}}}";
         var keys=parent.Type=="string?"?"parents.Select(id=>id.ToString(CultureInfo.InvariantCulture)).ToArray()":"parents.ToArray()";
         var predicate=parent.Type=="string?"?$"values.Contains(row.{parent.Property}!)":$"row.{parent.Property}!=null&&values.Contains(row.{parent.Property}.Value)";
+        var validate=plan.Int32Key?$"if(id>int.MaxValue){{_=CascadeScope{suffix}(actor,false,false,true);return null;}}\n            ":"";
+        var stop=plan.Int32Key?"if(after>=int.MaxValue)return [];\n            ":"";
         return $$"""
     /// <summary>只用于写事务的拓扑约束；项目/软删保持，不将页面常量过滤当成整棵物理树。</summary>
     private Metarill.Core.Cascades.CascadeTreeGraphReader CascadeTopology{{suffix}}(RuntimeActor actor)
     {
         var pathReader=new Metarill.Core.Cascades.SelfTreeReader(async(id,ct)=>
         {
-            var row=await CascadeScope{{suffix}}(actor,false,false,true).Where(row=>row.{{nodeKey}}==id).ForUpdate().FirstAsync({{projection}},ct);
+            {{validate}}var row=await CascadeScope{{suffix}}(actor,false,false,true).Where(row=>row.{{nodeKey}}=={{plan.BindNumericKey("id")}}).ForUpdate().FirstAsync({{projection}},ct);
             return row is null?null:new Metarill.Core.Cascades.CascadeTreeNode({{rowKey}},null,{{parentValue}});
         },(_,_,_)=>throw new InvalidOperationException("拓扑校验不枚举界面候选。"),(_,_)=>throw new InvalidOperationException("拓扑校验不枚举界面候选。"),"/");
         return new(pathReader,(_,_)=>throw new InvalidOperationException("拓扑校验不读取展示字段。"),async(parents,after,take,ct)=>
         {
-            var values={{keys}};var rows=await CascadeScope{{suffix}}(actor,false,false,true).Where(row=>row.{{nodeKey}}>after&&{{predicate}}).OrderBy(row=>row.{{nodeKey}}).ForUpdate().Limit(take).ToListAsync({{projection}},ct);
+            {{stop}}var values={{keys}};var rows=await CascadeScope{{suffix}}(actor,false,false,true).Where(row=>row.{{nodeKey}}>{{plan.BindNumericKey("after")}}&&{{predicate}}).OrderBy(row=>row.{{nodeKey}}).ForUpdate().Limit(take).ToListAsync({{projection}},ct);
             return rows.Select(row=>new Metarill.Core.Cascades.CascadeTreeNode({{rowKey}},null,{{parentValue}})).ToArray();
         },"/");
     }

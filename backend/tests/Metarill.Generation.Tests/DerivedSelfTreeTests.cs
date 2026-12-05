@@ -1,7 +1,10 @@
 using System.Reflection;
 using System.Text.Json;
+using Metarill.Core.Cascades;
+using Metarill.Core.Contracts;
 using Metarill.Core.Metadata;
 using Metarill.Core.Security;
+using Metarill.Data;
 using Metarill.Data.Queries;
 using Xunit;
 namespace Metarill.Generation.Tests;
@@ -187,6 +190,8 @@ public sealed class DerivedSelfTreeTests
     [InlineData("string","string",false)]
     [InlineData("int64","int64",true)]
     [InlineData("string","string",true)]
+    [InlineData("int32","string",false)]
+    [InlineData("int32","int64",true)]
     public async Task Derived_tree_names_keep_the_business_key(string keyType,string parentType,bool redundant)
     {
         const string ns="Example.DerivedTreeBusinessKey";
@@ -236,9 +241,68 @@ public sealed class DerivedSelfTreeTests
             if(keyType=="string")
                 Assert.Contains("FixedReadFilter.ForTextTree(\"node_business_key\",ids)",generatedSource);
             else
-                Assert.Contains("new(\"node_business_key\",FixedReadComparison.Equal,id)",generatedSource);
+                Assert.Contains(keyType=="int32"
+                    ?"new(\"node_business_key\",FixedReadComparison.Equal,(int)id)"
+                    :"new(\"node_business_key\",FixedReadComparison.Equal,id)",generatedSource);
+            if(keyType=="int32"&&!redundant)
+                await ExerciseInt32KeyQueries(assembly,service,candidate,ns,catalog.YzProjectId);
         }
         finally { await TestDirectoryCleanup.DeleteAsync(directory,boundary); }
+    }
+
+    /// <summary>执行实际生成的派生候选和批量图，确认 SQL 参数类型及越界读取。</summary>
+    private static async Task ExerciseInt32KeyQueries(Assembly assembly,Type serviceType,NonRedundantReadPlan plan,string ns,string project)
+    {
+        var transport=new DerivedRuleRecordGenerationTests.Transport(plan.OutputTypes)
+        {
+            ProjectId=project,
+            RowValue=(field,_)=>field switch
+            {
+                "id"=>9_007_199_254_740_993L,"node_business_key"=>int.MaxValue,"name"=>"根节点",_=>null
+            }
+        };
+        using var session=new DatabaseSession(new(){Provider="mysql",ExpectedDatabase="offline",
+            ConnectionString="Server=127.0.0.1;Port=1;Database=offline;User ID=unused;Connection Timeout=1"},null,transport);
+        var actor=new RuntimeActor(901,"自树整数业务键",false,project,"5");
+        var mapper=Activator.CreateInstance(assembly.GetType(ns+".Generated.Mappers.DerivedKeySourceMapper",true)!,session)!;
+        var service=Activator.CreateInstance(serviceType,session,mapper,new SnowflakeIdGenerator(949),
+            Array.Empty<Metarill.Core.Persistence.IRecordMutationObserver>(),Array.Empty<Metarill.Core.Persistence.IRecordMutationGuard>(),
+            new Int32TreeAuthorization(actor))!;
+        const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+        var reader=Assert.IsType<SelfTreeReader>(serviceType.GetMethod("CascadeReader201_25",hidden)!
+            .Invoke(service,[actor,false,true,true]));
+        var graph=Assert.IsType<CascadeTreeGraphReader>(serviceType.GetMethod("CascadeGraph201_25",hidden)!
+            .Invoke(service,[actor,false]));
+        var path=await session.InReadSnapshotAsync(()=>reader.PathAsync(int.MaxValue));
+        Assert.Equal(("2147483647","根节点"),(path.Path[0].Id,path.Path[0].Name));
+        var batch=await session.InReadSnapshotAsync(()=>graph.PathsAsync([int.MaxValue]));
+        Assert.Equal("2147483647",batch[int.MaxValue]?.Path[0].Id);
+        Assert.Equal(2,transport.Commands.Count);
+        Assert.All(transport.Commands,command=>
+            Assert.Contains(command.Values,value=>value is int key&&key==int.MaxValue));
+        var outside=(long)int.MaxValue+1;
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>session.InReadSnapshotAsync(()=>reader.PathAsync(outside)));
+        var missing=await session.InReadSnapshotAsync(()=>graph.PathsAsync([outside]));
+        Assert.Null(missing[outside]);
+        Assert.Equal(2,transport.Commands.Count);
+
+        // 实际导入解析从名称和已发布父范围恢复业务键，既有表单字段仍是字符串。
+        var import=serviceType.GetMethod("ImportCascade201_25Async",hidden)!;
+        var selected=await session.InTransactionAsync(()=>(Task<JsonElement>)import.Invoke(service,
+            [JsonSerializer.SerializeToElement("根节点"),actor,CancellationToken.None])!);
+        Assert.Equal("2147483647",selected.GetString());
+        Assert.Contains("FOR SHARE",transport.Commands[^1].Sql,StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("根节点",transport.Commands[^1].Values);
+    }
+
+    private sealed class Int32TreeAuthorization(RuntimeActor actor):IRuntimeAuthorization
+    {
+        public RuntimeActor RequireActor()=>actor;
+        public void RequirePagePermission(string pageId,string operation)
+        {
+            Assert.Equal("list",operation);
+            Assert.Contains(pageId,new[]{"201","301"});
+        }
     }
 
     /// <summary>验证生成包初始化的回填及反查计划，旧键、现键和真实记录游标各自使用独立参数。</summary>

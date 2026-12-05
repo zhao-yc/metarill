@@ -128,9 +128,9 @@ public static class CascadeTreeStorageColumns
     }
     /// <summary>树节点键必须来自目标实体；业务键要求非空整型或文本及与项目范围相符的唯一索引。</summary>
     public static (ColumnMetadata Key,string? IndexId) ResolveNodeKey(MetadataCatalog catalog,TableMetadata table,string name) =>
-        ResolveNodeKey(catalog,table,name,allowInt32:false);
+        ResolveNodeKey(catalog,table,name,allowInt32:true);
 
-    /// <summary>跨表目标允许以普通整数业务列定位节点，来源 ID 槽和自树合同沿各自的存储规则。</summary>
+    /// <summary>按调用范围校验普通整数业务列，来源 ID 槽仍沿各自的存储规则。</summary>
     public static (ColumnMetadata Key,string? IndexId) ResolveNodeKey(MetadataCatalog catalog,TableMetadata table,string name,bool allowInt32)
     {
         var storage=MetadataStoragePolicy.ForTable(catalog,table);

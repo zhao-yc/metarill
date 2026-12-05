@@ -34,7 +34,9 @@ public sealed class CascadeTreeSameRowTests
     [InlineData(0,"string","string",true,false)]
     [InlineData(1,"string","string",true,false)]
     [InlineData(1,"string","string",true,true)]
-    public async Task Same_table_business_key_drives_topology_bookmarks_and_excel(int redundant,string sourceType,string parentType,bool textKey,bool typedLabel)
+    [InlineData(0,"string","int64",false,false,true)]
+    [InlineData(1,"int64","string",false,true,true)]
+    public async Task Same_table_business_key_drives_topology_bookmarks_and_excel(int redundant,string sourceType,string parentType,bool textKey,bool typedLabel,bool int32Key=false)
     {
         const string ns="Example.SameBusinessKey";
         var catalog=RedundantMultiNameCacheTests.Published(Catalog("same_key",sourceType,parentType));
@@ -51,7 +53,7 @@ public sealed class CascadeTreeSameRowTests
         parent.ControlDetail=details;
         catalog.ConfigColumns.Single(column=>column.Id=="6").ControlDetail=details;
         catalog.ConfigColumns.Add(new(){Id="10",ConfigTableId="1",YzProjectId=catalog.YzProjectId,Name="节点键",
-            ColumnName="node_key",LogicalType=textKey?"string":"int64",ColumnLength="48",IsDbNotNull=1,SortNo=9});
+            ColumnName="node_key",LogicalType=textKey?"string":int32Key?"int32":"int64",ColumnLength="48",IsDbNotNull=1,SortNo=9});
         if(typedLabel)
         {
             catalog.ConfigColumns.Add(new(){Id="11",ConfigTableId="1",YzProjectId=catalog.YzProjectId,
@@ -99,8 +101,8 @@ public sealed class CascadeTreeSameRowTests
             }
             else
             {
-                Assert.Contains("row.NodeKey>after",service);
-                Assert.Contains("row=>row.NodeKey==id).ForUpdate()",service);
+                Assert.Contains(int32Key?"row.NodeKey>(int)after":"row.NodeKey>after",service);
+                Assert.Contains(int32Key?"row=>row.NodeKey==(int)id).ForUpdate()":"row=>row.NodeKey==id).ForUpdate()",service);
                 Assert.Contains("FilterIdsAsync(storedKey.Value,false,cancellationToken)",service);
                 Assert.Contains("FilterIdsAsync(stored.NodeKey.GetValueOrDefault(),false,cancellationToken)",service);
                 Assert.Contains("node.Id==entity.NodeKey.GetValueOrDefault().ToString",service);

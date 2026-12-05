@@ -123,6 +123,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData("delete", true, false)]
     [InlineData("delete", false, true)]
     [InlineData("workbench", false, true, true)]
+    [InlineData("delete", true, false, true)]
     public async Task Cascade_node_key_keeps_a_qualifying_unique_index(string entry, bool selfTree, bool overlay, bool int32Key = false)
     {
         using var f = new Fixture();

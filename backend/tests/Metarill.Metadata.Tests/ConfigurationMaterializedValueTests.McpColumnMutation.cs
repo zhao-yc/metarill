@@ -128,6 +128,7 @@ public sealed partial class ConfigurationMaterializedValueTests
     [InlineData(true, false, true, true, true)]
     [InlineData(false, true, false, false, true)]
     [InlineData(false, true, true, false, false, true)]
+    [InlineData(true, false, false, false, false, true)]
     public async Task Cascade_node_key_retains_usable_field_on_column_update(
         bool selfTree, bool mcp, bool overlay, bool changeControl, bool legacyCase = false, bool int32Key = false)
     {

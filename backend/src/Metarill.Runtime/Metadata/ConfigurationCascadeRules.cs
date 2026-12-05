@@ -68,8 +68,8 @@ internal static partial class ConfigurationCascadeRules
     internal static Task RequireRetainedNodeIndexesAsync(SqlRowStore store, long project, TableMetadata target,
         MetadataCatalog previous, MetadataCatalog updated, CancellationToken token) =>
         RequireRetainedNodeKeyAsync(store, project, target, "唯一索引",
-            (key, crossTable) => ProvenNodeKeyName(previous, target, key, crossTable) is { } field &&
-                ProvenNodeKeyName(updated, target, key, crossTable) is null ? field : null,
+            key => ProvenNodeKeyName(previous, target, key) is { } field &&
+                ProvenNodeKeyName(updated, target, key) is null ? field : null,
             token);
 
     /// <summary>字段保存时保护原来可解析的业务节点键，仍在配置中的字段可继续编辑。</summary>
@@ -80,39 +80,38 @@ internal static partial class ConfigurationCascadeRules
         var catalog = await ReadConditionCatalogAsync(store, project, token);
         var id = tableId.ToString(CultureInfo.InvariantCulture);
         var target = catalog.ConfigTables.SingleOrDefault(table => table.Id == id);
-        if (target is null || ProvenNodeKeyName(catalog, target, field, crossTable: true) is null) return;
+        if (target is null || ProvenNodeKeyName(catalog, target, field) is null) return;
         await RequireRetainedNodeKeyAsync(store, project, target, requirement,
-            (key, crossTable) => string.Equals(key, field, StringComparison.OrdinalIgnoreCase)
-                ? ProvenNodeKeyName(catalog, target, key, crossTable) : null, token);
+            key => string.Equals(key, field, StringComparison.OrdinalIgnoreCase) ? field : null, token);
     }
 
     /// <summary>表级级联和启用的页面覆盖共用节点引用检查。</summary>
     private static Task RequireRetainedNodeKeyAsync(SqlRowStore store, long project, TableMetadata target,
-        string requirement, Func<string, bool, string?> lostKeyName, CancellationToken token) =>
+        string requirement, Func<string, string?> lostKeyName, CancellationToken token) =>
         ConfigurationControlReferences.RequireUnusedAsync(store, project, "CascadeTree", (source, overlay) =>
             Task.FromResult(LostNodeKey(source, overlay ?? source.ControlDetail, target, requirement, lostKeyName)),
             token, requireActivePageOwner: true);
 
     private static string? LostNodeKey(ColumnMetadata source, string detail, TableMetadata target,
-        string requirement, Func<string, bool, string?> lostKeyName)
+        string requirement, Func<string, string?> lostKeyName)
     {
         if (ReadTargetNodes(detail, source) is not { } parsed) return null;
         foreach (var node in parsed.Nodes)
         {
             if (StringValue(node, "table") != target.TableName ||
                 StringValue(node, "idField") is not { Length: > 0 } key || key == "id") continue;
-            if (lostKeyName(key, parsed.CrossTable) is { } field)
+            if (lostKeyName(key) is { } field)
                 return $"级联节点键 {target.TableName}.{field} 的{requirement}";
         }
         return null;
     }
 
     /// <summary>沿用生成时对实际存储、非空、类型及唯一索引的完整判断。</summary>
-    private static string? ProvenNodeKeyName(MetadataCatalog catalog, TableMetadata target, string key, bool crossTable)
+    private static string? ProvenNodeKeyName(MetadataCatalog catalog, TableMetadata target, string key)
     {
         try
         {
-            var (column, indexId) = CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, key, allowInt32: crossTable);
+            var (column, indexId) = CascadeTreeStorageColumns.ResolveNodeKey(catalog, target, key);
             return indexId is null ? null : column.ColumnName;
         }
         catch (NotSupportedException) { return null; } // 仍在配置中的节点键可按原工作台修复。

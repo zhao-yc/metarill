@@ -12,6 +12,13 @@ internal sealed record CascadeTreeReadModel(ColumnModel Source,TableModel Target
         TargetPage.Scopes.Any(scope=>scope.Source=="project");
     internal bool UsesFixedRead=>DerivedName||ScopedCondition||DerivedOrder;
     internal bool TextKey=>Key.Source.LogicalType=="string";
+    internal bool Int32Key=>Key.Type=="int?";
+
+    /// <summary>来源仍用长整数协议，实际节点列以物理类型绑定。调用处先检查取值范围。</summary>
+    internal string BindNumericKey(string value)=>Int32Key?$"(int){value}":value;
+
+    /// <summary>普通图和固定 SQL 批读共用同一节点键范围，两者保持数据库参数类型对应物理列。</summary>
+    internal string Int32Keys=>"ids.Where(id=>id is >=1 and <=int.MaxValue).Select(id=>(int)id).ToArray()";
 }
 internal sealed record CascadeTreeReadResult(CascadeTreeReadModel? Definition,string? Reason);
 

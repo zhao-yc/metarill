@@ -29,6 +29,9 @@ internal static class DerivedCascadeNamesRenderer
         var key=Literal(primaryKey);
         var outputFields = new[] { "id", plan.Name.Source.ColumnName, parent.Source.ColumnName, primaryKey }
             .Distinct(StringComparer.Ordinal).Select(Literal);
+        var match=$"(await DerivedCascadeRows{suffix}Async(actor,[{SelectedKey(plan)}],[new(\"id\")],1,locking,ct,requireSourceList,requireTargetList)).SingleOrDefault()";
+        var lookup=plan.Int32Key?
+            $"{{if(id>int.MaxValue){{_=CascadeScope{suffix}(actor,requireSourceList,requireTargetList);return null;}}return {match};}}":match;
         var orderCursor=plan.TextKey?"id":primaryKey;
         var orderProjection=Literal(orderCursor);
         var keyValue=plan.TextKey?$"NonRedundantReads.Value<string>(row,{key})!,NonRedundantReads.Value<long>(row,\"id\")":
@@ -72,7 +75,7 @@ internal static class DerivedCascadeNamesRenderer
 {{(plan.TextKey?TextReader(plan,suffix,children):$$"""
     /// <summary>候选按固定 SQL 排序，根同时匹配 null 与空字符串；父链逐跳读取原名称。</summary>
     private Metarill.Core.Cascades.SelfTreeReader CascadeReader{{suffix}}(RuntimeActor actor,bool locking=false,bool requireSourceList=true,bool requireTargetList=true)=>new(
-        async(id,ct)=>(await DerivedCascadeRows{{suffix}}Async(actor,[{{SelectedKey(plan)}}],[new("id")],1,locking,ct,requireSourceList,requireTargetList)).SingleOrDefault(),
+        async(id,ct)=>{{lookup}},
         {{children}},
         async(ids,ct)=>{ {{parents}} },{{Literal(plan.Joiner)}});
 """)}}
@@ -105,11 +108,17 @@ internal static class DerivedCascadeNamesRenderer
     {
         var suffix=page.Source.Id+"_"+plan.Source.Source.Id;var parents=plan.Parent.Type=="string?"?"parents.Select(id=>(object?)id.ToString(CultureInfo.InvariantCulture)).ToArray()":"parents.Select(id=>(object?)id).ToArray()";
         var key=Literal(plan.Key.Source.ColumnName);
+        var scope=$"CascadeScope{suffix}(actor,false,false)";
+        var set=plan.Int32Key?"keys.Cast<object?>().ToArray()":"ids.Select(id=>(object?)id).ToArray()";
+        var lookup=$"await DerivedCascadeRows{suffix}Async(actor,[new({key},FixedReadComparison.In,{set})],[new({key})],{(plan.Int32Key?"keys.Length":"ids.Count")},currentRead,ct)";
+        var fetch=plan.Int32Key?$"{{var keys={plan.Int32Keys};if(keys.Length==0){{_={scope};return [];}}return {lookup};}}":lookup;
+        var children=$"await DerivedCascadeRows{suffix}Async(actor,[new({Literal(plan.Parent.Source.ColumnName)},FixedReadComparison.In,{parents}),new({key},FixedReadComparison.Greater,{plan.BindNumericKey("after")})],[new({key})],take,currentRead,ct)";
+        var scan=plan.Int32Key?$"{{if(after>=int.MaxValue)return [];return {children};}}":children;
         return $$"""
     /// <summary>已授权来源内部图不额外授予候选读取，按固定批次读取和稳定ID游标遍历。</summary>
     private Metarill.Core.Cascades.CascadeTreeGraphReader CascadeGraph{{suffix}}(RuntimeActor actor,bool currentRead=false)=>new(CascadeReader{{suffix}}(actor,currentRead,false,false),
-        async(ids,ct)=>await DerivedCascadeRows{{suffix}}Async(actor,[new({{key}},FixedReadComparison.In,ids.Select(id=>(object?)id).ToArray())],[new({{key}})],ids.Count,currentRead,ct),
-        async(parents,after,take,ct)=>await DerivedCascadeRows{{suffix}}Async(actor,[new({{Literal(plan.Parent.Source.ColumnName)}},FixedReadComparison.In,{{parents}}),new({{key}},FixedReadComparison.Greater,after)],[new({{key}})],take,currentRead,ct),{{Literal(plan.Joiner)}});
+        async(ids,ct)=>{{fetch}},
+        async(parents,after,take,ct)=>{{scan}},{{Literal(plan.Joiner)}});
 
 """;
     }
@@ -140,7 +149,7 @@ internal static class DerivedCascadeNamesRenderer
     /// <summary>固定业务节点键用于读取叶子，与物理主键游标分别绑定。</summary>
     internal static string SelectedKey(CascadeTreeReadModel plan)=>plan.TextKey
         ?$"FixedReadFilter.ForTextTree({Literal(plan.Key.Source.ColumnName)},[id])"
-        :$"new({Literal(plan.Key.Source.ColumnName)},FixedReadComparison.Equal,id)";
+        :$"new({Literal(plan.Key.Source.ColumnName)},FixedReadComparison.Equal,{plan.BindNumericKey("id")})";
 
     private static string ParentFilter(CascadeTreeReadModel plan)
     {

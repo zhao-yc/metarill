@@ -99,7 +99,8 @@ internal static class CascadeTreeWriteRenderer
 
     /// <summary>非空文本键使用原值；整数键继续要求原规范十进制表示。</summary>
     internal static string ParseKey(CascadeTreeReadModel plan)=>plan.TextKey?"var id=text!;":
-        "if(!long.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||text!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"级联ID必须是不带前导零的正整数。\");";
+        "if(!long.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0||text!=id.ToString(CultureInfo.InvariantCulture))throw new ArgumentException(\"级联ID必须是不带前导零的正整数。\");"+
+        (plan.Int32Key?"if(id>int.MaxValue)throw new ArgumentException(\"级联ID超出节点业务键的整数范围。\");":"");
 
     internal static string AssignedKey(CascadeTreeReadModel plan)=>!plan.TextKey&&plan.Source.Type=="string?"?"id.ToString(CultureInfo.InvariantCulture)":"id";
     /// <summary>所有配置文本只能作为转义后的C#字面量。</summary>
